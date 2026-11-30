@@ -4,6 +4,8 @@
   a population as explicit arrays and a JSON manifest, never pickles (`io.population`).
 - `write_plink`: PLINK 1 ``.bed/.bim/.fam`` streamed from `GenotypeView.packed_bed`
   (`io.plink`).
+- `write_pgen`: PLINK 2 ``.pgen/.pvar/.psam`` (needs ``pgenlib``, extra ``export``), the
+  bundle's default genotype format (`io.plink2`; the allele orientation is documented there).
 - `write_phenotypes`, `write_covariates`, `write_grm`: ``FID IID value ...`` tables and GCTA
   GRMs (`io.tables`).
 - `export_bundle`: genotypes, phenotypes, per-site truth, IBD pairs and the truth record of a
@@ -15,9 +17,10 @@ Every export uses the same ids (`io.ids`): IID ``"<prefix><global index>"``, FID
 from .bundle import export_bundle, ibd_pairs, variant_table
 from .ids import family_ids, individual_ids, sample_table
 from .plink import write_plink
+from .plink2 import write_pgen
 from .population import load_population, read_manifest, save_population
 from .tables import write_covariates, write_grm, write_phenotypes, write_table
 
-__all__ = ["save_population", "load_population", "read_manifest", "write_plink",
+__all__ = ["save_population", "load_population", "read_manifest", "write_plink", "write_pgen",
            "write_phenotypes", "write_covariates", "write_grm", "write_table", "export_bundle",
            "ibd_pairs", "variant_table", "individual_ids", "family_ids", "sample_table"]

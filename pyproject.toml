@@ -23,6 +23,7 @@ classifiers = [
 plot = ["matplotlib"]
 coalescent = ["msprime", "tskit"]
 estimators = ["pandas", "h5py"]      # plus a checkout of falconer (see docs/architecture/beta_design.md)
+export = ["pgenlib"]                 # PLINK 2 .pgen/.pvar/.psam output (the export bundle default)
 test = ["pytest"]
 
 [tool.setuptools]
