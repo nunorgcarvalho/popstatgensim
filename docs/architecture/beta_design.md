@@ -369,6 +369,23 @@ realized frequency in the founders, pooled over groups.
   Poisson switches on the tick axis. Needs a linked map.
 - `founders.Coalescent(...)` (msprime; optional) and `founders.FromArrays(haplotypes, deme=None)`.
 
+**As implemented** (`founders/`):
+- Expected Hudson F_ST between leaves a and b with lowest common ancestor c is
+  `(D(c→a) + D(c→b)) / 2`, `D(c→a) = 1 − ∏(1 − F_v)` over the nodes below c on the path to a. On
+  a grid, demes first separated at level s have `F_ST(s) = 1 − ∏_{l≥s} (1 − fst_by_level[l])`.
+  A grid has `ceil(log2(max(nx, ny)))` levels; elongated grids split only the long dimension
+  until cells are roughly square.
+- Admixed founders form one extra deme, `"admixed"`, after the leaf demes; each allele is drawn
+  from the ancestry-weighted frequency, so there is no admixture LD in founders.
+- `Copying`: within a deme `E[r²](d) = exp(−2ρd) / (P − 1)` for panel size P and switch rate ρ
+  per Morgan; mean LD Score `≈ 1 + δ (1 − e^{−2ρW}) / (ρ (P − 1))` for δ sites per Morgan and a
+  ±W window. `rate_variation` draws a lognormal multiplier per `region_cm` region, which is what
+  makes LD Scores vary along the genome. `Copying.for_targets(base, map, mean_ld_score=...,
+  r2_decay_cm=...)` solves for the parameters. Limitation: founder allele frequencies are
+  multiples of 1/P, so realistic LD needs small panels and loses rare variants (a miscopy
+  parameter that redraws alleles from the deme frequency would decouple the two; not built).
+- `Coalescent` is declared but not implemented.
+
 ### 6.2 Structure after the founders (`population/structure.py`)
 
 ```python
