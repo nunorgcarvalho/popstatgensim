@@ -154,9 +154,13 @@ def ibd_pairs(cohort, *, min_kinship: float = 0.0, label_min_kinship: float = 2.
     """The columns of ``ibd_pairs.tsv`` (see the module notes), rows canonical and sorted."""
     pop, idx = cohort.pop, cohort.idx
     realized = hasattr(pop.genome, "ibd_sharing")
-    phi = (cohort.ibd_kinship() if realized else cohort.pedigree_kinship()).tocoo()
+    # pedigree kinship of every pair from the sparse (Henderson) matrix: one vectorized pass,
+    # where Pedigree.kinship per pair recurses through the pedigree for each one
+    ped_phi = cohort.pedigree_kinship().tocsr()
+    phi = (cohort.ibd_kinship() if realized else ped_phi).tocoo()
     keep = (phi.row < phi.col) & (phi.data > min_kinship)
-    a, b = idx[phi.row[keep]], idx[phi.col[keep]]
+    r, s = phi.row[keep], phi.col[keep]
+    a, b = idx[r], idx[s]
     k = a.size
     nan = np.full(k, np.nan)
     if realized and k:
@@ -165,7 +169,7 @@ def ibd_pairs(cohort, *, min_kinship: float = 0.0, label_min_kinship: float = 2.
     else:
         kin, ibd1, ibd2, cm = nan, nan.copy(), nan.copy(), nan.copy()
     ped = pop.pedigree
-    pk = ped.kinship(a, b) if k else np.zeros(0)
+    pk = np.asarray(ped_phi[r, s], dtype=np.float64).reshape(-1) if k else np.zeros(0)
     deg = _degree(pk)
     labels = np.full(k, "NA", dtype=object)
     for r in np.flatnonzero(pk >= label_min_kinship).tolist():
