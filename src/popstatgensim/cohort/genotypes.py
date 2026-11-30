@@ -23,7 +23,7 @@ from typing import Iterator
 import numpy as np
 
 from ..genome.map import GenomeMap
-from ..genome.store import GenomeStore, _Sites
+from ..genome.store import GenomeStore, GenotypeReader
 
 __all__ = ["GenotypeView", "default_block_size", "BLOCK_BYTES", "as_view", "unpack_bed"]
 
@@ -149,7 +149,7 @@ class GenotypeView:
         self.individuals = ind
         self.sites = idx
         self._map: GenomeMap | None = None
-        self._prep = None
+        self._reader: GenotypeReader | None = None
         self._freq = None
         if freq is not None:
             f = np.array(freq, dtype=np.float64).reshape(-1)
@@ -209,14 +209,17 @@ class GenotypeView:
 
     def _decode(self, a: int, b: int) -> np.ndarray:
         """(n, b-a) uint8 dosages of view positions ``a..b-1``."""
-        if self._prep is None:
-            self._prep = self.store._prepare(self.individuals)
         g = self.sites[a:b]
         if g.shape[0] and int(g[-1]) - int(g[0]) == g.shape[0] - 1:
-            sv = _Sites(self.store.map, slice(int(g[0]), int(g[-1]) + 1))
-        else:
-            sv = _Sites(self.store.map, g)
-        return self.store._decode(self._prep, self.n, sv, "genotypes")
+            g = slice(int(g[0]), int(g[-1]) + 1)
+        return self.reader.genotypes(g)
+
+    @property
+    def reader(self) -> GenotypeReader:
+        """The store's decoder of the view's individuals (`GenomeStore.reader`), made once."""
+        if self._reader is None:
+            self._reader = self.store.reader(self.individuals)
+        return self._reader
 
     def _scale(self, a: int, b: int) -> tuple[np.ndarray, np.ndarray]:
         p = self.freq[a:b]
@@ -287,7 +290,7 @@ class GenotypeView:
         sp = pos[order]
         uniq, inv = np.unique(sp, return_inverse=True)
         sub = GenotypeView(self.store, self.individuals, self.sites[uniq])
-        sub._prep = self._prep
+        sub._reader = self._reader
         x = sub._decode(0, sub.m)
         out = np.empty((self.n, pos.shape[0]), dtype=np.uint8)
         out[:, order] = x[:, inv.reshape(-1)]
@@ -356,7 +359,7 @@ class GenotypeView:
         freq = self._freq[spos] if (ipos is None and self._freq is not None) else None
         out = GenotypeView(self.store, ind, self.sites[spos], freq=freq)
         if ipos is None:
-            out._prep = self._prep
+            out._reader = self._reader
         return out
 
     def packed_bed(self, block_size: int | None = None) -> np.ndarray:

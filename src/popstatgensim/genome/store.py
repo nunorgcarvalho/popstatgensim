@@ -19,7 +19,7 @@ from .transmission import (
     draw_unlinked_transmission,
 )
 
-__all__ = ["GenomeStore", "MosaicStore", "DenseStore", "make_store", "decode_mosaic"]
+__all__ = ["GenomeStore", "GenotypeReader", "MosaicStore", "DenseStore", "make_store", "decode_mosaic"]
 
 _PARENTS = {"mother": 0, "father": 1}
 
@@ -324,20 +324,39 @@ class GenomeStore(ABC):
         sv = _Sites(self.map, sites)
         return self._decode(self._prepare(ind), ind.shape[0], sv, "origin")
 
-    def iter_genotypes(self, individuals, block_size: int = 4096
+    def reader(self, individuals) -> "GenotypeReader":
+        """A decoder bound to a fixed set of individuals (see `GenotypeReader`).
+
+        Resolves what decoding the individuals needs once (for a `MosaicStore`, gathering or
+        rebuilding their mosaics), so that many calls on different sites of the same
+        individuals pay that cost once. Analysis code that walks the genome in blocks (genotype
+        views, the trait engine) should hold a reader rather than call `genotypes` per block.
+        """
+        return GenotypeReader(self, individuals)
+
+    def iter_genotypes(self, individuals, block_size: int = 4096, sites=None
                        ) -> Iterator[tuple[slice, np.ndarray]]:
-        """Yield ``(site_slice, (n, w) uint8 dosages)`` over all sites in blocks."""
-        ind = self._as_individuals(individuals)
+        """Yield ``(positions, (n, w) uint8 dosages)`` over the sites in blocks.
+
+        ``sites`` is None (all sites), a slice or a sorted int array of site indices; the
+        yielded slice indexes positions within ``sites`` (with ``sites=None`` these are the
+        site indices themselves). The individuals are resolved once for all blocks.
+        """
         block_size = int(block_size)
         if block_size < 1:
             raise ValueError("block_size must be positive")
-        prep = self._prepare(ind)
-        return self._iter_blocks(prep, ind.shape[0], block_size)
+        rd = self.reader(individuals)
+        sv = _Sites(self.map, sites)
+        return self._iter_blocks(rd, sv, block_size)
 
-    def _iter_blocks(self, prep, n, block_size):
-        for s0 in range(0, self.n_sites, block_size):
-            s1 = min(self.n_sites, s0 + block_size)
-            yield slice(s0, s1), self._decode(prep, n, _Sites.range(self.map, s0, s1), "genotypes")
+    def _iter_blocks(self, rd: "GenotypeReader", sv: _Sites, block_size: int):
+        for s0 in range(0, sv.m, block_size):
+            s1 = min(sv.m, s0 + block_size)
+            if sv.is_range:
+                sel = slice(sv.start + s0, sv.start + s1)
+            else:
+                sel = sv.idx[s0:s1]
+            yield slice(s0, s1), rd.genotypes(sel)
 
     def allele_freq(self, individuals) -> np.ndarray:
         """(M,) float64 frequency of allele 1 among the individuals' haplotypes."""
@@ -382,6 +401,52 @@ class GenomeStore(ABC):
     @abstractmethod
     def has_genotypes(self, individuals) -> bool:
         """Whether the genotypes of all the individuals can still be decoded."""
+
+
+class GenotypeReader:
+    """Decoder of one fixed set of individuals of a `GenomeStore`, at any sites.
+
+    Obtained from `GenomeStore.reader`. What decoding needs is resolved once at construction
+    (a `MosaicStore` gathers the individuals' mosaics, rebuilding uncached generations), so a
+    reader is the efficient way to decode the same individuals block after block. A reader is
+    a snapshot: it is not updated if the store later drops the individuals' generation.
+
+    Attributes
+    ----------
+    store : GenomeStore
+    individuals : (n,) int64, read-only
+        Global indices, in output row order (repeats allowed).
+    n : int
+    """
+
+    __slots__ = ("store", "individuals", "n", "_prep")
+
+    def __init__(self, store: GenomeStore, individuals) -> None:
+        ind = store._as_individuals(individuals).copy()
+        ind.setflags(write=False)
+        self.store = store
+        self.individuals = ind
+        self.n = int(ind.shape[0])
+        self._prep = store._prepare(ind)
+
+    def _get(self, sites, what: str) -> np.ndarray:
+        sv = _Sites(self.store.map, sites)
+        return self.store._decode(self._prep, self.n, sv, what)
+
+    def genotypes(self, sites=None) -> np.ndarray:
+        """(n, m) uint8 allele-1 dosages at ``sites`` (None, a slice or a sorted int array)."""
+        return self._get(sites, "genotypes")
+
+    def haplotypes(self, sites=None) -> np.ndarray:
+        """(n, 2, m) uint8 alleles; ``[:, 0]`` maternal, ``[:, 1]`` paternal."""
+        return self._get(sites, "haplotypes")
+
+    def origin(self, sites=None) -> np.ndarray:
+        """(n, 2, m) int32 founder haplotype id copied at each site."""
+        return self._get(sites, "origin")
+
+    def __repr__(self) -> str:
+        return f"GenotypeReader(n={self.n}, store={type(self.store).__name__})"
 
 
 # ---------------------------------------------------------------------------------------------
