@@ -616,8 +616,11 @@ ibd_kinship(cohort) / pedigree_kinship(cohort) -> sparse matrix          # exact
 GRM:       K (n, n), n_sites, individuals, label
 SumStats:  site (m,), chrom, pos_bp, beta, se, z, n (per site), freq, design, trait, a1/a2 conventions
 LDScores:  site, l2 (m,) or (m, n_annot), m_total, m_common (5-50% MAF count), window_cm, n_ref
-LDBlocks:  list of (site slice, (w, w) float32 r), n_ref
+LDBlocks:  site (m,), freq (m,) panel allele frequencies, blocks: list of (slice into site, (w, w) float32 r), n_ref
 ```
+
+The records live in `cohort/records.py` with `subset`, `intersect(*records)` on the site index,
+`save`/`load` (`.npz`), `GRM.to_gcta` / `from_gcta` and `SumStats.to_ldsc`.
 
 Conventions: effect allele is allele 1 (the allele counted by the dosage), named `"A"`, with other
 allele `"C"`, and site names `"s{index}"`, wherever a file format or Falconer needs strings.
@@ -678,6 +681,13 @@ Conventions the wrappers enforce (each is tested against a direct computation):
   `M_5_50` is passed when the user asks for the common-variant convention;
 - GREML gets an intercept by default and GRMs as dense float arrays; indefinite components (the
   RDR cross term) are passed to a solver that supports them.
+
+As implemented: `greml` defaults to Falconer's direct solver in double precision (exact traces,
+deterministic fits; pass `solver="chol"` for large n), and names parameters by GRM label
+(`var_<label>`, `h2_<label>`, `rg_<label>_<t>_<u>`, ...). `he` defaults to an exact sandwich
+standard error (the block jackknife overestimated it by about 28% in calibration and remains as
+`se="jackknife"`). `prscs` uses the median N when it varies across sites and offers
+`by_chromosome=True`; `PolygenicScore.evaluate` works on arrays as well as cohorts.
 
 `estimators/registry.py` holds `register(name, fn, requires=...)` and `available()`; an entry says
 which records an estimator consumes (`"grm"`, `"sumstats"`, `"ld_scores"`, `"ld_blocks"`,
