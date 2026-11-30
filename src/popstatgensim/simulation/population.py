@@ -39,7 +39,9 @@ Structure and deme numbering
 ----------------------------
 Without a `Structure` the population is one deme whose size is kept constant: every adult
 mates in deme 0 and every child is born in deme 0 (founder demes, if any, are then only a
-label of generation 0). With a structure, each deme produces exactly ``sizes[k]`` children per
+label of generation 0). Because that silently turns structured founders into a panmictic
+population, the first generation made that way records ``log[g]["panmictic_from"]`` (the number
+of demes that were merged) and one ``UserWarning`` is issued. With a structure, each deme produces exactly ``sizes[k]`` children per
 generation.
 
 The structure (and the mating model) may be replaced at any `run`; the replacement stays in
@@ -74,6 +76,7 @@ from __future__ import annotations
 
 import logging
 import time
+import warnings
 from typing import Any, Callable, Iterable, Mapping
 
 import numpy as np
@@ -237,6 +240,7 @@ class Population:
         self.mating = Mating() if mating is None else _as_spec(mating, Mating, "mating")
         self.structure = _as_spec(structure, Structure, "structure")
         self._stage_hook: Callable[[str, int], None] | None = None
+        self._warned_panmixia = False
 
         # -- founders --------------------------------------------------------------------------
         if isinstance(founders, Founders):
@@ -484,6 +488,17 @@ class Population:
         t = time.perf_counter()
         rows = self.individuals.generation_slice(-1)
         birth = None
+        collapsed = None
+        if S is None and self._numbering > 1:
+            # several demes meet no structure: everyone mates in one deme from here on
+            collapsed = self._numbering
+            if not self._warned_panmixia:
+                self._warned_panmixia = True
+                warnings.warn(
+                    f"the adults of generation {g - 1} live in {self._numbering} demes but there is "
+                    f"no Structure: generation {g} onwards is one panmictic deme of constant size. "
+                    "Pass structure= (e.g. Structure.islands(k, n, m=0)) to keep the demes; "
+                    "recorded as log[g]['panmictic_from']", stacklevel=3)
         if S is not None:
             birth = np.asarray(self.individuals.deme[rows])
             if dmap is not None:
@@ -512,6 +527,7 @@ class Population:
         entry = {
             "generation": g, "n": int(new.stop - new.start),
             "structure": None if S is None else {"n_demes": S.n_demes, "n": S.n},
+            "panmictic_from": collapsed,
             "deme_map": None if dmap is None else dmap.to_json(),
             "migration": self._migration_log(ctx, S),
             "mating": res.diagnostics,
