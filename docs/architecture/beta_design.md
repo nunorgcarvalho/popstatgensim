@@ -296,12 +296,20 @@ class Unions:
     round: np.ndarray                # (u,) int32: matching round that formed the union (0 = first)
 ```
 
+As implemented: each `Individuals.append` call adds exactly one generation (so parents always
+belong to an earlier one); `Individuals` holds no reference to `Unions`, and
+`Unions.validate(individuals)` cross-checks the two; `sibship_ids(g)`, `maternal_ids(g)` and
+`paternal_ids(g)` return dense family labels **within generation g** (full siblings are keyed on
+the (mother, father) pair), so anything that stores per-family state across generations must key
+it on (generation, label). Specs are subclasses of `core.spec.Spec` (`class Additive(Component,
+kind="additive")`), which makes them frozen, keyword-only, validated dataclasses.
+
 Unions without offspring keep their row (step and half-sibling paths run through them), and the
 matching round is recorded because mate correlations are not pooled across rounds. Full siblings
 share a `union`; maternal half siblings share `mother` but not `union`. The pedigree
 *is* `Individuals.mother` / `.father`; `population/pedigree.py` builds traversal structures on it.
 
-### 4.8 Trait values (`traits/engine.py`, storage part)
+### 4.8 Trait values (`traits/values.py`)
 
 ```python
 class TraitValues:
@@ -418,10 +426,11 @@ generations it may read anything.
 Rules:
 - Genetic values are centered on the reference frequencies `p0`, so trait means are 0 in
   expectation in the founders and are free to drift afterwards.
-- A group label's draw is made the first time the label is seen and stored, so a deme keeps its
-  environment across generations while every new sibship gets a new value. Group draws use the
-  stream `("group", trait, component)` keyed by the label, so they do not depend on evaluation
-  order. Individuals with no label (−1) get 0.
+- Family groups (`"sibship"`, `"mother"`, `"father"`) exist within one generation and get fresh
+  draws every generation, from the stream `("group", trait, component, g)`. Persistent groups
+  (`"deme"`, or an attribute) keep their value: a label's draw is made the first time the label is
+  seen and stored, so a deme keeps its environment across generations. Draws are keyed by label,
+  so they do not depend on evaluation order. Individuals with no label (−1) get 0.
 - A component that needs parents evaluates to 0 for individuals without them (founders) and the
   engine records that this happened. Results that should not depend on that start-up use later
   generations.
