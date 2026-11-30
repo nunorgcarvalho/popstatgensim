@@ -1,0 +1,698 @@
+"""The `Population` orchestrator (design section 9).
+
+A `Population` owns one simulation: the genetic map, the founders, the genome store, the
+individual and union tables, the trait values, the realized trait architecture and the named
+random streams. Construction makes generation 0 from the founders and evaluates the traits on
+it; each `Population.run` step then makes one generation, in this order:
+
+1. **migration and mating** read the adults' current trait values
+   (`mating.MatingContext.from_tables`, then `Mating.pair`);
+2. **meiosis**: ``genome.add_generation(mother, father, ...)`` draws the transmission records;
+3. **tables**: the unions and offspring are appended (`MatingResult.append_to`), and the
+   offspring's coordinate and ancestry attributes are filled;
+4. **traits**: every trait is evaluated on the new generation;
+5. **recorders** (user callables) run and their results go to the log.
+
+Random streams
+--------------
+Every draw comes from a named stream of ``pop.streams`` (`core.Streams`), so a stream's values
+do not depend on anything else drawn: changing the trait model leaves the founders, the
+pedigree (unless traits drive mating) and the genomes unchanged.
+
+=================================== ===========================================================
+stream                              draws
+=================================== ===========================================================
+``("founders")``                    the founders (`FounderSpec.generate`)
+``("sex", 0, deme)``                founders' sexes: exactly half male per founder deme
+``("migration", g)``                each adult's mating deme (`Structure.migrate`)
+``("deme_map", g)``                 random re-assignment of demes when ``deme_map`` splits
+``("mating", g, deme)``             pairing and offspring numbers (`Mating.pair`)
+``("sex", g, deme)``                offspring sexes
+``("meiosis", g)``                  transmission records of generation ``g``
+``"effects:<t.c>"``, ``"noise:<t.c>"``, ...  the trait engine's per-component streams (see
+                                    `traits.engine`)
+=================================== ===========================================================
+
+``g`` is always the index of the generation being made.
+
+Structure and deme numbering
+----------------------------
+Without a `Structure` the population is one deme whose size is kept constant: every adult
+mates in deme 0 and every child is born in deme 0 (founder demes, if any, are then only a
+label of generation 0). With a structure, each deme produces exactly ``sizes[k]`` children per
+generation.
+
+The structure (and the mating model) may be replaced at any `run`; the replacement stays in
+force for later runs. Adults' birth demes are carried onto the new structure's demes **by
+index** when the two have the same number of demes. When the numbers differ (and also at
+construction, when the founders have a different number of demes than the structure, e.g.
+`founders.Structured` with admixture, whose admixed founders form an extra last deme) an explicit
+``deme_map`` is required:
+
+- an int array of length ``D_old``: old deme ``k`` goes to new deme ``deme_map[k]`` (merges,
+  renumbering, or embedding into a larger structure);
+- an int: every adult goes to that deme;
+- a float array ``(D_old, D_new)`` with rows summing to 1: each adult of old deme ``k`` goes to
+  new deme ``l`` with probability ``deme_map[k, l]``, independently (splits; stream
+  ``("deme_map", g)``).
+
+The map applies to the adults of the first generation made under the new structure; their
+children are born in the new numbering. Deme-indexed state follows the index: a persistent
+``Group(by="deme")`` effect drawn for deme ``k`` applies to whoever is born in deme ``k`` under
+any structure, and ``Field(on="deme")`` reads the coordinates of the structure in force when a
+generation was born (the field itself is a fixed function of position).
+
+Storage
+-------
+``storage="auto"`` keeps a `MosaicStore` for a linked map and a `DenseStore` for an unlinked one
+(``"mosaic"`` or ``"dense"`` force one; ``storage_options`` go to the store). A dense store keeps
+only the latest two generations' genotypes by default (``storage_options={"keep_last": None}``
+keeps all); a mosaic store can decode every generation.
+"""
+
+from __future__ import annotations
+
+import logging
+import time
+from typing import Any, Callable, Iterable, Mapping
+
+import numpy as np
+
+from ..core.errors import MissingDataError, SpecError
+from ..core.rng import Streams
+from ..founders.base import Founders, FounderSpec
+from ..genome.map import GenomeMap
+from ..genome.store import make_store
+from ..mating.context import MatingContext
+from ..mating.model import Mating, _half_male
+from ..population.individuals import Individuals, Unions
+from ..population.structure import Structure
+from ..traits.architecture import Architecture, Correlation, Trait
+from ..traits.components.genetic import GeneticComponent
+from ..traits.values import TraitValues
+
+__all__ = ["Population"]
+
+log = logging.getLogger(__name__)
+
+_ANCESTRY = "ancestry_"
+
+
+def _version() -> str:
+    from .. import __version__
+
+    return __version__
+
+
+def _jsonable(x):
+    if isinstance(x, np.ndarray):
+        return x.tolist()
+    if isinstance(x, (np.integer,)):
+        return int(x)
+    if isinstance(x, (np.floating,)):
+        return float(x)
+    if isinstance(x, (list, tuple)):
+        return [_jsonable(v) for v in x]
+    return x
+
+
+def _as_spec(x, cls, what: str):
+    if x is None or isinstance(x, cls):
+        return x
+    if isinstance(x, Mapping):
+        return cls.from_dict(x)
+    raise TypeError(f"{what} must be a {cls.__name__} (or a dict for one), got {type(x).__name__}")
+
+
+class _DemeMap:
+    """A normalized ``deme_map``: ``index`` (D_old,) int or ``prob`` (D_old, D_new) float."""
+
+    def __init__(self, deme_map, d_old: int, d_new: int) -> None:
+        self.raw = deme_map
+        self.index = self.prob = None
+        a = np.asarray(deme_map)
+        if a.ndim == 0:
+            if a.dtype.kind not in "iu":
+                raise ValueError(f"a scalar deme_map must be an int deme index, got {deme_map!r}")
+            a = np.full(d_old, int(a), dtype=np.int64)
+        if a.ndim == 1:
+            if a.size and a.dtype.kind not in "iu":
+                raise ValueError("a 1-d deme_map must hold integer deme indices")
+            if a.shape != (d_old,):
+                raise ValueError(f"deme_map must have one entry per old deme ({d_old}), got "
+                                 f"{a.shape[0]}")
+            if a.size and (a.min() < 0 or a.max() >= d_new):
+                raise ValueError(f"deme_map entries must be new deme indices in 0..{d_new - 1}")
+            self.index = a.astype(np.int64)
+        elif a.ndim == 2:
+            p = a.astype(np.float64)
+            if p.shape != (d_old, d_new):
+                raise ValueError(f"a deme_map of probabilities must be (old demes, new demes) = "
+                                 f"({d_old}, {d_new}), got {p.shape}")
+            if not np.all(np.isfinite(p)) or (p < 0).any() or not np.allclose(p.sum(1), 1.0, atol=1e-9):
+                raise ValueError("every row of a deme_map of probabilities must be >= 0 and sum to 1")
+            self.prob = p
+        else:
+            raise ValueError("deme_map must be an int, a (D_old,) int array or a (D_old, D_new) "
+                             "array of probabilities")
+
+    def apply(self, birth: np.ndarray, rng_fn: Callable[[], np.random.Generator]) -> np.ndarray:
+        if self.index is not None:
+            return self.index[birth].astype(np.int32)
+        u = rng_fn().random(birth.size)
+        cum = np.cumsum(self.prob, axis=1)
+        cum[:, -1] = np.inf
+        out = np.empty(birth.size, np.int32)
+        for k in np.unique(birth):
+            sel = birth == k
+            out[sel] = np.searchsorted(cum[k], u[sel], side="right")
+        return out
+
+    def to_json(self):
+        return _jsonable(self.raw)
+
+
+class Population:
+    """A forward-time simulation of one population (design section 9).
+
+    Parameters
+    ----------
+    genome : GenomeMap
+        The genetic map (linked, or `GenomeMap.unlinked_sites`).
+    founders : FounderSpec, dict, or Founders
+        A founder generator (``founders.Independent``, ``founders.Structured``, ...), drawn
+        with the stream ``("founders")``; or founders already drawn (then `spec` cannot
+        describe the population).
+    traits : Architecture, optional
+        The trait architecture (default: none; add traits later with `add_trait`).
+    mating : Mating, optional
+        Default ``Mating()``: random, monogamous, equal family sizes.
+    structure : Structure, optional
+        Demes and migration (default: one deme of constant size).
+    seed : int, optional
+        Seed of every random stream (drawn from the OS if None; read it from ``pop.seed``).
+    storage : {"auto", "mosaic", "dense"}
+        Genome store; ``"auto"`` is mosaic for a linked map, dense for an unlinked one.
+    storage_options : dict, optional
+        Passed to the store (``mosaic_cache``, ``keep_last``, ``track_origin``, ...).
+    deme_map : optional
+        How the founders' demes map onto ``structure``'s demes, when their numbers differ (see
+        the module docstring); used by the first `run`.
+
+    Attributes
+    ----------
+    map : GenomeMap
+    founders : Founders
+    individuals : Individuals
+        Every individual of every generation, by global index.
+    unions : Unions
+    genome : GenomeStore
+    values : TraitValues
+    architecture : RealizedArchitecture
+        The realized trait architecture: effects, frozen parameters, diagnostics.
+    streams : Streams
+    mating : Mating
+        The mating model in force.
+    structure : Structure or None
+        The structure in force.
+    log : list of dict
+        ``log[g]`` is the record of generation ``g``: migration, mating and trait-engine
+        diagnostics, recorder outputs and per-stage timing (plain JSON values).
+    """
+
+    def __init__(self, genome: GenomeMap, founders, traits: Architecture | None = None,
+                 mating: Mating | None = None, structure: Structure | None = None,
+                 seed: int | None = None, storage: str = "auto",
+                 storage_options: Mapping[str, Any] | None = None, deme_map=None) -> None:
+        t0 = time.perf_counter()
+        if not isinstance(genome, GenomeMap):
+            raise TypeError(f"genome must be a GenomeMap, got {type(genome).__name__}")
+        self.map = genome
+        self.streams = Streams(seed)
+        if storage not in ("auto", "mosaic", "dense"):
+            raise ValueError(f"storage must be 'auto', 'mosaic' or 'dense', got {storage!r}")
+        self.storage = ("dense" if genome.unlinked else "mosaic") if storage == "auto" else storage
+        self.storage_options = dict(storage_options or {})
+        traits = Architecture() if traits is None else _as_spec(traits, Architecture, "traits")
+        self.mating = Mating() if mating is None else _as_spec(mating, Mating, "mating")
+        self.structure = _as_spec(structure, Structure, "structure")
+        self._stage_hook: Callable[[str, int], None] | None = None
+
+        # -- founders --------------------------------------------------------------------------
+        if isinstance(founders, Founders):
+            self.founder_spec = None
+            f = founders
+        else:
+            self.founder_spec = _as_spec(founders, FounderSpec, "founders")
+            if self.founder_spec is None:
+                raise TypeError("founders are required")
+            f = self.founder_spec.generate(genome, self.streams.get("founders"))
+        if f.n_sites != genome.n_sites:
+            raise ValueError(f"founders have {f.n_sites} sites but the map has {genome.n_sites}")
+        self.founders = f
+        self._numbering = max(f.n_demes, int(f.deme.max()) + 1 if f.deme.size else 1)
+        self._pending_map = None
+        if self.structure is not None:
+            self._pending_map = self._check_numbering(self.structure, deme_map, "the founders")
+        elif deme_map is not None:
+            raise ValueError("deme_map maps demes onto a structure; there is none")
+        t_founders = time.perf_counter() - t0
+
+        # -- genome and tables -----------------------------------------------------------------
+        self.genome = make_store(genome, f.haplotypes, self.storage, **self.storage_options)
+        self.individuals = Individuals()
+        self.unions = Unions()
+        self.individuals.append(sex=self._founder_sex(f), mother=-1, father=-1, union=-1,
+                                deme=f.deme, attrs=self._founder_attrs(f))
+        self.values = TraitValues(self.individuals)
+        self._ped = None
+        self._coords: list[np.ndarray | None] = [self._founder_coords(f)]
+
+        # -- traits ----------------------------------------------------------------------------
+        t1 = time.perf_counter()
+        coords = self._coords[0]
+        if coords is None and self.structure is not None:
+            coords = self.structure.coords
+        self.architecture = traits.realize(genome, f, self.streams, coords=coords)
+        t_realize = time.perf_counter() - t1
+        self.log: list[dict] = []
+        self._initial = {
+            "traits": traits.to_dict(),
+            "mating": self.mating.to_dict(),
+            "structure": None if self.structure is None else self.structure.to_dict(),
+            "deme_map": _jsonable(deme_map),
+        }
+        self.history: list[dict] = []
+        t2 = time.perf_counter()
+        self._evaluate(0)
+        self.log.append({
+            "generation": 0, "n": f.n,
+            "founders": {"n": f.n, "kind": None if self.founder_spec is None else self.founder_spec.kind,
+                         "deme_names": list(f.deme_names),
+                         "deme_sizes": np.bincount(f.deme, minlength=f.n_demes).tolist()},
+            "traits": self.architecture.diagnostics.get(0, {}),
+            "timing": {"founders": t_founders, "realize": t_realize,
+                       "traits": time.perf_counter() - t2},
+        })
+
+    # -- construction helpers -------------------------------------------------------------------
+
+    def _founder_sex(self, f: Founders) -> np.ndarray:
+        """Exactly half male per founder deme (stream ``("sex", 0, deme)``)."""
+        sex = np.zeros(f.n, np.int8)
+        for k in np.unique(f.deme):
+            sel = np.flatnonzero(f.deme == k)
+            sex[sel] = _half_male(sel.size, self.streams.get("sex", 0, int(k)))
+        return sex
+
+    @staticmethod
+    def _founder_attrs(f: Founders) -> dict:
+        out = {}
+        for name, a in f.attrs.items():
+            a = np.asarray(a)
+            if a.dtype.kind not in "fi":       # later generations need a missing value
+                a = a.astype(np.float64)
+            out[name] = a
+        return out
+
+    def _founder_coords(self, f: Founders) -> np.ndarray | None:
+        """Coordinates of the founder demes: the structure's when it numbers the founders'
+        demes as they are (same count, no deme_map), else the per-deme mean of the founders'
+        ``x``/``y`` attributes (NaN for a deme without coordinates, e.g. "admixed")."""
+        S = self.structure
+        if S is not None and S.coords is not None and self._pending_map is None:
+            return np.asarray(S.coords, dtype=np.float64)
+        if "x" in f.attrs and "y" in f.attrs:
+            D = self._numbering
+            xy = np.column_stack([f.attrs["x"], f.attrs["y"]]).astype(np.float64)
+            out = np.full((D, 2), np.nan)
+            for k in range(D):
+                sel = (f.deme == k) & np.all(np.isfinite(xy), axis=1)
+                if sel.any():
+                    out[k] = xy[sel].mean(axis=0)
+            return out
+        return None
+
+    def _check_numbering(self, S: Structure, deme_map, who: str) -> _DemeMap | None:
+        """Validate how the current deme numbering meets ``S``; returns the map to apply."""
+        d_old, d_new = self._numbering, S.n_demes
+        if deme_map is None:
+            if d_old != d_new:
+                names = (f" ({', '.join(self.founders.deme_names[:d_old])})"
+                         if who == "the founders" and d_old <= 8 else "")
+                raise ValueError(
+                    f"{who} have {d_old} demes{names} but the structure has {d_new}; demes carry "
+                    "over by index only when the numbers agree. Pass deme_map= to say where each "
+                    f"of the {d_old} old demes goes: an int array of new deme indices (merge or "
+                    "embed), an int (everyone to one deme), or a (old, new) array of "
+                    "probabilities (split)")
+            return None
+        return _DemeMap(deme_map, d_old, d_new)
+
+    # -- basic properties -----------------------------------------------------------------------
+
+    @property
+    def seed(self) -> int:
+        """The resolved seed of every random stream."""
+        return self.streams.seed
+
+    @property
+    def n_generations(self) -> int:
+        """Number of generations, founders included."""
+        return self.individuals.n_generations
+
+    @property
+    def generation(self) -> int:
+        """Index of the latest generation."""
+        return self.individuals.n_generations - 1
+
+    @property
+    def n(self) -> int:
+        """Size of the latest generation."""
+        return int(self.individuals.generation_sizes[-1])
+
+    @property
+    def p0(self) -> np.ndarray:
+        """(M,) reference allele frequencies (the founders' pooled frequencies)."""
+        return self.founders.freq
+
+    @property
+    def pedigree(self):
+        """The `population.Pedigree` of every individual (built on first use, rebuilt when
+        generations are added; includes childless unions as matings)."""
+        key = (self.individuals.n, self.unions.n)
+        if self._ped is None or self._ped[0] != key:
+            from ..population.pedigree import Pedigree
+
+            self._ped = (key, Pedigree.from_individuals(self.individuals, self.unions))
+        return self._ped[1]
+
+    def coords(self, generation: int) -> np.ndarray | None:
+        """Deme coordinates in force when ``generation`` was born (None if none)."""
+        g = self.individuals.generation_slice(generation)  # validates the index
+        del g
+        return self._coords[generation]
+
+    def __repr__(self) -> str:
+        traits = self.architecture.spec.trait_names
+        S = "none" if self.structure is None else f"{self.structure.n_demes} demes"
+        return (f"Population(generations={self.n_generations}, n={self.n}, "
+                f"individuals={self.individuals.n}, sites={self.map.n_sites}, "
+                f"storage={self.storage!r}, structure={S}, traits={traits}, seed={self.seed})")
+
+    # -- running --------------------------------------------------------------------------------
+
+    def run(self, generations: int = 1, *, mating: Mating | None = None,
+            structure: Structure | None = None, deme_map=None,
+            recorders: Callable | Iterable[Callable] | Mapping[str, Callable] | None = None
+            ) -> "Population":
+        """Make ``generations`` more generations; returns ``self``.
+
+        Parameters
+        ----------
+        generations : int
+        mating, structure : optional
+            Replace the mating model or the structure, from this run on (they stay in force for
+            later runs).
+        deme_map : optional
+            How the adults' current demes map onto ``structure``'s demes (see the module
+            docstring); required when the numbers of demes differ.
+        recorders : callable, list of callables or dict of name to callable, optional
+            Called as ``fn(pop, g)`` after each generation ``g`` of this run; each result is
+            stored in ``pop.log[g]["recorders"][name]`` (name: the dict key or the function's
+            ``__name__``). Recorders do not change the population and are not part of `spec`.
+        """
+        generations = int(generations)
+        if generations < 0:
+            raise ValueError("generations must be >= 0")
+        new_mating = _as_spec(mating, Mating, "mating")
+        new_structure = _as_spec(structure, Structure, "structure")
+        S = self.structure if new_structure is None else new_structure
+        if new_structure is not None:
+            dmap = self._check_numbering(new_structure, deme_map, "the latest generation's adults")
+        elif deme_map is not None:
+            if S is None:
+                raise ValueError("deme_map maps demes onto a structure; there is none")
+            dmap = _DemeMap(deme_map, self._numbering, S.n_demes)
+        else:
+            dmap = self._pending_map
+        recs = self._recorders(recorders)
+        if new_mating is not None:
+            self.mating = new_mating
+        if new_structure is not None:
+            self.structure = new_structure
+        # a map not used by this run (zero generations) waits for the next one
+        self._pending_map = dmap if generations == 0 else None
+        self.history.append({
+            "op": "run", "generations": generations,
+            "mating": None if new_mating is None else new_mating.to_dict(),
+            "structure": None if new_structure is None else new_structure.to_dict(),
+            "deme_map": None if deme_map is None else _jsonable(deme_map),
+        })
+        for i in range(generations):
+            self._step(dmap if i == 0 else None, recs)
+        return self
+
+    @staticmethod
+    def _recorders(recorders) -> dict[str, Callable]:
+        if recorders is None:
+            return {}
+        if callable(recorders):
+            recorders = [recorders]
+        if isinstance(recorders, Mapping):
+            out = dict(recorders)
+        else:
+            out = {}
+            for i, fn in enumerate(recorders):
+                out[getattr(fn, "__name__", f"recorder{i}")] = fn
+        for name, fn in out.items():
+            if not callable(fn):
+                raise TypeError(f"recorder {name!r} is not callable")
+        return out
+
+    def _stage(self, stage: str, g: int, t: float, timing: dict) -> float:
+        now = time.perf_counter()
+        timing[stage] = now - t
+        if self._stage_hook is not None:
+            self._stage_hook(stage, g)
+        return time.perf_counter()
+
+    def _step(self, dmap: _DemeMap | None, recorders: dict) -> None:
+        g = self.n_generations
+        S = self.structure
+        timing: dict[str, float] = {}
+        t = time.perf_counter()
+        rows = self.individuals.generation_slice(-1)
+        birth = None
+        if S is not None:
+            birth = np.asarray(self.individuals.deme[rows])
+            if dmap is not None:
+                birth = dmap.apply(birth, lambda: self.streams.get("deme_map", g))
+            elif birth.size and int(birth.max()) >= S.n_demes:  # pragma: no cover - checked earlier
+                raise ValueError(f"adults born in deme {int(birth.max())}, but the structure has "
+                                 f"{S.n_demes} demes; pass deme_map=")
+        # (1) migration and mating
+        ctx = MatingContext.from_tables(self.individuals, self.streams, values=self.values,
+                                        structure=S, unions=self.unions, birth_deme=birth)
+        res = self.mating.pair(ctx)
+        t = self._stage("mating", g, t, timing)
+        # (2) meiosis
+        self.genome.add_generation(res.mother, res.father, self.streams.get("meiosis", g))
+        t = self._stage("meiosis", g, t, timing)
+        # (3) tables
+        new = res.append_to(self.individuals, self.unions)
+        coords = None if S is None or S.coords is None else np.asarray(S.coords, dtype=np.float64)
+        self._coords.append(coords)
+        self._numbering = 1 if S is None else S.n_demes
+        self._offspring_attrs(g, new, res, coords)
+        t = self._stage("tables", g, t, timing)
+        # (4) traits
+        self._evaluate(g)
+        t = self._stage("traits", g, t, timing)
+        entry = {
+            "generation": g, "n": int(new.stop - new.start),
+            "structure": None if S is None else {"n_demes": S.n_demes, "n": S.n},
+            "deme_map": None if dmap is None else dmap.to_json(),
+            "migration": self._migration_log(ctx, S),
+            "mating": res.diagnostics,
+            "traits": self.architecture.diagnostics.get(g, {}),
+            "recorders": {},
+            "timing": timing,
+        }
+        self.log.append(entry)
+        # (5) recorders
+        for name, fn in recorders.items():
+            entry["recorders"][name] = fn(self, g)
+        if recorders:
+            timing["recorders"] = time.perf_counter() - t
+
+    @staticmethod
+    def _migration_log(ctx: MatingContext, S: Structure | None) -> dict | None:
+        if S is None:
+            return None
+        birth, mate = ctx.birth_deme, ctx.mating_deme
+        moved = birth != mate
+        D = S.n_demes
+        return {"n_migrants": int(moved.sum()),
+                "emigrants": np.bincount(birth[moved], minlength=D).tolist(),
+                "immigrants": np.bincount(mate[moved], minlength=D).tolist(),
+                "adults_by_mating_deme": np.bincount(mate, minlength=D).tolist()}
+
+    def _offspring_attrs(self, g: int, rows: slice, res, coords: np.ndarray | None) -> None:
+        """Coordinates of the birth deme (``x``, ``y``) and expected ancestry (parents' mean)."""
+        ind = self.individuals
+        attrs = ind.attrs
+        n = rows.stop - rows.start
+        if coords is not None and coords.shape[1] == 2:
+            for j, name in enumerate(("x", "y")):
+                ind.add_attr(name, coords[res.deme, j], generation=g)
+        for name in [a for a in attrs if a.startswith(_ANCESTRY)]:
+            col = np.asarray(attrs[name], dtype=np.float64)
+            if n:
+                ind.add_attr(name, 0.5 * (col[res.mother] + col[res.father]), generation=g)
+
+    def _evaluate(self, g: int, traits=None) -> None:
+        from ..traits.engine import TraitContext
+
+        if not self.architecture.spec.traits:
+            return
+        ctx = TraitContext(self.genome, self.individuals, self.values, self.streams, self.p0, g,
+                           coords=self._coords[g])
+        self.architecture.evaluate(ctx, self.values, traits=traits)
+
+    # -- traits after the fact ------------------------------------------------------------------
+
+    def add_trait(self, name: str, *components, link=None, correlate=()) -> "Population":
+        """Add a trait to a population that has already run; returns ``self``.
+
+        The trait is realized from its own streams (so its effects are those it would have had
+        if declared at construction) and evaluated on every generation whose genotypes are
+        still available (and, if it has parental genetic components, whose parents' genotypes
+        are), oldest first. Values of skipped generations stay undefined (NaN); they are listed
+        in ``pop.log[-1]["added_traits"]``. The new trait was not there when mates were chosen,
+        so mating never depended on it.
+
+        Parameters
+        ----------
+        name : str
+        *components : Component
+        link : Link, optional
+        correlate : sequence of (a, b, r)
+            Effect correlations among the new trait's own genetic components.
+        """
+        trait = Trait(name=name, components=components, link=link)
+        cors = tuple(Correlation(a=a, b=b, r=r) for a, b, r in correlate)
+        self.architecture.add_trait(trait, cors, map=self.map, founders=self.founders,
+                                    streams=self.streams)
+        parental = any(isinstance(c, GeneticComponent) and c.needs_parents for c in trait.components)
+        done, skipped = [], []
+        for g in range(self.n_generations):
+            rows = self.individuals.generation_slice(g)
+            ok = self.genome.has_genotypes(rows)
+            if ok and parental and g > 0:
+                par = np.unique(self.individuals.parents_of(rows).ravel())
+                ok = self.genome.has_genotypes(par[par >= 0])
+            if ok:
+                self._evaluate(g, traits=[name])
+                done.append(g)
+            else:
+                skipped.append(g)
+        self.history.append({"op": "add_trait", "trait": trait.to_dict(),
+                             "correlations": [c.to_dict() for c in cors]})
+        self.log[-1].setdefault("added_traits", {})[name] = {"evaluated": done, "skipped": skipped}
+        if skipped:
+            log.warning("add_trait(%r): generations %s have no genotypes left and stay undefined",
+                        name, skipped)
+        return self
+
+    # -- reading --------------------------------------------------------------------------------
+
+    def cohort(self, generation: int | None = None, *, generations=None, idx=None):
+        """A `Cohort`: one generation (default the latest), several, or explicit indices.
+
+        ``pop.cohort(generation=-1)``, ``pop.cohort(generations=[-2, -1])`` or
+        ``pop.cohort(idx=array)`` (global indices, in cohort order).
+        """
+        from ..cohort.cohort import Cohort
+
+        given = sum(x is not None for x in (generation, generations, idx))
+        if given > 1:
+            raise ValueError("give one of generation, generations or idx")
+        if idx is not None:
+            return Cohort(self, idx)
+        if generations is None:
+            generations = [-1 if generation is None else generation]
+        if isinstance(generations, (int, np.integer)):
+            generations = [generations]
+        parts = []
+        seen = set()
+        for g in generations:
+            rows = self.individuals.generation_slice(int(g))
+            if rows.start in seen:
+                raise ValueError(f"generation {g} is listed twice")
+            seen.add(rows.start)
+            parts.append(np.arange(rows.start, rows.stop, dtype=np.int64))
+        return Cohort(self, np.concatenate(parts) if parts else np.zeros(0, np.int64))
+
+    def truth(self, individuals=None, trait=None, *, relatives=(), current_freq: bool = False):
+        """The true variance decomposition (`traits.Truth`) of ``individuals`` (default the
+        latest generation); ``relatives`` names relationship classes whose pair correlations
+        to add (uses the pedigree)."""
+        if not self.architecture.spec.traits:
+            raise MissingDataError("the population has no traits")
+        return self.architecture.truth(self.values, individuals, trait, store=self.genome,
+                                       current_freq=current_freq,
+                                       pedigree=self.pedigree if relatives else None,
+                                       relatives=relatives)
+
+    # -- specification --------------------------------------------------------------------------
+
+    def spec(self) -> dict:
+        """The full configuration and history as plain JSON; `from_spec` rebuilds the
+        population exactly (same seed, same runs, same added traits).
+
+        Recorders are not included (they only write to the log)."""
+        if self.founder_spec is None:
+            raise SpecError("Population.spec: the founders were given as arrays, not as a "
+                            "FounderSpec; use founders.FromArrays to make them describable")
+        return {
+            "popstatgensim": _version(),
+            "genome": self.map.to_dict(),
+            "founders": self.founder_spec.to_dict(),
+            "traits": self._initial["traits"],
+            "mating": self._initial["mating"],
+            "structure": self._initial["structure"],
+            "deme_map": self._initial["deme_map"],
+            "seed": self.seed,
+            "storage": self.storage,
+            "storage_options": _jsonable(dict(self.storage_options)),
+            "history": [dict(h) for h in self.history],
+        }
+
+    @classmethod
+    def from_spec(cls, spec: Mapping) -> "Population":
+        """Rebuild a population from `spec` (replays its runs and added traits)."""
+        d = dict(spec)
+        pop = cls(genome=GenomeMap.from_dict(d["genome"]),
+                  founders=FounderSpec.from_dict(d["founders"]),
+                  traits=Architecture.from_dict(d["traits"]),
+                  mating=Mating.from_dict(d["mating"]),
+                  structure=None if d.get("structure") is None else Structure.from_dict(d["structure"]),
+                  seed=d["seed"], storage=d.get("storage", "auto"),
+                  storage_options=d.get("storage_options") or None,
+                  deme_map=d.get("deme_map"))
+        for op in d.get("history", []):
+            kind = op.get("op")
+            if kind == "run":
+                pop.run(op["generations"],
+                        mating=None if op.get("mating") is None else Mating.from_dict(op["mating"]),
+                        structure=(None if op.get("structure") is None
+                                   else Structure.from_dict(op["structure"])),
+                        deme_map=op.get("deme_map"))
+            elif kind == "add_trait":
+                t = Trait.from_dict(op["trait"])
+                pop.add_trait(t.name, *t.components, link=t.link,
+                              correlate=[(c["a"], c["b"], c["r"]) for c in op.get("correlations", [])])
+            else:
+                raise SpecError(f"Population.from_spec: unknown history op {kind!r}")
+        return pop
