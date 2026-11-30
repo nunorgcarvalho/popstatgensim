@@ -341,7 +341,8 @@ class Founders:
     deme: np.ndarray                  # (n,) int32 leaf-group index, 0 when unstructured
     deme_names: list[str]
     freq: np.ndarray                  # (M,) float64 reference allele frequencies (see below)
-    attrs: dict[str, np.ndarray]      # optional per-founder columns
+    attrs: dict[str, np.ndarray]      # optional per-founder columns (1-D each): "x", "y", "ancestry_<deme>", ...
+    site_attrs: dict[str, np.ndarray] # optional per-site columns of length M, e.g. Copying's "switch_rate"
 
 class FounderSpec(Spec):
     def generate(self, map: GenomeMap, rng) -> Founders
