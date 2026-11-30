@@ -110,6 +110,11 @@ class TraitContext:
         Negative counts from the latest.
     block_bytes : int
         Bound on the bytes of one decoded genotype block.
+    coords : (D, d) float64, optional
+        Coordinates of the demes this generation was born in, for ``Field(on="deme")``. The
+        population passes the coordinates of the structure in force when the generation was
+        made (the structure may change between runs); None falls back to the coordinates the
+        architecture was realized with.
 
     Attributes
     ----------
@@ -126,7 +131,7 @@ class TraitContext:
     """
 
     def __init__(self, store, table, values, streams, p0, generation: int, *,
-                 block_bytes: int = 2**26) -> None:
+                 block_bytes: int = 2**26, coords=None) -> None:
         n_gen = table.n_generations
         g = operator.index(generation)
         if not -n_gen <= g < n_gen:
@@ -162,6 +167,13 @@ class TraitContext:
         self._mrow[has] = np.searchsorted(self.parents, self.mother[has])
         self._frow[has] = np.searchsorted(self.parents, self.father[has])
         self._cache: dict[str, tuple] = {}
+        self._readers: dict[str, object] = {}
+        if coords is not None:
+            coords = np.array(coords, dtype=np.float64)
+            if coords.ndim != 2:
+                raise ValueError("coords must be a (D, d) array")
+            coords.setflags(write=False)
+        self.coords = coords
 
     def _decode(self, who: str, sites) -> np.ndarray:
         """Genotypes of the individuals or of the unique parents at ``sites``; last one cached."""
@@ -173,8 +185,11 @@ class TraitContext:
             if (isinstance(sites, np.ndarray) and isinstance(old, np.ndarray)
                     and np.array_equal(old, sites)) or (not isinstance(sites, np.ndarray) and old == sites):
                 return x
-        ids = self.individuals if who == "self" else self.parents
-        x = self.store.genotypes(ids, sites)
+        rd = self._readers.get(who)
+        if rd is None:  # resolve the individuals once, decode block after block
+            rd = self._readers[who] = self.store.reader(
+                self.individuals if who == "self" else self.parents)
+        x = rd.genotypes(sites)
         x.setflags(write=False)
         self._cache[who] = (sites.copy() if isinstance(sites, np.ndarray) else sites, x)
         return x
@@ -301,7 +316,8 @@ class Evaluation:
     def coordinates(self, attributes: tuple[str, ...] | None) -> np.ndarray:
         """(n, d) coordinates: of each individual's deme (None) or from attribute columns."""
         if attributes is None:
-            coords = self.realized.coords
+            coords = getattr(self.ctx, "coords", None)
+            coords = self.realized.coords if coords is None else coords
             if coords is None:
                 raise ValueError(f"{self.label}: Field on deme coordinates needs coords= at "
                                  "realization")
@@ -448,12 +464,16 @@ class RealizedArchitecture:
         self.diagnostics: dict[int, dict] = {}
         self._label_draws: dict[str, dict[int, float]] = {}
         self.sets = spec.correlated_sets()
+        self._plan()
+
+    def _plan(self) -> None:
         own, par = [], []
-        for t in spec.traits:
+        for t in self.spec.traits:
             for c in t.components:
                 if isinstance(c, GeneticComponent):
                     label = f"{t.name}.{c.name}"
-                    (own if c.term in _OWN_TERMS else par).append((label, c.term, *effects[label]))
+                    (own if c.term in _OWN_TERMS else par).append((label, c.term, *self._effects[label]))
+        self._own_items, self._par_items = own, par
         self._own = _GeneticPlan(own)
         self._par = _GeneticPlan(par)
 
@@ -487,11 +507,16 @@ class RealizedArchitecture:
 
     # --- evaluation ----------------------------------------------------------------------------
 
-    def _term_dots(self, ctx: TraitContext) -> dict[str, np.ndarray]:
-        """``sum_j T_ij b_j`` of every genetic component for the generation's individuals."""
+    def _term_dots(self, ctx: TraitContext, traits: set | None = None) -> dict[str, np.ndarray]:
+        """``sum_j T_ij b_j`` of every genetic component (of ``traits``, default all) for the
+        generation's individuals."""
         k = _kernels()
         out: dict[str, np.ndarray] = {}
         plans = [(self._own, False), (self._par, True)]
+        if traits is not None:
+            keep = (lambda items: [it for it in items if parse_ref(it[0])[0] in traits])
+            plans = [(_GeneticPlan(keep(self._own_items)), False),
+                     (_GeneticPlan(keep(self._par_items)), True)]
         for plan, parental in plans:
             if not plan.terms:
                 continue
@@ -519,22 +544,34 @@ class RealizedArchitecture:
                     out[label] = np.ascontiguousarray(acc[term][:, j])
         return out
 
-    def evaluate(self, ctx: TraitContext, values=None) -> None:
+    def evaluate(self, ctx: TraitContext, values=None, traits=None) -> None:
         """Fill the values of every trait and component for ``ctx``'s generation.
 
         Traits and components are evaluated in declaration order; each component's values are
         stored (``values.set_generation``) before the next is evaluated, then the trait's
         latent value (stored as ``"liability"`` when the trait has a link) and observed value
         ``y`` (component None). Diagnostics go to ``self.diagnostics[ctx.generation]``.
+
+        ``traits`` (a name or a sequence of names) evaluates only those traits, reading the
+        stored values of the others (used when a trait is added to a population after the
+        fact); their diagnostics are merged into the generation's existing record.
         """
         values = ctx.values if values is None else values
         if ctx.p0.shape != self.p0.shape:
             raise ValueError("the context's p0 does not match the realized architecture's")
         g = ctx.generation
+        scope = None
+        if traits is not None:
+            scope = {traits} if isinstance(traits, str) else set(traits)
+            unknown = scope - set(self.spec.trait_names)
+            if unknown:
+                raise KeyError(f"no trait {sorted(unknown)}; traits: {self.spec.trait_names}")
         diag = {"generation": g, "n": ctx.n, "no_parents": {}, "missing_parent_values": {},
                 "unlabeled": {}, "new_labels": {}, "pinned": {}, "frozen": {}, "deferred": {}}
-        dots = self._term_dots(ctx)
+        dots = self._term_dots(ctx, scope)
         for t in self.spec.traits:
+            if scope is not None and t.name not in scope:
+                continue
             latent = np.zeros(ctx.n)
             for c in t.components:
                 label = f"{t.name}.{c.name}"
@@ -552,7 +589,52 @@ class RealizedArchitecture:
                 values.set_generation(t.name, LIABILITY, ctx.rows, latent)
                 y = t.link.apply(latent, Evaluation(self, ctx, values, t.name, LIABILITY, diag))
             values.set_generation(t.name, None, ctx.rows, y)
+        if scope is not None and g in self.diagnostics:
+            old = self.diagnostics[g]
+            for key, entry in diag.items():
+                if isinstance(entry, dict):
+                    old.setdefault(key, {}).update(entry)
+            return
         self.diagnostics[g] = diag
+
+    # --- growing ------------------------------------------------------------------------------
+
+    def add_trait(self, trait, correlations=(), *, map, founders, streams) -> None:
+        """Add a trait to the realized architecture, in place (``Population.add_trait``).
+
+        The new trait is appended last (it may read every existing trait); ``correlations``
+        (``Correlation`` specs) may only join components of the new trait, since an existing
+        component's effects are already in use. Effects and field features are drawn from
+        their own named streams, so the existing traits' parameters are unchanged (checked),
+        and the frozen parameters, persistent group draws and diagnostics carry over.
+        """
+        from .architecture import Correlation, Trait
+
+        if not isinstance(trait, Trait):
+            raise TypeError("trait must be a traits.Trait")
+        if trait.name in self.spec.trait_names:
+            raise ValueError(f"trait {trait.name!r} already exists")
+        cors = tuple(c if isinstance(c, Correlation) else Correlation(a=c[0], b=c[1], r=c[2])
+                     for c in correlations)
+        for cor in cors:
+            for ref in (cor.a, cor.b):
+                if parse_ref(ref)[0] != trait.name:
+                    raise ValueError(f"correlate: {ref!r} belongs to an existing trait, whose "
+                                     "effects are already drawn; a trait added after the fact can "
+                                     "only correlate its own components")
+        spec = Architecture(traits=self.spec.traits + (trait,),
+                            correlations=self.spec.correlations + cors)
+        new = realize(spec, map, founders, streams, coords=self.coords)
+        for lab, (sites, b) in self._effects.items():
+            s2, b2 = new._effects[lab]
+            if not (np.array_equal(sites, s2) and np.array_equal(b, b2)):
+                raise RuntimeError(f"internal error: adding {trait.name!r} changed the effects "
+                                   f"of {lab!r}")
+        self.spec = new.spec
+        self.sets = new.sets
+        self._effects = new._effects
+        self._fields = {**new._fields, **self._fields}
+        self._plan()
 
     # --- truth ---------------------------------------------------------------------------------
 
