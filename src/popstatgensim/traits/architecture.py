@@ -23,7 +23,8 @@ from data or realized.
 **Correlated effects.** ``correlate(a, b, r)`` puts two genetic components in one *correlated
 set*: they share their causal sites and their effects are drawn jointly with correlation ``r`` on
 the standardized scale. Pairwise calls build one correlation matrix per connected set (pairs not
-given are 0), which must be positive semi-definite. Within a set:
+given are 0), which must be positive semi-definite (checked when the architecture is
+realized or loaded, not at each call, so a valid matrix can be built pair by pair). Within a set:
 
 - the site selection (``n_causal``, ``sites``, ``maf_min``) is unified field by field: a member
   that leaves a field at its default inherits the value set on another member; two members
@@ -47,6 +48,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..core.errors import SpecError
 from ..core.spec import Spec
 from .components.base import LIABILITY, Component, check_name, parse_ref
 from .components.genetic import GeneticComponent
@@ -211,8 +213,8 @@ def _check_references(traits, strict: bool) -> None:
                     raise _order_error(owner, ref, f"belongs to trait {tname!r}, declared after "
                                        f"{t.name!r}")
                 else:
-                    raise ValueError(f"{owner} reads {ref!r}, but there is no trait {tname!r}; "
-                                     f"traits declared before {t.name!r}: {list(declared)}")
+                    raise _order_error(owner, ref, f"is not a trait declared before {t.name!r} "
+                                       f"(those are {list(declared)})")
             seen.append(c.name)
         declared[t.name] = seen + ([LIABILITY] if t.link is not None else [])
 
@@ -221,10 +223,12 @@ def _site_set(sites) -> np.ndarray:
     return np.flatnonzero(sites) if sites.dtype == np.bool_ else np.unique(sites)
 
 
-def correlated_sets(traits, correlations) -> list[CorrelatedSet]:
+def correlated_sets(traits, correlations, check_psd: bool = True) -> list[CorrelatedSet]:
     """Group every genetic component into its correlated set, checking the set rules.
 
     Returns the sets in declaration order of their first member (singletons included).
+    ``check_psd=False`` skips the positive semi-definiteness check (the builder's, since a valid
+    matrix built pair by pair can pass through invalid intermediate states).
     """
     comps: dict[str, GeneticComponent] = {}
     for t in traits:
@@ -282,7 +286,7 @@ def correlated_sets(traits, correlations) -> list[CorrelatedSet]:
                 raise ValueError(f"correlate: dist {cs[0].dist!r} has no spread to correlate; "
                                  "use 'normal', 'laplace' or a mixture")
             low = float(np.linalg.eigvalsh(corr).min())
-            if low < -1e-9:
+            if check_psd and low < -1e-9:
                 raise ValueError(
                     f"correlate: the correlation matrix of {list(members)} is not positive "
                     f"semi-definite (smallest eigenvalue {low:.3g}); pairs not given are 0:\n"
@@ -312,9 +316,24 @@ def correlated_sets(traits, correlations) -> list[CorrelatedSet]:
 
 
 def check_architecture(traits, correlations, strict: bool = True) -> None:
-    """All architecture-level checks; ``strict=False`` allows Transmission forward references."""
+    """All architecture-level checks.
+
+    ``strict=False`` (the builders) allows Transmission references to traits not declared yet and
+    defers the positive semi-definiteness check of effect correlations; both are checked when the
+    architecture is constructed, loaded or realized.
+    """
     _check_references(traits, strict)
-    correlated_sets(traits, correlations)
+    correlated_sets(traits, correlations, check_psd=strict)
+
+
+def _checked(traits, correlations) -> None:
+    """The builders' check, raising SpecError like spec construction does."""
+    try:
+        check_architecture(traits, correlations, strict=False)
+    except ValueError as e:
+        err = SpecError(f"Architecture: {e}")
+        err.loc, err.detail = "Architecture", str(e)
+        raise err from None
 
 
 # --- the architecture ---------------------------------------------------------------------------
@@ -341,7 +360,7 @@ class Architecture(Spec):
         """
         new = Trait(name=name, components=components, link=link)
         traits = self.traits + (new,)
-        check_architecture(traits, self.correlations, strict=False)
+        _checked(traits, self.correlations)
         object.__setattr__(self, "traits", traits)
         return self
 
@@ -349,7 +368,7 @@ class Architecture(Spec):
         """Correlate the effects of two genetic components (``"trait.component"``); returns ``self``."""
         cor = Correlation(a=a, b=b, r=r)
         correlations = self.correlations + (cor,)
-        check_architecture(self.traits, correlations, strict=False)
+        _checked(self.traits, correlations)
         object.__setattr__(self, "correlations", correlations)
         return self
 
