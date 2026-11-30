@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import numpy as np
+from numpy.typing import NDArray
 
 from ..core.errors import require
 from ..genome.founders import PACK_THRESHOLD, FounderHaplotypes
@@ -18,7 +19,8 @@ class FromArrays(FounderSpec, kind="from_arrays"):
     Parameters
     ----------
     haplotypes : (2*n, M) array of 0/1
-        Rows ``2*i`` and ``2*i+1`` are the haplotypes of founder ``i``.
+        Rows ``2*i`` and ``2*i+1`` are the haplotypes of founder ``i``. Stored as int8 (the
+        canonical dtype, so the spec round-trips through JSON).
     deme : (n,) int array or None
         Deme of each founder (default all 0).
     deme_names : tuple of str or None
@@ -28,20 +30,20 @@ class FromArrays(FounderSpec, kind="from_arrays"):
     its `to_dict` is as large as the data (fine for tests and small panels).
     """
 
-    haplotypes: np.ndarray
-    deme: np.ndarray | None = None
+    haplotypes: NDArray[np.int8]
+    deme: NDArray[np.int64] | None = None
     deme_names: tuple[str, ...] | None = None
 
     def validate(self):
         h = self.haplotypes
         if h.ndim != 2 or h.shape[0] < 2 or h.shape[0] % 2 or h.shape[1] < 1:
             raise ValueError("haplotypes must be a (2*n, M) array with n >= 1 and M >= 1")
-        if h.dtype.kind not in "biu" or h.min() < 0 or h.max() > 1:
+        if h.min() < 0 or h.max() > 1:
             raise ValueError("haplotypes must hold 0/1 integers")
         n = h.shape[0] // 2
         if self.deme is not None:
             d = self.deme
-            if d.shape != (n,) or d.dtype.kind not in "iu" or (n and d.min() < 0):
+            if d.shape != (n,) or d.min() < 0:
                 raise ValueError(f"deme must be an (n,) = ({n},) array of non-negative integers")
         n_demes = 1 if self.deme is None else int(self.deme.max()) + 1
         if self.deme_names is not None and len(self.deme_names) < n_demes:

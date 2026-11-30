@@ -40,32 +40,33 @@ class Copying(FounderSpec, kind="copying"):
     switch rate (per Morgan) at each site.
 
     Expected LD. Let ``P = panel_size``, ``rho`` the switch rate and ``d`` the distance in
-    Morgans between two sites of one chromosome. A founder copies the same panel haplotype at
-    both with probability ``c(d) = 1/P + (1 - 1/P) exp(-rho d)``. Within a deme, in the limit of
-    many founders, the haplotype frequencies are ``c f_11 + (1 - c) f_1 f_2`` (``f`` the panel's),
-    so allele frequencies equal the panel's (the deme's frequencies in expectation) and
-    ``D = c D_panel``, ``r^2 = c^2 r^2_panel``. Panel sites are independent and exchangeable, so
-    given its allele counts a panel's pairing is a uniform permutation and
-    ``E[r^2_panel] = 1/(P - 1)`` exactly for sites polymorphic in the panel. Hence::
+    Morgans between two sites of one chromosome. A founder keeps copying the same panel
+    haplotype from one site to the other with probability ``exp(-rho d)`` (no switch between
+    them); otherwise its copy at the second site is uniform on the panel and independent of the
+    first. Within a deme, in the limit of many founders, the haplotype frequencies are therefore
+    ``exp(-rho d) f_11 + (1 - exp(-rho d)) f_1 f_2`` (``f`` the panel's), so allele frequencies
+    equal the panel's (the deme's frequencies in expectation), ``D = exp(-rho d) D_panel`` and
+    ``r^2 = exp(-2 rho d) r^2_panel``. Panel sites are independent and exchangeable, so given its
+    allele counts a panel's pairing is a uniform permutation and ``E[r^2_panel] = 1/(P - 1)``
+    exactly for sites polymorphic in the panel. Hence (`expected_r2`)::
 
-        E[r^2](d) = c(d)^2 / (P - 1),        c(d) = 1/P + (1 - 1/P) exp(-rho d)
+        E[r^2](d) = exp(-2 rho d) / (P - 1)
 
-    which falls from ``1/(P - 1)`` at ``d = 0`` to the floor ``1/(P^2 (P - 1))`` (chance LD
-    among the panel's haplotypes, present even between chromosomes) with an excess decaying as
-    ``exp(-2 rho d)``: `r2_decay_cm` ``= 50 / rho`` is the distance over which the excess falls
-    by ``e``. A sample of ``K`` founder haplotypes adds the usual ``~1/K`` to the plain r^2.
+    falling from ``1/(P - 1)`` at ``d = 0`` by a factor ``e`` every `r2_decay_cm`
+    ``= 50 / rho`` centimorgans. Sites on different chromosomes are copied independently, so
+    there is no LD between chromosomes beyond sampling. A sample of ``K`` founder haplotypes
+    adds the usual ``~1/K`` to the plain sample r^2.
 
     LD Scores. With ``delta`` sites per Morgan spread evenly and a window of ``W`` Morgans on
     each side, the expected LD Score is (`expected_ld_score`)::
 
-        l = 1 + 2 delta / (P - 1) * integral_0^W c(d)^2 dd
-          = 1 + 2 delta / (P - 1) * [W/P^2 + 2 (1 - 1/P)(1 - e^{-rho W}) / (P rho)
-                                     + (1 - 1/P)^2 (1 - e^{-2 rho W}) / (2 rho)]
-          ~ 1 + delta / (rho P)     (rho W >> 1, P >> 1)
+        l = 1 + 2 delta / (P - 1) * integral_0^W exp(-2 rho d) dd
+          = 1 + delta (1 - exp(-2 rho W)) / (rho (P - 1))
+          ~ 1 + delta / (rho (P - 1))        (rho W >> 1)
 
-    so ``panel_size`` sets the level of r^2 and ``switches_per_morgan`` its reach; the LD Score
-    is roughly the number of sites within ``1/rho`` Morgans divided by ``P``. Use `for_targets`
-    to choose both from a target mean LD Score and decay length. The founders' allele
+    so ``panel_size`` sets the level of r^2 and ``switches_per_morgan`` its reach: the excess
+    LD Score is the number of sites within ``1/rho`` Morgans divided by ``P - 1``. Use
+    `for_targets` to choose both from a target mean LD Score and decay length. The founders' allele
     frequencies are the panel's, multiples of ``1/P``: small panels mean strong LD but a coarse
     frequency spectrum (and rare alleles lost).
 
@@ -74,9 +75,10 @@ class Copying(FounderSpec, kind="copying"):
     ``region_cm`` centimorgans (from each chromosome's start), with independent lognormal
     multipliers ``m_r = exp(sigma Z - sigma^2 / 2)``, ``sigma^2 = log(1 + v^2)`` (mean 1,
     coefficient of variation ``v``). Within a region much longer than the LD window, the excess
-    LD Score ``l - 1`` is about ``delta / (rho m_r P)``: ``1/m_r`` is lognormal with the same
-    ``sigma``, so across regions ``l - 1`` has coefficient of variation ``v`` and its mean is
-    inflated by ``1 + v^2`` (`expected_ld_score` integrates this exactly over the multiplier).
+    LD Score ``l - 1`` is about ``delta / (rho m_r (P - 1))``: ``1/m_r`` is lognormal with the
+    same ``sigma``, so across regions ``l - 1`` has coefficient of variation ``v`` and its mean
+    is inflated by ``1 + v^2`` (`expected_ld_score` averages the windowed formula over the
+    multiplier).
     ``region_cm`` sets the scale of the variation; keep it several times the LD Score window
     (default 5 cM against a 1 cM window), or the window averages the variation away.
 
@@ -168,7 +170,7 @@ class Copying(FounderSpec, kind="copying"):
         p_real = brentq(lambda p: ld(p, rho0) - target, 2.0, hi, xtol=1e-9)
         best = None
         for p in sorted({max(2, math.floor(p_real)), max(2, math.ceil(p_real))}):
-            if ld(p, 0.0) < target or ld(p, 1e12) > target:
+            if ld(p, 0.0) < target:
                 continue                          # no rate reaches the target with this panel
             rho_hi = max(rho0, 1.0)
             while ld(p, rho_hi) > target:
@@ -297,32 +299,31 @@ def _density(map: GenomeMap | None, sites_per_morgan: float | None) -> float:
 
 
 def expected_r2(distance_cm, panel_size: float, switches_per_morgan: float) -> np.ndarray:
-    """``c(d)^2 / (P - 1)`` with ``c(d) = 1/P + (1 - 1/P) exp(-rho d)``, ``d`` in Morgans.
+    """``exp(-2 rho d) / (P - 1)``, with ``d`` the distance in Morgans.
 
     The expected r^2 between two sites of one chromosome within a deme of `Copying` founders
-    (many founders, sites polymorphic in the panel).
+    (many founders, sites polymorphic in the panel); see `Copying`.
     """
-    P = float(panel_size)
     d = np.asarray(distance_cm, dtype=np.float64) / 100.0
-    c = 1.0 / P + (1.0 - 1.0 / P) * np.exp(-switches_per_morgan * d)
-    return c * c / (P - 1.0)
+    return np.exp(-2.0 * switches_per_morgan * d) / (float(panel_size) - 1.0)
 
 
 def _excess(P: float, rho, delta: float, W: float):
-    a, b = 1.0 / P, 1.0 - 1.0 / P
+    """``2 delta / (P - 1) * integral_0^W exp(-2 rho d) dd``, vectorized over ``rho``."""
     rho = np.asarray(rho, dtype=np.float64)
     with np.errstate(divide="ignore", invalid="ignore"):
-        e1 = np.where(rho > 0, -np.expm1(-rho * W) / rho, W)
         e2 = np.where(rho > 0, -np.expm1(-2.0 * rho * W) / (2.0 * rho), W)
-    return 2.0 * delta / (P - 1.0) * (a * a * W + 2.0 * a * b * e1 + b * b * e2)
+    return 2.0 * delta / (P - 1.0) * e2
 
 
 def expected_ld_score(panel_size: float, switches_per_morgan: float, sites_per_morgan: float, *,
                       window_cm: float = 1.0, rate_variation: float = 0.0) -> float:
     """Expected mean LD Score of `Copying` founders within a deme (see `Copying`).
 
-    ``1 + 2 delta / (P - 1) * integral_0^W c(d)^2 dd`` for ``delta = sites_per_morgan`` sites
-    spread evenly and a window of ``W = window_cm / 100`` Morgans on each side. With
+    ``1 + delta (1 - exp(-2 rho W)) / (rho (P - 1))`` for ``delta = sites_per_morgan`` sites
+    spread evenly and a window of ``W = window_cm / 100`` Morgans on each side (the integral
+    approximation of the sum over sites, accurate when sites are dense on the scale
+    ``1 / (2 rho)``; the sum is a little smaller when they are not). With
     ``rate_variation`` the excess is averaged over the lognormal rate multiplier (40-point
     Gauss-Hermite quadrature), assuming regions much longer than the window.
     """
