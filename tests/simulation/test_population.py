@@ -162,21 +162,63 @@ def test_avoid_relatives_runs_through_the_population():
 
 # -- structure ------------------------------------------------------------------------------------
 
-def test_multi_deme_founders_without_structure_warn_and_log():
-    pop = small_population(structure=None)
-    with pytest.warns(UserWarning, match="panmictic"):
-        pop.run(1)
-    assert pop.log[1]["panmictic_from"] == 2
-    assert (pop.individuals.deme[pop.individuals.generation_slice(1)] == 0).all()
+def test_structured_founders_without_a_structure_keep_their_demes():
+    pop = small_population(n=60, demes=3, structure=None)
+    S = pop.structure
+    assert S is not None and S.sizes == (60, 60, 60) and S.migration is None
+    assert S.names == ("deme0", "deme1", "deme2") and S.coords is None
+    assert pop.log[0]["inferred_structure"] == S.to_dict()
     with warnings.catch_warnings():
         warnings.simplefilter("error")
-        pop.run(1)
-    assert pop.log[2]["panmictic_from"] is None
-    single = small_population(demes=1, structure=None)
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        single.run(1)
-    assert single.log[1]["panmictic_from"] is None
+        pop.run(2)
+    ind = pop.individuals
+    later = ind.generation > 0
+    np.testing.assert_array_equal(ind.deme[later], ind.deme[ind.mother[later]])   # no migration
+    assert np.bincount(ind.deme[ind.generation_slice(-1)]).tolist() == [60, 60, 60]
+    assert pop.spec()["structure"] is None                                      # inferred again
+    assert small_population(demes=1, structure=None).structure is None
+    assert small_population(structure=None).log[0]["inferred_structure"]["names"] == ["deme0", "deme1"]
+    # pooling stays possible, explicitly
+    pop.run(1, structure=psg.Structure.panmictic(180), deme_map=0)
+    assert (ind.deme[ind.generation_slice(-1)] == 0).all()
+    with pytest.raises(ValueError, match="keep their demes"):
+        psg.Population(genome=psg.GenomeMap.uniform(100), deme_map=[0, 0],
+                       founders=psg.founders.Structured.islands(2, n=10, fst=0.1))
+
+
+def test_inferred_structure_carries_grid_coordinates_and_admixed_demes():
+    genome = psg.GenomeMap.uniform(200)
+    grid = psg.Population(genome=genome, seed=1,
+                          founders=psg.founders.Structured.grid(2, 3, n=10, fst_by_level=[0.02, 0.01]))
+    S = grid.structure
+    ref = psg.Structure.grid(2, 3, n=10, m=0.0)
+    assert S.names == ref.names and S.sizes == ref.sizes
+    np.testing.assert_array_equal(S.coords, ref.coords)
+    np.testing.assert_array_equal(grid.coords(0), ref.coords)
+    grid.run(1)
+    np.testing.assert_array_equal(grid.coords(1), ref.coords)
+    adm = psg.Population(genome=genome, seed=1, founders=psg.founders.Structured.islands(
+        2, n=20, fst=0.1, admixture=("dirichlet", 1.0), n_admixed=12)).run(1)
+    assert adm.structure.names == ("deme0", "deme1", "admixed")
+    assert adm.structure.sizes == (20, 20, 12)
+    assert np.bincount(adm.individuals.deme[adm.individuals.generation_slice(1)]).tolist() == [20, 20, 12]
+
+
+def test_deme_names_must_agree_unless_mapped():
+    founders = psg.founders.Structured.grid(2, 2, n=20, fst_by_level=[0.02])
+    genome = psg.GenomeMap.uniform(200)
+    psg.Population(genome=genome, founders=founders, structure=psg.Structure.grid(2, 2, n=20, m=0.1))
+    with pytest.raises(ValueError, match=r"(?s)x0y0, x1y0.*deme0, deme1, deme2, deme3"):
+        psg.Population(genome=genome, founders=founders, structure=psg.Structure.islands(4, n=20, m=0.1))
+    pop = psg.Population(genome=genome, founders=founders, structure=psg.Structure.islands(4, n=20, m=0.1),
+                         deme_map=[0, 1, 2, 3], seed=1).run(1)
+    assert pop.log[1]["deme_map"] == [0, 1, 2, 3]
+    unnamed = psg.Structure(sizes=(20, 20, 20, 20))                 # carries no names: by index
+    pop.run(1, structure=unnamed)
+    pop.run(1, structure=psg.Structure.grid(2, 2, n=20, m=0.0))     # previous had no names either
+    with pytest.raises(ValueError, match="name their 4 demes, differently"):
+        pop.run(1, structure=psg.Structure.islands(4, n=20, m=0.0))
+    pop.run(1, structure=psg.Structure.islands(4, n=20, m=0.0), deme_map=list(range(4)))
 
 
 def test_founder_and_structure_demes_must_line_up():
@@ -397,3 +439,41 @@ def test_spec_needs_a_founder_spec():
         spec = small_population().spec()
         spec["history"] = [{"op": "explode"}]
         psg.Population.from_spec(spec)
+
+
+# -- genotype retention ---------------------------------------------------------------------------
+
+def test_keep_genotypes_sets_retention_and_errors_name_it(caplog):
+    dense = small_population(n=40, demes=1, linked=False, traits=simple_arch(n_causal=20),
+                             generations=3)
+    assert dense.keep_genotypes is None and dense.genotypes_available() == [2, 3]
+    with pytest.raises(MissingDataError, match=r"generation\(s\) \[1\].*keep_genotypes=None.*latest 2"):
+        dense.cohort(generation=1).genotypes
+    with pytest.raises(MissingDataError, match="keep_genotypes"):
+        dense.cohort(generation=0).view(np.arange(5))
+    with pytest.raises(MissingDataError, match="keep_genotypes"):
+        dense.truth(dense.individuals.generation_slice(1), current_freq=True)
+    assert dense.truth(current_freq=True).genic_current is not None
+    with caplog.at_level("WARNING"):
+        kept, _, _ = dense.cohort(generations=[2, 3]).with_parents()
+        dense.add_trait("z", psg.Noise(var=1.0))
+    assert kept.generations == [3]
+    lines = [r.getMessage() for r in caplog.records]
+    assert any(m.startswith("with_parents") and "keep_genotypes" in m for m in lines)
+    assert any(m.startswith("add_trait") and "keep_genotypes" in m for m in lines)
+    full = small_population(n=40, demes=1, linked=False, keep_genotypes="all", generations=3)
+    assert full.genotypes_available() == [0, 1, 2, 3] and full.genome.keep_last is None
+    three = small_population(n=40, demes=1, linked=False, keep_genotypes=3, generations=3)
+    assert three.genotypes_available() == [1, 2, 3]
+    mosaic = small_population(n=40, demes=1, keep_genotypes=2, generations=3)
+    assert mosaic.genome.mosaic_cache == 2 and mosaic.genotypes_available() == [0, 1, 2, 3]
+    assert small_population(n=40, demes=1, keep_genotypes="all").genome.mosaic_cache == 3
+    for bad in (0, -1, "some", 1.5, True):
+        with pytest.raises(ValueError, match="keep_genotypes"):
+            small_population(n=20, demes=1, keep_genotypes=bad)
+    with pytest.raises(ValueError, match="not both"):
+        small_population(n=20, demes=1, linked=False, keep_genotypes=2,
+                         storage_options={"keep_last": 1})
+    spec = three.spec()
+    assert spec["keep_genotypes"] == 3
+    assert psg.Population.from_spec(spec).genotypes_available() == [1, 2, 3]

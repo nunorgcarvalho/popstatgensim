@@ -37,16 +37,20 @@ stream                              draws
 
 Structure and deme numbering
 ----------------------------
-Without a `Structure` the population is one deme whose size is kept constant: every adult
-mates in deme 0 and every child is born in deme 0 (founder demes, if any, are then only a
-label of generation 0). Because that silently turns structured founders into a panmictic
-population, the first generation made that way records ``log[g]["panmictic_from"]`` (the number
-of demes that were merged) and one ``UserWarning`` is issued. With a structure, each deme produces exactly ``sizes[k]`` children per
-generation.
+Without a `Structure`, founders in several demes keep them: the population infers a structure
+with the founders' deme counts as sizes, no migration, the founders' deme names and, when every
+founder deme has ``x``/``y`` coordinates, those coordinates (recorded in
+``log[0]["inferred_structure"]``; admixed founders are a deme like any other). Founders in one
+deme without a structure make one deme whose size is kept constant. With a structure, each deme
+produces exactly ``sizes[k]`` children per generation; to pool structured founders into one deme,
+pass ``structure=Structure.panmictic(n), deme_map=0``.
 
 The structure (and the mating model) may be replaced at any `run`; the replacement stays in
 force for later runs. Adults' birth demes are carried onto the new structure's demes **by
-index** when the two have the same number of demes. When the numbers differ (and also at
+index** when the two have the same number of demes and, where both carry deme names (founders
+always do; a structure does when it has ``names``, as every preset has), the same names in the
+same order; a mismatch of names is an error that shows both lists, unless ``deme_map`` is given.
+When the numbers differ (and also at
 construction, when the founders have a different number of demes than the structure, e.g.
 `founders.Structured` with admixture, whose admixed founders form an extra last deme) an explicit
 ``deme_map`` is required:
@@ -64,19 +68,23 @@ children are born in the new numbering. Deme-indexed state follows the index: a 
 any structure, and ``Field(on="deme")`` reads the coordinates of the structure in force when a
 generation was born (the field itself is a fixed function of position).
 
-Storage
--------
+Storage and genotype retention
+------------------------------
 ``storage="auto"`` keeps a `MosaicStore` for a linked map and a `DenseStore` for an unlinked one
-(``"mosaic"`` or ``"dense"`` force one; ``storage_options`` go to the store). A dense store keeps
-only the latest two generations' genotypes by default (``storage_options={"keep_last": None}``
-keeps all); a mosaic store can decode every generation.
+(``"mosaic"`` or ``"dense"`` force one; ``storage_options`` go to the store). ``keep_genotypes``
+says how many generations' genotypes are kept: ``None`` is the store's default (a mosaic store
+keeps everything; a dense store the latest 2 generations), an int keeps the latest that many,
+``"all"`` keeps everything. A mosaic store keeps every transmission record, so every generation
+stays decodable whatever the setting; there an int sets how many recent generations' composed
+mosaics stay cached (``mosaic_cache``), a memory/speed trade-off. Operations that need dropped
+genotypes (a cohort's genotypes, ``Cohort.with_parents``, `add_trait`, ``truth(current_freq=True)``)
+raise or log a message that names ``keep_genotypes``.
 """
 
 from __future__ import annotations
 
 import logging
 import time
-import warnings
 from typing import Any, Callable, Iterable, Mapping
 
 import numpy as np
@@ -125,6 +133,12 @@ def _as_spec(x, cls, what: str):
     if isinstance(x, Mapping):
         return cls.from_dict(x)
     raise TypeError(f"{what} must be a {cls.__name__} (or a dict for one), got {type(x).__name__}")
+
+
+def _show_names(names, limit: int = 12) -> str:
+    names = list(names)
+    shown = ", ".join(map(str, names[:limit]))
+    return f"[{shown}{', ...' if len(names) > limit else ''}] ({len(names)})"
 
 
 class _DemeMap:
@@ -178,6 +192,9 @@ class _DemeMap:
 class Population:
     """A forward-time simulation of one population (design section 9).
 
+    ``pop.map`` is the `GenomeMap` given as ``genome=``; ``pop.genome`` is the `GenomeStore` that
+    holds every individual's genome on it.
+
     Parameters
     ----------
     genome : GenomeMap
@@ -198,9 +215,13 @@ class Population:
         Genome store; ``"auto"`` is mosaic for a linked map, dense for an unlinked one.
     storage_options : dict, optional
         Passed to the store (``mosaic_cache``, ``keep_last``, ``track_origin``, ...).
+    keep_genotypes : None, int or "all"
+        Generations whose genotypes are kept (see the module docstring): None the store's
+        default (mosaic: all; dense: the latest 2), an int the latest that many, ``"all"``
+        everything.
     deme_map : optional
-        How the founders' demes map onto ``structure``'s demes, when their numbers differ (see
-        the module docstring); used by the first `run`.
+        How the founders' demes map onto ``structure``'s demes, when their numbers or names
+        differ (see the module docstring); used by the first `run`.
 
     Attributes
     ----------
@@ -217,7 +238,8 @@ class Population:
     mating : Mating
         The mating model in force.
     structure : Structure or None
-        The structure in force.
+        The structure in force (inferred from the founders when they have several demes and
+        none was given).
     log : list of dict
         ``log[g]`` is the record of generation ``g``: migration, mating and trait-engine
         diagnostics, recorder outputs and per-stage timing (plain JSON values).
@@ -226,7 +248,8 @@ class Population:
     def __init__(self, genome: GenomeMap, founders, traits: Architecture | None = None,
                  mating: Mating | None = None, structure: Structure | None = None,
                  seed: int | None = None, storage: str = "auto",
-                 storage_options: Mapping[str, Any] | None = None, deme_map=None) -> None:
+                 storage_options: Mapping[str, Any] | None = None, deme_map=None,
+                 keep_genotypes: int | str | None = None) -> None:
         t0 = time.perf_counter()
         if not isinstance(genome, GenomeMap):
             raise TypeError(f"genome must be a GenomeMap, got {type(genome).__name__}")
@@ -236,11 +259,13 @@ class Population:
             raise ValueError(f"storage must be 'auto', 'mosaic' or 'dense', got {storage!r}")
         self.storage = ("dense" if genome.unlinked else "mosaic") if storage == "auto" else storage
         self.storage_options = dict(storage_options or {})
+        self.keep_genotypes = keep_genotypes
+        store_options = self._retention_options(keep_genotypes)
         traits = Architecture() if traits is None else _as_spec(traits, Architecture, "traits")
         self.mating = Mating() if mating is None else _as_spec(mating, Mating, "mating")
         self.structure = _as_spec(structure, Structure, "structure")
-        self._stage_hook: Callable[[str, int], None] | None = None
-        self._warned_panmixia = False
+        given_structure = self.structure
+        self._stage_hook: Callable[[str, int, float], None] | None = None
 
         # -- founders --------------------------------------------------------------------------
         if isinstance(founders, Founders):
@@ -255,7 +280,14 @@ class Population:
             raise ValueError(f"founders have {f.n_sites} sites but the map has {genome.n_sites}")
         self.founders = f
         self._numbering = max(f.n_demes, int(f.deme.max()) + 1 if f.deme.size else 1)
+        self._deme_names: list[str] | None = list(f.deme_names[: self._numbering])
         self._pending_map = None
+        inferred = None
+        if self.structure is None and self._numbering > 1:
+            if deme_map is not None:
+                raise ValueError("deme_map maps the founders' demes onto a structure; without "
+                                 "structure= the founders keep their demes (no map needed)")
+            self.structure = inferred = self._infer_structure(f)
         if self.structure is not None:
             self._pending_map = self._check_numbering(self.structure, deme_map, "the founders")
         elif deme_map is not None:
@@ -263,7 +295,7 @@ class Population:
         t_founders = time.perf_counter() - t0
 
         # -- genome and tables -----------------------------------------------------------------
-        self.genome = make_store(genome, f.haplotypes, self.storage, **self.storage_options)
+        self.genome = make_store(genome, f.haplotypes, self.storage, **store_options)
         self.individuals = Individuals()
         self.unions = Unions()
         self.individuals.append(sex=self._founder_sex(f), mother=-1, father=-1, union=-1,
@@ -283,7 +315,7 @@ class Population:
         self._initial = {
             "traits": traits.to_dict(),
             "mating": self.mating.to_dict(),
-            "structure": None if self.structure is None else self.structure.to_dict(),
+            "structure": None if given_structure is None else given_structure.to_dict(),
             "deme_map": _jsonable(deme_map),
         }
         self.history: list[dict] = []
@@ -295,11 +327,47 @@ class Population:
                          "deme_names": list(f.deme_names),
                          "deme_sizes": np.bincount(f.deme, minlength=f.n_demes).tolist()},
             "traits": self.architecture.diagnostics.get(0, {}),
+            "inferred_structure": None if inferred is None else inferred.to_dict(),
             "timing": {"founders": t_founders, "realize": t_realize,
                        "traits": time.perf_counter() - t2},
         })
 
     # -- construction helpers -------------------------------------------------------------------
+
+    def _retention_options(self, keep) -> dict:
+        """Store options for ``keep_genotypes`` merged into ``storage_options``."""
+        opts = dict(self.storage_options)
+        if keep is None:
+            return opts
+        if not (keep == "all" or (isinstance(keep, (int, np.integer)) and not isinstance(keep, bool)
+                                  and keep >= 1)):
+            raise ValueError(f"keep_genotypes must be None, a positive int or 'all', got {keep!r}")
+        key = "keep_last" if self.storage == "dense" else "mosaic_cache"
+        if key in opts:
+            raise ValueError(f"give keep_genotypes or storage_options[{key!r}], not both")
+        if self.storage == "dense":
+            opts["keep_last"] = None if keep == "all" else int(keep)
+        elif keep != "all":
+            opts["mosaic_cache"] = int(keep)
+        return opts
+
+    def _infer_structure(self, f: Founders) -> Structure:
+        """The founders' demes as a structure: their counts, no migration, their names and
+        (when every deme has them) their coordinates."""
+        D = self._numbering
+        sizes = tuple(int(c) for c in np.bincount(f.deme, minlength=D))
+        names = tuple(self._deme_names)
+        coords = None
+        if "x" in f.attrs and "y" in f.attrs:
+            xy = np.full((D, 2), np.nan)
+            pts = np.column_stack([f.attrs["x"], f.attrs["y"]]).astype(np.float64)
+            for k in range(D):
+                sel = (f.deme == k) & np.all(np.isfinite(pts), axis=1)
+                if sel.any():
+                    xy[k] = pts[sel].mean(axis=0)
+            coords = xy if np.all(np.isfinite(xy)) else None
+        return Structure(sizes=sizes, names=names if len(set(names)) == D else None,
+                         coords=coords)
 
     def _founder_sex(self, f: Founders) -> np.ndarray:
         """Exactly half male per founder deme (stream ``("sex", 0, deme)``)."""
@@ -350,6 +418,14 @@ class Population:
                     f"of the {d_old} old demes goes: an int array of new deme indices (merge or "
                     "embed), an int (everyone to one deme), or a (old, new) array of "
                     "probabilities (split)")
+            old = self._deme_names
+            if S.names is not None and old is not None and tuple(old) != tuple(S.names):
+                raise ValueError(
+                    f"{who} and the structure both name their {d_new} demes, differently:\n"
+                    f"  {who}: {_show_names(old)}\n  structure: {_show_names(S.names)}\n"
+                    "demes carry over by index only when the names agree; rename them, or pass "
+                    "deme_map= to state the correspondence (deme_map=list(range(D)) keeps the "
+                    "order)")
             return None
         return _DemeMap(deme_map, d_old, d_new)
 
@@ -488,17 +564,6 @@ class Population:
         t = time.perf_counter()
         rows = self.individuals.generation_slice(-1)
         birth = None
-        collapsed = None
-        if S is None and self._numbering > 1:
-            # several demes meet no structure: everyone mates in one deme from here on
-            collapsed = self._numbering
-            if not self._warned_panmixia:
-                self._warned_panmixia = True
-                warnings.warn(
-                    f"the adults of generation {g - 1} live in {self._numbering} demes but there is "
-                    f"no Structure: generation {g} onwards is one panmictic deme of constant size. "
-                    "Pass structure= (e.g. Structure.islands(k, n, m=0)) to keep the demes; "
-                    "recorded as log[g]['panmictic_from']", stacklevel=3)
         if S is not None:
             birth = np.asarray(self.individuals.deme[rows])
             if dmap is not None:
@@ -519,6 +584,7 @@ class Population:
         coords = None if S is None or S.coords is None else np.asarray(S.coords, dtype=np.float64)
         self._coords.append(coords)
         self._numbering = 1 if S is None else S.n_demes
+        self._deme_names = None if S is None or S.names is None else list(S.names)
         self._offspring_attrs(g, new, res, coords)
         t = self._stage("tables", g, t, timing)
         # (4) traits
@@ -527,7 +593,6 @@ class Population:
         entry = {
             "generation": g, "n": int(new.stop - new.start),
             "structure": None if S is None else {"n_demes": S.n_demes, "n": S.n},
-            "panmictic_from": collapsed,
             "deme_map": None if dmap is None else dmap.to_json(),
             "migration": self._migration_log(ctx, S),
             "mating": res.diagnostics,
@@ -617,11 +682,39 @@ class Population:
                              "correlations": [c.to_dict() for c in cors]})
         self.log[-1].setdefault("added_traits", {})[name] = {"evaluated": done, "skipped": skipped}
         if skipped:
-            log.warning("add_trait(%r): generations %s have no genotypes left and stay undefined",
-                        name, skipped)
+            log.warning("add_trait(%r): generations %s have no genotypes left (%s) and stay "
+                        "undefined", name, skipped, self._retention_text())
         return self
 
     # -- reading --------------------------------------------------------------------------------
+
+    def _retention_text(self) -> str:
+        if self.storage == "dense" and self.genome.keep_last is not None:
+            rule = f"the dense store keeps the latest {self.genome.keep_last} generations"
+        else:
+            rule = "every generation is kept"
+        return (f"keep_genotypes={self.keep_genotypes!r}: {rule}; construct the Population with "
+                "keep_genotypes='all' or a larger int to keep more")
+
+    def genotypes_available(self) -> list[int]:
+        """Generations whose genotypes can still be decoded."""
+        ind = self.individuals
+        return [g for g in range(ind.n_generations)
+                if self.genome.has_genotypes(ind.generation_slice(g))]
+
+    def require_genotypes(self, individuals, what: str = "this operation") -> None:
+        """Raise `MissingDataError` naming ``keep_genotypes`` if any of ``individuals`` (global
+        indices, a slice or a mask) belongs to a generation whose genotypes were dropped."""
+        ind = self.individuals
+        idx = np.arange(ind.n)[individuals] if isinstance(individuals, slice) else np.asarray(individuals)
+        if idx.dtype == bool:
+            idx = np.flatnonzero(idx)
+        if idx.size == 0 or self.genome.has_genotypes(idx):
+            return
+        have = set(self.genotypes_available())
+        gone = sorted(set(np.asarray(ind.generation)[idx].tolist()) - have)
+        raise MissingDataError(f"{what} needs the genotypes of generation(s) {gone}, which are no "
+                               f"longer kept ({self._retention_text()})")
 
     def cohort(self, generation: int | None = None, *, generations=None, idx=None):
         """A `Cohort`: one generation (default the latest), several, or explicit indices.
@@ -656,6 +749,9 @@ class Population:
         to add (uses the pedigree)."""
         if not self.architecture.spec.traits:
             raise MissingDataError("the population has no traits")
+        if current_freq:
+            rows = self.individuals.generation_slice(-1) if individuals is None else individuals
+            self.require_genotypes(rows, "truth(current_freq=True)")
         return self.architecture.truth(self.values, individuals, trait, store=self.genome,
                                        current_freq=current_freq,
                                        pedigree=self.pedigree if relatives else None,
@@ -682,6 +778,7 @@ class Population:
             "seed": self.seed,
             "storage": self.storage,
             "storage_options": _jsonable(dict(self.storage_options)),
+            "keep_genotypes": _jsonable(self.keep_genotypes),
             "history": [dict(h) for h in self.history],
         }
 
@@ -696,7 +793,7 @@ class Population:
                   structure=None if d.get("structure") is None else Structure.from_dict(d["structure"]),
                   seed=d["seed"], storage=d.get("storage", "auto"),
                   storage_options=d.get("storage_options") or None,
-                  deme_map=d.get("deme_map"))
+                  deme_map=d.get("deme_map"), keep_genotypes=d.get("keep_genotypes"))
         for op in d.get("history", []):
             kind = op.get("op")
             if kind == "run":
