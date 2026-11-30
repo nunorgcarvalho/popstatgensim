@@ -341,7 +341,8 @@ class Founders:
     deme: np.ndarray                  # (n,) int32 leaf-group index, 0 when unstructured
     deme_names: list[str]
     freq: np.ndarray                  # (M,) float64 reference allele frequencies (see below)
-    attrs: dict[str, np.ndarray]      # optional per-founder columns
+    attrs: dict[str, np.ndarray]      # optional per-founder columns (1-D each): "x", "y", "ancestry_<deme>", ...
+    site_attrs: dict[str, np.ndarray] # optional per-site columns of length M, e.g. Copying's "switch_rate"
 
 class FounderSpec(Spec):
     def generate(self, map: GenomeMap, rng) -> Founders
@@ -524,6 +525,21 @@ within each mating deme. The fitted UK presets (`"uk_1970"`: the partner surviva
 offspring pmf derived in `notebooks/alpha/fit_uk_mating.ipynb`) ship with their derivation in the
 docstring.
 
+As implemented (`mating/`): `Mating` also has `forbid_cycles` (default true) and `repair_window`
+(default 32 rank positions, fixed). `Offspring` kinds are `equal`, `poisson` and `pmf`; fertility
+weights scale each pair's expected count before the draw; `pmf(f, retarget=True)` tilts `f` to the
+mean the deme's quota forces so that the repair only absorbs noise. `avoid_relatives=d` forbids
+pairs with pedigree kinship ≥ 2^-(d+1), measured against a base generation ceil(d/2) generations
+above the adults. Round sizes are `q[k] × min(n_f, n_m)`, stochastically rounded, so small demes
+are unbiased. `Assortment(standardize="population"|"deme")`; its docstring gives the realized
+correlation for each when deme means differ. Demes that cannot form a pair are pooled (their
+unions get `union_deme = -1`), every deme still produces exactly its quota, and the event is in
+`diagnostics["pooled"]`. Streams: `("migration", g)`, `("mating", g, deme)`, `("sex", g, deme)`,
+with deme key D for a pooled group; `ctx.generation` is the offspring generation's index.
+`MatingResult` holds the union rows (`union_mother`, `union_father`, `union_round`,
+`union_deme`), the per-offspring arrays (`mother`, `father`, `union`, `sex`, `deme`),
+`diagnostics`, and `append_to(individuals, unions)`.
+
 ```python
 class Mating(Spec):
     def pair(self, ctx: MatingContext) -> MatingResult
@@ -600,8 +616,11 @@ ibd_kinship(cohort) / pedigree_kinship(cohort) -> sparse matrix          # exact
 GRM:       K (n, n), n_sites, individuals, label
 SumStats:  site (m,), chrom, pos_bp, beta, se, z, n (per site), freq, design, trait, a1/a2 conventions
 LDScores:  site, l2 (m,) or (m, n_annot), m_total, m_common (5-50% MAF count), window_cm, n_ref
-LDBlocks:  list of (site slice, (w, w) float32 r), n_ref
+LDBlocks:  site (m,), freq (m,) panel allele frequencies, blocks: list of (slice into site, (w, w) float32 r), n_ref
 ```
+
+The records live in `cohort/records.py` with `subset`, `intersect(*records)` on the site index,
+`save`/`load` (`.npz`), `GRM.to_gcta` / `from_gcta` and `SumStats.to_ldsc`.
 
 Conventions: effect allele is allele 1 (the allele counted by the dosage), named `"A"`, with other
 allele `"C"`, and site names `"s{index}"`, wherever a file format or Falconer needs strings.
@@ -662,6 +681,13 @@ Conventions the wrappers enforce (each is tested against a direct computation):
   `M_5_50` is passed when the user asks for the common-variant convention;
 - GREML gets an intercept by default and GRMs as dense float arrays; indefinite components (the
   RDR cross term) are passed to a solver that supports them.
+
+As implemented: `greml` defaults to Falconer's direct solver in double precision (exact traces,
+deterministic fits; pass `solver="chol"` for large n), and names parameters by GRM label
+(`var_<label>`, `h2_<label>`, `rg_<label>_<t>_<u>`, ...). `he` defaults to an exact sandwich
+standard error (the block jackknife overestimated it by about 28% in calibration and remains as
+`se="jackknife"`). `prscs` uses the median N when it varies across sites and offers
+`by_chromosome=True`; `PolygenicScore.evaluate` works on arrays as well as cohorts.
 
 `estimators/registry.py` holds `register(name, fn, requires=...)` and `available()`; an entry says
 which records an estimator consumes (`"grm"`, `"sumstats"`, `"ld_scores"`, `"ld_blocks"`,

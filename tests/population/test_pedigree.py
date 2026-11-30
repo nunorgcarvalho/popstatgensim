@@ -416,10 +416,13 @@ def test_per_query_cost_does_not_blow_up_with_n():
     for n in (400, 1600):
         p = random_pedigree(n_per_gen=n, n_gen=3, seed=4)
         pairs = enumerate_class(p, "full_siblings")[:40]
-        t0 = time.perf_counter()
-        for a, b in pairs:
-            p.relate(a, b)
-        timings[n] = (time.perf_counter() - t0) / len(pairs)
+        best = np.inf
+        for _ in range(5):          # best of 5: wall-clock noise on a shared node only adds time
+            t0 = time.perf_counter()
+            for a, b in pairs:
+                p.relate(a, b)
+            best = min(best, time.perf_counter() - t0)
+        timings[n] = best / len(pairs)
     assert timings[1600] < 4 * timings[400]
 
 

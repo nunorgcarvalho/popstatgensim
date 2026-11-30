@@ -1,0 +1,173 @@
+"""Native Haseman-Elston regression: exact moments, jackknife over individuals, calibration."""
+
+import json
+
+import numpy as np
+import pytest
+
+from helpers import estimator_sims as S
+
+from popstatgensim.cohort import GRM
+from popstatgensim.estimators import he
+
+
+def _reference(y, Ks, C, diagonal, block):
+    """Dense O(n^2) per-pair reference of he(): estimates and delete-a-block jackknife SEs."""
+    n = len(y)
+    C1 = np.ones((n, 1)) if C is None else np.column_stack([np.ones(n), C])
+    Q, _ = np.linalg.qr(C1)
+    P = np.eye(n) - Q @ Q.T
+    r = P @ y
+    tests = [K if diagonal else K - np.diag(np.diag(K)) for K in Ks] + [np.eye(n)]
+    models = list(Ks) + [np.eye(n)]
+    Wq = [np.outer(r, r) * A for A in tests]
+    WM = [[(P @ A @ P) * B for B in models] for A in tests]
+
+    def solve(keep):
+        sel = np.ix_(keep, keep)
+        q = np.array([W[sel].sum() for W in Wq])
+        M = np.array([[W[sel].sum() for W in row] for row in WM])
+        th = np.linalg.solve(M, q)
+        return np.concatenate([th, th[:-1] / th.sum(), [th[:-1].sum() / th.sum()]])
+
+    est = solve(np.ones(n, bool))
+    B = block.max() + 1
+    jk = np.array([solve(block != b) for b in range(B)])
+    se = np.sqrt((B - 1) / B * ((jk - jk.mean(0)) ** 2).sum(0))
+    return est, se
+
+
+@pytest.fixture(scope="module")
+def small():
+    rng = np.random.default_rng(21)
+    n, m = 90, 300
+    G, p = S.genotypes(rng, n, m)
+    X = S.standardize(G, p)
+    Xa, Xb = X[:, :150], X[:, 150:]
+    y = S.phenotype(rng, [Xa, Xb], [0.4, 0.2], 0.4) + 1.0
+    C = rng.standard_normal((n, 2))
+    return S.grm(Xa, "a"), S.grm(Xb, "b"), y + C @ [0.5, -0.3], C
+
+
+@pytest.mark.parametrize("diagonal", [False, True])
+@pytest.mark.parametrize("with_cov", [False, True])
+def test_matches_dense_reference(small, diagonal, with_cov):
+    Ka, Kb, y, C = small
+    C = C if with_cov else None
+    r = he(y, [Ka, Kb], covariates=C, diagonal=diagonal, se="jackknife", n_blocks=9, chunk_rows=17)
+    block = np.arange(len(y)) * 9 // len(y)
+    est, se = _reference(y, [Ka.K, Kb.K], C, diagonal, block)
+    names = ["var_a", "var_b", "var_e", "h2_a", "h2_b", "h2"]
+    assert list(r.params) == names
+    assert np.allclose([r.params[k][0] for k in names], est, rtol=1e-9, atol=1e-12)
+    assert np.allclose([r.params[k][1] for k in names], se, rtol=1e-8, atol=1e-12)
+    assert r.diagnostics["n_blocks"] == 9 and r.diagnostics["diagonal"] is diagonal
+    assert r.diagnostics["n_covariates"] == (3 if with_cov else 1)
+    json.dumps(r.to_dict())
+
+
+@pytest.mark.parametrize("diagonal", [False, True])
+def test_sandwich_matches_dense_reference(small, diagonal):
+    """Cov(theta) = M^-1 Cov(q) M^-T with Cov(q_a, q_b) = 2 tr(P A_a P V P A_b P V)."""
+    Ka, Kb, y, C = small
+    n = len(y)
+    r = he(y, [Ka, Kb], covariates=C, diagonal=diagonal)
+    C1 = np.column_stack([np.ones(n), C])
+    Q, _ = np.linalg.qr(C1)
+    P = np.eye(n) - Q @ Q.T
+    Ks = [Ka.K, Kb.K]
+    tests = [K if diagonal else K - np.diag(np.diag(K)) for K in Ks] + [np.eye(n)]
+    models = Ks + [np.eye(n)]
+    M = np.array([[np.trace(P @ A @ P @ B) for B in models] for A in tests])
+    th = np.array([r.params[k][0] for k in ("var_a", "var_b", "var_e")])
+    V = sum(t * B for t, B in zip(th, models))
+    Cq = np.array([[2 * np.trace(P @ A @ P @ V @ P @ B @ P @ V) for B in tests] for A in tests])
+    cov = np.linalg.inv(M) @ Cq @ np.linalg.inv(M).T
+    assert np.allclose(r.diagnostics["cov_theta"], cov, rtol=1e-8)
+    assert np.allclose([r.params[k][1] for k in ("var_a", "var_b", "var_e")], np.sqrt(np.diag(cov)))
+    # delta method for h2_a = var_a / total
+    tot = th.sum()
+    g = np.array([1 / tot - th[0] / tot**2, -th[0] / tot**2, -th[0] / tot**2])
+    assert r.params["h2_a"][1] == pytest.approx(np.sqrt(g @ cov @ g))
+    assert r.diagnostics["se"] == "sandwich"
+
+
+def test_groups_stay_in_one_block(small):
+    Ka, _, y, _ = small
+    n = len(y)
+    rng = np.random.default_rng(0)
+    groups = rng.permutation(np.repeat(np.arange(n // 3), 3))       # families of three, shuffled
+    r = he(y, Ka, groups=groups, se="jackknife", n_blocks=10)
+    _, code = np.unique(groups, return_inverse=True)
+    block = code * 10 // (n // 3)
+    est, se = _reference(y, [Ka.K], None, False, block)
+    assert np.allclose([r.params[k][0] for k in ("var_a", "var_e")], est[:2])
+    assert np.allclose([r.params[k][1] for k in ("var_a", "var_e")], se[:2])
+
+
+def test_single_grm_is_classic_cross_product_regression(small):
+    """One GRM, intercept only: var_snp is the no-intercept regression of r_i r_j on K_ij (i<j)
+    corrected for the projection; check against that regression to O(1/n)."""
+    Ka, _, y, _ = small
+    r = he(y, Ka)
+    yc = y - y.mean()
+    iu = np.triu_indices(len(y), 1)
+    x, z = Ka.K[iu], np.outer(yc, yc)[iu]
+    slope = (x @ z) / (x @ x)
+    assert r.params["var_a"][0] == pytest.approx(slope, abs=0.1 * r.params["var_a"][1])
+
+
+def test_missing_values_and_validation(small):
+    Ka, Kb, y, _ = small
+    y2 = y.copy()
+    y2[[3, 50]] = np.nan
+    r = he(y2, [Ka, Kb])
+    keep = np.isfinite(y2)
+    r_ref = he(y[keep], [Ka.subset(Ka.individuals[keep]), Kb.subset(Kb.individuals[keep])])
+    assert r.params["var_a"] == pytest.approx(r_ref.params["var_a"])
+    assert r.diagnostics["n_used"] == len(y) - 2 and "dropped" in r.messages[0]
+    with pytest.raises(ValueError, match="one phenotype"):
+        he(np.column_stack([y, y]), Ka)
+    with pytest.raises(ValueError, match="individuals"):
+        he(y[:-1], Ka)
+
+
+def test_agrees_with_greml():
+    pytest.importorskip("falconer")
+    from popstatgensim.estimators import greml
+
+    rng = np.random.default_rng(23)
+    G, p = S.genotypes(rng, 800, 1600)
+    X = S.standardize(G, p)
+    y = S.phenotype(rng, [X], [0.5], 0.5)
+    K = S.grm(X)
+    a, b = he(y, K, truth={"var_snp": 0.5}), greml(y, K)
+    for name in ("var_snp", "var_e", "h2_snp"):
+        assert abs(a.params[name][0] - b.params[name][0]) < 5 * a.params[name][1], name
+    # HE is less efficient than REML
+    assert a.params["var_snp"][1] > b.params["var_snp"][1]
+    assert a.compare()[0][0] == "var_snp"
+
+
+@pytest.mark.slow
+def test_standard_errors_are_calibrated():
+    """Over replicate phenotypes on one GRM: the mean sandwich SE matches the SD of the
+    estimates; the jackknife over individuals is conservative (documented), never small."""
+    rng = np.random.default_rng(29)
+    n, m, R = 500, 1000, 300
+    G, p = S.genotypes(rng, n, m)
+    X = S.standardize(G, p)
+    K = GRM(X @ X.T / m, m)
+    est, se_sw, se_jk = [], [], []
+    for _ in range(R):
+        y = S.phenotype(rng, [X], [0.5], 0.5)
+        r = he(y, K)
+        est.append(r.params["var_snp"][0])
+        se_sw.append(r.params["var_snp"][1])
+        se_jk.append(he(y, K, se="jackknife", n_blocks=50).params["var_snp"][1])
+    est = np.array(est)
+    sd = est.std(ddof=1)
+    # the SD of R = 300 estimates is known to ~4%; 20% is 5 of its standard errors
+    assert np.mean(se_sw) == pytest.approx(sd, rel=0.2)
+    assert np.mean(se_jk) > 0.8 * sd
+    assert abs(est.mean() - 0.5) < 5 * sd / np.sqrt(R)
