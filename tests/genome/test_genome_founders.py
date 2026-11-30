@@ -50,6 +50,21 @@ def test_from_packed_masks_padding(alleles):
         FounderHaplotypes.from_packed(bits, 70)
 
 
+def test_from_packed_without_copy_takes_ownership(alleles):
+    bits = np.packbits(alleles, axis=1)
+    bits[:, -1] |= 0x07                         # garbage in the padding bits
+    p = FounderHaplotypes.from_packed(bits, 61, copy=False)
+    assert np.shares_memory(p._bits, bits)
+    assert not bits.flags.writeable             # ownership: the caller's array is now read-only
+    assert np.all(bits[:, -1] & 0x07 == 0)      # padding cleared in place
+    assert np.array_equal(p.block(0, 61), alleles)
+    assert np.allclose(p.allele_freq(), alleles.mean(axis=0))
+    fresh = np.packbits(alleles, axis=1)
+    for bad in (fresh[:, ::-1], np.asfortranarray(fresh), bits, fresh.tolist()):
+        with pytest.raises(ValueError, match="copy=False"):
+            FounderHaplotypes.from_packed(bad, 61, copy=False)
+
+
 def test_default_packing_threshold(monkeypatch, alleles):
     assert not FounderHaplotypes(alleles).packed
     monkeypatch.setattr(founders_mod, "PACK_THRESHOLD", alleles.size - 1)

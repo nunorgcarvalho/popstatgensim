@@ -73,15 +73,26 @@ class FounderHaplotypes:
             self._alleles = _readonly(np.array(a, dtype=np.uint8, order="C", copy=True))
 
     @classmethod
-    def from_packed(cls, bits: np.ndarray, n_sites: int) -> "FounderHaplotypes":
-        """Wrap ``np.packbits(alleles, axis=1)`` output (copied; stored packed)."""
+    def from_packed(cls, bits: np.ndarray, n_sites: int, copy: bool = True) -> "FounderHaplotypes":
+        """Wrap ``np.packbits(alleles, axis=1)`` output (stored packed).
+
+        With ``copy=False`` the store takes ownership of ``bits`` instead of copying it (for
+        large founder sets, where a copy would double the peak memory): ``bits`` must then be a
+        writeable, C-contiguous uint8 ``numpy.ndarray``; its padding bits are cleared in place
+        and it is made read-only. Anything else raises ValueError rather than copying silently.
+        """
+        if not copy and not isinstance(bits, np.ndarray):
+            raise ValueError("copy=False needs bits to be a numpy array")
         bits = np.asarray(bits)
         n_sites = int(n_sites)
         if bits.ndim != 2 or bits.dtype != np.uint8:
             raise ValueError("bits must be a 2-D uint8 array")
         if n_sites < 1 or bits.shape[1] != (n_sites + 7) // 8 or bits.shape[0] == 0:
             raise ValueError("bits must have shape (K, ceil(n_sites / 8)) with K >= 1")
-        bits = np.array(bits, order="C", copy=True)
+        if copy:
+            bits = np.array(bits, order="C", copy=True)
+        elif not (bits.flags.c_contiguous and bits.flags.writeable):
+            raise ValueError("copy=False needs a writeable, C-contiguous bits array")
         if n_sites % 8:
             bits[:, -1] &= np.uint8((0xFF << (8 - n_sites % 8)) & 0xFF)
         self = cls.__new__(cls)

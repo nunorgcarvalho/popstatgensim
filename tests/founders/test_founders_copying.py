@@ -1,0 +1,218 @@
+"""Copying founders: kernel oracle, r^2 decay, frequencies, regional variation, LD Scores."""
+
+import numpy as np
+import pytest
+from helpers.founders_reference import copy_block_reference, r2_at_lag
+
+from popstatgensim.founders import (
+    Copying,
+    Independent,
+    Structured,
+    expected_ld_score,
+    expected_r2,
+)
+from popstatgensim.genome import GenomeMap
+
+BASE = Independent(n=1000, afs=("uniform", 0.2, 0.8))
+
+
+def test_copy_block_matches_reference():
+    from popstatgensim.founders.kernels import copy_block
+
+    rng = np.random.default_rng(0)
+    k, w, P, n_leaves = 9, 23, 5, 3
+    panel = rng.integers(0, 2, (P * n_leaves, w), dtype=np.uint8)
+    carry = rng.integers(0, P * n_leaves, k).astype(np.int32)
+    counts = rng.integers(0, 6, k)
+    rows = np.repeat(np.arange(k), counts)
+    cols = rng.integers(0, w, rows.size)
+    order = np.lexsort((cols, rows))
+    cols = cols[order].astype(np.int64)
+    src = rng.integers(0, P * n_leaves, rows.size).astype(np.int64)
+    off = np.r_[0, np.cumsum(counts)].astype(np.int64)
+    dcol = np.array([0, 4, 5, 17, 22], dtype=np.int64)
+    dprob = np.array([1.0, 0.5, 0.2, 0.9, 1.0])
+    du = rng.random((k, dcol.size))
+    row_leaf = np.array([0, 0, 1, 1, 2, 2, -1, -1, -1], dtype=np.int64)
+    row_adm = np.array([-1] * 6 + [0, 1, 2], dtype=np.int64)
+    cumq = np.cumsum(rng.dirichlet(np.ones(n_leaves), size=3), axis=1)
+    args = (panel, carry, off, cols, src, dcol, dprob, du, row_leaf, row_adm, cumq, P)
+    want, want_carry = copy_block_reference(*args)
+    out = np.empty((k, w), np.uint8)
+    copy_block(*args, out)
+    assert np.array_equal(out, want) and np.array_equal(carry, want_carry)
+
+
+def test_r2_decays_as_expected():
+    """E[r^2](d) = exp(-2 rho d) / (P - 1) within a deme."""
+    m = GenomeMap.uniform(10_000, n_chrom=1, morgans=1.0)
+    c = Copying(base=BASE, panel_size=8, switches_per_morgan=100.0)
+    h = c.generate(m, np.random.default_rng(0)).haplotypes.block(0, m.n_sites)
+    # lags of 0.01 to 2 cM (rho d from 0.01 to 2); single-seed relative spread is 1-2%
+    for lag, tol in [(1, 0.075), (20, 0.075), (50, 0.075), (200, 0.12)]:
+        r2, _ = r2_at_lag(h, lag)
+        want = expected_r2(m.pos_cm[lag] - m.pos_cm[0], 8, 100.0)
+        assert abs(r2.mean() / want - 1) < tol, (lag, r2.mean(), want)
+    assert np.isclose(c.expected_r2(0.0), 1 / 7) and np.isclose(c.r2_decay_cm, 0.5)
+    assert np.isclose(c.expected_r2(c.r2_decay_cm), np.exp(-1) / 7)
+
+
+def test_frequencies_preserved_in_expectation():
+    """Founder frequencies are the panel's: mean p, variance p(1-p)(1/P + (1-1/P)/K)."""
+    m = GenomeMap.uniform(10_000, n_chrom=2, morgans=1.0)
+    c = Copying(base=BASE, panel_size=8, switches_per_morgan=100.0)
+    f = c.generate(m, np.random.default_rng(1))
+    p = BASE.leaf_freq(m.n_sites, np.random.default_rng(1))[0]   # the same leaf frequencies
+    v = p * (1 - p) * (1 / 8 + (7 / 8) / 2000)
+    d = f.freq - p
+    assert abs(d.mean()) < 8 * np.sqrt(v.mean() / m.n_sites)
+    assert abs(np.mean(d ** 2) / v.mean() - 1) < 0.06
+    assert np.all(f.site_attrs["switch_rate"] == 100.0)
+
+
+def test_layout_matches_base():
+    base = Structured.grid(2, 2, 30, [0.1], admixture=("dirichlet", 1.0), n_admixed=5)
+    m = GenomeMap.uniform(64)
+    a = base.generate(m, np.random.default_rng(4))
+    b = Copying(base=base, panel_size=4).generate(m, np.random.default_rng(4))
+    assert a.deme_names == b.deme_names and np.array_equal(a.deme, b.deme)
+    assert a.attrs.keys() == b.attrs.keys()
+    for key in a.attrs:
+        assert np.array_equal(a.attrs[key], b.attrs[key], equal_nan=True)
+
+
+def test_chromosomes_are_copied_independently():
+    """No switches within chromosomes (rho = 0): r^2 = 1/(P-1) inside, ~0 across boundaries."""
+    m = GenomeMap.uniform(200 * 10, n_chrom=200, morgans=20.0)
+    c = Copying(base=BASE, panel_size=6, switches_per_morgan=0.0)
+    h = c.generate(m, np.random.default_rng(2)).haplotypes.block(0, m.n_sites)
+    r2, idx = r2_at_lag(h, 1)
+    across = m.chrom[idx] != m.chrom[idx + 1]
+    assert abs(r2[~across].mean() * 5 - 1) < 0.1
+    assert abs(r2[across].mean()) < 6 * np.sqrt(2) / 2000 / np.sqrt(across.sum()) + 1e-3
+
+
+def test_long_gaps_use_dense_events():
+    """Gaps with many expected switches (here ~20 per gap) behave like fresh copies."""
+    m = GenomeMap.uniform(2000, n_chrom=1, morgans=1.0)
+    c = Copying(base=BASE, panel_size=8, switches_per_morgan=40_000.0)
+    _, lam = c.switch_process(m, np.random.default_rng(0))
+    assert np.all(lam[1:] > 1.0)
+    f = c.generate(m, np.random.default_rng(3))
+    r2, _ = r2_at_lag(f.haplotypes.block(0, m.n_sites), 1)
+    assert abs(r2.mean()) < 0.002
+    # a mixed map: some gaps short (Poisson events), some long (dense events)
+    pos = np.cumsum(np.where(np.arange(2000) % 2, 0.001, 0.5))
+    mix = GenomeMap.from_arrays(np.zeros(2000, np.int32), (pos * 1e4).astype(np.int64), pos)
+    c = Copying(base=BASE, panel_size=8, switches_per_morgan=400.0)
+    h = c.generate(mix, np.random.default_rng(5)).haplotypes.block(0, 2000)
+    r2, idx = r2_at_lag(h, 1)
+    short = np.diff(pos)[idx] < 0.01
+    assert abs(r2[short].mean() * 7 - 1) < 0.1 and abs(r2[~short].mean()) < 0.005
+
+
+def test_switch_process_regions():
+    m = GenomeMap.uniform(20_000, n_chrom=4, morgans=40.0)       # 4 x 1000 cM, 400 regions
+    c = Copying(base=BASE, switches_per_morgan=10.0, rate_variation=0.8, region_cm=10.0)
+    rate, lam = c.switch_process(m, np.random.default_rng(0))
+    region = m.chrom * 1000 + (m.pos_cm // 10).astype(int)
+    per = np.array([np.unique(rate[region == r]) for r in np.unique(region)])
+    assert per.shape[1] == 1                         # constant within a region
+    mult = per[:, 0] / 10.0
+    assert abs(mult.mean() - 1) < 6 * 0.8 / np.sqrt(mult.size)
+    assert abs(np.log(mult).std() - np.sqrt(np.log1p(0.64))) < 0.1
+    starts = np.r_[True, m.chrom[1:] != m.chrom[:-1]]
+    assert np.all(np.isinf(lam[starts])) and np.all(np.isfinite(lam[~starts]))
+    # total expected switches per chromosome = rho * integral of the multiplier over the map
+    inner = ~starts
+    expect = 10.0 * (np.diff(m.pos_cm)[inner[1:]] / 100 * rate[1:][inner[1:]] / 10.0).sum()
+    assert np.isclose(lam[inner].sum(), expect, rtol=0.01)
+
+
+def test_regional_variation_drives_ld():
+    """Within region r the r^2 at distance d is exp(-2 rho m_r d) / (P - 1)."""
+    m = GenomeMap.uniform(10_000, n_chrom=1, morgans=1.0)
+    c = Copying(base=Independent(n=500, afs=("uniform", 0.2, 0.8)), panel_size=8,
+                switches_per_morgan=200.0, rate_variation=1.0, region_cm=10.0)
+    f = c.generate(m, np.random.default_rng(0))
+    rate = f.site_attrs["switch_rate"]
+    lag = 50
+    r2, idx = r2_at_lag(f.haplotypes.block(0, m.n_sites), lag)
+    reg = (m.pos_cm[idx] // 10).astype(int)
+    same = reg == (m.pos_cm[idx + lag] // 10).astype(int)
+    want = np.exp(-2 * rate[idx] * (m.pos_cm[lag] - m.pos_cm[0]) / 100) / 7
+    obs = np.array([r2[same & (reg == r)].mean() for r in range(10)])
+    exp = np.array([want[same & (reg == r)].mean() for r in range(10)])
+    assert np.corrcoef(obs, exp)[0, 1] > 0.95
+    assert abs(obs.sum() / exp.sum() - 1) < 0.1
+
+
+def test_mean_ld_score_matches_expectation():
+    m = GenomeMap.uniform(4000, n_chrom=1, morgans=1.0)
+    c = Copying(base=BASE, panel_size=16, switches_per_morgan=100.0)
+    h = c.generate(m, np.random.default_rng(0)).haplotypes.block(0, m.n_sites).astype(float)
+    sd = h.std(axis=0)
+    keep = sd > 0
+    z = (h[:, keep] - h[:, keep].mean(axis=0)) / sd[keep]
+    k = z.shape[0]
+    r2 = (z.T @ z / k) ** 2
+    r2 = r2 - (1 - r2) / (k - 2)
+    np.fill_diagonal(r2, 1.0)
+    pos = m.pos_cm[keep]
+    inside = np.abs(pos[:, None] - pos[None, :]) <= 1.0
+    ld = (r2 * inside).sum(axis=1)
+    interior = (pos > 1.0) & (pos < pos[-1] - 1.0)
+    # exact expectation for these sites: the sum of expected_r2 over the window
+    d = np.abs(m.pos_cm[:, None] - m.pos_cm[None, :])[np.ix_(keep, keep)]
+    want = (np.where(inside, expected_r2(d, 16, 100.0), 0).sum(axis=1)
+            - expected_r2(0.0, 16, 100.0) + 1.0)
+    assert abs(ld[interior].mean() / want[interior].mean() - 1) < 0.03
+    # the closed form (integral over a continuous density) is within a few percent
+    assert abs(c.expected_ld_score(m) / want[interior].mean() - 1) < 0.04
+
+
+def test_expected_ld_score_formula():
+    # rho -> 0: every site in the window has r^2 = 1/(P-1)
+    assert np.isclose(expected_ld_score(11, 0.0, 1000.0, window_cm=2.0), 1 + 2 * 1000 * 0.02 / 10)
+    rho, P, delta, W = 50.0, 9, 5000.0, 0.01
+    assert np.isclose(expected_ld_score(P, rho, delta, window_cm=1.0),
+                      1 + delta * (1 - np.exp(-2 * rho * W)) / (rho * (P - 1)))
+    # rate variation: quadrature against a Monte Carlo average over the lognormal multiplier
+    v = 0.7
+    s2 = np.log1p(v * v)
+    mult = np.exp(np.sqrt(s2) * np.random.default_rng(0).standard_normal(400_000) - s2 / 2)
+    mc = np.mean(delta * (1 - np.exp(-2 * rho * mult * W)) / (rho * mult * (P - 1)))
+    assert np.isclose(expected_ld_score(P, rho, delta, rate_variation=v) - 1, mc, rtol=0.01)
+
+
+@pytest.mark.parametrize("target,decay,v", [(50.0, 0.5, 0.0), (20.0, 2.0, 0.5), (3.0, 0.05, 0.0)])
+def test_for_targets(target, decay, v):
+    m = GenomeMap.human_like(1_000_000)
+    c = Copying.for_targets(BASE, m, mean_ld_score=target, r2_decay_cm=decay, rate_variation=v)
+    assert isinstance(c, Copying) and c.panel_size >= 2 and c.rate_variation == v
+    assert np.isclose(c.expected_ld_score(m), target, rtol=1e-6)
+    assert 0.5 < c.r2_decay_cm / decay < 2.0
+    assert Copying.from_dict(c.to_dict()) == c
+
+
+def test_for_targets_out_of_reach():
+    with pytest.raises(ValueError, match="largest"):
+        Copying.for_targets(BASE, sites_per_morgan=1000.0, mean_ld_score=100.0, r2_decay_cm=0.01)
+    with pytest.raises(ValueError, match="exactly one"):
+        Copying.for_targets(BASE, mean_ld_score=10.0)
+
+
+def test_needs_linked_map():
+    with pytest.raises(ValueError, match="linked"):
+        Copying(base=BASE).generate(GenomeMap.unlinked_sites(10), np.random.default_rng(0))
+
+
+def test_admixed_founders_copy_from_their_sources():
+    base = Structured.islands(2, 300, 0.3, admixture=np.tile([0.5, 0.5], (300, 1)))
+    m = GenomeMap.uniform(3000, n_chrom=1, morgans=1.0)
+    f = Copying(base=base, panel_size=16, switches_per_morgan=20.0).generate(
+        m, np.random.default_rng(6))
+    fr = f.deme_freq()
+    mix = 0.5 * (fr[0] + fr[1])
+    assert np.corrcoef(fr[2], mix)[0, 1] > 0.9
+    assert abs(np.mean(fr[2] - mix)) < 0.01

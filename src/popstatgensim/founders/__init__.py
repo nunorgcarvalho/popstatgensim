@@ -1,0 +1,32 @@
+"""Founder generators (design section 6.1).
+
+A generator is a spec (`FounderSpec`) whose ``generate(map, rng)`` returns `Founders`:
+
+- `Independent`: sites in linkage equilibrium, one deme;
+- `Structured`: a Balding-Nichols tree of groups, with `Structured.islands`, `Structured.grid`
+  (a quadtree over a grid of demes, numbered like ``population.Structure.grid``) and admixed
+  founders;
+- `Copying`: linkage disequilibrium by copying a small panel per deme, with regional variation
+  of the switch rate (`Copying.for_targets` picks the parameters for a target LD Score);
+- `FromArrays`: given haplotypes; `Coalescent`: declared (msprime, not implemented yet).
+
+Generation streams over blocks of sites into (bit-packed when large) storage.
+"""
+
+from .base import Founders, FounderSpec
+from .copying import Copying, expected_ld_score, expected_r2
+from .external import Coalescent, FromArrays
+from .structured import Independent, Node, Structured
+
+__all__ = [
+    "Founders",
+    "FounderSpec",
+    "Independent",
+    "Node",
+    "Structured",
+    "Copying",
+    "FromArrays",
+    "Coalescent",
+    "expected_r2",
+    "expected_ld_score",
+]
