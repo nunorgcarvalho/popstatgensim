@@ -74,8 +74,9 @@ Reproduce with `bash validation/run_slurm.sh [OUTDIR [script ...]]` and
    Under vertical transmission (notebook 02, one fit), GREML tracks `Corr(A, y)^2`, the
    genotype-correlated variance, rather than `h2`. Both are estimand questions; see section 5.
 6. **Small, consistent deficits worth a later look.**
-   - Under AM, every relative-class correlation of `A_total` sits 0.001 to 0.006 below the
-     path-tracing prediction (|z| <= 3, so each row agrees, but the sign is shared).
+   - Under AM, 23 of the 26 relative-class correlations (of `y` and of `A_total`) sit 0 to
+     0.007 below the path-tracing prediction (|z| <= 3, so each row agrees, but the sign is
+     shared).
    - The infinitesimal AM trajectory runs about 1% above the simulated `V_A` at strong
      assortment (h2_0 = r = 0.6; z about -2). The exact equation with the measured drag term
      `sum beta^2 a_kk` closes that gap exactly, so it is the O(1/M_e) term the recursion drops.
