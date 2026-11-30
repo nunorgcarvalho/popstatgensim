@@ -24,15 +24,15 @@ Truth
 Filled from the cohort's `Truth` (variances with ``ddof=0`` over the individuals used), only for
 a trait without a link (on a liability scale the observed-scale target is ambiguous):
 
-- one of ``snp`` / ``ibd`` / ``pedigree`` alone: ``var_<label> = Var(A_total)`` and
-  ``h2_<label> = h2 = Var(A_total) / Var(y)``, the additive variance of the individuals' own
+- one of ``snp`` / ``ibd`` / ``pedigree`` alone: ``var[<label>] = Var(A_total)`` and
+  ``h2[<label>] = h2 = Var(A_total) / Var(y)``, the additive variance of the individuals' own
   genotypes, whatever else the trait has (indirect effects, structure-linked environment): the
   gap between estimate and truth is then the bias being studied;
 - several of them: only ``h2``, the total genetic share;
-- ``rdr`` alone: ``var_o = Var(A_total)``, and, when every parental effect of the trait is a
-  ``ParentalGenetic`` on both parents (no ``Transmission``), ``var_p = Var(P)`` and
-  ``var_op = 2 Cov(A_total, P)`` with ``P`` the sum of the trait's ``ParentalGenetic``
-  components (0 when there are none), each also as ``h2_<label>`` (over ``Var(y)``).
+- ``rdr`` alone: ``var[o] = Var(A_total)``, and, when every parental effect of the trait is a
+  ``ParentalGenetic`` on both parents (no ``Transmission``), ``var[p] = Var(P)`` and
+  ``var[op] = 2 Cov(A_total, P)`` with ``P`` the sum of the trait's ``ParentalGenetic``
+  components (0 when there are none), each also as ``h2[<label>]`` (over ``Var(y)``).
 
 ``var_e`` is never filled: what the residual absorbs depends on the components fitted.
 """
@@ -44,6 +44,7 @@ from typing import Any, Sequence
 import numpy as np
 
 from ..core.errors import MissingDataError
+from .result import estimate_name
 
 __all__ = ["COMPONENTS", "DEFAULT_DEPTH", "is_cohort", "cohort_inputs", "cohort_truth",
            "on_cohort", "pedigree_base"]
@@ -142,19 +143,21 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     if "rdr" not in comps:
         out["h2"] = var_A / var_y
         if len(genetic) == 1:
-            out[f"var_{labels[0]}"] = var_A
-            out[f"h2_{labels[0]}"] = var_A / var_y
+            out[estimate_name("var", labels[0])] = var_A
+            out[estimate_name("h2", labels[0])] = var_A / var_y
         return out
     if comps != ("rdr",):
         return None
-    out["var_o"], out["h2_o"] = var_A, var_A / var_y
+    out[estimate_name("var", "o")], out[estimate_name("h2", "o")] = var_A, var_A / var_y
     pg = [x for x in tr.components if isinstance(x, ParentalGenetic)]
     if any(isinstance(x, Transmission) for x in tr.components) or any(x.parent != "both" for x in pg):
         return out
     P = [f"{t}.{x.name}" for x in pg]
     var_p = float(sum(T.covariance(a, b) for a in P for b in P))
     var_op = float(2.0 * sum(T.covariance(f"{t}.A_total", a) for a in P))
-    out.update(var_p=var_p, h2_p=var_p / var_y, var_op=var_op, h2_op=var_op / var_y)
+    for label, v in (("p", var_p), ("op", var_op)):
+        out[estimate_name("var", label)] = v
+        out[estimate_name("h2", label)] = v / var_y
     return out
 
 

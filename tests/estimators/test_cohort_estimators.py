@@ -53,29 +53,30 @@ def test_truth_rules(pop):
     c = pop.cohort()
     T = c.truth()
     h2 = T.var_A["y"] / T.var_y["y"]
-    assert cohort_truth(c, "y", ("snp",), ["snp"]) == {"h2": h2, "var_snp": T.var_A["y"], "h2_snp": h2}
+    assert cohort_truth(c, "y", ("snp",), ["snp"]) == {"h2": h2, "var[snp]": T.var_A["y"], "h2[snp]": h2}
     assert cohort_truth(c, "y", ("snp", "ibd"), ["snp", "ibd"]) == {"h2": h2}
     assert cohort_truth(c, "d", ("snp",), ["snp"]) is None              # liability scale
     assert cohort_truth(c, "y.A", ("snp",), ["snp"]) is None
     assert cohort_truth(c, "y", ("rdr", "snp"), ["o", "p", "op", "snp"]) is None
     z = cohort_truth(c, "z", ("rdr",), ["o", "p", "op"])
     vy = T.var_y["z"]
-    assert z["var_o"] == pytest.approx(T.var_A["z"])
-    assert z["var_p"] == pytest.approx(T.var["z.A_par"])
-    assert z["var_op"] == pytest.approx(2 * T.covariance("z.A_total", "z.A_par"))
-    assert z["h2_p"] == pytest.approx(z["var_p"] / vy)
+    assert z["var[o]"] == pytest.approx(T.var_A["z"])
+    assert z["var[p]"] == pytest.approx(T.var["z.A_par"])
+    assert z["var[op]"] == pytest.approx(2 * T.covariance("z.A_total", "z.A_par"))
+    assert z["h2[p]"] == pytest.approx(z["var[p]"] / vy)
     y = cohort_truth(c, "y", ("rdr",), ["o", "p", "op"])
-    assert y["var_p"] == 0.0 and y["var_op"] == 0.0
-    assert set(cohort_truth(c, "v", ("rdr",), ["o", "p", "op"])) == {"var_o", "h2_o"}
+    assert y["var[p]"] == 0.0 and y["var[op]"] == 0.0
+    assert set(cohort_truth(c, "v", ("rdr",), ["o", "p", "op"])) == {"var[o]", "h2[o]"}
 
 
+@pytest.mark.skipif(not falconer_available(), reason="Falconer is not installed")
 def test_he_on_a_cohort_matches_the_array_call(pop):
     c = pop.cohort()
     a = he(c, "y", covariates="sex")
     b = he(c.phenotype("y"), c.grm(), covariates=c.design("sex"))
     for k in b.params:
         assert a.params[k] == pytest.approx(b.params[k])
-    assert a.truth["h2_snp"] == pytest.approx(c.truth().h2["y"])
+    assert a.truth["h2[snp]"] == pytest.approx(c.truth().h2["y"])
     assert a.diagnostics["trait"] == "y" and a.diagnostics["components"] == ["snp"]
     assert "relationship_matrices" in a.timing
     assert he(c, "y", truth=False).truth is None
@@ -91,9 +92,9 @@ def test_greml_on_a_cohort_matches_the_array_call(pop):
     b = greml(c.phenotype("y"), [c.grm()], covariates=c.design("sex"))
     for k in b.params:
         assert a.params[k] == pytest.approx(b.params[k], rel=1e-8)
-    assert set(a.truth) == {"h2", "var_snp", "h2_snp"}
+    assert set(a.truth) == {"h2", "var[snp]", "h2[snp]"}
     r = greml(pop.cohort(generations=[0, 1]), "z", components="rdr")
-    assert {"var_o", "var_p", "var_op", "var_e"} <= set(r.params)
+    assert {"var[o]", "var[p]", "var[op]", "var_e"} <= set(r.params)
     assert r.messages[0].startswith("rdr:") and r.diagnostics["n_used_cohort"] == 300
     with pytest.raises(TypeError, match="cohort"):
         greml(c.phenotype("y"), c.grm(), components=("snp",))

@@ -11,8 +11,8 @@ def test_builtins_registered():
     assert {"greml", "he", "prscs"} <= set(est.available())
     assert est.get("greml").requires == {"y": "phenotype", "grms": "grm"}
     assert est.get("prscs").requires == {"sumstats": "sumstats", "ld_blocks": "ld_blocks"}
-    assert est.get("greml").dependencies == ("falconer",) and est.get("he").dependencies == ()
-    assert "he" in est.available(installed=True)
+    assert est.get("greml").dependencies == ("falconer",) and est.get("he").dependencies == ("falconer",)
+    assert "eo_am" in est.available(installed=True)
     assert est.get("he").description.startswith("Haseman-Elston")
 
 
@@ -40,9 +40,10 @@ def test_private_registry_and_decorator():
 
 
 def test_run_builtin_by_name():
+    pytest.importorskip("falconer")
     rng = np.random.default_rng(0)
     X = rng.standard_normal((120, 200))
     K = X @ X.T / 200
     y = rng.standard_normal(120)
-    r = est.run("he", y=y, grms=[K], n_blocks=20)
-    assert r.method == "he" and "var_grm1" in r.params
+    r = est.run("he", y=y, grms=[K], se="jackknife", n_blocks=20)
+    assert r.method == "he" and "var[grm1]" in r.params

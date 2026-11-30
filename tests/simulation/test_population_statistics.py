@@ -165,8 +165,8 @@ def test_greml_on_a_cohort_recovers_h2():
     pop = psg.Population(genome=psg.GenomeMap.uniform(5000, n_chrom=5, morgans=5.0),
                          founders=psg.founders.Independent(n=2000), traits=arch, seed=2)
     res = psg.estimators.greml(pop.cohort(generation=0), "y")
-    est, se = res.params["h2_snp"]
-    assert res.truth["h2_snp"] == pytest.approx(pop.truth().h2["y"])
-    assert abs(est - res.truth["h2_snp"]) < 4 * se and se < 0.1
+    est, se = res.params["h2[snp]"]
+    assert res.truth["h2[snp]"] == pytest.approx(pop.truth().h2["y"])
+    assert abs(est - res.truth["h2[snp]"]) < 4 * se and se < 0.1
     rows = {name: z for name, _, _, _, z in res.compare()}
-    assert set(rows) == {"h2", "var_snp", "h2_snp"}
+    assert set(rows) == {"h2", "var[snp]", "h2[snp]"}
