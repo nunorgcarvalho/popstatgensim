@@ -66,7 +66,8 @@ class Mating(Spec):
     deme still produces exactly ``sizes[k]``. If the pooled adults still lack a sex, the group is
     widened to every adult of the generation, keeping the constraints (no repeat pair, no cycle)
     against the unions already formed in the demes; individuals may then have more mates than
-    ``len(partners.q)``. Unions of a pooled group have ``union_deme = -1``. Either case is
+    ``len(partners.q)``. A deme that has both sexes but forms no admissible union (every
+    proposed pair too closely related under ``avoid_relatives``) is pooled the same way. Unions of a pooled group have ``union_deme = -1``. Either case is
     reported in ``diagnostics["pooled"]`` and logged as a warning. A deme of size 0 produces no
     offspring; its adults still pair, and their unions are childless.
     """
@@ -92,13 +93,26 @@ class Mating(Spec):
         ped = ctx.pedigree
         thr = kinship_threshold(self.avoid_relatives) * (1 - 1e-9)
         depth = math.ceil(self.avoid_relatives / 2)
-        gmin = int(np.asarray(ped.generation)[ctx.individuals].min()) if ctx.n else 0
+        gen = np.asarray(ped.generation)[ctx.individuals]
+        gmin = int(gen.min()) if ctx.n else 0
         base = gmin - depth
         base = None if base < 0 else base
+        anc = _ancestors_at_depth(ped, ctx.individuals, min(depth, gmin)) \
+            if ctx.n and gen.max() == gmin else None
 
-        def make(glob: np.ndarray):
+        def make(members: np.ndarray):
+            glob = ctx.individuals[members]
+
             def relatives(a, b):
-                return ped.kinship(glob[a], glob[b], base_generation=base) >= thr
+                if anc is None:  # adults from several generations: exact kinship for every pair
+                    return ped.kinship(glob[a], glob[b], base_generation=base) >= thr
+                out = np.zeros(a.size, bool)
+                if anc.shape[1] == 0:  # founders: unrelated by definition
+                    return out
+                cand = np.flatnonzero(_share_any(anc[members[a]], anc[members[b]]))
+                if cand.size:
+                    out[cand] = ped.kinship(glob[a[cand]], glob[b[cand]], base_generation=base) >= thr
+                return out
             return relatives
         return make
 
@@ -127,40 +141,55 @@ class Mating(Spec):
             elif ctx.sizes[k] > 0:
                 deficient.append(k)
 
-        results, pooled_info = [], None
+        results, pooled_info, failed = [], None, []
         for key, members, quota, _ in groups:
-            results.append(self._run_group(ctx, key, members, quota, None, r, fidx, midx, fert,
-                                           rel_maker, q, seed_edges=None))
+            res = self._run_group(ctx, key, members, quota, None, r, fidx, midx, fert,
+                                  rel_maker, q, seed_edges=None)
+            if res is None:  # every proposed pair was rejected (relatives): pool it
+                failed.append(key)
+            else:
+                results.append(res)
+        if failed:
+            deficient = sorted(deficient + failed)
         if deficient:
             members = np.flatnonzero(np.isin(ctx.mating_deme, deficient))
             sx = ctx.sex[members]
+            labels = np.repeat(np.array(deficient, np.int32), ctx.sizes[deficient])
+            res = None
             scope = "deficient"
-            if not ((sx == 0).any() and (sx == 1).any()):
+            if (sx == 0).any() and (sx == 1).any():
+                res = self._run_group(ctx, D, members, int(labels.size), labels, r, fidx, midx,
+                                      fert, rel_maker, q, seed_edges=None)
+            if res is None:
                 scope = "generation"
                 members = np.arange(ctx.n)
                 sx = ctx.sex
                 if not ((sx == 0).any() and (sx == 1).any()):
                     raise ValueError(f"generation {g - 1} has no female or no male adult; "
                                      "nobody can mate")
-            labels = np.repeat(np.array(deficient, np.int32), ctx.sizes[deficient])
-            seed = None
-            if scope == "generation" and results:
-                seed = (np.concatenate([res["mother_pos"] for res in results]),
-                        np.concatenate([res["father_pos"] for res in results]))
-            res = self._run_group(ctx, D, members, int(labels.size), labels, r, fidx, midx, fert,
-                                  rel_maker, q, seed_edges=seed)
+                seed = None
+                if results:
+                    seed = (np.concatenate([x["mother_pos"] for x in results]),
+                            np.concatenate([x["father_pos"] for x in results]))
+                res = self._run_group(ctx, D, members, int(labels.size), labels, r, fidx, midx,
+                                      fert, rel_maker, q, seed_edges=seed)
+                if res is None:
+                    raise ValueError(f"generation {g - 1}: no admissible pair is left to produce "
+                                     f"the offspring of demes {deficient}")
             results.append(res)
             pooled_info = {"demes": [int(k) for k in deficient], "scope": scope,
+                           "no_admissible_pair": [int(k) for k in failed],
                            "n_females": int((sx == 0).sum()), "n_males": int((sx == 1).sum()),
                            "n_offspring": int(labels.size), "rounds": res["diag"]["rounds"],
                            "offspring": res["diag"]["offspring"]}
-            log.warning("generation %d: demes %s lack a female or a male; their %d offspring come "
-                        "from a pooled group (%s)", g, deficient, labels.size,
+            log.warning("generation %d: demes %s lack a female or a male, or an admissible pair; "
+                        "their %d offspring come from a pooled group (%s)", g, deficient, labels.size,
                         "their adults" if scope == "deficient" else "the whole generation")
         return self._assemble(ctx, results, pooled_info)
 
     def _run_group(self, ctx, key, members, quota, labels, r, fidx, midx, fert, rel_maker, q,
                    seed_edges):
+        """Pair one group and allocate its quota; None if it formed no union but has a quota."""
         rng = ctx.streams.get("mating", ctx.generation, key)
         n_g = members.size
         local_sex = ctx.sex[members]
@@ -177,15 +206,14 @@ class Mating(Spec):
         state = GroupState.new(n_g, max_mates)
         if state_seed is not None and state_seed[0].size:
             state.add_edges(*state_seed)
-        relatives = None if rel_maker is None else rel_maker(ctx.individuals[members])
+        relatives = None if rel_maker is None else rel_maker(members)
         pairs = pair_group(females, males, fidx[members], midx[members], r, q, rng,
                            state=state, forbid_cycles=self.forbid_cycles,
                            window=self.repair_window, relatives=relatives)
         mo_pos, fa_pos = members[pairs.female], members[pairs.male]
         U = mo_pos.size
         if U == 0 and quota > 0:
-            raise ValueError(f"mating group {key} of generation {ctx.generation} formed no unions "
-                             f"but must produce {quota} offspring")
+            return None  # the caller pools this group's quota
         if fert is not None:
             z, coef = fert
             w = np.exp(coef * 0.5 * (z[mo_pos] + z[fa_pos]))
@@ -246,6 +274,34 @@ class Mating(Spec):
             union_round=cat(ur, np.int32), union_deme=cat(ud, np.int32),
             union_n_offspring=cat(un, np.int32), mother=um[child_union], father=uf[child_union],
             union=child_union, sex=sex, deme=child_deme, diagnostics=diag)
+
+
+def _ancestors_at_depth(ped, individuals: np.ndarray, d: int) -> np.ndarray | None:
+    """(n, 2**d) ancestors of each individual exactly ``d`` generations up (None if a parent is unknown).
+
+    Used to screen pairs before exact kinship: two same-generation individuals have positive
+    kinship relative to a base ``d`` generations up only if they share an ancestor at most ``d``
+    generations up, and then they share one exactly ``d`` up (every shared ancestor's own
+    ancestors are shared, down to the founders).
+    """
+    A = np.asarray(individuals, np.int64)[:, None]
+    mo, fa = np.asarray(ped.mother), np.asarray(ped.father)
+    for _ in range(d):
+        A = np.concatenate([mo[A], fa[A]], axis=1)
+        if (A < 0).any():
+            return None
+    return A
+
+
+def _share_any(A: np.ndarray, B: np.ndarray, block: int = 1 << 22) -> np.ndarray:
+    """Row-wise: do rows ``A[t]`` and ``B[t]`` share any entry? (blocks bound the memory)"""
+    k, w = A.shape
+    out = np.zeros(k, bool)
+    step = max(1, block // max(w * w, 1))
+    for s in range(0, k, step):
+        a, b = A[s:s + step], B[s:s + step]
+        out[s:s + step] = (a[:, :, None] == b[:, None, :]).any(axis=(1, 2))
+    return out
 
 
 def _half_male(n: int, rng: np.random.Generator) -> np.ndarray:

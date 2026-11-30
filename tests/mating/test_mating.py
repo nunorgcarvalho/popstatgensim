@@ -504,3 +504,44 @@ def test_mating_spec_round_trip():
     assert Mating() == Mating(partners=Partners.monogamous(), offspring=Offspring.equal())
     with pytest.raises(SpecError):
         Mating(avoid_relatives=0)
+
+
+@pytest.mark.parametrize("depth", [1, 2, 3])
+def test_shared_ancestor_screen_never_hides_kinship(depth):
+    """Pairs the screen rules out have kinship exactly 0 relative to the base it assumes."""
+    from popstatgensim.mating.model import _ancestors_at_depth, _share_any
+    ind, unions, _, _ = run_generations(Mating(partners=Partners(q=(1.0, 0.6))), 60, 4, seed=8)
+    ped = Pedigree.from_individuals(ind, unions)
+    last = np.arange(ind.generation_slice(-1).start, ind.n)
+    rng = np.random.default_rng(0)
+    pa, pb = rng.integers(0, last.size, 5000), rng.integers(0, last.size, 5000)
+    keep = pa != pb
+    pa, pb = pa[keep], pb[keep]
+    anc = _ancestors_at_depth(ped, last, depth)
+    share = _share_any(anc[pa], anc[pb], block=64)
+    kin = ped.kinship(last[pa], last[pb], base_generation=4 - depth)
+    assert np.all(kin[~share] == 0) and share.any() and (kin[share] > 0).all()
+
+
+def test_deme_with_only_related_adults_is_pooled():
+    """Avoidance can leave a viable deme without an admissible pair; its quota is pooled."""
+    # generation 0: two founder couples; generation 1: two full sibships of 4 (2 F, 2 M each)
+    ind, unions, values = founders(4, 0)
+    s0 = np.asarray(ind.sex)
+    mothers, fathers = np.flatnonzero(s0 == 0), np.flatnonzero(s0 == 1)
+    unions.append(mother=mothers, father=fathers, generation=1, n_offspring=[4, 4])
+    ind.append(sex=[0, 0, 1, 1] * 2, mother=np.repeat(mothers, 4), father=np.repeat(fathers, 4),
+               union=np.repeat([0, 1], 4), deme=0)
+    values.set_generation("y", None, 1, np.arange(8.0))
+    # deme 0 holds the first sibship only; deme 1 holds the second
+    ctx = MatingContext(individuals=np.arange(4, 12), sex=ind.sex[4:], mating_deme=[0] * 4 + [1] * 4,
+                        sizes=[4, 4], generation=2, streams=Streams(0), values=values, table=ind,
+                        unions=unions)
+    res = Mating(avoid_relatives=1).pair(ctx)
+    pooled = res.diagnostics["pooled"]
+    # pooled together the two sibships can mate across: no need to widen to the generation
+    assert pooled["no_admissible_pair"] == [0, 1] and pooled["scope"] == "deficient"
+    assert np.all(res.union_deme == -1)
+    assert np.array_equal(np.bincount(res.deme, minlength=2), [4, 4])
+    ped = Pedigree.from_individuals(ind, unions)
+    assert np.all(ped.kinship(res.union_mother, res.union_father) < 0.25)
