@@ -12,9 +12,15 @@ from popstatgensim.cohort import GRM, LDBlocks, SumStats
 
 
 def genotypes(rng, n, m, *, block=None, rho=0.0, freq_range=(0.05, 0.5)):
-    """(n, m) int dosages and the (m,) allele frequencies used to draw them."""
+    """(n, m) int dosages and the (m,) allele frequencies used to draw them.
+
+    ``rho`` is the latent correlation of each site with the previous one: a scalar, or an (m,)
+    array for LD that varies along the genome (see :func:`varying_rho`); ``block`` restarts the
+    process every ``block`` sites (no LD across blocks, e.g. chromosomes).
+    """
     p = rng.uniform(*freq_range, m)
-    if rho == 0.0:
+    rho = np.broadcast_to(np.asarray(rho, dtype=np.float64), (m,))
+    if np.all(rho == 0.0):
         return rng.binomial(2, p, (n, m)).astype(np.int8), p
     block = block or m
     hap = np.empty((2, n, m), dtype=np.int8)
@@ -24,9 +30,15 @@ def genotypes(rng, n, m, *, block=None, rho=0.0, freq_range=(0.05, 0.5)):
         for start in range(0, m, block):
             z[:, start] = rng.standard_normal(n)
             for j in range(start + 1, min(m, start + block)):
-                z[:, j] = rho * z[:, j - 1] + np.sqrt(1 - rho * rho) * rng.standard_normal(n)
+                z[:, j] = rho[j] * z[:, j - 1] + np.sqrt(1 - rho[j] ** 2) * rng.standard_normal(n)
         hap[h] = z < thr
     return (hap[0] + hap[1]).astype(np.int8), p
+
+
+def varying_rho(m, period=600, high=0.97):
+    """(m,) latent correlations cycling between 0 (no LD) and ``high`` along the genome, so LD
+    Scores vary from site to site (what identifies the LDSC intercept)."""
+    return high * 0.5 * (1 - np.cos(2 * np.pi * np.arange(m) / period))
 
 
 def _norm_ppf(p):

@@ -8,12 +8,18 @@ each estimator consumes, so new estimators plug in without changes to the data l
 
 from .greml import GREML_DEFAULTS, GremlSession, greml
 from .he import he
+from .ldsc import ld_scores, ldsc_h2, ldsc_rg
 from .prscs import PolygenicScore, prscs
 from .registry import RECORD_KINDS, Entry, Registry, available, get, register, run
 from .result import EstimateResult, versions
 
 register("greml", greml, requires={"y": "phenotype", "grms": "grm"}, dependencies=("falconer",))
 register("he", he, requires={"y": "phenotype", "grms": "grm"})
+register("ld_scores", ld_scores, requires={"genotypes": "genotypes"},
+         description="LD Scores of a reference panel in exact cM windows (Falconer or native numpy)")
+register("ldsc_h2", ldsc_h2, requires={"sumstats": "sumstats", "ld": "ld_scores"}, dependencies=("falconer",))
+register("ldsc_rg", ldsc_rg, requires={"sumstats_1": "sumstats", "sumstats_2": "sumstats", "ld": "ld_scores"},
+         dependencies=("falconer",))
 register("prscs", prscs, requires={"sumstats": "sumstats", "ld_blocks": "ld_blocks"},
          dependencies=("falconer",))
 
@@ -29,6 +35,9 @@ __all__ = [
     "get",
     "greml",
     "he",
+    "ld_scores",
+    "ldsc_h2",
+    "ldsc_rg",
     "prscs",
     "register",
     "run",
