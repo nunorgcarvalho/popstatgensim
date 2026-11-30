@@ -7,18 +7,22 @@ import numpy as np
 __all__ = ["fst"]
 
 
-def fst(p1, p2, method: str = "wright", n1: int | None = None, n2: int | None = None) -> float:
+def fst(p1, p2, method: str = "hudson", n1: int | None = None, n2: int | None = None) -> float:
     """F_ST between two populations as a ratio of means over informative sites.
 
     Variants with a non-finite frequency in either population are dropped. With
     ``num`` and ``denom`` the per-variant numerator and denominator below, the result
     is ``mean(num) / mean(denom)`` over variants with ``denom > 0``.
 
-    * ``"wright"``: ``num = (p1 - p2)^2``, ``denom = pbar (1 - pbar)`` with
-      ``pbar = (p1 + p2) / 2``. No finite-sample correction. Note that this ``num`` is
-      ``(p1 - p2)^2`` exactly as in the alpha, not ``(p1 - p2)^2 / 4``.
-    * ``"hudson"``: ``num = (p1 - p2)^2 - p1 (1 - p1) / (n1 - 1) - p2 (1 - p2) / (n2 - 1)``,
-      ``denom = p1 + p2 - 2 p1 p2``. Corrects for finite sample sizes ``n1``, ``n2``.
+    * ``"hudson"`` (default): ``num = (p1 - p2)^2 - p1 (1 - p1) / (n1 - 1) - p2 (1 - p2) / (n2 - 1)``,
+      ``denom = p1 + p2 - 2 p1 p2`` (Hudson's estimator as recommended by Bhatia et al. 2013).
+      The two subtracted terms correct for finite sample sizes; they are left out when ``n1``
+      and ``n2`` are not given, which is right for population (not sample) frequencies.
+    * ``"wright"``: ``num = (p1 - p2)^2 / 4``, ``denom = pbar (1 - pbar)`` with
+      ``pbar = (p1 + p2) / 2``: the variance of the two frequencies around their mean over the
+      total heterozygosity term, Wright's definition for two equally weighted populations. No
+      finite-sample correction. (The alpha omitted the factor 1/4, so its "wright" values were
+      four times these.)
 
     Parameters
     ----------
@@ -27,7 +31,7 @@ def fst(p1, p2, method: str = "wright", n1: int | None = None, n2: int | None = 
     method : {"wright", "hudson"}
         Estimator (case-insensitive).
     n1, n2 : int, optional
-        Sample sizes (individuals), each > 1; required for ``"hudson"``.
+        Sample sizes (individuals), each > 1. Used only by ``"hudson"``; give both or neither.
 
     Returns
     -------
@@ -59,14 +63,16 @@ def fst(p1, p2, method: str = "wright", n1: int | None = None, n2: int | None = 
     method = method.lower()
     if method == "wright":
         p_bar = (p1 + p2) / 2
-        num = (p1 - p2) ** 2
+        num = (p1 - p2) ** 2 / 4
         denom = p_bar * (1 - p_bar)
     elif method == "hudson":
-        if n1 is None or n2 is None:
-            raise ValueError('`n1` and `n2` must be provided when `method="hudson"`.')
-        if n1 <= 1 or n2 <= 1:
-            raise ValueError("`n1` and `n2` must both be greater than 1 for the Hudson estimator.")
-        num = (p1 - p2) ** 2 - p1 * (1 - p1) / (n1 - 1) - p2 * (1 - p2) / (n2 - 1)
+        if (n1 is None) != (n2 is None):
+            raise ValueError("Give both `n1` and `n2`, or neither.")
+        num = (p1 - p2) ** 2
+        if n1 is not None:
+            if n1 <= 1 or n2 <= 1:
+                raise ValueError("`n1` and `n2` must both be greater than 1 for the Hudson estimator.")
+            num = num - p1 * (1 - p1) / (n1 - 1) - p2 * (1 - p2) / (n2 - 1)
         denom = p1 + p2 - 2 * p1 * p2
     else:
         raise ValueError("`method` must be either 'wright' or 'hudson'.")

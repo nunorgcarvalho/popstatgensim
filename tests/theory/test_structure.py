@@ -6,9 +6,17 @@ from popstatgensim.theory import fst
 
 def test_wright_direct_values():
     p1, p2 = np.array([0.6]), np.array([0.4])
-    # (0.2)^2 / (0.5 * 0.5)
-    assert fst(p1, p2) == pytest.approx(0.04 / 0.25)
-    assert fst(p1, p2, method="WRIGHT") == pytest.approx(0.16)
+    # Var of the two frequencies around their mean, (0.2)^2 / 4, over pbar (1 - pbar)
+    assert fst(p1, p2, method="wright") == pytest.approx(0.01 / 0.25)
+    assert fst(p1, p2, method="WRIGHT") == pytest.approx(0.04)
+
+
+def test_hudson_is_the_default_and_needs_no_sample_sizes():
+    p1, p2 = np.array([0.6]), np.array([0.4])
+    assert fst(p1, p2) == pytest.approx(0.04 / 0.52)
+    assert fst(p1, p2) == fst(p1, p2, "hudson")
+    with pytest.raises(ValueError, match="both"):
+        fst(p1, p2, n1=100)
 
 
 def test_hudson_direct_values():
@@ -20,6 +28,7 @@ def test_hudson_direct_values():
 def test_identical_populations():
     p = np.array([0.1, 0.5, 0.9])
     assert fst(p, p) == 0.0
+    assert fst(p, p, "wright") == 0.0
     assert fst(p, p, "hudson", 50, 50) < 0  # finite-sample correction goes negative
 
 
@@ -34,9 +43,9 @@ def test_hudson_correction_vanishes_with_large_n():
 def test_ratio_of_means_not_mean_of_ratios():
     p1, p2 = np.array([0.5, 0.01]), np.array([0.3, 0.02])
     pb = (p1 + p2) / 2
-    expected = np.mean((p1 - p2) ** 2) / np.mean(pb * (1 - pb))
-    assert fst(p1, p2) == pytest.approx(expected)
-    assert expected != pytest.approx(np.mean((p1 - p2) ** 2 / (pb * (1 - pb))))
+    expected = np.mean((p1 - p2) ** 2 / 4) / np.mean(pb * (1 - pb))
+    assert fst(p1, p2, "wright") == pytest.approx(expected)
+    assert expected != pytest.approx(np.mean((p1 - p2) ** 2 / 4 / (pb * (1 - pb))))
 
 
 def test_monomorphic_and_nonfinite_sites_dropped():
@@ -53,7 +62,7 @@ def test_errors():
     with pytest.raises(ValueError, match="'wright' or 'hudson'"):
         fst(a, a, method="exact")
     with pytest.raises(ValueError, match="n1"):
-        fst(a, a, "hudson")
+        fst(a, a, "hudson", n2=10)
     with pytest.raises(ValueError):
         fst(a, a, "hudson", 1, 10)
     with pytest.raises(ValueError):
