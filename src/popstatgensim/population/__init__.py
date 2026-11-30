@@ -3,5 +3,6 @@
 from . import relatives
 from .individuals import Individuals, Unions
 from .pedigree import Pedigree, Relationship
+from .structure import Structure
 
-__all__ = ["Individuals", "Unions", "Pedigree", "Relationship", "relatives"]
+__all__ = ["Individuals", "Unions", "Pedigree", "Relationship", "Structure", "relatives"]
