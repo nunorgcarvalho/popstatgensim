@@ -95,6 +95,11 @@ class Truth:
 
     Per-trait dicts are keyed by trait name, per-component dicts by ``"trait.component"``, and
     pair dicts (:class:`PairDict`) by a pair of either, in either order.
+
+    ``effects_A[trait]`` is ``(sites, b)``: the per-allele effects of the trait's ``A_total``
+    (int64 global sites, float64 effects per copy of allele ``"A"``, on the trait's scale), so
+    ``A_total = sum_j b_j (x_j - 2 p0_j)``. ``p0`` is the (M,) reference frequency vector those
+    values are centred on (the realized architecture's array, not a copy).
     """
 
     n: int
@@ -124,6 +129,8 @@ class Truth:
     genic_var_A_current: dict[str, float] | None = None
     relatives: dict[str, dict[str, float]] = field(default_factory=dict)
     n_pairs: dict[str, int] = field(default_factory=dict)
+    effects_A: dict[str, tuple[np.ndarray, np.ndarray]] = field(default_factory=dict, repr=False)
+    p0: np.ndarray | None = field(default=None, repr=False)
 
     @property
     def corr(self) -> np.ndarray:
@@ -137,10 +144,11 @@ class Truth:
         return float(self.cov[self.labels.index(a), self.labels.index(b)])
 
     def to_dict(self, effects: bool = False) -> dict:
-        """Plain-JSON form (pair keys joined with ``~``, NaN as None); effects only on request."""
+        """Plain-JSON form (pair keys joined with ``~``, NaN as None); effects (``effects``,
+        ``effects_A``, ``p0``) only on request."""
         out = {}
         for name in self.__dataclass_fields__:
-            if name == "effects" and not effects:
+            if name in ("effects", "effects_A", "p0") and not effects:
                 continue
             out[name] = _json(getattr(self, name))
         return out
@@ -383,4 +391,5 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
                  genic=genic, genic_var_A=genic_var_A, rg=rg, rg_genic=rg_genic,
                  pinned=[p for p in realized.pinned if parse_ref(p)[0] in scope],
                  effects=effects, genic_current=genic_current,
-                 genic_var_A_current=genic_var_A_current, relatives=rel, n_pairs=n_pairs)
+                 genic_var_A_current=genic_var_A_current, relatives=rel, n_pairs=n_pairs,
+                 effects_A=tot, p0=p0)
