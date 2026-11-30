@@ -98,7 +98,7 @@ def _tick_index(ticks: np.ndarray) -> tuple[np.ndarray, int]:
     w = ticks.shape[0]
     span = int(ticks[-1]) - int(ticks[0]) + 1
     shift = (-(-span // w) - 1).bit_length()
-    table = np.empty((span - 1 >> shift) + 2, dtype=np.int64)
+    table = np.empty(((span - 1) >> shift) + 2, dtype=np.int64)
     _k.build_tick_index(ticks, shift, table)
     return table, shift
 
