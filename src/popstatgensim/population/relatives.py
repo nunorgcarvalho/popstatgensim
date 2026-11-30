@@ -233,10 +233,18 @@ def paternal_half_siblings(ped: Pedigree, individuals=None) -> np.ndarray:
 
 
 def half_siblings(ped: Pedigree, individuals=None) -> np.ndarray:
-    """Maternal or paternal half siblings, as ``(lo, hi)``."""
-    both = np.concatenate([maternal_half_siblings(ped, individuals),
-                           paternal_half_siblings(ped, individuals)])
-    return _finish(both[:, 0], both[:, 1], symmetric=True)
+    """Exactly one parent in common (both couples complete), as ``(lo, hi)``.
+
+    The union of maternal and paternal half siblings when sexes are consistent; grouped by
+    parent regardless of role, so it also holds for hand-built pedigrees without sexes.
+    """
+    ind, _ = _members(ped, individuals)
+    ind = ind[(ped.mother[ind] >= 0) & (ped.father[ind] >= 0)]
+    a, b = _within_groups(np.concatenate([ped.mother[ind], ped.father[ind]]),
+                          np.concatenate([ind, ind]))
+    couple = ped.couple_key()
+    keep = couple[a] != couple[b]
+    return _finish(a[keep], b[keep], symmetric=True)
 
 
 # -- collateral classes ------------------------------------------------------------------
