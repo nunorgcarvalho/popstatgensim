@@ -204,7 +204,9 @@ class GenomeMap:
             pos_bp = np.rint(pos_cm * bp_per_cm).astype(np.int64)
         else:
             pos_bp = k.astype(np.int64) + 1
-        return cls(chrom, pos_bp, pos_cm, np.full(n_chrom, length_cm))
+        return cls(chrom, pos_bp, pos_cm, np.full(n_chrom, length_cm))._with_recipe(
+            kind="uniform", n_sites=n_sites, n_chrom=n_chrom, morgans=float(morgans),
+            bp_per_cm=float(bp_per_cm))
 
     @classmethod
     def unlinked_sites(cls, n_sites: int) -> "GenomeMap":
@@ -213,7 +215,8 @@ class GenomeMap:
         if n_sites < 1:
             raise ValueError("n_sites must be positive")
         return cls(np.zeros(n_sites, dtype=np.int32), np.arange(1, n_sites + 1, dtype=np.int64),
-                   np.zeros(n_sites), np.zeros(1), unlinked=True)
+                   np.zeros(n_sites), np.zeros(1), unlinked=True)._with_recipe(
+            kind="unlinked_sites", n_sites=n_sites)
 
     @classmethod
     def human_like(cls, n_sites: int, n_chrom: int = 22) -> "GenomeMap":
@@ -241,7 +244,8 @@ class GenomeMap:
         frac = (k + 0.5) / nc
         pos_bp = np.floor(frac * np.repeat(bp, per)).astype(np.int64) + 1
         pos_cm = frac * np.repeat(cm, per)
-        return cls(chrom, pos_bp, pos_cm, cm)
+        return cls(chrom, pos_bp, pos_cm, cm)._with_recipe(kind="human_like", n_sites=n_sites,
+                                                          n_chrom=n_chrom)
 
     @classmethod
     def from_arrays(cls, chrom, pos_bp, pos_cm, chrom_cm=None) -> "GenomeMap":
@@ -268,6 +272,46 @@ class GenomeMap:
             raise IndexError("site index out of range")
         return GenomeMap(self.chrom[idx], self.pos_bp[idx], self.pos_cm[idx], self.chrom_cm,
                          unlinked=self.unlinked)
+
+    # -- plain-JSON form ---------------------------------------------------------------------
+
+    def _with_recipe(self, **recipe) -> "GenomeMap":
+        object.__setattr__(self, "_recipe", recipe)
+        return self
+
+    def to_dict(self) -> dict:
+        """Plain-JSON form, inverse of `from_dict`.
+
+        A map made by `uniform`, `human_like` or `unlinked_sites` is written as that call
+        (``{"kind": "uniform", "n_sites": ..., ...}``); any other map as its arrays
+        (``{"kind": "arrays", "chrom": [...], "pos_bp": [...], "pos_cm": [...],
+        "chrom_cm": [...], "unlinked": ...}``).
+        """
+        recipe = getattr(self, "_recipe", None)
+        if recipe is not None:
+            return dict(recipe)
+        return {"kind": "arrays", "chrom": self.chrom.tolist(), "pos_bp": self.pos_bp.tolist(),
+                "pos_cm": self.pos_cm.tolist(), "chrom_cm": self.chrom_cm.tolist(),
+                "unlinked": bool(self.unlinked)}
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "GenomeMap":
+        """Rebuild a map from `to_dict`'s output."""
+        d = dict(data)
+        kind = d.pop("kind", "arrays")
+        if kind == "uniform":
+            return cls.uniform(**d)
+        if kind == "human_like":
+            return cls.human_like(**d)
+        if kind == "unlinked_sites":
+            return cls.unlinked_sites(**d)
+        if kind == "arrays":
+            return cls(np.asarray(d["chrom"], dtype=np.int64), np.asarray(d["pos_bp"], dtype=np.int64),
+                       np.asarray(d["pos_cm"], dtype=np.float64),
+                       np.asarray(d["chrom_cm"], dtype=np.float64),
+                       unlinked=bool(d.get("unlinked", False)))
+        raise ValueError(f"unknown GenomeMap kind {kind!r}; expected 'uniform', 'human_like', "
+                         "'unlinked_sites' or 'arrays'")
 
     # -- value semantics --------------------------------------------------------------------
 
