@@ -525,6 +525,21 @@ within each mating deme. The fitted UK presets (`"uk_1970"`: the partner surviva
 offspring pmf derived in `notebooks/alpha/fit_uk_mating.ipynb`) ship with their derivation in the
 docstring.
 
+As implemented (`mating/`): `Mating` also has `forbid_cycles` (default true) and `repair_window`
+(default 32 rank positions, fixed). `Offspring` kinds are `equal`, `poisson` and `pmf`; fertility
+weights scale each pair's expected count before the draw; `pmf(f, retarget=True)` tilts `f` to the
+mean the deme's quota forces so that the repair only absorbs noise. `avoid_relatives=d` forbids
+pairs with pedigree kinship ≥ 2^-(d+1), measured against a base generation ceil(d/2) generations
+above the adults. Round sizes are `q[k] × min(n_f, n_m)`, stochastically rounded, so small demes
+are unbiased. `Assortment(standardize="population"|"deme")`; its docstring gives the realized
+correlation for each when deme means differ. Demes that cannot form a pair are pooled (their
+unions get `union_deme = -1`), every deme still produces exactly its quota, and the event is in
+`diagnostics["pooled"]`. Streams: `("migration", g)`, `("mating", g, deme)`, `("sex", g, deme)`,
+with deme key D for a pooled group; `ctx.generation` is the offspring generation's index.
+`MatingResult` holds the union rows (`union_mother`, `union_father`, `union_round`,
+`union_deme`), the per-offspring arrays (`mother`, `father`, `union`, `sex`, `deme`),
+`diagnostics`, and `append_to(individuals, unions)`.
+
 ```python
 class Mating(Spec):
     def pair(self, ctx: MatingContext) -> MatingResult
