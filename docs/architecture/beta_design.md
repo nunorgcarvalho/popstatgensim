@@ -270,6 +270,15 @@ built from the same founders and fed the same `Transmission` objects return iden
 `haplotypes()` for every individual and site set. `add_generation` therefore accepts an optional
 `transmission=` argument (bypassing the draw) for tests.
 
+As implemented (wave 3a): `GenomeStore.reader(individuals)` returns a `GenotypeReader` that
+resolves the individuals once (a mosaic store gathers or rebuilds their mosaics) and then decodes
+any site selection with `.genotypes(sites)`, `.haplotypes(sites)`, `.origin(sites)`; the genotype
+view and the trait engine decode through readers, so walking the genome block by block no longer
+re-prepares the mosaics per block. `iter_genotypes(individuals, block_size, sites=None)` takes a
+site selection and yields positions within it. `genome` exports `ibd`, `IBDSegments`,
+`IBDSharing`. `GenomeMap.to_dict()` / `from_dict()` write a map made by `uniform`, `human_like`
+or `unlinked_sites` as that call and any other map as its arrays.
+
 ### 4.7 Individuals and pedigree (`population/individuals.py`)
 
 ```python
@@ -621,6 +630,58 @@ are still available, oldest first. `Population.from_spec(dict)` / `pop.spec()` r
 configuration. `pop.save(path)` / `Population.load(path)` write explicit arrays and a JSON
 manifest (section 3), never pickles.
 
+As implemented (`simulation/population.py`):
+
+- Signature: `Population(genome, founders, traits=None, mating=None, structure=None, seed=None,
+  storage="auto", storage_options=None, deme_map=None)`; `founders` is a `FounderSpec` (or its
+  dict) or drawn `Founders`; specs may be given as dicts. `pop.run(generations, *, mating=None,
+  structure=None, deme_map=None, recorders=None)` returns `pop`; a new mating model or structure
+  stays in force for later runs. Recorders are `fn(pop, g)` (a callable, a list, or a dict by
+  name), their results go to `pop.log[g]["recorders"]`, and they are not part of the spec.
+- Founders get sexes exactly half male per founder deme (stream `("sex", 0, deme)`); founder
+  attributes (`x`, `y`, `ancestry_<deme>`) become `Individuals.attrs`. Offspring get `x`, `y` from
+  the coordinates of the structure that made them, and `ancestry_*` as their parents' mean
+  (expected global ancestry).
+- Order per generation: migration and mating; `genome.add_generation(mother, father,
+  streams.get("meiosis", g))`; `MatingResult.append_to(individuals, unions)` plus offspring
+  attributes; trait evaluation (`TraitContext(..., coords=)`, the coordinates of the structure in
+  force when the generation was born); recorders. `pop.log[g]` holds `migration` (migrant counts per
+  deme), `mating` (the `MatingResult` diagnostics), `traits` (the engine's diagnostics for `g`),
+  `recorders`, `timing` per stage, and `structure`, `deme_map`, `panmictic_from`.
+- Streams: `("founders")`, `("sex", 0, deme)`, `("migration", g)`, `("deme_map", g)`,
+  `("mating", g, deme)`, `("sex", g, deme)`, `("meiosis", g)`, and the trait engine's
+  per-component streams (`"effects:<t.c>"`, `"noise:<t.c>"`, `"group:<t.c>"`, ... in 7.2), which
+  replace the single `("trait", g)` listed above.
+- **Deme numbering.** Without a structure the population is one deme of constant size; when the
+  adults live in several demes (structured founders and no `structure=`), `log[g]["panmictic_from"]`
+  records the merge and one `UserWarning` is issued. Demes carry over to a structure **by index
+  only when the numbers of demes agree** (at construction: the founders' `deme_names`, including
+  `Structured`'s extra `"admixed"` deme; later: the structure that made the latest generation).
+  Otherwise `deme_map=` is required (a clear error says so): an int array of new deme indices
+  (merge, renumber, embed), an int (everyone to one deme), or a `(D_old, D_new)` row-stochastic
+  array (split; each adult drawn independently, stream `("deme_map", g)`). The map renumbers the
+  adults' birth demes for the first generation of the run (`MatingContext.from_tables(birth_deme=)`);
+  children are born in the new numbering. Deme-indexed state follows the index: a persistent
+  `Group(by="deme")` draw belongs to deme index k under any structure.
+- `add_trait(name, *components, link=None, correlate=())` realizes the trait from its own streams
+  (`RealizedArchitecture.add_trait`, which carries frozen parameters and group draws over and
+  checks the existing effects are unchanged) and evaluates only it (`evaluate(..., traits=)`) on
+  every generation with genotypes (and parents' genotypes if it has parental genetic
+  components); skipped generations stay NaN and are listed in `log[-1]["added_traits"]`. Values
+  equal those of declaring the trait at construction when it does not drive mating. Correlations
+  may only join the new trait's own components.
+- `pop.spec()` is plain JSON: the map (`GenomeMap.to_dict`), the founder spec, the initial
+  architecture, mating, structure and `deme_map`, the resolved seed, storage, and a `history` of
+  `run` and `add_trait` operations; `Population.from_spec` replays it exactly. Founders given as
+  arrays cannot be described (`SpecError`; use `founders.FromArrays`).
+- Other state: `pop.seed`, `pop.n`, `pop.generation`, `pop.n_generations`, `pop.p0`,
+  `pop.coords(g)`, `pop.history`, `pop.founder_spec`; `pop.truth(individuals=None, trait=None,
+  relatives=(), current_freq=False)`; `pop.cohort(generation=-1 | generations=[...] | idx=...)`.
+  A dense store keeps two generations by default (`storage_options={"keep_last": None}` keeps all).
+- Everything needed to resume is plain arrays (tables, founder haplotypes, transmission records,
+  values, coordinates) and JSON (spec, history, log, `realized.frozen`); persistent group draws
+  are recomputable from their streams.
+
 ## 10. Cohorts and analysis **[contract]**
 
 ```python
@@ -672,6 +733,27 @@ The records live in `cohort/records.py` with `subset`, `intersect(*records)` on 
 
 Conventions: effect allele is allele 1 (the allele counted by the dosage), named `"A"`, with other
 allele `"C"`, and site names `"s{index}"`, wherever a file format or Falconer needs strings.
+
+As implemented (`cohort/cohort.py`): `Cohort(pop, idx)` requires distinct indices. Beyond the
+list above: `n`, `generations`, `view(sites)`, `family(by="sibship"|"mother"|"father")` (dense
+labels, -1 without both parents), `design(covariates, pcs=0)` (an array, or names: `"deme"` and
+`"generation"` become indicators, other attributes and `"trait"`/`"trait.component"` numeric
+columns; constant columns dropped), `rdr_grms()`. `sample`/`ascertain` default to the streams
+`("cohort:sample", n, k)` / `("cohort:ascertain", n)` (reproducible; pass `rng` for independent
+draws). `unrelated(max_kinship=0.05, base_generation="auto")` is min-degree greedy on the sparse
+pedigree kinship matrix, tracing kinship only `ceil((1 - log2 max_kinship) / 2)` generations above
+the cohort (`None` for exact). `with_parents()` keeps members whose two parents still have
+genotypes. `gwas(trait, component=None, design=..., covariates=None, pcs=0, sites=None)`:
+`"sib_difference"` gets full-sibship labels from the pedigree, `"trio"` the members with parents
+and their parents' views. `ld_scores(..., backend="auto"|"falconer"|"native")` routes to
+Falconer when installed, else to the native streaming implementation, and returns the same record
+either way, in Falconer's (LDSC's) convention: sites without a score (monomorphic) are left out
+and `m_common` counts MAF > 5% computed as Falconer does (the native `cohort.ld_scores` function
+itself keeps every site with l2 = 0 for monomorphic ones). `ibd_kinship()` needs a mosaic store;
+`pedigree_kinship(base_generation=None)`. `cohort.grm.rdr_grms(view, mother, father)` builds
+`R_oo`, `R_pp`, `R_op` (labels `o`, `p`, `op`) by streaming, with in-sample binomial
+standardization (offspring `p_o`, parents `p_par = mean(g)/4`, `Z_p` of variance 2), each with
+unit expected diagonal, so the components are `Var(g_o)`, `Var(g_par)` and `2 Cov(g_o, g_par)`.
 
 ## 11. Estimators **[contract]**
 
@@ -749,6 +831,28 @@ which records an estimator consumes (`"grm"`, `"sumstats"`, `"ld_scores"`, `"ld_
 `"genotypes"`, `"phenotype"`), which is what lets later estimators (fine-mapping, colocalization,
 TWAS, MAGMA) plug in without changing the data layer: section 10's four records are the
 contracts Falconer's whole suite needs.
+
+As implemented (wave 3a): `greml(cohort, trait, components=("snp",), covariates=None, pcs=0,
+truth=None, ...)` and `he(cohort, trait, ...)` build the matrices from a cohort: `"snp"`
+(`cohort.grm()`), `"ibd"` (`2 x` exact kinship since the founders), `"pedigree"` (`2 x`
+pedigree kinship), `"rdr"` (labels `o`, `p`, `op`; restricted to members with parents, which
+then applies to every matrix, with a message). `truth=None` fills only unambiguous truths, for a
+trait without a link: one of snp/ibd/pedigree alone gives `var_<label> = Var(A_total)` and
+`h2_<label> = h2 = Var(A_total)/Var(y)` (whatever else the trait has: the gap is the bias under
+study); several give only `h2`; `rdr` alone gives `var_o = Var(A_total)` and, when every parental
+effect is a `ParentalGenetic` on both parents (no `Transmission`), `var_p = Var(P)`,
+`var_op = 2 Cov(A_total, P)`, each also as `h2_<label>`. `var_e` is never filled.
+`truth=False` omits the truth; a dict is used as given. Rules in `estimators/_cohort.py`.
+
+Public API (`popstatgensim/__init__.py`): names load lazily on first use (PEP 562), so
+`import popstatgensim` takes milliseconds and imports neither numba nor any optional dependency;
+the first use of a name imports its subpackage (all of them, numba kernels included, about half a
+second with a warm cache). Root names: `Population`, `Cohort`, `GenomeMap`, `Structure`,
+`Pedigree`, `Streams`, `Architecture`, `Trait`, `Threshold`, `Truth`, the ten trait components,
+`Mating`, `Assortment`, `Partners`, `Offspring`, `EstimateResult`, the error classes, and the
+subpackages `core`, `genome`, `founders`, `population`, `mating`, `traits`, `simulation`,
+`cohort`, `estimators`, `theory`. The component `psg.Transmission` is the trait component; the
+transmission record is `psg.genome.Transmission`.
 
 ## 12. Differences from the alpha
 
