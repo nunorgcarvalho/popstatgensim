@@ -465,6 +465,28 @@ for a two-parent sum; the variance under random mating and linkage equilibrium),
 effects jointly with correlation `r` on the standardized scale; several pairwise calls build one
 correlation matrix (checked positive semi-definite).
 
+**As implemented** (`traits/`), where the text above left room:
+- A correlated set shares one causal set. `n_causal`, `sites` and `maf_min` are unified field by
+  field: a member at the default inherits another member's value, two different explicit values
+  raise. `dist` must be the same and one of normal, laplace or a mixture (drawn as scale mixtures
+  with one scale per site, so the correlation is exactly r); `alpha`, `var` and `calibrate` may
+  differ. The correlation matrix is checked for positive semi-definiteness at construction, load
+  and realize, not at each `correlate` call.
+- References: a bare name is a trait's observed value; a component is `trait.component`. A
+  `Transmission` may reference a trait declared later (it reads the previous generation).
+- Founders get 0 for parental components and for family groups, recorded in
+  `realized.diagnostics[g]`. A missing parent is left out of a parents' mean.
+- `Group(corr_with=..., r=...)`: `u = λ(m_k − μ0) + τ z_k` with `r` the correlation between the
+  group effect and the group mean of the reference; λ, τ, μ0 are frozen in the first generation
+  where group means vary.
+- `Interaction` and `Covariate(standardize=True)` freeze their mean and SD in the first
+  generation with positive variance. Frozen parameters live in `realized.frozen` (plain JSON).
+- `Dominance` uses genic weight `H(1−H)` with `H = 2 p0 (1 − p0)`. `Field` has correlation
+  `exp(−d² / (2 scale²))` from 256 random Fourier features.
+- `n_causal`: an int is a count, a float in (0, 1] a fraction of candidate sites; candidates
+  need reference MAF > `maf_min`, so monomorphic sites are never causal.
+- A thresholded trait stores its latent value as component `"liability"`.
+
 ### 7.2 Realization and evaluation (`traits/engine.py`)
 
 ```python
@@ -498,6 +520,15 @@ For a set of individuals: the covariance matrix of all components of a trait (an
 the per-allele effects, the genic variance `Σ 2 p (1 − p) b²` at current frequencies and at `p0`,
 and derived ratios (each variance share, `Var(A)/Var(y)`, the correlation between mates, between
 any class of relatives). Returned as a plain `Truth` record with `to_dict()`.
+
+As implemented, the common questions are one attribute away (pair keys in either order):
+`t.h2[trait]` = Var(A_total)/Var(latent), where A_total is the additive value of the individual's
+own genotype (the trait's `Additive` components plus `coef` × the additive value of every `Causal`
+source, recursively; parental genetic and transmission components are indirect and excluded);
+`t.h2_direct`, `t.H2` (adds dominance); `t.var_A_direct`; `t.genic["trait.A"]` at `p0` (and at
+current frequencies with `current_freq=True`); `t.rg[a, b]` realized and `t.rg_genic`;
+`t.share[...]` and `t.cov_share[..., ...]` as fractions of Var(latent), summing to 1 per trait;
+`t.relatives[class][label]` given a pedigree; `t.pinned`. Variances use ddof 0.
 
 ## 8. Mating **[contract]**
 
