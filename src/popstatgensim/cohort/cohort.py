@@ -20,7 +20,6 @@ draws.
 from __future__ import annotations
 
 import math
-from typing import Any, Callable, Sequence
 
 import numpy as np
 
