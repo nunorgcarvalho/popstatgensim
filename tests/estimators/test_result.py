@@ -9,14 +9,18 @@ import numpy as np
 import pytest
 
 from popstatgensim.core.errors import OptionalDependencyError
-from popstatgensim.estimators import EstimateResult, versions
+from popstatgensim.estimators import Estimate, EstimateResult, estimate_name, versions
 from popstatgensim.estimators._falconer import falconer
 
 
 class _Row(NamedTuple):
+    """Falconer's Estimate row."""
     name: str
     estimate: float
     se: float
+    param: str
+    label: object
+    traits: tuple
 
 
 class _FakeRecord:
@@ -29,23 +33,56 @@ class _FakeRecord:
         self.diagnostics = {"converged": True, "nested": {"a": 1}}
 
     def table(self):
-        return [_Row(*r) for r in self._rows]
+        return [_Row(estimate_name(p, l, t), e, s, p, l, t) for p, l, t, e, s in self._rows]
 
 
-def test_from_falconer_renames_and_copies():
-    rec = _FakeRecord([("var_1", 0.4, 0.1), ("var_e", 0.6, 0.1), ("h2", 0.4, math.nan)])
-    r = EstimateResult.from_falconer(rec, "greml", {"var_1": "var_snp", "h2": None},
-                                     truth={"var_snp": 0.5}, diagnostics={"extra": 2})
-    assert list(r.params) == ["var_snp", "var_e"]
-    assert r.params["var_snp"] == (0.4, 0.1)
+def test_estimate_name():
+    assert estimate_name("h2") == "h2"
+    assert estimate_name("var", "snp") == "var[snp]"
+    assert estimate_name("rg", "snp", ("a", "b")) == "rg[snp](a,b)"
+    assert estimate_name("var_e", None, "y1") == "var_e(y1)"
+    e = Estimate.of("h2", "a.b c", ("t",), np.float32(0.5))
+    assert e.name == "h2[a.b c](t)" and e.traits == ("t",) and math.isnan(e.se)
+
+
+def test_from_falconer_keeps_structured_rows():
+    rec = _FakeRecord([("var", "snp", (), 0.4, 0.1), ("var_e", None, (), 0.6, 0.1),
+                       ("h2", "snp", (), 0.4, 0.1), ("h2", None, (), 0.4, math.nan)])
+    r = EstimateResult.from_falconer(rec, "greml", truth={"var[snp]": 0.5}, diagnostics={"extra": 2})
+    assert list(r.params) == ["var[snp]", "var_e", "h2[snp]", "h2"]
+    assert r.params["var[snp]"] == (0.4, 0.1)
     assert r.messages == ["line 1"] and r.timing == {"fit": 0.5}
     assert r.diagnostics["converged"] is True and r.diagnostics["extra"] == 2
-    assert r.raw is rec and r.truth == {"var_snp": 0.5}
+    assert r.raw is rec and r.truth == {"var[snp]": 0.5}
     assert set(r.versions) >= {"popstatgensim", "numpy", "falconer"}
-    r2 = EstimateResult.from_falconer(rec, "x", lambda s: s.upper())
-    assert list(r2.params) == ["VAR_1", "VAR_E", "H2"]
+    e = r.get("h2", "snp")
+    assert (e.name, e.param, e.label, e.traits, e.estimate) == ("h2[snp]", "h2", "snp", (), 0.4)
+    assert r.get("h2").name == "h2" and r.get("var_e").estimate == 0.6
+    with pytest.raises(KeyError, match=r"h2\[nope\].*var\[snp\]"):
+        r.get("h2", "nope")
+    r2 = EstimateResult.from_falconer(rec, "x", rows=[Estimate.of("phi", "chr1", (), 1e-3)])
+    assert list(r2.params) == ["phi[chr1]"]
+    dup = _FakeRecord([("var", "a", (), 1, 1), ("var", "a", (), 2, 1)])
     with pytest.raises(ValueError, match="both named"):
-        EstimateResult.from_falconer(rec, "x", lambda s: "same")
+        EstimateResult.from_falconer(dup, "x")
+
+
+def test_labels_are_any_string_and_get_by_parts():
+    """Labels with dots, underscores or the names of other quantities stay apart."""
+    rows = [Estimate.of("var", "e", (), 1.0, 0.1), Estimate.of("var_e", None, (), 2.0, 0.1),
+            Estimate.of("h2", "liab", (), 0.3, 0.1), Estimate.of("h2_liab", None, (), 0.4, 0.1),
+            Estimate.of("rg", "a.b", ("t 1", "t2"), 0.5, 0.1), Estimate.of("rg", "a", ("b.t 1", "t2"), 0.6, 0.1)]
+    r = EstimateResult("greml", rows)
+    assert r.get("var", "e").estimate == 1.0 and r.get("var_e").estimate == 2.0
+    assert r.get("h2", "liab").estimate == 0.3 and r.get("h2_liab").estimate == 0.4
+    assert r.get("rg", "a.b", ("t 1", "t2")).estimate == 0.5
+    assert r.get("rg", "a", ("b.t 1", "t2")).estimate == 0.6
+    assert [e.name for e in r.table()] == list(r.params)
+    # a dict makes unlabelled quantities; names added later are too
+    d = EstimateResult("m", {"theta": (0.1, 0.01)})
+    assert d.get("theta").estimate == 0.1 and d.table()[0].label is None
+    d.params["extra"] = (1.0, math.nan)
+    assert d.get("extra").estimate == 1.0
 
 
 def test_compare_z_scores():
@@ -60,17 +97,18 @@ def test_compare_z_scores():
 
 
 def test_to_dict_is_flat_and_json_safe():
-    r = EstimateResult("he", {"var_snp": (0.5, 0.1), "h2": (0.4, math.nan)},
+    r = EstimateResult("he", [Estimate.of("var", "snp", (), 0.5, 0.1), Estimate.of("h2", None, (), 0.4)],
                        diagnostics={"n": np.int64(5), "ok": np.bool_(True), "v": np.arange(3),
                                     "nested": {"x": 1.5}, "obj": object()},
                        timing={"total": 1.0}, messages=["hi"], versions={"numpy": "x"},
-                       truth={"var_snp": 0.45}, raw=object())
+                       truth={"var[snp]": 0.45}, raw=object())
     d = r.to_dict()
     json.dumps(d)
     assert d["method"] == "he"
-    assert d["params.var_snp.estimate"] == 0.5 and d["params.var_snp.se"] == 0.1
-    assert math.isnan(d["params.h2.se"])
-    assert d["truth.var_snp"] == 0.45
+    assert d["params.var[snp].estimate"] == 0.5 and d["params.var[snp].se"] == 0.1
+    assert (d["params.var[snp].param"], d["params.var[snp].label"], d["params.var[snp].traits"]) == ("var", "snp", [])
+    assert math.isnan(d["params.h2.se"]) and "params.h2.label" not in d
+    assert d["truth.var[snp]"] == 0.45
     assert d["diagnostics.n"] == 5 and d["diagnostics.ok"] is True and d["diagnostics.v"] == [0, 1, 2]
     assert d["diagnostics.nested.x"] == 1.5 and "diagnostics.obj" not in d
     assert d["timing.total"] == 1.0 and d["versions.numpy"] == "x" and d["messages"] == ["hi"]
