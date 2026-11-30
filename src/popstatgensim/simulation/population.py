@@ -477,8 +477,8 @@ class Population:
     def _stage(self, stage: str, g: int, t: float, timing: dict) -> float:
         now = time.perf_counter()
         timing[stage] = now - t
-        if self._stage_hook is not None:
-            self._stage_hook(stage, g)
+        if self._stage_hook is not None:  # profiling hook (benchmarks/bench_population.py)
+            self._stage_hook(stage, g, timing[stage])
         return time.perf_counter()
 
     def _step(self, dmap: _DemeMap | None, recorders: dict) -> None:

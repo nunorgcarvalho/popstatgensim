@@ -128,7 +128,7 @@ def test_log_records_each_generation():
 def test_stage_hook_sees_every_stage():
     pop = small_population(traits=simple_arch())
     stages = []
-    pop._stage_hook = lambda stage, g: stages.append((stage, g))
+    pop._stage_hook = lambda stage, g, seconds: stages.append((stage, g)) or seconds >= 0
     pop.run(1)
     assert stages == [("mating", 1), ("meiosis", 1), ("tables", 1), ("traits", 1)]
 
