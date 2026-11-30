@@ -566,6 +566,8 @@ class GenotypeView:
         # monomorphic columns set to 0
     def matvec(self, v) / rmatvec(self, u)            # X v and Xᵀ u on the standardized matrix, streaming
     def subset(self, individuals=None, sites=None) -> "GenotypeView"
+    def packed_bed(self) -> np.ndarray                # (m, ceil(n/4)) uint8, PLINK .bed 2-bit layout,
+                                                      # allele "A" as A1; built by streaming
 ```
 
 Analysis functions take a `GenotypeView` (or a cohort) and return plain records:
@@ -587,18 +589,68 @@ LDBlocks:  list of (site slice, (w, w) float32 r), n_ref
 Conventions: effect allele is allele 1 (the allele counted by the dosage), named `"A"`, with other
 allele `"C"`, and site names `"s{index}"`, wherever a file format or Falconer needs strings.
 
-## 11. Estimators **[sketch, to be finalized against the Falconer survey]**
+## 11. Estimators **[contract]**
 
-`psg.estimators.<name>(...)` are thin wrappers that take cohorts or the intermediate objects above
-(`GRM`, `SumStats`, `LDScores`, `LDBlocks`), call an in-memory Python API added to Falconer on
-our `psg-integration` branch, and return an `EstimateResult`: a table of named parameters with
-estimates and standard errors, method diagnostics (convergence, likelihood, block jackknife),
-timings, the versions used, `to_dict()` for JSON logs, and `compare(truth)`. A small registry
-lets new estimators declare what inputs they need, so pipelines (`cohort → gwas → ldsc`) can be
-assembled by name. First three: GREML (one or several GRMs, including the relatedness-disequilibrium
-family designs), LD Score regression (heritability, intercept, genetic correlation, partitioned),
-PRS-CS (weights → `PolygenicScore`, evaluated against true genetic values). Native and tiny:
-Haseman-Elston regression.
+Falconer is used through an in-memory API added on our branch `psg-integration`
+(`falconer.greml`, `falconer.ldsc`, `falconer.prscs`; see `docs/psg_integration_survey.md` in that
+repository). It is an optional dependency, installed editable from the local checkout, imported
+inside the wrapper functions. The wrappers own exactly three things: converting popstatgensim
+records to the arrays and conventions each Falconer tool expects, converting Falconer's result into
+an `EstimateResult`, and attaching the simulator's truth. They contain no numerics.
+
+```python
+@dataclass
+class EstimateResult:
+    method: str                                   # "greml", "ldsc_h2", "ldsc_rg", "prscs", "he", ...
+    params: dict[str, tuple[float, float]]        # parameter name -> (estimate, standard error; NaN if none)
+    diagnostics: dict                             # convergence, likelihood, jackknife blocks, ...
+    timing: dict[str, float]
+    messages: list[str]                           # what the tool would have printed
+    versions: dict[str, str]                      # popstatgensim, falconer (git describe), numpy
+    truth: dict[str, float] | None                # same names as params, where the simulator knows them
+    raw: object | None                            # the Falconer result record (not serialized)
+    def to_dict(self) -> dict                     # flat and JSON-safe, for simmgr logs
+    def compare(self) -> list[tuple[str, float, float, float, float]]   # name, estimate, se, truth, z
+```
+
+```python
+greml(y, grms, *, covariates=None, names=None, n_threads=1, **options) -> EstimateResult
+    # y: (n,) or (n, T); grms: a GRM or a list of GRM records (aligned to y). Parameters: "var_<name>",
+    # "var_e", "h2_<name>" (share of total), and for T > 1 "rg_<name>_<t1>_<t2>".
+greml(cohort, trait, components=("snp",), ...)    # convenience: builds the GRMs. Components: "snp",
+    # "ibd" (realized, from the mosaic), "pedigree" (expected), and the family design "rdr"
+    # (offspring, parental and cross GRMs, which needs parents in the population).
+GremlSession(grm).fit(y)                          # one GRM, many phenotypes or replicates: one
+                                                  # eigendecomposition, O(n²) per fit
+
+ld_scores(view, *, window_cm=1.0, annot=None, backend="falconer", n_threads=1) -> LDScores
+ldsc_h2(sumstats, ld, *, intercept=None, n_blocks=200, ...) -> EstimateResult     # "h2", "intercept", "ratio", per-annotation terms
+ldsc_rg(sumstats_1, sumstats_2, ld, ...) -> EstimateResult                         # "rg", "gencov", "gencov_intercept", "h2_1", "h2_2"
+
+prscs(sumstats, ld_blocks, *, phi=None, n_iter=1000, n_burnin=500, seed=None, n_threads=1) -> PolygenicScore
+PolygenicScore:  site (m,), weights (m,) per allele, method, info
+    def score(self, view_or_cohort) -> np.ndarray
+    def evaluate(self, cohort, trait) -> EstimateResult   # "r2_phenotype", "r2_genetic" (against the true genetic value)
+
+he(y, grms, *, covariates=None) -> EstimateResult         # native Haseman-Elston regression
+```
+
+Conventions the wrappers enforce (each is tested against a direct computation):
+- genotypes go to Falconer as PLINK-packed 2-bit arrays built by `GenotypeView.packed_bed()`
+  (SNP-major, `(m, ceil(n/4))` uint8; the dosage counts allele `"A"`, written as A1);
+- summary statistics, LD Scores and LD blocks from the same `GenotypeView` site order are aligned
+  by construction, so the wrappers call Falconer's aligned-array entry points and never join on
+  names; when two records cover different site sets they are intersected on the `site` index;
+- LD Score windows are exact (`chunk=1`), `M` is the number of sites in the reference view, and
+  `M_5_50` is passed when the user asks for the common-variant convention;
+- GREML gets an intercept by default and GRMs as dense float arrays; indefinite components (the
+  RDR cross term) are passed to a solver that supports them.
+
+`estimators/registry.py` holds `register(name, fn, requires=...)` and `available()`; an entry says
+which records an estimator consumes (`"grm"`, `"sumstats"`, `"ld_scores"`, `"ld_blocks"`,
+`"genotypes"`, `"phenotype"`), which is what lets later estimators (fine-mapping, colocalization,
+TWAS, MAGMA) plug in without changing the data layer: section 10's four records are the
+contracts Falconer's whole suite needs.
 
 ## 12. Differences from the alpha
 
