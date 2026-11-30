@@ -2,33 +2,36 @@
 
 The wrapper converts records to Falconer's arrays, calls :func:`falconer.greml.fit` (or, for one
 GRM and many phenotypes, :func:`falconer.greml.eigen` once and :func:`falconer.greml.h2_eigen`
-per phenotype), renames Falconer's positional parameters after the GRM labels and attaches the
-truth. It does no numerics of its own.
+per phenotype), passes the GRM labels and trait names to Falconer, keeps Falconer's named
+estimates as they are and attaches the truth. It does no numerics of its own.
 
-Parameter names (Falconer's ``table()`` name -> the name used here, for a GRM labelled
-``<name>``; ``<i>`` is the GRM's 1-based position):
+Parameter names are Falconer's (``falconer.results``): ``param[label](traits)``, with the GRM's
+label in brackets and the traits in parentheses only when there are several. For a GRM
+labelled ``<c>`` and traits ``t``, ``u``:
 
-=====================  ===========================  ===========================================
-Falconer               here (one trait)             here (traits ``t``, ``u``)
-=====================  ===========================  ===========================================
-``var_<i>``            ``var_<name>``               ``var_<name>_<t>``
-``var_e``              ``var_e``                    ``var_e_<t>``
-``cov_<i>.t.u``        -                            ``cov_<name>_<t>_<u>``
-``cov_e.t.u``          -                            ``cov_e_<t>_<u>``
-``h2_<i>``             ``h2_<name>``                ``h2_<name>_<t>``
-``h2``                 ``h2`` (sum over GRMs)       ``h2_<t>``
-``enrich_<i>``         ``enrich_<name>``            ``enrich_<name>_<t>``
-``rg_<i>.t.u``         -                            ``rg_<name>_<t>_<u>``
-``rg_e.t.u``           -                            ``rg_e_<t>_<u>`` (errors)
-``rg_g.t.u``           -                            ``rg_g_<t>_<u>`` (total genetic)
-``h2_liab_<i>``        ``h2_liab_<name>``           ``h2_liab_<name>_<t>``
-``h2_liab``            ``h2_liab``                  ``h2_liab_<t>``
-``beta_<covariate>``   ``beta_<covariate>``         ``beta_<covariate>_<t>``
-=====================  ===========================  ===========================================
+=================================  ==============  ====================================
+quantity                           one trait       traits ``t``, ``u``
+=================================  ==============  ====================================
+variance of a component            ``var[<c>]``    ``var[<c>](t)``
+error variance                     ``var_e``       ``var_e(t)``
+covariance of a component          -               ``cov[<c>](t,u)``, ``cov_e(t,u)``
+share of the total variance        ``h2[<c>]``     ``h2[<c>](t)``
+sum of the shares over the GRMs    ``h2``          ``h2(t)``
+genetic correlation                -               ``rg[<c>](t,u)``, ``rg_e(t,u)``,
+                                                   ``rg_g(t,u)`` (total genetic)
+liability scale (prevalence)       ``h2_liab[<c>]``, ``h2_liab``
+enrichment (see below)             ``enrichment[<c>]``
+fixed effect                       ``beta[<covariate>]`` (``beta[intercept]``, ``beta[x1]``, ...)
+=================================  ==============  ====================================
 
-``h2_<name>`` is the share of the total variance (the sum of every component and the error).
-GRM labels and trait names must not contain ``.``; the labels ``e``, ``g`` and ``liab`` are
-reserved.
+Look estimates up by their parts with ``EstimateResult.get("h2", "snp")`` rather than by
+building the name. Any string is a legal GRM label or trait name.
+
+Enrichment (a component's share of the genetic variance over its share of the SNPs) is
+reported only for several GRMs built from a partition of the SNPs and given to Falconer with
+their SNP counts, as a ``GRMSet`` (``falconer.greml.GRMSet.from_arrays(grms, wt=counts)``, with
+each GRM ``Z_k Z_k'`` unnormalised); otherwise ``diagnostics["enrichment"]`` says why it is
+absent.
 """
 
 from __future__ import annotations
@@ -46,29 +49,7 @@ from .result import EstimateResult
 __all__ = ["greml", "GremlSession", "GREML_DEFAULTS"]
 
 #: Options this wrapper sets differently from :func:`falconer.greml.fit` (see :func:`greml`).
-GREML_DEFAULTS: dict[str, Any] = {"solver": "direct", "double": True}
-
-
-# --------------------------------------------------------------------------------------------
-# names
-# --------------------------------------------------------------------------------------------
-def _rename(labels: Sequence[str]):
-    """Falconer GREML parameter name -> the design's name (see the module docstring)."""
-
-    def fn(name: str) -> str:
-        base, *traits = name.split(".")
-        sfx = "".join("_" + t for t in traits)
-        if base.startswith("beta_"):
-            return base + sfx
-        for prefix in ("h2_liab_", "enrich_", "var_", "cov_", "h2_", "rg_"):
-            if base.startswith(prefix):
-                rest = base[len(prefix):]
-                if rest.isdigit():
-                    return prefix + labels[int(rest) - 1] + sfx
-                return base + sfx
-        return base + sfx
-
-    return fn
+GREML_DEFAULTS: dict[str, Any] = {"solver": "direct"}
 
 
 def _diagnostics(res: Any, labels: Sequence[str], individuals: np.ndarray | None) -> dict[str, Any]:
@@ -125,11 +106,12 @@ def greml(
         Fixed effects, without an intercept column: an intercept is added (Falconer's
         ``add_intercept=True``; pass ``add_intercept=False`` to supply your own).
     names : sequence of str, optional
-        Component names overriding the GRM labels.
+        Component names overriding the GRM labels (any distinct non-empty strings).
     n_threads : int
         Threads for Falconer's GRM kernels and BLAS, scoped to the call.
     traits : sequence of str, optional
-        Names of the columns of ``y`` (T > 1); default ``y1``, ``y2``, ....
+        Names of the columns of ``y``; default ``y`` (T = 1) or ``y1``, ``y2``, .... They
+        appear in the parameter names only when T > 1.
     truth : dict of str to float, optional
         True values under this module's parameter names, for ``compare()``.
     **options
@@ -140,29 +122,32 @@ def greml(
     Returns
     -------
     EstimateResult
-        ``method="greml"``, parameters named as in the module docstring, ``raw`` the
-        ``falconer.greml.GremlResult``.
+        ``method="greml"``, parameters named as in the module docstring (Falconer's names),
+        ``raw`` the ``falconer.greml.GremlResult``. ``diagnostics["double"]`` says whether the
+        working matrix was in double precision.
 
     Notes
     -----
-    Defaults differ from Falconer's in two options (``GREML_DEFAULTS``):
+    One default differs from Falconer's (``GREML_DEFAULTS``): ``solver="direct"`` (Falconer:
+    ``"auto"``, which switches to ``"chol"`` with stochastic Hutchinson traces above
+    n T = 12000). Simulation studies at a few thousand to a few tens of thousands of
+    individuals care about small components and calibrated standard errors more than speed;
+    exact traces remove the Monte-Carlo error that the stochastic solvers add to estimates and
+    SEs, and keep the fit deterministic. Cost: O((n T)^3) per iteration and memory 4 (n T)^2
+    bytes for the covariance matrix plus 2 n^2 bytes per GRM, e.g. 1.6 GB + 0.8 GB per GRM at
+    n = 20000. For larger problems pass ``solver="chol"`` (or ``"pcg"``) explicitly.
 
-    * ``solver="direct"`` (Falconer: ``"auto"``, which switches to ``"chol"`` with stochastic
-      Hutchinson traces above n T = 12000). Simulation studies at a few thousand to a few tens
-      of thousands of individuals care about small components and calibrated standard errors
-      more than speed; exact traces remove the Monte-Carlo error that the stochastic solvers add
-      to estimates and SEs, and keep the fit deterministic. Cost: memory 8 (n T)^2 bytes for the
-      covariance matrix in double precision plus 2 n^2 bytes per GRM (Falconer stores GRMs in
-      single precision), e.g. 3.2 GB + 0.8 GB per GRM at n = 20000, and O((n T)^3) per
-      iteration. For larger problems pass ``solver="chol"`` (or ``"pcg"``) explicitly.
-    * ``double=True`` (Falconer: single precision for the direct solver). The direct solver
-      factorises and inverts H = sum_k var_k K_k + var_e I; in single precision the inverse
-      loses digits when components nearly cancel, which is the normal case for the
-      relatedness-disequilibrium design (an indefinite cross term with a negative variance),
-      and the AI matrix behind the standard errors inherits it. Double precision doubles the
-      memory of H and costs about twice the time; it does not change the single-precision
-      storage of the GRMs themselves (entries rounded at ~6e-8 relative, far below sampling
-      error).
+    **Precision.** The fit runs in Falconer's single precision: the GRMs are always stored as
+    float32, and so is the working matrix (H = sum_k var_k K_k + var_e I and its inverse)
+    unless ``double=True``, which the ``"direct"`` and ``"eigen"`` solvers offer. Single and
+    double precision give estimates and standard errors that agree to about 1e-6 relative,
+    far inside the sampling error, and that includes the relatedness-disequilibrium design
+    with its indefinite cross term (measured in this package's tests). ``double=True`` doubles
+    the memory of H (8 (n T)^2 bytes) and about doubles the time; it is worth that cost when H
+    is ill-conditioned (h2 near 1, near-duplicate individuals such as identical twins, nearly
+    collinear GRMs), when likelihood-ratio tests compare nested fits that differ little in
+    log-likelihood (its rounding error grows with n), and when matching other software beyond
+    six digits.
     """
     from ._cohort import is_cohort, on_cohort
 
@@ -188,7 +173,7 @@ def greml(
     res = fg.fit(mats, y, covariates, n_threads=n_threads, traits=traits, grm_names=labels, **opts)
     diag = _diagnostics(res, labels, individuals)
     diag["double"] = bool(opts.get("double")) and res.solver in ("direct", "eigen")
-    return EstimateResult.from_falconer(res, "greml", _rename(labels), truth=truth, diagnostics=diag)
+    return EstimateResult.from_falconer(res, "greml", truth=truth, diagnostics=diag)
 
 
 # --------------------------------------------------------------------------------------------
@@ -241,7 +226,7 @@ class GremlSession:
         self.timing = {"eigen": time.time() - t0}
 
     def fit(self, y: np.ndarray, *, covariates: np.ndarray | None = None,
-            truth: Mapping[str, float] | None = None):
+            truth: Mapping[str, float] | None = None, se: str = "ai"):
         """REML fit of one phenotype, or of every column of a matrix of replicates.
 
         Parameters
@@ -252,6 +237,9 @@ class GremlSession:
             Without an intercept column (one is always added).
         truth : dict, optional
             True values, attached to every result.
+        se : {"ai", "observed"}
+            Information matrix behind the standard errors: the average information, as
+            :func:`greml` reports (default), or minus the Hessian.
 
         Returns
         -------
@@ -260,8 +248,10 @@ class GremlSession:
         fg = falconer("greml")
         y = np.asarray(y, dtype=np.float64)
         if y.ndim == 2:
-            return [self.fit(y[:, r], covariates=covariates, truth=truth) for r in range(y.shape[1])]
-        res = fg.h2_eigen(y, covariates, eig=self._eig, n_threads=self.n_threads)
+            return [self.fit(y[:, r], covariates=covariates, truth=truth, se=se)
+                    for r in range(y.shape[1])]
+        res = fg.h2_eigen(y, covariates, eig=self._eig, se=se, grm_name=self.label,
+                          n_threads=self.n_threads)
         diag = _diagnostics(res, [self.label], self.individuals)
-        diag["eigen_seconds"] = self.timing["eigen"]
-        return EstimateResult.from_falconer(res, "greml", _rename([self.label]), truth=truth, diagnostics=diag)
+        diag.update(eigen_seconds=self.timing["eigen"], se=se)
+        return EstimateResult.from_falconer(res, "greml", truth=truth, diagnostics=diag)

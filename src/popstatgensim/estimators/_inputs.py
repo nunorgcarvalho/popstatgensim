@@ -8,10 +8,7 @@ import numpy as np
 
 from ..cohort.records import GRM
 
-__all__ = ["RESERVED_LABELS", "check_name", "grm_inputs", "is_grmset"]
-
-#: Component labels that would collide with the error term or Falconer's derived names.
-RESERVED_LABELS = {"e", "g", "liab"}
+__all__ = ["check_name", "grm_inputs", "is_grmset"]
 
 
 def is_grmset(x: Any) -> bool:
@@ -19,8 +16,10 @@ def is_grmset(x: Any) -> bool:
 
 
 def check_name(kind: str, s: str) -> str:
-    if not isinstance(s, str) or not s or "." in s or any(c.isspace() for c in s):
-        raise ValueError(f"{kind} {s!r} must be a non-empty str without '.' or whitespace")
+    """A GRM label or trait name: any non-empty str (labels are kept apart from the quantity
+    in every estimate, so no character is reserved)."""
+    if not isinstance(s, str) or not s:
+        raise ValueError(f"{kind} {s!r} must be a non-empty str")
     return s
 
 
@@ -56,8 +55,6 @@ def grm_inputs(grms: Any, names: Sequence[str] | None) -> tuple[Any, list[str], 
         labels = names
     for s in labels:
         check_name("GRM label", s)
-        if s in RESERVED_LABELS:
-            raise ValueError(f"GRM label {s!r} is reserved ({sorted(RESERVED_LABELS)}); pass names=")
     if len(set(labels)) != len(labels):
         raise ValueError(f"GRM labels must be distinct, got {labels}; pass names=")
     return mats, labels, individuals
