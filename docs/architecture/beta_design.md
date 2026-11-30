@@ -615,7 +615,7 @@ ibd_kinship(cohort) / pedigree_kinship(cohort) -> sparse matrix          # exact
 
 GRM:       K (n, n), n_sites, individuals, label
 SumStats:  site (m,), chrom, pos_bp, beta, se, z, n (per site), freq, design, trait, a1/a2 conventions
-LDScores:  site, l2 (m,) or (m, n_annot), m_total, m_common (5-50% MAF count), window_cm, n_ref
+LDScores:  site, l2 (m,) or (m, n_annot), annot_names, m_total, m_common (5-50% MAF count), window_cm, n_ref
 LDBlocks:  site (m,), freq (m,) panel allele frequencies, blocks: list of (slice into site, (w, w) float32 r), n_ref
 ```
 
@@ -688,6 +688,13 @@ deterministic fits; pass `solver="chol"` for large n), and names parameters by G
 standard error (the block jackknife overestimated it by about 28% in calibration and remains as
 `se="jackknife"`). `prscs` uses the median N when it varies across sites and offers
 `by_chromosome=True`; `PolygenicScore.evaluate` works on arrays as well as cohorts.
+
+Two caveats documented on the LDSC wrappers, both measured in tests. (1) A simulation without
+structure, relatives or ascertainment has a true intercept of 1, so `intercept=1.0` is the right
+choice there; the free fit is identified only through the variation of LD Scores along the genome
+and is biased downward on small genomes. (2) When two GWAS share individuals, the genetic
+covariance intercept is the phenotypic correlation times `N_s / sqrt(N1 N2)`, so fixing it at 0
+is right only for disjoint samples.
 
 `estimators/registry.py` holds `register(name, fn, requires=...)` and `available()`; an entry says
 which records an estimator consumes (`"grm"`, `"sumstats"`, `"ld_scores"`, `"ld_blocks"`,
