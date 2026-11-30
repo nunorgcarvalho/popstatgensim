@@ -8,10 +8,13 @@ the definitional ``rho_y V_Y`` exactly when ``rho_g = rho_y h2`` (``eq:rhog-t``)
 
 Three candidate explanations of a ratio below 1, each measured here:
 
-(a) the predictor's inputs: `relative_covariance` takes ``rho_y`` and ``rho_g`` separately,
+(a) the predictor's inputs: `relative_covariance` used to take ``rho_y`` and ``rho_g``
     pooled over every union that produced the cohort's generations (including the matings of a
     generation that is not in the cohort), and ``V_A``, ``V_Y`` over the whole cohort, while the
-    spouses in a cohort of generations ``[-2, -1]`` are only the parents in generation ``-2``;
+    spouses in a cohort of generations ``[-2, -1]`` are only the parents in generation ``-2``.
+    Since this study, the spouse row takes its inputs from the spouses' own generation and
+    matings (``inputs["spouses"]``); the script reports that default next to the pooled inputs
+    (still ``inputs["V_A"]``, ... for the other classes);
 (b) non-equilibrium: under AM ``V_A`` and ``h2`` change from one generation to the next, so
     mixing generations in the inputs is not innocuous;
 (c) the rank-matching mating model: does ``rho_g`` exceed ``rho_y h2`` systematically for
@@ -61,9 +64,11 @@ def one_replicate(uk, size, seed):
     # the default call: cohort of the last two generations, measured inputs
     rc = pop.cohort(generations=[-2, -1]).relative_covariance("y", ["spouses"], values=("y",))
     row = rc.row("spouses", "y")
+    i = rc.inputs
     out = {"default_pred_cov": row["pred_cov"], "measured_cov": row["cov"],
            "default_ratio": row["pred_cov"] / row["cov"],
-           "default_rho_y": rc.inputs["rho_y"], "default_rho_g": rc.inputs["rho_g"]}
+           "pooled_ratio": i["V_A"] * i["rho_y"] ** 2 / i["rho_g"] / row["cov"],
+           "default_rho_y": i["rho_y"], "default_rho_g": i["rho_g"]}
     # the spouses' own generation (G - 1) and the matings that produced G
     vals = M._Values(pop, "y")
     par = M._generation_idx(pop, G - 1)
@@ -107,18 +112,22 @@ def main():
         reps = [one_replicate(uk, size, args.seed + 1000 * si + k) for k in range(args.reps)]
         get = lambda k: [r[k] for r in reps]   # noqa: E731
         t = f"{label}: spouse covariance, predicted / measured"
-        m, se = mean_se(get("default_ratio"))
-        frac = float(np.mean(np.array(get("default_ratio")) < 1))
-        checks.append(Check(t, "default relative_covariance (cohort [-2,-1])", 1.0, m, se,
+        m, se = mean_se(get("pooled_ratio"))
+        frac = float(np.mean(np.array(get("pooled_ratio")) < 1))
+        checks.append(Check(t, "inputs pooled over the cohort (the earlier default)", 1.0, m, se,
                             kind="info", note=f"{frac:.0%} of replicates below 1"))
-        sd = float(np.std(get("default_ratio"), ddof=1))
+        sd = float(np.std(get("pooled_ratio"), ddof=1))
         checks.append(Check(t, "replicate SD of that ratio", 0.0, sd, float("nan"), kind="info"))
-        m, se = mean_se(get("own_ratio_measured_inputs"))
-        checks.append(Check(t, "inputs from the spouses' own generation", 1.0, m, se, kind="info"))
+        m, se = mean_se(get("default_ratio"))
+        checks.append(Check(t, "default relative_covariance (spouses' own generation)", 1.0, m, se,
+                            note=f"{float(np.mean(np.array(get('default_ratio')) < 1)):.0%} of replicates below 1"))
+        d = np.array(get("default_ratio")) - np.array(get("own_ratio_measured_inputs"))
+        checks.append(Check(t, "default - inputs computed here from the spouses' generation", 0.0,
+                            float(np.max(np.abs(d))), float("nan"), atol=1e-9))
         m, se = mean_se(get("own_ratio_consistent"))
         checks.append(Check(t, "own generation, rho_g := rho_y h2", 1.0, m, se, atol=0.01,
                             note="1 by algebra, up to the mates' variances vs the generation's"))
-        c = np.corrcoef(get("default_ratio"), np.array(get("default_rho_g")))[0, 1]
+        c = np.corrcoef(get("pooled_ratio"), np.array(get("default_rho_g")))[0, 1]
         checks.append(Check(t, "corr(ratio, pooled rho_g) across replicates", 0.0, float(c),
                             float("nan"), kind="info"))
         t = f"{label}: is rho_g above rho_y h2 for rank-matched mates? (spouses' generation)"
