@@ -33,6 +33,6 @@ where = ["src"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["src"]
+pythonpath = ["src", "tests"]
 addopts = "--import-mode=importlib"
 markers = ["slow: statistical or larger tests, deselect with -m 'not slow'"]

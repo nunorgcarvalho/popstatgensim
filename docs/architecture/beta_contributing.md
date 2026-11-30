@@ -12,6 +12,11 @@
   Prefer invariants and exact small cases to seeded snapshots; statistical checks use a fixed seed
   and tolerances wide enough to fail less than once in 10^6 runs, and anything slower than a few
   seconds is marked `@pytest.mark.slow`.
+- **Shared test helpers** go in `tests/helpers/<name>.py` and are imported as
+  `from helpers.<name> import ...` (`tests/` is on pytest's path; the suite runs in importlib
+  mode, so test files cannot import each other).
+- **Scratch files:** all workers of a coordinator session share one scratchpad directory. Keep
+  temporary files in a private subfolder named after your session (`scratchpad/w<HHMMSS>/`).
 - **The alpha is reference material, not a base.** Read it with
   `git show main:src/popstatgensim/<path>` (or in the checkout at
   `/n/groups/price/nuno/popstatgensim`, read-only). Port ideas and tested logic; do not copy its
