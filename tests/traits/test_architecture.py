@@ -305,3 +305,22 @@ def test_architecture_lookup_and_unhashable():
         arch["nope"]
     with pytest.raises(TypeError):
         hash(arch)
+
+
+def test_round_tripped_architecture_realizes_identically():
+    from helpers.hand_population import hand_population
+
+    pop = hand_population(n0=100, n_sites=300, generations=1, seed=2)
+    arch = full_architecture()
+    back = Architecture.from_dict(json.loads(json.dumps(arch.to_dict())))
+    coords = np.array([[0.0, 0.0]])
+    r1 = arch.realize(pop.map, pop.founders, pop.streams, coords=coords)
+    r2 = back.realize(pop.map, pop.founders, pop.streams, coords=coords)
+    assert r1.genetic_labels == r2.genetic_labels
+    for lab in r1.genetic_labels:
+        assert all(np.array_equal(x, y) for x, y in zip(r1.effects(lab), r2.effects(lab)))
+    for lab, feat in r1._fields.items():
+        assert all(np.array_equal(feat[k], r2._fields[lab][k]) for k in feat)
+    # realizing copies the spec: building on the architecture later does not change it
+    arch.trait("later", Noise(var=1))
+    assert r1.spec.trait_names == ["edu", "income"]
