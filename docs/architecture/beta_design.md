@@ -319,101 +319,270 @@ class TraitValues:
 - Local ancestry: `origin` composed with the founders' `deme` labels.
 - Trio quantities: `untransmitted`, parental genotype sums, for within-family designs.
 
-## 6. Founders and population structure **[sketch]**
+## 6. Founders and population structure **[contract]**
 
-A founder generator returns `(FounderHaplotypes, labels)` given a `GenomeMap`, a count and an rng.
+### 6.1 Founder generators (`founders/`)
 
-- `independent`: sites in linkage equilibrium, frequencies from a chosen spectrum (uniform on an
-  interval, beta, or the neutral 1/x spectrum above a minimum MAF).
-- `structured`: a tree of groups with an F_ST on every branch (Balding-Nichols at each level), so
-  one spec covers two continents, regions within them and villages within regions. Admixed
-  founders are drawn with individual ancestry proportions.
-- `copying`: LD without a coalescent dependency. Founder haplotypes are random mosaics of a small
-  panel of ancestral haplotypes, with a switch rate per Morgan, reusing the mosaic machinery. LD
-  decays with genetic distance; the panel size sets its strength.
-- `coalescent` (optional, msprime): realistic LD and frequency spectrum, with a demographic model.
-- `from_plink` / arrays: real or externally simulated haplotypes.
+```python
+@dataclass
+class Founders:
+    haplotypes: FounderHaplotypes     # (2*n, M)
+    deme: np.ndarray                  # (n,) int32 leaf-group index, 0 when unstructured
+    deme_names: list[str]
+    freq: np.ndarray                  # (M,) float64 reference allele frequencies (see below)
+    attrs: dict[str, np.ndarray]      # optional per-founder columns
 
-Structure after the founders lives in `population/structure.py`: demes with sizes and optional
-coordinates, a migration matrix or a dispersal kernel applied each generation, and mating
-restricted within demes or by distance. Environment that tracks structure is a trait component
-(section 7), not part of the structure model.
+class FounderSpec(Spec):
+    def generate(self, map: GenomeMap, rng) -> Founders
+```
 
-## 7. Traits **[sketch, to be finalized against the alpha inventory]**
+`freq` is the **reference frequency** `p0` used for centering and for effect-size calibration: the
+realized frequency in the founders, pooled over groups.
 
-An `Architecture` holds traits; a trait is an ordered set of named components plus an optional
-link (identity, or liability threshold with a prevalence). Components:
+- `founders.Independent(n, afs=...)`: sites in linkage equilibrium. `afs` is `("uniform", lo, hi)`
+  (default `("uniform", 0.05, 0.95)`, the alpha's), `("beta", a, b)`, `("neutral", maf_min)` (density
+  ∝ 1/x folded to minor allele frequency above `maf_min`), or an explicit `(M,)` array.
+- `founders.Structured(tree, afs=...)`: a tree of groups. Each node has an `fst` relative to its
+  parent; node frequencies are Balding-Nichols draws,
+  `p_child ~ Beta(p(1-F)/F, (1-p)(1-F)/F)`, from the root spectrum `afs` down; each leaf has `n`
+  founders drawn at its frequencies. Leaves are demes, numbered in depth-first order. Helpers:
+  `Structured.islands(k, n, fst)`, `Structured.grid(nx, ny, n, fst_by_level)` (a quadtree over the
+  grid, so nearby demes share more ancestry: structure from broad to fine in one spec), and
+  `admixture=` giving per-founder ancestry proportions over leaves for admixed founders.
+- `founders.Copying(base, panel_size=64, switches_per_morgan=50.0)`: linkage disequilibrium
+  without a coalescent. For each deme of `base` a panel of `panel_size` haplotypes is drawn from
+  that deme's frequencies; each founder haplotype is a random mosaic of its deme's panel with
+  Poisson switches on the tick axis. Needs a linked map.
+- `founders.Coalescent(...)` (msprime; optional) and `founders.FromArrays(haplotypes, deme=None)`.
 
-| component | value for individual i | parameters fixed at |
+### 6.2 Structure after the founders (`population/structure.py`)
+
+```python
+class Structure(Spec):
+    sizes: tuple[int, ...]            # offspring per deme per generation (constant population size)
+    migration: array (D, D) | None    # migration[k, l] = P(an individual born in k mates in l); rows sum to 1
+    coords: array (D, 2) | None       # deme positions, for Field components and plots
+    names: tuple[str, ...] | None
+    @classmethod panmictic(n) | islands(k, n, m) | grid(nx, ny, n, m)   # stepping stone, nearest-neighbour rate m
+```
+
+Each generation: adults are assigned a mating deme by one multinomial draw from their birth
+deme's migration row; mating happens within mating demes; a child's `deme` is the deme its
+parents mated in; each deme produces exactly `sizes[k]` offspring. A deme with fewer than one
+female and one male produces offspring from the pooled population and this is reported. Without a
+`Structure`, the population is one deme of the founder count. Structure can be replaced between
+`run()` calls (merging, splitting and admixing populations are changes of `sizes` and `migration`).
+
+## 7. Traits **[contract]**
+
+### 7.1 Specification
+
+```python
+arch = psg.Architecture()
+arch.trait("edu",
+    psg.Additive(var=0.4, n_causal=2000),                       # default name "A"
+    psg.ParentalGenetic(var=0.05),                               # "A_par"
+    psg.Transmission(source="edu", coef=0.15),                   # "VT": parents' mean phenotype
+    psg.Group(by="sibship", var=0.10),                           # "C_sibship"
+    psg.Group(by="deme", var=0.05),                              # "C_deme"
+    psg.Noise(var=0.30),                                         # "E"
+)
+arch.trait("income", psg.Additive(var=0.2), psg.Causal(source="edu", coef=0.3), psg.Noise(var=0.6))
+arch.correlate("edu.A", "edu.A_par", r=0.5)
+arch.correlate("edu.A", "income.A", r=0.3)
+```
+
+Every component is a `Spec` with a `name` (defaulted as shown, unique within the trait). A trait's
+latent value is the sum of its components in declaration order; its observed value `y` is the
+latent value passed through the trait's `link` (`None`, or `Threshold(prevalence)` giving 0/1 with
+the threshold fixed in the first generation evaluated). **Declaration order is evaluation order**:
+within a generation a component may read any trait or component declared before it; across
+generations it may read anything.
+
+| component | value for individual i | parameters |
 |---|---|---|
-| `Additive` | Σ_j β_j x_ij over its causal sites | founders |
-| `Dominance` | Σ_j d_j 1[x_ij = 1] (centered) | founders |
-| `ParentalGenetic` | Σ_j η_j (x_mother + x_father) or one parent | founders |
-| `Transmission` | coefficient × a value of a relative (parents' mean, mother, father, spouse, sibling mean) of this or another trait | structural |
-| `Causal` | coefficient × another trait or component of the same individual | structural |
-| `Group` | a draw shared within a group: sibship, mother, household, deme, any attribute | structural |
-| `Field` | a smooth function of position or a per-deme mean, optionally spatially correlated | structural |
-| `Interaction` | product of two components (G×E, G×G at the component level) | structural |
-| `Noise` | independent N(0, var) | structural |
+| `Additive` | Σ_j b_j (x_ij − 2 p0_j) over its causal sites | effect-size options below |
+| `Dominance` | Σ_j d_j (1[x_ij = 1] − 2 p0_j (1 − p0_j)) | effect-size options |
+| `ParentalGenetic` | Σ_j η_j (x_mother,j + x_father,j − 4 p0_j); `parent="both"|"mother"|"father"` | effect-size options |
+| `Transmission` | `coef` × value of `source` in relatives: `relation="parents"` (mean; `reduce="sum"` optional), `"mother"`, `"father"` | `source` = `"trait"` or `"trait.component"`, `coef` |
+| `Causal` | `coef` × `source` of the same individual (an earlier trait or component) | `source`, `coef` |
+| `Covariate` | `coef` × an individual attribute column (`"sex"`, `"deme"`, any `attrs` key), optionally standardized | `attr`, `coef` |
+| `Group` | one N(0, `var`) draw per group label, shared by its members | `by` = `"sibship"`, `"mother"`, `"father"`, `"deme"`, or an attribute name; `var` |
+| `Field` | a smooth random function of deme coordinates (or a per-individual coordinate attribute), variance `var`, correlation length `scale` | `var`, `scale`, `on` |
+| `Interaction` | `coef` × product of two standardized earlier components | `a`, `b`, `coef` |
+| `Noise` | independent N(0, `var`) | `var` |
 
-- **Effect sizes** come from an `EffectSizes` spec: number or fraction of causal sites, frequency
-  dependence `Var(β_j) ∝ [2p_j(1-p_j)]^α`, a distribution (normal, point-normal, mixture of
-  normals, Laplace, equal), optional annotation enrichment, and joint draws across components for
-  genetic correlation between traits and between direct and parental effects.
-- **Calibration** happens once, on the founders: the user gives a component's variance and says
-  whether that means the genic variance (linkage equilibrium, `Σ 2p(1-p)β²`) or the realized
-  variance in the founders. After that the per-allele effects are frozen. Under assortative mating
-  the genetic variance then grows by itself, which is the point. A component can opt in to
-  `pin=True`, which rescales it to its target every generation (the alpha's `force_var`), and is
-  flagged as non-structural in the truth report.
-- **Evaluation**: each generation the engine sorts components by their within-generation
-  dependencies and evaluates them through a `TraitContext` that exposes genotypes at requested
-  sites (decoded once and cached), parents' and other relatives' values, individual columns and a
-  named rng. Components that need parents are undefined (NaN → treated as 0 in the sum, and
-  reported) for founders; the idiom is burn-in generations, which cohorts exclude by default.
-- **Truth** (`traits/truth.py`): for any cohort, the realized covariance matrix of components, the
-  true per-allele effects, and the standard derived quantities (genic and realized additive
-  variance, direct and population effect variances, the correlation between mates, between
-  relatives of each class). This is what estimator results are compared against.
+Rules:
+- Genetic values are centered on the reference frequencies `p0`, so trait means are 0 in
+  expectation in the founders and are free to drift afterwards.
+- A group label's draw is made the first time the label is seen and stored, so a deme keeps its
+  environment across generations while every new sibship gets a new value. Group draws use the
+  stream `("group", trait, component)` keyed by the label, so they do not depend on evaluation
+  order. Individuals with no label (−1) get 0.
+- A component that needs parents evaluates to 0 for individuals without them (founders) and the
+  engine records that this happened. Results that should not depend on that start-up use later
+  generations.
+- `pin=True` on any component with a `var` rescales it to exactly that variance (after centering)
+  in every generation. This is the alpha's `force_var`. It is off by default everywhere; the truth
+  report lists pinned components.
+- `Group(..., corr_with="trait.component", r=...)` loads the group effect on the group mean of an
+  earlier component (gene-environment correlation); the loading is solved in the first generation
+  evaluated and then frozen.
 
-## 8. Mating **[sketch, to be finalized against the alpha inventory]**
+**Effect sizes** (shared by `Additive`, `Dominance`, `ParentalGenetic`):
+`var`, `n_causal` (count, or fraction in (0, 1]; default all sites), `alpha` (frequency dependence,
+`Var(b_j) ∝ [2 p0_j (1 − p0_j)]^alpha`; default −1, the alpha's standardized-scale model),
+`dist` (`"normal"`, `"laplace"`, `"equal"`, `"equal_symmetric"`, or
+`("mixture", weights, variances)`), `sites` (candidate sites: a boolean mask or index array, for
+annotation-specific architectures), `maf_min` (causal sites need reference MAF above it; default
+0), `effects` (explicit per-allele effects, bypassing the draw), and
+`calibrate`: `"genic"` (default: scale so that Σ_j h p0_j (1 − p0_j) b_j² = `var`, with h = 2, or 4
+for a two-parent sum; the variance under random mating and linkage equilibrium), `"realized"`
+(variance of the component in the founders equals `var` exactly), or `"none"` (keep the draw:
+Σ b² varies around its expectation).
+`arch.correlate(a, b, r)` makes the two components share their causal sites and draws their
+effects jointly with correlation `r` on the standardized scale; several pairwise calls build one
+correlation matrix (checked positive semi-definite).
 
-`MatingModel.pair(context, rng) -> (Unions rows, mother/father index per offspring)`. Composable
-parts: who can mate with whom (deme, distance, relative exclusion), how pairs form (random, or
-assortment on a weighted index of several traits with a target mate correlation, by noisy rank
-matching), how many partners (rounds of re-pairing for non-monogamy), and how many offspring each
-union gets (a pmf over family size, or fertility depending on a trait). The alpha's fitted UK
-family-structure presets carry over.
+### 7.2 Realization and evaluation (`traits/engine.py`)
 
-## 9. The `Population` orchestrator **[sketch]**
+```python
+class Architecture:                       # the spec: traits, components, correlations; to_dict/from_dict
+    def realize(self, map, founders: Founders, streams) -> RealizedArchitecture
+
+class RealizedArchitecture:               # sampled parameters; the simulator's "truth" about effects
+    def effects(self, trait, component) -> tuple[np.ndarray, np.ndarray]   # (sites int64, per-allele float64)
+    def sites(self) -> np.ndarray                                          # union of all causal sites
+    def evaluate(self, ctx: TraitContext, values: TraitValues) -> None     # fill one generation
+
+class TraitContext:                       # built by Population for one generation
+    generation: int
+    individuals: np.ndarray               # (n,) global indices of this generation
+    table: Individuals
+    values: TraitValues
+    streams: Streams
+    p0: np.ndarray                        # (M,) reference frequencies
+    def genotypes(self, sites) -> np.ndarray          # (n, m) uint8, decoded once and cached
+    def parental_genotypes(self, sites, parent) -> np.ndarray   # (n, m); rows of founders are 0, with has_parents mask
+    has_parents: np.ndarray               # (n,) bool
+```
+
+The engine decodes the union of causal sites once per generation (for the individuals and, when
+needed, for their parents, whose genotypes are looked up by index rather than decoded twice).
+Genetic values accumulate in float64 over blocks of sites.
+
+### 7.3 Truth (`traits/truth.py`)
+
+For a set of individuals: the covariance matrix of all components of a trait (and across traits),
+the per-allele effects, the genic variance `Σ 2 p (1 − p) b²` at current frequencies and at `p0`,
+and derived ratios (each variance share, `Var(A)/Var(y)`, the correlation between mates, between
+any class of relatives). Returned as a plain `Truth` record with `to_dict()`.
+
+## 8. Mating **[contract]**
+
+```python
+mating = psg.Mating(
+    assortment=psg.Assortment(on="edu", r=0.4),     # or on={"edu": 1.0, "height": 0.5};
+                                                    # female_on= / male_on= for cross-trait assortment;
+                                                    # source may be "trait.component" (e.g. "edu.A")
+    partners=psg.Partners.monogamous(),             # or Partners(q=[1, .16, .03]) / Partners.from_pmf / Partners.preset("uk_1970")
+    offspring=psg.Offspring.equal(),                # or .poisson(), .pmf(f), .preset("uk_1970"), fertility=("trait", coef)
+    avoid_relatives=None,                           # or a degree: 1 = no parent-offspring or sibling pairs, 2 = also half sibs, ...
+)
+```
+
+The algorithm is the alpha's, kept exactly (its decisions D-0005 and D-0006): mate values are a
+standardized index of the chosen traits; pairs form in rounds; in each round females are ranked by
+their index and males by `r × index + noise` with noise variance `1 − r²` (fresh noise per round),
+and paired by rank; `Partners.q[k]` is the fraction re-entering round k+1; constraints (no repeat
+pair, no cycle in the mate graph when `forbid_cycles`, no relatives closer than `avoid_relatives`)
+are repaired by swapping within a window of neighbours, else the pair is dropped and reported.
+Offspring counts are drawn per pair from the offspring model and repaired to the exact deme size;
+`Offspring.equal()` under monogamy gives every pair the same count. Sex is assigned at birth,
+exactly half male per deme (random, independent of parents). With a `Structure`, all of this runs
+within each mating deme. The fitted UK presets (`"uk_1970"`: the partner survival curve and the
+offspring pmf derived in `notebooks/alpha/fit_uk_mating.ipynb`) ship with their derivation in the
+docstring.
+
+```python
+class Mating(Spec):
+    def pair(self, ctx: MatingContext) -> MatingResult
+class MatingContext:      # parents' global indices, their sex and mating deme, values, pedigree access, streams, deme sizes
+class MatingResult:       # union rows (mother, father, round), per-offspring (mother, father, union row, sex, deme), diagnostics
+```
+
+## 9. The `Population` orchestrator **[contract]**
 
 ```python
 pop = psg.Population(
     genome=psg.GenomeMap.human_like(n_sites=200_000),
-    founders=psg.founders.structured(n=20_000, groups=..., fst=...),
-    traits=arch, mating=mating, structure=structure, seed=1,
+    founders=psg.founders.Structured.grid(8, 8, n=500, fst_by_level=[0.02, 0.005, 0.001]),
+    traits=arch, mating=mating, structure=psg.Structure.grid(8, 8, n=500, m=0.05),
+    seed=1, storage="auto",
 )
-pop.run(generations=6, burn_in=3)
+pop.run(generations=6)                         # per-run overrides: pop.run(2, mating=..., structure=...)
 cohort = pop.cohort(generations=[-2, -1])
 ```
 
-Per generation: mating produces unions and parent indices; the genome store records transmissions;
-structure assigns demes and positions; the trait engine evaluates every trait; recorders (small
-user callables) log per-generation summaries. `Population` holds `individuals`, `unions`,
-`genome`, `values`, `architecture` (realized), and `streams`. It can also be built declaratively:
-`psg.Population.from_spec(dict)`.
+State: `pop.map`, `pop.founders`, `pop.individuals`, `pop.unions`, `pop.genome` (a `GenomeStore`),
+`pop.values` (`TraitValues`), `pop.architecture` (realized), `pop.streams`, `pop.pedigree` (lazy),
+`pop.log` (per-generation diagnostics from mating and the trait engine, plus user recorders).
+Construction creates generation 0 from the founders and evaluates the traits on it. Each `run`
+step, in this order: (1) migration and mating read the parents' current trait values; (2)
+`genome.add_generation`; (3) `individuals.append`, `unions.append`; (4) trait evaluation; (5)
+recorders. Streams used: `("founders")`, `("effects")`, `("migration", g)`, `("mating", g)`,
+`("sex", g)`, `("meiosis", g)`, `("trait", g)` plus per-component keys.
+`pop.add_trait(...)` after the fact evaluates the new trait on every generation whose genotypes
+are still available, oldest first. `Population.from_spec(dict)` / `pop.spec()` round-trip the full
+configuration. `pop.save(path)` / `Population.load(path)` write explicit arrays and a JSON
+manifest (section 3), never pickles.
 
-## 10. Cohorts and analysis **[sketch]**
+## 10. Cohorts and analysis **[contract]**
 
-A `Cohort` is a set of global indices plus a reference to the population: a generation, several
-generations, a random or ascertained sample (selection probability may depend on traits, which
-models participation bias), unrelated individuals, or family designs (sibships, trios, relative
-pairs of a named class). It provides phenotypes, covariates, the sub-pedigree, relative pairs, and
-a `GenotypeView`: block iteration over raw or standardized genotypes, with optional
-residualization on covariates, never materializing more than a block unless asked. GRMs (any
-frequency weighting, any site subset, leave-one-chromosome-out), GWAS (population, sibling
-difference, trio designs, all closed form on blocks), LD (windowed correlations, LD scores, block
-LD matrices) and PCA (randomized or exact) are functions of a `GenotypeView`.
+```python
+class Cohort:
+    pop: Population;  idx: np.ndarray           # (n,) int64 global indices, in cohort order
+    def phenotype(self, trait, component=None) -> np.ndarray
+    def attr(self, name) -> np.ndarray
+    genotypes: GenotypeView
+    def subset(self, which) / sample(self, n, rng=None) / where(self, mask)
+    def ascertain(self, prob, rng=None) -> "Cohort"        # prob: (n,) selection probabilities or a callable of the cohort
+    def unrelated(self, max_kinship=0.05) -> "Cohort"      # by pedigree kinship
+    def pairs(self, kind) -> np.ndarray                    # (n_pairs, 2) positions in the cohort; kinds as in population/relatives.py
+    def with_parents(self) -> tuple["Cohort", np.ndarray, np.ndarray]   # trio designs
+    def truth(self, trait=None) -> Truth
+
+pop.cohort(generation=-1) | pop.cohort(generations=[...]) | pop.cohort(idx=array)
+
+class GenotypeView:
+    n: int; m: int; individuals: np.ndarray; sites: np.ndarray; map: GenomeMap (subset to sites)
+    freq: np.ndarray                                  # (m,) in-sample allele frequency, computed once by streaming
+    def dosages(self, sites=None) -> np.ndarray       # (n, m') uint8, materialized
+    def blocks(self, block_size=None, *, standardize=True, dtype=np.float32, by_chromosome=False)
+        # yields (site_slice, (n, w) array); standardized = (x − 2p)/sqrt(2p(1−p)) with in-sample p,
+        # monomorphic columns set to 0
+    def matvec(self, v) / rmatvec(self, u)            # X v and Xᵀ u on the standardized matrix, streaming
+    def subset(self, individuals=None, sites=None) -> "GenotypeView"
+```
+
+Analysis functions take a `GenotypeView` (or a cohort) and return plain records:
+
+```python
+grm(view, *, alpha=-1.0, loco=False, dtype=np.float64) -> GRM            # K = X Xᵀ / m (alpha = −1), (n, n)
+gwas(view, y, *, covariates=None, design="population") -> SumStats       # designs: "population", "sib_difference", "trio"
+ld_scores(view, *, window_cm=1.0, annot=None) -> LDScores                # unbiased r² sums in a cM window
+ld_blocks(view, *, block_cm=1.0 | boundaries=...) -> LDBlocks            # dense within-block correlation matrices
+pca(view, k=10, method="auto") -> PCAResult
+ibd_kinship(cohort) / pedigree_kinship(cohort) -> sparse matrix          # exact realized and expected relatedness
+
+GRM:       K (n, n), n_sites, individuals, label
+SumStats:  site (m,), chrom, pos_bp, beta, se, z, n (per site), freq, design, trait, a1/a2 conventions
+LDScores:  site, l2 (m,) or (m, n_annot), m_total, m_common (5-50% MAF count), window_cm, n_ref
+LDBlocks:  list of (site slice, (w, w) float32 r), n_ref
+```
+
+Conventions: effect allele is allele 1 (the allele counted by the dosage), named `"A"`, with other
+allele `"C"`, and site names `"s{index}"`, wherever a file format or Falconer needs strings.
 
 ## 11. Estimators **[sketch, to be finalized against the Falconer survey]**
 
@@ -428,11 +597,34 @@ family designs), LD Score regression (heritability, intercept, genetic correlati
 PRS-CS (weights → `PolygenicScore`, evaluated against true genetic values). Native and tiny:
 Haseman-Elston regression.
 
-## 12. Differences from the alpha **[to be completed from the inventory]**
+## 12. Differences from the alpha
 
-- Per-generation variance forcing is opt-in (`pin=True`), not the default.
-- Mutation is dropped.
-- History is complete by default (all generations in one pedigree) instead of a `past` chain of
-  population copies; `flatten_generations` becomes choosing a cohort.
-- REML is Falconer's; the alpha's own REML and its C accelerator are removed.
-- Persistence is explicit files, not pickles.
+Deliberate changes (section numbers refer to `alpha_inventory.md`):
+
+- **Variance forcing is opt-in.** The alpha rescaled noise, random effects and `var=` fixed effects
+  to an exact variance every generation by default (1.6). In the beta every component is
+  structural unless `pin=True`.
+- **Genetic values are centered** on the reference frequencies (the alpha used raw dosages, 1.2).
+- **Effect sizes** gain a frequency-dependence exponent, more distributions, annotation
+  restriction, and joint draws across traits (the alpha only correlated direct with parental
+  effects within one trait). The default (`alpha = -1`, genic calibration) matches the alpha's
+  standardized-scale draw in expectation, but uses binomial reference variances `2 p0 (1 - p0)`
+  rather than observed column SDs, and one per-allele effect vector for the whole population
+  rather than one per subpopulation (2.11).
+- **Group effects** replace kernel random effects. A label's draw is stored, which reproduces the
+  alpha's stable subpopulation effect (its fixed-seed behaviour, 1.5) by design rather than by
+  reseeding. Dense N x N kernels (`K`, `Z A Z'`, the continuous similarity kernel) are dropped
+  from the simulation loop; `Field` covers smooth structure-linked environment.
+- **History is one table.** All generations live in one pedigree with complete transmission
+  records. `keep_past_generations`, the `past` chain and `flatten_generations` disappear; a
+  multi-generation analysis is a cohort over several generations. Mating relations are rows of
+  `Unions`, not attributes of the parent generation.
+- **Assortment** works on an index of several traits and across traits; relative avoidance is
+  wired into the simulator (unreachable in the alpha, 2.4); the UK presets ship in the package.
+- **Structure** is demes with migration inside one population. `SuperPopulation` (independent
+  populations, split, join, admix by pooling) becomes changes of the structure between runs.
+- **Linkage** is a genetic map in centimorgans with Poisson crossovers, not per-site switch
+  probabilities; chromosomes are explicit, not inferred from a 0.5 sentinel.
+- **Dropped:** mutation; genotype-level selection coefficients (fertility may depend on a trait);
+  unrelated-offspring generations (`related_offspring=False`); non-diploid ploidy; pickling; the
+  package's own REML and its C accelerator (Falconer's GREML replaces them).
