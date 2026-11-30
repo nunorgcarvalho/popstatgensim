@@ -251,19 +251,26 @@ class Offspring(Spec, abstract=True):
 
 
 class EqualOffspring(Offspring, kind="equal"):
-    """Counts as equal as possible: ``floor(N P_u)`` plus a remainder draw (the alpha's ``constant``)."""
+    """Counts as equal as possible: ``floor(N P_u)`` plus a remainder draw (the alpha's ``constant``).
+
+    The ``N - sum(floor)`` extra offspring go one each to distinct pairs, pair ``u`` being chosen
+    with probability exactly equal to its fractional part (systematic sampling over a random
+    order), so every pair's expected count is exactly ``N P_u``. The alpha drew the remainder with
+    ``choice(replace=False, p=fractions)``, whose inclusion probabilities are not proportional to
+    ``p``; with equal weights (the only case the alpha used) the two are the same.
+    """
 
     def _allocate(self, N, P, rng):
         target = N * P
         counts = np.floor(target).astype(np.int64)
         rem = int(N - counts.sum())
         if rem > 0:
-            frac = target - counts
-            s = frac.sum()
-            p = np.full(P.size, 1.0 / P.size) if np.isclose(s, 0.0) else frac / s
-            if np.count_nonzero(p) < rem:  # rounding left too few fractional parts
-                p = np.full(P.size, 1.0 / P.size)
-            counts[rng.choice(P.size, size=rem, replace=False, p=p)] += 1
+            frac = np.clip(target - counts, 0.0, 1.0)
+            frac *= rem / frac.sum()  # absorb rounding so the fractions sum to rem exactly
+            order = rng.permutation(P.size)
+            cum = np.cumsum(frac[order])
+            hits = np.searchsorted(cum, rng.random() + np.arange(rem), side="right")
+            counts[order[np.minimum(hits, P.size - 1)]] += 1
         return counts.astype(np.int32), {"mode": "equal", "n_repaired": 0, "tv_distortion": 0.0}
 
 

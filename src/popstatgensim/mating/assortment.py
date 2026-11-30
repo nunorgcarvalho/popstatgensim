@@ -136,14 +136,17 @@ class Assortment(Spec):
         (n,) float64, (n,) float64
             The ``female_on`` index and the ``male_on`` index of every adult (both sexes), each
             standardized over all adults, or within each mating deme when
-            ``standardize="deme"``. Zeros when ``r == 0``.
+            ``standardize="deme"``. A side without a source is all zeros. With ``r == 0`` the
+            index does not affect pairing but is still computed when named, so the diagnostics
+            report the realized correlation on it.
         """
         n = ctx.n
-        if self.r == 0:
-            return np.zeros(n), np.zeros(n)
         groups = ctx.mating_deme if self.standardize == "deme" else None
         out = []
         for src in (self.female_source, self.male_source):
+            if src is None:
+                out.append(np.zeros(n))
+                continue
             total = np.zeros(n)
             for key, w in src.items():
                 total += w * standardize(ctx.values_of(key), groups)

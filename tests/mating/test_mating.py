@@ -1,0 +1,506 @@
+"""The mating model: properties of the alpha's algorithm (ported tests) and the beta's additions."""
+
+import json
+
+import numpy as np
+import pytest
+from helpers.mating import context, founders, run_generations
+
+from popstatgensim.core import SpecError, Streams
+from popstatgensim.core.errors import MissingDataError
+from popstatgensim.mating import (
+    Assortment,
+    Mating,
+    MatingContext,
+    Offspring,
+    Partners,
+    count_cycles,
+    kinship_threshold,
+    mate_chain_correlation,
+    offspring_pmf,
+    predict_halfsib_fullsib_ratio,
+    realized_mate_correlation,
+    sib_pair_counts,
+)
+from popstatgensim.population import Pedigree, Structure
+
+
+def mate(N=2000, r=0.5, q=(1.0,), seed=0, offspring=None, **kw):
+    """One generation of N founders with standardized trait y; returns (result, y)."""
+    ind, _, values = founders(N, seed)
+    m = Mating(assortment=Assortment(on="y", r=r), partners=Partners(q=q),
+               offspring=offspring or Offspring.equal(), **kw)
+    res = m.pair(context(ind, values, seed=seed + 1))
+    return res, np.asarray(values.get("y"))
+
+
+def n_mates(res, N):
+    return np.bincount(np.concatenate([res.union_mother, res.union_father]), minlength=N)
+
+
+# --- monogamy ----------------------------------------------------------------------------------
+
+
+def test_monogamy_gives_one_mate_each_and_two_offspring_per_pair():
+    res, _ = mate(q=(1.0,))
+    assert res.n_unions == 1000 and np.all(n_mates(res, 2000) == 1)
+    assert count_cycles(res.union_mother, res.union_father) == 0
+    assert np.all(res.union_n_offspring == 2) and res.n_offspring == 2000
+    full, half = sib_pair_counts(res.mother, res.father)
+    assert half == 0 and full == 1000
+
+
+# --- partner numbers ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("q2", [0.2, 0.4, 0.6, 1.0])
+def test_pair_count_matches_kappa(q2):
+    res, _ = mate(q=(1.0, q2))
+    kappa = 1 + q2
+    assert res.n_unions == pytest.approx(kappa * 2000 / 2, rel=0.02)
+    nm = n_mates(res, 2000)
+    assert nm.mean() == pytest.approx(kappa, rel=0.02) and nm.max() <= 2
+
+
+def test_three_rounds_and_never_more_mates_than_rounds():
+    for q in ((1.0,), (1.0, 0.2), (1.0, 0.6), (1.0, 0.5, 0.25)):
+        res, _ = mate(q=q, seed=3)
+        assert n_mates(res, 2000).max() <= len(q)
+    res, _ = mate(q=(1.0, 0.5, 0.25), r=0.4)
+    assert res.n_unions == pytest.approx(1.75 * 1000, rel=0.03)
+    assert set(np.unique(res.union_round)) == {0, 1, 2}
+
+
+def test_pmf_input_matches_equivalent_survival():
+    res, _ = mate(q=Partners.from_pmf([0.0, 0.5, 0.5]).q, r=0.3)
+    assert res.n_unions == pytest.approx(1.5 * 1000, rel=0.03)
+
+
+# --- constraints -------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("q2", [0.3, 0.6, 1.0])
+def test_mate_graph_is_a_forest(q2):
+    res, _ = mate(q=(1.0, q2))
+    assert count_cycles(res.union_mother, res.union_father) == 0
+
+
+def test_cycles_appear_when_the_constraint_is_off():
+    res, _ = mate(q=(1.0, 1.0), forbid_cycles=False)
+    c = count_cycles(res.union_mother, res.union_father)
+    assert 0 < c < 20 * np.log(2000)  # union of matchings: ~log N cycles
+
+
+def test_no_repeat_pairs_and_female_male_order():
+    ind, _, _ = founders(2000, 0)
+    res, _ = mate(q=(1.0, 1.0))
+    pairs = set(zip(res.union_mother.tolist(), res.union_father.tolist()))
+    assert len(pairs) == res.n_unions
+    assert np.all(ind.sex[res.union_mother] == 0) and np.all(ind.sex[res.union_father] == 1)
+
+
+def test_dropped_pairs_are_recorded_and_rare():
+    res, _ = mate(q=(1.0, 1.0), seed=21)
+    rounds = res.diagnostics["rounds"]
+    assert len(rounds) == 2
+    dropped = sum(r["dropped"] for r in rounds)
+    assert rounds[1]["rejections"] > 0
+    assert dropped < 0.01 * res.n_unions
+    assert res.n_unions == 2 * 1000 - dropped
+
+
+# --- assortment ----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("r", [0.0, 0.3, 0.6, -0.4])
+def test_realized_r_tracks_target_in_every_round(r):
+    res, y = mate(N=20_000, r=r, q=(1.0, 0.6))
+    for k in (0, 1):
+        sel = res.union_round == k
+        realized = realized_mate_correlation(res.union_mother[sel], res.union_father[sel], y)
+        assert abs(realized - r) < 0.08
+    per_round = [d["r_realized"] for d in res.diagnostics["demes"][0]["rounds"]]
+    assert np.all(np.abs(np.array(per_round) - r) < 0.08)
+
+
+def test_mate_chain_correlation_is_near_r_squared():
+    """Two mates of one individual come from different rounds: Corr emerges as ~r^2 (D-0006)."""
+    res, y = mate(N=20_000, r=0.6, q=(1.0, 1.0))
+    out = mate_chain_correlation(res.union_mother, res.union_father, res.union_round, y)
+    assert out["n_triples"] > 100
+    assert out["corr"] == pytest.approx(out["rho_y_squared"], abs=0.06)
+    mono, _ = mate(r=0.5)
+    out = mate_chain_correlation(mono.union_mother, mono.union_father, mono.union_round, y)
+    assert out["n_triples"] == 0 and np.isnan(out["corr"])
+
+
+def test_chain_correlation_matches_both_targets():
+    res, y = mate(N=20_000, r=0.7, q=(1.0, 0.6), seed=13)
+    out = mate_chain_correlation(res.union_mother, res.union_father, res.union_round, y)
+    assert out["corr"] == pytest.approx(out["rho_y_product"], rel=0.10)
+    assert out["corr"] == pytest.approx(out["rho_y_squared"], rel=0.10)
+    assert np.all(np.abs(out["round_rho_y"] - 0.7) < 0.08)
+
+
+@pytest.mark.slow
+def test_round_attenuation_is_a_mild_pool_size_effect():
+    """Round k > 1 matches in a smaller pool, so its realized r attenuates by a few percent."""
+    def mean_ratio(q2):
+        ratios = []
+        for s in range(15):
+            res, y = mate(N=4000, r=0.5, q=(1.0, q2), seed=500 + s)
+            out = mate_chain_correlation(res.union_mother, res.union_father, res.union_round, y)
+            ratios.append(out["round_rho_y"][1] / out["round_rho_y"][0])
+        return float(np.mean(ratios))
+    small, large = mean_ratio(0.3), mean_ratio(1.0)
+    assert small < large
+    assert 0.90 < small < 1.0
+    assert large == pytest.approx(1.0, abs=0.02)
+
+
+def test_multi_trait_index():
+    ind, _, values = founders(20_000, 2, traits=("y", "z"))
+    m = Mating(assortment=Assortment(on={"y": 1.0, "z": 1.0}, r=0.5))
+    res = m.pair(context(ind, values))
+    idx = np.asarray(values.get("y")) + np.asarray(values.get("z"))
+    assert realized_mate_correlation(res.union_mother, res.union_father, idx) == pytest.approx(0.5, abs=0.05)
+    # each trait alone correlates at about r / 2 (two independent standardized traits)
+    assert realized_mate_correlation(res.union_mother, res.union_father,
+                                     values.get("y")) == pytest.approx(0.25, abs=0.06)
+
+
+def test_weights_tilt_the_index():
+    ind, _, values = founders(20_000, 2, traits=("y", "z"))
+    res = Mating(assortment=Assortment(on={"y": 1.0, "z": 0.0}, r=0.5)).pair(context(ind, values))
+    y, z = values.get("y"), values.get("z")
+    assert realized_mate_correlation(res.union_mother, res.union_father, y) == pytest.approx(0.5, abs=0.05)
+    assert abs(realized_mate_correlation(res.union_mother, res.union_father, z)) < 0.06
+
+
+def test_cross_trait_assortment():
+    ind, _, values = founders(20_000, 4, traits=("y", "z"))
+    m = Mating(assortment=Assortment(female_on="y", male_on="z.A", r=0.5))
+    values.set_generation("z", "A", 0, values.get("z"))
+    res = m.pair(context(ind, values))
+    y, z = values.get("y"), values.get("z")
+    assert realized_mate_correlation(res.union_mother, res.union_father, y, z) == pytest.approx(0.5, abs=0.05)
+    assert abs(realized_mate_correlation(res.union_mother, res.union_father, y, y)) < 0.06
+
+
+def _two_shifted_islands(shift, seed=7, n=10_000):
+    """Two islands without migration; deme 1's trait mean is ``shift`` above deme 0's."""
+    ind, _, values = founders(2 * n, seed, deme=np.repeat([0, 1], n))
+    y = np.asarray(values.get("y")).copy()
+    y[n:] += shift
+    values.set_generation("y", None, 0, y)
+    return ind, values, Structure.islands(2, n, 0.0)
+
+
+@pytest.mark.parametrize("scope", ["population", "deme"])
+def test_standardization_scope_and_the_realized_correlation(scope):
+    """The formulas in Assortment's docstring, with demes differing in mean."""
+    r, shift = 0.5, 2.0
+    ind, values, s = _two_shifted_islands(shift)
+    res = Mating(assortment=Assortment(on="y", r=r, standardize=scope)).pair(
+        context(ind, values, structure=s))
+    y = np.asarray(values.get("y"))
+    a = (y - y.mean()) / y.std()
+    s_b2 = (shift / 2) ** 2 / (1 + (shift / 2) ** 2)  # between-deme share of Var(y)
+    s_w2 = 1 - s_b2
+    within = [realized_mate_correlation(res.union_mother[res.union_deme == k],
+                                        res.union_father[res.union_deme == k], y) for k in (0, 1)]
+    total = realized_mate_correlation(res.union_mother, res.union_father, a)
+    if scope == "deme":
+        rho_w = r
+    else:
+        rho_w = r * np.sqrt(s_w2) / np.sqrt(r ** 2 * s_w2 + 1 - r ** 2)
+    assert np.allclose(within, rho_w, atol=0.05)
+    assert total == pytest.approx(s_b2 + rho_w * s_w2, abs=0.04)
+
+
+# --- offspring -----------------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("q2", [None, 0.3, 0.6])
+@pytest.mark.parametrize("off", ["equal", "poisson", "pmf"])
+def test_offspring_total_is_exact(q2, off):
+    q = (1.0,) if q2 is None else (1.0, q2)
+    kappa = sum(q)
+    model = {"equal": Offspring.equal(), "poisson": Offspring.poisson(),
+             "pmf": Offspring.pmf(offspring_pmf("negative_binomial", 2 / kappa))}[off]
+    res, _ = mate(N=600, q=q, offspring=model)
+    assert res.n_offspring == 600 and res.union_n_offspring.sum() == 600
+    assert np.array_equal(np.bincount(res.union, minlength=res.n_unions), res.union_n_offspring)
+    assert res.diagnostics["demes"][0]["offspring"]["mode"] == off
+
+
+@pytest.mark.parametrize("q2", [0.3, 0.6, 1.0])
+def test_halfsib_fullsib_ratio_tracks_the_design_formula(q2):
+    # sd of the ratio over seeds at N = 20000 is 0.002-0.03 (measured); rel 0.1 is > 6 sd
+    res, _ = mate(N=20_000, q=(1.0, q2), offspring=Offspring.poisson(), seed=4)
+    full, half = sib_pair_counts(res.mother, res.father)
+    f = offspring_pmf("poisson", 2 / (1 + q2), n_max=40)
+    assert half / full == pytest.approx(predict_halfsib_fullsib_ratio((1.0, q2), f), rel=0.10)
+
+
+def test_uk_presets_give_the_fitted_pair_count_and_childlessness():
+    res, _ = mate(N=30_000, q=Partners.preset("uk_1970").q, offspring=Offspring.preset("uk_1970"))
+    assert res.n_unions == pytest.approx(1.2048 * 15_000, rel=0.02)
+    childless = np.mean(res.union_n_offspring == 0)
+    assert childless == pytest.approx(0.209, abs=0.02)  # the notebook measured 0.210
+
+
+@pytest.mark.parametrize("model,q", [
+    (Offspring.equal(fertility=("y", 0.8)), (1.0,)),
+    (Offspring.poisson(fertility=("y", 0.8)), (1.0,)),
+    (Offspring.preset("uk_1970", fertility=("y", 0.8)), Partners.preset("uk_1970").q),
+])
+def test_fertility_acts_on_the_expected_count(model, q):
+    """E[n_u] = N w_u / sum(w), w_u = exp(coef * mean standardized parental value)."""
+    N = 60_000
+    ind, _, values = founders(N, 9)
+    res = Mating(partners=Partners(q=q), offspring=model).pair(context(ind, values))
+    y = np.asarray(values.get("y"))  # already exactly standardized
+    zbar = 0.5 * (y[res.union_mother] + y[res.union_father])
+    w = np.exp(0.8 * zbar)
+    expected = N * w / w.sum()
+    n = res.union_n_offspring
+    if model.kind == "equal":
+        assert np.all(np.abs(n - expected) < 1)
+    for sel in (zbar > 0.7, zbar < -0.7, np.abs(zbar) < 0.2):
+        # >= ~4800 pairs per bin; the low bin has mean ~0.7 and per-pair sd ~0.9, so
+        # se ~0.013 and 0.1 * mean is > 5 sd (the other bins have more margin)
+        assert n[sel].mean() == pytest.approx(expected[sel].mean(), rel=0.1)
+
+
+# --- sex and streams -----------------------------------------------------------------------------
+
+
+def test_sex_is_exactly_half_per_deme():
+    ind, _, values = founders(1000, 0, deme=np.arange(1000) % 3)
+    s = Structure(sizes=(301, 300, 400), migration=np.eye(3))
+    res = Mating().pair(context(ind, values, structure=s))
+    for k, n in enumerate(s.sizes):
+        males = int(res.sex[res.deme == k].sum())
+        assert males in (n // 2, n // 2 + n % 2)
+
+
+def test_reproducible_and_demes_draw_independently():
+    ind, _, values = founders(2000, 0, deme=np.repeat([0, 1], 1000))
+    s = Structure.islands(2, 1000, 0.0)
+    m = Mating(assortment=Assortment(on="y", r=0.5, standardize="deme"), partners=Partners(q=(1, .5)))
+    a = m.pair(context(ind, values, structure=s))
+    b = m.pair(context(ind, values, structure=s))
+    assert np.array_equal(a.mother, b.mother) and np.array_equal(a.sex, b.sex)
+    # change deme 1's values only: deme 0's unions and offspring are unchanged
+    y = np.asarray(values.get("y")).copy()
+    y[1000:] = np.random.default_rng(99).normal(size=1000)
+    values.set_generation("y", None, 0, y)
+    c = m.pair(context(ind, values, structure=s))
+    for res in (a, c):
+        assert np.all(res.union_deme[:10] == 0)
+    sel_a, sel_c = a.union_deme == 0, c.union_deme == 0
+    assert np.array_equal(a.union_mother[sel_a], c.union_mother[sel_c])
+    assert np.array_equal(a.union_n_offspring[sel_a], c.union_n_offspring[sel_c])
+    assert np.array_equal(a.sex[a.deme == 0], c.sex[c.deme == 0])
+    assert not np.array_equal(a.union_mother[~sel_a], c.union_mother[~sel_c])
+
+
+# --- structure -----------------------------------------------------------------------------------
+
+
+def test_mating_within_demes_and_exact_deme_sizes():
+    D = 4
+    ind, _, values = founders(2000, 1, deme=np.arange(2000) % D)
+    s = Structure.islands(D, n=[400, 500, 600, 500], m=0.2)
+    ctx = context(ind, values, structure=s)
+    res = Mating(partners=Partners(q=(1.0, 0.3))).pair(ctx)
+    md = dict(zip(ctx.individuals.tolist(), ctx.mating_deme.tolist()))
+    assert all(md[a] == md[b] == d for a, b, d in zip(res.union_mother.tolist(),
+                                                       res.union_father.tolist(),
+                                                       res.union_deme.tolist()))
+    assert np.array_equal(np.bincount(res.deme, minlength=D), s.sizes)
+    # a child's deme is the deme its parents mated in
+    assert np.array_equal(res.deme, res.union_deme[res.union])
+    assert np.all(np.diff(res.deme) >= 0)  # offspring ordered by deme
+    assert res.diagnostics["pooled"] is None
+
+
+def test_from_tables_applies_migration():
+    ind, _, values = founders(10_000, 1, deme=np.arange(10_000) % 2)
+    s = Structure.islands(2, 5000, 0.25)
+    ctx = MatingContext.from_tables(ind, Streams(5), values=values, structure=s)
+    assert ctx.generation == 1 and np.array_equal(ctx.sizes, [5000, 5000])
+    moved = np.mean(ctx.mating_deme != ctx.birth_deme)
+    assert moved == pytest.approx(0.25, abs=0.03)
+    with pytest.raises(ValueError, match="only 1 demes"):
+        MatingContext.from_tables(ind, Streams(5), structure=Structure.panmictic(10))
+
+
+def _ctx_with_demes(sex, mating_deme, sizes, seed=0):
+    ind, _, values = founders(len(sex), seed)
+    return MatingContext(individuals=np.arange(len(sex)), sex=sex, mating_deme=mating_deme,
+                         sizes=sizes, generation=1, streams=Streams(seed), values=values, table=ind)
+
+
+def test_demes_lacking_a_sex_are_pooled():
+    # deme 0 viable; demes 1 (only females) and 2 (only males) are pooled together
+    sex = np.array([0, 1] * 20 + [0] * 5 + [1] * 5)
+    deme = np.array([0] * 40 + [1] * 5 + [2] * 5)
+    res = Mating(partners=Partners(q=(1.0, 0.5))).pair(_ctx_with_demes(sex, deme, [40, 6, 4]))
+    assert np.array_equal(np.bincount(res.deme, minlength=3), [40, 6, 4])
+    pooled = res.diagnostics["pooled"]
+    assert pooled["scope"] == "deficient" and pooled["demes"] == [1, 2]
+    pool_unions = res.union_deme == -1
+    assert pool_unions.sum() >= 5
+    assert np.all(np.isin(res.union_mother[pool_unions], np.arange(40, 45)))
+    assert np.all(np.isin(res.union[res.deme > 0], np.flatnonzero(pool_unions)))
+
+
+def test_pool_widens_to_the_generation_when_still_one_sex():
+    sex = np.array([0, 1] * 20 + [0] * 3)
+    deme = np.array([0] * 40 + [1] * 3)
+    ctx = _ctx_with_demes(sex, deme, [40, 10])
+    res = Mating(partners=Partners(q=(1.0, 0.5))).pair(ctx)
+    assert res.diagnostics["pooled"]["scope"] == "generation"
+    assert np.array_equal(np.bincount(res.deme, minlength=2), [40, 10])
+    # constraints hold across the deme and the pooled group
+    pairs = set(zip(res.union_mother.tolist(), res.union_father.tolist()))
+    assert len(pairs) == res.n_unions
+    assert count_cycles(res.union_mother, res.union_father) == 0
+
+
+def test_no_male_anywhere_is_an_error():
+    sex = np.zeros(10, int)
+    with pytest.raises(ValueError, match="no female or no male"):
+        Mating().pair(_ctx_with_demes(sex, np.zeros(10, int), [10]))
+
+
+@pytest.mark.parametrize("deme_size", [6, 20])
+def test_partner_rounds_are_unbiased_in_small_demes(deme_size):
+    """Stochastic rounding keeps every round at q_k of the pairs in expectation, deme by deme."""
+    D = 2000
+    ind, _, values = founders(D * deme_size, 3, deme=np.repeat(np.arange(D), deme_size))
+    s = Structure(sizes=(deme_size,) * D)
+    q = Partners.preset("uk_1970").q
+    res = Mating(partners=Partners(q=q), offspring=Offspring.preset("uk_1970")).pair(
+        context(ind, values, structure=s))
+    proposed = np.zeros(len(q))
+    for d in res.diagnostics["demes"]:
+        for r in d["rounds"]:
+            proposed[r["round"]] += r["n_proposed"]
+    ratio = proposed / proposed[0]
+    # round 1 offers 2000 * deme_size / 2 pairs; the rarest round expects ~0.0095 of them
+    assert ratio[1] == pytest.approx(q[1], rel=0.15)
+    assert ratio[2] == pytest.approx(q[2], rel=0.35)
+    assert ratio[3] > 0
+    assert np.array_equal(np.bincount(res.deme, minlength=D), s.sizes)
+
+
+# --- relative avoidance --------------------------------------------------------------------------
+
+
+def _kin_of_unions(ind, unions, results):
+    ped = Pedigree.from_individuals(ind, unions)
+    out = []
+    for res in results:
+        out.append(ped.kinship(res.union_mother, res.union_father))
+    return np.concatenate(out)
+
+
+@pytest.mark.parametrize("degree", [1, 2, 3])
+def test_avoid_relatives_is_enforced(degree):
+    """Small population, several generations: without avoidance close relatives do mate."""
+    gens, N = 4, 40
+    q = (1.0, 0.5)
+    _, _, _, free = run_generations(Mating(partners=Partners(q=q)), N, gens, seed=2)
+    ind, unions, _, res = run_generations(Mating(partners=Partners(q=q), avoid_relatives=degree),
+                                          N, gens, seed=2)
+    ind0, unions0, _, _ = run_generations(Mating(partners=Partners(q=q)), N, gens, seed=2)
+    thr = kinship_threshold(degree)
+    kin_free = _kin_of_unions(ind0, unions0, free[1:])
+    assert (kin_free >= thr).any()  # the test is not vacuous
+    # avoided: no union at or above the threshold, relative to the base the model uses
+    ped = Pedigree.from_individuals(ind, unions)
+    depth = int(np.ceil(degree / 2))
+    for g, r in enumerate(res[1:], start=1):
+        base = g - depth if g - depth >= 0 else None
+        kin = ped.kinship(r.union_mother, r.union_father, base_generation=base)
+        assert np.all(kin < thr * (1 - 1e-9))
+    unions.validate(ind)
+
+
+def test_avoid_relatives_needs_a_pedigree():
+    ind, _, values = founders(10, 0)
+    ctx = MatingContext(individuals=np.arange(10), sex=ind.sex, mating_deme=np.zeros(10),
+                        sizes=[10], generation=1, streams=Streams(0), values=values)
+    with pytest.raises(MissingDataError):
+        Mating(avoid_relatives=1).pair(ctx)
+
+
+def test_kinship_threshold():
+    assert kinship_threshold(1) == 0.25 and kinship_threshold(3) == 1 / 16
+
+
+# --- result tables and specs ---------------------------------------------------------------------
+
+
+def test_results_append_to_consistent_tables():
+    ind, unions, values, results = run_generations(
+        Mating(assortment=Assortment(on="y", r=0.3), partners=Partners.preset("uk_1970"),
+               offspring=Offspring.preset("uk_1970")), 500, 3, seed=4)
+    unions.validate(ind)
+    assert ind.n_generations == 4 and np.all(ind.generation_sizes == 500)
+    assert np.array_equal(unions.round[-results[-1].n_unions:], results[-1].union_round)
+    ped = Pedigree.from_individuals(ind, unions)
+    assert ped.n == ind.n
+    with pytest.raises(ValueError, match="makes generation"):
+        results[0].append_to(ind, unions)
+
+
+def test_context_validation():
+    st = Streams(0)
+    with pytest.raises(ValueError):
+        MatingContext(individuals=[0, 1], sex=[0, 2], mating_deme=[0, 0], sizes=[2], generation=1, streams=st)
+    with pytest.raises(ValueError):
+        MatingContext(individuals=[0, 1], sex=[0, 1], mating_deme=[0, 1], sizes=[2], generation=1, streams=st)
+    ctx = MatingContext(individuals=[0, 1], sex=[0, 1], mating_deme=[0, 0], sizes=[2], generation=1, streams=st)
+    with pytest.raises(MissingDataError):
+        Mating(assortment=Assortment(on="y", r=0.2)).pair(ctx)
+
+
+def test_missing_values_are_an_error():
+    ind, _, values = founders(10, 0)
+    y = np.asarray(values.get("y")).copy()
+    y[3] = np.nan
+    values.set_generation("y", None, 0, y)
+    with pytest.raises(MissingDataError, match="no finite value"):
+        Mating(assortment=Assortment(on="y", r=0.2)).pair(context(ind, values))
+
+
+def test_assortment_validation():
+    with pytest.raises(SpecError, match="index for both sexes"):
+        Assortment(r=0.3)
+    with pytest.raises(SpecError, match="index for both sexes"):
+        Assortment(r=0.3, female_on="y")
+    with pytest.raises(SpecError):
+        Assortment(on="y", r=1.5)
+    with pytest.raises(SpecError):
+        Assortment(on={"y": 0.0}, r=0.2)
+    with pytest.raises(SpecError):
+        Assortment(on="a.b.c", r=0.2)
+    assert Assortment().r == 0 and Assortment(on="y", female_on="z", r=0.1).male_source == {"y": 1.0}
+
+
+def test_mating_spec_round_trip():
+    m = Mating(assortment=Assortment(on={"edu": 1.0, "height": 0.5}, r=0.4, standardize="deme"),
+               partners=Partners.preset("uk_1970"),
+               offspring=Offspring.preset("uk_1970", fertility=("edu", 0.2)),
+               avoid_relatives=2, repair_window=16)
+    d = json.loads(json.dumps(m.to_dict()))
+    assert Mating.from_dict(d) == m
+    cross = Mating(assortment=Assortment(female_on="edu", male_on="income.A", r=0.3))
+    assert Mating.from_dict(json.loads(json.dumps(cross.to_dict()))) == cross
+    assert Mating() == Mating(partners=Partners.monogamous(), offspring=Offspring.equal())
+    with pytest.raises(SpecError):
+        Mating(avoid_relatives=0)
