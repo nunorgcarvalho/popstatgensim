@@ -1,0 +1,413 @@
+"""Founders container, the generator base class and shared block-wise sampling machinery.
+
+Generation streams over sites. Frequencies are drawn in fixed chunks of ``_CHUNK`` sites (so the
+frequencies a spec draws do not depend on the number of founders), and alleles in blocks whose
+width is chosen so the temporaries stay below ``_BLOCK_BYTES``; each block is written straight
+into the final storage (bit-packed when large), so drawing 10^5 founders at 10^6 sites never holds
+more than one block unpacked.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Iterator
+from dataclasses import dataclass, field
+
+import numpy as np
+
+from ..core.spec import Spec
+from ..genome.founders import PACK_THRESHOLD, FounderHaplotypes
+from ..genome.map import GenomeMap
+
+__all__ = ["Founders", "FounderSpec"]
+
+#: Sites per frequency chunk. Fixed, so drawn frequencies do not depend on the founder count.
+_CHUNK = 4096
+#: Bound on the temporaries of one allele block (about 8 bytes per haplotype and site).
+_BLOCK_BYTES = 2**27
+
+_TWO32 = 4294967296.0
+
+
+# ---------------------------------------------------------------------------------------------
+# The result
+# ---------------------------------------------------------------------------------------------
+
+@dataclass
+class Founders:
+    """Founder haplotypes with their group labels (design section 6.1).
+
+    Attributes
+    ----------
+    haplotypes : FounderHaplotypes
+        ``(2*n, M)`` alleles; rows ``2*i`` and ``2*i+1`` are the two haplotypes of founder ``i``.
+    deme : (n,) int32
+        Leaf-group (deme) index of each founder, 0 when unstructured.
+    deme_names : list of str
+        Name of each deme index (at least ``deme.max() + 1`` entries).
+    freq : (M,) float64
+        Reference allele frequency ``p0``: the realized frequency of allele 1 over all founder
+        haplotypes, pooled over demes. Used for centering and effect-size calibration.
+    attrs : dict of str -> (n,) array
+        Optional per-founder columns, e.g. ``"x"``, ``"y"`` (grid coordinates) or
+        ``"ancestry_<deme name>"`` (admixture proportions).
+    site_attrs : dict of str -> (M,) array
+        Optional per-site columns, e.g. ``"switch_rate"`` from `Copying` (switches per Morgan of
+        the copying process at each site).
+    """
+
+    haplotypes: FounderHaplotypes
+    deme: np.ndarray
+    deme_names: list[str]
+    freq: np.ndarray
+    attrs: dict[str, np.ndarray] = field(default_factory=dict)
+    site_attrs: dict[str, np.ndarray] = field(default_factory=dict)
+
+    def __post_init__(self) -> None:
+        if not isinstance(self.haplotypes, FounderHaplotypes):
+            raise TypeError("haplotypes must be a FounderHaplotypes")
+        k = self.haplotypes.n_haplotypes
+        if k % 2:
+            raise ValueError(f"need an even number of founder haplotypes (2 per founder), got {k}")
+        n = k // 2
+        deme = np.asarray(self.deme)
+        if deme.shape != (n,) or (deme.size and deme.dtype.kind not in "iu"):
+            raise ValueError(f"deme must be an (n,) = ({n},) integer array")
+        deme = deme.astype(np.int32)
+        names = [str(s) for s in self.deme_names]
+        if deme.size and (deme.min() < 0 or deme.max() >= len(names)):
+            raise ValueError("deme labels must index deme_names")
+        freq = np.asarray(self.freq, dtype=np.float64)
+        if freq.shape != (self.haplotypes.n_sites,):
+            raise ValueError(f"freq must have shape ({self.haplotypes.n_sites},)")
+        attrs = {}
+        for name, values in dict(self.attrs).items():
+            a = np.asarray(values)
+            if a.ndim != 1 or a.shape[0] != n:
+                raise ValueError(f"attrs[{name!r}] must be an (n,) = ({n},) array")
+            attrs[str(name)] = a
+        m = self.haplotypes.n_sites
+        site_attrs = {}
+        for name, values in dict(self.site_attrs).items():
+            a = np.asarray(values)
+            if a.ndim != 1 or a.shape[0] != m:
+                raise ValueError(f"site_attrs[{name!r}] must be an (M,) = ({m},) array")
+            site_attrs[str(name)] = a
+        self.deme, self.deme_names, self.freq = deme, names, freq
+        self.attrs, self.site_attrs = attrs, site_attrs
+
+    @property
+    def n(self) -> int:
+        """Number of founders."""
+        return self.haplotypes.n_haplotypes // 2
+
+    @property
+    def n_sites(self) -> int:
+        """Number of sites ``M``."""
+        return self.haplotypes.n_sites
+
+    @property
+    def n_demes(self) -> int:
+        """Number of deme names."""
+        return len(self.deme_names)
+
+    def deme_freq(self, sites=None) -> np.ndarray:
+        """Realized allele frequency within each deme: ``(n_demes, m)`` float64.
+
+        ``sites`` is None (all), or an int array; demes without founders get NaN. Read in blocks
+        of sites, so memory is bounded by the output.
+        """
+        hap_deme = np.repeat(self.deme, 2)
+        counts = np.bincount(hap_deme, minlength=self.n_demes).astype(np.float64)
+        idx = np.arange(self.n_sites) if sites is None else np.asarray(sites, dtype=np.int64)
+        out = np.empty((self.n_demes, idx.size))
+        step = max(8, _BLOCK_BYTES // (8 * max(self.haplotypes.n_haplotypes, 1)))
+        for s in range(0, idx.size, step):
+            a = self.haplotypes.take(idx[s:s + step]).astype(np.float64)
+            sums = np.zeros((self.n_demes, a.shape[1]))
+            np.add.at(sums, hap_deme, a)
+            out[:, s:s + step] = sums
+        with np.errstate(invalid="ignore", divide="ignore"):
+            return out / counts[:, None]
+
+    def __repr__(self) -> str:
+        return (f"Founders(n={self.n}, n_sites={self.n_sites}, demes={self.n_demes}, "
+                f"packed={self.haplotypes.packed}, attrs={sorted(self.attrs)}, "
+                f"site_attrs={sorted(self.site_attrs)})")
+
+
+# ---------------------------------------------------------------------------------------------
+# Spec base classes
+# ---------------------------------------------------------------------------------------------
+
+class FounderSpec(Spec, abstract=True):
+    """Base of founder generators: a spec whose `generate` draws a `Founders`.
+
+    All randomness comes from the ``rng`` passed to `generate`. Generators that need several
+    independent substreams take them with ``rng.spawn(k)`` (documented per class), so a spec
+    gives the same founders for the same seed whatever else the caller draws.
+    """
+
+    def generate(self, map: GenomeMap, rng: np.random.Generator, *,
+                 packed: bool | None = None) -> Founders:
+        """Draw the founders on ``map``.
+
+        Parameters
+        ----------
+        map : GenomeMap
+        rng : numpy.random.Generator
+        packed : bool or None
+            Store the haplotypes bit-packed; None packs when ``2*n*M > 2**28``.
+        """
+        raise NotImplementedError
+
+
+@dataclass
+class _Layout:
+    """Who the founders are: leaf founders grouped by deme index, then admixed founders."""
+
+    leaf_n: np.ndarray                   # (L,) founders per leaf, by deme index
+    deme_names: list[str]                # L names, plus "admixed" when there are admixed founders
+    ancestry: np.ndarray | None = None   # (n_admixed, L) proportions of the admixed founders
+    coords: np.ndarray | None = None     # (L, 2) leaf coordinates
+    report_ancestry: bool = False
+
+    @property
+    def n_leaves(self) -> int:
+        return int(self.leaf_n.shape[0])
+
+    @property
+    def n_admixed(self) -> int:
+        return 0 if self.ancestry is None else int(self.ancestry.shape[0])
+
+    @property
+    def n(self) -> int:
+        return int(self.leaf_n.sum()) + self.n_admixed
+
+    def deme(self) -> np.ndarray:
+        d = np.repeat(np.arange(self.n_leaves, dtype=np.int32), self.leaf_n)
+        return np.concatenate([d, np.full(self.n_admixed, self.n_leaves, dtype=np.int32)])
+
+    def hap_groups(self) -> list[tuple[int, int, int]]:
+        """(row start, row stop, leaf) of the unadmixed haplotype rows, one entry per leaf."""
+        ends = 2 * np.concatenate([[0], np.cumsum(self.leaf_n)])
+        return [(int(ends[k]), int(ends[k + 1]), k) for k in range(self.n_leaves)]
+
+    def hap_ancestry(self) -> tuple[int, np.ndarray] | None:
+        """(first admixed haplotype row, (2*n_admixed, L) proportions per haplotype row)."""
+        if not self.n_admixed:
+            return None
+        return 2 * int(self.leaf_n.sum()), np.repeat(self.ancestry, 2, axis=0)
+
+    def founders(self, haplotypes: FounderHaplotypes, freq: np.ndarray,
+                 site_attrs: dict | None = None) -> Founders:
+        deme = self.deme()
+        attrs: dict[str, np.ndarray] = {}
+        if self.coords is not None:
+            xy = np.full((self.n, 2), np.nan)
+            m = deme < self.n_leaves
+            xy[m] = self.coords[deme[m]]
+            attrs["x"], attrs["y"] = xy[:, 0].copy(), xy[:, 1].copy()
+        if self.report_ancestry:
+            q = np.zeros((self.n, self.n_leaves))
+            m = deme < self.n_leaves
+            q[np.flatnonzero(m), deme[m]] = 1.0
+            if self.n_admixed:
+                q[~m] = self.ancestry
+            for k in range(self.n_leaves):
+                attrs[f"ancestry_{self.deme_names[k]}"] = q[:, k].copy()
+        return Founders(haplotypes, deme, list(self.deme_names), freq, attrs, site_attrs or {})
+
+
+class _FrequencyModel(FounderSpec, abstract=True):
+    """A generator defined by per-leaf allele frequencies (sites independent given them).
+
+    Subclasses implement ``_layout(rng)`` and ``_leaf_freq(n_sites, rng)``; `generate` draws
+    every allele independently from its leaf's frequency (admixed founders: from the mixture of
+    leaf frequencies given by their ancestry proportions).
+
+    Random substreams: ``rng.spawn(3)`` gives, in order, the layout stream (admixture
+    proportions), the frequency stream and the allele stream. `Copying` spawns its own streams
+    so that its first two children coincide with these, and a `Copying` over a base draws the
+    same leaf frequencies as the base itself would with the same ``rng``.
+    """
+
+    def _layout(self, rng: np.random.Generator) -> _Layout:
+        raise NotImplementedError
+
+    def _leaf_freq(self, n_sites: int, rng: np.random.Generator) -> Iterator[np.ndarray]:
+        """Yield ``(L, c)`` float64 leaf frequencies for consecutive chunks of ``_CHUNK`` sites."""
+        raise NotImplementedError
+
+    def leaf_freq(self, n_sites: int, rng: np.random.Generator) -> np.ndarray:
+        """All leaf frequencies, ``(L, M)`` float64, as `generate` would draw them from ``rng``.
+
+        ``rng`` must be in the state the one given to `generate` was in (for example a fresh
+        ``Streams.get("founders")``); the frequency substream is spawned from it.
+        """
+        _, r_freq, _ = rng.spawn(3)
+        return np.concatenate(list(self._leaf_freq(int(n_sites), r_freq)), axis=1)
+
+    def generate(self, map: GenomeMap, rng: np.random.Generator, *,
+                 packed: bool | None = None) -> Founders:
+        r_layout, r_freq, r_alleles = rng.spawn(3)
+        layout = self._layout(r_layout)
+        m = map.n_sites
+        k = 2 * layout.n
+        groups, adm = layout.hap_groups(), layout.hap_ancestry()
+        w = _block_width(k)
+        blocks = ((a, _draw_block(r_alleles, p, k, groups, adm))
+                  for a, p in _freq_blocks(self._leaf_freq(m, r_freq), w))
+        haps, freq = _assemble(k, m, packed, blocks)
+        return layout.founders(haps, freq)
+
+
+# ---------------------------------------------------------------------------------------------
+# Allele frequency spectra
+# ---------------------------------------------------------------------------------------------
+
+AFS_HELP = ("afs must be ('uniform', lo, hi), ('beta', a, b), ('neutral', maf_min) or an (M,) "
+            "array of frequencies")
+
+
+def check_afs(afs) -> None:
+    """Validate an ``afs`` value (raises ValueError)."""
+    if isinstance(afs, np.ndarray):
+        if afs.ndim != 1 or afs.size == 0:
+            raise ValueError("an explicit afs must be a non-empty 1-D array")
+        if not np.all((afs >= 0) & (afs <= 1)):
+            raise ValueError("explicit afs frequencies must lie in [0, 1]")
+        return
+    if not isinstance(afs, tuple) or not afs or not isinstance(afs[0], str):
+        raise ValueError(AFS_HELP)
+    kind, args = afs[0], afs[1:]
+    if any(isinstance(a, str) for a in args):
+        raise ValueError(AFS_HELP)
+    if kind == "uniform":
+        if len(args) != 2 or not 0 <= args[0] <= args[1] <= 1:
+            raise ValueError("afs ('uniform', lo, hi) needs 0 <= lo <= hi <= 1")
+    elif kind == "beta":
+        if len(args) != 2 or min(args) <= 0:
+            raise ValueError("afs ('beta', a, b) needs a > 0 and b > 0")
+    elif kind == "neutral":
+        if len(args) != 1 or not 0 < args[0] < 0.5:
+            raise ValueError("afs ('neutral', maf_min) needs 0 < maf_min < 0.5")
+    else:
+        raise ValueError(AFS_HELP)
+
+
+def draw_afs(afs, start: int, stop: int, rng: np.random.Generator) -> np.ndarray:
+    """Root allele frequencies of sites ``start:stop`` (float64).
+
+    ``("neutral", maf_min)`` draws the frequency ``x`` of allele 1 with density proportional to
+    ``1/x`` on ``[maf_min, 1 - maf_min]`` (the standard neutral spectrum of a derived allele,
+    truncated), by inversion: ``x = maf_min * ((1 - maf_min) / maf_min) ** u``. The folded
+    (minor allele) spectrum is then proportional to ``1 / (q (1 - q))`` on ``[maf_min, 1/2]``,
+    and allele 1 is the derived allele, the minor one more often than not.
+    """
+    w = stop - start
+    if isinstance(afs, np.ndarray):
+        return np.asarray(afs[start:stop], dtype=np.float64)
+    kind, args = afs[0], afs[1:]
+    if kind == "uniform":
+        return rng.uniform(args[0], args[1], size=w)
+    if kind == "beta":
+        return rng.beta(args[0], args[1], size=w)
+    lo = args[0]
+    return lo * ((1.0 - lo) / lo) ** rng.random(w)
+
+
+def check_afs_length(afs, n_sites: int) -> None:
+    if isinstance(afs, np.ndarray) and afs.shape[0] != n_sites:
+        raise ValueError(f"explicit afs has {afs.shape[0]} frequencies but the map has "
+                         f"{n_sites} sites")
+
+
+# ---------------------------------------------------------------------------------------------
+# Block-wise sampling
+# ---------------------------------------------------------------------------------------------
+
+def _block_width(rows: int) -> int:
+    """Sites per allele block: a power of two in [8, _CHUNK] keeping temporaries bounded."""
+    w = _CHUNK
+    while w > 8 and rows * w * 8 > _BLOCK_BYTES:
+        w //= 2
+    return w
+
+
+def _freq_blocks(chunks: Iterable[np.ndarray], w: int) -> Iterator[tuple[int, np.ndarray]]:
+    """Split frequency chunks into blocks of ``w`` sites: yields (first site, (L, w') array)."""
+    a = 0
+    for p in chunks:
+        for s in range(0, p.shape[1], w):
+            blk = np.ascontiguousarray(p[:, s:s + w])
+            yield a, blk
+            a += blk.shape[1]
+
+
+def _thresholds(p: np.ndarray) -> np.ndarray:
+    """uint32 thresholds t with P(u < t) = floor(p 2^32) / 2^32 for uniform 32-bit u."""
+    return np.minimum(np.floor(np.clip(p, 0.0, 1.0) * _TWO32), _TWO32 - 1).astype(np.uint32)
+
+
+def _uniform_u32(rng: np.random.Generator, rows: int, w: int) -> np.ndarray:
+    n = rows * w
+    raw = rng.bit_generator.random_raw((n + 1) // 2)
+    return raw.view(np.uint32)[:n].reshape(rows, w)
+
+
+def _draw_block(rng: np.random.Generator, p: np.ndarray, rows: int,
+                groups: list[tuple[int, int, int]],
+                adm: tuple[int, np.ndarray] | None = None) -> np.ndarray:
+    """Independent Bernoulli alleles for one block: ``(rows, w)`` uint8.
+
+    ``p`` is ``(L, w)`` leaf frequencies; rows ``r0:r1`` of each ``(r0, r1, leaf)`` in ``groups``
+    use that leaf's frequencies; ``adm = (r0, q)`` gives rows ``r0:`` the per-row mixtures
+    ``q @ p`` (``q`` is ``(rows - r0, L)``). Allele 1 is drawn when a uniform 32-bit integer is
+    below ``floor(p * 2^32)`` (exactly 1 where ``p == 1``).
+    """
+    w = p.shape[1]
+    u = _uniform_u32(rng, rows, w)
+    out = np.empty((rows, w), dtype=np.uint8)
+    t = _thresholds(p)
+    full = p >= 1.0
+    for r0, r1, leaf in groups:
+        if r1 > r0:
+            np.less(u[r0:r1], t[leaf], out=out[r0:r1])
+            cols = np.flatnonzero(full[leaf])
+            if cols.size:
+                out[r0:r1, cols] = 1
+    if adm is not None:
+        r0, q = adm
+        pi = np.clip(q @ p, 0.0, 1.0)
+        np.less(u[r0:], _thresholds(pi), out=out[r0:])
+        out[r0:][pi >= 1.0] = 1
+    return out
+
+
+def _assemble(rows: int, n_sites: int, packed: bool | None,
+              blocks: Iterable[tuple[int, np.ndarray]]) -> tuple[FounderHaplotypes, np.ndarray]:
+    """Write consecutive ``(first site, (rows, w) uint8)`` blocks into the final storage.
+
+    Every block but the last must start at a multiple of 8 sites. Returns the haplotypes and
+    the pooled realized frequency of allele 1.
+    """
+    if packed is None:
+        packed = rows * n_sites > PACK_THRESHOLD
+    buf = (np.zeros((rows, (n_sites + 7) // 8), dtype=np.uint8) if packed
+           else np.empty((rows, n_sites), dtype=np.uint8))
+    counts = np.zeros(n_sites, dtype=np.int64)
+    done = 0
+    for a, blk in blocks:
+        b = a + blk.shape[1]
+        if a != done or (packed and a % 8):
+            raise RuntimeError("internal error: allele blocks out of order or misaligned")
+        counts[a:b] = blk.sum(axis=0, dtype=np.int64)
+        if packed:
+            buf[:, a // 8:(b + 7) // 8] = np.packbits(blk, axis=1)
+        else:
+            buf[:, a:b] = blk
+        done = b
+    if done != n_sites:
+        raise RuntimeError("internal error: allele blocks do not cover every site")
+    haps = FounderHaplotypes.from_packed(buf, n_sites, copy=False) if packed else FounderHaplotypes(buf, packed=False)
+    return haps, counts / rows
