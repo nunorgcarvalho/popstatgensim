@@ -18,6 +18,8 @@ right kernel and the only biases left are the ones each scenario introduces.
    environment ``Group(by="deme", var=0.2)``; ``y = A(0.4) + C_deme + E(0.4)``. The GRM
    carries deme membership, so without correction the deme environment loads onto the genetic
    component (upward bias expected); fitted three ways: no covariates, deme indicators, 10 PCs.
+   With deme fixed effects the estimand becomes the within-deme heritability
+   ``Var_within(A) / Var_within(y)``, which is the truth for that row.
 4. RDR: ``y = A(0.4) + P(0.1) + E(0.5)`` with ``P`` a parental genetic effect correlated
    ``0.5`` with ``A`` on the standardized scale, random mating; the cohort is the last generation
    with its parents' genotypes; ``greml(..., components=("rdr",))`` against ``var_o = Var(A)``,
@@ -87,11 +89,13 @@ def rep_strat(size, seed, threads):
     c = pop.cohort()
     t = c.truth("y")
     out = {"h2": t.h2["y"], "share_deme": t.share["y.C_deme"]}
-    # genetic variance within demes: what a deme-adjusted fit can at most recover
-    A = c.phenotype("y", "A")
+    # with deme fixed effects the estimand is the within-deme heritability
+    A, y = c.phenotype("y", "A"), c.phenotype("y")
     deme = c.attr("deme")
-    within = sum(np.var(A[deme == d]) * np.mean(deme == d) for d in np.unique(deme))
-    out["h2_within"] = within / t.var_y["y"]
+    w = {d: np.mean(deme == d) for d in np.unique(deme)}
+    va_w = sum(np.var(A[deme == d]) * f for d, f in w.items())
+    vy_w = sum(np.var(y[deme == d]) * f for d, f in w.items())
+    out["h2_within"] = va_w / vy_w
     for label, kw in (("none", {}), ("deme", {"covariates": ["deme"]}), ("pcs10", {"pcs": 10})):
         r = _fit(c, "y", threads, **kw)
         out[f"h2_{label}"] = r.params["h2_snp"][0]
@@ -150,8 +154,11 @@ def main():
     p, m, se = paired([r["h2"] for r in reps], [r["h2_deme"] for r in reps])
     checks.append(Check(t, "deme indicators vs h2", p, m, se, kind="bias", direction=0))
     p, m, se = paired([r["h2_within"] for r in reps], [r["h2_deme"] for r in reps])
-    checks.append(Check(t, "deme indicators vs within-deme genetic share", p, m, se, kind="bias",
-                        direction=0))
+    checks.append(Check(t, "deme indicators vs within-deme h2", p, m, se,
+                        note="Var_within(A) / Var_within(y): the estimand once deme means are removed"))
+    p, m, se = paired([r["h2_within"] for r in reps], [r["h2_pcs10"] for r in reps])
+    checks.append(Check(t, "10 PCs vs within-deme h2", p, m, se, kind="bias", direction=0,
+                        note="10 PCs span only part of the 19 dimensions of deme structure"))
     p, m, se = paired([r["h2"] for r in reps], [r["h2_pcs10"] for r in reps])
     checks.append(Check(t, "10 PCs vs h2", p, m, se, kind="bias", direction=0))
     extra["strat"] = reps
