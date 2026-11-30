@@ -435,3 +435,16 @@ def test_trait_context(pop2):
     other = hand_population(n0=N0, n_sites=M, generations=2, seed=123)
     with pytest.raises(ValueError, match="disagree on the parents"):
         TraitContext(other.store, pop2.table, pop2.values, pop2.streams, pop2.p0, 1)
+
+
+def test_transmission_from_a_later_trait(pop2):
+    arch = Architecture()
+    arch.trait("edu", Transmission(source="income", coef=0.5, name="from_parents_income"), Noise(var=1.0))
+    arch.trait("income", Causal(source="edu", coef=1.0), Noise(var=1.0))
+    real = run(pop2, arch)
+    assert np.all(get(pop2, "edu.from_parents_income", 0) == 0)
+    ind = gen(pop2, 2)
+    inc = pop2.values.get("income")
+    want = 0.5 * (inc[pop2.table.mother[ind]] + inc[pop2.table.father[ind]]) / 2
+    np.testing.assert_allclose(get(pop2, "edu.from_parents_income", 2), want)
+    assert real.diagnostics[2]["missing_parent_values"] == {}

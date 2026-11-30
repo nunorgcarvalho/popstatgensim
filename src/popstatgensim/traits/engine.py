@@ -134,9 +134,9 @@ class TraitContext:
         g %= n_gen
         rows = table.generation_slice(g)
         if store.n_generations <= g or store.generation_slices[g] != rows:
+            have = store.generation_slices[g] if store.n_generations > g else "missing"
             raise ValueError(f"the genome store and the individual table disagree on generation "
-                             f"{g} (store: {store.generation_slices[g] if store.n_generations > g else 'missing'}, "
-                             f"table: {rows})")
+                             f"{g} (store: {have}, table: {rows})")
         self.store, self.table, self.values, self.streams = store, table, values, streams
         self.generation = g
         self.rows = rows
