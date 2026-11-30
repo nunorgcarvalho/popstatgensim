@@ -130,3 +130,22 @@ def test_equilibrium_predictions_hold_in_simulation(r, h2_0, seed):
     # compare_to_theory reports the same numbers for one generation
     cmp = M.compare_to_theory(m, base=base)
     assert cmp["eq:VA-eq"]["predicted"] == pytest.approx(theory.predict_VA_eq(base.V_A, m.rho_g))
+
+
+@pytest.mark.slow
+def test_relative_correlations_match_path_tracing_near_equilibrium():
+    """theory.relatives at measured inputs reproduces every class's phenotypic and genetic
+    correlation after 12 generations of AM (rows differ by about 0.01 across seeds, SD)."""
+    arch = psg.Architecture()
+    arch.trait("y", psg.Additive(var=0.5), psg.Noise(var=0.5))
+    pop = psg.Population(genome=psg.GenomeMap.unlinked_sites(500),
+                         founders=psg.founders.Independent(n=4000), traits=arch,
+                         mating=psg.Mating(assortment=psg.Assortment(on="y", r=0.5),
+                                           offspring=psg.Offspring.poisson()), seed=30)
+    pop.run(12)
+    rc = pop.cohort(generations=[-3, -2, -1]).relative_covariance(
+        "y", ["spouses", "parent_offspring", "full_siblings", "grandparent_grandchild",
+              "avuncular", "first_cousins"])
+    for row in rc.rows:
+        assert row["n_pairs"] > 1000
+        assert row["corr"] == pytest.approx(row["pred_corr"], abs=0.05), (row["kind"], row["value"])
