@@ -409,5 +409,8 @@ def _assemble(rows: int, n_sites: int, packed: bool | None,
         done = b
     if done != n_sites:
         raise RuntimeError("internal error: allele blocks do not cover every site")
-    haps = FounderHaplotypes.from_packed(buf, n_sites, copy=False) if packed else FounderHaplotypes(buf, packed=False)
+    if packed:
+        haps = FounderHaplotypes.from_packed(buf, n_sites, copy=False)
+    else:
+        haps = FounderHaplotypes(buf, packed=False)
     return haps, counts / rows

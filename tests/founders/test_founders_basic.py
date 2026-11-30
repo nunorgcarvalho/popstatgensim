@@ -109,7 +109,8 @@ def test_spec_validation_messages():
     with pytest.raises(SpecError, match="panel_size"):
         Copying(base=Independent(n=3), panel_size=1)
     with pytest.raises(ValueError, match="explicit afs"):
-        Independent(n=2, afs=np.full(5, 0.5)).generate(GenomeMap.uniform(6), np.random.default_rng(0))
+        Independent(n=2, afs=np.full(5, 0.5)).generate(GenomeMap.uniform(6),
+                                                       np.random.default_rng(0))
 
 
 def test_independent_frequencies():
