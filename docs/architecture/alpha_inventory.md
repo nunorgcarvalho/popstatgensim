@@ -8,6 +8,8 @@ change on purpose, or drop on purpose. It is not a tutorial.
   Paths are relative to `src/popstatgensim/` unless they start with `notebooks/` or `docs/`.
 - **Performance** problems are in `docs/architecture/scaling_audit_2026-11.md` (audit-scaling
   branch) and are not repeated here; this file cites its item numbers where relevant.
+- **Layout:** 0 conventions, 1 trait model, 2 simulation loop, 3 pedigree, 4 estimation, 5 I/O and
+  plotting, 6 downstream callers, 7 warts, 8 the ten behaviours easiest to lose.
 - **Markers:** **[DOC != CODE]** the docstring and the code disagree; **[WART]** something to drop or
   change; **[KEEP]** a behaviour that is easy to lose and that downstream results depend on.
 
@@ -492,20 +494,331 @@ section 3).
 
 ## 3. Pedigree and relatives
 
-_In progress._
+### 3.1 Compact relations (`pedigree/relations.py`)
+
+`initialize_relations(N, N1=None, parent_source='past')` returns the per-generation dict every
+reader relies on: `parents` `(N,2)` int32 (mother, father; -1 missing), `parent_N`, `parent_source`
+(`'past'`: indices into `past[1]`; `'current'`: rows of the same object), `full_sibs` (mate-pair index
+= family id, -1 none), `spouses` (first mate only, lossy), `mate_edges` `(U,2)`, `mate_round_id`.
+`get_relation_matrix(relations, 'parents'|'spouses'|'full_sibs', N)` densifies one relation.
+`Population.get_ancestors(base_gen, end_gen)` returns nested parent-index lists (Python loops).
+`Population.get_spouse_corr(trait, type)` refuses under non-monogamy (D-0013) and points to
+`estimation.measure_mate_correlations`.
+
+### 3.2 `PedigreeGraph` (`pedigree/graph.py`, D-0007)
+
+Local structure only: `parents`, `generation` (0 = **oldest** retained), `mate_edges`,
+`mate_round_id`, `mate_pair_id` (= `full_sibs`, renumbered globally), CSR reverse indices for
+offspring and mates. `PedigreeGraph.from_population(pop, generations=None)` walks `pop.past` (oldest
+first), shifts parent indices into the previous block (out-of-range -> -1), takes mate edges from the
+generation that mated. Cached as `pop.pedigree_graph`, invalidated every generation. Methods:
+`offspring_of`, `mates_of`, `mate_edges_of`, `parents_of`, `n_mates`, `ancestors(i, max_up=4)`
+(shortest meiosis distance), `mating_chain(a, b, max_len=6)` (BFS on the mate forest; returns
+`N_mu`, `members`, `round_ids`), `mate_graph_is_forest`. Truncation is the design: a path through a
+dropped generation is unreachable and reports unrelated, so first cousins need
+`keep_past_generations >= 2`.
+[WART, bug-like, from reading] `from_population` only assigns parents for blocks with `g > 0` in the
+`past` chain and ignores `parent_source='current'`, so the graph of a **flattened** population
+(`past[1] is None`) has mate edges but **no parent edges**.
+
+### 3.3 Path signatures and predicted covariance (`pedigree/paths.py`, theory)
+
+A path = lineal chains + at most one mating chain here. `PathSignature(sum_N_lin, sum_N_o,
+mating_chains=((N_mu, N_o),...), proband_A_case, proband_B_case, mating_round_ids)`, cases in
+`{'sink','source','terminal_mating'}`; `key` sorts chains and cases; `systematic_name()` e.g.
+`Lin6-Mu[2/0,3/2]-src+snk`. Closed forms (writeup `relative_covariance` section 2.3):
+- `implied_covariance`: `c(0)=1`, `c(N_mu) = rho_g rho_y^(N_mu-1)` (or `rho_g` times the product of
+  per-mating realized `rho_y` when given).
+- `chain_weight(N_mu, N_o) = 2^-N_o sum_{n=0}^{N_o} C(N_o,n) c(|N_mu-n|)` (D-0008: the binomial form is
+  the single source of truth; full sibs `(1+rho_g)/2`, half `(1+2rho_g+rho_g rho_y)/4`, step
+  `rho_g((1+rho_y)/2)^2`). `N_S` deliberately not implemented.
+- `proband_correction`: sink 1, source `(1+rho_y)/(1+rho_g)`, terminal mating `rho_y/rho_g`.
+- `predicted_cov(sig, V_A, rho_y, rho_g, phenotypic=True, rho_y_by_round=None) =
+  V_A ((1+rho_g)/2)^(sum_N_lin - sum_N_o) prod_j w_j [* C_A C_B]`; raises on an `(N_mu=1, N_o=1)` chain
+  (double-counted meiosis) and on a chain crossing several rounds unless `rho_y_by_round` is a
+  mapping or `'pooled'` (D-0014). `predicted_corr` divides by `V_Y`. Works with sympy symbols.
+
+### 3.4 `relate()` and enumeration (`pedigree/relate.py`)
+
+`relate(graph, A, B, rho_y, rho_g, V_A=1, V_Y=1, floor=0.005, max_up=4, max_mating_chains=1,
+rho_y_by_round=None, return_all=False) -> RelateResult(A, B, signature, name, cov, corr, label_name,
+label_agrees, n_expanded, all_paths)`. Algorithm as implemented:
+1. Raise if the graph has >1 matching round and `rho_y_by_round is None` (D-0014).
+2. Endpoints of each proband: itself, ancestors up to `max_up` ("up", proband is a sink),
+   descendants up to `max_up` ("down", proband is a source).
+3. For each endpoint pair: identical node with one endpoint being a proband -> lineal signature;
+   identical node with both `n > 0` is **skipped** (siblings and cousins are found only through the
+   parents' or grandparents' mate edge). Otherwise BFS mating chain; containment rule for each "up"
+   endpoint (the chain must contain both parents of the second-oldest individual on that lineal
+   chain: separates full from half sibs); `N_o` = number of "up" endpoints; `(N_mu=1, N_o=1)` skipped.
+4. Score `predicted_corr`; drop `corr < floor`; take the maximum. Name via `KNOWN_SIGNATURES` (13
+   names: self, parent-offspring, grandparent, great-grandparent, full/half/step/step-step siblings,
+   avuncular full/half, first cousins, parent--parent (mates), parents of a married couple) else
+   systematic. Separate parameter-free label (fewest total steps, fixed tie-breaks); disagreement is
+   reported as `label_agrees=False`.
+[DOC != CODE] the docstrings describe best-first expansion with admissible pruning; the code
+enumerates every candidate and then takes the maximum (same answer, no pruning). `max_mating_chains`
+is documented as having no ceiling (D-0010) but only 0 or 1 chain is ever generated. The floor is on
+the **signed** correlation, so negative predicted correlations (disassortative mating) report
+unrelated. Dead condition `... or True` in `_chain_contains_parent_pair`.
+
+`enumerate_class(graph, spec, limit=None)` generates pairs constructively for `full_sibs`,
+`half_sibs`, `step_sibs`, `parent_offspring`, `grandparent`, `avuncular` (via parents' full sibs
+only), `first_cousins`, `parent_parent`, `married_couple_parents`.
+
+### 3.5 True IBD and haplotype origin (`pedigree/ibd.py`)
+
+`Haplos` `(N, M, 2)` int32 carries founder haplotype IDs through the same meioses as `H`.
+[KEEP, gotcha] `track_haplotypes=True` at construction fills `-1` (unrelated); IDs exist only after
+`set_founding_haplotypes()` (founder i gets IDs `2i`, `2i+1`; sets tracking on). Unrelated-offspring
+generations reset IDs to -1. IBD is measured **per variant** (not genetic length).
+- `get_true_IBD1(h_i, h_j)` (equal IDs, -1 never IBD); `get_true_IBD_tensor` `(M,2,2)`;
+  `get_true_IBD_arr` 0/1/2 (IBD2 = (00 and 11) or (01 and 10)); `get_coeff_kinship` = mean over variants
+  of (count of IBD haplotype pairs)/4; `get_coeff_relatedness` = 2 x kinship; `get_coeff_inbreeding`
+  = IBD between own haplotypes.
+- `compute_K_IBD(Haplos, standardize=False)`: N x N relatedness, diagonal `1+F`, Python double loop;
+  `standardize` = `(K - mean K)/(1 - mean K)` (Young et al. 2018) and **prints** the mean.
+- `Population.extract_IBD_segments(i_idxs, j_idxs, i_chrs, j_chrs)` -> `IBDSegment(start, end, i_chr,
+  j_chr)` (inclusive variant indices) with `.i`, `.j` set; `extract_crossover_points`.
+- `greedy_unrelated_subset(K, max_relatedness)`: repeatedly keep the active vertex with lowest
+  (degree, weighted degree, index) in the "relatedness > threshold" graph, drop its neighbours.
+  Used by `Population.find_unrelated_individuals` / `prune_related_individuals` (GRM or IBD).
 
 ## 4. Estimation and analysis
 
-_In progress._
+| function | kind | inputs -> outputs |
+|---|---|---|
+| `run_REML` | estimator | `y`, `Rs`/`Zs`, `X` -> variance components |
+| `run_HEreg` | estimator | same inputs -> variance components |
+| `run_GWAS`, `Trait.run_GWAS` | estimator | `y`, `G`, covariates, `G_par` -> per-variant effects |
+| `run_EO_AM` | estimator | `X`, PGS weights, chromosome starts -> AM coefficient |
+| `compute_PCA`, `Population.compute_PCA`, `SuperPopulation.compute_PCA` | analysis | genotypes -> `PCAResult` |
+| `store_neighbor_matrix`/`store_LD_matrix`, `genome/ld.py` | analysis | `X`, `BPs` -> sparse corr, r^2 |
+| `compute_GRM`, `get_GRM`, `get_DGRM`, `get_RDR_SNP_GRMs`, `get_relatedness_matrix` | analysis | genotypes -> N x N kernels |
+| `impute_Gpar` | estimator | `G` (+sibs/PCs) -> imputed `G_par` + error metrics |
+| `get_FST` | estimator | two frequency vectors -> FST |
+| `measure_am_quantities`, `measure_mate_correlations`, `measure_segregation_variance` | measurement of truth | simulated population -> realized quantities |
+| `predict_*` (AM), `compare_to_theory`, `predicted_cov`/`chain_weight`, `predict_halfsib_fullsib_ratio`, `get_exp_PGS_R2`, `get_PGS_N_for_R2` | **theory** | closed forms |
+| `simulate_PGS_weights`, `simulate_pgs_standardized_weights` | **simulation**, not estimation | noisy weights |
+
+**REML** (`estimation/reml.py:1230`, `run_REML(y, Rs=None, Zs=None, X=None, init=None,
+method='AI_stochastic', tol=1e-4, max_iter=30, constrain=False, std_y=False, verbose=2, n_probes=50,
+seed=42, dtype=float32, safety_checks=True)`): model `V = sum_k theta_k V_k + theta_e I`,
+`V_k = R_k` (N x N) or `Z_k R_k Z_k^T` (`R_k` default `I`). `y` is always centered (optionally
+standardized); covariates get an automatic intercept `[1|X]`. Methods: `AI_stochastic` (Rademacher
+antithetic probes, float32), `AI`, `EM`, `NR`, `FS`. Warm start: dense-GRM HE moments clipped to
+[0.02, 0.9] and rescaled to `Var(y)`, or general HE. With `safety_checks`, an unchecked run is
+monitored; on trouble it reruns with per-iteration PSD checks, then falls back
+`AI_stochastic -> AI -> FS`, `AI/NR -> FS`. Output dict: `var_comps{est,se,vcov}`,
+`var_y{before_FE,after_FE,sum_comp,sum_comp_se}`, `fixed_effects{est,se,vcov}` (intercept first),
+`algorithm{method,iterations,converged,...}`, `log_likelihood`. [DOC != CODE] docstring says
+`tol` default 1e-5; code 1e-4. Duplicates `fast_greml` (audit item 23).
+
+**HE** (`estimation/he.py`, `run_HEreg(y, Rs, Zs, X, constrain, std_y, pair_relatedness_threshold,
+pair_filter_matrix, verbose=1)`): residualize `y` on `[1|X]` by OLS; regress `y_i y_j` on
+`V_k[i,j]` over the upper triangle, **no intercept**; optional pair exclusion where
+`pair_filter_matrix[i,j] > threshold` (default filter `V_0`); `theta_e = Var(resid y) - sum beta`;
+SEs from OLS on pairs (treats pairs as independent [WART: anti-conservative]). `constrain` clips at 0.
+`plotting.plot_HE_regression` instead plots binned squared differences `(y_i-y_j)^2` (classic HE), a
+different formulation from the estimator.
+
+**GWAS** (`estimation/gwas.py`): per variant, OLS `y ~ 1 + covariates [+ G_par_j] + x_j`
+(`fit_linear_regression`); `standardize_y` standardizes `y`; `standardize_geno` is **metadata only**
+(the caller chooses `G` or `X`). `GWASresult` holds `beta_est/se`, `gamma_est/se` (parental),
+optional intercepts, covariate effects, `coef_vcov`, `residual_var`, `rss`, `get_exp_PGS_R2(h2)`.
+`Trait.run_GWAS` passes `pop.X` (standardized) or `pop.G`, PCs from `pop.X`, and the **raw** true
+`G_par` even when genotypes are standardized [WART: mixed scales in the within-family model].
+
+**PGS:** `get_exp_PGS_R2(h2, N, M) = h2^2/(h2 + M/N)`; `get_PGS_N_for_R2 = R2 M / (h2 (h2 - R2))`.
+
+**EO-AM** (`estimation/am.py:run_EO_AM(X, pgs_weights, chrom_idx, adjust_PCs=0,
+even_against_odd=True, standardized_geno=False)`): PGS on odd and on even chromosomes, each
+standardized; regress one on the other (+ PCs computed from the predictor-side variants only);
+returns `theta_est/se`. Chromosomes come from `chrom_idx` (`get_chrom_idx`), so under `no_linkage`
+"chromosomes" alternate variant by variant.
+
+**PCA** (`genome/pca.py:compute_PCA(X=None, G=None, p=None, n_components=2, impute, std_method)`):
+eigen-decomposition of `X X^T` (N <= M) or `X^T X`; `scores = U S` (unscaled); each PC's sign fixed so
+its largest-magnitude score is positive; `explained_variance_ratio = eigenvalue / ||X||_F^2`.
+
+**LD** (`genome/ld.py`): neighbour pairs within `LDwindow` of `BPs` (default the whole span);
+`corr_jk = X_j . X_k / N` for neighbours only (Python double loop); `LD = corr^2`; stored on the
+population as `neighbor_matrix`, `corr_matrix`, `LD_matrix`.
+
+**GRMs.** `compute_GRM(X, w=None) = X X^T / M` (or weighted). `Population.get_GRM(std_method=
+'observed'|'binomial')` cached per method; `standardize_G` centers on `n_hap p`, divides by observed
+SD or `sqrt(n_hap p(1-p))`, monomorphic SD -> 1. `get_DGRM(method='genome_wide', std_method=
+'binomial')`: `H = K K - (N/M) K`, `D = H / (tr H / N)`; `'between_chroms'` replicates `makeDGRM.cpp`:
+`B = ((M K)(M K) - sum_k Z_k Z_k^T Z_k Z_k^T) / (N M^2)`, `D = (1 - sum_k pi_k^2) / mean(diag B) * B`.
+`get_RDR_SNP_GRMs(G_par=None, std_method)`: `R_oo = X_o X_o^T/M`,
+`R_pp = X_par X_par^T/(2M)` (`X_par` standardized to variance 2 with `p_par = mean(G_par)/4`),
+`R_op = (X_o X_par^T + X_par X_o^T)/(2M)`.
+
+**Parental genotype imputation** (`Population.impute_Gpar(method, compute_error=False)`):
+`'sibs_linear'`: 2 x full-sib mean genotype (warns for singletons); `'AF_pop'`: `G + 2p`;
+`'AF_PCs'`: `G + 2 p_adj`, `p_adj = clip(p + 0.5 sqrt(2p(1-p)) X_hat)`, `X_hat` = rank-k PCA
+reconstruction of `X`; `compute_error` adds `utils.matrix_metrics.summarize_matrix_error` against the
+true `get_Gpar()` (MSE, RMSE, MAE, Pearson, per-axis correlations).
+
+**FST** (`genome/frequencies.py:get_FST(p1, p2, method='wright'|'hudson', N1, N2)`): ratio of means
+over informative sites; Wright `(p1-p2)^2 / (pbar(1-pbar))`; Hudson with finite-sample correction.
+
+**AM equilibrium theory** (`estimation/am_equilibrium.py`): `predict_rho_g_eq =
+(1 - sqrt(1 - 4 rho_y h2_0 (1-h2_0))) / (2(1-h2_0))`; `predict_VA_eq = V_A0/(1-rho_g)`;
+`predict_h2_eq = h2_0/(1 - rho_g(1-h2_0))`; `predict_seg_var = V_A(1-rho_g)/2`;
+`predict_VA_eq_exact = (V_A0 - 2 sum beta^2 a_kk)/(1-rho_g)`; `predict_seg_var_exact =
+(V_A0 - 2 sum beta^2 a_kk)/2`; `predict_VA_eq_corrected = V_A0/(1-rho_g) [1 - rho_g/(2(1-rho_g)M_e)]`.
+Measurement: `measure_mate_correlations(parent_pop, trait, component)` reads `mate_edges` (falls back
+to `spouses`); `measure_segregation_variance` = `Var(g_o - (g_m+g_p)/2)` [caveat: parent and offspring
+values share units only when `force_var=False`]; `measure_am_quantities(pop, trait,
+standardization, component, include_drift)` -> `AMMeasurements` (V_A realized, V_Y, h2, rho_y,
+rho_g, Var eps_o, pinned and current effect-based V_A, M_e, sum beta^4, sum beta^2 a_kk, V_E,
+covariance-free h2, Corr(g, e), parent V_A/h2, drift); `compare_to_theory(measured, VA_0, h2_0,
+cov_free=True)` evaluates predictions at **measured** inputs (rho_g measured, not predicted) and
+returns predicted/measured/relative error per equation label.
 
 ## 5. I/O and plotting
 
-_In progress._
+- **GCTA** (`io/gcta.py`): `export_GRM_GCTA(grm, M, prefix)` writes the lower triangle including the
+  diagonal as float32 `.grm.bin`, constant `M` in `.grm.N.bin`, and `.grm.id` with **IDs 1..N**
+  (FID = IID = row number). `read_GRM_GCTA(path, read_N, read_id)` returns a float32 matrix (or a
+  dict). `read_table_GCTA(path, keep=None, standardize=False, discretize=None, skip_FID=False)`:
+  FID/IID then 1-based data columns; rows with missing tokens in selected fields are dropped with a
+  warning; `discretize` columns become dummies dropping the first sorted category; returns
+  `values, iid, fid, columns, keep_columns, discretized_columns`. `export_trait(y, path,
+  format='GCTA')` writes `i i y_i` with IDs 1..N.
+- **Alignment** (`io/alignment.py`): `subset_grm_by_ids(grm, ids, target_ids)`;
+  `align_samples(y, y_ids, X, X_ids, Rs, R_ids, keep)` -> intersection of IDs in the order of the
+  first provided group, with a fast path when all ID vectors match exactly; `prepare_reml_inputs` is
+  an alias with `y` and `Rs` required. [WART for real data] its warnings print up to five IDs.
+- **Not on `beta`:** genotype export. Branch `sim-validation` (never merged; forked from old `main`)
+  has `io/plink.py` (pgen via `pgenlib`, per-chromosome filesets, namespaced IIDs),
+  `io/sim_export.py` (`ibd_pairs.tsv`, phenotype, `variants.base/effects.tsv`, JSON truth,
+  relationship-class mapping built on the removed `Pedigree` layer) and `traits/environment.py`
+  (class-keyed shared environment). simmgr's `generation_manifest.py` already expects that layout
+  (`chr*.pgen`, `variants.tsv`, `ibd_pairs.tsv`, population truth JSON, IIDs `<alias>_<i>`).
+- **Persistence** is pickling: simmgr's `population_store.py` pickles whole `Population` objects;
+  `pedigree/pedigree.py` keeps an empty `Pedigree` class so old pickles load; `pedigree_graph` uses
+  `getattr` for the same reason (audit item 24).
+- **Plotting** (lazy matplotlib): `plot_over_time` (metric lines, vertical lines at `T_breaks`);
+  `plot_freq_over_time` (allele-frequency trajectories, or mean plus quantiles; needs retained metric
+  history); `plot_LD_matrix` (heat map of `LD_matrix` or `corr_matrix`, optional monomorphic skip);
+  `plot_population_PCA` / `plotting.genome.plot_PCA` (scatter of two 1-based PCs, axis labels with %
+  variance, coloured by a trait, `subpop` categorical); `plot_site_frequency_spectrum` (MAF or count
+  histogram); `plot_HE_regression` (binned `(y_i-y_j)^2` against relatedness with 95% CIs).
 
 ## 6. Downstream callers
 
-_In progress._
+Counts are occurrences / files over code only (`.py`, notebook code cells; no outputs or data),
+from a static scan of names defined in the alpha package. simmgr: 7 files; IRI:
+`scripts/simulations` (2 scripts + 9 sandbox notebooks); h2est: 1 script; popstatgensim
+`notebooks/`: 6.
 
-## 7. Warts
+| API | simmgr | IRI | h2est | notebooks |
+|---|---|---|---|---|
+| `Population(...)` | 8/6 | 22/9 | | 10/6 |
+| `.add_trait` | 3/3 | 11/9 | | 8/6 |
+| `.simulate_generations` | 3/3 | 17/10 | | 12/6 |
+| `.set_params` | | 2/1 | | 3/3 |
+| params by keyword: `R_type` / `related_offspring` / `AM_r` / `AM_trait` / `n_offspring_dist` | | 9/6, 7/4, 6/5, 6/5, 6/4 | | 3/1, 5/3, 5/3, 3/3, - |
+| `mate_q` / `offspring_f` / `AM_type` / `forbid_mate_cycles` | | | | 16/3, 13/3, 3/3, 1/1 |
+| `keep_past_generations` | 3/1 | 13/9 | | 7/4 |
+| `R_type='indep'` (now raises) | | 9/6 | | |
+| `generate_genetic_effects` | 3/3 | 7/7 | | 1/1 |
+| `GeneticEffect` / `FixedEffect` / `RandomEffect` / `Trait` | | 3/3, 2/2, 2/2, 2/2 | | 6/3, -, -, - |
+| `force_var=` / `M_causal` / `dist=` / `var_Eps=` | 3/3, 8/4, -, 3/3 | 7/7, 16/8, 7/4, 11/9 | | 1/1, 8/4, -, 4/4 |
+| `.traits[...]` / `.y_` / `.y` | 3/3, 1/1, 2/2 | 65/9, 15/7, 19/9 | | 1/1, -, 1/1 |
+| `.effects[...]` / `.effects_standardized` / `.j_causal` | 1/1, 1/1, 1/1 | 3/3, 5/4, - | | |
+| `.get_h2` / `.get_vcov` / `.simulate_PGS_weights` / `.add_effect` / `.add_popstrat` | 1/1, -, -, -, - | 2/2, 17/8, 3/2, 1/1, 2/2 | | |
+| `.G` / `.X` / `.p` / `.N` / `.M` / `.params` | 3/3, -, 1/1, -, 2/1, 2/1 | 4/3, 7/3, 7/3, 6/5, 1/1, - | | -, -, -, 9/3, -, - |
+| `.past[...]` / `.relations[...]` | | 4/3, 2/2 | | 11/3, 15/3 |
+| `.get_Gpar` / `.get_RDR_SNP_GRMs` / `.get_GRM` / `.get_DGRM` / `.get_G_std` | 3/3, 1/1, -, -, - | 1/1, 10/8, 2/2, 4/4, 1/1 | | -, 1/1, -, -, - |
+| `.impute_Gpar` / `.prune_sibs` / `.prune_related_individuals` / `.get_spouse_corr` / `.get_chrom_idx` | | 3/1, 3/3, 3/3, 3/2, 1/1 | | |
+| `SuperPopulation` / `.from_FST` / `.join_populations` / `.pops` / `.active_i` / `.add_subpop_trait` | | 15/4, 3/3, 4/4, 26/4, 10/3, 1/1 | | |
+| `run_REML` / `run_HEreg` / `run_EO_AM` | 1/1 | 34/9, 2/2, 1/1 | | 13/3 |
+| `compute_GRM` / `compute_PCA` / `get_FST` / `draw_p_FST` / `draw_p_init` / `compute_genetic_value` / `build_design_matrix_from_groups` | | 4/2, 1/1, 8/4, 2/1, 2/2, 4/3, 2/2 | | 12/2, -, -, -, -, -, - |
+| `plot_PCA` / `plot_site_frequency_spectrum` | | 1/1, 1/1 | | |
+| `compute_K_IBD` | | | 1/1 | |
+| `PedigreeGraph(.from_population)` / `relate` / `enumerate_class` / `.flatten_generations` / `.assign_sex` | | | | 6/3 (3/3), 3/3, 6/3, 2/2, 3/3 |
+| mating helpers (`normalize_survival`, `offspring_pmf`, `pmf_mean`, `pmf_dispersion`, `mean_n_mates`, `mean_offspring_per_pair`, `build_mate_graph`, `measure_mate_chain_correlation`, `predict_halfsib_fullsib_ratio`, `validate_offspring_pmf`) | | | | 17/3, 14/3, 18/3, 11/3, 11/3, 12/3, 3/1, 2/1, 3/1, 2/1 |
+| pickling `Population` | 7/3 | | | |
 
-_In progress._
+Readings: simmgr is a thin consumer (build, simulate, pickle, `get_Gpar`, `get_RDR_SNP_GRMs`, `y_`,
+`effects_standardized`, `j_causal`) plus an export contract that only exists on `sim-validation`.
+IRI is the heaviest user: `SuperPopulation` structure and joins, trait component access (`y_`,
+`get_vcov`), RDR and DGRM kernels, `impute_Gpar`, pruning, `run_REML`; it still passes
+`R_type='indep'`, which audit-scaling now rejects. h2est only calls `compute_K_IBD` for truth
+relatedness. The repo notebooks exercise the mating model, the pedigree layer and `flatten_generations`.
+
+## 7. Warts (drop or change in the rewrite)
+
+Already marked inline; consolidated here, grouped.
+
+**State and randomness.** Global `np.random` with `Population(seed=)` reseeding it; `from_H` inside
+subset/join draws a throwaway sex vector, shifting the stream. `past[0] is self` and per-generation
+deep copies (audit item 2). `K` is an identity placeholder. `Tuple` used in `population.py` signatures
+but never imported (harmless only because of postponed annotations).
+
+**Silent wrongness, bug-like.** `related_offspring=False` leaves stale relations (2.7). A user
+`'fixed'` trait is carried row-wise into unrelated offspring (1.8). `PedigreeGraph.from_population`
+drops parent edges of flattened populations (3.2). `draw_p_FST` breaks with array `F` and monomorphic
+`p0` (2.1). `relate` prunes negative correlations and ignores `max_mating_chains > 1` (3.4).
+Within-family GWAS mixes standardized `x` with raw `G_par` (4). `measure_segregation_variance`
+assumes shared units that `force_var=True` breaks (4).
+
+**Doc != code.** "var overrides beta" (sign survives); "flipping to its alternate" (symmetric);
+REML `tol`; `relate` "best-first pruning"; `max_mating_chains` "no ceiling"; `get_FST` error message
+names `'exact'` instead of `'wright'`.
+
+**Unreachable or half-wired.** `relative_of` relative exclusion; `forbid_repeat_mates`;
+`FixedEffect(weights=)` raises; `meiosis.py` not wired in; `validate_offspring_pmf` never called;
+`offspring_pmf` reachable only by hand; selection weights ignored by `offspring_f` except in repair;
+the `sim-validation` export layer unmerged while simmgr depends on its file contract.
+
+**Duplication and confusing names.** `'fixed'` vs `'permanent'`; `var_initial`; two selection models;
+two HE formulations (estimator vs plot); `hardy_weinberg_departure`/`effective_n_variants` exported
+from both `traits` and `estimation`; `estimation/_common.py` re-exports private REML helpers;
+`reml.py` vs `fast_greml`; `P` once meant ploidy and still means the REML projection matrix;
+`update_G_std(update_var=True)` uses `M var(beta)`; `get_vcov(prettify=True)` returns strings and uses
+ddof 1; `n_offspring_dist` (constant/poisson) vs `offspring_pmf` dists vs `offspring_f`.
+
+**Hidden coupling.** Effects read magic `inputs` keys (`G`, `G_std`, `G_par_std`,
+`_trait_components`, `_current_trait_name`) and `pop` back-references (audit item 21); trait order in
+`pop.traits` is a dependency graph; mating relations written into `past[1]`; chromosomes inferred from
+`R == 0.5` and positions are `arange(M)` (audit items 9/10); SuperPopulation list-valued kwargs are
+per-population (`mate_q=[...]` misread); `get_Gpar` guesses `parent_source` for old objects.
+
+**Scale and I/O.** Python double loops (`compute_K_IBD`, LD, GWAS per variant, `get_ancestors`) and
+dense N x N continuous kernels (audit item 7); `compute_K_IBD` prints; exports use row numbers as IDs;
+alignment warnings print sample IDs; persistence by pickle with a compatibility shim.
+
+## 8. The behaviours easiest to lose
+
+1. Per-allele effects are the invariant across generations; `effects_standardized` is re-derived from
+   each generation's **observed** SDs (float32), and genetic values are `G @ b` on **uncentered**
+   dosages (1.2).
+2. `force_var` semantics: default False on genetic effects (V_A free to inflate under AM), True on
+   noise and random effects; exact empirical rescaling every regeneration with no centering; the
+   pinned-variance warning under AM (1.2, 1.6).
+3. `RandomEffect` reseeds from a fixed seed on every regeneration (stable cluster effects across
+   generations), and kernels defined by matrices or arrays are silently dropped on every reshape (1.5).
+4. Vertical transmission = `FixedEffect(relation='parents')` reading the parents' **realized**
+   phenotype from `past[1]`, mean over valid parents, zero with a warning when no parent generation
+   exists; effects and traits generate in insertion order and may read only earlier ones (1.4, 1.7).
+5. Mating mechanics: AM values scaled to exact variance 1, rank matching against `rho a + eps` with
+   `Var(eps)` exactly `1 - rho^2` over all N, fresh noise per round (so mates of one individual
+   correlate at `rho^2`), index-order truncation in round 1, repair window of 32 with dropped pairs
+   counted, per-round realized `rho_y` recorded (2.4).
+6. Offspring allocation: N is constant; default `'constant'` gives exactly two offspring per pair
+   under monogamy; `offspring_f` is iid plus repair with the distortion recorded (2.4).
+7. The UK-fitted `mate_q` and `offspring_f`, which exist only in `notebooks/fit_uk_mating.ipynb` (2.4).
+8. Mate relations live on the generation that mated (`past[1]`), and the relations dict format
+   (`parents`, `parent_N`, `parent_source`, `full_sibs` = mate-pair id) is what every pedigree, VT,
+   `G_par` and measurement reader assumes (2.9, 3.1).
+9. The `relate` signature algebra: binomial chain weight, proband corrections, `(N_mu=1, N_o=1)`
+   exclusion, the containment rule separating full from half sibs, and the D-0014 refusal to pool
+   rounds (3.3, 3.4).
+10. Join and flatten semantics: current generation first, `parent_source='current'`, traits
+    re-generated on the pooled genotypes with the **first** population's effects while noise is kept;
+    `SuperPopulation.add_trait` shares standardized effects but derives per-allele effects per
+    subpopulation (1.8, 2.10, 2.11).
