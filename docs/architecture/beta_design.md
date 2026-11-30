@@ -356,9 +356,11 @@ realized frequency in the founders, pooled over groups.
 - `founders.Structured(tree, afs=...)`: a tree of groups. Each node has an `fst` relative to its
   parent; node frequencies are Balding-Nichols draws,
   `p_child ~ Beta(p(1-F)/F, (1-p)(1-F)/F)`, from the root spectrum `afs` down; each leaf has `n`
-  founders drawn at its frequencies. Leaves are demes, numbered in depth-first order. Helpers:
+  founders drawn at its frequencies. Leaves are demes, numbered in depth-first order (except
+  `grid`, below). Helpers:
   `Structured.islands(k, n, fst)`, `Structured.grid(nx, ny, n, fst_by_level)` (a quadtree over the
-  grid, so nearby demes share more ancestry: structure from broad to fine in one spec), and
+  grid, so nearby demes share more ancestry: structure from broad to fine in one spec; any
+  `nx`, `ny`, by splitting each cell range in halves), and
   `admixture=` giving per-founder ancestry proportions over leaves for admixed founders.
 - `founders.Copying(base, panel_size=64, switches_per_morgan=50.0)`: linkage disequilibrium
   without a coalescent. For each deme of `base` a panel of `panel_size` haplotypes is drawn from
@@ -376,6 +378,12 @@ class Structure(Spec):
     names: tuple[str, ...] | None
     @classmethod panmictic(n) | islands(k, n, m) | grid(nx, ny, n, m)   # stepping stone, nearest-neighbour rate m
 ```
+
+**Grid numbering, everywhere:** deme `k = iy * nx + ix` (row-major) with coordinates `(ix, iy)`,
+for both `founders.Structured.grid` and `Structure.grid`, so founder deme k and structure deme k
+are the same place. `Structure.grid` sends `m/4` to each existing nearest neighbour; the share of
+a missing neighbour (edges, corners) stays home, which keeps the matrix symmetric and doubly
+stochastic.
 
 Each generation: adults are assigned a mating deme by one multinomial draw from their birth
 deme's migration row; mating happens within mating demes; a child's `deme` is the deme its
