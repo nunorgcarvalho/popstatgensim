@@ -11,8 +11,10 @@ right kernel and the only biases left are the ones each scenario introduces.
    ``Var(A_total)`` exceeds the genic variance ``sum 2 p q b^2``; GREML's model (independent
    per-SNP effects, a GRM that averages over sites) does not see the LD contribution in full.
    Reported against both the total ``h2`` and the genic share ``genic V_A / V_Y``, with no
-   direction asserted.
-3. Stratification: eight island demes (founder ``F_ST = 0.05``, migration 0.01) with a deme
+   direction asserted, for the whole generation (which contains full siblings, whose genetic
+   correlation under AM is ``(1 + rho_g) / 2`` rather than the GRM's 1/2) and for one member
+   per sibship.
+3. Stratification: twenty island demes (founder ``F_ST = 0.05``, migration 0.01) with a deme
    environment ``Group(by="deme", var=0.2)``; ``y = A(0.4) + C_deme + E(0.4)``. The GRM
    carries deme membership, so without correction the deme environment loads onto the genetic
    component (upward bias expected); fitted three ways: no covariates, deme indicators, 10 PCs.
@@ -58,14 +60,23 @@ def rep_random(size, seed, threads, am=False):
     c = pop.cohort()
     t = c.truth("y")
     res = _fit(c, "y", threads)
-    return {"h2_snp": res.params["h2_snp"][0], "se": res.params["h2_snp"][1],
-            "h2": t.h2["y"], "h2_genic": float(t.genic["y.A"]) / t.var_y["y"]}
+    out = {"h2_snp": res.params["h2_snp"][0], "se": res.params["h2_snp"][1],
+           "h2": t.h2["y"], "h2_genic": float(t.genic["y.A"]) / t.var_y["y"]}
+    # one member per sibship: no full siblings in the sample
+    fam = c.family("sibship")
+    _, first = np.unique(fam, return_index=True)
+    one = c.subset(np.sort(first))
+    t1 = one.truth("y")
+    r1 = _fit(one, "y", threads)
+    out.update(h2_snp_one=r1.params["h2_snp"][0], h2_one=t1.h2["y"],
+               h2_genic_one=float(t1.genic["y.A"]) / t1.var_y["y"], n_one=one.n)
+    return out
 
 
 def rep_strat(size, seed, threads):
     import popstatgensim as psg
 
-    k = 8
+    k = 20
     arch = psg.Architecture()
     arch.trait("y", psg.Additive(var=0.4), psg.Group(by="deme", var=0.2), psg.Noise(var=0.4))
     pop = psg.Population(genome=_genome(psg, size["m"]),
@@ -101,7 +112,7 @@ def rep_rdr(size, seed, threads):
 
 
 def main():
-    args = parse_args(__doc__.split("\n")[0], {"toy": 2, "full": 5})
+    args = parse_args(__doc__.split("\n")[0], {"toy": 2, "full": 20})
     set_threads(args.threads)
     t0 = time.time()
     size = SIZES[args.size]
@@ -114,6 +125,8 @@ def main():
                         note=f"mean GREML SE {np.mean([r['se'] for r in reps]):.3f}"))
     p, m, se = paired([r["h2_genic"] for r in reps], [r["h2_snp"] for r in reps])
     checks.append(Check(t, "h2_snp vs genic share", p, m, se))
+    p, m, se = paired([r["h2_one"] for r in reps], [r["h2_snp_one"] for r in reps])
+    checks.append(Check(t, f"one per sibship (n={reps[0]['n_one']}): h2_snp vs h2", p, m, se))
     extra["random"] = reps
 
     reps = [rep_random(size, args.seed + 100 + k, args.threads, am=True) for k in range(args.reps)]
@@ -122,6 +135,11 @@ def main():
     checks.append(Check(t, "h2_snp vs h2 = Var(A_total)/Var(y)", p, m, se, kind="bias", direction=0))
     p, m, se = paired([r["h2_genic"] for r in reps], [r["h2_snp"] for r in reps])
     checks.append(Check(t, "h2_snp vs genic share", p, m, se, kind="bias", direction=0))
+    p, m, se = paired([r["h2_one"] for r in reps], [r["h2_snp_one"] for r in reps])
+    checks.append(Check(t, f"one per sibship (n={reps[0]['n_one']}): h2_snp vs h2", p, m, se, kind="bias",
+                        direction=0))
+    p, m, se = paired([r["h2_genic_one"] for r in reps], [r["h2_snp_one"] for r in reps])
+    checks.append(Check(t, "one per sibship: h2_snp vs genic share", p, m, se, kind="bias", direction=0))
     extra["am"] = reps
 
     reps = [rep_strat(size, args.seed + 200 + k, args.threads) for k in range(args.reps)]
