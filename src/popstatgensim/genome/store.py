@@ -861,6 +861,72 @@ class DenseStore(GenomeStore):
         """Free the arrays of every generation not in ``generations`` (irreversible)."""
         self._drop(self._resolve_generations(generations))
 
+    @classmethod
+    def from_arrays(cls, map: GenomeMap, founders: FounderHaplotypes, mother: list, father: list,
+                    haplotypes: list, records: list, origin: list | None = None,
+                    **options) -> "DenseStore":
+        """Rebuild a store from its per-generation arrays (used by `io.load_population`).
+
+        A dense store cannot be rebuilt by replaying `add_generation`: on an unlinked map it
+        drops the records of the generations it frees. Every list has one entry per generation,
+        index 0 being the founders.
+
+        Parameters
+        ----------
+        map, founders : as for the constructor
+        mother, father : list of (n_g,) int64
+            Global indices of each generation's parents (entry 0 is ignored).
+        haplotypes : list of (n_g, 2, M) uint8 or None
+            Each generation's alleles, None where they were dropped.
+        records : list of Transmission, UnlinkedTransmission or None
+            Each generation's transmission record (entry 0 is ignored), None where dropped.
+        origin : list of (n_g, 2, M) int32 or None, optional
+            Founder haplotype ids, with ``track_origin=True``.
+        **options
+            ``keep_last``, ``track_origin``: as for the constructor (they govern later
+            generations; the given arrays are taken as they are).
+        """
+        store = cls(map, founders, **options)
+        n_gen = len(haplotypes)
+        if not (len(mother) == len(father) == len(records) == n_gen):
+            raise ValueError("mother, father, haplotypes and records need one entry per generation")
+        if store.track_origin and (origin is None or len(origin) != n_gen):
+            raise ValueError("track_origin=True needs one origin entry per generation")
+        n0 = founders.n_haplotypes // 2
+        store._haps = []
+        store._origin = [] if store.track_origin else None
+        start = n0
+        for g in range(n_gen):
+            n = n0 if g == 0 else int(np.asarray(mother[g]).shape[0])
+            if g:
+                m_g = store._as_individuals(mother[g])   # indices of earlier generations only
+                f_g = store._as_individuals(father[g])
+                if f_g.shape != (n,):
+                    raise ValueError(f"generation {g}: mother and father must have the same length")
+                t = records[g]
+                if t is not None:
+                    store._check_transmission(t, 2 * n)
+                store.generation_slices.append(slice(start, start + n))
+                store._starts = np.append(store._starts, start)
+                for arr, lst in ((m_g, store._mother), (f_g, store._father)):
+                    a = arr.copy()
+                    a.setflags(write=False)
+                    lst.append(a)
+                store._records.append(t)
+                start += n
+            for src, dst, dtype in ((haplotypes, store._haps, np.uint8),
+                                    (origin, store._origin, np.int32)):
+                if dst is None:
+                    continue
+                a = src[g]
+                if a is not None:
+                    a = np.ascontiguousarray(a, dtype=dtype)
+                    if a.shape != (n, 2, store.n_sites):
+                        raise ValueError(f"generation {g}: arrays must have shape "
+                                         f"({n}, 2, {store.n_sites}), got {a.shape}")
+                dst.append(a)
+        return store
+
     def has_genotypes(self, individuals) -> bool:
         ind = self._as_individuals(individuals)
         gens = np.searchsorted(self._starts, ind, side="right") - 1
