@@ -714,7 +714,9 @@ save/load. Exports share one ID scheme (`IID = <prefix><global index>`, FID by s
 `write_plink` (PLINK 1 `.bed/.bim/.fam`, streamed; by default a parent is named in the `.fam`
 only if it is also exported, because PLINK otherwise treats everyone as a non-founder),
 `write_pgen` (PLINK 2 `.pgen/.pvar/.psam` through the optional `pgenlib`, extra `export`; ALT = the
-counted allele `A`, REF = `C`, so `--freq` and `--score` follow `A` while `--glm` needs `omit-ref`, see
+counted allele `A`, REF = `C`, so `--freq` and `--score` follow `A` while `--glm` needs `omit-ref` and
+`--export A` needs `--export-allele <prefix>.counted.tsv`, the counted-allele file it also writes
+(site id and `A`, no header; one per file set in a bundle too); exact invocations in
 `io/plink2.py`), `write_phenotypes`, `write_covariates`, `write_grm`, and `export_bundle(cohort, path)` writing
 genotypes per chromosome (`genotype_format="pgen"` by default, `"bed"` or `"both"`), `samples.tsv`, `phenotype.tsv`, `components.tsv`, `variants.tsv` (with
 true per-allele effects), `ibd_pairs.tsv` (realized IBD, pedigree kinship and relationship
@@ -809,7 +811,11 @@ and a readable `str()`):
   `relative_covariance(cohort, trait, kinds, values=("y", "A_total"), theory=None)`: per class,
   pairs, simulated covariance and correlation (double-entry for symmetric classes) next to
   `theory.relatives.predicted_cov` at measured `V_A`, `V_Y`, `rho_y`, `rho_g` (class signatures
-  in `CLASS_SIGNATURES`). Value labels are `"y"`, `"A_total"`, component names, or
+  in `CLASS_SIGNATURES`): pooled over the cohort for every class but spouses, whose inputs come
+  from the spouses' own generation and matings (`inputs["spouses"]`; pooled inputs biased that
+  row's predicted-to-measured ratio to about 1.04, `docs/validation_report.md` section 3);
+  `inputs["generations"]` and the printed header say which generations each input was measured
+  on. Value labels are `"y"`, `"A_total"`, component names, or
   `"trait.component"`. Every genetic quantity is on the trait's own scale (fixed per-allele
   effects, centred on `p0`); standardized effects use `p0`.
 - `cohort/impute.py`: `impute_parental(cohort, "sibs" | "freq" | "pcs" | callable)` returns
@@ -827,31 +833,50 @@ and a readable `str()`):
 ## 11. Estimators **[contract]**
 
 Falconer is used through an in-memory API added on our branch `psg-integration`
-(`falconer.greml`, `falconer.ldsc`, `falconer.prscs`; see `docs/psg_integration_survey.md` in that
-repository). It is an optional dependency, installed editable from the local checkout, imported
+(`falconer.greml`, `falconer.he`, `falconer.ldsc`, `falconer.prscs`; see
+`docs/psg_integration_survey.md` in that repository). It is an optional dependency, installed editable from the local checkout, imported
 inside the wrapper functions. The wrappers own exactly three things: converting popstatgensim
 records to the arrays and conventions each Falconer tool expects, converting Falconer's result into
 an `EstimateResult`, and attaching the simulator's truth. They contain no numerics.
 
 ```python
+class Estimate(NamedTuple):                       # Falconer's falconer.results.Estimate, field for field
+    name: str; estimate: float; se: float         # name = estimate_name(param, label, traits)
+    param: str; label: str | None; traits: tuple  # "h2", "snp", ()  ->  "h2[snp]"
+
+estimate_name(param, label=None, traits=()) -> str  # param[label](t1,t2): label in brackets, traits
+                                                  # in parentheses, each only when present
+
 @dataclass
 class EstimateResult:
     method: str                                   # "greml", "ldsc_h2", "ldsc_rg", "prscs", "he", ...
-    params: dict[str, tuple[float, float]]        # parameter name -> (estimate, standard error; NaN if none)
+    params: dict[str, tuple[float, float]]        # display name -> (estimate, standard error; NaN if none);
+                                                  # the constructor also takes a list of Estimate rows
     diagnostics: dict                             # convergence, likelihood, jackknife blocks, ...
     timing: dict[str, float]
     messages: list[str]                           # what the tool would have printed
     versions: dict[str, str]                      # popstatgensim, falconer (git describe), numpy
     truth: dict[str, float] | None                # same names as params, where the simulator knows them
     raw: object | None                            # the Falconer result record (not serialized)
-    def to_dict(self) -> dict                     # flat and JSON-safe, for simmgr logs
+    def table(self) -> list[Estimate]             # the rows, parts and all
+    def get(self, param, label=None, traits=()) -> Estimate   # look up by parts (KeyError if absent)
+    def to_dict(self) -> dict                     # flat and JSON-safe, for simmgr logs; labelled names
+                                                  # also store their param, label and traits
     def compare(self) -> list[tuple[str, float, float, float, float]]   # name, estimate, se, truth, z
 ```
 
+Names are Falconer's (`falconer.results`): a quantity (`var`, `h2`, `rg`, `phi`, ...), the
+user-facing component it refers to in brackets, and the traits in parentheses: `var[snp]`,
+`var_e`, `h2[o]`, `rg[snp](edu,income)`, `phi[chr1]`. A label is always bracketed, so any string
+is a legal GRM, annotation or LD-panel label and none can collide with the plain names (`var_e`,
+`rg_g`, `h2_liab`); code looks estimates up with `get(param, label, traits)` rather than by
+building or parsing names. Wrappers take the rows straight from Falconer's `table()`.
+
 ```python
 greml(y, grms, *, covariates=None, names=None, n_threads=1, **options) -> EstimateResult
-    # y: (n,) or (n, T); grms: a GRM or a list of GRM records (aligned to y). Parameters: "var_<name>",
-    # "var_e", "h2_<name>" (share of total), and for T > 1 "rg_<name>_<t1>_<t2>".
+    # y: (n,) or (n, T); grms: a GRM or a list of GRM records (aligned to y). Parameters: "var[<name>]",
+    # "var_e", "h2[<name>]" (share of total), "h2", "beta[<covariate>]"; for T > 1 each with its
+    # trait(s) in parentheses, plus "cov[<name>](t1,t2)" and "rg[<name>](t1,t2)", "rg_e", "rg_g".
 greml(cohort, trait, components=("snp",), ...)    # convenience: builds the GRMs. Components: "snp",
     # "ibd" (realized, from the mosaic), "pedigree" (expected), and the family design "rdr"
     # (offspring, parental and cross GRMs, which needs parents in the population).
@@ -859,7 +884,7 @@ GremlSession(grm).fit(y)                          # one GRM, many phenotypes or 
                                                   # eigendecomposition, O(n²) per fit
 
 ld_scores(view, *, window_cm=1.0, annot=None, backend="falconer", n_threads=1) -> LDScores
-ldsc_h2(sumstats, ld, *, intercept=None, n_blocks=200, ...) -> EstimateResult     # "h2", "intercept", "ratio", per-annotation terms
+ldsc_h2(sumstats, ld, *, intercept=None, n_blocks=200, ...) -> EstimateResult     # "h2", "intercept", "ratio", "h2[<annot>]", ...
 ldsc_rg(sumstats_1, sumstats_2, ld, ...) -> EstimateResult                         # "rg", "gencov", "gencov_intercept", "h2_1", "h2_2"
 
 prscs(sumstats, ld_blocks, *, phi=None, n_iter=1000, n_burnin=500, seed=None, n_threads=1) -> PolygenicScore
@@ -867,7 +892,7 @@ PolygenicScore:  site (m,), weights (m,) per allele, method, info
     def score(self, view_or_cohort) -> np.ndarray
     def evaluate(self, cohort, trait) -> EstimateResult   # "r2_phenotype", "r2_genetic" (against the true genetic value)
 
-he(y, grms, *, covariates=None) -> EstimateResult         # native Haseman-Elston regression
+he(y, grms, *, covariates=None) -> EstimateResult         # Haseman-Elston regression (falconer.he.fit)
 eo_am(cohort_or_view, weights, *, adjust_pcs=0, even_against_odd=True, trait=None) -> EstimateResult
     # wave 3c: even/odd-chromosome PGS correlation ("theta"); chromosome number = index + 1,
     # every site its own chromosome on an unlinked map; truth "theta" = Corr of A_total's parts
@@ -884,12 +909,22 @@ Conventions the wrappers enforce (each is tested against a direct computation):
 - GREML gets an intercept by default and GRMs as dense float arrays; indefinite components (the
   RDR cross term) are passed to a solver that supports them.
 
-As implemented: `greml` defaults to Falconer's direct solver in double precision (exact traces,
-deterministic fits; pass `solver="chol"` for large n), and names parameters by GRM label
-(`var_<label>`, `h2_<label>`, `rg_<label>_<t>_<u>`, ...). `he` defaults to an exact sandwich
-standard error (the block jackknife overestimated it by about 28% in calibration and remains as
-`se="jackknife"`). `prscs` uses the median N when it varies across sites and offers
-`by_chromosome=True`; `PolygenicScore.evaluate` works on arrays as well as cohorts.
+As implemented: `greml` defaults to Falconer's direct solver (exact traces, deterministic fits;
+pass `solver="chol"` for large n) in Falconer's single precision, with `double=True` reachable:
+on the package's test fits (one, two and the three RDR components) single and double precision
+agree to 2e-6 relative in every estimate and standard error and to about 1e-5 in
+log-likelihood; double is worth its cost for ill-conditioned covariances (h2 near 1,
+near-duplicate individuals, nearly collinear GRMs) and for likelihood-ratio tests between close
+nested fits. GRM labels and trait names go to Falconer (`grm_names=`, `traits=`) and come back
+in the names (`var[<label>]`, `h2[<label>]`, `rg[<label>](t,u)`, ...); enrichment is reported
+only for a `GRMSet` of a SNP partition given with SNP counts. `GremlSession` reports the
+average-information standard errors `greml` does. `he` wraps `falconer.he.fit`, ported from this
+package: an exact sandwich standard error by default (the block jackknife overestimated it by
+about 28% in calibration and remains as `se="jackknife"`); GRMs are held in single precision, so
+it matches a double-precision computation to about six digits. `ld_scores` makes one Falconer call
+with the chromosome of every site, and the regressions pass `warn_small=False`. `prscs` uses the
+median N when it varies across sites and offers `by_chromosome=True` (labels `chr<c>`: `phi[chr1]`);
+`PolygenicScore.evaluate` works on arrays as well as cohorts.
 
 Two caveats documented on the LDSC wrappers, both measured in tests. (1) A simulation without
 structure, relatives or ascertainment has a true intercept of 1, so `intercept=1.0` is the right
@@ -911,11 +946,11 @@ pedigree kinship tracing `depth=` generations of ancestry above the cohort's ear
 default 3, which captures every relationship of kinship >= 1/64; relatedness through older
 ancestors is treated as zero, so the matrix stays sparse in deep pedigrees), `"rdr"` (labels `o`, `p`, `op`; restricted to members with parents, which
 then applies to every matrix, with a message). `truth=None` fills only unambiguous truths, for a
-trait without a link: one of snp/ibd/pedigree alone gives `var_<label> = Var(A_total)` and
-`h2_<label> = h2 = Var(A_total)/Var(y)` (whatever else the trait has: the gap is the bias under
-study); several give only `h2`; `rdr` alone gives `var_o = Var(A_total)` and, when every parental
-effect is a `ParentalGenetic` on both parents (no `Transmission`), `var_p = Var(P)`,
-`var_op = 2 Cov(A_total, P)`, each also as `h2_<label>`. `var_e` is never filled.
+trait without a link: one of snp/ibd/pedigree alone gives `var[<label>] = Var(A_total)` and
+`h2[<label>] = h2 = Var(A_total)/Var(y)` (whatever else the trait has: the gap is the bias under
+study); several give only `h2`; `rdr` alone gives `var[o] = Var(A_total)` and, when every parental
+effect is a `ParentalGenetic` on both parents (no `Transmission`), `var[p] = Var(P)`,
+`var[op] = 2 Cov(A_total, P)`, each also as `h2[<label>]`. `var_e` is never filled.
 `truth=False` omits the truth; a dict is used as given. Rules in `estimators/_cohort.py`.
 
 Public API (`popstatgensim/__init__.py`): names load lazily on first use (PEP 562), so

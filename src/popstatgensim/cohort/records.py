@@ -140,7 +140,8 @@ class GRM:
         Global indices of the rows; default ``0..n-1``.
     label : str
         Name of the component it models (``"snp"``, ``"ibd"``, ``"pedigree"``, ``"o"``, ...);
-        estimators name their parameters after it (``var_<label>``).
+        estimators label their parameters with it (``var[<label>]``, ``h2[<label>]``); any
+        string is a legal label.
     """
 
     K: np.ndarray

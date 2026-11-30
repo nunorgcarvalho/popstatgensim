@@ -184,8 +184,12 @@ class GremlSession:
 
     Wraps :func:`falconer.greml.eigen` and :func:`falconer.greml.h2_eigen` (Falconer's shared
     one-GRM REML: profile search, Newton polish and likelihood-ratio test). The results use the
-    names of :func:`greml` (``var_<name>``, ``var_e``, ``h2_<name>``, ``h2``) and agree with it
-    for the same data; there are no fixed-effect estimates.
+    names of :func:`greml` (``var[<name>]``, ``var_e``, ``h2[<name>]``, ``h2``) and agree with
+    it for the same data, standard errors included: both come from the average-information
+    matrix (Falconer's ``h2_eigen(..., se="ai")``; :meth:`fit` takes ``se="observed"`` for the
+    observed information instead). ``fit()`` reports its standard errors at its last evaluated
+    iterate, before the final sub-tolerance step, so the two differ by about 1e-4 relative.
+    There are no fixed-effect estimates.
 
     Parameters
     ----------

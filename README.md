@@ -91,7 +91,13 @@ snp = psg.estimators.greml(cohort.sample(1500), "y")
 rdr = psg.estimators.greml(cohort, "y", components=("rdr",))
 for name, est, se, true, z in snp.compare() + rdr.compare():
     print(f"{name:10s} {est:6.3f} ({se:.3f})  truth {true:6.3f}")
+print(rdr.get("var", "op"))                       # Estimate(name='var[op]', estimate=..., se=..., ...)
 ```
+
+Estimates are named as Falconer names them, `param[label](traits)`: `var[snp]`, `h2[snp]`,
+`var_e`, `h2`, the RDR components `var[o]`, `var[p]`, `var[op]`, `rg[snp](t1,t2)` with several
+traits, `h2[<annotation>]` in partitioned LDSC, `phi[chr1]` in PRS-CS by chromosome. Look them up
+by their parts with `result.get(param, label, traits)`; any string is a legal label.
 
 ## Where things are
 
@@ -105,7 +111,7 @@ for name, est, se, true, z in snp.compare() + rdr.compare():
 | `traits/` | `Architecture`, the trait components, effect sizes, the evaluation engine, `Truth`, simulated PGS weights |
 | `simulation/` | the `Population` orchestrator |
 | `cohort/` | `Cohort`, the streaming genotype view, GRMs, GWAS, LD Scores and blocks, PCA, parental imputation, and `measure` (realized quantities against theory) |
-| `estimators/` | `EstimateResult` and the Falconer wrappers (`greml`, `ldsc_h2`, `ldsc_rg`, `prscs`), native `he`, `eo_am`, the registry |
+| `estimators/` | `EstimateResult` and the Falconer wrappers (`greml`, `he`, `ldsc_h2`, `ldsc_rg`, `prscs`), native `eo_am`, the registry |
 | `theory/` | closed forms: `am` (AM equilibrium and trajectory), `relatives` (path-product covariances) |
 
 ## Documentation

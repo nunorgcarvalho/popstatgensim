@@ -143,8 +143,9 @@ generation, 12 generations. Four regimes:
 The cohort is the last three generations; 6 replicates.
 
 **Theory.** `theory.relatives.predicted_cov` (writeup `eq:path-product` with
-`eq:proband-correction`) at the measured `V_A`, `V_Y` and pooled `rho_y`, `rho_g`, which are
-`cohort.relative_covariance`'s defaults. Under random mating, the spouse prediction is set to its
+`eq:proband-correction`) at the measured `V_A`, `V_Y` and pooled `rho_y`, `rho_g`, which were
+`cohort.relative_covariance`'s defaults when this study ran (the spouse row now uses the spouses'
+own generation; see section 3). Under random mating, the spouse prediction is set to its
 value 0. The measured-input formula is a ratio of two noise terms there; see section 3.
 
 **Measured.** The correlation of each class among the cohort's pairs (double entry for
@@ -235,10 +236,11 @@ replicates suggested otherwise (z = 3.7); that was chance.
 3. Non-equilibrium matters only through (2). The identity `rho_g = rho_y h2` holds in every
    generation, not just at equilibrium.
 
-**Suggestion (not done; a library design choice).** For the spouse row, `relative_covariance`
-could use the spouses' own generation and mating for its inputs, or report `rho_y V_Y` with a
-note that the row only checks input consistency. The notebook `03_relatives_and_ibd` explains
-the row this way.
+**Adopted (after this study).** The spouse row of `relative_covariance` now takes its inputs from
+the spouses' own generation and matings (`inputs["spouses"]`); the other classes keep the
+cohort-pooled inputs, and the printed table says which generations each input was measured on.
+`spouse_covariance.py` now reports the new default next to the pooled-input ratio of the table
+above. The notebook `03_relatives_and_ibd` explains the row this way.
 
 ## 4. Vertical transmission (`vertical_transmission.py`)
 
@@ -282,7 +284,9 @@ equation implies, generation by generation, for both relations.
 
 **Simulated.** Every site causal, so a SNP GRM is the right kernel and only each scenario's bias
 remains. 10,000 sites on 10 chromosomes of 1 Morgan; cohorts are a whole generation of 3,000;
-20 replicates per scenario; Falconer's direct REML solver. Scenarios:
+20 replicates per scenario; Falconer's direct REML solver (in double precision when this study
+ran; the wrapper's default is now Falconer's single precision, which agrees to about 1e-6
+relative). Scenarios:
 1. random mating, `y = A + E`, h2 = 0.5, one generation;
 2. the same after 10 generations of AM at r = 0.5;
 3. 20 island demes (founder F_ST = 0.05, migration 0.01), `y = A(0.4) + Group(by="deme",
@@ -307,9 +311,9 @@ remains. 10,000 sites on 10 chromosomes of 1 Morgan; cohorts are a whole generat
 | 3. deme indicators vs within-deme h2 | 0.485 | 0.496 | +0.011 (0.007) | 1.4 | agrees |
 | 3. deme indicators vs total h2 | 0.411 | 0.496 | +0.085 (0.010) | 8.7 | bias (reported; wrong target) |
 | 3. 10 PCs vs within-deme h2 | 0.485 | 0.539 | +0.054 (0.007) | 7.5 | bias (reported) |
-| 4. RDR `var_o` | 0.397 | 0.399 | +0.003 (0.015) | 0.2 | agrees |
-| 4. RDR `var_p` | 0.101 | 0.097 | -0.004 (0.018) | -0.2 | agrees |
-| 4. RDR `var_op` | 0.143 | 0.157 | +0.015 (0.024) | 0.6 | agrees |
+| 4. RDR `var[o]` | 0.397 | 0.399 | +0.003 (0.015) | 0.2 | agrees |
+| 4. RDR `var[p]` | 0.101 | 0.097 | -0.004 (0.018) | -0.2 | agrees |
+| 4. RDR `var[op]` | 0.143 | 0.157 | +0.015 (0.024) | 0.6 | agrees |
 
 The deme environment explains 19% of the phenotypic variance in scenario 3. The mean GREML
 standard error is 0.034 in scenario 1, close to the replicate SD of its estimates.
