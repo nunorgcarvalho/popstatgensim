@@ -139,8 +139,11 @@ def test_packed_bed_plink_codes():
 
 
 def test_validation(pop):
+    rep = GenotypeView(pop.store, np.array([1, 1, 0]))          # repeats are allowed
+    x = rep.dosages()
+    np.testing.assert_array_equal(x[0], x[1])
     with pytest.raises(ValueError):
-        GenotypeView(pop.store, np.array([1, 1]))
+        GenotypeView(pop.store, np.zeros(0, dtype=np.int64))
     with pytest.raises(ValueError):
         GenotypeView(pop.store, np.array([0, 1]), np.array([5, 3]))
     with pytest.raises(TypeError):

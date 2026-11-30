@@ -75,6 +75,8 @@ def grm_matrix(view, *, alpha: float = -1.0, loco: bool = False, block_size: int
     matrix over the polymorphic sites of all other chromosomes.
     """
     view = as_view(view)
+    if np.unique(view.individuals).shape[0] != view.n:
+        raise ValueError("a GRM needs distinct individuals")
     n = view.n
     scale, denom, poly = _site_weights(view.freq, float(alpha))
     weighted = float(alpha) != -1.0

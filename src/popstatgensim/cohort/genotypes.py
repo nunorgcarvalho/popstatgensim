@@ -108,7 +108,9 @@ class GenotypeView:
     store : GenomeStore
         Where the genotypes are decoded from.
     individuals : (n,) int array
-        Global indices, in the row order of the view. Must be distinct.
+        Global indices, in the row order of the view. Repeats are allowed (a view of the
+        mothers of a set of siblings repeats each mother), but then the in-sample frequencies
+        count a repeated individual once per row, and `grm` refuses the view.
     sites : None, slice, boolean mask or (m,) int array, optional
         Global site indices, strictly increasing (default: all sites of the map).
     freq : (m,) float64, optional
@@ -136,8 +138,6 @@ class GenotypeView:
         if not isinstance(store, GenomeStore):
             raise TypeError("store must be a GenomeStore")
         ind = store._as_individuals(individuals).copy()
-        if np.unique(ind).shape[0] != ind.shape[0]:
-            raise ValueError("individuals of a GenotypeView must be distinct")
         if ind.shape[0] == 0:
             raise ValueError("a GenotypeView needs at least one individual")
         idx = _as_sorted_sites(sites, store.n_sites)
