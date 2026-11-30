@@ -464,7 +464,8 @@ def test_context_validation():
         MatingContext(individuals=[0, 1], sex=[0, 2], mating_deme=[0, 0], sizes=[2], generation=1, streams=st)
     with pytest.raises(ValueError):
         MatingContext(individuals=[0, 1], sex=[0, 1], mating_deme=[0, 1], sizes=[2], generation=1, streams=st)
-    ctx = MatingContext(individuals=[0, 1], sex=[0, 1], mating_deme=[0, 0], sizes=[2], generation=1, streams=st)
+    ctx = MatingContext(individuals=[0, 1], sex=[0, 1], mating_deme=[0, 0], sizes=[2],
+                        generation=1, streams=st)
     with pytest.raises(MissingDataError):
         Mating(assortment=Assortment(on="y", r=0.2)).pair(ctx)
 

@@ -67,8 +67,9 @@ class Mating(Spec):
     widened to every adult of the generation, keeping the constraints (no repeat pair, no cycle)
     against the unions already formed in the demes; individuals may then have more mates than
     ``len(partners.q)``. A deme that has both sexes but forms no admissible union (every
-    proposed pair too closely related under ``avoid_relatives``) is pooled the same way. Unions of a pooled group have ``union_deme = -1``. Either case is
-    reported in ``diagnostics["pooled"]`` and logged as a warning. A deme of size 0 produces no
+    proposed pair too closely related under ``avoid_relatives``) is pooled the same way
+    (``diagnostics["pooled"]["no_admissible_pair"]``). Unions of a pooled group have
+    ``union_deme = -1``. Pooling is reported in ``diagnostics["pooled"]`` and logged as a warning. A deme of size 0 produces no
     offspring; its adults still pair, and their unions are childless.
     """
 
