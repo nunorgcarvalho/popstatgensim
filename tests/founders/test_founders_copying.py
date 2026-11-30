@@ -20,18 +20,26 @@ def test_copy_block_matches_reference():
     from popstatgensim.founders.kernels import copy_block
 
     rng = np.random.default_rng(0)
-    k, w, p = 7, 23, 5
-    panel = rng.integers(0, 2, (p, w), dtype=np.uint8)
-    carry = rng.integers(0, p, k).astype(np.int32)
+    k, w, P, n_leaves = 9, 23, 5, 3
+    panel = rng.integers(0, 2, (P * n_leaves, w), dtype=np.uint8)
+    carry = rng.integers(0, P * n_leaves, k).astype(np.int32)
     counts = rng.integers(0, 6, k)
     rows = np.repeat(np.arange(k), counts)
     cols = rng.integers(0, w, rows.size)
     order = np.lexsort((cols, rows))
-    cols, src = cols[order].astype(np.int64), rng.integers(0, p, rows.size).astype(np.int64)
+    cols = cols[order].astype(np.int64)
+    src = rng.integers(0, P * n_leaves, rows.size).astype(np.int64)
     off = np.r_[0, np.cumsum(counts)].astype(np.int64)
-    want, want_carry = copy_block_reference(panel, carry, off, cols, src)
+    dcol = np.array([0, 4, 5, 17, 22], dtype=np.int64)
+    dprob = np.array([1.0, 0.5, 0.2, 0.9, 1.0])
+    du = rng.random((k, dcol.size))
+    row_leaf = np.array([0, 0, 1, 1, 2, 2, -1, -1, -1], dtype=np.int64)
+    row_adm = np.array([-1] * 6 + [0, 1, 2], dtype=np.int64)
+    cumq = np.cumsum(rng.dirichlet(np.ones(n_leaves), size=3), axis=1)
+    args = (panel, carry, off, cols, src, dcol, dprob, du, row_leaf, row_adm, cumq, P)
+    want, want_carry = copy_block_reference(*args)
     out = np.empty((k, w), np.uint8)
-    copy_block(panel, carry, off, cols, src, out)
+    copy_block(*args, out)
     assert np.array_equal(out, want) and np.array_equal(carry, want_carry)
 
 

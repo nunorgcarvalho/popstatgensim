@@ -19,9 +19,11 @@ from .base import (
 
 __all__ = ["Copying", "expected_r2", "expected_ld_score"]
 
-#: Gaps with more expected switches than this are drawn per haplotype as Bernoulli events
-#: (exact, and bounds the number of events per block whatever the rate).
-_DENSE_GAP = 1.0
+#: Gaps with more expected switches than this are decided in the kernel from one uniform per
+#: haplotype (exact; ~5 ns per haplotype and gap), shorter ones as sparse Poisson events (~100 ns
+#: per event). The cut-off is near the break-even point, so the cost per allele stays bounded
+#: whatever the switch rate.
+_DENSE_GAP = 0.05
 
 
 class Copying(FounderSpec, kind="copying"):
@@ -236,46 +238,54 @@ class Copying(FounderSpec, kind="copying"):
         g = np.cumsum(np.where(dense, 0.0, lam))        # cumulative intensity of short gaps
         p_dense = -np.expm1(-lam)                       # P(at least one switch); 1 at starts
         row_leaf = np.repeat(layout.deme().astype(np.int64), 2)
+        row_adm = np.full(k, -1, dtype=np.int64)
         row_leaf[row_leaf >= n_leaves] = -1
         adm = layout.hap_ancestry()
-        cumq = None if adm is None else np.cumsum(adm[1], axis=1)
-        adm_r0 = 0 if adm is None else adm[0]
+        if adm is None:
+            cumq, adm_r0 = np.ones((1, n_leaves)), 0
+        else:
+            adm_r0 = adm[0]
+            cumq = np.ascontiguousarray(np.cumsum(adm[1], axis=1))
+            row_adm[adm_r0:] = np.arange(k - adm_r0)
         panel_groups = [(leaf * P, (leaf + 1) * P, leaf) for leaf in range(n_leaves)]
         w = _block_width(max(k, P * n_leaves))
         carry = np.full(k, -1, dtype=np.int32)
 
-        def events(a: int, b: int):
+        def sparse_events(a: int, b: int):
+            # Switches in short gaps: a Poisson process on the cumulative intensity g. Event keys
+            # are row * wb + column, so one integer sort orders them by row then column; the
+            # new panel row of each event is i.i.d. given its row, so it is drawn after sorting.
+            wb = b - a
             g0 = g[a - 1] if a > 0 else 0.0
             span = g[b - 1] - g0
             counts = r_switch.poisson(span, size=k) if span > 0 else np.zeros(k, np.int64)
-            rows = np.repeat(np.arange(k, dtype=np.int64), counts)
-            x = g0 + r_switch.random(rows.size) * span
-            cols = np.minimum(np.searchsorted(g[a:b], x, side="left"), b - a - 1)
-            dcols = np.flatnonzero(dense[a:b])
-            if dcols.size:
-                hit = r_switch.random((dcols.size, k)) < p_dense[a + dcols][:, None]
-                ci, ri = np.nonzero(hit)
-                rows = np.concatenate([rows, ri.astype(np.int64)])
-                cols = np.concatenate([cols, dcols[ci].astype(np.int64)])
+            key = np.repeat(np.arange(k, dtype=np.int64) * wb, counts)
+            x = g0 + r_switch.random(key.size) * span
+            key += np.minimum(np.searchsorted(g[a:b], x, side="left"), wb - 1)
+            key.sort()
+            rows = key // wb
+            cols = key - rows * wb
             leaf = row_leaf[rows]
             mixed = np.flatnonzero(leaf < 0)
             if mixed.size:
                 u = r_switch.random(mixed.size)
                 q = cumq[rows[mixed] - adm_r0]
                 leaf[mixed] = np.minimum((u[:, None] >= q).sum(axis=1), n_leaves - 1)
-            src = leaf * P + r_switch.integers(0, P, size=rows.size)
-            order = np.lexsort((cols, rows))
-            off = np.zeros(k + 1, dtype=np.int64)
-            np.cumsum(np.bincount(rows, minlength=k), out=off[1:])
-            return off, np.ascontiguousarray(cols[order]), np.ascontiguousarray(src[order])
+            src = leaf * P + r_switch.integers(0, P, size=key.size)
+            off = np.searchsorted(key, np.arange(k + 1, dtype=np.int64) * wb)
+            return off, cols, src
 
         def blocks():
             for a, p in _freq_blocks(base._leaf_freq(m, r_freq), w):
                 b = a + p.shape[1]
                 panel = _draw_block(r_panel, p, P * n_leaves, panel_groups)
-                off, cols, src = events(a, b)
+                off, cols, src = sparse_events(a, b)
+                # long gaps and chromosome starts: one uniform per haplotype, used in the kernel
+                dcol = np.flatnonzero(dense[a:b])
+                du = r_switch.random((k, dcol.size))
                 out = np.empty((k, b - a), dtype=np.uint8)
-                kernels.copy_block(panel, carry, off, cols, src, out)
+                kernels.copy_block(panel, carry, off, cols, src, dcol, p_dense[a + dcol], du,
+                                   row_leaf, row_adm, cumq, P, out)
                 yield a, out
 
         haps, freq = _assemble(k, m, packed, blocks())
