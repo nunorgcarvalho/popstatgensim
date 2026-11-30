@@ -13,6 +13,7 @@ from genome_reference import (
 
 from popstatgensim.genome import GenomeMap, Mosaic, Transmission, compose, draw_transmission
 from popstatgensim.genome import kernels
+from popstatgensim.genome.store import _tick_index
 
 
 def _switch_lists(t):
@@ -118,16 +119,29 @@ def test_decode_kernels_against_reference():
     hap_rows = np.arange(10, dtype=np.int64).reshape(5, 2)
     out_rows = np.array([4, 2, 0, 1, 3], dtype=np.int64)
     ident = np.arange(k, dtype=np.int32)
+    tix, tsh = _tick_index(ticks)
     out = np.empty((5, 2, 40), dtype=np.uint8)
-    kernels.decode_haplotypes(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks, fa,
-                              ident, out)
+    kernels.decode_haplotypes(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks, tix,
+                              tsh, fa, 0, ident, out, 0)
     assert np.array_equal(out[out_rows], ref.reshape(5, 2, 40))
     dos = np.empty((5, 40), dtype=np.uint8)
-    kernels.decode_dosage(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks, fa,
-                          ident, dos)
+    kernels.decode_dosage(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks, tix,
+                          tsh, fa, 0, ident, dos, 0)
     assert np.array_equal(dos[out_rows], ref.reshape(5, 2, 40).sum(axis=1))
+    # column offsets into a wider founder array and a wider output
+    wide_f = np.zeros((k, 47), dtype=np.uint8)
+    wide_f[:, 3:43] = fa
+    wide_out = np.full((5, 2, 52), 9, dtype=np.uint8)
+    kernels.decode_haplotypes(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks,
+                              tix, tsh, wide_f, 3, ident, wide_out, 12)
+    assert np.array_equal(wide_out[:, :, 12:], out) and np.all(wide_out[:, :, :12] == 9)
+    wide_dos = np.full((5, 45), 9, dtype=np.uint8)
+    kernels.decode_dosage(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks,
+                          tix, tsh, wide_f, 3, ident, wide_dos, 5)
+    assert np.array_equal(wide_dos[:, 5:], dos) and np.all(wide_dos[:, :5] == 9)
     org = np.empty((5, 2, 40), dtype=np.int32)
-    kernels.decode_origin(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks, org)
+    kernels.decode_origin(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks, tix,
+                          tsh, org)
     for h, (left, founder) in enumerate(lists):
         idx = np.searchsorted(left, ticks.astype(np.int64), side="right") - 1
         assert np.array_equal(org[out_rows[h // 2], h % 2], np.array(founder)[idx])
@@ -137,7 +151,7 @@ def test_decode_kernels_against_reference():
     row_of[perm] = np.arange(k, dtype=np.int32)
     out2 = np.empty_like(out)
     kernels.decode_haplotypes(mos.offsets, mos.left, mos.founder, hap_rows, out_rows, ticks,
-                              fa[perm], row_of, out2)
+                              tix, tsh, fa[perm], 0, row_of, out2, 0)
     assert np.array_equal(out2, out)
 
 
@@ -163,3 +177,19 @@ def test_csr_take_against_numpy():
     kernels.csr_take(offsets, values, rows, new_off, out)
     ref = np.concatenate([values[offsets[r]:offsets[r + 1]] for r in rows])
     assert np.array_equal(out, ref)
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_tick_index_lower_bound(seed):
+    rng = np.random.default_rng(seed)
+    w = int(rng.integers(1, 60))
+    # clustered ticks with ties: buckets of very uneven occupancy
+    ticks = np.sort(np.concatenate([rng.integers(0, 50, size=w), rng.integers(10**6, 10**6 + 9, size=w),
+                                    rng.integers(0, 2**31, size=w)])).astype(np.uint32)
+    table, shift = _tick_index(ticks)
+    probes = np.concatenate([ticks.astype(np.int64), ticks.astype(np.int64) + 1,
+                             ticks.astype(np.int64) - 1, [0, 2**32 - 1],
+                             rng.integers(0, 2**32, size=50)])
+    for x in probes:
+        assert kernels._tick_lower_bound(ticks, table, shift, int(x)) == \
+            np.searchsorted(ticks, x, side="left")

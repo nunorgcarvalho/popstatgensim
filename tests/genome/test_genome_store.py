@@ -77,8 +77,10 @@ def site_sets(map, rng):
 
 @pytest.mark.parametrize("packed", [False, True])
 @pytest.mark.parametrize("cache", [1, 3])
-def test_mosaic_and_dense_stores_agree(packed, cache):
+@pytest.mark.parametrize("decode_block", [8192, 16])
+def test_mosaic_and_dense_stores_agree(packed, cache, decode_block, monkeypatch):
     """The section 4.6 invariant: same founders and records -> identical haplotypes."""
+    monkeypatch.setattr(store_mod, "DECODE_BLOCK", decode_block)
     rng = np.random.default_rng(100 + 10 * packed + cache)
     map = tricky_map()
     n0 = 24

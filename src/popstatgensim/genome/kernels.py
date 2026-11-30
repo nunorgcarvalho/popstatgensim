@@ -64,6 +64,35 @@ def _segment_at(left, s, s1, t):
     return _upper_bound(left, s + 2, s1, t) - 1
 
 
+@njit(cache=True)
+def build_tick_index(ticks, shift, table):
+    """Fill ``table[b]`` = first ``j`` with ``ticks[j] >= ticks[0] + (b << shift)``.
+
+    A bucket index over sorted ticks: with about one bucket per site, `_tick_lower_bound` needs
+    one or two probes instead of a binary search over the whole block.
+    """
+    w = ticks.shape[0]
+    base = np.int64(ticks[0])
+    j = 0
+    for b in range(table.shape[0]):
+        thr = base + (np.int64(b) << shift)
+        while j < w and np.int64(ticks[j]) < thr:
+            j += 1
+        table[b] = j
+
+
+@njit(cache=True)
+def _tick_lower_bound(ticks, table, shift, x):
+    """First ``j`` with ``ticks[j] >= x``, using the bucket index built by `build_tick_index`."""
+    base = np.int64(ticks[0])
+    if x <= base:
+        return 0
+    b = (x - base) >> shift
+    if b >= table.shape[0] - 1:
+        return ticks.shape[0]
+    return _lower_bound(ticks, table[b], table[b + 1], x)
+
+
 # ---------------------------------------------------------------------------------------------
 # Transmission records
 # ---------------------------------------------------------------------------------------------
@@ -246,10 +275,15 @@ def compose_fill(p_off, p_left, p_founder, pog, start, t_off, sw, out_off, out_l
 
 # ---------------------------------------------------------------------------------------------
 # Decoding mosaics at sites
+#
+# Copy loops index with uint64 so numba emits no negative-index wraparound check, which lets
+# LLVM vectorize them (about 4x faster than int64 indices). Mixed uint64/int64 arithmetic
+# would promote to float64 in numba, so loop bounds are converted once, outside the loops.
 # ---------------------------------------------------------------------------------------------
 
 @njit(cache=True, parallel=True)
-def decode_haplotypes(off, left, founder, hap_rows, out_rows, ticks, F, row_of, out):
+def decode_haplotypes(off, left, founder, hap_rows, out_rows, ticks, tindex, tshift, F,
+                      f_col0, row_of, out, out_col0):
     """Decode alleles of mosaic haplotypes at a block of sites.
 
     Parameters
@@ -261,15 +295,21 @@ def decode_haplotypes(off, left, founder, hap_rows, out_rows, ticks, F, row_of, 
         Row of ``out`` receiving individual ``i``.
     ticks : (w,) uint32, non-decreasing
         Ticks of the block's sites.
-    F : (R, w) uint8
-        Founder alleles at the block's sites; row ``row_of[f]`` holds founder haplotype ``f``.
-    row_of : (K,) int32 or int64
-    out : (N, 2, w) uint8, written
+    tindex, tshift : bucket index of ``ticks`` (`build_tick_index`)
+    F : (R, *) uint8
+        Founder alleles: block site ``x`` of founder haplotype ``f`` is
+        ``F[row_of[f], f_col0 + x]``.
+    f_col0 : int
+    row_of : (K,) int32
+    out : (N, 2, *) uint8, written at columns ``out_col0 + x``
+    out_col0 : int
     """
     w = ticks.shape[0]
     if w == 0:
         return
     t0 = np.int64(ticks[0])
+    fc = np.uint64(f_col0)
+    oc = np.uint64(out_col0)
     for i in prange(hap_rows.shape[0]):
         r = out_rows[i]
         for k in range(2):
@@ -279,12 +319,14 @@ def decode_haplotypes(off, left, founder, hap_rows, out_rows, ticks, F, row_of, 
             j = 0
             while True:
                 if s + 1 < s1:
-                    jb = _lower_bound(ticks, j + 1, w, np.int64(left[s + 1]))
+                    jb = _tick_lower_bound(ticks, tindex, tshift, np.int64(left[s + 1]))
                 else:
                     jb = w
                 fr = row_of[founder[s]]
-                for x in range(j, jb):
-                    out[r, k, x] = F[fr, x]
+                dst = out[r, k]
+                src = F[fr]
+                for x in range(np.uint64(j), np.uint64(jb)):
+                    dst[oc + x] = src[fc + x]
                 j = jb
                 if j >= w:
                     break
@@ -292,14 +334,18 @@ def decode_haplotypes(off, left, founder, hap_rows, out_rows, ticks, F, row_of, 
 
 
 @njit(cache=True, parallel=True)
-def decode_dosage(off, left, founder, hap_rows, out_rows, ticks, F, row_of, out):
-    """As `decode_haplotypes`, but writes the sum of the two haplotypes: ``out`` is (N, w) uint8."""
+def decode_dosage(off, left, founder, hap_rows, out_rows, ticks, tindex, tshift, F, f_col0,
+                  row_of, out, out_col0):
+    """As `decode_haplotypes`, but writes the sum of the two haplotypes: ``out`` is (N, *) uint8."""
     w = ticks.shape[0]
     if w == 0:
         return
     t0 = np.int64(ticks[0])
+    fc = np.uint64(f_col0)
+    oc = np.uint64(out_col0)
     for i in prange(hap_rows.shape[0]):
         r = out_rows[i]
+        dst = out[r]
         for k in range(2):
             h = hap_rows[i, k]
             s1 = off[h + 1]
@@ -307,16 +353,16 @@ def decode_dosage(off, left, founder, hap_rows, out_rows, ticks, F, row_of, out)
             j = 0
             while True:
                 if s + 1 < s1:
-                    jb = _lower_bound(ticks, j + 1, w, np.int64(left[s + 1]))
+                    jb = _tick_lower_bound(ticks, tindex, tshift, np.int64(left[s + 1]))
                 else:
                     jb = w
-                fr = row_of[founder[s]]
+                src = F[row_of[founder[s]]]
                 if k == 0:
-                    for x in range(j, jb):
-                        out[r, x] = F[fr, x]
+                    for x in range(np.uint64(j), np.uint64(jb)):
+                        dst[oc + x] = src[fc + x]
                 else:
-                    for x in range(j, jb):
-                        out[r, x] += F[fr, x]
+                    for x in range(np.uint64(j), np.uint64(jb)):
+                        dst[oc + x] += src[fc + x]
                 j = jb
                 if j >= w:
                     break
@@ -324,7 +370,7 @@ def decode_dosage(off, left, founder, hap_rows, out_rows, ticks, F, row_of, out)
 
 
 @njit(cache=True, parallel=True)
-def decode_origin(off, left, founder, hap_rows, out_rows, ticks, out):
+def decode_origin(off, left, founder, hap_rows, out_rows, ticks, tindex, tshift, out):
     """Founder haplotype id copied at each site: ``out`` is (N, 2, w) int32."""
     w = ticks.shape[0]
     if w == 0:
@@ -337,14 +383,15 @@ def decode_origin(off, left, founder, hap_rows, out_rows, ticks, out):
             s1 = off[h + 1]
             s = _upper_bound(left, off[h] + 1, s1, t0) - 1
             j = 0
+            dst = out[r, k]
             while True:
                 if s + 1 < s1:
-                    jb = _lower_bound(ticks, j + 1, w, np.int64(left[s + 1]))
+                    jb = _tick_lower_bound(ticks, tindex, tshift, np.int64(left[s + 1]))
                 else:
                     jb = w
                 f = founder[s]
-                for x in range(j, jb):
-                    out[r, k, x] = f
+                for x in range(np.uint64(j), np.uint64(jb)):
+                    dst[x] = f
                 j = jb
                 if j >= w:
                     break
@@ -379,29 +426,35 @@ def dense_apply_linked(P, pidx, start, t_off, sw, ticks, out):
     """
     m = ticks.shape[0]
     for q in prange(pidx.shape[0]):
-        i = q >> 1
-        k = q & 1
+        dst = out[q >> 1, q & 1]
         p = pidx[q]
         s = np.int64(start[q])
         prev = 0
         for e in range(t_off[q], t_off[q + 1]):
             j = _lower_bound(ticks, prev, m, np.int64(sw[e]))
-            for x in range(prev, j):
-                out[i, k, x] = P[p, s, x]
+            src = P[p, s]
+            for x in range(np.uint64(prev), np.uint64(j)):
+                dst[x] = src[x]
             prev = j
             s ^= 1
-        for x in range(prev, m):
-            out[i, k, x] = P[p, s, x]
+        src = P[p, s]
+        for x in range(np.uint64(prev), np.uint64(m)):
+            dst[x] = src[x]
 
 
 @njit(cache=True, parallel=True)
 def dense_apply_unlinked(P, pidx, strand_bits, out):
     """Apply unlinked records: gamete ``q`` copies, at site ``x``, strand bit ``x`` of its row."""
     m = out.shape[2]
+    one = np.uint64(1)
+    three = np.uint64(3)
+    seven = np.uint64(7)
     for q in prange(pidx.shape[0]):
-        i = q >> 1
-        k = q & 1
+        dst = out[q >> 1, q & 1]
         p = pidx[q]
-        for x in range(m):
-            b = (strand_bits[q, x >> 3] >> (7 - (x & 7))) & 1
-            out[i, k, x] = P[p, b, x]
+        bits = strand_bits[q]
+        src0 = P[p, 0]
+        src1 = P[p, 1]
+        for x in range(np.uint64(0), np.uint64(m)):
+            b = (np.uint64(bits[x >> three]) >> (seven - (x & seven))) & one
+            dst[x] = src1[x] if b else src0[x]

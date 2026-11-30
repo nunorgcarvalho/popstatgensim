@@ -143,10 +143,13 @@ class FounderHaplotypes:
             rows = _as_index(rows, self._n_haps, "rows")
         if not self.packed:
             if rows is None:
-                return self._alleles[:, sites]
+                return np.take(self._alleles, sites, axis=1)
             return self._alleles[np.ix_(rows, sites)]
         byte_idx = sites >> 3
-        out = self._bits[:, byte_idx] if rows is None else self._bits[np.ix_(rows, byte_idx)]
+        if rows is None:
+            out = np.take(self._bits, byte_idx, axis=1)
+        else:
+            out = self._bits[np.ix_(rows, byte_idx)]
         shift = (7 - (sites & 7)).astype(np.uint8)
         np.right_shift(out, shift, out=out)
         np.bitwise_and(out, np.uint8(1), out=out)

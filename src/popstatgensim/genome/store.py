@@ -23,6 +23,9 @@ __all__ = ["GenomeStore", "MosaicStore", "DenseStore", "make_store"]
 
 _PARENTS = {"mother": 0, "father": 1}
 
+#: Sites decoded per kernel call: keeps the founder columns being read cache-resident.
+DECODE_BLOCK = 8192
+
 
 class _Sites:
     """A resolved site selection: a contiguous range or a sorted index array."""
@@ -60,6 +63,7 @@ class _Sites:
         self.start = self.stop = 0
         self.idx = idx
         self.ticks = map.ticks[idx]
+        self.ticks.setflags(write=False)
         self.m = idx.shape[0]
 
     @classmethod
@@ -80,6 +84,23 @@ class _Sites:
         else:
             for c0 in range(0, self.m, width):
                 yield c0, min(self.m, c0 + width)
+
+
+def _readonly_c(a: np.ndarray) -> np.ndarray:
+    """A read-only C-contiguous view (copy only if not contiguous): one kernel signature."""
+    v = np.ascontiguousarray(a).view()
+    v.setflags(write=False)
+    return v
+
+
+def _tick_index(ticks: np.ndarray) -> tuple[np.ndarray, int]:
+    """Bucket index of sorted ticks (about one bucket per site) for the decode kernels."""
+    w = ticks.shape[0]
+    span = int(ticks[-1]) - int(ticks[0]) + 1
+    shift = (-(-span // w) - 1).bit_length()
+    table = np.empty((span - 1 >> shift) + 2, dtype=np.int64)
+    _k.build_tick_index(ticks, shift, table)
+    return table, shift
 
 
 def _hap_rows(local: np.ndarray) -> np.ndarray:
@@ -515,9 +536,11 @@ class MosaicStore(GenomeStore):
         m = sv.m
         if what == "origin":
             out = np.empty((n, 2, m), dtype=np.int32)
-            if m:
+            if m and n:
+                tix, tsh = _tick_index(sv.ticks)
                 for mos, rows, sel in prep:
-                    _k.decode_origin(mos.offsets, mos.left, mos.founder, rows, sel, sv.ticks, out)
+                    _k.decode_origin(mos.offsets, mos.left, mos.founder, rows, sel, sv.ticks,
+                                     tix, tsh, out)
             return out
         dosage = what == "genotypes"
         out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
@@ -525,35 +548,42 @@ class MosaicStore(GenomeStore):
             return out
         kern = _k.decode_dosage if dosage else _k.decode_haplotypes
         fh = self.founders
-        if not fh.packed and sv.is_range:
-            f_block = fh.block(sv.start, sv.stop)
-            for mos, rows, sel in prep:
-                kern(mos.offsets, mos.left, mos.founder, rows, sel, sv.ticks, f_block,
-                     self._ident_rows, out)
-            return out
         k = fh.n_haplotypes
-        mark = np.zeros(k, dtype=np.uint8)
-        row_of = np.full(k, -1, dtype=np.int32)
-        for c0, c1 in sv.blocks(self._block_width()):
+        # unpacked founders and a site range: read straight from the founder array
+        direct = not fh.packed and sv.is_range
+        if direct:
+            f_all = fh.block(0, fh.n_sites)
+            width = DECODE_BLOCK
+        else:
+            mark = np.zeros(k, dtype=np.uint8)
+            row_of = np.full(k, -1, dtype=np.int32)
+            width = min(DECODE_BLOCK, self._block_width())
+        for c0, c1 in sv.blocks(width):
             ticks = sv.ticks[c0:c1]
-            t_lo, t_hi = int(ticks[0]), int(ticks[-1])
-            for mos, rows, sel in prep:
-                _k.mark_founders(mos.offsets, mos.left, mos.founder, rows, t_lo, t_hi, mark)
-            need = np.flatnonzero(mark)
-            mark[need] = 0
-            if 2 * need.shape[0] > k:
-                rows_needed, rmap = None, self._ident_rows
+            tix, tsh = _tick_index(ticks)
+            need = None
+            if direct:
+                f_block, f_col0, rmap = f_all, sv.start + c0, self._ident_rows
             else:
-                rows_needed, rmap = need, row_of
-                row_of[need] = np.arange(need.shape[0], dtype=np.int32)
-            if sv.is_range:
-                f_block = fh.block(sv.start + c0, sv.start + c1, rows_needed)
-            else:
-                f_block = fh.take(sv.idx[c0:c1], rows_needed)
-            sub = out[:, c0:c1] if dosage else out[:, :, c0:c1]
+                t_lo, t_hi = int(ticks[0]), int(ticks[-1])
+                for mos, rows, sel in prep:
+                    _k.mark_founders(mos.offsets, mos.left, mos.founder, rows, t_lo, t_hi, mark)
+                need = np.flatnonzero(mark)
+                mark[need] = 0
+                if 2 * need.shape[0] > k:
+                    need, rmap = None, self._ident_rows
+                else:
+                    rmap = row_of
+                    row_of[need] = np.arange(need.shape[0], dtype=np.int32)
+                if sv.is_range:
+                    f_block = fh.block(sv.start + c0, sv.start + c1, need)
+                else:
+                    f_block = fh.take(sv.idx[c0:c1], need)
+                f_block, f_col0 = _readonly_c(f_block), 0
             for mos, rows, sel in prep:
-                kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, f_block, rmap, sub)
-            if rows_needed is not None:
+                kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
+                     f_col0, rmap, out, c0)
+            if need is not None:
                 row_of[need] = -1
         return out
 
