@@ -1,0 +1,786 @@
+"""Genome stores: the genome of the whole population across generations (design section 4.6)."""
+
+from __future__ import annotations
+
+import numbers
+from abc import ABC, abstractmethod
+from typing import Iterator
+
+import numpy as np
+
+from ._lazy import kernels as _k
+from .founders import FounderHaplotypes
+from .map import GenomeMap
+from .mosaic import Mosaic, compose, concat
+from .transmission import (
+    Transmission,
+    UnlinkedTransmission,
+    draw_transmission,
+    draw_unlinked_transmission,
+)
+
+__all__ = ["GenomeStore", "MosaicStore", "DenseStore", "make_store", "decode_mosaic"]
+
+_PARENTS = {"mother": 0, "father": 1}
+
+#: Sites decoded per kernel call: keeps the founder columns being read cache-resident.
+DECODE_BLOCK = 8192
+
+
+class _Sites:
+    """A resolved site selection: a contiguous range or a sorted index array."""
+
+    __slots__ = ("is_range", "start", "stop", "idx", "ticks", "m")
+
+    def __init__(self, map: GenomeMap, sites) -> None:
+        n = map.n_sites
+        self.idx = None
+        if sites is None:
+            sites = slice(0, n)
+        if isinstance(sites, slice):
+            start, stop, step = sites.indices(n)
+            if step == 1:
+                self.is_range = True
+                self.start, self.stop = start, max(start, stop)
+                self.ticks = map.ticks[self.start:self.stop]
+                self.m = self.stop - self.start
+                return
+            if step < 0:
+                raise ValueError("sites must be in increasing order")
+            sites = np.arange(start, stop, step)
+        idx = np.asarray(sites)
+        if idx.ndim != 1:
+            raise ValueError("sites must be None, a slice or a 1-D sorted integer array")
+        if idx.size and idx.dtype.kind not in "iu":
+            raise TypeError("sites must hold integers")
+        idx = idx.astype(np.int64, copy=False)
+        if idx.size:
+            if np.any(np.diff(idx) < 0):
+                raise ValueError("sites must be sorted")
+            if idx[0] < 0 or idx[-1] >= n:
+                raise IndexError(f"site index out of range [0, {n})")
+        self.is_range = False
+        self.start = self.stop = 0
+        self.idx = idx
+        self.ticks = map.ticks[idx]
+        self.ticks.setflags(write=False)
+        self.m = idx.shape[0]
+
+    @classmethod
+    def range(cls, map: GenomeMap, start: int, stop: int) -> "_Sites":
+        return cls(map, slice(start, stop))
+
+    def blocks(self, width: int) -> Iterator[tuple[int, int]]:
+        """Column ranges ``[c0, c1)`` of at most ``width`` sites; range edges on multiples of 8."""
+        if self.is_range:
+            edges = [self.start]
+            nxt = (self.start // width + 1) * width
+            while nxt < self.stop:
+                edges.append(nxt)
+                nxt += width
+            edges.append(self.stop)
+            for a, b in zip(edges[:-1], edges[1:]):
+                yield a - self.start, b - self.start
+        else:
+            for c0 in range(0, self.m, width):
+                yield c0, min(self.m, c0 + width)
+
+
+def _readonly_c(a: np.ndarray) -> np.ndarray:
+    """A read-only C-contiguous view (copy only if not contiguous): one kernel signature."""
+    v = np.ascontiguousarray(a).view()
+    v.setflags(write=False)
+    return v
+
+
+def _tick_index(ticks: np.ndarray) -> tuple[np.ndarray, int]:
+    """Bucket index of sorted ticks (about one bucket per site) for the decode kernels."""
+    w = ticks.shape[0]
+    span = int(ticks[-1]) - int(ticks[0]) + 1
+    shift = (-(-span // w) - 1).bit_length()
+    table = np.empty(((span - 1) >> shift) + 2, dtype=np.int64)
+    _k.build_tick_index(ticks, shift, table)
+    return table, shift
+
+
+def _hap_rows(local: np.ndarray) -> np.ndarray:
+    """(n, 2) int64 mosaic rows ``2l, 2l+1`` of local individual indices ``l``."""
+    rows = np.empty((local.shape[0], 2), dtype=np.int64)
+    rows[:, 0] = 2 * local
+    rows[:, 1] = 2 * local + 1
+    return rows
+
+
+def _interleave(a: np.ndarray, b: np.ndarray) -> np.ndarray:
+    out = np.empty(2 * a.shape[0], dtype=np.int64)
+    out[0::2] = a
+    out[1::2] = b
+    return out
+
+
+class GenomeStore(ABC):
+    """The genome of the whole population across generations.
+
+    Generation 0 holds the ``N0 = K/2`` founders (global indices ``0..N0-1``); each
+    `add_generation` appends a contiguous block of individuals. Individual ``i``'s haplotype 0
+    is its maternal gamete, haplotype 1 its paternal one.
+
+    Common conventions: ``individuals`` is a 1-D int array of global indices in any order
+    (repeats allowed; a ``slice`` of global indices is also accepted); ``sites`` is ``None``
+    (all), a slice, or a sorted int array.
+
+    Attributes
+    ----------
+    map : GenomeMap
+    founders : FounderHaplotypes
+    n_sites : int
+    generation_slices : list[slice]
+        Global index range of each generation.
+    """
+
+    def __init__(self, map: GenomeMap, founders: FounderHaplotypes) -> None:
+        if not isinstance(map, GenomeMap):
+            raise TypeError("map must be a GenomeMap")
+        if not isinstance(founders, FounderHaplotypes):
+            raise TypeError("founders must be FounderHaplotypes")
+        if founders.n_sites != map.n_sites:
+            raise ValueError("founders and map have different numbers of sites")
+        if founders.n_haplotypes % 2:
+            raise ValueError("founders must hold an even number of haplotypes")
+        self.map = map
+        self.founders = founders
+        self.n_sites = map.n_sites
+        n0 = founders.n_haplotypes // 2
+        self.generation_slices: list[slice] = [slice(0, n0)]
+        self._starts = np.zeros(1, dtype=np.int64)
+        self._mother: list[np.ndarray | None] = [None]
+        self._father: list[np.ndarray | None] = [None]
+        self._records: list[Transmission | UnlinkedTransmission | None] = [None]
+
+    # -- bookkeeping -------------------------------------------------------------------------
+
+    @property
+    def n_individuals(self) -> int:
+        """Number of individuals over all generations so far."""
+        return int(self.generation_slices[-1].stop)
+
+    @property
+    def n_generations(self) -> int:
+        """Number of generations, founders included."""
+        return len(self.generation_slices)
+
+    def generation_of(self, individuals) -> np.ndarray:
+        """(n,) int64 generation index of each individual."""
+        ind = self._as_individuals(individuals)
+        return np.searchsorted(self._starts, ind, side="right").astype(np.int64) - 1
+
+    def parents(self, individuals) -> tuple[np.ndarray, np.ndarray]:
+        """``(mother, father)`` global indices of each individual (-1 for founders)."""
+        ind = self._as_individuals(individuals)
+        return self._parent_ids(ind, 0), self._parent_ids(ind, 1)
+
+    def transmission(self, generation: int) -> Transmission | UnlinkedTransmission:
+        """The transmission record that produced ``generation`` (>= 1; negative from the latest)."""
+        g = self._generation_index(generation)
+        if g == 0:
+            raise ValueError("the founders have no transmission record")
+        if self._records[g] is None:
+            raise ValueError(f"the record of generation {g} was dropped by retain")
+        return self._records[g]
+
+    def _generation_index(self, g) -> int:
+        n = self.n_generations
+        if not isinstance(g, numbers.Integral):
+            raise TypeError("generation indices must be integers")
+        g = int(g)
+        if g < 0:
+            g += n
+        if not 0 <= g < n:
+            raise IndexError(f"generation out of range for {n} generations")
+        return g
+
+    def _resolve_generations(self, generations) -> set[int]:
+        if isinstance(generations, numbers.Integral):
+            k = int(generations)
+            if k < 1:
+                raise ValueError("must retain at least the latest generation")
+            return set(range(max(0, self.n_generations - k), self.n_generations))
+        return {self._generation_index(g) for g in generations}
+
+    def _as_individuals(self, individuals) -> np.ndarray:
+        if isinstance(individuals, slice):
+            return np.arange(*individuals.indices(self.n_individuals), dtype=np.int64)
+        ind = np.asarray(individuals)
+        if ind.ndim != 1:
+            raise ValueError("individuals must be a 1-D integer array")
+        if ind.size == 0:
+            return np.zeros(0, dtype=np.int64)
+        if ind.dtype.kind not in "iu":
+            raise TypeError("individuals must hold integer global indices")
+        ind = ind.astype(np.int64, copy=False)
+        if ind.min() < 0 or ind.max() >= self.n_individuals:
+            raise IndexError(f"individual index out of range [0, {self.n_individuals})")
+        return ind
+
+    def _parent_ids(self, ind: np.ndarray, which: int) -> np.ndarray:
+        src = self._mother if which == 0 else self._father
+        out = np.full(ind.shape[0], -1, dtype=np.int64)
+        gens = np.searchsorted(self._starts, ind, side="right") - 1
+        for g in np.unique(gens):
+            if g == 0:
+                continue
+            sel = gens == g
+            out[sel] = src[g][ind[sel] - self._starts[g]]
+        return out
+
+    # -- adding generations ------------------------------------------------------------------
+
+    def add_generation(self, mother: np.ndarray, father: np.ndarray, rng: np.random.Generator,
+                       transmission: Transmission | UnlinkedTransmission | None = None) -> None:
+        """Append ``n`` offspring of the given parents.
+
+        Parameters
+        ----------
+        mother, father : (n,) int64
+            Global indices of existing individuals.
+        rng : numpy.random.Generator
+            Source of the transmission draw (unused when ``transmission`` is given).
+        transmission : Transmission or UnlinkedTransmission, optional
+            Records of the ``2n`` gametes (maternal then paternal per offspring), bypassing the
+            draw. Must match the map: `Transmission` for a linked map, `UnlinkedTransmission`
+            for an unlinked one.
+        """
+        mother = self._as_individuals(mother)
+        father = self._as_individuals(father)
+        if mother.shape != father.shape:
+            raise ValueError("mother and father must have the same length")
+        n = mother.shape[0]
+        pog = _interleave(mother, father)
+        if transmission is None:
+            if self.map.unlinked:
+                transmission = draw_unlinked_transmission(self.n_sites, 2 * n, rng)
+            else:
+                transmission = draw_transmission(self.map, 2 * n, rng)
+        else:
+            self._check_transmission(transmission, 2 * n)
+        g = self.n_generations
+        self._add(g, pog, transmission)
+        start = self.n_individuals
+        self.generation_slices.append(slice(start, start + n))
+        self._starts = np.append(self._starts, start)
+        for arr, lst in ((mother, self._mother), (father, self._father)):
+            a = arr.copy()
+            a.setflags(write=False)
+            lst.append(a)
+        self._records.append(transmission)
+        self._after_add(g)
+
+    def _check_transmission(self, t, n_gametes: int) -> None:
+        if self.map.unlinked:
+            if not isinstance(t, UnlinkedTransmission):
+                raise TypeError("an unlinked map needs an UnlinkedTransmission")
+            if t.strand_bits.shape[1] != (self.n_sites + 7) // 8:
+                raise ValueError("strand_bits width does not match the number of sites")
+        else:
+            if not isinstance(t, Transmission):
+                raise TypeError("a linked map needs a Transmission")
+            if t.switches.size and int(t.switches.max()) >= self.map.total_ticks:
+                raise ValueError("a switch lies beyond the end of the tick axis")
+        if t.n_gametes != n_gametes:
+            raise ValueError(f"transmission has {t.n_gametes} gametes, expected {n_gametes}")
+
+    @abstractmethod
+    def _add(self, g: int, pog: np.ndarray, t) -> None:
+        """Build generation ``g`` from parent-of-gamete global ids and records."""
+
+    def _after_add(self, g: int) -> None:
+        """Hook run after generation ``g`` is appended (cache eviction, retention)."""
+
+    # -- decoding ----------------------------------------------------------------------------
+
+    @abstractmethod
+    def _prepare(self, ind: np.ndarray) -> list:
+        """Resolve what is needed to decode ``ind`` (once per request)."""
+
+    @abstractmethod
+    def _decode(self, prep: list, n: int, sites: _Sites, what: str) -> np.ndarray:
+        """Decode ``what`` in {'haplotypes', 'genotypes', 'origin'} for prepared individuals."""
+
+    def genotypes(self, individuals, sites=None) -> np.ndarray:
+        """(n, m) uint8 allele-1 dosage (0/1/2)."""
+        ind = self._as_individuals(individuals)
+        sv = _Sites(self.map, sites)
+        return self._decode(self._prepare(ind), ind.shape[0], sv, "genotypes")
+
+    def haplotypes(self, individuals, sites=None) -> np.ndarray:
+        """(n, 2, m) uint8 alleles; ``[:, 0]`` maternal, ``[:, 1]`` paternal."""
+        ind = self._as_individuals(individuals)
+        sv = _Sites(self.map, sites)
+        return self._decode(self._prepare(ind), ind.shape[0], sv, "haplotypes")
+
+    def origin(self, individuals, sites=None) -> np.ndarray:
+        """(n, 2, m) int32 founder haplotype id copied at each site."""
+        ind = self._as_individuals(individuals)
+        sv = _Sites(self.map, sites)
+        return self._decode(self._prepare(ind), ind.shape[0], sv, "origin")
+
+    def iter_genotypes(self, individuals, block_size: int = 4096
+                       ) -> Iterator[tuple[slice, np.ndarray]]:
+        """Yield ``(site_slice, (n, w) uint8 dosages)`` over all sites in blocks."""
+        ind = self._as_individuals(individuals)
+        block_size = int(block_size)
+        if block_size < 1:
+            raise ValueError("block_size must be positive")
+        prep = self._prepare(ind)
+        return self._iter_blocks(prep, ind.shape[0], block_size)
+
+    def _iter_blocks(self, prep, n, block_size):
+        for s0 in range(0, self.n_sites, block_size):
+            s1 = min(self.n_sites, s0 + block_size)
+            yield slice(s0, s1), self._decode(prep, n, _Sites.range(self.map, s0, s1), "genotypes")
+
+    def allele_freq(self, individuals) -> np.ndarray:
+        """(M,) float64 frequency of allele 1 among the individuals' haplotypes."""
+        ind = self._as_individuals(individuals)
+        if ind.shape[0] == 0:
+            raise ValueError("allele_freq needs at least one individual")
+        total = np.zeros(self.n_sites, dtype=np.int64)
+        block = int(min(65536, max(64, 2**26 // ind.shape[0])))      # about 64 MB per block
+        for sl, x in self.iter_genotypes(ind, block_size=block):
+            total[sl] = x.sum(axis=0, dtype=np.int64)
+        return total / (2.0 * ind.shape[0])
+
+    def untransmitted(self, individuals, parent: str, sites=None) -> np.ndarray:
+        """(n, m) uint8 allele of ``parent`` ('mother' or 'father') that was NOT passed on.
+
+        Computed as the parent's dosage minus the allele the individual received from it.
+        Raises ``ValueError`` for founders, who have no parents in the store.
+        """
+        if parent not in _PARENTS:
+            raise ValueError("parent must be 'mother' or 'father'")
+        k = _PARENTS[parent]
+        ind = self._as_individuals(individuals)
+        par = self._parent_ids(ind, k)
+        if np.any(par < 0):
+            raise ValueError("founders have no parents in the store")
+        sv = _Sites(self.map, sites)
+        dose = self._decode(self._prepare(par), par.shape[0], sv, "genotypes")
+        got = self._decode(self._prepare(ind), ind.shape[0], sv, "haplotypes")[:, k, :]
+        dose -= got
+        return dose
+
+    # -- retention ---------------------------------------------------------------------------
+
+    @abstractmethod
+    def retain(self, generations) -> None:
+        """Drop what this backend can drop, keeping ``generations`` decodable.
+
+        ``generations`` is an int ``k`` (the latest ``k`` generations) or a sequence of
+        generation indices (negative counts from the latest).
+        """
+
+    @abstractmethod
+    def has_genotypes(self, individuals) -> bool:
+        """Whether the genotypes of all the individuals can still be decoded."""
+
+
+# ---------------------------------------------------------------------------------------------
+# Decoding mosaics (shared by MosaicStore and decode_mosaic)
+# ---------------------------------------------------------------------------------------------
+
+def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: str,
+                  founder_block_bytes: int, ident_rows: np.ndarray) -> np.ndarray:
+    """Decode ``what`` ('haplotypes', 'genotypes' or 'origin') for ``n`` output rows.
+
+    ``parts`` lists ``(mosaic, hap_rows (p, 2) int64, out_rows (p,) int64)``: output row
+    ``out_rows[i]`` gets mosaic rows ``hap_rows[i]``. Works in blocks of at most `DECODE_BLOCK`
+    sites; unpacked founders on a site range are read in place, otherwise each block reads only
+    the founder haplotypes its segments use, and at most ``founder_block_bytes`` of them.
+    """
+    m = sv.m
+    if what == "origin":
+        out = np.empty((n, 2, m), dtype=np.int32)
+        if m and n:
+            tix, tsh = _tick_index(sv.ticks)
+            for mos, rows, sel in parts:
+                _k.decode_origin(mos.offsets, mos.left, mos.founder, rows, sel, sv.ticks,
+                                 tix, tsh, out)
+        return out
+    dosage = what == "genotypes"
+    out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
+    if m == 0 or n == 0:
+        return out
+    kern = _k.decode_dosage if dosage else _k.decode_haplotypes
+    k = fh.n_haplotypes
+    direct = not fh.packed and sv.is_range
+    if direct:
+        f_all = fh.block(0, fh.n_sites)
+        width = DECODE_BLOCK
+    else:
+        mark = np.zeros(k, dtype=np.uint8)
+        row_of = np.full(k, -1, dtype=np.int32)
+        bound = max(8, (founder_block_bytes // max(1, k)) // 8 * 8)
+        width = min(DECODE_BLOCK, bound)
+    for c0, c1 in sv.blocks(width):
+        ticks = sv.ticks[c0:c1]
+        tix, tsh = _tick_index(ticks)
+        need = None
+        if direct:
+            f_block, f_col0, rmap = f_all, sv.start + c0, ident_rows
+        else:
+            t_lo, t_hi = int(ticks[0]), int(ticks[-1])
+            for mos, rows, sel in parts:
+                _k.mark_founders(mos.offsets, mos.left, mos.founder, rows, t_lo, t_hi, mark)
+            need = np.flatnonzero(mark)
+            mark[need] = 0
+            if 2 * need.shape[0] > k:
+                need, rmap = None, ident_rows
+            else:
+                rmap = row_of
+                row_of[need] = np.arange(need.shape[0], dtype=np.int32)
+            if sv.is_range:
+                f_block = fh.block(sv.start + c0, sv.start + c1, need)
+            else:
+                f_block = fh.take(sv.idx[c0:c1], need)
+            f_block, f_col0 = _readonly_c(f_block), 0
+        for mos, rows, sel in parts:
+            kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
+                 f_col0, rmap, out, c0)
+        if need is not None:
+            row_of[need] = -1
+    return out
+
+
+def decode_mosaic(map: GenomeMap, founders: FounderHaplotypes, mosaic: Mosaic, sites=None,
+                  founder_block_bytes: int = 2**28) -> np.ndarray:
+    """Alleles of every haplotype of ``mosaic`` at ``sites``: (n_haps, m) uint8.
+
+    For mosaics built outside a store (for example founder haplotypes drawn as mosaics of an
+    ancestral panel): ``mosaic.founder`` indexes the haplotypes of ``founders`` and
+    ``mosaic.left`` is on ``map``'s tick axis.
+    """
+    if map.unlinked:
+        raise ValueError("decode_mosaic needs a linked map")
+    if founders.n_sites != map.n_sites:
+        raise ValueError("founders and map have different numbers of sites")
+    if mosaic.n_segments and (int(mosaic.founder.max()) >= founders.n_haplotypes
+                              or int(mosaic.founder.min()) < 0):
+        raise ValueError("mosaic refers to founder haplotypes that do not exist")
+    sv = _Sites(map, sites)
+    h = mosaic.n_haps
+    pairs = (h + 1) // 2
+    rows = np.minimum(np.arange(2 * pairs, dtype=np.int64), max(h - 1, 0)).reshape(pairs, 2)
+    parts = [(mosaic, rows, np.arange(pairs, dtype=np.int64))] if h else []
+    out = _decode_parts(founders, parts, pairs, sv, "haplotypes", founder_block_bytes,
+                        np.arange(founders.n_haplotypes, dtype=np.int32))
+    return out.reshape(2 * pairs, sv.m)[:h]
+
+
+# ---------------------------------------------------------------------------------------------
+# Mosaic store
+# ---------------------------------------------------------------------------------------------
+
+class MosaicStore(GenomeStore):
+    """Genome store for linked maps: founder haplotypes plus every generation's records.
+
+    Parameters
+    ----------
+    map : GenomeMap (linked)
+    founders : FounderHaplotypes
+    mosaic_cache : int
+        Number of most recent generations whose composed mosaics are kept (>= 1). Older
+        generations are rebuilt on demand, for the requested individuals only, by composing
+        forward from the nearest cached generation (or the founders).
+    founder_block_bytes : int
+        Bound on the unpacked founder alleles held while decoding a block of sites (used when
+        the founders are bit-packed or the sites are scattered).
+    """
+
+    def __init__(self, map: GenomeMap, founders: FounderHaplotypes, mosaic_cache: int = 3,
+                 founder_block_bytes: int = 2**28) -> None:
+        if map.unlinked:
+            raise ValueError("MosaicStore needs a linked map; use DenseStore for unlinked maps")
+        super().__init__(map, founders)
+        self.mosaic_cache = int(mosaic_cache)
+        if self.mosaic_cache < 1:
+            raise ValueError("mosaic_cache must be at least 1")
+        self.founder_block_bytes = int(founder_block_bytes)
+        if self.founder_block_bytes < 1:
+            raise ValueError("founder_block_bytes must be positive")
+        k = founders.n_haplotypes
+        self._identity = Mosaic.identity(k)
+        self._ident_rows = np.arange(k, dtype=np.int32)
+        self._cache: dict[int, Mosaic] = {}
+
+    # -- mosaics -----------------------------------------------------------------------------
+
+    def _available(self, g: int) -> bool:
+        return g == 0 or g in self._cache
+
+    def _generation_mosaic(self, g: int) -> Mosaic:
+        return self._identity if g == 0 else self._cache[g]
+
+    @property
+    def cached_generations(self) -> list[int]:
+        """Generations whose mosaics are currently cached (founders are always available)."""
+        return sorted(self._cache)
+
+    def mosaics(self, individuals) -> Mosaic:
+        """Mosaic of the individuals' haplotypes: rows ``2r, 2r+1`` for the ``r``-th individual."""
+        ind = self._as_individuals(individuals)
+        uids, inv = np.unique(ind, return_inverse=True)
+        mos = self._mosaics_for(uids)
+        return mos.take(_hap_rows(inv.reshape(-1).astype(np.int64)).reshape(-1))
+
+    def _gather(self, ids: np.ndarray, built: dict) -> Mosaic:
+        """Mosaic rows of sorted unique ``ids`` from the cache, the founders or ``built``."""
+        gens = np.searchsorted(self._starts, ids, side="right") - 1
+        pieces = []
+        for g in np.unique(gens):
+            sel = ids[gens == g]
+            if self._available(g):
+                local = sel - self._starts[g]
+                pieces.append(self._generation_mosaic(g).take(_hap_rows(local).reshape(-1)))
+            else:
+                b_ids, b_mos = built[g]
+                local = np.searchsorted(b_ids, sel)
+                pieces.append(b_mos.take(_hap_rows(local).reshape(-1)))
+        return concat(pieces)
+
+    def _mosaics_for(self, ids: np.ndarray) -> Mosaic:
+        """Mosaics of sorted unique ``ids``, rebuilding uncached ancestors as needed."""
+        if ids.size == 0:
+            return Mosaic.identity(0)
+        gens = np.searchsorted(self._starts, ids, side="right") - 1
+        need: dict[int, np.ndarray] = {}
+        for g in np.unique(gens):
+            if not self._available(g):
+                need[int(g)] = ids[gens == g]
+        if need:
+            # walk back: every needed individual needs its parents, down to available ones
+            for g in range(max(need), 0, -1):
+                if g not in need:
+                    continue
+                local = need[g] - self._starts[g]
+                par = np.unique(np.concatenate([self._mother[g][local], self._father[g][local]]))
+                pg = np.searchsorted(self._starts, par, side="right") - 1
+                for gp in np.unique(pg):
+                    if self._available(gp):
+                        continue
+                    gp = int(gp)
+                    new = par[pg == gp]
+                    need[gp] = np.union1d(need[gp], new) if gp in need else new
+            # compose forward, oldest first
+            built: dict[int, tuple[np.ndarray, Mosaic]] = {}
+            for g in sorted(need):
+                ids_g = need[g]
+                local = ids_g - self._starts[g]
+                gam = _hap_rows(local).reshape(-1)
+                t = self._records[g].take(gam)
+                pog = _interleave(self._mother[g][local], self._father[g][local])
+                upar, pidx = np.unique(pog, return_inverse=True)
+                parents = self._gather(upar, built)
+                built[g] = (ids_g, compose(parents, pidx.reshape(-1), t))
+            return self._gather(ids, built)
+        return self._gather(ids, {})
+
+    # -- GenomeStore -------------------------------------------------------------------------
+
+    def _add(self, g: int, pog: np.ndarray, t) -> None:
+        if pog.size:
+            g_lo, g_hi = np.searchsorted(self._starts, [pog.min(), pog.max()], side="right") - 1
+        else:
+            g_lo = g_hi = g - 1
+        if g_lo == g_hi and self._available(int(g_lo)):
+            parents = self._generation_mosaic(int(g_lo))
+            pidx = pog - self._starts[g_lo]
+        else:
+            upar, pidx = np.unique(pog, return_inverse=True)
+            parents = self._mosaics_for(upar)
+            pidx = pidx.reshape(-1)
+        self._cache[g] = compose(parents, pidx, t)
+
+    def _after_add(self, g: int) -> None:
+        for old in [h for h in self._cache if h <= g - self.mosaic_cache]:
+            del self._cache[old]
+
+    def _prepare(self, ind: np.ndarray) -> list:
+        parts = []
+        if ind.size == 0:
+            return parts
+        gens = np.searchsorted(self._starts, ind, side="right") - 1
+        missing = np.zeros(ind.shape[0], dtype=bool)
+        for g in np.unique(gens):
+            sel = np.flatnonzero(gens == g)
+            if self._available(int(g)):
+                local = ind[sel] - self._starts[g]
+                parts.append((self._generation_mosaic(int(g)), _hap_rows(local), sel))
+            else:
+                missing[sel] = True
+        if missing.any():
+            sel = np.flatnonzero(missing)
+            uids, inv = np.unique(ind[sel], return_inverse=True)
+            parts.append((self._mosaics_for(uids), _hap_rows(inv.reshape(-1)), sel))
+        return parts
+
+    def _decode(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
+        return _decode_parts(self.founders, prep, n, sv, what, self.founder_block_bytes,
+                             self._ident_rows)
+
+    def retain(self, generations) -> None:
+        """Drop cached mosaics outside ``generations``; records are kept, so all stay decodable."""
+        keep = self._resolve_generations(generations)
+        for g in [h for h in self._cache if h not in keep]:
+            del self._cache[g]
+
+    def has_genotypes(self, individuals) -> bool:
+        self._as_individuals(individuals)
+        return True
+
+
+# ---------------------------------------------------------------------------------------------
+# Dense store
+# ---------------------------------------------------------------------------------------------
+
+class DenseStore(GenomeStore):
+    """Genome store holding ``(n, 2, M)`` uint8 haplotypes per generation.
+
+    For unlinked maps (where a mosaic compresses nothing) and as the oracle of `MosaicStore`.
+
+    Parameters
+    ----------
+    map : GenomeMap (linked or unlinked)
+    founders : FounderHaplotypes
+    keep_last : int or None
+        After each `add_generation`, free the arrays of all but the latest ``keep_last``
+        generations (default 2: parents stay available). ``None`` keeps everything. On an
+        unlinked map the dropped generations' records go too (they are bit matrices of
+        ``n * M / 4`` bytes); linked records are small and always kept.
+    track_origin : bool
+        Also carry ``(n, 2, M)`` int32 founder haplotype ids, enabling `origin`.
+    """
+
+    def __init__(self, map: GenomeMap, founders: FounderHaplotypes, keep_last: int | None = 2,
+                 track_origin: bool = False) -> None:
+        super().__init__(map, founders)
+        if keep_last is not None:
+            keep_last = int(keep_last)
+            if keep_last < 1:
+                raise ValueError("keep_last must be at least 1 (or None)")
+        self.keep_last = keep_last
+        self.track_origin = bool(track_origin)
+        k, m = founders.n_haplotypes, map.n_sites
+        h0 = np.array(founders.block(0, m), dtype=np.uint8, order="C").reshape(k // 2, 2, m)
+        self._haps: list[np.ndarray | None] = [h0]
+        self._origin: list[np.ndarray | None] | None = None
+        if self.track_origin:
+            o0 = np.empty((k // 2, 2, m), dtype=np.int32)
+            o0[...] = np.arange(k, dtype=np.int32).reshape(k // 2, 2, 1)
+            self._origin = [o0]
+
+    def _available(self, g: int) -> bool:
+        return self._haps[g] is not None
+
+    def _parent_arrays(self, pog: np.ndarray, src: list) -> tuple[np.ndarray, np.ndarray]:
+        g_lo, g_hi = np.searchsorted(self._starts, [pog.min(), pog.max()], side="right") - 1
+        if g_lo == g_hi:
+            if src[g_lo] is None:
+                raise ValueError(f"generation {g_lo} was dropped; its offspring cannot be made")
+            return src[g_lo], pog - self._starts[g_lo]
+        upar, pidx = np.unique(pog, return_inverse=True)
+        gens = np.searchsorted(self._starts, upar, side="right") - 1
+        pieces = []
+        for g in np.unique(gens):
+            if src[g] is None:
+                raise ValueError(f"generation {g} was dropped; its offspring cannot be made")
+            pieces.append(src[g][upar[gens == g] - self._starts[g]])
+        return np.concatenate(pieces), pidx.reshape(-1)
+
+    def _add(self, g: int, pog: np.ndarray, t) -> None:
+        n, m = pog.shape[0] // 2, self.n_sites
+        sources = [self._haps] + ([self._origin] if self.track_origin else [])
+        results = []
+        for src, dtype in zip(sources, (np.uint8, np.int32)):
+            out = np.empty((n, 2, m), dtype=dtype)
+            if n:
+                par, pidx = self._parent_arrays(pog, src)
+                if self.map.unlinked:
+                    _k.dense_apply_unlinked(par, pidx, t.strand_bits, out)
+                else:
+                    _k.dense_apply_linked(par, pidx, t.start, t.offsets, t.switches,
+                                          self.map.ticks, out)
+            results.append(out)
+        self._haps.append(results[0])
+        if self.track_origin:
+            self._origin.append(results[1])
+
+    def _after_add(self, g: int) -> None:
+        if self.keep_last is not None:
+            self._drop(set(range(max(0, g + 1 - self.keep_last), g + 1)))
+
+    def _drop(self, keep: set[int]) -> None:
+        for g in range(self.n_generations):
+            if g not in keep:
+                self._haps[g] = None
+                if self._origin is not None:
+                    self._origin[g] = None
+                if self.map.unlinked:
+                    # strand bit matrices are an eighth of a generation's arrays: drop them too
+                    self._records[g] = None
+
+    def _prepare(self, ind: np.ndarray) -> list:
+        parts = []
+        if ind.size == 0:
+            return parts
+        gens = np.searchsorted(self._starts, ind, side="right") - 1
+        for g in np.unique(gens):
+            g = int(g)
+            if not self._available(g):
+                raise ValueError(f"generation {g} was dropped by retain; its genotypes are gone")
+            sel = np.flatnonzero(gens == g)
+            parts.append((g, ind[sel] - self._starts[g], sel))
+        return parts
+
+    def _decode(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
+        if what == "origin":
+            if not self.track_origin:
+                raise ValueError("this DenseStore was built without track_origin=True")
+            src, dtype, shape = self._origin, np.int32, (n, 2, sv.m)
+        else:
+            src, dtype = self._haps, np.uint8
+            shape = (n, sv.m) if what == "genotypes" else (n, 2, sv.m)
+        out = np.empty(shape, dtype=dtype)
+        for g, local, sel in prep:
+            arr = src[g]
+            if sv.is_range:
+                block = arr[local, :, sv.start:sv.stop]
+            else:
+                block = arr[local[:, None, None], np.arange(2)[None, :, None],
+                            sv.idx[None, None, :]]
+            if what == "genotypes":
+                out[sel] = block[:, 0] + block[:, 1]
+            else:
+                out[sel] = block
+        return out
+
+    def retain(self, generations) -> None:
+        """Free the arrays of every generation not in ``generations`` (irreversible)."""
+        self._drop(self._resolve_generations(generations))
+
+    def has_genotypes(self, individuals) -> bool:
+        ind = self._as_individuals(individuals)
+        gens = np.searchsorted(self._starts, ind, side="right") - 1
+        return all(self._available(int(g)) for g in np.unique(gens))
+
+
+def make_store(map: GenomeMap, founders: FounderHaplotypes, kind: str = "auto",
+               **options) -> GenomeStore:
+    """Build a genome store: ``kind`` is 'auto' (mosaic if linked, dense if unlinked), 'mosaic'
+    or 'dense'; ``options`` go to the store's constructor."""
+    if kind == "auto":
+        kind = "dense" if map.unlinked else "mosaic"
+    if kind == "mosaic":
+        return MosaicStore(map, founders, **options)
+    if kind == "dense":
+        return DenseStore(map, founders, **options)
+    raise ValueError("kind must be 'auto', 'mosaic' or 'dense'")
