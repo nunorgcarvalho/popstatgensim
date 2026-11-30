@@ -97,3 +97,26 @@ def test_greml_on_a_cohort_matches_the_array_call(pop):
     assert r.messages[0].startswith("rdr:") and r.diagnostics["n_used_cohort"] == 300
     with pytest.raises(TypeError, match="cohort"):
         greml(c.phenotype("y"), c.grm(), components=("snp",))
+
+
+def test_pedigree_depth_bounds_the_ancestry_traced():
+    from popstatgensim.estimators._cohort import pedigree_base
+
+    pop = psg.Population(genome=psg.GenomeMap.uniform(200), founders=psg.founders.Independent(n=60),
+                         traits=None, seed=2).run(6)
+    c = pop.cohort()
+    assert pedigree_base(c, 3) == 2 and pedigree_base(c, 6) is None and pedigree_base(c, 5) == 0
+    with pytest.raises(ValueError, match="depth"):
+        pedigree_base(c, 0)
+    pop.add_trait("y", psg.Additive(var=0.5, n_causal=50), psg.Noise(var=0.5))
+    _, _, (shallow,), _, _, _ = cohort_inputs(c, "y", "pedigree")
+    _, _, (deep,), _, _, _ = cohort_inputs(c, "y", "pedigree", depth=6)
+    np.testing.assert_allclose(shallow.K, 2 * c.pedigree_kinship(base_generation=2).toarray())
+    np.testing.assert_allclose(deep.K, 2 * c.pedigree_kinship().toarray())
+    assert np.count_nonzero(shallow.K) < np.count_nonzero(deep.K)    # deeper ties set to zero
+    fs = c.pairs("full_siblings")
+    np.testing.assert_allclose(shallow.K[fs[:, 0], fs[:, 1]], deep.K[fs[:, 0], fs[:, 1]], atol=0.05)
+    r = he(c, "y", components="pedigree", depth=2)
+    assert r.diagnostics["pedigree_depth"] == 2 and "pedigree_depth" not in he(c, "y").diagnostics
+    with pytest.raises(TypeError, match="depth"):
+        he(c.phenotype("y"), c.grm(), depth=2)

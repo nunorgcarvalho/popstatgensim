@@ -185,11 +185,13 @@ def he(
     chunk_rows: int | None = None,
     components: Sequence[str] | str | None = None,
     pcs: int = 0,
+    depth: int = 3,
 ) -> EstimateResult:
     """Haseman-Elston regression of one phenotype on one or several GRMs.
 
-    Also ``he(cohort, trait, components=("snp",), covariates=None, pcs=0, truth=None, ...)``,
-    building the relationship matrices from a `Cohort` exactly as `greml` does.
+    Also ``he(cohort, trait, components=("snp",), covariates=None, pcs=0, truth=None,
+    depth=3, ...)``, building the relationship matrices from a `Cohort` exactly as `greml` does
+    (``depth``: generations of ancestry the ``"pedigree"`` matrix traces).
 
     Parameters
     ----------
@@ -231,13 +233,13 @@ def he(
     from ._cohort import is_cohort
 
     if is_cohort(y):
-        from .greml import _on_cohort
+        from ._cohort import on_cohort
 
-        return _on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
-                          diagonal=diagonal, se=se, n_blocks=n_blocks, groups=groups,
-                          chunk_rows=chunk_rows)
-    if components is not None or pcs:
-        raise TypeError("components= and pcs= are used with he(cohort, trait, ...)")
+        return on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
+                         depth=depth, diagonal=diagonal, se=se, n_blocks=n_blocks, groups=groups,
+                         chunk_rows=chunk_rows)
+    if components is not None or pcs or depth != 3:
+        raise TypeError("components=, pcs= and depth= are used with he(cohort, trait, ...)")
     if se not in ("sandwich", "jackknife"):
         raise ValueError(f"se must be 'sandwich' or 'jackknife', got {se!r}")
     if is_grmset(grms):

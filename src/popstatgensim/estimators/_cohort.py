@@ -9,8 +9,12 @@ Components
 ``"snp"``       genomic GRM of the cohort's genotypes (`Cohort.grm`), label ``snp``
 ``"ibd"``       twice the exact realized kinship since the founders (`Cohort.ibd_kinship`),
                 label ``ibd`` (needs a mosaic store)
-``"pedigree"``  twice the expected pedigree kinship (`Cohort.pedigree_kinship`, relative to the
-                founders), label ``pedigree``
+``"pedigree"``  twice the expected pedigree kinship (`Cohort.pedigree_kinship`), label
+                ``pedigree``, tracing ``depth`` generations of ancestry above the cohort's
+                earliest generation (default 3, enough for every relationship of kinship
+                >= 1/64: second cousins share great-grandparents). Ancestors further up are
+                treated as unrelated founders, so relatedness through them counts as zero and
+                the matrix stays sparse in deep pedigrees.
 ``"rdr"``       the three relatedness-disequilibrium matrices (`cohort.grm.rdr_grms`), labels
                 ``o`` (offspring), ``p`` (parental) and ``op`` (cross); uses the members whose
                 parents have genotypes, and every other matrix is then built on them too
@@ -41,9 +45,14 @@ import numpy as np
 
 from ..core.errors import MissingDataError
 
-__all__ = ["COMPONENTS", "is_cohort", "cohort_inputs", "cohort_truth"]
+__all__ = ["COMPONENTS", "DEFAULT_DEPTH", "is_cohort", "cohort_inputs", "cohort_truth",
+           "on_cohort", "pedigree_base"]
 
 COMPONENTS = ("snp", "ibd", "pedigree", "rdr")
+
+#: Generations of ancestry the pedigree matrix traces by default: kinship >= 1/64 (second
+#: cousins, whose closest common ancestors are great-grandparents) is captured.
+DEFAULT_DEPTH = 3
 
 
 def is_cohort(x: Any) -> bool:
@@ -69,7 +78,18 @@ def _split(trait: str) -> tuple[str, str | None]:
     return t, (c or None)
 
 
-def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0):
+def pedigree_base(cohort, depth: int) -> int | None:
+    """Base generation for ``depth`` generations of ancestry above the cohort's earliest
+    generation (None when that reaches the founders)."""
+    depth = int(depth)
+    if depth < 1:
+        raise ValueError(f"depth must be >= 1 generation, got {depth}")
+    base = min(cohort.generations) - depth - 1
+    return None if base < 0 else base
+
+
+def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
+                  depth: int = DEFAULT_DEPTH):
     """``(cohort used, y, list of GRM, covariates or None, components, messages)``."""
     from ..cohort.records import GRM
 
@@ -89,7 +109,9 @@ def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0)
         elif comp == "ibd":
             grms.append(GRM(2.0 * used.ibd_kinship().toarray(), 0, used.idx, "ibd"))
         elif comp == "pedigree":
-            grms.append(GRM(2.0 * used.pedigree_kinship().toarray(), 0, used.idx, "pedigree"))
+            base = pedigree_base(used, depth)
+            grms.append(GRM(2.0 * used.pedigree_kinship(base_generation=base).toarray(), 0,
+                            used.idx, "pedigree"))
         else:
             grms.extend(rdr)
     y = used.phenotype(t, c)
@@ -134,3 +156,27 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     var_op = float(2.0 * sum(T.covariance(f"{t}.A_total", a) for a in P))
     out.update(var_p=var_p, h2_p=var_p / var_y, var_op=var_op, h2_op=var_op / var_y)
     return out
+
+
+def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs: int = 0,
+              depth: int = DEFAULT_DEPTH, **kwargs):
+    """``fn(y, grms, ...)`` on a cohort's phenotype and relationship matrices (``greml``,
+    ``he``), with the truth attached (module docstring)."""
+    import time
+
+    t0 = time.time()
+    used, y, grms, X, comps, messages = cohort_inputs(
+        cohort, trait, ("snp",) if components is None else components, covariates, pcs, depth)
+    t_build = time.time() - t0
+    if truth is None:
+        truth = cohort_truth(used, trait, comps, [g.label for g in grms])
+    elif truth is False:
+        truth = None
+    res = fn(y, grms, covariates=X, truth=truth, **kwargs)
+    res.messages[:0] = messages
+    res.timing["relationship_matrices"] = t_build
+    res.diagnostics.update(trait=trait, components=[g.label for g in grms], n_cohort=cohort.n,
+                           n_used_cohort=used.n)
+    if "pedigree" in comps:
+        res.diagnostics["pedigree_depth"] = int(depth)
+    return res
