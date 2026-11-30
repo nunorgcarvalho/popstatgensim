@@ -292,10 +292,13 @@ class Unions:
     """One row per mating (a mother, a father, the generation of their offspring)."""
     mother, father: np.ndarray       # (u,) int64
     generation: np.ndarray           # (u,) int32: generation index of the offspring
-    n_offspring: np.ndarray          # (u,) int32
+    n_offspring: np.ndarray          # (u,) int32; unions with 0 offspring are kept
+    round: np.ndarray                # (u,) int32: matching round that formed the union (0 = first)
 ```
 
-Full siblings share a `union`; maternal half siblings share `mother` but not `union`. The pedigree
+Unions without offspring keep their row (step and half-sibling paths run through them), and the
+matching round is recorded because mate correlations are not pooled across rounds. Full siblings
+share a `union`; maternal half siblings share `mother` but not `union`. The pedigree
 *is* `Individuals.mother` / `.father`; `population/pedigree.py` builds traversal structures on it.
 
 ### 4.8 Trait values (`traits/engine.py`, storage part)
