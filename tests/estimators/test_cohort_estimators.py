@@ -1,0 +1,99 @@
+"""greml(cohort, trait, components=...) and he(cohort, ...): matrices, phenotypes and truth."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+from helpers.populations import falconer_available
+
+import popstatgensim as psg
+from popstatgensim.cohort import GRM
+from popstatgensim.estimators import greml, he
+from popstatgensim.estimators._cohort import cohort_inputs, cohort_truth
+
+
+@pytest.fixture(scope="module")
+def pop():
+    arch = psg.Architecture()
+    arch.trait("y", psg.Additive(var=0.5, n_causal=300), psg.Noise(var=0.5))
+    arch.trait("z", psg.Additive(var=0.4, n_causal=300), psg.ParentalGenetic(var=0.2, n_causal=300),
+               psg.Noise(var=0.4))
+    arch.trait("v", psg.Additive(var=0.4, n_causal=100), psg.Transmission(source="v", coef=0.2),
+               psg.Noise(var=0.4))
+    arch.trait("d", psg.Additive(var=0.4, n_causal=100), psg.Noise(var=0.6),
+               link=psg.Threshold(prevalence=0.2))
+    return psg.Population(genome=psg.GenomeMap.uniform(1500, n_chrom=3, morgans=3.0),
+                          founders=psg.founders.Independent(n=300), traits=arch, seed=4).run(2)
+
+
+def test_inputs_build_each_component(pop):
+    c = pop.cohort(generations=[-2, -1])
+    used, y, grms, X, comps, msgs = cohort_inputs(c, "y", ("snp", "ibd", "pedigree"), "sex")
+    assert used is c and comps == ("snp", "ibd", "pedigree") and msgs == []
+    np.testing.assert_array_equal(y, c.phenotype("y"))
+    assert [g.label for g in grms] == ["snp", "ibd", "pedigree"]
+    assert all(isinstance(g, GRM) and np.array_equal(g.individuals, c.idx) for g in grms)
+    np.testing.assert_array_equal(grms[0].K, c.grm().K)
+    np.testing.assert_allclose(grms[1].K, 2 * c.ibd_kinship().toarray())
+    np.testing.assert_allclose(grms[2].K, 2 * c.pedigree_kinship().toarray())
+    np.testing.assert_array_equal(X[:, 0], c.attr("sex"))
+    whole = pop.cohort(generations=[0, 1])
+    used, y, grms, _, _, msgs = cohort_inputs(whole, "z.A", "rdr")
+    assert used.generations == [1] and [g.label for g in grms] == ["o", "p", "op"]
+    assert "300 of 600 members lack parents" in msgs[0]
+    np.testing.assert_array_equal(y, used.phenotype("z", "A"))
+    for bad in ((), ("snp", "snp"), ("gcta",)):
+        with pytest.raises(ValueError):
+            cohort_inputs(c, "y", bad)
+    with pytest.raises(TypeError):
+        cohort_inputs(c, 3, "snp")
+
+
+def test_truth_rules(pop):
+    c = pop.cohort()
+    T = c.truth()
+    h2 = T.var_A["y"] / T.var_y["y"]
+    assert cohort_truth(c, "y", ("snp",), ["snp"]) == {"h2": h2, "var_snp": T.var_A["y"], "h2_snp": h2}
+    assert cohort_truth(c, "y", ("snp", "ibd"), ["snp", "ibd"]) == {"h2": h2}
+    assert cohort_truth(c, "d", ("snp",), ["snp"]) is None              # liability scale
+    assert cohort_truth(c, "y.A", ("snp",), ["snp"]) is None
+    assert cohort_truth(c, "y", ("rdr", "snp"), ["o", "p", "op", "snp"]) is None
+    z = cohort_truth(c, "z", ("rdr",), ["o", "p", "op"])
+    vy = T.var_y["z"]
+    assert z["var_o"] == pytest.approx(T.var_A["z"])
+    assert z["var_p"] == pytest.approx(T.var["z.A_par"])
+    assert z["var_op"] == pytest.approx(2 * T.covariance("z.A_total", "z.A_par"))
+    assert z["h2_p"] == pytest.approx(z["var_p"] / vy)
+    y = cohort_truth(c, "y", ("rdr",), ["o", "p", "op"])
+    assert y["var_p"] == 0.0 and y["var_op"] == 0.0
+    assert set(cohort_truth(c, "v", ("rdr",), ["o", "p", "op"])) == {"var_o", "h2_o"}
+
+
+def test_he_on_a_cohort_matches_the_array_call(pop):
+    c = pop.cohort()
+    a = he(c, "y", covariates="sex")
+    b = he(c.phenotype("y"), c.grm(), covariates=c.design("sex"))
+    for k in b.params:
+        assert a.params[k] == pytest.approx(b.params[k])
+    assert a.truth["h2_snp"] == pytest.approx(c.truth().h2["y"])
+    assert a.diagnostics["trait"] == "y" and a.diagnostics["components"] == ["snp"]
+    assert "relationship_matrices" in a.timing
+    assert he(c, "y", truth=False).truth is None
+    assert he(c, "y", truth={"h2": 0.5}).truth == {"h2": 0.5}
+    with pytest.raises(TypeError, match="cohort"):
+        he(c.phenotype("y"), c.grm(), components=("snp",))
+
+
+@pytest.mark.skipif(not falconer_available(), reason="Falconer is not installed")
+def test_greml_on_a_cohort_matches_the_array_call(pop):
+    c = pop.cohort()
+    a = greml(c, "y", components=("snp",), covariates="sex")
+    b = greml(c.phenotype("y"), [c.grm()], covariates=c.design("sex"))
+    for k in b.params:
+        assert a.params[k] == pytest.approx(b.params[k], rel=1e-8)
+    assert set(a.truth) == {"h2", "var_snp", "h2_snp"}
+    r = greml(pop.cohort(generations=[0, 1]), "z", components="rdr")
+    assert {"var_o", "var_p", "var_op", "var_e"} <= set(r.params)
+    assert r.messages[0].startswith("rdr:") and r.diagnostics["n_used_cohort"] == 300
+    with pytest.raises(TypeError, match="cohort"):
+        greml(c.phenotype("y"), c.grm(), components=("snp",))
