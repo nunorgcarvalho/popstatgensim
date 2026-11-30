@@ -1,0 +1,203 @@
+"""Effect-size sampling and calibration for the genetic components (design section 7.1).
+
+Per-allele effects are sampled and calibrated once, against the founders' reference frequencies
+``p0``, and never change afterwards. For a correlated set of components (a single component is a
+set of one) drawn from the stream ``set.stream``:
+
+1. **Candidate sites**: ``sites`` (default all) with reference MAF ``min(p0, 1 - p0) > maf_min``.
+2. **Causal sites**: ``n_causal`` of them (a count, or a fraction of the candidates rounded and at
+   least 1; default all), uniformly without replacement, sorted. Shared by the set's members.
+3. **Standardized draws** ``beta`` (one column per member), unit variance and correlation matrix
+   ``set.corr``: ``beta = sqrt(W) Z`` with ``Z ~ N(0, corr)`` per site and a scale ``W`` shared
+   by the members at a site (``W = 1`` for ``"normal"``, ``Exp(1)`` for ``"laplace"``, the
+   normalized component variance for a mixture). ``"equal"``: ``beta = 1``;
+   ``"equal_symmetric"``: ``beta = 1`` with floor(m/2) random entries set to -1.
+4. **Frequency dependence**: ``b0_j = beta_j s_j^(alpha/2)`` with ``s_j = 2 p0_j (1 - p0_j)``,
+   so ``Var(b_j)`` is proportional to ``s_j^alpha``.
+5. **Calibration** ``b = c b0`` with, for genic weights ``v_j`` (the variance of the component's
+   genotype term at ``p0``; ``2 p0 (1 - p0)`` for ``Additive``):
+
+   - ``"genic"``:    ``c^2 = var / sum_j v_j b0_j^2``           (genic variance exactly ``var``)
+   - ``"realized"``: ``c^2 = var / Var_founders(component with b0)``  (exact in the founders)
+   - ``"none"``:     ``c^2 = var / sum_j v_j s_j^alpha``        (``var`` in expectation over draws)
+
+Draw order within a set's stream: causal sites, then the scales ``W`` (or signs), then ``Z``.
+"""
+
+from __future__ import annotations
+
+import numpy as np
+
+from .architecture import CorrelatedSet
+from .components.genetic import GeneticComponent
+
+__all__ = ["candidate_sites", "causal_count", "standardized_draws", "frequency_scale",
+           "calibration_factor", "sample_set", "explicit_effects", "founder_variance"]
+
+#: Bytes of founder dosages decoded at once by `founder_variance`.
+_FOUNDER_BLOCK_BYTES = 2**26
+
+
+def candidate_sites(n_sites: int, p0: np.ndarray, sites=None, maf_min: float = 0.0) -> np.ndarray:
+    """Sorted int64 indices of the sites a causal set may use.
+
+    Parameters
+    ----------
+    n_sites : int
+    p0 : (M,) float64 reference frequencies
+    sites : (M,) bool mask, int index array, or None (all)
+    maf_min : float
+        Keep sites with ``min(p0, 1 - p0) > maf_min``.
+    """
+    if sites is None:
+        idx = np.arange(n_sites, dtype=np.int64)
+    elif sites.dtype == np.bool_:
+        if sites.shape != (n_sites,):
+            raise ValueError(f"a sites mask must have shape ({n_sites},), got {sites.shape}")
+        idx = np.flatnonzero(sites).astype(np.int64)
+    else:
+        idx = np.unique(sites).astype(np.int64)
+        if idx.size and idx[-1] >= n_sites:
+            raise ValueError(f"site index {idx[-1]} out of range for {n_sites} sites")
+    maf = np.minimum(p0[idx], 1.0 - p0[idx])
+    return idx[maf > maf_min]
+
+
+def causal_count(n_causal, n_candidates: int, who: str) -> int:
+    """Resolve ``n_causal`` (count, fraction or None) against the number of candidates."""
+    if n_candidates == 0:
+        raise ValueError(f"{who}: no candidate causal sites (check sites and maf_min)")
+    if n_causal is None:
+        return n_candidates
+    if isinstance(n_causal, float):
+        return max(1, int(round(n_causal * n_candidates)))
+    if n_causal > n_candidates:
+        raise ValueError(f"{who}: n_causal={n_causal} exceeds the {n_candidates} candidate sites")
+    return int(n_causal)
+
+
+def standardized_draws(rng: np.random.Generator, m: int, dist, corr: np.ndarray) -> np.ndarray:
+    """(m, k) unit-variance draws with correlation ``corr`` across columns (see module notes)."""
+    k = corr.shape[0]
+    if dist == "equal":
+        return np.ones((m, k))
+    if dist == "equal_symmetric":
+        signs = np.ones(m)
+        signs[rng.permutation(m)[: m // 2]] = -1.0
+        return np.repeat(signs[:, None], k, axis=1)
+    if dist == "normal":
+        w = None
+    elif dist == "laplace":
+        w = rng.exponential(1.0, m)                   # Laplace = N(0, 1) scaled by sqrt(Exp(1))
+    else:                                             # ("mixture", weights, variances)
+        weights, variances = np.asarray(dist[1]), np.asarray(dist[2])
+        cls = rng.choice(weights.size, size=m, p=weights / weights.sum())
+        w = variances[cls] / float(weights @ variances)
+    lam, vec = np.linalg.eigh(corr)
+    root = vec * np.sqrt(np.clip(lam, 0.0, None))     # corr = root @ root.T
+    z = rng.standard_normal((m, k)) @ root.T
+    return z if w is None else np.sqrt(w)[:, None] * z
+
+
+def frequency_scale(p0: np.ndarray, alpha: float) -> np.ndarray:
+    """``[2 p0 (1 - p0)]^(alpha / 2)`` at the given sites (all polymorphic)."""
+    return (2.0 * p0 * (1.0 - p0)) ** (alpha / 2.0)
+
+
+def founder_variance(comp: GeneticComponent, sites: np.ndarray, b: np.ndarray, haplotypes,
+                     p0: np.ndarray) -> float:
+    """Variance of the component with effects ``b`` at ``sites`` in the founders (np.var).
+
+    Uses ``comp.founder_term``; parental components use the founders' own genotypes as
+    stand-ins for parents (see :class:`ParentalGenetic`).
+    """
+    if haplotypes is None:
+        raise ValueError("calibrate='realized' needs the founder haplotypes (founders.haplotypes)")
+    k = haplotypes.n_haplotypes
+    g = np.zeros(k // 2)
+    width = max(1, _FOUNDER_BLOCK_BYTES // max(k, 1))
+    factor = 1.0
+    for s0 in range(0, sites.size, width):
+        sl = slice(s0, s0 + width)
+        h = haplotypes.take(sites[sl])
+        x = h[0::2].astype(np.int64) + h[1::2]
+        term, factor = comp.founder_term(x, p0[sites[sl]])
+        g += term @ b[sl]
+    return factor * float(np.var(g))
+
+
+def calibration_factor(comp: GeneticComponent, who: str, sites: np.ndarray, b0: np.ndarray,
+                       p0: np.ndarray, haplotypes=None, alpha: float | None = None) -> float:
+    """The factor ``c`` with ``b = c b0`` (see the module notes); ``var=None`` gives 1."""
+    if comp.var is None:
+        return 1.0
+    if comp.var == 0:
+        return 0.0
+    p = p0[sites]
+    if comp.calibrate == "genic":
+        denom = float(comp.genic_weight(p) @ (b0 * b0))
+    elif comp.calibrate == "realized":
+        denom = founder_variance(comp, sites, b0, haplotypes, p0)
+    else:
+        denom = float(comp.genic_weight(p) @ (2.0 * p * (1.0 - p)) ** alpha)
+    if not denom > 0:
+        raise ValueError(f"{who}: cannot calibrate to var={comp.var} with calibrate="
+                         f"{comp.calibrate!r}: the uncalibrated variance is {denom}")
+    return float(np.sqrt(comp.var / denom))
+
+
+def sample_set(cset: CorrelatedSet, comps: list[GeneticComponent], p0: np.ndarray,
+               rng: np.random.Generator, haplotypes=None) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+    """Causal sites and per-allele effects of every member of a correlated set.
+
+    Returns ``{label: (sites int64, b float64)}``; members share the ``sites`` array.
+    """
+    who = " + ".join(cset.members)
+    cand = candidate_sites(p0.shape[0], p0, cset.sites, cset.maf_min)
+    m = causal_count(cset.n_causal, cand.size, who)
+    if m == cand.size:
+        sites = cand.copy()
+    else:
+        sites = np.sort(rng.choice(cand, size=m, replace=False)).astype(np.int64)
+    sites.setflags(write=False)
+    beta = standardized_draws(rng, m, cset.dist, cset.corr)
+    out = {}
+    for col, (label, comp) in enumerate(zip(cset.members, comps)):
+        b0 = beta[:, col] * frequency_scale(p0[sites], comp.alpha)
+        b = calibration_factor(comp, label, sites, b0, p0, haplotypes, comp.alpha) * b0
+        b.setflags(write=False)
+        out[label] = (sites, b)
+    return out
+
+
+def explicit_effects(comp: GeneticComponent, label: str, p0: np.ndarray,
+                     haplotypes=None) -> tuple[np.ndarray, np.ndarray]:
+    """Sites and effects of a component with explicit ``effects`` (rescaled when ``var`` is set).
+
+    A full-length vector makes its nonzero entries causal (restricted to a ``sites`` mask if
+    given); a vector as long as an index array ``sites`` gives the effects at those sites.
+    """
+    n = p0.shape[0]
+    e = np.asarray(comp.effects, dtype=np.float64)
+    s = comp.sites
+    if s is None or s.dtype == np.bool_:
+        if e.shape != (n,):
+            raise ValueError(f"{label}: explicit effects must have one entry per site ({n}), "
+                             f"got {e.shape[0]} (or pair them with an index array sites=)")
+        keep = e != 0
+        if s is not None:
+            if s.shape != (n,):
+                raise ValueError(f"{label}: a sites mask must have shape ({n},)")
+            keep &= s
+        sites = np.flatnonzero(keep).astype(np.int64)
+        b0 = e[sites]
+    else:
+        order = np.argsort(s, kind="stable")
+        sites = s[order].astype(np.int64)
+        if sites.size and sites[-1] >= n:
+            raise ValueError(f"{label}: site index {sites[-1]} out of range for {n} sites")
+        b0 = e[order]
+    b = calibration_factor(comp, label, sites, b0, p0, haplotypes) * b0
+    sites.setflags(write=False)
+    b.setflags(write=False)
+    return sites, b
