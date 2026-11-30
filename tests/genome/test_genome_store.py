@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from genome_reference import ref_dense_linked, ref_dense_unlinked, strand_at
+from helpers.genome_reference import ref_dense_linked, ref_dense_unlinked, strand_at
 
 from popstatgensim.genome import (
     DenseStore,

@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from genome_reference import (
+from helpers.genome_reference import (
     lists_to_arrays,
     mosaic_lists,
     random_minimal_mosaic,

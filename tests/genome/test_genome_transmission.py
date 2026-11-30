@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from genome_reference import ref_assemble, strand_at, strand_at_fast
+from helpers.genome_reference import ref_assemble, strand_at, strand_at_fast
 
 from popstatgensim.genome import (
     GenomeMap,
