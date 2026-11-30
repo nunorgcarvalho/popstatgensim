@@ -13,12 +13,14 @@ output is one matrix per chromosome) and one ``(n, n)`` float32 block product, p
 
 from __future__ import annotations
 
+import math
+
 import numpy as np
 
 from .genotypes import as_view
 from .records import GRM
 
-__all__ = ["grm", "grm_matrix", "rdr_grms"]
+__all__ = ["dgrm", "grm", "grm_matrix", "rdr_grms"]
 
 #: Rows symmetrized per step when filling the lower triangle (bounds the temporary).
 _SYM_CHUNK = 2048
@@ -252,3 +254,110 @@ def rdr_grms(view, mother, father, *, block_size: int | None = None, dtype=np.fl
         raise ValueError("the offspring view repeats individuals; a GRM needs distinct rows")
     return [GRM(K.astype(dtype, copy=False), M, ind, lab)
             for K, lab in zip((Koo, Kpp, Kop), labels)]
+
+
+def dgrm(view, *, method: str = "genome_wide", grm=None, block_size: int | None = None,
+         dtype=np.float64, label: str = "dgrm"):
+    """The assortative-mating disequilibrium relationship matrix (DGRM) of a genotype view.
+
+    The alpha's ``Population.get_DGRM`` (``alpha_inventory.md`` section 4). Under assortative
+    mating, causal variants become correlated across the genome (gametic-phase disequilibrium),
+    which adds to ``Var(g)`` a term that no ordinary GRM captures; the DGRM is the relationship
+    matrix of that term, used as a second variance component next to the GRM (DGREML). This is
+    *not* a dominance relationship matrix.
+
+    Both methods start from the GRM ``K = Z Zᵀ / M`` (`grm`: in-sample binomial
+    standardization ``(x - 2p) / sqrt(2p(1-p))`` over the ``M`` polymorphic sites, which is the
+    alpha's ``std_method="binomial"`` default; the observed-SD standardization is not offered,
+    since AM inflates the per-site genotype variance it would divide by):
+
+    - ``"genome_wide"``: ``H = K K - (n / M) K`` and ``D = H / (tr(H) / n)``, so the mean
+      diagonal is 1.
+    - ``"between_chroms"`` (the construction of the authors' ``makeDGRM.cpp``): with
+      ``S_c = Z_c Z_cᵀ`` the cross-product of chromosome ``c``'s standardized genotypes and
+      ``S = Σ_c S_c = M K``, ``B = (S S - Σ_c S_c S_c) / (n M²)`` keeps only products of sites
+      on different chromosomes (so linkage disequilibrium within a chromosome does not enter),
+      and ``D = (1 - Σ_c π_c²) / mean(diag B) · B`` with ``π_c = M_c / M`` the share of
+      polymorphic sites on chromosome ``c``.
+
+    The result is symmetrized, ``(D + Dᵀ) / 2``.
+
+    Parameters
+    ----------
+    view : GenotypeView or cohort
+    method : {"genome_wide", "between_chroms"}
+    grm : GRM, optional
+        The view's GRM if already computed (``"genome_wide"`` only; its rows must be the
+        view's individuals).
+    block_size : int, optional
+    dtype : numpy dtype
+        Of the returned matrix (computation is float64).
+    label : str
+
+    Returns
+    -------
+    GRM
+        ``K`` (n, n) the DGRM, ``n_sites`` the polymorphic sites used, labelled ``label``.
+
+    Raises
+    ------
+    ValueError
+        For an unknown method, a normalization of (numerically) zero, or ``"between_chroms"``
+        on a view with sites on fewer than two chromosomes (an unlinked map has one nominal
+        chromosome).
+
+    Notes
+    -----
+    Memory: three ``(n, n)`` float64 matrices for ``"genome_wide"``; ``"between_chroms"`` holds
+    ``S``, ``Σ_c S_c S_c`` and one ``S_c`` at a time, then ``S S``.
+    """
+    view = as_view(view)
+    method = str(method).strip().lower()
+    n = view.n
+    if method == "genome_wide":
+        if grm is not None:
+            if not np.array_equal(np.asarray(grm.individuals), view.individuals):
+                raise ValueError("grm must have the view's individuals, in order")
+            K, M = np.asarray(grm.K, dtype=np.float64), int(grm.n_sites)
+        else:
+            K, M = grm_matrix(view, block_size=block_size)
+        H = K @ K
+        H -= (n / M) * K
+        C = float(np.trace(H)) / n
+        if math.isclose(C, 0.0, abs_tol=1e-12):
+            raise ValueError("DGRM normalization constant tr(H)/n is (numerically) zero")
+        D = H / C
+    elif method == "between_chroms":
+        if grm is not None:
+            raise ValueError("grm= is only used by method='genome_wide'")
+        bounds = view.chrom_bounds
+        if bounds.size < 3:
+            raise ValueError("method='between_chroms' needs sites on at least two chromosomes")
+        p = np.asarray(view.freq)
+        S = np.zeros((n, n))
+        W = np.zeros((n, n))
+        m_c = []
+        for a, b in zip(bounds[:-1], bounds[1:]):
+            pa = p[a:b]
+            mk = int(np.sum((pa > 0) & (pa < 1)))
+            if mk == 0:
+                continue
+            Kc, mk = grm_matrix(view.subset(sites=np.arange(a, b)), block_size=block_size)
+            Sc = Kc * mk
+            S += Sc
+            W += Sc @ Sc
+            m_c.append(mk)
+        if len(m_c) < 2:
+            raise ValueError("method='between_chroms' needs polymorphic sites on two chromosomes")
+        M = int(sum(m_c))
+        B = (S @ S - W) / (n * float(M) ** 2)
+        del W, S
+        b_bar = float(np.trace(B)) / n
+        if math.isclose(b_bar, 0.0, abs_tol=1e-12):
+            raise ValueError("between-chromosome DGRM normalization is (numerically) zero")
+        pi = np.asarray(m_c, dtype=np.float64) / M
+        D = ((1.0 - float(np.sum(pi * pi))) / b_bar) * B
+    else:
+        raise ValueError(f"method must be 'genome_wide' or 'between_chroms', got {method!r}")
+    D = 0.5 * (D + D.T)
+    return GRM(D.astype(dtype, copy=False), M, view.individuals, label)
