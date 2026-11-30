@@ -16,6 +16,7 @@ from __future__ import annotations
 import numpy as np
 
 from .genotypes import as_view
+from .records import GRM
 
 __all__ = ["grm", "grm_matrix"]
 
@@ -162,8 +163,6 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
     only) and added into a float64 accumulator, so rounding stays at float32 precision within
     one block of a few thousand sites and float64 across blocks.
     """
-    from .records import GRM  # TODO: module level once records.py is on beta
-
     view = as_view(view)
     if not loco:
         K, m = grm_matrix(view, alpha=alpha, block_size=block_size)

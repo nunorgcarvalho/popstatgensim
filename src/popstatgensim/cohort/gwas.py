@@ -34,6 +34,7 @@ from dataclasses import dataclass
 import numpy as np
 
 from .genotypes import GenotypeView, as_view, default_block_size
+from .records import SumStats
 
 __all__ = ["gwas", "gwas_arrays", "TrioSumStats"]
 
@@ -55,8 +56,8 @@ class TrioSumStats:
         Sampling covariance of the direct and parental estimates at each site.
     """
 
-    direct: object
-    parental: object
+    direct: SumStats
+    parental: SumStats
     cov: np.ndarray
 
     @property
@@ -255,8 +256,6 @@ def gwas(view, y, *, covariates=None, design: str = "population", family=None, m
         ``beta``/``se`` are per allele ``"A"``; ``n`` is the number of individuals used and
         ``freq`` the frequency of ``"A"`` among them.
     """
-    from .records import SumStats  # TODO: module level once records.py is on beta
-
     view = as_view(view)
     res = gwas_arrays(view, y, covariates=covariates, design=design, family=family,
                       mother=mother, father=father, block_size=block_size)

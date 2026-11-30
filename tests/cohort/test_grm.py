@@ -69,7 +69,9 @@ def test_loco_needs_two_chromosomes(view):
 
 
 def test_symmetrize_upper_chunks(monkeypatch):
-    import popstatgensim.cohort.grm as g
+    import importlib
+
+    g = importlib.import_module("popstatgensim.cohort.grm")    # the package's `grm` is the function
 
     monkeypatch.setattr(g, "_SYM_CHUNK", 3)
     rng = np.random.default_rng(0)

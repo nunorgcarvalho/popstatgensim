@@ -16,6 +16,7 @@ from __future__ import annotations
 import numpy as np
 
 from .genotypes import as_view, default_block_size
+from .records import LDBlocks, LDScores
 
 __all__ = ["ld_scores", "ld_scores_arrays", "ld_blocks", "block_bounds", "MAX_BLOCK_SITES"]
 
@@ -135,8 +136,6 @@ def ld_scores(view, *, window_cm: float = 1.0, annot=None, block_size: int | Non
     Memory: the standardized block plus the columns of the earlier sites still in the window
     (``n x (block + window width)`` float64), and the ``(block, block + window)`` correlations.
     """
-    from .records import LDScores  # TODO: module level once records.py is on beta
-
     view = as_view(view)
     res = ld_scores_arrays(view, window_cm=window_cm, annot=annot, block_size=block_size)
     l2 = res["l2"] if np.ndim(annot) != 1 else res["l2"][:, 0]
@@ -217,8 +216,6 @@ def ld_blocks(view, *, block_cm: float | None = 1.0, boundaries=None,
         Pearson correlation of the block's dosages with unit diagonal (monomorphic sites: zero
         off the diagonal). ``freq`` is the view's allele-``"A"`` frequency, ``n_ref = n``.
     """
-    from .records import LDBlocks  # TODO: module level once records.py is on beta
-
     view = as_view(view)
     bounds = block_bounds(view, block_cm=block_cm, boundaries=boundaries, max_sites=max_sites)
     blocks = []
