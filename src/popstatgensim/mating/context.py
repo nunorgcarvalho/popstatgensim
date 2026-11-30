@@ -75,18 +75,32 @@ class MatingContext:
 
     @classmethod
     def from_tables(cls, individuals, streams: Streams, *, values=None, structure=None,
-                    unions=None, parents_generation: int = -1, pedigree=None) -> "MatingContext":
+                    unions=None, parents_generation: int = -1, pedigree=None,
+                    birth_deme=None) -> "MatingContext":
         """Context for mating one generation of an :class:`Individuals` table.
 
         The adults are generation ``parents_generation`` (default: the latest). With a
         ``structure``, each adult's mating deme is drawn from its birth deme's migration row
         with the stream ``("migration", g)``, ``g`` the offspring generation, and the deme sizes
         come from the structure. Without one, the population is one deme and keeps its size.
+
+        ``birth_deme`` (one entry per adult) overrides the table's ``deme`` column as the birth
+        deme the structure sees: the population passes the adults' demes renumbered onto a new
+        structure when the structure changes between runs (see ``Population.run``'s
+        ``deme_map``).
         """
         rows = individuals.generation_slice(parents_generation)
         idx = np.arange(rows.start, rows.stop, dtype=np.int64)
         g = int(individuals.generation[rows.start]) + 1
-        birth = np.asarray(individuals.deme[rows])
+        if birth_deme is None:
+            birth = np.asarray(individuals.deme[rows])
+        else:
+            birth = np.asarray(birth_deme)
+            if birth.shape != (idx.size,) or (birth.size and birth.dtype.kind not in "iu"):
+                raise ValueError(f"birth_deme must be an integer array with one entry per adult "
+                                 f"({idx.size})")
+            if birth.size and birth.min() < 0:
+                raise ValueError("birth_deme must be >= 0")
         if structure is None:
             mating, sizes = np.zeros(idx.size, np.int32), np.array([idx.size])
         else:
