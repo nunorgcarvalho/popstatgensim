@@ -6,9 +6,12 @@
       bundle.json          what the bundle is: format and versions, the id scheme, counts, the
                            cohort's generations, the traits, the IBD settings, and the size and
                            SHA-256 of every file
-      genotypes/           PLINK 1 binary file sets, one per chromosome (chr<code>.bed/.bim/.fam,
-                           code = chromosome index + 1), or genotypes.bed/.bim/.fam with
-                           by_chromosome=False
+      genotypes/           PLINK 2 file sets (genotype_format="pgen", the default), one per
+                           chromosome (chr<code>.pgen/.pvar/.psam, code = chromosome index + 1),
+                           or genotypes.pgen/.pvar/.psam with by_chromosome=False;
+                           genotype_format="bed" writes PLINK 1 .bed/.bim/.fam instead and
+                           "both" writes the two side by side (allele A = ALT = A1 in both,
+                           see io.plink2)
       samples.tsv          FID IID PAT MAT SEX generation deme (every known parent; the .fam
                            names only parents that are exported too, see io.ids)
       phenotype.tsv        FID IID <trait> ...        (observed values; NA when undefined)
@@ -58,9 +61,11 @@ from pathlib import Path
 
 import numpy as np
 
+from ..core.errors import require
 from . import _json
 from .ids import DEFAULT_PREFIX, individual_ids, sample_table
 from .plink import write_bed, write_bim, write_fam
+from .plink2 import write_pgen_file, write_psam, write_pvar
 from .tables import write_table
 
 __all__ = ["BUNDLE_FORMAT", "BUNDLE_VERSION", "export_bundle", "ibd_pairs", "variant_table"]
@@ -69,6 +74,11 @@ BUNDLE_FORMAT = "popstatgensim.bundle"
 BUNDLE_VERSION = 1
 
 _MAX_FINE_DEGREE = 11
+
+#: genotype_format -> (manifest format, file suffixes in the order written)
+_GENOTYPE_FORMATS = {"pgen": ("plink2-pgen", (".pgen", ".pvar", ".psam")),
+                     "bed": ("plink1-bed", (".bed", ".bim", ".fam")),
+                     "both": ("both", (".pgen", ".pvar", ".psam", ".bed", ".bim", ".fam"))}
 
 
 def _file_sha256(path: Path) -> str:
@@ -213,7 +223,8 @@ def _spec_or_none(pop):
 
 
 def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEFAULT_PREFIX,
-                  fid="sibship", by_chromosome: bool = True, typed=None,
+                  fid="sibship", by_chromosome: bool = True, genotype_format: str = "pgen",
+                  typed=None,
                   ibd_min_kinship: float = 0.0, label_min_kinship: float = 2.0**-5,
                   relatives=(), save_population: bool = False, overwrite: bool = False,
                   block_size: int | None = None) -> dict:
@@ -230,7 +241,11 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
         Global site indices to export (default all); the truth effects cover these sites.
     id_prefix, fid : see `popstatgensim.io.ids`
     by_chromosome : bool
-        One PLINK file set per chromosome (default, the layout simmgr indexes) or one in all.
+        One genotype file set per chromosome (default, the layout simmgr indexes) or one in all.
+    genotype_format : {"pgen", "bed", "both"}
+        ``"pgen"`` (default): PLINK 2 ``.pgen/.pvar/.psam`` (needs ``pgenlib``, extra
+        ``export``); ``"bed"``: PLINK 1 ``.bed/.bim/.fam``; ``"both"``: both. The allele
+        orientation is the same in every format (`popstatgensim.io.plink2`).
     typed : bool mask over the exported sites or global site indices, optional
         The ``typed`` column of ``variants.tsv`` (default all 1): the subset a downstream SNP
         GRM is built on, while every site stays exported.
@@ -248,13 +263,18 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
     overwrite : bool
         Replace an existing bundle at ``path``.
     block_size : int, optional
-        Sites per streamed ``.bed`` block.
+        Sites per streamed genotype block.
 
     Returns
     -------
     dict
         The bundle manifest (also written to ``bundle.json``).
     """
+    if genotype_format not in _GENOTYPE_FORMATS:
+        raise ValueError(f"genotype_format must be one of {sorted(_GENOTYPE_FORMATS)}, "
+                         f"got {genotype_format!r}")
+    if genotype_format != "bed":
+        require("pgenlib", "export")
     pop = cohort.pop
     traits = _traits(pop, traits)
     path = Path(path)
@@ -276,6 +296,7 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
         files: list[str] = []
 
         # genotypes, streamed
+        fmt, suffixes = _GENOTYPE_FORMATS[genotype_format]
         geno = tmp / "genotypes"
         geno.mkdir()
         chrom = np.asarray(pop.map.chrom)[view.sites]
@@ -284,10 +305,15 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
         for lo, hi in zip(bounds[:-1].tolist(), bounds[1:].tolist()):
             v = view if (lo, hi) == (0, view.m) else view.subset(sites=slice(lo, hi))
             stem = f"chr{int(chrom[lo]) + 1}" if by_chromosome else "genotypes"
-            freq[lo:hi] = write_bed(v, geno / f"{stem}.bed", block_size=block_size)
-            write_bim(v, geno / f"{stem}.bim")
-            write_fam(table, geno / f"{stem}.fam")
-            files += [f"genotypes/{stem}.{ext}" for ext in ("bed", "bim", "fam")]
+            if genotype_format in ("pgen", "both"):
+                freq[lo:hi] = write_pgen_file(v, geno / f"{stem}.pgen", block_size=block_size)
+                write_pvar(v, geno / f"{stem}.pvar")
+                write_psam(table, geno / f"{stem}.psam")
+            if genotype_format in ("bed", "both"):
+                freq[lo:hi] = write_bed(v, geno / f"{stem}.bed", block_size=block_size)
+                write_bim(v, geno / f"{stem}.bim")
+                write_fam(table, geno / f"{stem}.fam")
+            files += [f"genotypes/{stem}{ext}" for ext in suffixes]
 
         # samples and values
         ind = pop.individuals
@@ -345,12 +371,13 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
             "alleles": {"a1": "A", "a2": "C", "counted": "A"},
             "n": cohort.n, "m": view.m, "m_typed": coh["m_typed"],
             "generations": cohort.generations, "traits": traits,
-            "genotypes": {"dir": "genotypes", "format": "plink1-bed",
+            "genotypes": {"dir": "genotypes", "format": fmt,
                           "by_chromosome": bool(by_chromosome),
                           "chr_values": sorted({int(c) + 1 for c in np.unique(chrom).tolist()})
                           if by_chromosome else None,
                           "file_prefix": "chr" if by_chromosome else "genotypes",
-                          "file_suffix": ".bed"},
+                          "file_suffix": suffixes[0],
+                          "file_suffixes": list(suffixes)},
             "ibd": {"source": "transmission records" if hasattr(pop.genome, "ibd_sharing")
                     else "pedigree", "min_kinship": ibd_min_kinship,
                     "label_min_kinship": label_min_kinship, "n_pairs": int(pairs["ID1"].size)},

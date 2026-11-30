@@ -32,7 +32,8 @@ def built(tmp_path_factory):
     c = pop.cohort(generations=[-2, -1])
     path = tmp_path_factory.mktemp("b") / "bundle"
     typed = np.arange(0, 300, 2)
-    manifest = export_bundle(c, path, typed=typed, id_prefix="simB_", save_population=True)
+    manifest = export_bundle(c, path, typed=typed, id_prefix="simB_", save_population=True,
+                             genotype_format="both")
     return pop, c, path, manifest
 
 
@@ -42,10 +43,12 @@ def test_layout_and_manifest(built):
                    for d, _, fs in os.walk(path) for f in fs if "population" not in d)
     assert files == sorted(["bundle.json", "samples.tsv", "phenotype.tsv", "components.tsv",
                             "variants.tsv", "ibd_pairs.tsv", "truth.json"]
-                           + [f"genotypes/chr{k}.{e}" for k in (1, 2, 3) for e in ("bed", "bim", "fam")])
+                           + [f"genotypes/chr{k}.{e}" for k in (1, 2, 3) for e in ("pgen", "pvar", "psam", "bed", "bim", "fam")])
     assert json.loads((path / "bundle.json").read_text()) == man
-    assert man["genotypes"] == {"dir": "genotypes", "format": "plink1-bed", "by_chromosome": True,
-                                "chr_values": [1, 2, 3], "file_prefix": "chr", "file_suffix": ".bed"}
+    assert man["genotypes"] == {"dir": "genotypes", "format": "both", "by_chromosome": True,
+                                "chr_values": [1, 2, 3], "file_prefix": "chr",
+                                "file_suffix": ".pgen",
+                                "file_suffixes": [".pgen", ".pvar", ".psam", ".bed", ".bim", ".fam"]}
     assert man["n"] == c.n and man["m"] == 300 and man["m_typed"] == 150
     assert man["ids"]["prefix"] == "simB_" and man["traits"] == ["edu", "income"]
     for f, info in man["files"].items():
@@ -157,7 +160,8 @@ def test_single_file_dense_store_and_overwrite(tmp_path):
                            traits=simple_arch(n_causal=30), generations=1)
     c = pop.cohort()
     path = tmp_path / "b"
-    man = export_bundle(c, path, by_chromosome=False, traits="y")
+    man = export_bundle(c, path, by_chromosome=False, traits="y", genotype_format="bed")
+    assert man["genotypes"]["format"] == "plink1-bed" and man["genotypes"]["file_suffix"] == ".bed"
     assert man["genotypes"]["file_prefix"] == "genotypes" and man["genotypes"]["chr_values"] is None
     x = read_bed(path / "genotypes" / "genotypes.bed", c.n, 120)
     np.testing.assert_array_equal(x, c.genotypes.dosages())

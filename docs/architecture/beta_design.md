@@ -713,8 +713,10 @@ would. Nothing is pickled. A test fails if orchestrator state is added without u
 save/load. Exports share one ID scheme (`IID = <prefix><global index>`, FID by sibship):
 `write_plink` (PLINK 1 `.bed/.bim/.fam`, streamed; by default a parent is named in the `.fam`
 only if it is also exported, because PLINK otherwise treats everyone as a non-founder),
-`write_phenotypes`, `write_covariates`, `write_grm`, and `export_bundle(cohort, path)` writing
-genotypes per chromosome, `samples.tsv`, `phenotype.tsv`, `components.tsv`, `variants.tsv` (with
+`write_pgen` (PLINK 2 `.pgen/.pvar/.psam` through the optional `pgenlib`, extra `export`; ALT = the
+counted allele `A`, REF = `C`, so `--freq` and `--score` follow `A` while `--glm` needs `omit-ref`, see
+`io/plink2.py`), `write_phenotypes`, `write_covariates`, `write_grm`, and `export_bundle(cohort, path)` writing
+genotypes per chromosome (`genotype_format="pgen"` by default, `"bed"` or `"both"`), `samples.tsv`, `phenotype.tsv`, `components.tsv`, `variants.tsv` (with
 true per-allele effects), `ibd_pairs.tsv` (realized IBD, pedigree kinship and relationship
 labels), `truth.json` and `bundle.json`.
 
