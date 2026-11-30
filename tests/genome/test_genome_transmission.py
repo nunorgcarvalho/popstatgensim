@@ -14,8 +14,9 @@ from popstatgensim.genome import (
 from popstatgensim.genome import kernels
 from popstatgensim.genome import transmission as tmod
 
-# z beyond which a two-sided normal test fails less than once in 10**6 runs
-Z = 5.0
+# z per comparison: a two-sided normal test at z = 6 fails with p ~ 2e-9, so even the tests
+# making ~70 comparisons fail less than once in 10**6 runs
+Z = 6.0
 
 
 def _assemble(counts, u, bnd, chrom_ticks, start):

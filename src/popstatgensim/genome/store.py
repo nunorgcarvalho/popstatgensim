@@ -184,6 +184,8 @@ class GenomeStore(ABC):
         g = self._generation_index(generation)
         if g == 0:
             raise ValueError("the founders have no transmission record")
+        if self._records[g] is None:
+            raise ValueError(f"the record of generation {g} was dropped by retain")
         return self._records[g]
 
     def _generation_index(self, g) -> int:
@@ -651,7 +653,9 @@ class DenseStore(GenomeStore):
     founders : FounderHaplotypes
     keep_last : int or None
         After each `add_generation`, free the arrays of all but the latest ``keep_last``
-        generations (default 2: parents stay available). ``None`` keeps everything.
+        generations (default 2: parents stay available). ``None`` keeps everything. On an
+        unlinked map the dropped generations' records go too (they are bit matrices of
+        ``n * M / 4`` bytes); linked records are small and always kept.
     track_origin : bool
         Also carry ``(n, 2, M)`` int32 founder haplotype ids, enabling `origin`.
     """
@@ -720,6 +724,9 @@ class DenseStore(GenomeStore):
                 self._haps[g] = None
                 if self._origin is not None:
                     self._origin[g] = None
+                if self.map.unlinked:
+                    # strand bit matrices are an eighth of a generation's arrays: drop them too
+                    self._records[g] = None
 
     def _prepare(self, ind: np.ndarray) -> list:
         parts = []

@@ -16,7 +16,7 @@ from popstatgensim.genome import (
 from popstatgensim.genome import kernels
 from popstatgensim.genome import store as store_mod
 
-Z = 5.0
+Z = 6.0
 
 
 def tricky_map():
@@ -191,9 +191,14 @@ def test_unlinked_dense_store_independent_assortment():
     rec = (h[:, 1:] != h[:, :-1]).mean(axis=0)
     assert np.all(np.abs(rec - 0.5) < Z * np.sqrt(0.25 / n))
     assert np.array_equal(st.origin(kids)[:, 0], h.astype(np.int32))
-    # drawn path
+    # drawn path; keep_last=2 drops the founders' arrays (and, unlinked, nothing else yet)
     st.add_generation(kids[:10], kids[10:20], np.random.default_rng(1))
     assert st.n_individuals == 2 + n + 10
+    assert st.transmission(1) is t and not st.has_genotypes(np.array([0]))
+    st.add_generation(np.arange(2 + n, 2 + n + 5), np.arange(2 + n + 5, 2 + n + 10),
+                      np.random.default_rng(2))
+    with pytest.raises(ValueError):                 # unlinked records go with their arrays
+        st.transmission(1)
 
 
 def test_dense_kernels_against_reference():
