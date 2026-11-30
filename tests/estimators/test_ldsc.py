@@ -144,6 +144,9 @@ def test_h2_constrained_recovers_truth_free_reports_intercept(panel, ld):
     _within(free, "h2", 0.4)
     assert np.isfinite(free.params["intercept"][1]) and not free.diagnostics["intercept_constrained"]
     assert free.params["h2"][1] > con.params["h2"][1]
+    # Falconer's real-data "fewer than 200k SNPs" warning is off unless asked for
+    assert not any("200k" in m for m in con.messages + free.messages)
+    assert any("200k" in m for m in est.ldsc_h2(ss, ld, intercept=1.0, warn_small=True).messages)
     common = est.ldsc_h2(ss, ld, intercept=1.0, m="common")
     assert common.params["h2"][0] == pytest.approx(con.params["h2"][0] * ld.m_common / ld.m_total)
     json.dumps(con.to_dict())
@@ -176,17 +179,24 @@ def test_partitioned_h2_two_annotations(panel):
     La = ld_scores(panel["ref"], map=(panel["chrom"], panel["cm"]), annot=annot, annot_names=["hi", "lo"])
     X = panel["X"]
     y = S.phenotype(rng, [X[:, hi], X[:, ~hi]], [0.3, 0.1], 0.6)
-    r = est.ldsc_h2(_ss(panel, y), La, intercept=1.0, truth={"h2_hi": 0.3, "h2_lo": 0.1})
-    for name in ("h2_hi", "h2_lo", "prop_hi", "enrichment_hi", "coef_lo"):
+    r = est.ldsc_h2(_ss(panel, y), La, intercept=1.0, truth={"h2[hi]": 0.3, "h2[lo]": 0.1})
+    for name in ("h2[hi]", "h2[lo]", "prop[hi]", "enrichment[hi]", "coef[lo]"):
         assert name in r.params
-    _within(r, "h2_hi", 0.3)
-    _within(r, "h2_lo", 0.1)
+    _within(r, "h2[hi]", 0.3)
+    _within(r, "h2[lo]", 0.1)
     _within(r, "h2", 0.4)
     assert any("row sums" in m for m in r.messages)
     # explicit unpartitioned weights give the same fit (the annotations partition the sites)
     w = ld_scores(panel["ref"], map=(panel["chrom"], panel["cm"]))
     r2 = est.ldsc_h2(_ss(panel, y), La, weights=w, intercept=1.0)
-    assert r2.params["h2_hi"][0] == pytest.approx(r.params["h2_hi"][0], rel=1e-6)
+    assert r2.params["h2[hi]"][0] == pytest.approx(r.params["h2[hi]"][0], rel=1e-6)
+    e = r.get("enrichment", "hi")
+    assert (e.name, e.param, e.label) == ("enrichment[hi]", "enrichment", "hi")
+    # any annotation name is a legal label, even one that spells another quantity
+    La.annot_names = ["liab", "a.b c"]
+    r3 = est.ldsc_h2(_ss(panel, y), La, intercept=1.0)
+    assert r3.get("h2", "liab").estimate == pytest.approx(r.params["h2[hi]"][0])
+    assert {"h2[liab]", "h2[a.b c]", "prop[a.b c]"} <= set(r3.params) and "h2_liab" not in r3.params
 
 
 def test_mismatched_sites_are_intersected(panel, ld):

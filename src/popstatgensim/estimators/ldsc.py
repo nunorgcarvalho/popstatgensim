@@ -3,7 +3,8 @@
 Three entry points, all on records aligned by the global ``site`` index:
 
 * :func:`ld_scores`: LD Scores of a genotype panel -> ``LDScores``. ``backend="falconer"`` calls
-  :func:`falconer.ldsc.ld_scores` once per chromosome with ``chunk=1`` (exact cM windows);
+  :func:`falconer.ldsc.ld_scores` once, with the chromosome of every site (``chrom=``, so
+  windows never cross chromosomes) and ``chunk=1`` (exact cM windows);
   ``backend="native"`` is a short numpy reference with the same conventions, for cross-checks
   and for use without Falconer (it is O(m_chr^2) in memory per chromosome).
 * :func:`ldsc_h2`: SNP heritability (optionally partitioned) -> ``EstimateResult``.
@@ -24,11 +25,15 @@ Conventions (Falconer's, which are LDSC's; see the ``falconer.ldsc`` module docs
   line's ``M_5_50``).
 * Jackknife blocks are consecutive regression sites in increasing site order (genome order).
 
-Parameter names are Falconer's ``table()`` names, which already follow the design:
-``ldsc_h2``: ``h2``, ``intercept``, ``ratio`` (free intercept only), ``mean_chisq``, ``lambda_gc``,
-``h2_liab`` (with prevalences) and, with several annotations, ``h2_<annot>``, ``prop_<annot>``,
-``enrichment_<annot>``, ``coef_<annot>``; ``ldsc_rg``: ``rg``, ``gencov``, ``gencov_intercept``,
-``h2_1``, ``h2_1_intercept``, ``h2_2``, ``h2_2_intercept``.
+Parameter names are Falconer's ``table()`` names (``param[label]``, the annotation as the
+label; see ``EstimateResult.get``): ``ldsc_h2``: ``h2``, ``intercept``, ``ratio`` (free intercept
+only), ``mean_chisq``, ``lambda_gc``, ``h2_liab`` (with prevalences) and, with several
+annotations, ``h2[<annot>]``, ``prop[<annot>]``, ``enrichment[<annot>]``, ``coef[<annot>]``;
+``ldsc_rg``: ``rg``, ``gencov``, ``gencov_intercept``, ``h2_1``, ``h2_1_intercept``, ``h2_2``,
+``h2_2_intercept``. Any string is a legal annotation name.
+
+The regressions pass ``warn_small=False``: Falconer's "fewer than 200k SNPs" warning is about
+real-data LD Score regression and would be printed for nearly every simulated genome.
 """
 
 from __future__ import annotations
@@ -176,21 +181,24 @@ def ld_scores(
     if n < 3:
         raise ValueError("LD Scores need at least 3 reference individuals")
 
-    l2 = np.full((m, k), np.nan)
-    M = np.zeros(k)
-    M_common = np.zeros(k)
-    for _, sl in _chromosomes(chrom, pos):
-        if backend == "native":
+    runs = _chromosomes(chrom, pos)
+    if backend == "native":
+        l2 = np.full((m, k), np.nan)
+        M = np.zeros(k)
+        M_common = np.zeros(k)
+        for _, sl in runs:
             lc, mc, mcc, _ = _native_chromosome(D[:, sl], pos[sl], float(window_cm), A[sl])
-        else:
-            fl = falconer("ldsc")
-            geno = (packed[sl], n) if packed is not None else D[:, sl]
-            res = fl.ld_scores(geno, float(window_cm), coords=pos[sl], annot=A[sl], chunk=1,
-                               n_threads=n_threads)
-            lc, mc, mcc = res.l2, res.M, res.M_5_50
-        l2[sl] = lc
-        M += mc
-        M_common += mcc
+            l2[sl] = lc
+            M += mc
+            M_common += mcc
+    else:
+        fl = falconer("ldsc")
+        geno = (packed, n) if packed is not None else D
+        res = fl.ld_scores(geno, float(window_cm), coords=pos, annot=A, chunk=1, chrom=chrom,
+                           n_threads=n_threads)
+        l2 = np.asarray(res.l2, dtype=np.float64).reshape(m, k)
+        M = np.asarray(res.M, dtype=np.float64).reshape(k)
+        M_common = np.asarray(res.M_5_50, dtype=np.float64).reshape(k)
     ok = np.all(np.isfinite(l2), axis=1)
     if not ok.any():
         raise ValueError("no site got an LD Score (all monomorphic?)")
@@ -287,10 +295,10 @@ def ldsc_h2(
         Jackknife blocks of consecutive sites.
     n_threads : int
     truth : dict, optional
-        True values (``h2``, ``h2_<annot>``, ...).
+        True values (``h2``, ``h2[<annot>]``, ...).
     **options
         Passed to :func:`falconer.ldsc.h2`: ``two_step``, ``chisq_max``, ``samp_prev``,
-        ``pop_prev``.
+        ``pop_prev``, ``warn_small`` (default False here).
 
     Returns
     -------
@@ -317,6 +325,7 @@ def ldsc_h2(
     t0 = time.time()
     messages: list[str] = []
     fl, (ss,), ref, M, convention = _reference([sumstats], ld, weights, m, messages)
+    options.setdefault("warn_small", False)
     raw = fl.h2(ss.z, ss.n, ref, n_blocks=n_blocks, intercept=intercept, n_threads=n_threads, **options)
     diag = _diag_common(ref, M, convention, raw)
     diag["intercept_constrained"] = bool(raw.intercept_constrained)
@@ -357,7 +366,8 @@ def ldsc_rg(
     truth : dict, optional
         True values (``rg``, ``gencov``, ``h2_1``, ``h2_2``, ...).
     **options
-        Passed to :func:`falconer.ldsc.rg`: ``two_step``, ``chisq_max``.
+        Passed to :func:`falconer.ldsc.rg`: ``two_step``, ``chisq_max``, ``warn_small``
+        (default False here).
 
     Returns
     -------
@@ -371,6 +381,7 @@ def ldsc_rg(
         raise ValueError("the two summary statistics count different alleles")
     messages: list[str] = []
     fl, (s1, s2), ref, M, convention = _reference([sumstats_1, sumstats_2], ld, weights, m, messages)
+    options.setdefault("warn_small", False)
     raw = fl.rg(s1.z, s1.n, s2.z, s2.n, ref, n_blocks=n_blocks, intercepts=tuple(intercepts),
                 n_threads=n_threads, **options)
     diag = _diag_common(ref, M, convention, raw)
