@@ -5,7 +5,8 @@
 - :mod:`.effects`: effect-size sampling and calibration;
 - :mod:`.engine`: :class:`RealizedArchitecture`, :class:`TraitContext`, evaluation;
 - :mod:`.truth`: :class:`Truth`, the true variance decomposition of a set of individuals;
-- :mod:`.values`: :class:`TraitValues`, per-individual values over all generations.
+- :mod:`.values`: :class:`TraitValues`, per-individual values over all generations;
+- :mod:`.pgs`: :func:`simulate_pgs_weights`, noisy polygenic-score weights of a target accuracy.
 """
 
 from .architecture import Architecture, Correlation, Link, Threshold, Trait
@@ -24,6 +25,7 @@ from .components import (
     Transmission,
 )
 from .engine import RealizedArchitecture, TraitContext, realize
+from .pgs import simulate_pgs_weights
 from .truth import Truth, truth
 from .values import TraitValues
 
@@ -51,4 +53,5 @@ __all__ = [
     "Truth",
     "truth",
     "TraitValues",
+    "simulate_pgs_weights",
 ]

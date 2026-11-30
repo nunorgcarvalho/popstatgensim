@@ -6,6 +6,7 @@ registry (:func:`register`, :func:`available`, :func:`get`, :func:`run`) records
 each estimator consumes, so new estimators plug in without changes to the data layer.
 """
 
+from .eo_am import eo_am
 from .greml import GREML_DEFAULTS, GremlSession, greml
 from .he import he
 from .ldsc import ld_scores, ldsc_h2, ldsc_rg
@@ -15,6 +16,8 @@ from .result import EstimateResult, versions
 
 register("greml", greml, requires={"y": "phenotype", "grms": "grm"}, dependencies=("falconer",))
 register("he", he, requires={"y": "phenotype", "grms": "grm"})
+register("eo_am", eo_am, requires={"genotypes": "genotypes"},
+         description="Even/odd-chromosome PGS correlation (assortative mating); also takes weights=")
 register("ld_scores", ld_scores, requires={"genotypes": "genotypes"},
          description="LD Scores of a reference panel in exact cM windows (Falconer or native numpy)")
 register("ldsc_h2", ldsc_h2, requires={"sumstats": "sumstats", "ld": "ld_scores"}, dependencies=("falconer",))
@@ -32,6 +35,7 @@ __all__ = [
     "RECORD_KINDS",
     "Registry",
     "available",
+    "eo_am",
     "get",
     "greml",
     "he",

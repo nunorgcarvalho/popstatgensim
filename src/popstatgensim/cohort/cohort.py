@@ -11,14 +11,19 @@ family designs, `ld_scores`, `ld_blocks`, `pca`, `ibd_kinship`, `pedigree_kinshi
 Positions and indices: ``cohort.idx[k]`` is the global index of the cohort's ``k``-th member;
 methods that return pairs or take selections use positions ``0..n-1`` in the cohort.
 
-Randomness: `sample` and `ascertain` take an optional ``rng``. Without one they draw from the
-population's stream ``("cohort:sample", n, k)`` / ``("cohort:ascertain", n)``, so they are
-reproducible but return the same draw for the same arguments; pass ``rng`` for independent
-draws.
+Randomness: `sample` and `ascertain` take an optional ``seed`` or ``rng``. Without either they
+draw from the population's stream ``("cohort:sample", n, k)`` / ``("cohort:ascertain", n)``, so
+they are reproducible and **repeated calls return the same draw**; pass a different ``seed``
+(or an ``rng``) for independent draws.
+
+Genotypes of generations the population no longer keeps (see ``Population(keep_genotypes=)``)
+cannot be read: `genotypes` and `view` raise a message naming ``keep_genotypes``, and
+`with_parents` leaves out members whose parents' genotypes are gone and logs how many.
 """
 
 from __future__ import annotations
 
+import logging
 import math
 
 import numpy as np
@@ -27,6 +32,8 @@ from ..core.errors import MissingDataError
 from .genotypes import GenotypeView
 
 __all__ = ["Cohort"]
+
+log = logging.getLogger(__name__)
 
 #: Attributes that are categorical when used as covariates (expanded to indicator columns).
 CATEGORICAL = ("deme", "generation")
@@ -102,13 +109,20 @@ class Cohort:
     def genotypes(self) -> GenotypeView:
         """The members' genotypes at every site, as a lazy `GenotypeView` (made once)."""
         if self._view is None:
+            self._require("the cohort's genotypes")
             self._view = GenotypeView(self.pop.genome, self.idx)
         return self._view
+
+    def _require(self, what: str) -> None:
+        check = getattr(self.pop, "require_genotypes", None)
+        if check is not None:
+            check(self.idx, what)
 
     def view(self, sites=None) -> GenotypeView:
         """A `GenotypeView` of the members at ``sites`` (global site indices; default all)."""
         if sites is None:
             return self.genotypes
+        self._require("the cohort's genotypes")
         return GenotypeView(self.pop.genome, self.idx, sites)
 
     def truth(self, trait=None, *, relatives=(), current_freq: bool = False):
@@ -143,22 +157,43 @@ class Cohort:
             raise TypeError("where() takes a boolean mask; use subset() for positions")
         return self.subset(mask)
 
-    def sample(self, n: int, rng: np.random.Generator | None = None) -> "Cohort":
-        """``n`` members drawn without replacement (kept in cohort order)."""
+    def _rng(self, rng, seed, stream: str, *key: int) -> np.random.Generator:
+        if rng is not None and seed is not None:
+            raise ValueError("give seed= or rng=, not both")
+        if rng is not None:
+            return rng
+        if seed is not None:
+            return np.random.default_rng(seed)
+        return self.pop.streams.get(stream, *key)
+
+    def sample(self, n: int, rng: np.random.Generator | None = None, *,
+               seed: int | None = None) -> "Cohort":
+        """``n`` members drawn without replacement (kept in cohort order).
+
+        Without ``seed`` or ``rng`` the draw comes from the population's stream
+        ``("cohort:sample", cohort size, n)``: reproducible, and **repeated calls return the same
+        draw**. Pass ``seed=`` (any int) or an ``rng`` for a different or independent draw.
+        """
         n = int(n)
         if not 0 <= n <= self.n:
             raise ValueError(f"cannot sample {n} of {self.n} members")
-        rng = self.pop.streams.get("cohort:sample", self.n, n) if rng is None else rng
+        rng = self._rng(rng, seed, "cohort:sample", self.n, n)
         return self.subset(np.sort(rng.choice(self.n, size=n, replace=False)))
 
-    def ascertain(self, prob, rng: np.random.Generator | None = None) -> "Cohort":
+    def ascertain(self, prob, rng: np.random.Generator | None = None, *,
+                  seed: int | None = None) -> "Cohort":
         """Keep each member independently with probability ``prob`` ((n,) array, a scalar, or a
-        callable of the cohort returning one), e.g. ``lambda c: c.phenotype("y") > 1``."""
+        callable of the cohort returning one), e.g. ``lambda c: c.phenotype("y") > 1``.
+
+        Without ``seed`` or ``rng`` the draw comes from the population's stream
+        ``("cohort:ascertain", cohort size)``: reproducible, and **repeated calls return the same
+        draw**. Pass ``seed=`` (any int) or an ``rng`` for a different or independent draw.
+        """
         p = prob(self) if callable(prob) else prob
         p = np.broadcast_to(np.asarray(p, dtype=np.float64), (self.n,))
         if not np.all((p >= 0) & (p <= 1)):
             raise ValueError("ascertainment probabilities must lie in [0, 1]")
-        rng = self.pop.streams.get("cohort:ascertain", self.n) if rng is None else rng
+        rng = self._rng(rng, seed, "cohort:ascertain", self.n)
         return self.where(rng.random(self.n) < p)
 
     def unrelated(self, max_kinship: float = 0.05, *, base_generation="auto") -> "Cohort":
@@ -235,7 +270,13 @@ class Cohort:
                               for g in range(ind.n_generations)])
             gen = np.asarray(ind.generation)
             safe = np.maximum(par, 0)
-            ok &= avail[gen[safe[:, 0]]] & avail[gen[safe[:, 1]]]
+            have = ok & avail[gen[safe[:, 0]]] & avail[gen[safe[:, 1]]]
+            lost = int((ok & ~have).sum())
+            if lost:
+                text = getattr(self.pop, "_retention_text", lambda: "see keep_genotypes")()
+                log.warning("with_parents: %d of %d members are left out because their parents' "
+                            "genotypes are no longer kept (%s)", lost, self.n, text)
+            ok = have
         kept = self.where(ok)
         return kept, np.ascontiguousarray(par[ok, 0]), np.ascontiguousarray(par[ok, 1])
 
@@ -426,3 +467,55 @@ class Cohort:
         """(n, n) sparse expected (pedigree) kinship (CSR, cohort order), relative to the
         founders or to ``base_generation`` (see `Pedigree.kinship_matrix`)."""
         return self.pop.pedigree.kinship_matrix(self.idx, base_generation)
+
+    # -- measurements and family tools (cohort/measure.py, cohort/impute.py) ----------------------
+
+    def relative_covariance(self, trait: str, kinds=None, *, values=("y", "A_total"),
+                            theory=None):
+        """Covariance and correlation between relatives of each class among the members, next to
+        the closed-form prediction (`cohort.measure.relative_covariance`); ``print`` the result
+        for the table."""
+        from .measure import relative_covariance
+
+        return relative_covariance(self, trait, kinds, values=values, theory=theory)
+
+    def mate_correlations(self, trait: str, *, values=("y", "A_total")):
+        """Mate correlations, per matching round and pooled, of the unions that produced the
+        members (`cohort.measure.mate_correlations`)."""
+        from .measure import mate_correlations
+
+        return mate_correlations(self.pop, trait, individuals=self.idx, values=values)
+
+    def segregation_variance(self, trait: str, *, value: str = "A_total") -> float:
+        """``Var(g_o - (g_m + g_f) / 2)`` over the members with both parents
+        (`cohort.measure.segregation_variance`)."""
+        from .measure import segregation_variance
+
+        return segregation_variance(self.pop, trait, value=value, individuals=self.idx)
+
+    def am_quantities(self, trait: str, **options):
+        """The assortative-mating quantities of the members (`cohort.measure.am_quantities`)."""
+        from .measure import am_quantities
+
+        return am_quantities(self.pop, trait, individuals=self.idx, **options)
+
+    def impute_parental(self, method="sibs", **options):
+        """Imputed sums of the members' parental genotypes, scored against the true parents
+        where they have genotypes (`cohort.impute.impute_parental`)."""
+        from .impute import impute_parental
+
+        return impute_parental(self, method, **options)
+
+    def dgrm(self, method: str = "genome_wide", **options):
+        """The assortative-mating disequilibrium relationship matrix of the members
+        (`cohort.grm.dgrm`)."""
+        from .grm import dgrm
+
+        return dgrm(self.genotypes, method=method, **options)
+
+    def eo_am(self, weights, **options):
+        """Even/odd-chromosome polygenic-score estimator of assortative mating on the members
+        (`estimators.eo_am`)."""
+        from ..estimators.eo_am import eo_am
+
+        return eo_am(self, weights, **options)

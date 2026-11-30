@@ -58,6 +58,16 @@ def test_selection(pop):
     assert s1.n == 40 and np.all(np.diff(np.searchsorted(c.idx, s1.idx)) > 0)
     s3 = c.sample(40, rng=np.random.default_rng(5))
     assert not np.array_equal(s1.idx, s3.idx)
+    np.testing.assert_array_equal(c.sample(40, seed=5).idx, s3.idx)
+    assert not np.array_equal(c.sample(40, seed=6).idx, s3.idx)
+    with pytest.raises(ValueError, match="not both"):
+        c.sample(40, rng=np.random.default_rng(5), seed=5)
+    a1, a2 = c.ascertain(0.5), c.ascertain(0.5)
+    np.testing.assert_array_equal(a1.idx, a2.idx)                     # repeated: the same draw
+    np.testing.assert_array_equal(c.ascertain(0.5, seed=3).idx, c.ascertain(0.5, seed=3).idx)
+    assert not np.array_equal(c.ascertain(0.5, seed=3).idx, c.ascertain(0.5, seed=4).idx)
+    np.testing.assert_array_equal(c.ascertain(0.5, seed=3).idx,
+                                  c.ascertain(0.5, rng=np.random.default_rng(3)).idx)
     with pytest.raises(ValueError):
         c.sample(c.n + 1)
     y = c.phenotype("edu")

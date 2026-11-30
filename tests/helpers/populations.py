@@ -35,9 +35,10 @@ def rich_arch():
 def small_population(*, n: int = 200, sites: int = 600, n_chrom: int = 2, demes: int = 2,
                      traits=None, mating=None, structure="islands", seed: int = 1,
                      storage: str = "auto", storage_options=None, generations: int = 0,
-                     linked: bool = True, fst: float = 0.05):
+                     linked: bool = True, fst: float = 0.05, **options):
     """``demes`` islands of ``n`` founders each (one deme: `Independent`), a matching
-    structure without migration (``structure="islands"``), or ``structure`` as given."""
+    structure without migration (``structure="islands"``), or ``structure`` as given; other
+    keywords go to `Population`."""
     genome = (psg.GenomeMap.uniform(sites, n_chrom=n_chrom, morgans=float(n_chrom)) if linked
               else psg.GenomeMap.unlinked_sites(sites))
     if demes == 1:
@@ -48,7 +49,7 @@ def small_population(*, n: int = 200, sites: int = 600, n_chrom: int = 2, demes:
         structure = psg.Structure.islands(demes, n=n, m=0.0) if demes > 1 else None
     pop = psg.Population(genome=genome, founders=founders, traits=traits, mating=mating,
                          structure=structure, seed=seed, storage=storage,
-                         storage_options=storage_options)
+                         storage_options=storage_options, **options)
     if generations:
         pop.run(generations)
     return pop

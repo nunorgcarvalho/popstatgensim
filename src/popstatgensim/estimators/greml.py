@@ -103,7 +103,8 @@ def greml(
 
     Also ``greml(cohort, trait, components=("snp",), covariates=None, pcs=0, truth=None,
     ...)``: the relationship matrices are built from a `Cohort` (components ``"snp"``,
-    ``"ibd"``, ``"pedigree"``, ``"rdr"``; see :mod:`popstatgensim.estimators._cohort`), the
+    ``"ibd"``, ``"pedigree"``, ``"rdr"``; see :mod:`popstatgensim.estimators._cohort`;
+    ``depth=`` sets the generations of ancestry the ``"pedigree"`` matrix traces), the
     phenotype is the cohort's ``trait`` (or ``"trait.component"``), ``covariates`` may name
     attributes (``"deme"``, ``"sex"``, ...; see `Cohort.design`) and ``pcs`` adds principal
     components. ``truth=None`` fills the simulator's true values where they are unambiguous,
@@ -163,11 +164,11 @@ def greml(
       storage of the GRMs themselves (entries rounded at ~6e-8 relative, far below sampling
       error).
     """
-    from ._cohort import is_cohort
+    from ._cohort import is_cohort, on_cohort
 
     if is_cohort(y):
-        return _on_cohort(greml, y, grms, components, covariates=covariates, truth=truth,
-                          n_threads=n_threads, **options)
+        return on_cohort(greml, y, grms, components, covariates=covariates, truth=truth,
+                         n_threads=n_threads, **options)
     if components is not None:
         raise TypeError("components= is used with greml(cohort, trait, ...)")
     fg = falconer("greml")
@@ -188,28 +189,6 @@ def greml(
     diag = _diagnostics(res, labels, individuals)
     diag["double"] = bool(opts.get("double")) and res.solver in ("direct", "eigen")
     return EstimateResult.from_falconer(res, "greml", _rename(labels), truth=truth, diagnostics=diag)
-
-
-def _on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs: int = 0,
-               **kwargs) -> EstimateResult:
-    """``fn(y, grms, ...)`` on a cohort's phenotype and relationship matrices (``greml``,
-    ``he``), with the truth attached; see :mod:`popstatgensim.estimators._cohort`."""
-    from ._cohort import cohort_inputs, cohort_truth
-
-    t0 = time.time()
-    used, y, grms, X, comps, messages = cohort_inputs(
-        cohort, trait, ("snp",) if components is None else components, covariates, pcs)
-    t_build = time.time() - t0
-    if truth is None:
-        truth = cohort_truth(used, trait, comps, [g.label for g in grms])
-    elif truth is False:
-        truth = None
-    res = fn(y, grms, covariates=X, truth=truth, **kwargs)
-    res.messages[:0] = messages
-    res.timing["relationship_matrices"] = t_build
-    res.diagnostics.update(trait=trait, components=[g.label for g in grms], n_cohort=cohort.n,
-                           n_used_cohort=used.n)
-    return res
 
 
 # --------------------------------------------------------------------------------------------
