@@ -636,6 +636,54 @@ class RealizedArchitecture:
         self._fields = {**new._fields, **self._fields}
         self._plan()
 
+    # --- persistence ---------------------------------------------------------------------------
+
+    def state(self) -> dict:
+        """Everything that defines this realized architecture (for `io.save_population`).
+
+        Returns a dict with ``spec`` (the `Architecture`), ``p0``, ``coords``, ``effects``
+        (``{"t.c": (sites, b)}``), ``fields`` (``{"t.c": {name: array}}``, the random features
+        of each ``Field``), ``frozen``, ``diagnostics`` and ``label_draws`` (``{"t.c": {label:
+        draw}}``, the stored persistent group draws). Arrays and dicts are the live objects; do
+        not modify them. `from_state` is the inverse.
+        """
+        return {"spec": self.spec, "p0": self.p0, "coords": self.coords,
+                "effects": dict(self._effects), "fields": dict(self._fields),
+                "frozen": self.frozen, "diagnostics": self.diagnostics,
+                "label_draws": self._label_draws}
+
+    @classmethod
+    def from_state(cls, state: dict) -> "RealizedArchitecture":
+        """Rebuild a realized architecture from `state` output (arrays are copied read-only).
+
+        Nothing is drawn again: the effects, field features and stored group draws are taken
+        as given, so a population saved by one version of the package keeps its parameters.
+        """
+        spec = state["spec"]
+        if not isinstance(spec, Architecture):
+            spec = Architecture.from_dict(spec)
+        check_architecture(spec.traits, spec.correlations, strict=True)
+        p0 = _read_only(np.array(state["p0"], dtype=np.float64))
+        coords = state.get("coords")
+        if coords is not None:
+            coords = _read_only(np.array(coords, dtype=np.float64))
+        labels = [lab for lab in spec.labels()
+                  if isinstance(spec.component(lab), GeneticComponent)]
+        effects = {}
+        for lab in labels:
+            if lab not in state["effects"]:
+                raise ValueError(f"state has no effects for genetic component {lab!r}")
+            sites, b = state["effects"][lab]
+            effects[lab] = (_read_only(np.array(sites, dtype=np.int64)),
+                            _read_only(np.array(b, dtype=np.float64)))
+        fields = {lab: {k: _read_only(np.array(v, dtype=np.float64)) for k, v in feats.items()}
+                  for lab, feats in state.get("fields", {}).items()}
+        out = cls(spec, p0, effects, fields, coords)
+        out.frozen = dict(state.get("frozen") or {})
+        out.diagnostics = dict(state.get("diagnostics") or {})
+        out._label_draws = {lab: dict(d) for lab, d in (state.get("label_draws") or {}).items()}
+        return out
+
     # --- truth ---------------------------------------------------------------------------------
 
     def truth(self, values, individuals=None, trait: str | None = None, **options):
