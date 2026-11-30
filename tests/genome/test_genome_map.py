@@ -117,3 +117,21 @@ def test_inputs_not_mutated():
     pos_cm = np.array([0.0, 0.5, 1.0])
     GenomeMap(chrom, pos_bp, pos_cm, np.array([1.0]))
     assert chrom.flags.writeable and pos_cm.flags.writeable
+
+
+def test_to_dict_round_trip():
+    import json
+
+    maps = [GenomeMap.uniform(50, n_chrom=3, morgans=1.5, bp_per_cm=1e5),
+            GenomeMap.human_like(300, n_chrom=5), GenomeMap.unlinked_sites(40),
+            GenomeMap.uniform(50).subset(np.array([1, 4, 9])),
+            GenomeMap.from_arrays(np.array([0, 0, 1]), np.array([1, 5, 2]), np.array([0.0, 1.0, 0.5]))]
+    kinds = ["uniform", "human_like", "unlinked_sites", "arrays", "arrays"]
+    for m, kind in zip(maps, kinds):
+        d = json.loads(json.dumps(m.to_dict()))
+        assert d["kind"] == kind
+        back = GenomeMap.from_dict(d)
+        assert back == m and np.array_equal(back.ticks, m.ticks)
+    assert len(json.dumps(GenomeMap.human_like(100_000).to_dict())) < 100
+    with pytest.raises(ValueError, match="unknown GenomeMap kind"):
+        GenomeMap.from_dict({"kind": "sphere"})

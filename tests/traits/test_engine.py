@@ -448,3 +448,67 @@ def test_transmission_from_a_later_trait(pop2):
     want = 0.5 * (inc[pop2.table.mother[ind]] + inc[pop2.table.father[ind]]) / 2
     np.testing.assert_allclose(get(pop2, "edu.from_parents_income", 2), want)
     assert real.diagnostics[2]["missing_parent_values"] == {}
+
+
+def test_evaluate_a_subset_of_traits(pop2):
+    arch = (Architecture().trait("a", Additive(var=0.5, n_causal=40), Noise(var=0.5))
+            .trait("b", Additive(var=0.3, n_causal=30), Causal(source="a", coef=0.5), Noise(var=0.2)))
+    real = run(pop2, arch)
+    full = {t: pop2.values.get(t).copy() for t in ("a", "b")}
+    diag = {g: dict(real.diagnostics[g]) for g in range(3)}
+    pop2.values.set_generation("b", None, pop2.table.generation_slice(1), np.nan)
+    real.evaluate(pop2.context(1), pop2.values, traits="b")
+    for t in ("a", "b"):
+        np.testing.assert_array_equal(pop2.values.get(t), full[t])
+    assert real.diagnostics[1]["generation"] == 1 and set(real.diagnostics[1]) == set(diag[1])
+    with pytest.raises(KeyError, match="no trait"):
+        real.evaluate(pop2.context(1), pop2.values, traits=["c"])
+
+
+def test_add_trait_to_a_realized_architecture(pop2):
+    from popstatgensim.traits import Trait
+
+    base = Architecture().trait("a", Additive(var=0.5, n_causal=40), Group(by="deme", var=0.2),
+                                Noise(var=0.5))
+    both = (Architecture().trait("a", Additive(var=0.5, n_causal=40), Group(by="deme", var=0.2),
+                                 Noise(var=0.5))
+            .trait("b", Additive(var=0.3, n_causal=30), ParentalGenetic(var=0.1, n_causal=30),
+                   Noise(var=0.2)))
+    both.correlate("b.A", "b.A_par", r=0.3)
+    ref = run(pop2, both)
+    ref_b = pop2.values.get("b").copy()
+    real = run(pop2, base)
+    frozen, draws = real.frozen, real._label_draws
+    real.add_trait(both["b"], [("b.A", "b.A_par", 0.3)], map=pop2.map, founders=pop2.founders,
+                   streams=pop2.streams)
+    assert real.frozen is frozen and real._label_draws is draws
+    assert real.spec.trait_names == ["a", "b"] and real.genetic_labels == ["a.A", "b.A", "b.A_par"]
+    for g in range(3):
+        real.evaluate(pop2.context(g), pop2.values, traits=["b"])
+    np.testing.assert_array_equal(pop2.values.get("b"), ref_b)
+    with pytest.raises(ValueError, match="already exists"):
+        real.add_trait(Trait(name="a", components=(Noise(var=1.0),)), map=pop2.map,
+                       founders=pop2.founders, streams=pop2.streams)
+    with pytest.raises(ValueError, match="existing trait"):
+        real.add_trait(Trait(name="c", components=(Additive(var=0.1, n_causal=5),)),
+                       [("c.A", "a.A", 0.5)], map=pop2.map, founders=pop2.founders,
+                       streams=pop2.streams)
+    with pytest.raises(TypeError):
+        real.add_trait("c", map=pop2.map, founders=pop2.founders, streams=pop2.streams)
+
+
+def test_context_coords_override_the_realized_ones(pop2):
+    coords = np.array([[0.0, 0.0], [1.0, 0.0], [5.0, 5.0]])
+    arch = Architecture().trait("t", Field(var=0.3, scale=2.0))
+    real = run(pop2, arch, coords=coords)
+    before = get(pop2, "t.F", 1).copy()
+    moved = coords.copy()
+    moved[2] = [9.0, 9.0]
+    ctx = TraitContext(pop2.store, pop2.table, pop2.values, pop2.streams, pop2.p0, 1, coords=moved)
+    real.evaluate(ctx, pop2.values)
+    after = get(pop2, "t.F", 1)
+    d = pop2.table.deme[gen(pop2, 1)]
+    np.testing.assert_array_equal(after[d < 2], before[d < 2])
+    assert np.all(after[d == 2] != before[d == 2])
+    with pytest.raises(ValueError, match="coords"):
+        TraitContext(pop2.store, pop2.table, pop2.values, pop2.streams, pop2.p0, 1, coords=[1.0, 2.0])

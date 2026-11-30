@@ -546,3 +546,20 @@ def test_deme_with_only_related_adults_is_pooled():
     assert np.array_equal(np.bincount(res.deme, minlength=2), [4, 4])
     ped = Pedigree.from_individuals(ind, unions)
     assert np.all(ped.kinship(res.union_mother, res.union_father) < 0.25)
+
+
+def test_from_tables_birth_deme_override():
+    ind, _, values = founders(400, 2, deme=0)
+    s = Structure.islands(2, 200, 0.0)
+    birth = (np.arange(400) % 2).astype(np.int32)
+    ctx = MatingContext.from_tables(ind, Streams(5), values=values, structure=s, birth_deme=birth)
+    np.testing.assert_array_equal(ctx.birth_deme, birth)
+    np.testing.assert_array_equal(ctx.mating_deme, birth)       # no migration
+    res = Mating().pair(ctx)
+    assert np.bincount(res.deme).tolist() == [200, 200]
+    with pytest.raises(ValueError, match="one entry per adult"):
+        MatingContext.from_tables(ind, Streams(5), structure=s, birth_deme=birth[:10])
+    with pytest.raises(ValueError, match=">= 0"):
+        MatingContext.from_tables(ind, Streams(5), structure=s, birth_deme=birth - 1)
+    with pytest.raises(ValueError, match="only 2 demes"):
+        MatingContext.from_tables(ind, Streams(5), structure=s, birth_deme=birth + 1)

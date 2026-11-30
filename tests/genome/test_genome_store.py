@@ -323,3 +323,40 @@ def test_drawn_generations_are_reproducible():
         st.add_generation(np.arange(0, 10, 2), np.arange(1, 10, 2), rng)
         out.append(st.genotypes(np.arange(10, 15)))
     assert np.array_equal(out[0], out[1])
+
+
+@pytest.mark.parametrize("kind", ["mosaic", "dense"])
+def test_reader_decodes_like_the_store(kind):
+    """GenomeStore.reader resolves the individuals once and decodes any site selection."""
+    rng = np.random.default_rng(21)
+    map = tricky_map()
+    fh = FounderHaplotypes(rng.integers(0, 2, size=(30, map.n_sites), dtype=np.uint8))
+    options = {"mosaic_cache": 1} if kind == "mosaic" else {"keep_last": None, "track_origin": True}
+    store = make_store(map, fh, kind, **options)
+    random_pedigree_run([store], map, rng, n_gen=4)
+    ind = rng.integers(0, store.n_individuals, size=40)          # any order, repeats
+    rd = store.reader(ind)
+    assert rd.n == 40 and not rd.individuals.flags.writeable and "GenotypeReader" in repr(rd)
+    for sites in (None, slice(5, 77), np.sort(rng.choice(map.n_sites, 23, replace=False))):
+        np.testing.assert_array_equal(rd.genotypes(sites), store.genotypes(ind, sites))
+        np.testing.assert_array_equal(rd.haplotypes(sites), store.haplotypes(ind, sites))
+        np.testing.assert_array_equal(rd.origin(sites), store.origin(ind, sites))
+
+
+def test_iter_genotypes_over_a_site_selection():
+    rng = np.random.default_rng(12)
+    map = tricky_map()
+    fh = FounderHaplotypes(rng.integers(0, 2, size=(30, map.n_sites), dtype=np.uint8))
+    ms = MosaicStore(map, fh, mosaic_cache=1)
+    random_pedigree_run([ms], map, rng, n_gen=3)
+    ind = rng.permutation(ms.n_individuals)[:25]
+    sites = np.sort(rng.choice(map.n_sites, 60, replace=False))
+    blocks = list(ms.iter_genotypes(ind, block_size=16, sites=sites))
+    assert [b[0] for b in blocks] == [slice(a, min(60, a + 16)) for a in range(0, 60, 16)]
+    np.testing.assert_array_equal(np.concatenate([b[1] for b in blocks], axis=1),
+                                  ms.genotypes(ind, sites))
+    rng_blocks = list(ms.iter_genotypes(ind, block_size=10, sites=slice(30, 55)))
+    np.testing.assert_array_equal(np.concatenate([b[1] for b in rng_blocks], axis=1),
+                                  ms.genotypes(ind, slice(30, 55)))
+    with pytest.raises(ValueError):
+        list(ms.iter_genotypes(ind, block_size=0))
