@@ -42,7 +42,8 @@ def test_round_trip_two_generations_and_tables(tmp_path):
     pop = small_population(n=23, demes=1, structure=None, sites=50, generations=2)   # n % 4 != 0
     c = pop.cohort(generations=[1, 2])
     paths = write_pgen(c, tmp_path / "out", block_size=7, id_prefix="q_")
-    assert [p.rsplit(".", 1)[1] for p in paths] == ["pgen", "pvar", "psam"]
+    assert [p.split("out", 1)[1] for p in paths] == [".pgen", ".pvar", ".psam", ".counted.tsv"]
+    assert _rows(tmp_path / "out.counted.tsv") == [[f"s{j}", "A"] for j in range(50)]   # no header
     np.testing.assert_array_equal(read_pgen(tmp_path / "out.pgen", c.n, 50), c.genotypes.dosages())
     mp = pop.map
     pvar = _rows(tmp_path / "out.pvar")
@@ -68,13 +69,14 @@ def test_by_chromosome_and_site_subset(tmp_path):
     pop = small_population(n=30, demes=1, structure=None, sites=90, n_chrom=3, generations=1)
     c = pop.cohort()
     paths = write_pgen(c, tmp_path / "g" / "chr", by_chromosome=True, block_size=5)
-    assert len(paths) == 9
+    assert len(paths) == 12
     chrom = np.asarray(pop.map.chrom)
     for k in (1, 2, 3):
         s = np.flatnonzero(chrom + 1 == k)
         np.testing.assert_array_equal(read_pgen(tmp_path / "g" / f"chr{k}.pgen", c.n, s.size),
                                       c.view(s).dosages())
         assert {r[0] for r in _rows(tmp_path / "g" / f"chr{k}.pvar")[1:]} == {str(k)}
+        assert _rows(tmp_path / "g" / f"chr{k}.counted.tsv") == [[f"s{j}", "A"] for j in s]
     sub = np.array([3, 4, 40, 41, 77])
     write_pgen(c, tmp_path / "sub", sites=sub)
     np.testing.assert_array_equal(read_pgen(tmp_path / "sub.pgen", c.n, 5), c.view(sub).dosages())
@@ -126,9 +128,9 @@ def test_bundle_default_is_pgen_and_formats(tmp_path):
     man = export_bundle(c, tmp_path / "d")
     g = man["genotypes"]
     assert g["format"] == "plink2-pgen" and g["file_suffix"] == ".pgen"
-    assert g["file_suffixes"] == [".pgen", ".pvar", ".psam"]
+    assert g["file_suffixes"] == [".pgen", ".pvar", ".psam", ".counted.tsv"]
     assert sorted(os.listdir(tmp_path / "d" / "genotypes")) == sorted(
-        f"chr{k}.{e}" for k in (1, 2) for e in ("pgen", "pvar", "psam"))
+        f"chr{k}.{e}" for k in (1, 2) for e in ("pgen", "pvar", "psam", "counted.tsv"))
     chrom = np.asarray(pop.map.chrom)
     for k in (1, 2):
         s = np.flatnonzero(chrom + 1 == k)
@@ -140,7 +142,8 @@ def test_bundle_default_is_pgen_and_formats(tmp_path):
     both = export_bundle(c, tmp_path / "e", genotype_format="both", by_chromosome=False)
     assert both["genotypes"]["format"] == "both"
     assert sorted(os.listdir(tmp_path / "e" / "genotypes")) == sorted(
-        f"genotypes.{e}" for e in ("pgen", "pvar", "psam", "bed", "bim", "fam"))
+        f"genotypes.{e}" for e in ("pgen", "pvar", "psam", "bed", "bim", "fam", "counted.tsv"))
+    assert _rows(tmp_path / "e" / "genotypes" / "genotypes.counted.tsv") == [[f"s{j}", "A"] for j in range(300)]
     only = export_bundle(c, tmp_path / "f", genotype_format="bed")
     assert only["genotypes"]["format"] == "plink1-bed" and only["genotypes"]["file_suffix"] == ".bed"
     with pytest.raises(ValueError, match="genotype_format"):
@@ -207,8 +210,25 @@ def test_plink2_glm_omit_ref_and_score_have_the_sign_of_A(tmp_path):
     # --score with weights on allele A: the score is weight * A dosage
     with open(tmp_path / "w.txt", "w") as fh:
         fh.writelines(f"s{j}\tA\t{0.5 if j == 0 else 0.0}\n" for j in range(x.shape[1]))
-    _run("--pfile", tmp_path / "x", "--score", tmp_path / "w.txt", "cols=+scoresums",
+    _run("--pfile", tmp_path / "x", "--score", tmp_path / "w.txt", "1", "2", "3", "cols=+scoresums",
          "--out", tmp_path / "s")
     sc = [line.split() for line in open(tmp_path / "s.sscore")]
     col = sc[0].index("SCORE1_SUM")
     np.testing.assert_allclose([float(r[col]) for r in sc[1:]], 0.5 * x[:, 0], atol=1e-5)
+
+
+@needs_plink2
+def test_plink2_export_allele_counts_A_at_every_site(tmp_path):
+    """The default --export A counts the non-major allele; with --export-allele and the
+    .counted.tsv that write_pgen writes, it counts A everywhere (the module's invocation)."""
+    _, c = _skewed_cohort()
+    write_pgen(c, tmp_path / "x")
+    _run("--pfile", tmp_path / "x", "--export", "A", "--out", tmp_path / "d")
+    head = open(tmp_path / "d.raw").readline().split()
+    assert any(h.endswith("_C") for h in head)                 # the default flips some sites
+    _run("--pfile", tmp_path / "x", "--export", "A", "--export-allele", tmp_path / "x.counted.tsv",
+         "--out", tmp_path / "a")
+    rows = [line.split() for line in open(tmp_path / "a.raw")]
+    assert rows[0][6:] == [f"s{j}_A" for j in range(c.genotypes.m)]
+    np.testing.assert_array_equal(np.array([r[6:] for r in rows[1:]], dtype=int), c.genotypes.dosages())
+    assert "variants updated." in open(tmp_path / "a.log").read()     # no unknown ids

@@ -43,12 +43,13 @@ def test_layout_and_manifest(built):
                    for d, _, fs in os.walk(path) for f in fs if "population" not in d)
     assert files == sorted(["bundle.json", "samples.tsv", "phenotype.tsv", "components.tsv",
                             "variants.tsv", "ibd_pairs.tsv", "truth.json"]
-                           + [f"genotypes/chr{k}.{e}" for k in (1, 2, 3) for e in ("pgen", "pvar", "psam", "bed", "bim", "fam")])
+                           + [f"genotypes/chr{k}.{e}" for k in (1, 2, 3) for e in ("pgen", "pvar", "psam", "bed", "bim", "fam", "counted.tsv")])
     assert json.loads((path / "bundle.json").read_text()) == man
     assert man["genotypes"] == {"dir": "genotypes", "format": "both", "by_chromosome": True,
                                 "chr_values": [1, 2, 3], "file_prefix": "chr",
                                 "file_suffix": ".pgen",
-                                "file_suffixes": [".pgen", ".pvar", ".psam", ".bed", ".bim", ".fam"]}
+                                "file_suffixes": [".pgen", ".pvar", ".psam", ".bed", ".bim", ".fam",
+                                                  ".counted.tsv"]}
     assert man["n"] == c.n and man["m"] == 300 and man["m_typed"] == 150
     assert man["ids"]["prefix"] == "simB_" and man["traits"] == ["edu", "income"]
     for f, info in man["files"].items():

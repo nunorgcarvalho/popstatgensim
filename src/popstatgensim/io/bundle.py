@@ -11,7 +11,8 @@
                            or genotypes.pgen/.pvar/.psam with by_chromosome=False;
                            genotype_format="bed" writes PLINK 1 .bed/.bim/.fam instead and
                            "both" writes the two side by side (allele A = ALT = A1 in both,
-                           see io.plink2)
+                           see io.plink2); each file set has a <stem>.counted.tsv (site id
+                           and allele A, no header) for plink2 --export-allele
       samples.tsv          FID IID PAT MAT SEX generation deme (every known parent; the .fam
                            names only parents that are exported too, see io.ids)
       phenotype.tsv        FID IID <trait> ...        (observed values; NA when undefined)
@@ -65,7 +66,7 @@ from ..core.errors import require
 from . import _json
 from .ids import DEFAULT_PREFIX, individual_ids, sample_table
 from .plink import write_bed, write_bim, write_fam
-from .plink2 import write_pgen_file, write_psam, write_pvar
+from .plink2 import write_counted, write_pgen_file, write_psam, write_pvar
 from .tables import write_table
 
 __all__ = ["BUNDLE_FORMAT", "BUNDLE_VERSION", "export_bundle", "ibd_pairs", "variant_table"]
@@ -76,9 +77,10 @@ BUNDLE_VERSION = 1
 _MAX_FINE_DEGREE = 11
 
 #: genotype_format -> (manifest format, file suffixes in the order written)
-_GENOTYPE_FORMATS = {"pgen": ("plink2-pgen", (".pgen", ".pvar", ".psam")),
-                     "bed": ("plink1-bed", (".bed", ".bim", ".fam")),
-                     "both": ("both", (".pgen", ".pvar", ".psam", ".bed", ".bim", ".fam"))}
+_GENOTYPE_FORMATS = {"pgen": ("plink2-pgen", (".pgen", ".pvar", ".psam", ".counted.tsv")),
+                     "bed": ("plink1-bed", (".bed", ".bim", ".fam", ".counted.tsv")),
+                     "both": ("both", (".pgen", ".pvar", ".psam", ".bed", ".bim", ".fam",
+                                       ".counted.tsv"))}
 
 
 def _file_sha256(path: Path) -> str:
@@ -313,6 +315,7 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
                 freq[lo:hi] = write_bed(v, geno / f"{stem}.bed", block_size=block_size)
                 write_bim(v, geno / f"{stem}.bim")
                 write_fam(table, geno / f"{stem}.fam")
+            write_counted(v, geno / f"{stem}.counted.tsv")
             files += [f"genotypes/{stem}{ext}" for ext in suffixes]
 
         # samples and values

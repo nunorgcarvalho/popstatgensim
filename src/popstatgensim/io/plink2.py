@@ -27,13 +27,29 @@ missing calls). This is verified, not assumed:
 **Caveat on PLINK 2 defaults.** PLINK 2 does not test or count ALT by default in every command:
 
 * ``--glm`` by default reports the effect of the **non-major** allele (``A1`` column), which is
-  ``C`` at sites where ``A`` is the major allele, flipping the sign of the effect of ``A``.
-  Pass ``omit-ref`` (``plink2 --glm omit-ref``) to always test ALT = ``A``, or check the ``A1``
-  column of the output.
+  ``C`` at sites where ``A`` is the major allele, flipping the sign of the effect of ``A``
+  relative to the simulator's truth.
 * ``--export A`` likewise counts the non-major allele unless ``--export-allele`` is given.
 * ``--freq`` (``ALT_FREQS``), ``--score`` (allele named in the weight file; the score file's
   allele column must be ``A``) and ``--make-bed`` (A1 = ALT) follow ALT / the named allele.
 * ``.pvar`` REF is not a genome reference: PLINK 2 reports ``PROVISIONAL_REF?`` = ``Y``.
+
+**Keeping effect signs aligned.** `write_pgen` also writes ``<prefix>.counted.tsv``: one line per
+site, no header, ``s<site index>`` and the counted allele ``A`` (tab separated; PLINK 2 would read
+a header line as an unknown variant). With it, these invocations give effects, dosages and
+scores of allele ``A``, the simulator's effect allele (checked against plink2 v2.0.0-a.7.1 in
+the tests)::
+
+    # association: always test ALT = A (the A1 column of the output is A at every site)
+    plink2 --pfile <prefix> --pheno <phenotypes> --glm omit-ref --out <out>
+    # dosage matrix (.raw), counting A at every site (columns s<i>_A)
+    plink2 --pfile <prefix> --export A --export-allele <prefix>.counted.tsv --out <out>
+    # polygenic score from per-allele weights of A (columns: ID, allele A, weight)
+    plink2 --pfile <prefix> --score <weights> 1 2 3 cols=+scoresums --out <out>
+
+The same file works for a PLINK 1 file set of `write_plink` (``--bfile`` in place of
+``--pfile``), and in PLINK 1.9 as ``--a1-allele <prefix>.counted.tsv`` or ``--recode A
+--recode-allele <prefix>.counted.tsv``.
 
 ``.pvar``: ``#CHROM POS ID REF ALT CM`` (chromosome code = the map's chromosome index + 1, bp
 position, ``s<site index>``, ``C``, ``A``, cM from the chromosome start). ``.psam``:
@@ -50,7 +66,7 @@ import numpy as np
 from ..core.errors import require
 from .ids import DEFAULT_PREFIX, resolve, sample_table
 
-__all__ = ["write_pgen", "write_pvar", "write_psam"]
+__all__ = ["write_counted", "write_pgen", "write_pvar", "write_psam"]
 
 
 def write_pvar(view, path) -> None:
@@ -64,6 +80,13 @@ def write_pvar(view, path) -> None:
         fh.write("#CHROM\tPOS\tID\tREF\tALT\tCM\n")
         fh.writelines(f"{c}\t{p}\ts{i}\tC\tA\t{x!r}\n"
                       for c, i, x, p in zip(chrom, s.tolist(), cm, bp))
+
+
+def write_counted(view, path) -> None:
+    """Write the counted-allele file of ``view``'s sites: ``s<site index>`` and ``A`` per line,
+    tab separated, no header (``plink2 --export-allele``; see the module notes)."""
+    with open(path, "w", encoding="utf-8") as fh:
+        fh.writelines(f"s{i}\tA\n" for i in np.asarray(view.sites).tolist())
 
 
 def write_psam(table: dict, path) -> None:
@@ -97,8 +120,11 @@ def write_pgen_file(view, path, *, block_size: int | None = None) -> np.ndarray:
 def write_pgen(data, prefix, *, sites=None, pop=None, id_prefix: str = DEFAULT_PREFIX,
                fid="sibship", parents: str = "in_export", by_chromosome: bool = False,
                block_size: int | None = None) -> list[str]:
-    """Write genotypes as PLINK 2 ``<prefix>.pgen/.pvar/.psam`` (see the module notes for the
-    allele orientation: ALT = ``A`` = the dosage counted everywhere in popstatgensim).
+    """Write genotypes as PLINK 2 ``<prefix>.pgen/.pvar/.psam`` and the counted-allele file
+    ``<prefix>.counted.tsv`` (see the module notes for the allele orientation, ALT = ``A`` = the
+    dosage counted everywhere in popstatgensim, and for the plink2 invocations that keep effect
+    signs aligned with the simulator: ``--glm omit-ref`` and ``--export A --export-allele
+    <prefix>.counted.tsv``).
 
     Parameters
     ----------
@@ -107,7 +133,7 @@ def write_pgen(data, prefix, *, sites=None, pop=None, id_prefix: str = DEFAULT_P
         none (FID = IID, parents ``0``, sex ``0``) unless ``pop`` is given.
     prefix : path
         Output prefix. With ``by_chromosome=True`` one file set per chromosome is written as
-        ``<prefix><code>.pgen/.pvar/.psam`` (e.g. ``prefix="genotypes/chr"`` gives
+        ``<prefix><code>.pgen/.pvar/.psam/.counted.tsv`` (e.g. ``prefix="genotypes/chr"`` gives
         ``genotypes/chr1.pgen``, ...), with the same ``.psam`` in each.
     sites : optional
         Global site indices of a cohort to write (default all; a view writes its own sites).
@@ -148,5 +174,6 @@ def write_pgen(data, prefix, *, sites=None, pop=None, id_prefix: str = DEFAULT_P
         write_pgen_file(v, pre + ".pgen", block_size=block_size)
         write_pvar(v, pre + ".pvar")
         write_psam(table, pre + ".psam")
-        out += [pre + ".pgen", pre + ".pvar", pre + ".psam"]
+        write_counted(v, pre + ".counted.tsv")
+        out += [pre + ".pgen", pre + ".pvar", pre + ".psam", pre + ".counted.tsv"]
     return out
