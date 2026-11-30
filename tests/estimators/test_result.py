@@ -78,7 +78,7 @@ def test_labels_are_any_string_and_get_by_parts():
     assert r.get("rg", "a.b", ("t 1", "t2")).estimate == 0.5
     assert r.get("rg", "a", ("b.t 1", "t2")).estimate == 0.6
     assert [e.name for e in r.table()] == list(r.params)
-    # a dict makes unlabelled quantities; names added later are too
+    # a dict makes unlabeled quantities; names added later are too
     d = EstimateResult("m", {"theta": (0.1, 0.01)})
     assert d.get("theta").estimate == 0.1 and d.table()[0].label is None
     d.params["extra"] = (1.0, math.nan)

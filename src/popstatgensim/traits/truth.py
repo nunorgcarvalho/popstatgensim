@@ -99,7 +99,7 @@ class Truth:
     ``effects_A[trait]`` is ``(sites, b)``: the per-allele effects of the trait's ``A_total``
     (int64 global sites, float64 effects per copy of allele ``"A"``, on the trait's scale), so
     ``A_total = sum_j b_j (x_j - 2 p0_j)``. ``p0`` is the (M,) reference frequency vector those
-    values are centred on (the realized architecture's array, not a copy).
+    values are centered on (the realized architecture's array, not a copy).
     """
 
     n: int

@@ -120,12 +120,12 @@ class Structure(Spec):
 
     @classmethod
     def grid(cls, nx: int, ny: int, n, m: float) -> "Structure":
-        """Stepping-stone model on an ``nx`` by ``ny`` grid with nearest-neighbour migration rate ``m``.
+        """Stepping-stone model on an ``nx`` by ``ny`` grid with nearest-neighbor migration rate ``m``.
 
         Demes are numbered row-major, ``deme = iy * nx + ix``, with ``coords[deme] = (ix, iy)``
         and names ``"x<ix>y<iy>"`` (as `founders.Structured.grid`).
-        An adult moves to each of its four nearest neighbours with probability ``m / 4``; at the
-        edges a missing neighbour's share stays home (reflecting boundary). The matrix is then
+        An adult moves to each of its four nearest neighbors with probability ``m / 4``; at the
+        edges a missing neighbor's share stays home (reflecting boundary). The matrix is then
         symmetric and doubly stochastic, so with equal deme sizes every deme expects as many
         immigrants as emigrants and the number of adults mating in each deme stays balanced in
         expectation.

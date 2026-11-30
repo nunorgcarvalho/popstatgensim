@@ -14,7 +14,7 @@ from popstatgensim.theory.relatives import PathSignature
 
 def _load_cases():
     """Shared pedigree builders (tests/population/pedigree_cases.py), loaded by path because
-    pytest runs in importlib mode, where test modules cannot import their neighbours."""
+    pytest runs in importlib mode, where test modules cannot import their neighbors."""
     spec = importlib.util.spec_from_file_location(
         "_pedigree_cases", Path(__file__).with_name("pedigree_cases.py"))
     module = importlib.util.module_from_spec(spec)

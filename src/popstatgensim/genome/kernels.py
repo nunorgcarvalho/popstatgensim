@@ -120,7 +120,7 @@ def assemble_switches(counts, u, u_off, bnd, chrom_ticks, start, ub_off, buf, n_
     buf : uint32 scratch, written
         On return gamete ``g``'s final switches are ``buf[ub_off[g]:ub_off[g]+n_out[g]]``.
     n_out : (G,) int64, written
-        Number of switches kept per gamete after cancelling coincident pairs.
+        Number of switches kept per gamete after canceling coincident pairs.
     """
     n_g = counts.shape[0]
     n_c = counts.shape[1]

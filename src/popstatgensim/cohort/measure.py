@@ -21,7 +21,7 @@ returns plain records with ``to_dict()`` (plain JSON) and a readable ``str()``.
 Scales
 ------
 Per-allele effects are fixed for the whole simulation and every genetic value is
-``sum_j b_j (x_j - 2 p0_j)``, centred on the founders' pooled frequencies ``p0``. So genetic
+``sum_j b_j (x_j - 2 p0_j)``, centered on the founders' pooled frequencies ``p0``. So genetic
 values, their variances and covariances are on the trait's own scale and comparable across
 generations; no quantity here is re-standardized per generation (the alpha's
 ``measure_segregation_variance`` assumed shared units that its variance forcing broke; here a
@@ -341,7 +341,7 @@ class AMMeasurements:
     ``rho_y`` and ``rho_g`` describe the **mating that produced them** (their parents'
     unions, pooled over matching rounds; ``rho_y_by_round`` per round), and ``var_seg`` is the
     variance of their genetic values around their parents' mean. At equilibrium the
-    generations coincide; the labelling is exact so a burn-in can be read honestly.
+    generations coincide; the labeling is exact so a burn-in can be read honestly.
 
     Scales (module notes): every variance is on the trait's own scale, with the fixed
     per-allele effects; standardized effects use ``p0`` (pinned base standardization).

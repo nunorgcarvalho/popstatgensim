@@ -101,7 +101,7 @@ class Estimate(NamedTuple):
 
 
 def _rows(params: Any) -> list[Estimate]:
-    """Rows from a dict ``name -> (estimate, se)`` (each name an unlabelled quantity) or from an
+    """Rows from a dict ``name -> (estimate, se)`` (each name an unlabeled quantity) or from an
     iterable of rows with ``param``, ``label``, ``traits``, ``estimate`` and ``se`` (ours or
     Falconer's)."""
     if isinstance(params, Mapping):
@@ -127,7 +127,7 @@ class EstimateResult:
         Display name (module docstring) to (estimate, standard error); the standard error is NaN
         when the method reports none. The constructor also takes an iterable of
         :class:`Estimate` rows (or Falconer's), which keeps their parts; a dict makes every name
-        an unlabelled quantity (``param`` = the name).
+        an unlabeled quantity (``param`` = the name).
     diagnostics : dict
         Convergence, likelihood, jackknife blocks, solver, ... (method specific).
     timing : dict of str to float
@@ -207,7 +207,7 @@ class EstimateResult:
     def table(self) -> list[Estimate]:
         """One :class:`Estimate` row per parameter, in the order of ``params``.
 
-        A name added to ``params`` after construction is an unlabelled quantity.
+        A name added to ``params`` after construction is an unlabeled quantity.
         """
         out = []
         for name, (e, s) in self.params.items():

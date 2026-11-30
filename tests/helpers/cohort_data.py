@@ -31,7 +31,7 @@ class SmallPop:
 
 def founder_alleles(rng, n_founders: int, m: int, ld: bool = False) -> np.ndarray:
     """(2 n_founders, m) uint8 founder haplotypes; with ``ld``, copies of a small panel with
-    occasional switches so neighbouring sites are correlated."""
+    occasional switches so neighboring sites are correlated."""
     k = 2 * n_founders
     p = rng.uniform(0.05, 0.95, size=m)
     if not ld:

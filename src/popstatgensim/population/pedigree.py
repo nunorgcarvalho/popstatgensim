@@ -73,7 +73,7 @@ def _as_index(x: Any, name: str) -> np.ndarray:
 
 
 def _csr(src: np.ndarray, dst: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
-    """CSR adjacency (indptr, indices) of edges ``src -> dst``; neighbours sorted per row."""
+    """CSR adjacency (indptr, indices) of edges ``src -> dst``; neighbors sorted per row."""
     order = np.lexsort((dst, src))
     indices = np.ascontiguousarray(dst[order])
     counts = np.bincount(src, minlength=n)
@@ -84,7 +84,7 @@ def _csr(src: np.ndarray, dst: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarr
 
 def _expand_csr(indptr: np.ndarray, indices: np.ndarray,
                 nodes: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
-    """For each ``nodes[k]``, its CSR neighbours. Returns (row k of each neighbour, neighbour)."""
+    """For each ``nodes[k]``, its CSR neighbors. Returns (row k of each neighbor, neighbor)."""
     starts = indptr[nodes]
     counts = indptr[nodes + 1] - starts
     total = int(counts.sum())

@@ -293,7 +293,7 @@ class PmfOffspring(Offspring, kind="pmf"):
         True (default): before the draw, ``f`` is tilted to mean ``N / U`` (the mean the deme's
         quota forces), so the repair only absorbs sampling noise. In one large population this
         mean is ``2 / kappa``, which a well-built ``f`` already has, and the tilt is a no-op up to
-        the realized pair count. False: draw from ``f`` as given (the alpha's behaviour) and let
+        the realized pair count. False: draw from ``f`` as given (the alpha's behavior) and let
         the repair absorb any difference.
     """
 

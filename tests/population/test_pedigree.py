@@ -15,7 +15,7 @@ from popstatgensim.theory.relatives import PathSignature, predicted_cov
 
 def _load_cases():
     """Shared pedigree builders (tests/population/pedigree_cases.py), loaded by path because
-    pytest runs in importlib mode, where test modules cannot import their neighbours."""
+    pytest runs in importlib mode, where test modules cannot import their neighbors."""
     spec = importlib.util.spec_from_file_location(
         "_pedigree_cases", Path(__file__).with_name("pedigree_cases.py"))
     module = importlib.util.module_from_spec(spec)
@@ -402,7 +402,7 @@ def test_every_enumerated_pair_has_the_class_signature(ped, spec):
 
 
 def test_relate_names_the_named_classes(ped):
-    """At least one pair of each class is labelled by its conventional name; a pair may also
+    """At least one pair of each class is labeled by its conventional name; a pair may also
     be joined by a closer path (co-mates dominate step sibs), which relate reports instead."""
     for spec, name in [("full_siblings", "full siblings"), ("half_siblings", "half siblings"),
                        ("step_siblings", "step siblings"),

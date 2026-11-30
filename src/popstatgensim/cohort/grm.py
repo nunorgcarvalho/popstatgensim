@@ -140,7 +140,7 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
     alpha : float
         Frequency weighting: site ``j`` gets weight ``[2 p_j (1 - p_j)]^(1 + alpha)`` relative
         to its share of ``K`` (``alpha = -1``: every standardized site counts equally; ``alpha
-        = 0``: raw centred dosages, common sites dominate).
+        = 0``: raw centered dosages, common sites dominate).
     loco : bool
         Also leave each chromosome out: returns one GRM per chromosome, built from the
         per-chromosome partial sums of one pass (``K_{-c} = (Σ_d S_d - S_c) / (D - D_c)``), not
@@ -158,7 +158,7 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
         ``K`` (n, n), rows in view order; ``n_sites`` = number of *polymorphic* sites of the
         view used (monomorphic sites are left out of the count as well as of ``K``).
     dict[int, GRM] when ``loco=True``
-        Keyed by the chromosome ``c`` left out (in view order), labelled ``"<label>_loco<c>"``
+        Keyed by the chromosome ``c`` left out (in view order), labeled ``"<label>_loco<c>"``
         (estimators name their parameters after the label).
 
     Notes
@@ -297,7 +297,7 @@ def dgrm(view, *, method: str = "genome_wide", grm=None, block_size: int | None 
     Returns
     -------
     GRM
-        ``K`` (n, n) the DGRM, ``n_sites`` the polymorphic sites used, labelled ``label``.
+        ``K`` (n, n) the DGRM, ``n_sites`` the polymorphic sites used, labeled ``label``.
 
     Raises
     ------

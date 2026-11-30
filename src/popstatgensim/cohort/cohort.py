@@ -343,7 +343,7 @@ class Cohort:
     # -- analyses -------------------------------------------------------------------------------
 
     def grm(self, **options):
-        """`cohort.grm` of the members' genotypes (a `GRM` labelled ``"snp"``)."""
+        """`cohort.grm` of the members' genotypes (a `GRM` labeled ``"snp"``)."""
         from .grm import grm
 
         return grm(self.genotypes, **options)

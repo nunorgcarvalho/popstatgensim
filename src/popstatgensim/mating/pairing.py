@@ -15,7 +15,7 @@ are conditionally independent given that individual, so their indices correlate 
 **Constraints** are applied after the matching, in rank order: no repeat of an earlier pair, no
 cycle in the mate graph (``forbid_cycles``), no relatives (``avoid_relatives``). A rejected pair
 swaps its male with the first acceptable male among the next ``window`` unprocessed pairs; with
-none, the pair is dropped and counted. Rank neighbours have similar values, so repairs barely move
+none, the pair is dropped and counted. Rank neighbors have similar values, so repairs barely move
 the correlation. In round 0 nothing can be rejected except relatives.
 
 **Repair window.** The window is a fixed number of rank positions (default 32), not a fraction of

@@ -7,7 +7,7 @@ estimates as they are and attaches the truth. It does no numerics of its own.
 
 Parameter names are Falconer's (``falconer.results``): ``param[label](traits)``, with the GRM's
 label in brackets and the traits in parentheses only when there are several. For a GRM
-labelled ``<c>`` and traits ``t``, ``u``:
+labeled ``<c>`` and traits ``t``, ``u``:
 
 =================================  ==============  ====================================
 quantity                           one trait       traits ``t``, ``u``
@@ -30,7 +30,7 @@ building the name. Any string is a legal GRM label or trait name.
 Enrichment (a component's share of the genetic variance over its share of the SNPs) is
 reported only for several GRMs built from a partition of the SNPs and given to Falconer with
 their SNP counts, as a ``GRMSet`` (``falconer.greml.GRMSet.from_arrays(grms, wt=counts)``, with
-each GRM ``Z_k Z_k'`` unnormalised); otherwise ``diagnostics["enrichment"]`` says why it is
+each GRM ``Z_k Z_k'`` unnormalized); otherwise ``diagnostics["enrichment"]`` says why it is
 absent.
 """
 

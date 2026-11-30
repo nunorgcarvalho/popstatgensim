@@ -36,10 +36,10 @@ def test_grid_is_row_major_symmetric_and_doubly_stochastic():
     assert np.allclose(M.sum(0), 1) and np.allclose(M.sum(1), 1)
     # coords: deme = iy * nx + ix
     assert np.array_equal(s.coords[4], [1.0, 1.0])
-    # neighbours of deme 0 (corner) are 1 (right) and 3 (above), each m/4; it keeps 1 - m/2
+    # neighbors of deme 0 (corner) are 1 (right) and 3 (above), each m/4; it keeps 1 - m/2
     assert M[0, 1] == pytest.approx(0.05) and M[0, 3] == pytest.approx(0.05)
     assert M[0, 0] == pytest.approx(0.9)
-    # interior-free 3x2 grid: deme 1 has 3 neighbours
+    # interior-free 3x2 grid: deme 1 has 3 neighbors
     assert M[1, 1] == pytest.approx(1 - 0.15)
     assert M[0, 4] == 0.0
 

@@ -14,7 +14,7 @@ Conversions the wrapper makes (it does no numerics of its own):
   ``se <= 0``, ``n <= 0``, or a panel frequency outside (0, 1) (monomorphic in the panel).
 
 Parameter names are Falconer's: ``phi`` and ``sigma``, and with ``by_chromosome=True`` one pair
-per chromosome labelled by its LD object, ``phi[chr<c>]`` and ``sigma[chr<c>]`` (look them up
+per chromosome labeled by its LD object, ``phi[chr<c>]`` and ``sigma[chr<c>]`` (look them up
 with ``result.get("phi", "chr1")``). A list of ``phi`` values gives one
 :class:`PolygenicScore` per value, each with the names of a single-value fit (its value is in
 ``info["phi"]``). Neither has a standard error. The trait is not in the names: one fit is one
@@ -107,7 +107,7 @@ class PolygenicScore:
         Returns
         -------
         (n,) ndarray of float64
-            Uncentred scores; centring the genotypes would shift every score by one constant.
+            Uncentered scores; centering the genotypes would shift every score by one constant.
         """
         D = self._dosages(genotypes)
         return np.asarray(D @ self.weights if D.dtype.kind == "f" else D.astype(np.float64) @ self.weights)
@@ -168,7 +168,7 @@ class PolygenicScore:
 
 def _chain_rows(res: Any, k: int, ld_names: list[str] | None) -> list[Estimate]:
     """The ``phi`` and ``sigma`` rows of the k-th value of a phi grid, from Falconer's per-chain
-    arrays (axes ``res.chain_axes``), labelled as a single-value fit labels them."""
+    arrays (axes ``res.chain_axes``), labeled as a single-value fit labels them."""
     axes = list(res.chain_axes)
     phi, sigma = np.asarray(res.phi_est, dtype=np.float64), np.asarray(res.sigma_est, dtype=np.float64)
     if "phi" in axes:

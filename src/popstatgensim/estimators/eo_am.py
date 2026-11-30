@@ -137,7 +137,7 @@ def eo_am(genotypes, weights, *, adjust_pcs: int = 0, even_against_odd: bool = T
 
     Notes
     -----
-    Scores are ``dosages @ weights`` (uncentred; standardizing them removes the centring), each
+    Scores are ``dosages @ weights`` (uncentered; standardizing them removes the centering), each
     standardized in the sample (``ddof=0``), so ``theta`` does not depend on the weights' scale.
     """
     t0 = time.time()

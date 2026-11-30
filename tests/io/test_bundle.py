@@ -131,7 +131,7 @@ def test_ibd_pairs(built):
     np.testing.assert_array_equal(_num(cols["ibd2"]), sh.ibd2)
     np.testing.assert_array_equal(_num(cols["shared_cm"]), sh.shared_cm)
     np.testing.assert_array_equal(_num(cols["pedigree_kinship"]), pop.pedigree.kinship(a, b))
-    # parent-offspring pairs are labelled and classed
+    # parent-offspring pairs are labeled and classed
     par = pop.individuals.parents_of(b)
     po = (par == a[:, None]).any(axis=1) | (pop.individuals.parents_of(a) == b[:, None]).any(axis=1)
     assert po.any()

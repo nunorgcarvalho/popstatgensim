@@ -61,7 +61,7 @@ def test_chain_weight_is_at_most_one():
                     assert 0.0 <= w <= 1.0 + 1e-12
 
 
-def test_chain_weight_honours_per_mating_rho_y():
+def test_chain_weight_honors_per_mating_rho_y():
     assert chain_weight(3, 0, RHO_Y, RHO_G) == pytest.approx(RHO_G * RHO_Y ** 2)
     assert chain_weight(3, 0, RHO_Y, RHO_G, rho_y_chain=(0.3, 0.5)) == pytest.approx(
         RHO_G * 0.3 * 0.5)
