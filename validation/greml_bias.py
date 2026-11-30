@@ -101,7 +101,7 @@ def rep_rdr(size, seed, threads):
 
 
 def main():
-    args = parse_args(__doc__.split("\n")[0], {"toy": 2, "full": 6})
+    args = parse_args(__doc__.split("\n")[0], {"toy": 2, "full": 5})
     set_threads(args.threads)
     t0 = time.time()
     size = SIZES[args.size]

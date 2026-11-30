@@ -65,7 +65,7 @@ def one_replicate(r, uk, size, seed):
 
 
 def main():
-    args = parse_args(__doc__.split("\n")[0], {"toy": 2, "full": 4})
+    args = parse_args(__doc__.split("\n")[0], {"toy": 2, "full": 6})
     set_threads(args.threads)
     t0 = time.time()
     size = SIZES[args.size]

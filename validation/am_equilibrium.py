@@ -27,7 +27,7 @@ import numpy as np
 from _common import Check, finish, paired, parse_args, set_threads
 
 SIZES = {"toy": dict(n=1000, m=200, generations=6, last=2),
-         "full": dict(n=10000, m=2000, generations=20, last=6)}
+         "full": dict(n=20000, m=2000, generations=25, last=5)}
 CONFIGS = [(0.3, 0.3), (0.3, 0.6), (0.6, 0.3), (0.6, 0.6)]   # (h2_0, r)
 
 
@@ -75,7 +75,7 @@ def one_replicate(h2_0, r, size, seed):
 
 
 def main():
-    args = parse_args(__doc__.split("\n")[0], {"toy": 2, "full": 4})
+    args = parse_args(__doc__.split("\n")[0], {"toy": 2, "full": 6})
     set_threads(args.threads)
     t0 = time.time()
     size = SIZES[args.size]
