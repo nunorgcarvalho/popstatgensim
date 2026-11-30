@@ -712,3 +712,46 @@ class Population:
             else:
                 raise SpecError(f"Population.from_spec: unknown history op {kind!r}")
         return pop
+
+    # -- persistence (io/population.py) ---------------------------------------------------------
+
+    def save(self, path, *, overwrite: bool = False, compress: bool = False):
+        """Save the population's state to the directory ``path`` (arrays and JSON, no pickles).
+
+        The founders' haplotypes, every generation's transmission record, the tables, values,
+        realized architecture, log and spec are written; `load` restores a population that is
+        indistinguishable from this one and continues `run` with the same draws. See
+        `popstatgensim.io.population` for the layout. ``overwrite`` replaces an existing saved
+        population; ``compress`` zip-compresses the arrays. Returns the path.
+        """
+        from ..io.population import write_population
+
+        private = {"numbering": self._numbering,
+                   "pending_map": None if self._pending_map is None else self._pending_map.to_json(),
+                   "warned_panmixia": self._warned_panmixia, "coords": list(self._coords),
+                   "initial": self._initial}
+        return write_population(self, path, private, overwrite=overwrite, compress=compress)
+
+    @classmethod
+    def load(cls, path, *, verify: bool = True) -> "Population":
+        """Load a population written by `save` (``verify`` checks every array's checksum)."""
+        from ..io.population import read_population
+
+        parts = read_population(path, verify=verify)
+        private = parts.pop("private")
+        pop = cls.__new__(cls)
+        for name in ("map", "founders", "founder_spec", "genome", "individuals", "unions",
+                     "values", "architecture", "log", "storage", "storage_options", "mating",
+                     "structure", "history"):
+            setattr(pop, name, parts[name])
+        pop.streams = Streams(parts["seed"])
+        pop._stage_hook = None
+        pop._ped = None
+        pop._warned_panmixia = private["warned_panmixia"]
+        pop._numbering = private["numbering"]
+        pop._coords = private["coords"]
+        pop._initial = private["initial"]
+        pm = private["pending_map"]
+        pop._pending_map = (None if pm is None
+                            else _DemeMap(pm, pop._numbering, pop.structure.n_demes))
+        return pop
