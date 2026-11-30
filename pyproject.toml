@@ -1,27 +1,37 @@
 [build-system]
-requires = ["setuptools>=64", "wheel", "numpy"]
+requires = ["setuptools>=64", "wheel"]
 build-backend = "setuptools.build_meta"
 
 [project]
 name = "popstatgensim"
-version = "0.1.0"
-description = "Population and statistical genetics simulator"
+version = "0.2.0b0"
+description = "Forward-time simulator for population and statistical genetics: pedigrees, mating, structure and interacting trait architectures"
 readme = "README.md"
-requires-python = ">=3.9"
+requires-python = ">=3.10"
 license = { file = "LICENSE" }
 dependencies = [
-    "matplotlib",
-    "numpy",
-    "scipy",
+    "numpy>=1.26",
+    "scipy>=1.11",
+    "numba>=0.59",
 ]
 classifiers = [
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.9",
 ]
+
+[project.optional-dependencies]
+plot = ["matplotlib"]
+coalescent = ["msprime", "tskit"]
+estimators = ["pandas", "h5py"]      # plus a checkout of falconer (see docs/architecture/beta_design.md)
+test = ["pytest"]
 
 [tool.setuptools]
 package-dir = { "" = "src" }
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["src"]
+markers = ["slow: statistical or larger tests, deselect with -m 'not slow'"]
