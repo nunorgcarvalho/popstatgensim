@@ -1,15 +1,33 @@
 """Pedigree: construction, traversal, relate() and pedigree kinship."""
 
+import importlib.util
 import time
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
-from pedigree_cases import build, mating_chain_pedigree, random_pedigree, random_population
 from popstatgensim.population.pedigree import Pedigree
 from popstatgensim.population.relatives import enumerate_class
 from popstatgensim.theory.relatives import PathSignature, predicted_cov
+
+
+def _load_cases():
+    """Shared pedigree builders (tests/population/pedigree_cases.py), loaded by path because
+    pytest runs in importlib mode, where test modules cannot import their neighbours."""
+    spec = importlib.util.spec_from_file_location(
+        "_pedigree_cases", Path(__file__).with_name("pedigree_cases.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_cases = _load_cases()
+build = _cases.build
+mating_chain_pedigree = _cases.mating_chain_pedigree
+random_pedigree = _cases.random_pedigree
+random_population = _cases.random_population
 
 RHO_Y, RHO_G, V_A, V_Y = 0.50, 0.28, 0.68, 1.18
 POOLED = "pooled"

@@ -1,14 +1,31 @@
 """Vectorized relative-pair enumeration, checked by hand and against brute-force relate()."""
 
+import importlib.util
 import itertools
+from pathlib import Path
 
 import numpy as np
 import pytest
 
-from pedigree_cases import build, mating_chain_pedigree, random_pedigree
 from popstatgensim.population import relatives as R
 from popstatgensim.population.pedigree import Pedigree
 from popstatgensim.theory.relatives import PathSignature
+
+
+def _load_cases():
+    """Shared pedigree builders (tests/population/pedigree_cases.py), loaded by path because
+    pytest runs in importlib mode, where test modules cannot import their neighbours."""
+    spec = importlib.util.spec_from_file_location(
+        "_pedigree_cases", Path(__file__).with_name("pedigree_cases.py"))
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+_cases = _load_cases()
+build = _cases.build
+mating_chain_pedigree = _cases.mating_chain_pedigree
+random_pedigree = _cases.random_pedigree
 
 # Same family as test_pedigree.py.
 #   gen0: 0 1 2 3 4
