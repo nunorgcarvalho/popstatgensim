@@ -426,3 +426,55 @@ class Cohort:
         """(n, n) sparse expected (pedigree) kinship (CSR, cohort order), relative to the
         founders or to ``base_generation`` (see `Pedigree.kinship_matrix`)."""
         return self.pop.pedigree.kinship_matrix(self.idx, base_generation)
+
+    # -- measurements and family tools (cohort/measure.py, cohort/impute.py) ----------------------
+
+    def relative_covariance(self, trait: str, kinds=None, *, values=("y", "A_total"),
+                            theory=None):
+        """Covariance and correlation between relatives of each class among the members, next to
+        the closed-form prediction (`cohort.measure.relative_covariance`); ``print`` the result
+        for the table."""
+        from .measure import relative_covariance
+
+        return relative_covariance(self, trait, kinds, values=values, theory=theory)
+
+    def mate_correlations(self, trait: str, *, values=("y", "A_total")):
+        """Mate correlations, per matching round and pooled, of the unions that produced the
+        members (`cohort.measure.mate_correlations`)."""
+        from .measure import mate_correlations
+
+        return mate_correlations(self.pop, trait, individuals=self.idx, values=values)
+
+    def segregation_variance(self, trait: str, *, value: str = "A_total") -> float:
+        """``Var(g_o - (g_m + g_f) / 2)`` over the members with both parents
+        (`cohort.measure.segregation_variance`)."""
+        from .measure import segregation_variance
+
+        return segregation_variance(self.pop, trait, value=value, individuals=self.idx)
+
+    def am_quantities(self, trait: str, **options):
+        """The assortative-mating quantities of the members (`cohort.measure.am_quantities`)."""
+        from .measure import am_quantities
+
+        return am_quantities(self.pop, trait, individuals=self.idx, **options)
+
+    def impute_parental(self, method="sibs", **options):
+        """Imputed sums of the members' parental genotypes, scored against the true parents
+        where they have genotypes (`cohort.impute.impute_parental`)."""
+        from .impute import impute_parental
+
+        return impute_parental(self, method, **options)
+
+    def dgrm(self, method: str = "genome_wide", **options):
+        """The assortative-mating disequilibrium relationship matrix of the members
+        (`cohort.grm.dgrm`)."""
+        from .grm import dgrm
+
+        return dgrm(self.genotypes, method=method, **options)
+
+    def eo_am(self, weights, **options):
+        """Even/odd-chromosome polygenic-score estimator of assortative mating on the members
+        (`estimators.eo_am`)."""
+        from ..estimators.eo_am import eo_am
+
+        return eo_am(self, weights, **options)
