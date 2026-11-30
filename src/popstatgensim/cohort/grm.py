@@ -153,9 +153,11 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
     Returns
     -------
     GRM
-        ``K`` (n, n), rows in view order; ``n_sites`` = number of polymorphic sites used.
+        ``K`` (n, n), rows in view order; ``n_sites`` = number of *polymorphic* sites of the
+        view used (monomorphic sites are left out of the count as well as of ``K``).
     dict[int, GRM] when ``loco=True``
-        Keyed by the chromosome left out (in view order).
+        Keyed by the chromosome ``c`` left out (in view order), labelled ``"<label>_loco<c>"``
+        (estimators name their parameters after the label).
 
     Notes
     -----
@@ -168,5 +170,5 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
         K, m = grm_matrix(view, alpha=alpha, block_size=block_size)
         return GRM(K.astype(dtype, copy=False), m, view.individuals, label)
     chroms, Ks, ms = grm_matrix(view, alpha=alpha, loco=True, block_size=block_size)
-    return {c: GRM(K.astype(dtype, copy=False), m, view.individuals, label)
+    return {c: GRM(K.astype(dtype, copy=False), m, view.individuals, f"{label}_loco{c}")
             for c, K, m in zip(chroms, Ks, ms)}

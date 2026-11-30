@@ -53,6 +53,7 @@ def test_grm_record(view):
     loco = grm(view, loco=True)
     assert sorted(loco) == [0, 1, 2]
     assert all(isinstance(v, GRM) for v in loco.values())
+    assert [loco[c].label for c in (0, 1, 2)] == ["snp_loco0", "snp_loco1", "snp_loco2"]
     with pytest.raises(ValueError):
         grm(GenotypeView(view.store, np.array([0, 0, 1])))
 

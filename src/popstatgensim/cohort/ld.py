@@ -128,8 +128,10 @@ def ld_scores(view, *, window_cm: float = 1.0, annot=None, block_size: int | Non
     Returns
     -------
     LDScores
-        ``m_total`` (``m_common``) is the number (annotation sum) of polymorphic reference sites
-        (with minor allele frequency >= 5%); ``n_ref = n``.
+        ``m_total`` (``m_common``) is the number (annotation sum) of the *polymorphic* sites of
+        the reference view (with minor allele frequency >= 5%): monomorphic sites carry no
+        heritability and are not counted, so LDSC's ``M`` (``M_5_50``) is the number of
+        polymorphic (common) reference sites. ``n_ref = n``.
 
     Notes
     -----
