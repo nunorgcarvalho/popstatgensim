@@ -702,6 +702,22 @@ As implemented (`simulation/population.py`):
   values, coordinates) and JSON (spec, history, log, `realized.frozen`); persistent group draws
   are recomputable from their streams.
 
+**Persistence and export, as implemented** (`io/`). `pop.save(path)` writes the state, not a
+recipe: a directory with `manifest.json` (versions, seed, spec, encoded state, and the dtype, shape
+and SHA-256 of every array), `log.json`, and `.npz` files for the map, the packed founders, the
+tables, every generation's transmission records (plus packed haplotypes for the generations a
+dense store still holds), trait values and the realized architecture. `Population.load(path)`
+reads it back with no mating, no trait evaluation and no random draws; because streams are a pure
+function of seed, name and key, a loaded population continues `run()` exactly as the original
+would. Nothing is pickled. A test fails if orchestrator state is added without updating
+save/load. Exports share one ID scheme (`IID = <prefix><global index>`, FID by sibship):
+`write_plink` (PLINK 1 `.bed/.bim/.fam`, streamed; by default a parent is named in the `.fam`
+only if it is also exported, because PLINK otherwise treats everyone as a non-founder),
+`write_phenotypes`, `write_covariates`, `write_grm`, and `export_bundle(cohort, path)` writing
+genotypes per chromosome, `samples.tsv`, `phenotype.tsv`, `components.tsv`, `variants.tsv` (with
+true per-allele effects), `ibd_pairs.tsv` (realized IBD, pedigree kinship and relationship
+labels), `truth.json` and `bundle.json`.
+
 ## 10. Cohorts and analysis **[contract]**
 
 ```python

@@ -46,7 +46,7 @@ __version__ = "0.2.0b0"
 
 #: Subpackages reachable as attributes (``psg.founders``, ``psg.estimators``, ...).
 _SUBPACKAGES = ("core", "genome", "founders", "population", "mating", "traits", "simulation",
-                "cohort", "estimators", "theory")
+                "cohort", "estimators", "theory", "io")
 
 #: Public name -> subpackage that defines it.
 _NAMES = {
