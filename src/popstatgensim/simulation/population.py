@@ -825,7 +825,7 @@ class Population:
 
         private = {"numbering": self._numbering,
                    "pending_map": None if self._pending_map is None else self._pending_map.to_json(),
-                   "warned_panmixia": self._warned_panmixia, "coords": list(self._coords),
+                   "deme_names": self._deme_names, "coords": list(self._coords),
                    "initial": self._initial}
         return write_population(self, path, private, overwrite=overwrite, compress=compress)
 
@@ -838,13 +838,13 @@ class Population:
         private = parts.pop("private")
         pop = cls.__new__(cls)
         for name in ("map", "founders", "founder_spec", "genome", "individuals", "unions",
-                     "values", "architecture", "log", "storage", "storage_options", "mating",
-                     "structure", "history"):
+                     "values", "architecture", "log", "storage", "storage_options",
+                     "keep_genotypes", "mating", "structure", "history"):
             setattr(pop, name, parts[name])
         pop.streams = Streams(parts["seed"])
         pop._stage_hook = None
         pop._ped = None
-        pop._warned_panmixia = private["warned_panmixia"]
+        pop._deme_names = private["deme_names"]
         pop._numbering = private["numbering"]
         pop._coords = private["coords"]
         pop._initial = private["initial"]

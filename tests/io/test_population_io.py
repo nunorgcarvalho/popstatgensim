@@ -28,6 +28,8 @@ def _same(a, b, timing: bool = True) -> None:
     same_population(a, b)
     assert _log_text(a, timing) == _log_text(b, timing)
     assert a.seed == b.seed and a.storage == b.storage and a.storage_options == b.storage_options
+    assert a.keep_genotypes == b.keep_genotypes
+    assert set(vars(a)) == set(vars(b))       # no orchestrator state left behind
     assert a.history == b.history
     assert a.mating.to_dict() == b.mating.to_dict()
     assert (a.structure is None) == (b.structure is None)
@@ -83,6 +85,39 @@ def test_loaded_population_is_indistinguishable_and_continues(tmp_path, kw):
     pop.run(2)
     q.run(2)
     _same(pop, q, timing=False)
+
+
+@pytest.mark.parametrize("storage,keep", [("dense", 3), ("dense", "all"), ("mosaic", 1)])
+def test_keep_genotypes_is_restored(tmp_path, storage, keep):
+    pop = psg.Population(genome=psg.GenomeMap.uniform(300, n_chrom=2, morgans=2.0),
+                         founders=psg.founders.Independent(n=60), traits=simple_arch(n_causal=40),
+                         storage=storage, keep_genotypes=keep, seed=8).run(4)
+    q = _roundtrip(pop, tmp_path)
+    _same(pop, q)
+    assert q.genotypes_available() == pop.genotypes_available()
+    for p in (pop, q):
+        p.run(2)
+    _same(pop, q, timing=False)
+    assert q.genotypes_available() == pop.genotypes_available()
+
+
+def test_inferred_structure_is_restored(tmp_path):
+    # structured founders without structure=: the population infers one from the founders
+    pop = psg.Population(genome=psg.GenomeMap.uniform(300, n_chrom=2, morgans=2.0),
+                         founders=psg.founders.Structured.islands(3, n=30, fst=0.05),
+                         traits=simple_arch(n_causal=40), seed=9).run(1)
+    assert pop.structure is not None
+    q = _roundtrip(pop, tmp_path)
+    _same(pop, q)
+    for p in (pop, q):
+        p.run(2)
+    _same(pop, q, timing=False)
+
+
+def test_loaded_population_has_every_attribute_of_a_constructed_one(tmp_path):
+    pop = small_population(n=40, demes=1, structure=None)
+    q = _roundtrip(pop, tmp_path)
+    assert set(vars(q)) == set(vars(psg.Population(genome=pop.map, founders=pop.founder_spec)))
 
 
 def test_unlinked_dense_store_with_dropped_records(tmp_path):

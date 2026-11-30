@@ -203,7 +203,7 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
     """Write ``pop`` to the directory ``path`` (called by `Population.save`).
 
     ``private`` carries the orchestrator's own bookkeeping that has no public accessor
-    (``numbering``, ``pending_map``, ``warned_panmixia``, ``coords``, ``initial``).
+    (``numbering``, ``pending_map``, ``deme_names``, ``coords``, ``initial``).
     """
     from ..genome.store import DenseStore, MosaicStore
     from ..genome.transmission import Transmission
@@ -272,8 +272,11 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
         if isinstance(store, MosaicStore):
             g_state["kind"] = "mosaic"
             g_state["cached"] = list(store.cached_generations)
+            g_state["options"] = {"mosaic_cache": store.mosaic_cache,
+                                  "founder_block_bytes": store.founder_block_bytes}
         elif isinstance(store, DenseStore):
             g_state["kind"] = "dense"
+            g_state["options"] = {"keep_last": store.keep_last, "track_origin": store.track_origin}
             for g in range(n_gen):
                 rows = ind.generation_slice(g)
                 if not store.has_genotypes(rows):
@@ -325,11 +328,12 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
         state["population"] = {
             "seed": pop.seed, "storage": pop.storage,
             "storage_options": dict(pop.storage_options),
+            "keep_genotypes": pop.keep_genotypes,
             "mating": pop.mating.to_dict(),
             "structure": None if pop.structure is None else pop.structure.to_dict(),
             "initial": private["initial"], "history": [dict(h) for h in pop.history],
             "numbering": int(private["numbering"]), "pending_map": private["pending_map"],
-            "warned_panmixia": bool(private["warned_panmixia"]),
+            "deme_names": private["deme_names"],
             "coords": [c is not None for c in coords],
         }
         diag = pop.architecture.diagnostics
@@ -371,9 +375,9 @@ def read_population(path, *, verify: bool = True) -> dict:
 
     Returns a dict with ``map``, ``founders``, ``founder_spec``, ``genome``, ``individuals``,
     ``unions``, ``values``, ``architecture``, ``log``, ``seed``, ``storage``,
-    ``storage_options``, ``mating``, ``structure``, ``history`` and ``private`` (the
-    orchestrator's own bookkeeping: ``numbering``, ``pending_map`` (JSON),
-    ``warned_panmixia``, ``coords``, ``initial``).
+    ``storage_options``, ``keep_genotypes``, ``mating``, ``structure``, ``history`` and
+    ``private`` (the orchestrator's own bookkeeping: ``numbering``, ``pending_map`` (JSON),
+    ``deme_names``, ``coords``, ``initial``).
     """
     from ..founders.base import Founders, FounderSpec
     from ..genome.founders import FounderHaplotypes
@@ -451,7 +455,7 @@ def read_population(path, *, verify: bool = True) -> dict:
                 records[g] = Transmission(r.get("genome.npz", f"t{g}_start"),
                                           r.get("genome.npz", f"t{g}_offsets"),
                                           r.get("genome.npz", f"t{g}_switches"))
-        options = dict(ps["storage_options"])
+        options = dict(gs["options"])          # the store's own (storage_options + retention)
         parents = [ind.parents_of(ind.generation_slice(g)) for g in range(n_gen)]
         if gs["kind"] == "mosaic":
             store = make_store(mp, fh, "mosaic", **options)
@@ -504,11 +508,12 @@ def read_population(path, *, verify: bool = True) -> dict:
     return {
         "map": mp, "founders": founders, "founder_spec": founder_spec, "genome": store,
         "individuals": ind, "unions": un, "values": values, "architecture": arch, "log": log,
-        "seed": ps["seed"], "storage": ps["storage"], "storage_options": options,
+        "seed": ps["seed"], "storage": ps["storage"], "storage_options": ps["storage_options"],
+        "keep_genotypes": ps["keep_genotypes"],
         "mating": Mating.from_dict(ps["mating"]),
         "structure": None if ps["structure"] is None else Structure.from_dict(ps["structure"]),
         "history": ps["history"],
         "private": {"numbering": ps["numbering"], "pending_map": ps["pending_map"],
-                    "warned_panmixia": ps["warned_panmixia"], "coords": coords,
+                    "deme_names": ps["deme_names"], "coords": coords,
                     "initial": ps["initial"]},
     }
