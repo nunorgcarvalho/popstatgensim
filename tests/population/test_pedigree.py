@@ -79,6 +79,29 @@ def test_from_individuals_reads_attributes_and_unions():
     assert q.mate_edges.shape[0] <= p.mate_edges.shape[0]
 
 
+def test_from_individuals_with_the_real_individuals_and_unions_classes():
+    """The beta's Individuals / Unions tables give the same pedigree as plain arrays."""
+    from popstatgensim.population.individuals import Individuals, Unions
+
+    ind, uni = random_population(n_per_gen=30, n_gen=3, seed=5)
+    individuals, unions = Individuals(), Unions()
+    for g in range(3):
+        rows = ind.generation == g
+        if g > 0:
+            ur = uni.generation == g
+            counts = np.bincount(ind.union[rows], minlength=uni.mother.size)[ur]
+            unions.append(mother=uni.mother[ur], father=uni.father[ur],
+                          generation=uni.generation[ur], n_offspring=counts, round=uni.round[ur])
+        individuals.append(sex=ind.sex[rows], mother=ind.mother[rows], father=ind.father[rows],
+                           union=ind.union[rows], deme=0)
+    real = Pedigree.from_individuals(individuals, unions)
+    plain = Pedigree.from_individuals(ind, uni)
+    assert np.array_equal(real.mate_edges, plain.mate_edges)
+    assert np.array_equal(real.mate_round, plain.mate_round)
+    a, b = enumerate_class(plain, "half_siblings")[0]
+    assert real.relate(a, b).name == plain.relate(a, b).name
+
+
 def test_from_individuals_checks_union_rows():
     ind, uni = random_population(n_per_gen=20, n_gen=2, seed=2)
     bad = SimpleNamespace(**{**vars(ind), "union": np.where(ind.union >= 0, 0, -1)})
