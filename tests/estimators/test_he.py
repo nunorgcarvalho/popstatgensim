@@ -95,7 +95,7 @@ def test_sandwich_matches_dense_reference(small, diagonal):
     assert np.allclose(r.diagnostics["cov_theta"], cov, rtol=RTOL, atol=ATOL * np.abs(cov).max())
     assert np.allclose([r.params[k][1] for k in ("var[a]", "var[b]", "var_e")], np.sqrt(np.diag(cov)),
                        rtol=RTOL)
-    # delta method for h2_a = var_a / total
+    # delta method for h2[a] = var[a] / total
     tot = th.sum()
     g = np.array([1 / tot - th[0] / tot**2, -th[0] / tot**2, -th[0] / tot**2])
     assert r.get("h2", "a").se == pytest.approx(np.sqrt(g @ cov @ g), rel=RTOL)
