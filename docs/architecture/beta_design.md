@@ -27,7 +27,7 @@ population structure bias what estimators report. The things it must do well:
 
 Not goals for the beta: mutation, non-diploid genomes, overlapping generations, selection as a
 first-class model (fertility may depend on traits through the mating model, which is enough for
-most uses). The alpha's behaviours are listed in `alpha_inventory.md`; anything dropped is named in
+most uses). The alpha's behaviors are listed in `alpha_inventory.md`; anything dropped is named in
 section 12.
 
 ## 2. The central idea: record transmissions, derive everything else
@@ -403,13 +403,13 @@ class Structure(Spec):
     migration: array (D, D) | None    # migration[k, l] = P(an individual born in k mates in l); rows sum to 1
     coords: array (D, 2) | None       # deme positions, for Field components and plots
     names: tuple[str, ...] | None
-    @classmethod panmictic(n) | islands(k, n, m) | grid(nx, ny, n, m)   # stepping stone, nearest-neighbour rate m
+    @classmethod panmictic(n) | islands(k, n, m) | grid(nx, ny, n, m)   # stepping stone, nearest-neighbor rate m
 ```
 
 **Grid numbering, everywhere:** deme `k = iy * nx + ix` (row-major) with coordinates `(ix, iy)`,
 for both `founders.Structured.grid` and `Structure.grid`, so founder deme k and structure deme k
-are the same place. `Structure.grid` sends `m/4` to each existing nearest neighbour; the share of
-a missing neighbour (edges, corners) stays home, which keeps the matrix symmetric and doubly
+are the same place. `Structure.grid` sends `m/4` to each existing nearest neighbor; the share of
+a missing neighbor (edges, corners) stays home, which keeps the matrix symmetric and doubly
 stochastic.
 
 Each generation: adults are assigned a mating deme by one multinomial draw from their birth
@@ -574,7 +574,7 @@ standardized index of the chosen traits; pairs form in rounds; in each round fem
 their index and males by `r × index + noise` with noise variance `1 − r²` (fresh noise per round),
 and paired by rank; `Partners.q[k]` is the fraction re-entering round k+1; constraints (no repeat
 pair, no cycle in the mate graph when `forbid_cycles`, no relatives closer than `avoid_relatives`)
-are repaired by swapping within a window of neighbours, else the pair is dropped and reported.
+are repaired by swapping within a window of neighbors, else the pair is dropped and reported.
 Offspring counts are drawn per pair from the offspring model and repaired to the exact deme size;
 `Offspring.equal()` under monogamy gives every pair the same count. Sex is assigned at birth,
 exactly half male per deme (random, independent of parents). With a `Structure`, all of this runs
@@ -817,7 +817,7 @@ and a readable `str()`):
   `inputs["generations"]` and the printed header say which generations each input was measured
   on. Value labels are `"y"`, `"A_total"`, component names, or
   `"trait.component"`. Every genetic quantity is on the trait's own scale (fixed per-allele
-  effects, centred on `p0`); standardized effects use `p0`.
+  effects, centered on `p0`); standardized effects use `p0`.
 - `cohort/impute.py`: `impute_parental(cohort, "sibs" | "freq" | "pcs" | callable)` returns
   `ParentalImputation` (imputed `x_mother + x_father`, `(n, m)`) scored by `matrix_error`
   against the true parents where they still have genotypes.
@@ -860,7 +860,7 @@ class EstimateResult:
     raw: object | None                            # the Falconer result record (not serialized)
     def table(self) -> list[Estimate]             # the rows, parts and all
     def get(self, param, label=None, traits=()) -> Estimate   # look up by parts (KeyError if absent)
-    def to_dict(self) -> dict                     # flat and JSON-safe, for simmgr logs; labelled names
+    def to_dict(self) -> dict                     # flat and JSON-safe, for simmgr logs; labeled names
                                                   # also store their param, label and traits
     def compare(self) -> list[tuple[str, float, float, float, float]]   # name, estimate, se, truth, z
 ```
@@ -978,7 +978,7 @@ Deliberate changes (section numbers refer to `alpha_inventory.md`):
   rather than observed column SDs, and one per-allele effect vector for the whole population
   rather than one per subpopulation (2.11).
 - **Group effects** replace kernel random effects. A label's draw is stored, which reproduces the
-  alpha's stable subpopulation effect (its fixed-seed behaviour, 1.5) by design rather than by
+  alpha's stable subpopulation effect (its fixed-seed behavior, 1.5) by design rather than by
   reseeding. Dense N x N kernels (`K`, `Z A Z'`, the continuous similarity kernel) are dropped
   from the simulation loop; `Field` covers smooth structure-linked environment.
 - **History is one table.** All generations live in one pedigree with complete transmission

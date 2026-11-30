@@ -1,6 +1,6 @@
 # Alpha inventory: what popstatgensim does today, precisely
 
-Input to the beta rewrite. This is the checklist of behaviours a from-scratch rewrite must keep,
+Input to the beta rewrite. This is the checklist of behaviors a from-scratch rewrite must keep,
 change on purpose, or drop on purpose. It is not a tutorial.
 
 - **Source read:** branch `audit-scaling` at `f3a74a5` (= `beta` + 22 commits: diploid-only, `no_linkage`
@@ -9,9 +9,9 @@ change on purpose, or drop on purpose. It is not a tutorial.
 - **Performance** problems are in `docs/architecture/scaling_audit_2026-11.md` (audit-scaling
   branch) and are not repeated here; this file cites its item numbers where relevant.
 - **Layout:** 0 conventions, 1 trait model, 2 simulation loop, 3 pedigree, 4 estimation, 5 I/O and
-  plotting, 6 downstream callers, 7 warts, 8 the ten behaviours easiest to lose.
+  plotting, 6 downstream callers, 7 warts, 8 the ten behaviors easiest to lose.
 - **Markers:** **[DOC != CODE]** the docstring and the code disagree; **[WART]** something to drop or
-  change; **[KEEP]** a behaviour that is easy to lose and that downstream results depend on.
+  change; **[KEEP]** a behavior that is easy to lose and that downstream results depend on.
 
 ## 0. Cross-cutting conventions
 
@@ -48,7 +48,7 @@ fills `inputs['G']=pop.G`, `inputs['G_std']=pop.get_G_std()` when `'A'` is an ef
 - `var_initial` [WART, name]: for genetic effects it is `var_indep`, for random/noise effects their
   `var`, otherwise the realized variance at the last regeneration. It is recomputed on every
   `generate_trait`, so it is not "initial" for fixed effects.
-- `type='fixed'` vs `'permanent'` (`Trait.from_fixed_values`, `trait.py:393`): identical behaviour in
+- `type='fixed'` vs `'permanent'` (`Trait.from_fixed_values`, `trait.py:393`): identical behavior in
   code; the only `'permanent'` user is `subpop`. [WART] two names, one meaning.
 
 ### 1.2 Genetic effects (`GeneticEffect`, `effects.py:45`; sampling in `traits/effect_sampling.py`)
@@ -581,7 +581,7 @@ generations reset IDs to -1. IBD is measured **per variant** (not genetic length
 - `Population.extract_IBD_segments(i_idxs, j_idxs, i_chrs, j_chrs)` -> `IBDSegment(start, end, i_chr,
   j_chr)` (inclusive variant indices) with `.i`, `.j` set; `extract_crossover_points`.
 - `greedy_unrelated_subset(K, max_relatedness)`: repeatedly keep the active vertex with lowest
-  (degree, weighted degree, index) in the "relatedness > threshold" graph, drop its neighbours.
+  (degree, weighted degree, index) in the "relatedness > threshold" graph, drop its neighbors.
   Used by `Population.find_unrelated_individuals` / `prune_related_individuals` (GRM or IBD).
 
 ## 4. Estimation and analysis
@@ -641,8 +641,8 @@ returns `theta_est/se`. Chromosomes come from `chrom_idx` (`get_chrom_idx`), so 
 eigen-decomposition of `X X^T` (N <= M) or `X^T X`; `scores = U S` (unscaled); each PC's sign fixed so
 its largest-magnitude score is positive; `explained_variance_ratio = eigenvalue / ||X||_F^2`.
 
-**LD** (`genome/ld.py`): neighbour pairs within `LDwindow` of `BPs` (default the whole span);
-`corr_jk = X_j . X_k / N` for neighbours only (Python double loop); `LD = corr^2`; stored on the
+**LD** (`genome/ld.py`): neighbor pairs within `LDwindow` of `BPs` (default the whole span);
+`corr_jk = X_j . X_k / N` for neighbors only (Python double loop); `LD = corr^2`; stored on the
 population as `neighbor_matrix`, `corr_matrix`, `LD_matrix`.
 
 **GRMs.** `compute_GRM(X, w=None) = X X^T / M` (or weighted). `Population.get_GRM(std_method=
@@ -704,7 +704,7 @@ returns predicted/measured/relative error per equation label.
   `plot_freq_over_time` (allele-frequency trajectories, or mean plus quantiles; needs retained metric
   history); `plot_LD_matrix` (heat map of `LD_matrix` or `corr_matrix`, optional monomorphic skip);
   `plot_population_PCA` / `plotting.genome.plot_PCA` (scatter of two 1-based PCs, axis labels with %
-  variance, coloured by a trait, `subpop` categorical); `plot_site_frequency_spectrum` (MAF or count
+  variance, colored by a trait, `subpop` categorical); `plot_site_frequency_spectrum` (MAF or count
   histogram); `plot_HE_regression` (binned `(y_i-y_j)^2` against relatedness with 95% CIs).
 
 ## 6. Downstream callers
@@ -792,7 +792,7 @@ per-population (`mate_q=[...]` misread); `get_Gpar` guesses `parent_source` for 
 dense N x N continuous kernels (audit item 7); `compute_K_IBD` prints; exports use row numbers as IDs;
 alignment warnings print sample IDs; persistence by pickle with a compatibility shim.
 
-## 8. The behaviours easiest to lose
+## 8. The behaviors easiest to lose
 
 1. Per-allele effects are the invariant across generations; `effects_standardized` is re-derived from
    each generation's **observed** SDs (float32), and genetic values are `G @ b` on **uncentered**

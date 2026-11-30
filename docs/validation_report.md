@@ -33,7 +33,7 @@ The library source (`src/`) is identical in all three; only `validation/` change
 | PRS-CS vs marginal weights | `prscs.py` | 61307039_1 | 2m42s | 11 | agrees; relatedness to the GWAS sample raises accuracy |
 
 Superseded runs: `greml_bias` in 61306567_3 (2m43s; 8 demes gave a noisy stratification
-contrast, and the deme-adjusted row was compared with the wrong truth) and 61307039_0 (cancelled
+contrast, and the deme-adjusted row was compared with the wrong truth) and 61307039_0 (canceled
 after the second issue was found); `prscs` in 61306567_5 (1m48s; its next-generation targets
 were mostly children of the GWAS sample, see Findings).
 
