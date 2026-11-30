@@ -99,3 +99,22 @@ def test_migrate_rejects_unknown_demes():
     s = Structure.islands(2, 5, 0.1)
     with pytest.raises(ValueError):
         s.migrate(np.array([0, 2]), np.random.default_rng(0))
+
+
+def test_presets_name_demes_as_the_founder_generators():
+    from popstatgensim import founders as F
+    from popstatgensim.genome import GenomeMap
+
+    assert Structure.panmictic(10).names == ("deme0",)
+    assert Structure.islands(3, n=5, m=0.1).names == ("deme0", "deme1", "deme2")
+    assert Structure.islands(1, n=5, m=0.0).names == ("deme0",)
+    assert Structure.grid(3, 2, n=5, m=0.1).names == ("x0y0", "x1y0", "x2y0", "x0y1", "x1y1", "x2y1")
+    assert Structure(sizes=(1, 2)).names is None
+    assert Structure(sizes=(1, 2)).deme_names == ("deme0", "deme1")
+    rng = np.random.default_rng(0)
+    m = GenomeMap.uniform(20)
+    assert tuple(F.Structured.grid(3, 2, n=2, fst_by_level=[0.01, 0.01]).generate(m, rng).deme_names) == \
+        Structure.grid(3, 2, n=2, m=0.0).names
+    assert tuple(F.Structured.islands(3, n=2, fst=0.1).generate(m, rng).deme_names) == \
+        Structure.islands(3, n=2, m=0.0).names
+    assert tuple(F.Independent(n=4).generate(m, rng).deme_names) == Structure.panmictic(4).names

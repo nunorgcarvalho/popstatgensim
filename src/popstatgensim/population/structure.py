@@ -39,7 +39,11 @@ class Structure(Spec):
     coords : (D, 2) float64 array or None
         Deme positions, for ``Field`` components and plots.
     names : tuple of str or None
-        Deme names (unique). None means ``"d0", "d1", ...``.
+        Deme names (unique). None means no names are given (`deme_names` then reports
+        ``"deme0", "deme1", ...``). The presets name their demes as the founder generators do:
+        ``"deme<k>"`` (`panmictic`, `islands`) and ``"x<ix>y<iy>"`` (`grid`), so founder deme ``k``
+        and structure deme ``k`` carry the same name; a `Population` refuses a structure whose
+        names differ from the founders' (or the previous structure's) unless given a ``deme_map``.
 
     Examples
     --------
@@ -82,12 +86,13 @@ class Structure(Spec):
 
     @classmethod
     def panmictic(cls, n: int) -> "Structure":
-        """One deme of ``n`` individuals: no structure."""
-        return cls(sizes=(int(n),))
+        """One deme of ``n`` individuals, named ``"deme0"``: no structure."""
+        return cls(sizes=(int(n),), names=("deme0",))
 
     @classmethod
     def islands(cls, k: int, n, m: float) -> "Structure":
-        """Island model: ``k`` demes, each adult mates outside its birth deme with probability ``m``.
+        """Island model: ``k`` demes named ``"deme<i>"``, each adult mates outside its birth deme
+        with probability ``m``.
 
         Migrants go to each of the other ``k - 1`` islands with probability ``m / (k - 1)``.
 
@@ -106,17 +111,19 @@ class Structure(Spec):
         if not 0.0 <= m <= 1.0:
             raise ValueError(f"m must be in [0, 1], got {m}")
         sizes = _sizes(n, k)
+        names = tuple(f"deme{i}" for i in range(k))
         if k == 1:
-            return cls(sizes=sizes, migration=np.ones((1, 1)))
+            return cls(sizes=sizes, migration=np.ones((1, 1)), names=names)
         M = np.full((k, k), m / (k - 1))
         np.fill_diagonal(M, 1.0 - m)
-        return cls(sizes=sizes, migration=M)
+        return cls(sizes=sizes, migration=M, names=names)
 
     @classmethod
     def grid(cls, nx: int, ny: int, n, m: float) -> "Structure":
         """Stepping-stone model on an ``nx`` by ``ny`` grid with nearest-neighbour migration rate ``m``.
 
-        Demes are numbered row-major, ``deme = iy * nx + ix``, with ``coords[deme] = (ix, iy)``.
+        Demes are numbered row-major, ``deme = iy * nx + ix``, with ``coords[deme] = (ix, iy)``
+        and names ``"x<ix>y<iy>"`` (as `founders.Structured.grid`).
         An adult moves to each of its four nearest neighbours with probability ``m / 4``; at the
         edges a missing neighbour's share stays home (reflecting boundary). The matrix is then
         symmetric and doubly stochastic, so with equal deme sizes every deme expects as many
@@ -146,7 +153,8 @@ class Structure(Spec):
             M[np.flatnonzero(ok), (jy * nx + jx)[ok]] = m / 4.0
         M[np.arange(D), np.arange(D)] = 1.0 - M.sum(axis=1)
         coords = np.column_stack([ix, iy]).astype(np.float64)
-        return cls(sizes=_sizes(n, D), migration=M, coords=coords)
+        names = tuple(f"x{a}y{b}" for a, b in zip(ix.tolist(), iy.tolist()))
+        return cls(sizes=_sizes(n, D), migration=M, coords=coords, names=names)
 
     # --- derived -----------------------------------------------------------------------------
 
@@ -161,7 +169,7 @@ class Structure(Spec):
 
     @property
     def deme_names(self) -> tuple[str, ...]:
-        return self.names if self.names is not None else tuple(f"d{k}" for k in range(self.n_demes))
+        return self.names if self.names is not None else tuple(f"deme{k}" for k in range(self.n_demes))
 
     def migration_matrix(self) -> np.ndarray:
         """(D, D) float64 migration matrix (the identity when ``migration`` is None)."""
