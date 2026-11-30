@@ -1,7 +1,9 @@
 #!/bin/bash
 # Run every validation script at full size as one Slurm job array (one task per script).
 #
-#   bash validation/run_slurm.sh [OUTDIR]
+#   bash validation/run_slurm.sh [OUTDIR [SCRIPT ...]]
+#
+# With script names (e.g. greml_bias prscs) only those run.
 #
 # Freezes the current commit's src/ and validation/ into OUTDIR/src_<commit> (so later edits to
 # the checkout do not change a running job), then submits the array; results go to
@@ -15,6 +17,7 @@ SRC="$OUT/src_$COMMIT"
 mkdir -p "$SRC" "$OUT/results" "$OUT/logs" "$OUT/numba_cache"
 git -C "$REPO" archive HEAD src validation | tar -x -C "$SRC"
 SCRIPTS=(am_equilibrium relative_covariances spouse_covariance greml_bias ldsc prscs vertical_transmission)
+if [ $# -gt 1 ]; then SCRIPTS=("${@:2}"); fi
 N=$((${#SCRIPTS[@]} - 1))
 sbatch --parsable --array=0-$N --partition=short --cpus-per-task=4 --mem=32G --time=01:00:00 \
   --job-name=psg_valid --output="$OUT/logs/%A_%a.out" <<SBATCH
