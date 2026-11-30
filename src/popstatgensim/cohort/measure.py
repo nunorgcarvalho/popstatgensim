@@ -826,10 +826,15 @@ class RelativeCovariance:
         One per (class, value): ``kind`` (class name), ``value`` (value label), ``n_pairs``,
         ``cov``, ``corr`` (simulated, among the cohort's pairs), ``pred_cov``, ``pred_corr``
         (``theory.relatives.predicted_cov`` at ``inputs``; NaN where the theory says nothing),
-        and ``signature`` (the writeup's name of the path).
+        ``signature`` (the writeup's name of the path) and ``inputs`` (``"cohort"``, or
+        ``"spouses"`` for the spouse class, whose prediction uses ``inputs["spouses"]``).
     inputs : dict
-        ``V_A``, ``V_Y``, ``rho_y``, ``rho_g`` the predictions used, ``n_mate_pairs``, and
-        ``source`` per input (``"measured"`` or ``"given"``).
+        ``V_A``, ``V_Y``, ``rho_y``, ``rho_g`` the predictions of every class but spouses used,
+        ``n_mate_pairs``, ``source`` per input (``"measured"`` or ``"given"``), and
+        ``generations`` per input: the generations whose individuals it was measured on (for
+        ``rho_y`` and ``rho_g``, the mates' generations), None for a given input. With a spouse
+        class, ``spouses`` holds the same keys for the spouses' own generation and matings
+        (None when the cohort has no spouse pairs).
 
     Methods
     -------
@@ -842,7 +847,7 @@ class RelativeCovariance:
     rows: list[dict]
     inputs: dict
     columns: tuple = field(default=("kind", "value", "n_pairs", "cov", "corr", "pred_cov",
-                                    "pred_corr", "signature"), repr=False)
+                                    "pred_corr", "signature", "inputs"), repr=False)
 
     def table(self) -> list[dict]:
         """The rows as a list of dicts (``columns`` order)."""
@@ -863,11 +868,9 @@ class RelativeCovariance:
     def __str__(self) -> str:
         i = self.inputs
         head = (f"Relative covariances of {self.trait} (cohort n={self.n}, generations "
-                f"{self.generations})\ntheory at V_A={_fmt(i['V_A'], 0).strip()} "
-                f"V_Y={_fmt(i['V_Y'], 0).strip()} rho_y={_fmt(i['rho_y'], 0).strip()} "
-                f"rho_g={_fmt(i['rho_g'], 0).strip()}")
-        given = [k for k, s in i.get("source", {}).items() if s == "given"]
-        head += f" (given: {', '.join(given)})" if given else " (measured)"
+                f"{self.generations})\ntheory at " + _inputs_line(i))
+        if i.get("spouses"):
+            head += "\nspouses: theory at " + _inputs_line(i["spouses"], own=True)
         w = max([len("class")] + [len(r["kind"]) for r in self.rows]) + 2
         wv = max([len("value")] + [len(r["value"]) for r in self.rows]) + 2
         lines = [head, "class".ljust(w) + "value".ljust(wv) + "pairs".rjust(8) + "cov".rjust(10)
@@ -890,6 +893,45 @@ def _pair_moments(v: np.ndarray, a: np.ndarray, b: np.ndarray, symmetric: bool):
     cov = float(xc @ yc) / x.size
     den = math.sqrt(float(xc @ xc) * float(yc @ yc))
     return cov, (float(xc @ yc) / den if den > 0 else math.nan)
+
+
+def _inputs_line(i: dict, own: bool = False) -> str:
+    """``V_A=... V_Y=... (generations [..]) rho_y=... rho_g=... (mates of generations [..])``."""
+    gens = i.get("generations", {})
+    src = i.get("source", {})
+
+    def where(keys, what):
+        g = sorted({x for k in keys for x in (gens.get(k) or [])})
+        if all(src.get(k) == "given" for k in keys):
+            return "(given)"
+        return f"({what} {g})" if g else "(no data)"
+
+    v = " ".join(f"{k}={_fmt(i[k], 0).strip()}" for k in ("V_A", "V_Y"))
+    r = " ".join(f"{k}={_fmt(i[k], 0).strip()}" for k in ("rho_y", "rho_g"))
+    line = (f"{v} {where(('V_A', 'V_Y'), 'generation' if own else 'generations')} "
+            f"{r} {where(('rho_y', 'rho_g'), 'their own matings, generation' if own else 'mates of generations')}")
+    given = [k for k in ("V_A", "V_Y", "rho_y", "rho_g") if src.get(k) == "given"]
+    if given and len(given) < 4:
+        line += f" (given: {', '.join(given)})"
+    return line
+
+
+def _theory_inputs(vals, idx: np.ndarray, generations, unions_rows: np.ndarray, pop,
+                   theory: dict) -> dict:
+    """Measured V_A, V_Y over ``idx`` and rho_y, rho_g over the union rows, with ``theory``
+    overriding; generations recorded per input."""
+    mo = np.asarray(pop.unions.mother)[unions_rows]
+    fa = np.asarray(pop.unions.father)[unions_rows]
+    measured = {"V_A": _var(vals.get("A_total", idx)), "V_Y": _var(vals.get("y", idx)),
+                "rho_y": _corr(vals.get("y", mo), vals.get("y", fa)),
+                "rho_g": _corr(vals.get("A_total", mo), vals.get("A_total", fa))}
+    mate_gens = sorted({int(g) - 1 for g in np.asarray(pop.unions.generation)[unions_rows].tolist()})
+    out = {k: float(theory.get(k, measured[k])) for k in measured}
+    out["n_mate_pairs"] = int(unions_rows.size)
+    out["source"] = {k: ("given" if k in theory else "measured") for k in measured}
+    gen_of = {"V_A": list(generations), "V_Y": list(generations), "rho_y": mate_gens, "rho_g": mate_gens}
+    out["generations"] = {k: (None if k in theory else gen_of[k]) for k in measured}
+    return out
 
 
 def _kind_name(kind) -> tuple[str, PathSignature | None, bool]:
@@ -923,7 +965,7 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
         component name works for the simulated moments.
     theory : mapping, optional
         Inputs of the prediction to use instead of the measured ones: any of ``V_A``, ``V_Y``,
-        ``rho_y``, ``rho_g``.
+        ``rho_y``, ``rho_g`` (for every class, spouses included).
 
     Returns
     -------
@@ -946,8 +988,19 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
     the two columns, which is the point. Measured inputs: ``V_A = Var(A_total)`` and
     ``V_Y = Var(y)`` over the whole cohort, ``rho_y`` and ``rho_g`` pooled over the unions that
     produced the cohort's generations (pooled over matching rounds; the class-level signature
-    carries no rounds). Founders-only cohorts have no measured mate correlation, so their
+    carries no rounds); ``inputs["generations"]`` and the printed table say which generations
+    each was measured on. Founders-only cohorts have no measured mate correlation, so their
     predictions are NaN unless ``theory`` supplies one.
+
+    The spouse class is the exception: its inputs come from the spouses' own generation(s)
+    (``V_A``, ``V_Y`` over the cohort's members of the generations its spouse pairs belong to)
+    and their own matings (``rho_y``, ``rho_g`` over the unions of those generations), in
+    ``inputs["spouses"]``. Its prediction ``V_A rho_y^2 / rho_g`` tests ``rho_g = rho_y h2``
+    and nothing else, so inputs pooled across generations bias it: in the validation study
+    (``docs/validation_report.md``, section 3) a cohort of two generations three generations
+    into assortative mating gave a predicted-to-measured ratio of about 1.04 with pooled inputs
+    and 1.00 with the spouses' own. The other classes span generations by construction, so they
+    keep the cohort-pooled inputs.
     """
     pop = cohort.pop
     vals = _Values(pop, trait)
@@ -955,33 +1008,30 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
     labels = [vals.label(v) for v in values]
     idx = cohort.idx
     columns = {lab: vals.get(lab, idx) for lab in labels}
-    if "y" in columns:
-        y = columns["y"]
-    else:
-        y = vals.get("y", idx)
-    g = columns["A_total"] if "A_total" in columns else vals.get("A_total", idx)
-
-    gens = [x for x in cohort.generations if x > 0]
-    rows_u = np.flatnonzero(np.isin(np.asarray(pop.unions.generation), gens))
-    mo = np.asarray(pop.unions.mother)[rows_u]
-    fa = np.asarray(pop.unions.father)[rows_u]
-    measured = {"V_A": _var(g), "V_Y": _var(y),
-                "rho_y": _corr(vals.get("y", mo), vals.get("y", fa)),
-                "rho_g": _corr(vals.get("A_total", mo), vals.get("A_total", fa))}
     theory = dict(theory or {})
-    unknown = set(theory) - set(measured)
+    unknown = set(theory) - {"V_A", "V_Y", "rho_y", "rho_g"}
     if unknown:
         raise ValueError(f"theory takes V_A, V_Y, rho_y, rho_g; got {sorted(unknown)}")
-    inputs = {k: float(theory.get(k, measured[k])) for k in measured}
-    inputs["n_mate_pairs"] = int(rows_u.size)
-    inputs["source"] = {k: ("given" if k in theory else "measured") for k in measured}
-    V_A, V_Y, rho_y, rho_g = (inputs[k] for k in ("V_A", "V_Y", "rho_y", "rho_g"))
+    union_gen = np.asarray(pop.unions.generation)
+    gens = [x for x in cohort.generations if x > 0]
+    rows_u = np.flatnonzero(np.isin(union_gen, gens))
+    inputs = _theory_inputs(vals, idx, cohort.generations, rows_u, pop, theory)
+    inputs["spouses"] = None
+    member_gen = np.asarray(pop.individuals.generation)[idx]
 
     rows = []
     for kind in kinds:
         name, sig, symmetric = _kind_name(kind)
         pairs = cohort.pairs(kind)
         a, b = pairs[:, 0], pairs[:, 1]
+        use = inputs
+        if sig is not None and sig == CLASS_SIGNATURES["spouses"]:
+            sg = sorted(set(member_gen[a].tolist()) | set(member_gen[b].tolist()))
+            if sg:
+                own = _theory_inputs(vals, idx[np.isin(member_gen, sg)], sg,
+                                     np.flatnonzero(np.isin(union_gen, [x + 1 for x in sg])), pop, theory)
+                inputs["spouses"] = use = own
+        V_A, V_Y, rho_y, rho_g = (use[k] for k in ("V_A", "V_Y", "rho_y", "rho_g"))
         for lab in labels:
             cov, corr = _pair_moments(columns[lab], a, b, symmetric)
             pc = pr = math.nan
@@ -994,6 +1044,7 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
                 pr = _ratio(pc, V_Y if lab == "y" else V_A)
             rows.append({"kind": name, "value": lab, "n_pairs": int(pairs.shape[0]), "cov": cov,
                          "corr": corr, "pred_cov": pc, "pred_corr": pr,
-                         "signature": signature_name(sig) if sig is not None else None})
+                         "signature": signature_name(sig) if sig is not None else None,
+                         "inputs": "spouses" if use is not inputs else "cohort"})
     return RelativeCovariance(trait=trait, n=cohort.n, generations=cohort.generations,
                               rows=rows, inputs=inputs)

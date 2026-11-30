@@ -245,6 +245,28 @@ def test_relative_covariance_table(pop):
     assert rc.inputs["rho_y"] == pytest.approx(_corr(yall[mo], yall[fa]))
     assert rc.inputs["rho_g"] == pytest.approx(_corr(gall[mo], gall[fa]))
     assert rc.inputs["source"] == dict.fromkeys(("V_A", "V_Y", "rho_y", "rho_g"), "measured")
+    assert rc.inputs["generations"] == {"V_A": c.generations, "V_Y": c.generations,
+                                        "rho_y": [x - 1 for x in c.generations],
+                                        "rho_g": [x - 1 for x in c.generations]}
+    # spouses: inputs from the spouses' own generation and their own matings
+    sp = rc.inputs["spouses"]
+    gen = c.attr("generation")
+    pairs = c.pairs("spouses")
+    sg = sorted(set(gen[pairs.ravel()].tolist()))
+    assert sg == [c.generations[0]]                     # the last generation has not mated yet
+    own = np.isin(gen, sg)
+    assert sp["V_A"] == pytest.approx(np.var(g[own])) and sp["V_Y"] == pytest.approx(np.var(y[own]))
+    k2 = np.isin(np.asarray(u.generation), [x + 1 for x in sg])
+    mo2, fa2 = np.asarray(u.mother)[k2], np.asarray(u.father)[k2]
+    assert sp["rho_y"] == pytest.approx(_corr(yall[mo2], yall[fa2]))
+    assert sp["rho_g"] == pytest.approx(_corr(gall[mo2], gall[fa2]))
+    assert sp["generations"] == {"V_A": sg, "V_Y": sg, "rho_y": sg, "rho_g": sg}
+    assert sp["n_mate_pairs"] == int(k2.sum())
+    assert rc.row("spouses")["inputs"] == "spouses" and rc.row("full_siblings")["inputs"] == "cohort"
+    sig = M.CLASS_SIGNATURES["spouses"]
+    assert rc.row("spouses")["pred_cov"] == pytest.approx(
+        predicted_cov(sig, sp["V_A"], sp["rho_y"], sp["rho_g"], phenotypic=True))
+    assert rc.row("spouses")["pred_corr"] == pytest.approx(rc.row("spouses")["pred_cov"] / sp["V_Y"])
     ins = [rc.inputs[x] for x in ("V_A", "rho_y", "rho_g")]
     for kind in kinds:
         pairs = c.pairs(kind)
@@ -257,6 +279,8 @@ def test_relative_covariance_table(pop):
             assert row["corr"] == pytest.approx(corr, abs=1e-12)
             if lab == "C_sibship":
                 assert math.isnan(row["pred_cov"]) and math.isnan(row["pred_corr"])
+        if kind == "spouses":
+            continue
         sig = M.CLASS_SIGNATURES[kind]
         assert rc.row(kind, "y")["pred_cov"] == pytest.approx(predicted_cov(sig, *ins, phenotypic=True))
         assert rc.row(kind, "A_total")["pred_cov"] == pytest.approx(
@@ -270,6 +294,8 @@ def test_relative_covariance_table(pop):
     assert rc.row("first_cousins", "C_sibship")["corr"] < 0.5
     text = str(rc)
     assert "Relative covariances of y" in text and "full_siblings" in text and "pred_corr" in text
+    assert f"(generations {c.generations})" in text and "mates of generations" in text
+    assert f"spouses: theory at" in text and f"their own matings, generation {sg}" in text
     json.dumps(rc.to_dict())
     assert rc.table()[0].keys() == set(rc.columns)
 
@@ -283,6 +309,7 @@ def test_relative_covariance_options(pop):
     assert rc.row("full_siblings")["pred_cov"] == pytest.approx(0.6)
     assert rc.row(PathSignature(4, 2, ((1, 2),)))["n_pairs"] == c.pairs("first_cousins").shape[0]
     assert "(given: V_A, rho_g)" in str(rc)
+    assert rc.inputs["generations"]["V_A"] is None and rc.inputs["generations"]["V_Y"] == c.generations
     with pytest.raises(ValueError, match="theory takes"):
         c.relative_covariance("y", theory={"h2": 0.5})
     # default classes; a class with no pairs in the cohort gives NaNs, not an error
