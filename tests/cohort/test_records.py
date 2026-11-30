@@ -147,11 +147,23 @@ def test_ldscores_subset_and_round_trip(tmp_path):
     s = L.subset([6, 2])
     assert s.site.tolist() == [2, 6] and s.l2[:, 0].tolist() == [1.0, 3.0]
     assert s.m_total.tolist() == [100.0, 40.0]
+    assert L.annot_names == ["annot1", "annot2"] and L.n_annot == 2
+    assert s.annot_names == ["annot1", "annot2"]
     L.save(tmp_path / "l.npz")
     r = load(tmp_path / "l.npz")
     assert np.array_equal(r.l2, L.l2) and r.n_ref == 300 and r.window_cm == 1.0
+    assert r.annot_names == ["annot1", "annot2"]
+    named = LDScores(site=[1, 2], l2=np.ones((2, 2)), m_total=2, m_common=2, window_cm=1, n_ref=5,
+                     annot_names=["coding", "other"])
+    named.save(tmp_path / "n.npz")
+    assert load(tmp_path / "n.npz").annot_names == ["coding", "other"]
+    with pytest.raises(ValueError, match="distinct"):
+        LDScores(site=[1], l2=np.ones((1, 2)), m_total=1, m_common=1, window_cm=1, n_ref=5,
+                 annot_names=["x", "x"])
     one = LDScores(site=[1, 2], l2=[1.0, 2.0], m_total=10, m_common=8, window_cm=1, n_ref=5)
-    assert one.m_total == 10.0
+    assert one.m_total == 10.0 and one.annot_names is None and one.n_annot == 1
+    one.save(tmp_path / "o.npz")
+    assert load(tmp_path / "o.npz").annot_names is None
     with pytest.raises(ValueError, match="scalar"):
         LDScores(site=[1, 2], l2=[1.0, 2.0], m_total=[10, 2], m_common=8, window_cm=1, n_ref=5)
 

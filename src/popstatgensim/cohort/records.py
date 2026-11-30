@@ -396,6 +396,10 @@ class LDScores:
         Window half-width in centimorgans.
     n_ref : int
         Number of reference individuals.
+    annot_names : list of str, optional
+        Names of the annotation columns of a two-dimensional ``l2`` (default ``annot1``,
+        ``annot2``, ...); partitioned estimators name their parameters after them. (Added to the
+        section-10 field list.)
     """
 
     site: np.ndarray
@@ -404,6 +408,7 @@ class LDScores:
     m_common: Any
     window_cm: float
     n_ref: int
+    annot_names: list | None = None
 
     def __post_init__(self) -> None:
         self.site = _sites("LDScores.site", self.site)
@@ -426,30 +431,49 @@ class LDScores:
                 setattr(self, name, v)
         self.window_cm = float(self.window_cm)
         self.n_ref = int(self.n_ref)
+        if l2.ndim == 1:
+            if self.annot_names is not None and len(list(self.annot_names)) != 1:
+                raise ValueError("LDScores.annot_names: one-dimensional l2 has one annotation")
+            self.annot_names = None if self.annot_names is None else [str(x) for x in self.annot_names]
+        else:
+            names = [f"annot{i + 1}" for i in range(k)] if self.annot_names is None else self.annot_names
+            names = [_label("LDScores.annot_names", str(x)) for x in names]
+            if len(names) != k or len(set(names)) != k:
+                raise ValueError(f"LDScores.annot_names must hold {k} distinct names, got {names}")
+            self.annot_names = names
 
     @property
     def m(self) -> int:
         """Number of sites."""
         return len(self.site)
 
+    @property
+    def n_annot(self) -> int:
+        """Number of annotation columns (1 for a one-dimensional ``l2``)."""
+        return 1 if self.l2.ndim == 1 else self.l2.shape[1]
+
     def subset(self, sites: Any) -> "LDScores":
         """The record restricted to the given global sites (all must be present). ``m_total``
         and ``m_common`` describe the reference panel and are kept."""
         pos = _positions(self.site, np.unique(np.asarray(sites, dtype=np.int64)), "sites")
         return LDScores(site=self.site[pos], l2=self.l2[pos], m_total=self.m_total,
-                        m_common=self.m_common, window_cm=self.window_cm, n_ref=self.n_ref)
+                        m_common=self.m_common, window_cm=self.window_cm, n_ref=self.n_ref,
+                        annot_names=self.annot_names)
 
     def save(self, path: str | os.PathLike) -> None:
         """Write the record to a ``.npz`` file."""
         _save(path, "LDScores", dict(site=self.site, l2=self.l2, m_total=self.m_total,
-                                     m_common=self.m_common, window_cm=self.window_cm, n_ref=self.n_ref))
+                                     m_common=self.m_common, window_cm=self.window_cm, n_ref=self.n_ref,
+                                     annot_names=None if self.annot_names is None
+                                     else np.array(self.annot_names, dtype=str)))
 
     @classmethod
     def load(cls, path: str | os.PathLike) -> "LDScores":
         """Read a record written by :meth:`save`."""
         d = _open(path, "LDScores")
         return cls(site=d["site"], l2=d["l2"], m_total=d["m_total"], m_common=d["m_common"],
-                   window_cm=float(d["window_cm"]), n_ref=int(d["n_ref"]))
+                   window_cm=float(d["window_cm"]), n_ref=int(d["n_ref"]),
+                   annot_names=d["annot_names"].tolist() if "annot_names" in d else None)
 
 
 # --------------------------------------------------------------------------------------------
