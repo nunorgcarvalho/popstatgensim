@@ -19,10 +19,23 @@ solves the square system with one equation per GRM and one for the total varianc
 With one GRM, no covariates and ``diagonal=False`` this is the regression of ``r_i r_j`` on
 ``K_ij`` over pairs ``i < j`` with no intercept, as the alpha's ``run_HEreg``.
 
-Standard errors: a delete-one-block jackknife over **individuals** (each block removes its
-individuals and every pair they belong to), so pairs sharing an individual are not treated as
-independent (the alpha's OLS standard errors did, and were anti-conservative). Families can be
-kept in one block with ``groups=``. The jackknife reuses the full-sample projection ``P``.
+Standard errors (neither treats pairs as independent, as the alpha's OLS errors did):
+
+* ``se="sandwich"`` (default): ``Cov(theta) = M^-1 Cov(q) M^-T`` with the moment matrix ``M``
+  and the exact covariance of the quadratic forms ``q_a = r' A_a r`` of a Gaussian phenotype,
+  ``Cov(q_a, q_b) = 2 tr(P A_a P V P A_b P V)``, at the fitted ``V = sum_k var_k K_k + var_e I``.
+  It accounts for every covariance between pairs that share an individual, and is calibrated
+  for (near-)Gaussian phenotypes, which polygenic simulated traits are. Cost: one n x n x n
+  product per GRM, memory about (K + 3) n^2 doubles.
+* ``se="jackknife"``: delete-one-block jackknife over **individuals** (each block removes its
+  individuals and every pair they belong to; families can be kept in one block with
+  ``groups=``), reusing the full-sample projection ``P``. It needs no distributional
+  assumption and O(n^2) work, but like any jackknife of a degree-2 U-statistic it is
+  conservative when the pair-level noise dominates, i.e. for weakly related samples
+  (about 25-30% too large an SE for unrelated individuals with m ~ 2n sites).
+
+``h2`` standard errors follow from ``Cov(theta)`` by the delta method (sandwich) or are
+jackknifed directly.
 """
 
 from __future__ import annotations
@@ -130,6 +143,34 @@ def _moments(mats: list[np.ndarray], r: np.ndarray, Q: np.ndarray, block: np.nda
     return q, M, Dq, DM
 
 
+def _sandwich(mats: list[np.ndarray], Q: np.ndarray, theta: np.ndarray, M: np.ndarray,
+              diagonal: bool) -> np.ndarray:
+    """Cov(theta) = M^-1 Cov(q) M^-T, Cov(q_a, q_b) = 2 tr(S_a S_b), S_a = P A_a P V."""
+    K = len(mats)
+    n = Q.shape[0]
+    V = np.zeros((n, n))
+    for k in range(K):
+        V += theta[k] * mats[k]
+    V[np.diag_indices(n)] += theta[K]
+    PV = V - Q @ (Q.T @ V)
+    del V
+    S = []
+    for a in range(K):
+        T = mats[a] @ PV
+        if not diagonal:
+            T -= np.diag(mats[a])[:, None] * PV
+        T -= Q @ (Q.T @ T)                    # P A P V = P A (P V)
+        S.append(T)
+    S.append(PV)                               # the identity equation: P I P V = P V
+    A = K + 1
+    Cq = np.empty((A, A))
+    for a in range(A):
+        for b in range(a, A):
+            Cq[a, b] = Cq[b, a] = 2.0 * float(np.sum(S[a] * S[b].T))
+    Minv = np.linalg.inv(M)
+    return Minv @ Cq @ Minv.T
+
+
 def he(
     y: np.ndarray,
     grms: Any,
@@ -137,6 +178,7 @@ def he(
     covariates: np.ndarray | None = None,
     names: Sequence[str] | None = None,
     diagonal: bool = False,
+    se: str = "sandwich",
     n_blocks: int = 100,
     groups: np.ndarray | None = None,
     truth: Mapping[str, float] | None = None,
@@ -157,11 +199,14 @@ def he(
     diagonal : bool
         Use the squares ``r_i^2`` in the GRM equations too (see the module docstring); default
         False, the classic cross-product regression over distinct pairs.
+    se : {"sandwich", "jackknife"}
+        Standard errors (see the module docstring): the exact Gaussian sandwich (default) or a
+        block jackknife over individuals.
     n_blocks : int
-        Jackknife blocks (capped at the number of individuals or groups).
+        Jackknife blocks (capped at the number of individuals or groups); ``se="jackknife"``.
     groups : (n,) array_like, optional
         Group labels (e.g. family) kept whole within one jackknife block; default contiguous
-        blocks in the given order.
+        blocks in the given order; ``se="jackknife"``.
     truth : dict, optional
         True values under the result's names.
     chunk_rows : int, optional
@@ -173,11 +218,13 @@ def he(
     EstimateResult
         ``method="he"``; parameters ``var_<name>`` per GRM, ``var_e``, ``h2_<name>`` (share of
         the sum of all variance components) and ``h2`` (sum over the GRMs), each with a
-        jackknife standard error. ``diagnostics``: ``n_used``, ``n_blocks``, ``diagonal``,
+        standard error. ``diagnostics``: ``n_used``, ``se`` (the method), ``diagonal``,
         ``n_covariates`` (including the intercept), ``condition`` (of the moment matrix),
-        ``theta_jackknife_mean``.
+        ``cov_theta`` (sandwich) or ``n_blocks`` and ``theta_jackknife_mean`` (jackknife).
     """
     t0 = time.time()
+    if se not in ("sandwich", "jackknife"):
+        raise ValueError(f"se must be 'sandwich' or 'jackknife', got {se!r}")
     if is_grmset(grms):
         raise TypeError("he() takes GRM records or arrays, not a Falconer GRMSet")
     mats, labels, _ = grm_inputs(grms, names)
@@ -199,7 +246,10 @@ def he(
     messages = []
     if not ok.all():
         messages.append(f"{int((~ok).sum())} of {n_all} individuals dropped for missing values")
-    blk = _blocks(int(ok.sum()), n_blocks, None if groups is None else np.asarray(groups)[ok])
+    if se == "jackknife":
+        blk = _blocks(int(ok.sum()), n_blocks, None if groups is None else np.asarray(groups)[ok])
+    else:
+        blk = np.zeros(int(ok.sum()), dtype=np.int64)
     order = np.argsort(blk, kind="stable")
     keep = np.flatnonzero(ok)[order]
     blk = blk[order]
@@ -216,7 +266,6 @@ def he(
     q, M, Dq, DM = _moments(sub, r, Q, blk, B, bool(diagonal), chunk)
     K = len(sub)
     theta = np.linalg.solve(M, q)
-    theta_jk = np.stack([np.linalg.solve(M - DM[b], q - Dq[b]) for b in range(B)])
 
     def derived(th):
         total = th.sum(axis=-1, keepdims=True)
@@ -224,14 +273,28 @@ def he(
                               axis=-1)
 
     est = derived(theta)
-    jk = derived(theta_jk)
-    jk_mean = jk.mean(axis=0)
-    se = np.sqrt((B - 1) / B * np.sum((jk - jk_mean) ** 2, axis=0))
+    diag = dict(n_used=n, se=se, diagonal=bool(diagonal), n_covariates=int(Q.shape[1]),
+                components=list(labels), condition=float(np.linalg.cond(M)))
+    if se == "jackknife":
+        theta_jk = np.stack([np.linalg.solve(M - DM[b], q - Dq[b]) for b in range(B)])
+        jk = derived(theta_jk)
+        jk_mean = jk.mean(axis=0)
+        ses = np.sqrt((B - 1) / B * np.sum((jk - jk_mean) ** 2, axis=0))
+        diag.update(n_blocks=B, theta_jackknife_mean=jk_mean[: K + 1].tolist())
+    else:
+        cov = _sandwich(sub, Q, theta, M, bool(diagonal))
+        total = theta.sum()
+        J = np.zeros((2 * K + 2, K + 1))                 # d(derived) / d(theta)
+        J[: K + 1] = np.eye(K + 1)
+        for k in range(K):
+            J[K + 1 + k] = -theta[k] / total**2
+            J[K + 1 + k, k] += 1.0 / total
+        J[2 * K + 1] = -theta[:K].sum() / total**2
+        J[2 * K + 1, :K] += 1.0 / total
+        ses = np.sqrt(np.maximum(np.diag(J @ cov @ J.T), 0.0))
+        diag["cov_theta"] = cov.tolist()
     pnames = [f"var_{s}" for s in labels] + ["var_e"] + [f"h2_{s}" for s in labels] + ["h2"]
-    params = {nm: (float(e), float(s)) for nm, e, s in zip(pnames, est, se)}
-    diag = dict(n_used=n, n_blocks=B, diagonal=bool(diagonal), n_covariates=int(Q.shape[1]),
-                components=list(labels), condition=float(np.linalg.cond(M)),
-                theta_jackknife_mean=jk_mean[: K + 1].tolist())
+    params = {nm: (float(e), float(s)) for nm, e, s in zip(pnames, est, ses)}
     messages.append("HE regression (%s): " % ("with the diagonal" if diagonal else "distinct pairs")
                     + ", ".join(f"{nm} = {params[nm][0]:.4g} (se {params[nm][1]:.3g})" for nm in pnames))
     return EstimateResult(method="he", params=params, diagnostics=diag,
