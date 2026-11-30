@@ -20,7 +20,8 @@ Z = 5.0
 
 
 def tricky_map():
-    """Several chromosomes, sites sharing ticks, sites at both chromosome ends, a 0-cM chromosome."""
+    """Several chromosomes, sites sharing ticks, sites at both chromosome ends, a 0-cM
+    chromosome."""
     chrom, pos_cm = [], []
     for c, (n, length) in enumerate([(70, 120.0), (1, 0.0), (45, 60.0), (60, 150.0)]):
         if length == 0:

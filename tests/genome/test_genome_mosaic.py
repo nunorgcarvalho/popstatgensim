@@ -184,7 +184,8 @@ def test_tick_index_lower_bound(seed):
     rng = np.random.default_rng(seed)
     w = int(rng.integers(1, 60))
     # clustered ticks with ties: buckets of very uneven occupancy
-    ticks = np.sort(np.concatenate([rng.integers(0, 50, size=w), rng.integers(10**6, 10**6 + 9, size=w),
+    ticks = np.sort(np.concatenate([rng.integers(0, 50, size=w),
+                                    rng.integers(10**6, 10**6 + 9, size=w),
                                     rng.integers(0, 2**31, size=w)])).astype(np.uint32)
     table, shift = _tick_index(ticks)
     probes = np.concatenate([ticks.astype(np.int64), ticks.astype(np.int64) + 1,
@@ -193,3 +194,23 @@ def test_tick_index_lower_bound(seed):
     for x in probes:
         assert kernels._tick_lower_bound(ticks, table, shift, int(x)) == \
             np.searchsorted(ticks, x, side="left")
+
+
+@pytest.mark.parametrize("packed", [False, True])
+def test_decode_mosaic_against_reference(packed):
+    from popstatgensim.genome import FounderHaplotypes, decode_mosaic
+    rng = np.random.default_rng(31)
+    map = GenomeMap.uniform(90, n_chrom=3, morgans=3.0)
+    panel = rng.integers(0, 2, size=(7, 90), dtype=np.uint8)
+    fh = FounderHaplotypes(panel, packed=packed)
+    lists = random_minimal_mosaic(rng, 5, n_founders=7, total_ticks=map.total_ticks,
+                                  mean_segments=6.0)
+    mos = Mosaic(*lists_to_arrays(lists))
+    for sites in (None, slice(10, 70), np.array([0, 3, 3, 40, 89])):
+        idx = np.arange(90)[sites] if not isinstance(sites, np.ndarray) else sites
+        idx = np.arange(90) if sites is None else idx
+        got = decode_mosaic(map, fh, mos, sites, founder_block_bytes=7 * 8)
+        assert got.shape == (5, idx.size)
+        assert np.array_equal(got, ref_decode(mos, map.ticks[idx], panel[:, idx]))
+    with pytest.raises(ValueError):
+        decode_mosaic(map, FounderHaplotypes(panel[:3]), mos)

@@ -8,7 +8,7 @@ from typing import Iterator
 
 import numpy as np
 
-from . import kernels as _k
+from ._lazy import kernels as _k
 from .founders import FounderHaplotypes
 from .map import GenomeMap
 from .mosaic import Mosaic, compose, concat
@@ -19,7 +19,7 @@ from .transmission import (
     draw_unlinked_transmission,
 )
 
-__all__ = ["GenomeStore", "MosaicStore", "DenseStore", "make_store"]
+__all__ = ["GenomeStore", "MosaicStore", "DenseStore", "make_store", "decode_mosaic"]
 
 _PARENTS = {"mother": 0, "father": 1}
 
@@ -343,7 +343,8 @@ class GenomeStore(ABC):
         if ind.shape[0] == 0:
             raise ValueError("allele_freq needs at least one individual")
         total = np.zeros(self.n_sites, dtype=np.int64)
-        for sl, x in self.iter_genotypes(ind, block_size=65536):
+        block = int(min(65536, max(64, 2**26 // ind.shape[0])))      # about 64 MB per block
+        for sl, x in self.iter_genotypes(ind, block_size=block):
             total[sl] = x.sum(axis=0, dtype=np.int64)
         return total / (2.0 * ind.shape[0])
 
@@ -379,6 +380,98 @@ class GenomeStore(ABC):
     @abstractmethod
     def has_genotypes(self, individuals) -> bool:
         """Whether the genotypes of all the individuals can still be decoded."""
+
+
+# ---------------------------------------------------------------------------------------------
+# Decoding mosaics (shared by MosaicStore and decode_mosaic)
+# ---------------------------------------------------------------------------------------------
+
+def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: str,
+                  founder_block_bytes: int, ident_rows: np.ndarray) -> np.ndarray:
+    """Decode ``what`` ('haplotypes', 'genotypes' or 'origin') for ``n`` output rows.
+
+    ``parts`` lists ``(mosaic, hap_rows (p, 2) int64, out_rows (p,) int64)``: output row
+    ``out_rows[i]`` gets mosaic rows ``hap_rows[i]``. Works in blocks of at most `DECODE_BLOCK`
+    sites; unpacked founders on a site range are read in place, otherwise each block reads only
+    the founder haplotypes its segments use, and at most ``founder_block_bytes`` of them.
+    """
+    m = sv.m
+    if what == "origin":
+        out = np.empty((n, 2, m), dtype=np.int32)
+        if m and n:
+            tix, tsh = _tick_index(sv.ticks)
+            for mos, rows, sel in parts:
+                _k.decode_origin(mos.offsets, mos.left, mos.founder, rows, sel, sv.ticks,
+                                 tix, tsh, out)
+        return out
+    dosage = what == "genotypes"
+    out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
+    if m == 0 or n == 0:
+        return out
+    kern = _k.decode_dosage if dosage else _k.decode_haplotypes
+    k = fh.n_haplotypes
+    direct = not fh.packed and sv.is_range
+    if direct:
+        f_all = fh.block(0, fh.n_sites)
+        width = DECODE_BLOCK
+    else:
+        mark = np.zeros(k, dtype=np.uint8)
+        row_of = np.full(k, -1, dtype=np.int32)
+        bound = max(8, (founder_block_bytes // max(1, k)) // 8 * 8)
+        width = min(DECODE_BLOCK, bound)
+    for c0, c1 in sv.blocks(width):
+        ticks = sv.ticks[c0:c1]
+        tix, tsh = _tick_index(ticks)
+        need = None
+        if direct:
+            f_block, f_col0, rmap = f_all, sv.start + c0, ident_rows
+        else:
+            t_lo, t_hi = int(ticks[0]), int(ticks[-1])
+            for mos, rows, sel in parts:
+                _k.mark_founders(mos.offsets, mos.left, mos.founder, rows, t_lo, t_hi, mark)
+            need = np.flatnonzero(mark)
+            mark[need] = 0
+            if 2 * need.shape[0] > k:
+                need, rmap = None, ident_rows
+            else:
+                rmap = row_of
+                row_of[need] = np.arange(need.shape[0], dtype=np.int32)
+            if sv.is_range:
+                f_block = fh.block(sv.start + c0, sv.start + c1, need)
+            else:
+                f_block = fh.take(sv.idx[c0:c1], need)
+            f_block, f_col0 = _readonly_c(f_block), 0
+        for mos, rows, sel in parts:
+            kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
+                 f_col0, rmap, out, c0)
+        if need is not None:
+            row_of[need] = -1
+    return out
+
+
+def decode_mosaic(map: GenomeMap, founders: FounderHaplotypes, mosaic: Mosaic, sites=None,
+                  founder_block_bytes: int = 2**28) -> np.ndarray:
+    """Alleles of every haplotype of ``mosaic`` at ``sites``: (n_haps, m) uint8.
+
+    For mosaics built outside a store (for example founder haplotypes drawn as mosaics of an
+    ancestral panel): ``mosaic.founder`` indexes the haplotypes of ``founders`` and
+    ``mosaic.left`` is on ``map``'s tick axis.
+    """
+    if map.unlinked:
+        raise ValueError("decode_mosaic needs a linked map")
+    if founders.n_sites != map.n_sites:
+        raise ValueError("founders and map have different numbers of sites")
+    if mosaic.n_segments and (int(mosaic.founder.max()) >= founders.n_haplotypes
+                              or int(mosaic.founder.min()) < 0):
+        raise ValueError("mosaic refers to founder haplotypes that do not exist")
+    sv = _Sites(map, sites)
+    h = mosaic.n_haps
+    pairs = (h + 1) // 2
+    rows = np.minimum(np.arange(2 * pairs, dtype=np.int64), max(h - 1, 0)).reshape(pairs, 2)
+    parts = [(mosaic, rows, np.arange(pairs, dtype=np.int64))] if h else []
+    out = _decode_parts(founders, parts, pairs, sv, "haplotypes", founder_block_bytes,
+                        np.arange(founders.n_haplotypes, dtype=np.int32))
+    return out.reshape(2 * pairs, sv.m)[:h]
 
 
 # ---------------------------------------------------------------------------------------------
@@ -528,64 +621,9 @@ class MosaicStore(GenomeStore):
             parts.append((self._mosaics_for(uids), _hap_rows(inv.reshape(-1)), sel))
         return parts
 
-    def _block_width(self) -> int:
-        w = self.founder_block_bytes // max(1, self.founders.n_haplotypes)
-        return max(8, (w // 8) * 8)
-
     def _decode(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
-        m = sv.m
-        if what == "origin":
-            out = np.empty((n, 2, m), dtype=np.int32)
-            if m and n:
-                tix, tsh = _tick_index(sv.ticks)
-                for mos, rows, sel in prep:
-                    _k.decode_origin(mos.offsets, mos.left, mos.founder, rows, sel, sv.ticks,
-                                     tix, tsh, out)
-            return out
-        dosage = what == "genotypes"
-        out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
-        if m == 0 or n == 0:
-            return out
-        kern = _k.decode_dosage if dosage else _k.decode_haplotypes
-        fh = self.founders
-        k = fh.n_haplotypes
-        # unpacked founders and a site range: read straight from the founder array
-        direct = not fh.packed and sv.is_range
-        if direct:
-            f_all = fh.block(0, fh.n_sites)
-            width = DECODE_BLOCK
-        else:
-            mark = np.zeros(k, dtype=np.uint8)
-            row_of = np.full(k, -1, dtype=np.int32)
-            width = min(DECODE_BLOCK, self._block_width())
-        for c0, c1 in sv.blocks(width):
-            ticks = sv.ticks[c0:c1]
-            tix, tsh = _tick_index(ticks)
-            need = None
-            if direct:
-                f_block, f_col0, rmap = f_all, sv.start + c0, self._ident_rows
-            else:
-                t_lo, t_hi = int(ticks[0]), int(ticks[-1])
-                for mos, rows, sel in prep:
-                    _k.mark_founders(mos.offsets, mos.left, mos.founder, rows, t_lo, t_hi, mark)
-                need = np.flatnonzero(mark)
-                mark[need] = 0
-                if 2 * need.shape[0] > k:
-                    need, rmap = None, self._ident_rows
-                else:
-                    rmap = row_of
-                    row_of[need] = np.arange(need.shape[0], dtype=np.int32)
-                if sv.is_range:
-                    f_block = fh.block(sv.start + c0, sv.start + c1, need)
-                else:
-                    f_block = fh.take(sv.idx[c0:c1], need)
-                f_block, f_col0 = _readonly_c(f_block), 0
-            for mos, rows, sel in prep:
-                kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
-                     f_col0, rmap, out, c0)
-            if need is not None:
-                row_of[need] = -1
-        return out
+        return _decode_parts(self.founders, prep, n, sv, what, self.founder_block_bytes,
+                             self._ident_rows)
 
     def retain(self, generations) -> None:
         """Drop cached mosaics outside ``generations``; records are kept, so all stay decodable."""

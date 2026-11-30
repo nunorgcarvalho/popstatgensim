@@ -27,7 +27,8 @@ def test_tick_axis_formula():
     assert m.ticks_per_morgan == tpm
     widths = np.rint(m.chrom_cm / 100 * tpm).astype(np.int64)
     assert np.array_equal(m.chrom_ticks, np.concatenate([[0], np.cumsum(widths)]))
-    expect = m.chrom_ticks[m.chrom].astype(np.int64) + np.rint(m.pos_cm / 100 * tpm).astype(np.int64)
+    expect = (m.chrom_ticks[m.chrom].astype(np.int64)
+              + np.rint(m.pos_cm / 100 * tpm).astype(np.int64))
     assert np.array_equal(m.ticks.astype(np.int64), expect)
     assert m.chrom_ticks[-1] <= 2**31 + m.n_chrom
     # short maps are capped at 2**26 ticks per Morgan

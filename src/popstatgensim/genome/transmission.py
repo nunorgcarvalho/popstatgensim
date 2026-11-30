@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import kernels as _k
+from ._lazy import kernels as _k
 from .map import GenomeMap
 
 __all__ = [

@@ -106,8 +106,8 @@ def main() -> None:
     t0 = time.perf_counter()
     fh = founders(2 * args.n, args.sites, rng)
     store = MosaicStore(map, fh, mosaic_cache=args.mosaic_cache)
-    _emit("founders", time.perf_counter() - t0, packed=fh.packed, founder_mb=round(fh.nbytes / 2**20, 1),
-          morgans=round(map.morgans, 3))
+    _emit("founders", time.perf_counter() - t0, packed=fh.packed,
+          founder_mb=round(fh.nbytes / 2**20, 1), morgans=round(map.morgans, 3))
 
     for g in range(1, args.generations + 1):
         sl = store.generation_slices[-1]
@@ -120,9 +120,10 @@ def main() -> None:
         t0 = time.perf_counter()
         store.add_generation(mother, father, None, transmission=t)
         mos = store._cache[g]
+        mos_bytes = mos.left.nbytes + mos.founder.nbytes + mos.offsets.nbytes
         _emit("compose", time.perf_counter() - t0, generation=g, offspring=args.n,
               segments_per_hap=round(mos.n_segments / max(1, mos.n_haps), 2),
-              mosaic_mb=round((mos.left.nbytes + mos.founder.nbytes + mos.offsets.nbytes) / 2**20, 1))
+              mosaic_mb=round(mos_bytes / 2**20, 1))
 
     last = np.arange(store.generation_slices[-1].start, store.n_individuals)
     t0 = time.perf_counter()

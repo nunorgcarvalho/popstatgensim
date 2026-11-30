@@ -8,7 +8,7 @@ and founder alleles on demand. See docs/architecture/beta_design.md, sections 2 
 from .founders import FounderHaplotypes
 from .map import GenomeMap
 from .mosaic import Mosaic, compose
-from .store import DenseStore, GenomeStore, MosaicStore, make_store
+from .store import DenseStore, GenomeStore, MosaicStore, decode_mosaic, make_store
 from .transmission import (
     Transmission,
     UnlinkedTransmission,
@@ -29,4 +29,5 @@ __all__ = [
     "MosaicStore",
     "DenseStore",
     "make_store",
+    "decode_mosaic",
 ]

@@ -6,7 +6,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from . import kernels as _k
+from ._lazy import kernels as _k
 from .transmission import Transmission, _as_rows, _csr_take, _ro_view
 
 __all__ = ["Mosaic", "compose"]
