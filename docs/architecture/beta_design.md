@@ -633,8 +633,9 @@ manifest (section 3), never pickles.
 As implemented (`simulation/population.py`):
 
 - Signature: `Population(genome, founders, traits=None, mating=None, structure=None, seed=None,
-  storage="auto", storage_options=None, deme_map=None)`; `founders` is a `FounderSpec` (or its
-  dict) or drawn `Founders`; specs may be given as dicts. `pop.run(generations, *, mating=None,
+  storage="auto", storage_options=None, deme_map=None, keep_genotypes=None)`; `founders` is a
+  `FounderSpec` (or its dict) or drawn `Founders`; specs may be given as dicts. `pop.map` is the
+  `GenomeMap` passed as `genome=`; `pop.genome` is the store (the constructor keeps `genome=`). `pop.run(generations, *, mating=None,
   structure=None, deme_map=None, recorders=None)` returns `pop`; a new mating model or structure
   stays in force for later runs. Recorders are `fn(pop, g)` (a callable, a list, or a dict by
   name), their results go to `pop.log[g]["recorders"]`, and they are not part of the spec.
@@ -647,17 +648,28 @@ As implemented (`simulation/population.py`):
   attributes; trait evaluation (`TraitContext(..., coords=)`, the coordinates of the structure in
   force when the generation was born); recorders. `pop.log[g]` holds `migration` (migrant counts per
   deme), `mating` (the `MatingResult` diagnostics), `traits` (the engine's diagnostics for `g`),
-  `recorders`, `timing` per stage, and `structure`, `deme_map`, `panmictic_from`.
+  `recorders`, `timing` per stage, `structure` and `deme_map`; `log[0]["inferred_structure"]` is
+  the structure inferred from the founders (or None).
 - Streams: `("founders")`, `("sex", 0, deme)`, `("migration", g)`, `("deme_map", g)`,
   `("mating", g, deme)`, `("sex", g, deme)`, `("meiosis", g)`, and the trait engine's
   per-component streams (`"effects:<t.c>"`, `"noise:<t.c>"`, `"group:<t.c>"`, ... in 7.2), which
   replace the single `("trait", g)` listed above.
-- **Deme numbering.** Without a structure the population is one deme of constant size; when the
-  adults live in several demes (structured founders and no `structure=`), `log[g]["panmictic_from"]`
-  records the merge and one `UserWarning` is issued. Demes carry over to a structure **by index
-  only when the numbers of demes agree** (at construction: the founders' `deme_names`, including
-  `Structured`'s extra `"admixed"` deme; later: the structure that made the latest generation).
-  Otherwise `deme_map=` is required (a clear error says so): an int array of new deme indices
+- **Structured founders without a structure keep their demes** (coordinator ruling,
+  task-20261130-065148): when the founders have several demes and `structure=None`, the
+  population infers `Structure(sizes=<founders per deme>, migration=None, names=<founder deme
+  names>, coords=<per-deme mean of the founders' x, y when every deme has them>)`, recorded in
+  `log[0]["inferred_structure"]` (the spec keeps `structure: null`, so it is inferred again).
+  Admixed founders are a deme like any other. Founders in one deme and no structure make one deme
+  of constant size. Pooling is explicit: `structure=Structure.panmictic(n), deme_map=0`.
+- **Deme numbering and names.** Demes carry over to a structure **by index only when the
+  numbers of demes agree** (at construction: the founders' `deme_names`, including
+  `Structured`'s extra `"admixed"` deme; later: the structure that made the latest generation)
+  **and, where both sides carry names, the names agree in order** (founders always carry names;
+  a structure does when `names` is set, as every preset sets it: `Structure.panmictic` and
+  `islands` name demes `"deme<k>"`, `grid` `"x<ix>y<iy>"`, exactly as the founder generators; a
+  structure without names reports `"deme<k>"` from `deme_names` but is not checked). A name
+  mismatch is an error that prints both lists. Otherwise, or to override the name check,
+  `deme_map=` is required (a clear error says so): an int array of new deme indices
   (merge, renumber, embed), an int (everyone to one deme), or a `(D_old, D_new)` row-stochastic
   array (split; each adult drawn independently, stream `("deme_map", g)`). The map renumbers the
   adults' birth demes for the first generation of the run (`MatingContext.from_tables(birth_deme=)`);
@@ -677,7 +689,15 @@ As implemented (`simulation/population.py`):
 - Other state: `pop.seed`, `pop.n`, `pop.generation`, `pop.n_generations`, `pop.p0`,
   `pop.coords(g)`, `pop.history`, `pop.founder_spec`; `pop.truth(individuals=None, trait=None,
   relatives=(), current_freq=False)`; `pop.cohort(generation=-1 | generations=[...] | idx=...)`.
-  A dense store keeps two generations by default (`storage_options={"keep_last": None}` keeps all).
+- **Genotype retention is visible** (ruling): `keep_genotypes=None` is the store's default (mosaic:
+  everything; dense: the latest 2 generations), an int keeps the latest that many, `"all"` keeps
+  everything; it is in the spec and conflicts with `storage_options["keep_last"]` (dense) or
+  `["mosaic_cache"]` (mosaic) given at the same time. A mosaic store keeps every transmission
+  record, so every generation stays decodable; there an int sets `mosaic_cache` (how many recent
+  generations' composed mosaics are cached). `pop.genotypes_available()` lists the decodable
+  generations, and `pop.require_genotypes(individuals, what)` raises a `MissingDataError` naming
+  the dropped generations and `keep_genotypes`; a cohort's `genotypes`/`view`,
+  `truth(current_freq=True)` raise it, `Cohort.with_parents` and `add_trait` log it.
 - Everything needed to resume is plain arrays (tables, founder haplotypes, transmission records,
   values, coordinates) and JSON (spec, history, log, `realized.frozen`); persistent group draws
   are recomputable from their streams.
@@ -738,9 +758,10 @@ As implemented (`cohort/cohort.py`): `Cohort(pop, idx)` requires distinct indice
 list above: `n`, `generations`, `view(sites)`, `family(by="sibship"|"mother"|"father")` (dense
 labels, -1 without both parents), `design(covariates, pcs=0)` (an array, or names: `"deme"` and
 `"generation"` become indicators, other attributes and `"trait"`/`"trait.component"` numeric
-columns; constant columns dropped), `rdr_grms()`. `sample`/`ascertain` default to the streams
-`("cohort:sample", n, k)` / `("cohort:ascertain", n)` (reproducible; pass `rng` for independent
-draws). `unrelated(max_kinship=0.05, base_generation="auto")` is min-degree greedy on the sparse
+columns; constant columns dropped), `rdr_grms()`. `sample(n, rng=None, *, seed=None)` /
+`ascertain(prob, rng=None, *, seed=None)` default to the streams `("cohort:sample", n, k)` /
+`("cohort:ascertain", n)`: reproducible, and repeated calls without `seed` or `rng` return the
+same draw (stated in both docstrings); `seed=` gives `numpy.random.default_rng(seed)`. `unrelated(max_kinship=0.05, base_generation="auto")` is min-degree greedy on the sparse
 pedigree kinship matrix, tracing kinship only `ceil((1 - log2 max_kinship) / 2)` generations above
 the cohort (`None` for exact). `with_parents()` keeps members whose two parents still have
 genotypes. `gwas(trait, component=None, design=..., covariates=None, pcs=0, sites=None)`:
@@ -835,7 +856,9 @@ contracts Falconer's whole suite needs.
 As implemented (wave 3a): `greml(cohort, trait, components=("snp",), covariates=None, pcs=0,
 truth=None, ...)` and `he(cohort, trait, ...)` build the matrices from a cohort: `"snp"`
 (`cohort.grm()`), `"ibd"` (`2 x` exact kinship since the founders), `"pedigree"` (`2 x`
-pedigree kinship), `"rdr"` (labels `o`, `p`, `op`; restricted to members with parents, which
+pedigree kinship tracing `depth=` generations of ancestry above the cohort's earliest generation,
+default 3, which captures every relationship of kinship >= 1/64; relatedness through older
+ancestors is treated as zero, so the matrix stays sparse in deep pedigrees), `"rdr"` (labels `o`, `p`, `op`; restricted to members with parents, which
 then applies to every matrix, with a message). `truth=None` fills only unambiguous truths, for a
 trait without a link: one of snp/ibd/pedigree alone gives `var_<label> = Var(A_total)` and
 `h2_<label> = h2 = Var(A_total)/Var(y)` (whatever else the trait has: the gap is the bias under
