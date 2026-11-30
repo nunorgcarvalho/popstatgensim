@@ -114,6 +114,11 @@ class TraitValues:
             return vals.mean(axis=1)
         return np.ascontiguousarray(vals[:, 0 if relation == "mother" else 1])
 
+    @property
+    def table(self) -> Individuals:
+        """The individual table the values are indexed by."""
+        return self._ind
+
     def traits(self) -> list[str]:
         """Traits with at least one stored column, in the order they were first set."""
         return list(self._cols)
