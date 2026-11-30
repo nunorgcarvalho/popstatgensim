@@ -345,3 +345,15 @@ def test_equality_and_hash():
     assert a != FixedEffects(sites=[1, 2], beta=[0.1, 0.3])
     assert Noise(var=1.0) != Additive(var=1.0)
     assert Poisson() == Poisson(mean=2)
+
+
+def test_any_and_bare_tuple_fields_are_not_type_checked():
+    from typing import Any
+
+    class Loose(Spec):
+        x: Any = None
+        items: tuple = ()
+
+    a = Loose(x=1, items=(1, "a", 2.5))
+    assert a.x == 1 and a.items == (1, "a", 2.5)
+    assert Loose.from_dict(a.to_dict()) == a

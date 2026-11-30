@@ -76,6 +76,8 @@ def _array(v, tp, loc):
 
 def _coerce(v, tp, loc):
     """Check ``v`` against annotation ``tp``; return it in canonical (immutable) form."""
+    if tp is Any or tp is object:
+        return v
     origin, args = get_origin(tp), get_args(tp)
     if origin in (Union, types.UnionType):
         if v is None and type(None) in args:
