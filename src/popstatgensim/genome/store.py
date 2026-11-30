@@ -627,6 +627,35 @@ class MosaicStore(GenomeStore):
         return _decode_parts(self.founders, prep, n, sv, what, self.founder_block_bytes,
                              self._ident_rows)
 
+    # -- exact IBD (genome/ibd.py; IBD since the founders) -----------------------------------
+
+    def ibd_segments(self, i: int, j: int):
+        """IBD segments between individuals ``i`` and ``j`` (global indices): `ibd.IBDSegments`."""
+        from .ibd import ibd_segments
+
+        ind = self._as_individuals(np.array([i, j]))
+        return ibd_segments(self.map, self.mosaics(ind), 0, 1)
+
+    def ibd_sharing(self, i, j=None):
+        """IBD0/1/2 proportions, realized kinship and shared cM of pairs ``(i[k], j[k])`` of
+        global indices (or ``i`` of shape (k, 2) and ``j=None``): `ibd.IBDSharing`."""
+        from .ibd import ibd_sharing
+
+        pairs = np.asarray(i) if j is None else np.column_stack(np.broadcast_arrays(i, j))
+        pairs = self._as_individuals(pairs.reshape(-1)).reshape(-1, 2)
+        uids, inv = np.unique(pairs, return_inverse=True)
+        return ibd_sharing(self.map, self.mosaics(uids), inv.reshape(-1, 2), labels=uids)
+
+    def ibd_kinship(self, individuals):
+        """Sparse realized kinship matrix (CSR, rows in the order of ``individuals``), visiting
+        only pairs that share a founder haplotype: `ibd.ibd_kinship`."""
+        from .ibd import ibd_kinship
+
+        ind = self._as_individuals(individuals)
+        if np.unique(ind).shape[0] != ind.shape[0]:
+            raise ValueError("individuals must be distinct")
+        return ibd_kinship(self.map, self.mosaics(ind))
+
     def retain(self, generations) -> None:
         """Drop cached mosaics outside ``generations``; records are kept, so all stay decodable."""
         keep = self._resolve_generations(generations)
