@@ -13,9 +13,12 @@ Conversions the wrapper makes (it does no numerics of its own):
 * sites Falconer cannot take are dropped first, with a message: non-finite ``beta``/``se``,
   ``se <= 0``, ``n <= 0``, or a panel frequency outside (0, 1) (monomorphic in the panel).
 
-Parameter names: Falconer's ``phi`` and ``sigma`` keep their names (``phi_chr<c>`` and
-``sigma_chr<c>`` when ``by_chromosome=True``); a list of ``phi`` values gives one
-:class:`PolygenicScore` per value. Neither has a standard error.
+Parameter names are Falconer's: ``phi`` and ``sigma``, and with ``by_chromosome=True`` one pair
+per chromosome labelled by its LD object, ``phi[chr<c>]`` and ``sigma[chr<c>]`` (look them up
+with ``result.get("phi", "chr1")``). A list of ``phi`` values gives one
+:class:`PolygenicScore` per value, each with the names of a single-value fit (its value is in
+``info["phi"]``). Neither has a standard error. The trait is not in the names: one fit is one
+trait (``info["trait"]``), as GREML leaves the trait out of single-trait names.
 """
 
 from __future__ import annotations
@@ -29,7 +32,7 @@ import numpy as np
 
 from ..cohort.records import LDBlocks, SumStats, intersect
 from ._falconer import falconer
-from .result import EstimateResult, versions
+from .result import Estimate, EstimateResult, versions
 
 __all__ = ["prscs", "PolygenicScore"]
 
@@ -163,6 +166,23 @@ class PolygenicScore:
                               truth=None if truth is None else dict(truth))
 
 
+def _chain_rows(res: Any, k: int, ld_names: list[str] | None) -> list[Estimate]:
+    """The ``phi`` and ``sigma`` rows of the k-th value of a phi grid, from Falconer's per-chain
+    arrays (axes ``res.chain_axes``), labelled as a single-value fit labels them."""
+    axes = list(res.chain_axes)
+    phi, sigma = np.asarray(res.phi_est, dtype=np.float64), np.asarray(res.sigma_est, dtype=np.float64)
+    if "phi" in axes:
+        ax = axes.index("phi")
+        phi, sigma = np.take(phi, k, axis=ax), np.take(sigma, k, axis=ax)
+        del axes[ax]
+    rows = []
+    for idx in np.ndindex(phi.shape):
+        at = dict(zip(axes, idx))
+        label = ld_names[at["ld"]] if "ld" in at and ld_names else None
+        rows += [Estimate.of("phi", label, (), phi[idx]), Estimate.of("sigma", label, (), sigma[idx])]
+    return rows
+
+
 def _seed(seed: Any) -> int | None:
     if seed is None or isinstance(seed, (int, np.integer)):
         return None if seed is None else int(seed)
@@ -207,7 +227,8 @@ def prscs(
         does; default False shares them over the whole genome (a block must not span two
         chromosomes when True).
     truth : dict, optional
-        True values of ``phi``/``sigma`` names, attached to ``PolygenicScore.result``.
+        True values under the ``phi``/``sigma`` names (``phi``, ``phi[chr1]``, ...), attached to
+        ``PolygenicScore.result``.
     **options
         Passed to :func:`falconer.prscs.fit` (``a``, ``b``, ``thin``, ``linalg``, ``stream``,
         ``keep_samples``, ``count_kept``) or, for ``psd`` and ``svd_fallback``, to
@@ -266,6 +287,7 @@ def prscs(
             raise ValueError("by_chromosome=True needs each chromosome's sites to be contiguous")
     else:
         groups = [ld.matrices()]
+    ld_names = [f"chr{c}" for c in chroms] if by_chromosome else None
     t_ld = time.time()
     lds = []
     try:
@@ -273,7 +295,8 @@ def prscs(
             lds.append(fp.ld_from_blocks(g, n_threads=n_threads, **ld_opts))
         t_ld = time.time() - t_ld
         res = fp.fit(lds if by_chromosome else lds[0], beta_mrg, n_gwas, phi=phi, n_iter=n_iter,
-                     n_burnin=n_burnin, seed=seed_used, n_threads=n_threads, maf=ld.freq, **options)
+                     n_burnin=n_burnin, seed=seed_used, n_threads=n_threads, maf=ld.freq,
+                     ld_names=ld_names, **options)
     finally:
         for obj in lds:
             obj.close()
@@ -284,20 +307,10 @@ def prscs(
     W = res.beta_per_allele.reshape(ss.m, -1)
     out = []
     for k, ph in enumerate(phis):
-        def rename(name: str, k=k) -> str | None:
-            base, *tags = name.split("_")
-            kept = []
-            for t in tags:
-                if t.startswith("k"):
-                    if int(t[1:]) != k + 1:
-                        return None
-                elif t.startswith("g"):
-                    kept.append(f"chr{chroms[int(t[1:]) - 1]}")
-            return "_".join([base, *kept])
-
         diag = dict(n_sites=ss.m, n_gwas=n_gwas, n_ref=ld.n_ref, by_chromosome=bool(by_chromosome),
                     phi_given=None if ph is None else float(ph), seed=seed_used)
-        er = EstimateResult.from_falconer(res, "prscs", rename, truth=truth, diagnostics=diag)
+        rows = _chain_rows(res, k, ld_names) if multi else None
+        er = EstimateResult.from_falconer(res, "prscs", rows=rows, truth=truth, diagnostics=diag)
         er.messages = messages + er.messages
         er.timing["wrapper_total"] = time.time() - t0
         info = dict(phi=None if ph is None else float(ph), n_gwas=n_gwas, n_ref=ld.n_ref, seed=seed_used,

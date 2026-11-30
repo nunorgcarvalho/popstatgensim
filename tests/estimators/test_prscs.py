@@ -109,12 +109,23 @@ def test_by_chromosome_and_phi_grid(data):
     from popstatgensim.estimators import prscs
 
     ss, ld = data["ss"], data["ld"]
-    pc = prscs(ss, ld, seed=1, by_chromosome=True, truth={"phi_chr1": 0.01}, **MCMC)
-    assert set(pc.result.params) == {"phi_chr1", "sigma_chr1", "phi_chr2", "sigma_chr2"}
-    assert pc.result.compare()[0][0] == "phi_chr1"
+    pc = prscs(ss, ld, seed=1, by_chromosome=True, truth={"phi[chr1]": 0.01}, **MCMC)
+    assert set(pc.result.params) == {"phi[chr1]", "sigma[chr1]", "phi[chr2]", "sigma[chr2]"}
+    assert pc.result.compare()[0][0] == "phi[chr1]"
+    e = pc.result.get("sigma", "chr2")
+    assert (e.param, e.label, e.traits) == ("sigma", "chr2", ())
+    assert e.estimate == pc.result.params["sigma[chr2]"][0]
     grid = prscs(ss, ld, seed=1, phi=[1e-2, 1e-4], **MCMC)
     assert isinstance(grid, list) and len(grid) == 2
+    assert set(grid[0].result.params) == {"phi", "sigma"}
     assert grid[0].result.params["phi"][0] == pytest.approx(1e-2)
+    # a grid by chromosome: each score has one phi/sigma pair per chromosome, its own value's
+    gc = prscs(ss, ld, seed=1, phi=[1e-2, 1e-4], by_chromosome=True, **MCMC)
+    assert set(gc[1].result.params) == set(pc.result.params)
+    assert gc[1].result.get("phi", "chr2").estimate == pytest.approx(1e-4)
+    raw = gc[1].result.raw
+    want = {e.name.replace(",phi=0.0001", ""): e.estimate for e in raw.table() if "phi=0.0001" in e.name}
+    assert want == {k: v[0] for k, v in gc[1].result.params.items()}
     assert grid[1].info["phi"] == pytest.approx(1e-4)
     single = prscs(ss, ld, seed=1, phi=1e-4, **MCMC)
     assert np.allclose(single.weights, grid[1].weights)
