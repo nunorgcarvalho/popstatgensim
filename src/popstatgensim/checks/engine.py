@@ -318,6 +318,11 @@ class Check:
     dimensionless: bool = False                    # the left side's statistic has no units
     level: str = "population"                      # replicate level of its outermost moments
     form: str | None = None                        # design 5.8: population | identity | conditional
+    source: tuple = (None, None)                   # the sides as compiled (for re-lowering)
+    spec: dict | None = None                       # the complete spec its requests are built from
+    spec_paths: tuple = ()                         # spec values inlined into its requests (5.8)
+    per_draw: tuple = ()                           # ensemble: leaves outside the moments read per draw
+    source_tolerance: dict | None = None           # the tolerance as written (before resolving)
 
     @property
     def target_id(self) -> str:
@@ -333,6 +338,16 @@ class Check:
         out = [(m.rid, m.request, m.on) for lf in self.leaves.values() for m in _measured(lf)]
         out += list(self.extra.get("requests", []))
         return out
+
+    def draw_requests(self) -> list[tuple[str, dict, dict]]:
+        """What a draw study (draw >= 1 of the check's level) measures for it: a conditional claim
+        fits in every draw; otherwise the ensemble leaves and the leaves outside the moments that
+        change with the draw. A leaf that does not change is read once per population (design
+        5.8), on the population's own study."""
+        if self.extra.get("conditional"):
+            return self.requests()
+        keep = [lf for k, lf in self.leaves.items() if lf.kind == "ensemble" or k in self.per_draw]
+        return [(m.rid, m.request, m.on) for lf in keep for m in _measured(lf)]
 
 
 @dataclass
@@ -674,6 +689,8 @@ class Engine:
         return chk
 
     def _prepare(self, chk: Check, lhs: Any, rhs: Any) -> None:
+        chk.source = (lhs, rhs)
+        chk.source_tolerance = copy.deepcopy(chk.tolerance)
         try:
             chk.lhs = _tree(lhs, f"{chk.key}.lhs")
             chk.rhs = _tree(rhs, f"{chk.key}.rhs")
@@ -748,19 +765,44 @@ class Engine:
             _lowering.has_bare_site_symbol(side, self.symbols) for side in (chk.lhs, chk.rhs))
 
     def _spec_value(self, chk: Check):
+        """A spec scalar inside a unit-level expression is read from the complete spec the check's
+        requests are built for: the scenario's, or a sweep value's (`_for_spec`)."""
         def value(path: str) -> Any:
-            if not chk.scenario:
+            if chk.spec is None and not chk.scenario:
                 raise KeyError(path)
             try:
-                return get_path(self.scenario_spec(chk.scenario), path)
+                return get_path(chk.spec if chk.spec is not None else self.scenario_spec(chk.scenario),
+                                path)
             except EngineError as e:
                 raise KeyError(str(e)) from None
         return value
 
+    def _for_spec(self, chk: Check, spec: Mapping | None) -> Check:
+        """The check as lowered for a study's own complete spec (design 5.8): a check that inlines
+        spec values into its requests is lowered again when the study's values differ (a sweep over
+        the parameter changes the request and the measurement); any other is itself."""
+        if not chk.spec_paths or spec is None or chk.problem is not None:
+            return chk
+        try:
+            values = tuple(repr(get_path(spec, p)) for p in chk.spec_paths)
+            own = tuple(repr(get_path(self.scenario_spec(chk.scenario), p)) for p in chk.spec_paths)
+        except EngineError:
+            return chk
+        if values == own:
+            return chk
+        key = (chk.key, chk.scenario, values)
+        cache = self.__dict__.setdefault("_respec", {})
+        if key not in cache:
+            new = Check(chk.key, dict(chk.subject), chk.relation, None, None,
+                        copy.deepcopy(chk.source_tolerance), dict(chk.options), dict(chk.for_),
+                        chk.method, chk.scenario)
+            new.spec = dict(spec)
+            self._prepare(new, *chk.source)
+            cache[key] = new
+        return cache[key]
+
     def _lowered_leaf(self, req: "_lowering.Request", chk: Check) -> Leaf:
-        lf = self._request(dict(req.request), dict(req.on), chk, dict(req.dims), {})
-        lf.shift = dict(req.shift)
-        return lf
+        return self._request(dict(req.request), dict(req.on), chk, dict(req.dims), {}, req.shift)
 
     def _prepare_lowered(self, chk: Check) -> None:
         low = _lowering.lower(chk.lhs, chk.rhs, relation=chk.relation, for_=chk.for_,
@@ -768,6 +810,7 @@ class Engine:
                               relation_sets=self.relation_sets, spec_value=self._spec_value(chk))
         chk.form = low.form
         chk.level = low.level
+        chk.spec_paths = tuple(low.spec_paths)
         if chk.level != "population" and chk.scenario:
             counts = self.plan.scenarios[chk.scenario].replicate_counts
             if chk.level not in counts:
@@ -786,7 +829,8 @@ class Engine:
             reqs = [(lf.rid, lf.request, lf.on) for lf in (sl, *sds)]
             chk.extra.update(conditional=True, slope=sl.rid, sds=[lf.rid for lf in sds],
                              slope_leaf=sl, sd_leaves=sds, scale=low.scale, regressors=low.regressors,
-                             requests=reqs, relations=sl.relations, pooled=low.pooled)
+                             requests=reqs, relations=sl.relations, pooled=low.pooled,
+                             site_combine=low.site_combine, pooled_sites=low.pooled_sites)
             return
         if low.form == "identity":
             self._set_tolerance(chk)
@@ -837,6 +881,29 @@ class Engine:
                 if key not in chk.leaves:
                     chk.leaves[key] = self._leaf(node, chk)
             chk.extra["of"] = t
+        if low.ensemble:                           # leaves outside the moments that change per draw
+            chk.per_draw = tuple(k for k, lf in chk.leaves.items()
+                                 if lf.kind != "ensemble" and self._redrawn(lf, chk.level))
+
+    #: What a draw of each level changes, as the needs a request declares (`quantities.needs`):
+    #: an effect draw changes the trait values and the effects; a founder draw the alleles and all
+    #: that is read from them. The pedigree and the transmissions stay.
+    REDRAWN_NEEDS = {"traits": frozenset({"values", "effects"}),
+                     "founders": frozenset({"values", "genotypes", "haplotypes"})}
+
+    def _redrawn(self, lf: Leaf, level: str) -> bool:
+        """Whether a leaf's value changes from draw to draw at a replicate level (by what its
+        requests read); a spec parameter never does."""
+        from ..quantities.evaluate import needs
+
+        redrawn = self.REDRAWN_NEEDS.get(level, frozenset())
+        for m in _measured(lf):
+            try:
+                if needs(m.request) & redrawn:
+                    return True
+            except (ValueError, KeyError):
+                return True                        # unknown: read it in every draw
+        return False
 
     def _set_tolerance(self, chk: Check) -> None:
         """The tolerance the check is judged with (`judge.resolve_tolerance`): the entry's own, or
@@ -889,7 +956,8 @@ class Engine:
                 and (v in self.relation_sets or v == "relations")]
         return hits[0] if len(hits) == 1 else None
 
-    def _request(self, request: dict, on: dict, chk: Check, dims: dict, select: dict) -> Leaf:
+    def _request(self, request: dict, on: dict, chk: Check, dims: dict, select: dict,
+                 shift: Mapping | None = None) -> Leaf:
         from ..quantities import FUNCTIONS, STATISTICS
         from ..quantities import canonical as qcanonical
         from ..quantities.grammar import parse_pairs
@@ -910,11 +978,37 @@ class Engine:
             on["generation"] = g + self.origin(chk.scenario)    # document time to generation
         if on.get("generation") == "each":
             dims.setdefault("generation", self._for_letter(chk, _GEN_TYPES) or "generation")
+            on["generation"] = self._judged_generations(chk, dims["generation"], shift or {})
         rid = _rid(q, on)
         shown = self._shown.setdefault(rid, _request_text(q, on))
-        return Leaf("measured", rid, q, dict(on), dims, select, relations=rels, shown=shown)
+        return Leaf("measured", rid, q, dict(on), dims, select, relations=rels, shown=shown,
+                    shift=dict(shift or {}))
 
-    def _stat_leaf(self, node: ex.Node, chk: Check, on: dict, dims: dict, trait: str | None = None) -> Leaf:
+    def _judged_generations(self, chk: Check, dim: str, shift: Mapping) -> Any:
+        """``on.generation`` of a request measured at every generation of the claim's generation
+        letter: with the claim's ``generations`` option, only the generations it judges (document
+        time, each moved by the request's shift for ``t+1``, ``t-1``, as absolute generations of the
+        scenario); without it, ``each`` (design 5.8)."""
+        keep = chk.options.get("generations")
+        if keep is None or not chk.scenario or dim != self._for_letter(chk, _GEN_TYPES):
+            return "each"
+        from ..study.spec import n_generations
+
+        spec = chk.spec if chk.spec is not None else self.scenario_spec(chk.scenario)
+        n_gen = n_generations(spec["population"])
+        t0 = self.origin(chk.scenario)
+        if isinstance(keep, Mapping):
+            lo = keep.get("from")
+            hi = keep.get("to")
+            ts = range(-t0 if lo is None else int(lo), (n_gen - 1 - t0 if hi is None else int(hi)) + 1)
+        else:
+            ts = [int(t) for t in keep]
+        off = int(shift.get(dim, 0))
+        gens = sorted({t + off + t0 for t in ts if 0 <= t + off + t0 < n_gen})
+        return gens or "each"
+
+    def _stat_leaf(self, node: ex.Node, chk: Check, on: dict, dims: dict, trait: str | None = None,
+                   shift: Mapping | None = None) -> Leaf:
         """The request of a statistic or call written in the text route (``mean(Theta_hat; ...)``)."""
         name = node.stat if isinstance(node, ex.Stat) else node.name
         if isinstance(node, ex.Stat) and node.given:
@@ -927,9 +1021,10 @@ class Engine:
         request = {"stat": name, "args": [ex.to_text(a) for a in node.args], **opts}
         if trait is not None:
             request.setdefault("trait", trait)
-        return self._request(request, dict(on), chk, dict(dims), select)
+        return self._request(request, dict(on), chk, dict(dims), select, shift)
 
-    def _registry_leaf(self, node: ex.Sym, chk: Check, on: dict, dims: dict) -> Leaf:
+    def _registry_leaf(self, node: ex.Sym, chk: Check, on: dict, dims: dict,
+                       shift: Mapping | None = None) -> Leaf:
         """A bare name that is not in the symbol table: a registered function, or a variable."""
         from ..quantities import FUNCTIONS, VARIABLES
 
@@ -939,7 +1034,7 @@ class Engine:
             request = {"stat": node.name, "args": []}
             if node.trait is not None:
                 request["trait"] = node.trait
-            return self._request(request, dict(on), chk, dict(dims), {})
+            return self._request(request, dict(on), chk, dict(dims), {}, shift)
         raise _Verdict("not_applicable", f"symbol {node.name!r} is not in the symbol table")
 
     def _symbol_on(self, sym: Symbol, chk: Check) -> tuple[dict, dict, dict]:
@@ -1022,9 +1117,9 @@ class Engine:
             if key in parts:
                 continue
             if isinstance(n, ex.Sym):
-                part = self._registry_leaf(n, chk, on, dims)
+                part = self._registry_leaf(n, chk, on, dims, shift)
             else:
-                part = self._stat_leaf(n, chk, on, dims, node.trait)
+                part = self._stat_leaf(n, chk, on, dims, node.trait, shift)
             if part.kind == "unit":
                 raise _Verdict("error", f"symbol {sym.id!r}: {key} in the binding is a variable of "
                                "individuals or pairs, not a quantity; use it inside a statistic")
@@ -1051,9 +1146,7 @@ class Engine:
         if node.trait is not None:
             request["trait"] = node.trait
         on, dims, shift = self._symbol_on(sym, chk)
-        lf = self._request(request, on, chk, dims, {})
-        lf.shift = shift
-        return lf
+        return self._request(request, on, chk, dims, {}, shift)
 
     # -- conditional claims ------------------------------------------------------------------
 
@@ -1207,7 +1300,7 @@ class Engine:
                 add(base, reqs, r, Role(s, r))
                 # the draws below the population (design 5.8): draw 0 is the population's own study
                 for level in levels:
-                    lreqs = [q for c in checks if c.level == level for q in c.requests()]
+                    lreqs = [q for c in checks if c.level == level for q in c.draw_requests()]
                     for d in range(1, int(counts.get(level, 1))):
                         spec = copy.deepcopy(base)
                         spec.setdefault("draws", {})[level] = d
@@ -1218,16 +1311,17 @@ class Engine:
             except EngineError:
                 continue                       # reported when judged
             targets = self._targets(sw.block, sw.scenario)
-            reqs = [r for c in targets for r in c.requests()]
             drv = self._driver(sw.block, sw.scenario)
-            if drv is not None:
-                reqs += drv.requests()
             base = self.scenario_spec(sw.scenario)
             R = int(sw.block.get("replicates") or self._replicates(sw.scenario))
             for k in range(len(values)):
                 spec = copy.deepcopy(base)
                 for p in paths:
                     set_path(spec, p, sw.block["parameter"][p][k])
+                # each value's requests from its own spec (a spec value inlined in a request)
+                reqs = [r for c in targets for r in self._for_spec(c, spec).requests()]
+                if drv is not None:
+                    reqs += drv.requests()
                 for r in range(R):
                     add(spec, reqs, r, Role(sw.scenario, r, {"check": sw.name, "value": values[k]}))
         return list(studies.values())
@@ -1497,7 +1591,27 @@ class Engine:
         return _Verdict("not_run", f"neither a measurement nor an error was returned for {shown} "
                                    f"(replicate {st.replicate})")
 
-    def _leaf_value(self, lf: Leaf, ms: Mapping[str, Measurement], st: _Run, chk: Check):
+    def _leaf_units(self, lf: Leaf, ms: Mapping[str, Measurement], st: _Run, chk: Check) -> ex.Labeled:
+        """A measured leaf's number of units per label, labeled like its value."""
+        import dataclasses
+
+        m = ms.get(lf.rid)
+        if m is None:
+            raise self._missing(lf.rid, st)
+        n = m.n_units
+        if n is None:
+            n = [1] * (len(m.value) if isinstance(m.value, list) else 1)
+            n = n if isinstance(m.value, list) else n[0]
+        um = dataclasses.replace(m, value=n, se=None, se_method="none")
+        val, _ = _labeled(um, lf, self.origin(chk.scenario) if chk.scenario else 0, None, lf.shown,
+                          finite=False)
+        for dim, off in lf.shift.items():
+            if dim in val.dims and off:
+                val = ex.Labeled(val.values, val.dims, {**val.labels, dim: val.labels[dim] - off})
+        return val
+
+    def _leaf_value(self, lf: Leaf, ms: Mapping[str, Measurement], st: _Run, chk: Check,
+                    finite: bool = True):
         if lf.kind == "spec":
             try:
                 v = get_path(st.spec, lf.path)
@@ -1512,7 +1626,7 @@ class Engine:
         if m is None:
             raise self._missing(lf.rid, st)
         val, se = _labeled(m, lf, self.origin(chk.scenario) if chk.scenario else 0, self._drops,
-                           lf.shown)
+                           lf.shown, finite=finite)
         for dim, off in lf.shift.items():       # measured at t + off: the labels are t
             if dim in val.dims and off:
                 val = ex.Labeled(val.values, val.dims, {**val.labels, dim: val.labels[dim] - off})
@@ -1761,24 +1875,25 @@ class Engine:
         """One study's standardized coefficients of a conditional claim, per label of the fit:
         ``({key: {name: value}}, {key: {name: within-run se}})``. ``slope`` is the coefficient of
         ``U`` over the scale ``C``; the intercept and each ``also`` coefficient (times the spread of
-        its regressor) are divided by ``C`` times the spread of ``U`` (design 4.3)."""
+        its regressor) are divided by ``C`` times the spread of ``U`` (design 4.3). A fit made per
+        site is first combined over the sites (`_combine_sites`), so sites are never labels of the
+        verdict. A regressor with no spread in the fitted index set is an ``error`` naming the
+        request (design 5.8)."""
         ms = self._by_study.get(st.digest, {})
         slf = chk.extra["slope_leaf"]
         if ms.get(slf.rid) is None:
             raise self._missing(slf.rid, st)
-        sval, sse = self._leaf_value(slf, ms, st, chk)
+        sval, sse = self._leaf_value(slf, ms, st, chk, finite=False)
         sds = []
         for lf in chk.extra["sd_leaves"]:
             if ms.get(lf.rid) is None:
                 raise self._missing(lf.rid, st)
-            sds.append(self._leaf_value(lf, ms, st, chk)[0])
+            sds.append(self._leaf_value(lf, ms, st, chk, finite=False)[0])
         env = {k: self._leaf_value(lf, ms, st, chk) for k, lf in chk.leaves.items()}
         c = self._evaluate(chk.extra["scale"], env)
         names = ["intercept", *slf.request["args"][1:]]
         position = {str(n): k for k, n in enumerate(names)}
         regs = chk.extra["regressors"]
-        values: dict[tuple, dict[str, float]] = {}
-        ses: dict[tuple, dict[str, float]] = {}
         coef = self._cells(sval)
         cse = self._cells(sse) if sse is not None else {}
         groups: dict[tuple, dict[int, tuple[float, float]]] = {}
@@ -1789,20 +1904,83 @@ class Engine:
             if k is None:
                 raise _Verdict("error", f"the fit has an unexpected coefficient {lab!r}")
             groups.setdefault(rest, {})[k] = (v, cse.get(key, float("nan")))
+        groups = {rest: by for rest, by in groups.items() if len(by) == len(names)}
+        spreads = {rest: [self._at(sd, rest) for sd in sds] for rest in groups}
+        site = chk.extra.get("site_combine")
+        if site is not None:
+            units = {tuple(kv for kv in k if kv[0] != "coefficient"): u
+                     for k, u in self._cells(self._leaf_units(slf, ms, st, chk)).items()}
+            groups, spreads = self._combine_sites(chk, groups, spreads, units, site)
+        values: dict[tuple, dict[str, float]] = {}
+        ses: dict[tuple, dict[str, float]] = {}
         for rest, by in groups.items():
-            if len(by) != len(names):
-                continue
+            s0 = spreads[rest][0]
+            if not (math.isfinite(s0) and s0 > 0) or not all(math.isfinite(b[0]) for b in by.values()):
+                where = ", ".join(f"{d} {lab}" for d, lab in rest)
+                raise _Verdict("error", f"{slf.shown}: the regressor {regs[0]} has no spread in the "
+                               f"fitted index set{' at ' + where if where else ''} (replicate "
+                               f"{st.replicate}), so the slope is undefined")
             cc = self._at(c, rest)
-            s0 = self._at(sds[0], rest)
             out = {"slope": by[1][0] / cc, "intercept": by[0][0] / (cc * s0)}
             se = {"slope": by[1][1] / abs(cc), "intercept": by[0][1] / abs(cc * s0)}
             for j, a in enumerate(regs[1:], start=2):
-                sj = self._at(sds[j - 1], rest)
+                sj = spreads[rest][j - 1]
                 out[f"also {a}"] = by[j][0] * sj / (cc * s0)
                 se[f"also {a}"] = by[j][1] * sj / abs(cc * s0)
             values[rest] = out
             ses[rest] = se
         return values, ses
+
+    def _combine_sites(self, chk: Check, groups: dict, spreads: dict, units: dict, site: str
+                       ) -> tuple[dict, dict]:
+        """Per-site coefficients combined within one replicate (design 5.8, until the pooled
+        request serves every claim): a coefficient's sites weighted by their number of units times
+        the variance of its regressor there (which reproduces the pooled slope up to the per-site
+        intercepts), the intercept by the number of units; the spreads pooled the same way. A site
+        where the regressor has no spread carries no weight. Labels other than the site (origins,
+        generations) stay labels."""
+        acc: dict[tuple, list] = {}
+        for rest, by in groups.items():
+            key = tuple(kv for kv in rest if kv[0] != site)
+            n = units.get(rest, 1.0)
+            n = 1.0 if not math.isfinite(n) else n
+            acc.setdefault(key, []).append((n, by, spreads[rest]))
+        out_g, out_s = {}, {}
+        for key, sites in acc.items():
+            k_coef = len(sites[0][1])
+            comb: dict[int, tuple[float, float]] = {}
+            spread: list[float] = []
+            for j in range(k_coef):
+                ws, bs, ss = [], [], []
+                for n, by, sp in sites:
+                    if j == 0:
+                        w = n
+                    else:
+                        sd = sp[j - 1]
+                        w = n * sd ** 2 if math.isfinite(sd) else 0.0
+                    b, se = by[j]
+                    if w > 0 and math.isfinite(b):
+                        ws.append(w)
+                        bs.append(b)
+                        ss.append(se)
+                W = float(np.sum(ws)) if ws else 0.0
+                if W <= 0:
+                    comb[j] = (float("nan"), float("nan"))
+                else:
+                    w = np.asarray(ws) / W
+                    comb[j] = (float(np.dot(w, bs)), float(np.sqrt(np.sum((w * np.asarray(ss)) ** 2))))
+            for j in range(k_coef - 1):
+                num = sum(n * sp[j] ** 2 for n, _, sp in sites if math.isfinite(sp[j]))
+                den = sum(n for n, _, sp in sites if math.isfinite(sp[j]))
+                spread.append(math.sqrt(num / den) if den > 0 else float("nan"))
+            if not (spread and spread[0] > 0):
+                raise _Verdict("error", f"{chk.extra['slope_leaf'].shown}: the regressor "
+                               f"{chk.extra['regressors'][0]} has no spread within any site, so a "
+                               "fit per site is undefined; the claim waits for the pooled request "
+                               "(over=units_and_sites)")
+            out_g[key] = comb
+            out_s[key] = spread
+        return out_g, out_s
 
     def _judge_coefficient_cells(self, chk: Check, per_rep: list[dict], ses_rep: list[dict],
                                  used: Sequence[_Run], note: str, df: int | None = None) -> dict:
@@ -1965,6 +2143,8 @@ class Engine:
                     + (f"one population: its {len(per_pop)} draws are the replicates)" if n_pop == 1
                        else f"{n_pop} populations are the replicates)"))
             return self._judge_coefficient_cells(chk, per_pop, ses_pop, used, note)
+        if chk.per_draw:
+            return self._judge_against_expectation(chk, groups)
         ens = {k: lf for k, lf in chk.leaves.items() if lf.kind == "ensemble"}
         if n_pop == 1 and any(lf.stat != "mean" for lf in ens.values()):
             return {"verdict": "inconclusive", "reason": None, "flags": [],
@@ -1973,39 +2153,13 @@ class Engine:
                                  "several populations"]}
         envs, used = [], []
         for r, runs in sorted(groups.items()):
-            ms0 = self._by_study.get(runs[0].digest, {})
-            base = {k: self._leaf_value(lf, ms0, runs[0], chk) for k, lf in chk.leaves.items()
-                    if lf.kind != "ensemble"}
-            draws = {k: [] for k in ens}
-            for run in runs:
-                ms = self._by_study.get(run.digest, {})
-                for k, lf in ens.items():
-                    penv = {pk: self._leaf_value(p, ms, run, chk) for pk, p in lf.parts.items()}
-                    draws[k].append(self._evaluate(lf.tree, penv))
+            base, draws = self._ensemble_reads(chk, runs, ens)
             if n_pop == 1:
                 for d in range(len(runs)):
                     envs.append({**base, **{k: (draws[k][d], None) for k in ens}})
                     used.append(runs[d])
                 continue
-            env = dict(base)
-            for k, lf in ens.items():
-                vals = draws[k]
-                mean = vals[0]
-                for v in vals[1:]:
-                    mean = mean.binary(v, np.add)
-                mean = mean.unary(lambda a, n=len(vals): a / n)
-                if lf.stat == "mean":
-                    env[k] = (mean, None)
-                    continue
-                if len(vals) < 2:
-                    raise _Verdict("inconclusive", f"an ensemble {lf.stat} needs at least two draws")
-                acc = None
-                for v in vals:
-                    sq = v.binary(mean, lambda a, b: (a - b) ** 2)
-                    acc = sq if acc is None else acc.binary(sq, np.add)
-                var = acc.unary(lambda a, n=len(vals): a / (n - 1))
-                env[k] = (var if lf.stat == "var" else var.unary(np.sqrt), None)
-            envs.append(env)
+            envs.append({**base, **self._ensemble_moments(ens, draws)})
             used.append(runs[0])
         lhs = [self._evaluate(chk.lhs, e) for e in envs]
         rhs = [self._evaluate(chk.rhs, e) for e in envs]
@@ -2016,6 +2170,121 @@ class Engine:
                                   if n_pop == 1 else f"{n_pop} populations are the replicates")
                                + "; leaves outside the moments are read on each population's own study")
         return res
+
+    def _ensemble_reads(self, chk: Check, runs: Sequence[_Run], ens: Mapping[str, Leaf]
+                        ) -> tuple[dict, dict]:
+        """One population's reads: the leaves outside the moments on its own study (draw 0), and
+        each ensemble leaf's argument in every draw (``{key: [value per draw]}``)."""
+        ms0 = self._by_study.get(runs[0].digest, {})
+        base = {k: self._leaf_value(lf, ms0, runs[0], chk) for k, lf in chk.leaves.items()
+                if lf.kind != "ensemble" and k not in chk.per_draw}
+        draws: dict[str, list] = {k: [] for k in ens}
+        for run in runs:
+            ms = self._by_study.get(run.digest, {})
+            for k, lf in ens.items():
+                penv = {pk: self._leaf_value(p, ms, run, chk) for pk, p in lf.parts.items()}
+                draws[k].append(self._evaluate(lf.tree, penv))
+        return base, draws
+
+    @staticmethod
+    def _ensemble_moments(ens: Mapping[str, Leaf], draws: Mapping[str, list]) -> dict:
+        """The ensemble leaves of one population: the mean or variance (denominator one less than
+        the draws) or standard deviation over its draws."""
+        env = {}
+        for k, lf in ens.items():
+            vals = draws[k]
+            mean = vals[0]
+            for v in vals[1:]:
+                mean = mean.binary(v, np.add)
+            mean = mean.unary(lambda a, n=len(vals): a / n)
+            if lf.stat == "mean":
+                env[k] = (mean, None)
+                continue
+            if len(vals) < 2:
+                raise _Verdict("inconclusive", f"an ensemble {lf.stat} needs at least two draws")
+            acc = None
+            for v in vals:
+                sq = v.binary(mean, lambda a, b: (a - b) ** 2)
+                acc = sq if acc is None else acc.binary(sq, np.add)
+            var = acc.unary(lambda a, n=len(vals): a / (n - 1))
+            env[k] = (var if lf.stat == "var" else var.unary(np.sqrt), None)
+        return env
+
+    def _judge_against_expectation(self, chk: Check, groups: Mapping[int, list[_Run]]) -> dict:
+        """A quantity against its own expectation (``V_A ≈ E[V_A]``, design 5.8): a leaf outside
+        the ensemble moments changes with the draw, so it is read in every draw, and the claim says
+        that a typical draw is close to the expectation. The mean deviation over draws is zero by
+        construction and is not judged. The judged number is the root mean square over the draws of
+        the deviation relative to the band's reference (``|rhs|``, or the ``of`` scale): the
+        coefficient of variation of the quantity for ``V_A ≈ E[V_A]``. Its standard error is that
+        number over ``sqrt(2 df)``, with ``df`` the draws less one, summed over the populations
+        (each population's expectation is estimated from its own draws). The interval is the
+        number ``± q se``, ``q`` the Student quantile on ``df`` (design 4.3), widened over labels:
+        the claim holds when the interval lies below the tolerance and is violated when above."""
+        if chk.relation not in ("=", "≈"):
+            raise _Verdict("error", f"a quantity against its expectation is claimed with = or ≈, "
+                           f"not {chk.relation}")
+        ens = {k: lf for k, lf in chk.leaves.items() if lf.kind == "ensemble"}
+        varying = {k: chk.leaves[k] for k in chk.per_draw}
+        lhs, rhs, scale, used = [], [], [], []
+        df = 0
+        for r, runs in sorted(groups.items()):
+            if len(runs) < 2:
+                continue
+            base, draws = self._ensemble_reads(chk, runs, ens)
+            moments = self._ensemble_moments(ens, draws)
+            for run in runs:
+                ms = self._by_study.get(run.digest, {})
+                env = {**base, **moments,
+                       **{k: self._leaf_value(lf, ms, run, chk) for k, lf in varying.items()}}
+                lhs.append(self._evaluate(chk.lhs, env))
+                rhs.append(self._evaluate(chk.rhs, env))
+                if "of" in chk.extra:
+                    scale.append(self._evaluate(chk.extra["of"], env))
+                used.append(run)
+            df += len(runs) - (1 if ens else 0)
+        if not lhs or df < 1:
+            return {"verdict": "inconclusive", "reason": None, "flags": [],
+                    "messages": [f"a quantity against its expectation over the {chk.level} draws needs "
+                                 "at least two draws of a population"]}
+        dims, labels, L, R, S = _stack(lhs, rhs, scale or None)
+        tol = dict(chk.tolerance or {})
+        ref = S if "of" in tol else R
+        width = float(tol["rel"]) if "rel" in tol else float(tol.get("abs", 0.0))
+        rel = (L - R) / np.abs(ref) if "rel" in tol else (L - R)
+        band = J.band(tol, R, S) / (np.abs(ref) if "rel" in tol else 1.0)   # per draw, in rel units
+        if not np.isfinite(rel).all():
+            raise _Verdict("error", "a relative deviation is not finite (the reference is zero)")
+        cv = np.sqrt(np.sum(rel ** 2, axis=0) / df)
+        se = cv / math.sqrt(2.0 * df)
+        width = float(np.min(band)) if band.size else width
+        zz = J.bonferroni_z(self.z, len(labels))
+        q = J.student_quantile(zz, df)
+        rows = []
+        for k, lab in enumerate(labels):
+            lo, hi = cv[k] - q * se[k], cv[k] + q * se[k]
+            verdict = "holds" if hi <= width else "violated" if lo > width else "inconclusive"
+            rows.append({"label": None if lab is None else _plain_label(lab), "deviation": float(cv[k]),
+                         "se": float(se[k]), "band": width, "confidence_z": zz, "quantile": q, "df": df,
+                         "interval": [float(lo), float(hi)], "verdict": verdict})
+        verdict = J.worst([r["verdict"] for r in rows])
+        lead = max(range(len(rows)), key=lambda k: rows[k]["deviation"])
+        what = "relative deviation" if "rel" in tol else "deviation"
+        n_pop = len([1 for runs in groups.values() if len(runs) >= 2])
+        return {"verdict": verdict, "flags": [], "deviation": rows[lead]["deviation"],
+                "se": rows[lead]["se"], "band": width, "confidence_z": zz, "quantile": q, "df": df,
+                "lhs": float(np.mean(L[:, lead])), "rhs": float(np.mean(R[:, lead])),
+                "replicates": n_pop, "rows": rows, "dims": dims, "rel_dims": [],
+                "studies": [s.digest for s in used],
+                "messages": [f"a quantity against its expectation over the {chk.level} draws: the "
+                             f"root mean square over {len(used)} draws of {n_pop} population(s) of the "
+                             f"{what} (for V ≈ E[V], the coefficient of variation of V) against the "
+                             f"tolerance, standard error over sqrt(2 x {df}) (design 5.8); the "
+                             "leaves that change with the draw are read in every draw"],
+                "figure": {"kind": "forest" if dims else "interval", "data": {
+                    "dims": dims, "labels": [r["label"] for r in rows],
+                    "deviation": [r["deviation"] for r in rows], "se": [r["se"] for r in rows],
+                    "band": width, "confidence_z": zz, "quantile": q}}}
 
     # -- records -----------------------------------------------------------------------------
 
@@ -2148,7 +2417,8 @@ class Engine:
         for t in targets:
             pts = []
             for k, val in enumerate(values):
-                res = self._judge_check(t, scenario, swept.get(k, []))
+                runs = swept.get(k, [])
+                res = self._judge_check(self._for_spec(t, runs[0].spec if runs else None), scenario, runs)
                 dev = res.get("deviation")
                 tol = res.get("band")
                 if isinstance(dev, list):            # an indexed target: its worst label
@@ -2261,7 +2531,7 @@ def _where(on: Mapping | None) -> str:
 
 
 def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
-             shown: str | None = None) -> tuple[ex.Labeled, ex.Labeled | None]:
+             shown: str | None = None, finite: bool = True) -> tuple[ex.Labeled, ex.Labeled | None]:
     """A record's value (and standard error) as labeled arrays, dimensions named per the leaf.
 
     Labels with no units (value null, or ``n_units`` 0) are left out and noted in ``drops`` (request
@@ -2273,7 +2543,7 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
         if m.value is None or _units(m.n_units, 1)[0] == 0:
             raise _Verdict("error", f"{shown}: no units at {_where(m.on)}, so it has no value")
         v = float(m.value)
-        if not math.isfinite(v):
+        if finite and not math.isfinite(v):
             raise _Verdict("error", f"{shown}: the value is not finite")
         se = None if se_none else ex.Labeled.of(float(m.se))
         return ex.Labeled.of(v), se
@@ -2286,7 +2556,7 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
     if isinstance(names, str):
         names, labels = [names], [[x] for x in labels]
     levels = list(names)
-    empty = np.array([x is None for x in raw]) | (units == 0)
+    empty = (np.array([x is None for x in raw]) & finite) | (units == 0)   # finite=False keeps NaN
     if empty.any() and drops is not None:
         d = drops.setdefault(shown, {"levels": levels, "labels": set()})
         d["labels"].update(tuple(l) for l, e in zip(labels, empty) if e)
@@ -2297,7 +2567,7 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
     keep = ~empty
     labels = [tuple(l) for l, k in zip(labels, keep) if k]
     values, ses = values[keep], ses[keep]
-    if not np.isfinite(values).all():
+    if finite and not np.isfinite(values).all():
         bad = [l for l, v in zip(labels, values) if not math.isfinite(v)]
         raise _Verdict("error", f"{shown}: the value is not finite at {bad[:3]}")
     sel = dict(lf.select)

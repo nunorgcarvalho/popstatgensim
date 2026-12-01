@@ -131,8 +131,27 @@ def per_gen(values, se=None):
     return rec
 
 
+def listed(fn):
+    """A world that serves a list of generations as it serves ``each``, keeping the listed ones."""
+    def wrapped(text, on, spec, rng):
+        gens = on.get("generation")
+        if not isinstance(gens, list):
+            return fn(text, on, spec, rng)
+        rec = fn(text, {**on, "generation": "each"}, spec, rng)
+        if rec.get("index", {}).get("name") != "generation":
+            return rec
+        keep = [k for k, g in enumerate(rec["index"]["labels"]) if g in gens]
+        out = {**rec, "value": [rec["value"][k] for k in keep],
+               "index": {"name": "generation", "labels": [rec["index"]["labels"][k] for k in keep]}}
+        if isinstance(rec.get("se"), list):
+            out["se"] = [rec["se"][k] for k in keep]
+        return out
+    return wrapped
+
+
 def am_world(bias=0.0, noise=0.001):
     """rho_g = rho_y V_A / V_Y (+ bias) per generation, with replicate noise."""
+    @listed
     def fn(text, on, spec, rng):
         va = np.array([0.5, 0.52, 0.55, 0.57])
         vy = va + 0.5
