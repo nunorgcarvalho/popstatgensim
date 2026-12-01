@@ -12,12 +12,16 @@ a record (it judges), an error (the check is an ``error`` with its message) or n
 check is ``not_run``).
 
 `LocalExecutor` runs studies in this process (``jobs=1``) or in a process pool (``jobs > 1``):
-this is psgs standing alone. It builds each population and its cohorts with `study.run_study`
-and evaluates the requested quantities one at a time on a shared `QuantityContext` per cohort,
-so one request that cannot be served (a missing variable, data the population did not keep)
-does not cost the others: it is listed in ``errors`` and the engine reports the checks that
-needed it as ``error`` with that message. A study whose population cannot be built lists every
-one of its requests there.
+this is psgs standing alone. It runs the same node graph simmgr runs (`integration.local`,
+`integration.simmgr`) and keeps finished nodes in memory by identity, so studies that share a
+population simulate it once: a ``draws.traits`` study costs an effect redraw on the stored
+genomes, a ``draws.founders`` study a founder-allele redraw on the stored transmissions, a
+``draws.cohort`` study a cohort. With a pool, studies that share a node run in one process.
+One request that cannot be served (a missing variable, data the population did not keep) does
+not cost the others: it is listed in ``errors`` and the engine reports the checks that needed it
+as ``error`` with that message. A study whose population cannot be built lists every one of its
+requests there. `run_one` is the one-study reference: it simulates the study whole with
+`study.run_study`, and the tests hold the graph to its values.
 
 `SimmgrExecutor` is two-phase and file based and does not import simmgr: `SimmgrExecutor.sheet`
 turns a requirements file (``psgs.requirements/1``) into a simmgr sheet with one set per study,
@@ -106,21 +110,60 @@ def run_one(study: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[s
     return records, errors
 
 
+def _run_group(studies: list[dict]):
+    """Run studies that share nodes in one `NodeRunner` (in a worker process): plain data in and
+    out, with the runner's statistics."""
+    from ..integration.local import NodeRunner
+
+    runner = NodeRunner()
+    return runner.run(studies), runner.stats
+
+
+def _add_stats(total: dict, one: Mapping[str, Any]) -> None:
+    for k, v in one.items():
+        if isinstance(v, dict):
+            sub = total.setdefault(k, {})
+            for kk, vv in v.items():
+                sub[kk] = sub.get(kk, 0) + vv
+        elif k == "peak_held":
+            total[k] = max(total.get(k, 0), v)
+        else:
+            total[k] = total.get(k, 0) + v
+
+
 class LocalExecutor:
-    """Run complete study specs in this process or a process pool (see the module notes)."""
+    """Run complete study specs in this process or a process pool (see the module notes).
+
+    ``stats`` after a run counts what was built: ``built`` (nodes per kind), ``redraws``
+    (population nodes made by a founder redraw), ``shared`` (nodes more than one study asked
+    for) and ``peak_held`` (most node objects in memory at once)."""
 
     def __init__(self, jobs: int = 1) -> None:
         if jobs < 1:
             raise ValueError("jobs must be >= 1")
         self.jobs = int(jobs)
+        self.stats: dict[str, Any] = {}
 
     def run(self, studies: Sequence[Mapping[str, Any]]) -> RunResult:
+        from ..integration.local import components
+
         studies = [dict(s) for s in studies]
-        if self.jobs == 1 or len(studies) <= 1:
-            outs = [run_one(s) for s in studies]
+        groups = components(studies) if self.jobs > 1 and len(studies) > 1 else [list(range(len(studies)))]
+        self.stats = {}
+        outs: list[Any] = [None] * len(studies)
+        if len(groups) <= 1:
+            results = [_run_group([studies[i] for i in g]) for g in groups]
         else:
-            with ProcessPoolExecutor(max_workers=min(self.jobs, len(studies))) as pool:
-                outs = list(pool.map(run_one, studies))
+            import multiprocessing
+
+            # spawn, not fork: a fork of a process that already ran threaded numerics can die
+            ctx = multiprocessing.get_context("spawn")
+            with ProcessPoolExecutor(max_workers=min(self.jobs, len(groups)), mp_context=ctx) as pool:
+                results = list(pool.map(_run_group, [[studies[i] for i in g] for g in groups]))
+        for g, (got, stats) in zip(groups, results):
+            _add_stats(self.stats, stats)
+            for i, o in zip(g, got):
+                outs[i] = o
         records: list[Measurement] = []
         errors: list[MeasurementError] = []
         for recs, errs in outs:

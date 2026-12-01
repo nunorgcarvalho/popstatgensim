@@ -9,7 +9,7 @@ the population node), `checks/executors.py` (`SimmgrExecutor`, `result_row`). De
 
 | kind | node spec | inputs | artifact |
 |---|---|---|---|
-| `population` | population spec, the traits that drive mating only | none | `population/` (`Population.save`) |
+| `population` | population spec, the traits that drive mating only; with `draws.founders` r > 0 also `founder_draw` | none, or `base` (the same population at draw 0) for a founder draw | `population/` (`Population.save`) |
 | `traits` | added traits (declared non-driving ones moved here, and the study's own `added_traits` after the last phase), and `draw` when random | `population` | `values.npz` (value columns), `architecture.npz` (realized effects), `manifest.json` |
 | `cohort` | one cohort's steps and `seed_key`, and `draw` when sampled (the name and `from` are not in the spec) | `population`, `source` (the cohort it refines) | `idx.npy`, global member indices in cohort order |
 | `records` | `{kind, args}` of one record | `population`, `cohort`, `traits` if a trait value may be read | `record.npz` (or `r0.npz`, ... for `rdr` and partitions) and `manifest.json` |
@@ -58,6 +58,12 @@ of its `KindInfo`):
 | `population` | `population.seed.replicate` | another seed, hence another population |
 | `traits` | `draws.traits` | the r-th effect draw of every trait of the node, on the same genomes |
 | `cohort` | `draws.cohort` | the r-th sample of every sampled cohort, from the same population |
+
+A founder draw (`draws.founders` r > 0) is part of the population node's spec (`founder_draw`, the
+founders' stream key), so two draws are two nodes. When the population keeps every transmission
+the node has the draw-0 population as its `base` input and redraws the founder alleles on its
+stored transmissions (`Population.redraw_founders`, no new simulation); otherwise it simulates
+again. A trait that drives mating makes the draw an error, as in `run_study`.
 
 The sheet's `project_seed_path` is `population.seed.project`.
 
