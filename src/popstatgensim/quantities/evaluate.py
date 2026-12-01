@@ -550,3 +550,34 @@ def reads(request) -> dict[str, Any]:
     genomes = bool(need & {"genotypes", "haplotypes", "transmission", "origin"})
     return {"needs": need, "genomes": genomes, "parents": parents and genomes,
             "traits": bool(need & {"values", "effects"})}
+
+
+def trait_reads(request, trait_names: Sequence[str]) -> set[str]:
+    """The traits a request reads, among ``trait_names`` (those of the population it is asked of).
+
+    A request names a trait with ``trait=<name>``, by qualifying a variable (``z.g``), or by using
+    a trait's own name as the variable (``y``, the trait value); a per-trait variable with none of
+    these reads the population's only trait. A request that reads no trait values or effects, or
+    whose trait cannot be told (several traits and none named), reads none."""
+    _, q, _ = _normalize(request)
+    names = set(trait_names)
+    out: set[str] = set()
+    if q.get("trait") in names:
+        out.add(q["trait"])
+    per_trait = False
+    if q["stat"] not in FUNCTIONS:
+        for text in [*q["args"], *(q[k] for k in ("where", "by") if k in q)]:
+            for r in Expr(text).refs:
+                if r.trait in names:
+                    out.add(r.trait)
+                elif r.name in names:
+                    out.add(r.name)
+                else:
+                    v = origins.lookup(r.name)
+                    per_trait = per_trait or (v is not None and bool(v.needs and {"values", "effects"} & set(v.needs))
+                                              and getattr(v, "per_trait", True))
+    elif FUNCTIONS[q["stat"]].needs and {"values", "effects"} & set(FUNCTIONS[q["stat"]].needs):
+        per_trait = True
+    if not out and per_trait and len(names) == 1:
+        out = set(names)
+    return out
