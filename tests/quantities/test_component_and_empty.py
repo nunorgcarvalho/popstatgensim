@@ -89,10 +89,13 @@ def test_a_scalar_with_no_units_is_null_with_n_units_zero(pop):
     assert Measurement.from_dict(d).value is None
 
 
-def test_empty_counts_and_sums_are_null_too(pop):
-    for text in ("count(; pairs=mates)", "sum(y[i]; pairs=mates)"):
-        m = Q.measure(pop, text, pop.cohort(generations=[-1]))
-        assert m.value is None and m.n_units == 0
+def test_empty_count_stays_zero_but_undefined_values_are_null(pop):
+    """A count over no units is a defined 0; a sum or mean over none is undefined: null."""
+    last = pop.cohort(generations=[-1])
+    m = Q.measure(pop, "count(; pairs=mates)", last)
+    assert m.value == 0 and m.n_units == 0
+    m = Q.measure(pop, "sum(y[i]; pairs=mates)", last)
+    assert m.value is None and m.n_units == 0
 
 
 def test_last_generation_pair_statistics_keep_their_place(pop):

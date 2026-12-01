@@ -460,8 +460,8 @@ def drift_summary(ms: Mapping) -> dict:
     """The drift dict (``rel_dhet``, ``mean_het_now``, ... ``M``) from the evaluated
     `drift_requests`, keyed by id."""
     out = {k: _scalar(ms[f"drift.{k}"]) for k in _DRIFT}
-    for k in ("n_lost", "n_lost_base", "M"):         # a count over no sites is null (no units): 0
-        out[k] = 0 if math.isnan(out[k]) else int(out[k])
+    for k in ("n_lost", "n_lost_base", "M"):
+        out[k] = int(out[k])
     het_now, het_base = out["mean_het_now"], out["mean_het_base"]
     out["rel_dhet"] = het_now / het_base - 1.0 if het_base > 0 else math.nan
     return {"rel_dhet": out.pop("rel_dhet"), **out}

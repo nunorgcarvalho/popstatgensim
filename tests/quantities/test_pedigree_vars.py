@@ -45,7 +45,7 @@ def test_step_sib_caption():
     assert _pair_value(ped, "d_mu", "A", "D") == 3
     assert Q.measure(ped, "mean(d_mu; pairs=self)", ped.index(list("ABCD"))).value == 0
     off = Q.measure(ped, "count(; pairs=all_pairs, where=d_mu < 1000)", ped.index(list("EFG")))
-    assert off.value is None and off.n_units == 0           # no pair is finite: null, no units
+    assert off.value == 0 and off.n_units == 0              # no pair is finite: a defined count of 0
     assert Q.measure(ped, "mean(d_mu; pairs=all_pairs)", ped.index(list("EFG"))).value == math.inf
     by = Q.measure(ped, "count(; pairs=all_pairs, by=d_mu)", ped.index(list("ABCD")))
     assert by.index == {"name": "d_mu", "labels": [1, 2, 3]} and by.value == [3, 2, 1]

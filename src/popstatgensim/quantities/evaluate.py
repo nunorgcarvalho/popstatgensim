@@ -64,14 +64,13 @@ class _Result:
         self.rows: list[tuple[tuple, Estimate]] = []
 
 
-def _no_units(e: Estimate, *, any_value: bool = True) -> Estimate:
+def _no_units(e: Estimate) -> Estimate:
     """A label with no units is kept with value null and n_units 0 (design ruling): vectors stay
-    aligned across replicates. ``any_value=False`` nulls only an undefined (NaN) value, which is
-    what a registered function reports for an empty index set; a count it reports stays."""
-    if e.n_units != 0:
-        return e
-    v = e.value
-    if any_value or (isinstance(v, float) and math.isnan(v)):
+    aligned across replicates, and "nan" is left to a value undefined with units present.
+
+    Only an undefined (NaN) value becomes null. A count or sum over no units is a defined 0 and
+    stays 0 (with n_units 0), which is what consumers such as the drift summary rely on."""
+    if e.n_units == 0 and isinstance(e.value, float) and math.isnan(e.value):
         return Estimate(None, None, e.se_method, 0, None)
     return e
 
@@ -236,17 +235,17 @@ def _function(ctx, q: dict) -> _Result:
         if component is not None:
             raise ValueError(f"{q['stat']} has one output; component={component} does not apply")
         res = _Result([])
-        res.rows.append(((), _no_units(out, any_value=False)))
+        res.rows.append(((), _no_units(out)))
         return res
     if component is not None:
         if component not in out:
             raise ValueError(f"{q['stat']} has no component {component!r}; components: {list(out)}")
         res = _Result([])
-        res.rows.append(((), _no_units(out[component], any_value=False)))
+        res.rows.append(((), _no_units(out[component])))
         return res
     res = _Result([f.index])
     for k, est in out.items():
-        res.rows.append(((k,), _no_units(est, any_value=False)))
+        res.rows.append(((k,), _no_units(est)))
     return res
 
 
