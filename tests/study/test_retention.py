@@ -226,3 +226,31 @@ def test_a_founders_draw_changes_the_founder_alleles_and_leaves_pedigree_and_tra
         np.testing.assert_array_equal(getattr(one.individuals, col), getattr(zero.individuals, col))
     for g in range(1, zero.n_generations):
         assert one.genome.transmission(g) == zero.genome.transmission(g)
+
+
+# -- exports are a section of the study: what a bundle reads is retained -------------------------------
+
+def test_an_export_of_an_early_generation_is_retained():
+    early = {"cohorts": {"last": {"generations": [-1]}, "first": {"generations": [0]}},
+             "measurements": [{"id": "m", "quantity": "mean(f_hat)", "on": {"generation": [-1]}}]}
+    without = complete(sheet(n_gen=6, **early))
+    assert keep(without) is None                      # nothing reads old genotypes
+    with_export = complete(sheet(n_gen=6, exports=[{"cohort": "first", "traits": ["y"],
+                                                    "options": {"genotype_format": "bed"}}],
+                                 **early))
+    assert keep(with_export) in ("all", 6)            # the bundle of generation 0 needs all six
+    assert with_export["exports"][0]["cohort"] == "first"
+    assert complete(with_export) == with_export       # idempotent
+    # a too small explicit keep_genotypes is refused, naming the need
+    s = sheet(n_gen=6, exports=[{"cohort": "first"}], **early)
+    s["population"]["keep_genotypes"] = 2
+    with pytest.raises(SpecError, match="keep_genotypes"):
+        complete(s)
+
+
+def test_a_study_without_exports_keeps_its_complete_spec():
+    c = complete(sheet())
+    assert "exports" not in c
+    assert complete(sheet(exports=[])) == c
+    with pytest.raises(SpecError, match="not a cohort"):
+        complete(sheet(exports=[{"cohort": "nope"}]))

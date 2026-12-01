@@ -90,6 +90,12 @@ Measurements
 ``{id, quantity, on, args}``: the quantity is a request of the quantity API (text or dict form),
 ``on`` is ``{generation: each | <int> | [<int>, ...]}`` or ``{cohort: <name>}``.
 
+Exports
+-------
+``exports`` (optional) lists bundle exports of cohorts, ``{cohort: <name>, traits: <names> | null,
+options: {...}}`` (`ExportSpec`); each becomes an ``export`` node in simmgr, and the retention counts
+the generations of the cohort. A study without it completes to a spec without the key.
+
 Records
 -------
 ``records`` names the expensive intermediates that estimators share (integration design 3.7):
@@ -115,7 +121,7 @@ from .genome import GenomeSpec
 __all__ = ["POPULATION_SCHEMA", "STUDY_SCHEMA", "PhaseSpec", "AddedTrait", "SeedSpec", "DrawsSpec",
            "combine_draw", "added_trait_is_random", "cohort_is_random", "PopulationSpec",
            "UnrelatedSpec", "CohortSpec", "RecordSpec", "GrmRecord", "GrmPartitionRecord", "SumstatsRecord",
-           "LdScoresRecord", "LdBlocksRecord", "MeasurementSpec", "ToolSpec", "StudySpec",
+           "LdScoresRecord", "LdBlocksRecord", "ExportSpec", "EXPORT_OPTIONS", "MeasurementSpec", "ToolSpec", "StudySpec",
            "effective_phases", "n_generations", "REDRAW_LEVELS"]
 
 STUDY_SCHEMA = "psgs.study/1"
@@ -423,6 +429,34 @@ class LdBlocksRecord(RecordSpec, kind="ld_blocks"):
     """Dense within-block LD of the cohort as a reference panel (args: block_cm, ...)."""
 
 
+#: The options of `io.export_bundle` an export may set (the rest of its arguments are the node's).
+EXPORT_OPTIONS = ("id_prefix", "fid", "by_chromosome", "genotype_format", "ibd_min_kinship",
+                  "label_min_kinship", "relatives", "block_size")
+
+
+class ExportSpec(Spec):
+    """One bundle export of a cohort (``{cohort, traits, options}``): the bundle `io.export_bundle`
+    writes (the format h2est reads). ``traits`` are the traits exported (``null``: all), ``options``
+    are bundle options (`EXPORT_OPTIONS`). An export reads the genotypes and the trait values of
+    the generations of its cohort, which the retention counts."""
+
+    cohort: str
+    traits: Any = None
+    options: dict[str, Any] = field(default_factory=dict)
+
+    def validate(self):
+        if not isinstance(self.cohort, str) or not self.cohort:
+            raise ValueError(f"cohort must be a cohort name, got {self.cohort!r}")
+        t = self.traits
+        if t is not None and not (isinstance(t, str) or (
+                isinstance(t, (list, tuple)) and all(isinstance(x, str) for x in t))):
+            raise ValueError(f"traits must be a trait name, a list of names or null, got {t!r}")
+        bad = set(self.options) - set(EXPORT_OPTIONS)
+        if bad:
+            raise ValueError(f"options: {sorted(bad)} are not bundle options of a node "
+                             f"(allowed: {list(EXPORT_OPTIONS)})")
+
+
 class ToolSpec(Spec):
     """The tool and the behavior version of each node kind that produced a complete spec."""
 
@@ -440,7 +474,14 @@ class StudySpec(Spec):
     cohorts: dict[str, CohortSpec] = field(default_factory=dict)
     records: dict[str, RecordSpec] = field(default_factory=dict)
     measurements: tuple[MeasurementSpec, ...] = ()
+    exports: tuple[ExportSpec, ...] = ()
     tool: ToolSpec | None = None
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        if not self.exports:
+            del out["exports"]      # optional section: a study without it keeps its digest
+        return out
 
     def validate(self):
         bad = [r for r in self.redraw if r not in REDRAW_LEVELS]
@@ -467,6 +508,10 @@ class StudySpec(Spec):
             if r.on["cohort"] not in self.cohorts:
                 raise ValueError(f"records[{name!r}].on.cohort names {r.on['cohort']!r}, which is "
                                  f"not a cohort; cohorts: {sorted(self.cohorts)}")
+        for i, e in enumerate(self.exports):
+            if e.cohort not in self.cohorts:
+                raise ValueError(f"exports[{i}].cohort names {e.cohort!r}, which is not a "
+                                 f"cohort; cohorts: {sorted(self.cohorts)}")
         ids = [m.id for m in self.measurements]
         for i, m in enumerate(self.measurements):
             _check_estimator(i, m, self.records)

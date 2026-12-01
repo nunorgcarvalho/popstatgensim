@@ -40,9 +40,9 @@ says ``redraw: [traits]``, which `study.complete` also resolves the retention fo
 depend on trait values (its members come from the population's streams), so it is shared
 across different traits as well.
 
-The tool also accepts one extension of the study spec, ``exports`` (a list of ``{cohort,
-traits, options}``), which `plan` turns into ``export`` nodes; it is stripped before
-`study.complete` and written back, so the complete spec of a study without it is unchanged.
+The study's optional ``exports`` section (a list of ``{cohort, traits, options}``) is turned by
+`plan` into ``export`` nodes; the retention counts what they read, and the complete spec of a
+study without it is unchanged.
 
 Artifacts never store absolute paths (simmgr builds them in a different directory from where
 they end up). ``run`` returns a small summary that simmgr keeps in the completion marker.
@@ -81,9 +81,6 @@ KINDS: dict[str, tuple[str, str, str, str | None]] = {
     "estimate": ("psgs.estimate/1", "heavy", "one_per_job", None),
     "export": ("psgs.export/1", "light", "group", None),
 }
-
-_EXPORT_OPTIONS = ("id_prefix", "fid", "by_chromosome", "genotype_format", "ibd_min_kinship",
-                   "label_min_kinship", "relatives", "block_size")
 
 
 def _tool_name() -> str:
@@ -307,28 +304,8 @@ class PsgsTool:
                 for k, (schema, cost, packing, rep) in KINDS.items()}
 
     def complete(self, study: dict) -> dict:
-        """`study.complete`, plus the validated ``exports`` extension (idempotent)."""
-        from ..core.errors import SpecError
-
-        study = dict(study)
-        exports = study.pop("exports", None)
-        out = complete_study(study)
-        if exports:
-            cohorts = out.get("cohorts") or {}
-            norm = []
-            for i, e in enumerate(exports):
-                extra = set(e) - {"cohort", "traits", "options"}
-                if extra or e.get("cohort") not in cohorts:
-                    raise SpecError(f"exports[{i}]: expected {{cohort: <name>, traits, options}} "
-                                    f"with a cohort of the study, got {e!r}")
-                bad = set(e.get("options") or {}) - set(_EXPORT_OPTIONS)
-                if bad:
-                    raise SpecError(f"exports[{i}].options: {sorted(bad)} are not bundle options "
-                                    f"of a node (allowed: {list(_EXPORT_OPTIONS)})")
-                norm.append({"cohort": e["cohort"], "traits": e.get("traits"),
-                             "options": dict(e.get("options") or {})})
-            out["exports"] = norm
-        return out
+        """`study.complete` (``exports`` is a section of the study spec)."""
+        return complete_study(study)
 
     def plan(self, study: dict) -> list[dict[str, Any]]:
         from ..quantities.estimators import _normalize
