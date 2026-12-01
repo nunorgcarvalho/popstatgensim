@@ -58,6 +58,14 @@ writeup's ``\\hat t_{ij}`` and ``\\widehat{\\mathcal{A}}_{ij}``) and
 Coalescence paths (``sec:ibd-pedigree``): :meth:`Pedigree.coalescence_paths` enumerates the
 possible coalescence paths ``\\Cset`` between the alleles of two individuals, as
 :class:`CoalescencePath` objects; ``sum 2^-|C| / 4`` over them is the kinship coefficient.
+For many pairs, :meth:`Pedigree.coalescence_tally_pairs` counts and weighs them without listing
+them.
+
+None of the pairwise ancestry quantities (kinship, MRCAs, the ``Max-MRCAs`` and
+``Unrelated-mates`` checks, coalescence-path counts) expands a pair into ancestor pairs: each
+works on the members' own ancestries, which hold at most ``2^(G+1)`` ancestors over ``G``
+generations and grow only linearly in ``G`` once they span whole generations (see the notes
+on ancestry sweeps in :class:`Pedigree`).
 
 A hand-built pedigree is written as a ``psgs.pedigree/1`` spec (:meth:`Pedigree.from_spec`,
 :meth:`Pedigree.to_spec`); its ids become labels (:meth:`Pedigree.index`).
@@ -307,6 +315,8 @@ class Relationship:
 
 
 _SIDES = ("m", "p")
+#: Integer path-count sums whose terms could reach this bound are done in Python integers.
+_INT_EXACT_LIMIT = 2.0 ** 62
 
 
 @dataclass(frozen=True)
@@ -463,7 +473,9 @@ class Pedigree:
                 raise ValueError("labels must be distinct.")
         self.labels = labels
         self._label_index = None if labels is None else {x: k for k, x in enumerate(labels)}
-        self._anc_memo: dict = {}
+        self._memo_F: dict = {}       # base generation -> F per individual (see kinship)
+        self._memo_S: dict = {}       # base generation -> path count between own alleles
+        self._allele_graph = None
 
     # -- construction -------------------------------------------------------------------
 
@@ -1224,47 +1236,328 @@ class Pedigree:
         out = np.where(lineal, np.abs(gen[a] - gen[b]), np.inf)
         return np.where(a == b, 0.0, out)
 
+    # -- ancestry sweeps ------------------------------------------------------------------------
+    #
+    # Every pairwise ancestry quantity below (kinship, MRCAs, the Max-MRCAs and Unrelated-mates
+    # checks, coalescence-path counts) is computed from per-node ancestries ("rows"): the
+    # ancestors-or-self of a node back to the base generation, each with the number of routes
+    # to it, or the sum of ``z^steps`` over them. A row holds at most ``min(2^d, N_t)``
+    # ancestors at depth ``d`` (``N_t`` the size of that generation), so it is ``2^(G+1)`` for a
+    # shallow pedigree and linear in ``G`` once the ancestry covers whole generations; pairs
+    # are never expanded into ancestor pairs (``4^G``). Pairs are processed in chunks sized by
+    # ``sweep_budget``, and the only state kept between calls is one value per individual (the
+    # inbreeding coefficients and path counts the recursions need), per base generation.
+
+    #: Approximate number of (row, ancestor) entries one chunk of pairs may hold; the peak
+    #: memory of a chunk is about 100 bytes per entry.
+    sweep_budget = 4_000_000
+
+    def _graph(self, allele: bool):
+        """``(generation, parent_1, parent_2)`` per node of the individual or the allele graph.
+
+        Allele ``2 x + s`` is ``x``'s maternal (``s = 0``) or paternal (``s = 1``) allele; its
+        parents are the two alleles of ``x``'s mother, or of its father.
+        """
+        if not allele:
+            return self.generation, self.mother, self.father
+        if self._allele_graph is None:
+            par = np.empty(2 * self.n, dtype=np.int64)
+            par[0::2] = self.mother
+            par[1::2] = self.father
+            self._allele_graph = (np.repeat(self.generation, 2),
+                                  np.where(par >= 0, 2 * par, -1),
+                                  np.where(par >= 0, 2 * par + 1, -1))
+        return self._allele_graph
+
+    def _sweep(self, tags, nodes, base: int, *, allele: bool = False, weights=(), stop=None):
+        """Every ancestor-or-self of each ``(tag, node)``, back to the base generation.
+
+        Nodes are expanded one generation at a time, most recent first, so each ancestor is
+        reached by all of its routes before it is expanded: every ``(tag, ancestor)`` appears
+        once, with its weights summed over routes. A node at or before ``base`` is not
+        expanded (a founder), nor is a parent that is unknown.
+
+        Parameters
+        ----------
+        weights : sequence of (z, dtype)
+            For each, the weight of an ancestor is the sum over routes of ``z^steps``.
+        stop : callable, optional
+            ``stop(g, tag, node)``, called with the (unique) entries of each generation ``g``
+            once they are complete; returns the tags whose ancestries need not go further
+            (or None).
+
+        Returns
+        -------
+        tag, node, list of weight arrays
+            Unique ``(tag, node)``, in no particular order.
+        """
+        gen, p1, p2 = self._graph(allele)
+        m = gen.size
+        t = np.asarray(tags, dtype=np.int64).ravel()
+        x = np.asarray(nodes, dtype=np.int64).ravel()
+        ws = [np.ones(t.size, dtype=dt) for _, dt in weights]
+        out_t, out_x, out_w = [], [], [[] for _ in weights]
+        while t.size:
+            gx = gen[x]
+            g = int(gx.max())
+            act = gx == g
+            at, ax, aw = t[act], x[act], [w[act] for w in ws]
+            rest = ~act
+            t, x, ws = t[rest], x[rest], [w[rest] for w in ws]
+            key = at * m + ax
+            order = np.argsort(key, kind="stable")
+            key = key[order]
+            first = np.empty(key.size, dtype=bool)
+            first[0] = True
+            np.not_equal(key[1:], key[:-1], out=first[1:])
+            starts = np.flatnonzero(first)
+            at, ax = at[order][starts], ax[order][starts]
+            aw = [np.add.reduceat(w[order], starts) for w in aw]
+            out_t.append(at)
+            out_x.append(ax)
+            for lst, w in zip(out_w, aw):
+                lst.append(w)
+            if stop is not None:
+                done = stop(g, at, ax)
+                if done is not None and len(done):
+                    done = np.asarray(done, dtype=np.int64)
+                    keep = ~np.isin(at, done)
+                    at, ax, aw = at[keep], ax[keep], [w[keep] for w in aw]
+                    keep = ~np.isin(t, done)
+                    t, x, ws = t[keep], x[keep], [w[keep] for w in ws]
+            if g <= base or not at.size:
+                continue
+            nt, nx, nw = [t], [x], [[w] for w in ws]
+            for par in (p1, p2):
+                pa = par[ax]
+                ok = pa >= 0
+                nt.append(at[ok])
+                nx.append(pa[ok])
+                for lst, w, (z, _) in zip(nw, aw, weights):
+                    lst.append(w[ok] if z == 1 else w[ok] * z)
+            t, x = np.concatenate(nt), np.concatenate(nx)
+            ws = [np.concatenate(lst) for lst in nw]
+        if not out_t:
+            return (np.zeros(0, np.int64), np.zeros(0, np.int64),
+                    [np.zeros(0, dt) for _, dt in weights])
+        return (np.concatenate(out_t), np.concatenate(out_x),
+                [np.concatenate(lst) for lst in out_w])
+
+    def _row_cost(self, nodes, base: int, allele: bool = False) -> np.ndarray:
+        """Upper bound on the size of each node's row (``2^(depth+1)``, capped by the graph)."""
+        gen = self._graph(allele)[0]
+        floor = max(base, int(self.generation.min()) if self.n else 0)
+        depth = np.clip(gen[nodes].astype(np.int64) - floor, 0, 40)
+        return np.minimum(2.0 ** (depth + 1), float(gen.size))
+
+    def _chunks(self, cost: np.ndarray):
+        """Consecutive ``(start, stop)`` slices whose summed cost stays within the budget (a
+        single item over the budget gets a slice of its own)."""
+        cum = np.cumsum(cost)
+        start, k = 0, cost.size
+        while start < k:
+            done = cum[start - 1] if start else 0.0
+            stop = max(int(np.searchsorted(cum, done + self.sweep_budget, side="right")),
+                       start + 1)
+            yield start, stop
+            start = stop
+
+    def _rows(self, nodes, base: int, *, allele: bool = False, weights=()):
+        """CSR rows ``(indptr, ancestor, [weights])`` of ``nodes``, ancestors sorted per row."""
+        nodes = np.asarray(nodes, dtype=np.int64)
+        m = self._graph(allele)[0].size
+        t, x, ws = self._sweep(np.arange(nodes.size), nodes, base, allele=allele,
+                               weights=weights)
+        order = np.argsort(t * m + x, kind="stable")
+        t, x, ws = t[order], x[order], [w[order] for w in ws]
+        indptr = np.zeros(nodes.size + 1, dtype=np.int64)
+        np.cumsum(np.bincount(t, minlength=nodes.size), out=indptr[1:])
+        return indptr, x, ws
+
+    @staticmethod
+    def _row_entries(indptr, rows):
+        """For each ``rows[j]``, the positions of its CSR entries: ``(j, position)``."""
+        starts = indptr[rows]
+        counts = indptr[rows + 1] - starts
+        j = np.repeat(np.arange(rows.size, dtype=np.int64), counts)
+        offs = np.arange(int(counts.sum()), dtype=np.int64) - np.repeat(np.cumsum(counts) - counts,
+                                                                         counts)
+        return j, np.repeat(starts, counts) + offs
+
+    @staticmethod
+    def _match(keys_a, keys_b):
+        """Positions in two sorted unique key arrays of their common keys."""
+        if not keys_a.size or not keys_b.size:
+            return np.zeros(0, np.int64), np.zeros(0, np.int64)
+        pos = np.searchsorted(keys_b, keys_a)
+        pos[pos == keys_b.size] = 0
+        ia = np.flatnonzero(keys_b[pos] == keys_a)
+        return ia, pos[ia]
+
+    def _pair_dot(self, rows, ia, ib, resid, *, allele: bool = False, exact_int: bool = False):
+        """``sum_s w_a(s) w_b(s) r(s)`` over the common ancestors ``s`` of each pair of rows.
+
+        ``rows`` is ``(indptr, ancestor, weight)`` and ``resid`` maps ancestors to ``r``. With
+        ``exact_int`` the weights and ``r`` are integers and the sum is exact (in Python
+        integers when int64 could overflow).
+        """
+        indptr, anc, w = rows
+        m = self._graph(allele)[0].size
+        ja, pa = self._row_entries(indptr, ia)
+        jb, pb = self._row_entries(indptr, ib)
+        xa = anc[pa]
+        ka = ja * m + xa
+        kb = jb * m + anc[pb]
+        sa, sb = self._match(ka, kb)
+        k = ia.size
+        out = np.zeros(k, dtype=np.int64 if exact_int else np.float64)
+        if not sa.size:
+            return out
+        j = ja[sa]
+        node = xa[sa]
+        wa, wb, r = w[pa[sa]], w[pb[sb]], resid(node)
+        first = np.empty(j.size, dtype=bool)
+        first[0] = True
+        np.not_equal(j[1:], j[:-1], out=first[1:])
+        starts = np.flatnonzero(first)
+        if exact_int:
+            per_pair = np.diff(np.append(starts, j.size)).max()
+            bound = (float(np.abs(wa).max()) * float(np.abs(wb).max())
+                     * float(np.abs(r).max()) * float(per_pair))
+            if bound >= _INT_EXACT_LIMIT:
+                out = out.astype(object)
+                wa, wb, r = wa.astype(object), wb.astype(object), r.astype(object)
+        out[j[starts]] = np.add.reduceat(wa * wb * r, starts)
+        return out
+
+    def _inbreedable(self, base: int) -> np.ndarray:
+        """Individuals after the base generation with both parents known."""
+        return (self.generation > base) & (self.mother >= 0) & (self.father >= 0)
+
+    def _strict_ancestors(self, members, base: int) -> np.ndarray:
+        """Every parent of an ancestor-or-self of ``members`` within the window, sorted."""
+        _, anc, _ = self._sweep(np.zeros(len(members), dtype=np.int64), members, base)
+        anc = anc[self.generation[anc] > base]
+        par = np.concatenate([self.mother[anc], self.father[anc]])
+        return np.unique(par[par >= 0])
+
+    def _inbreeding_memo(self, base: int) -> np.ndarray:
+        """Per individual, ``F`` relative to ``base`` (0 when not inbreedable; NaN until
+        computed)."""
+        if base not in self._memo_F:
+            self._memo_F[base] = np.where(self._inbreedable(base), np.nan, 0.0)
+        return self._memo_F[base]
+
+    def _ensure_inbreeding(self, members, base: int) -> np.ndarray:
+        """Compute ``F`` (relative to ``base``) of every strict ancestor of ``members``, oldest
+        generation first, so that each kinship of parents finds the ``F`` it needs."""
+        F = self._inbreeding_memo(base)
+        par = self._strict_ancestors(members, base)
+        need = par[np.isnan(F[par])]
+        gens = self.generation[need]
+        for g in np.unique(gens):
+            grp = need[gens == g]
+            F[grp] = self._kinship_pairs(self.mother[grp], self.father[grp], base)
+        return F
+
+    def _ind_resid(self, base: int):
+        """``r(x) = D_x / 2``, with ``D_x`` the Mendelian-sampling variance: ``1/2`` for a founder,
+        else ``1/2 - sum over known parents (1 + F_parent) / 8``."""
+        F, gen, mo, fa = self._inbreeding_memo(base), self.generation, self.mother, self.father
+
+        def resid(x):
+            out = np.full(x.size, 0.5)
+            inner = gen[x] > base
+            for par in (mo, fa):
+                p = par[x]
+                ok = inner & (p >= 0)
+                out[ok] -= 0.125 * (1.0 + F[p[ok]])
+            return out
+        return resid
+
+    def _kinship_pairs(self, a, b, base: int) -> np.ndarray:
+        """Kinship ``phi(a_k, b_k) = sum_s T_as T_bs D_s / 2`` (Henderson's ``2 Phi = T D T'``,
+        ``T`` the expected genome fractions inherited from each ancestor), assuming ``F`` is
+        known for every strict ancestor of the pairs."""
+        a = np.asarray(a, dtype=np.int64)
+        b = np.asarray(b, dtype=np.int64)
+        out = np.zeros(a.size, dtype=np.float64)
+        resid = self._ind_resid(base)
+        cost = self._row_cost(a, base) + self._row_cost(b, base)
+        for s, e in self._chunks(cost):
+            members, inv = np.unique(np.concatenate([a[s:e], b[s:e]]), return_inverse=True)
+            indptr, anc, (w,) = self._rows(members, base, weights=((0.5, np.float64),))
+            k = e - s
+            out[s:e] = self._pair_dot((indptr, anc, w), inv[:k], inv[k:], resid)
+        return out
+
     # -- most recent common ancestors -------------------------------------------------------
 
     def ancestors_or_self(self, i: int, base_generation: int | None = None) -> frozenset:
         """``i`` and every ancestor of ``i`` back to the base generation (an individual at or
-        before ``base_generation`` is a founder: its own ancestors are not followed).
-
-        Memoized per base generation; on a large pedigree pass a base generation a few
-        generations up, or the sets grow toward whole founder generations.
-        """
-        base = self._base(base_generation)
-        memo = self._anc_memo.setdefault(base, {})
-        i = int(i)
-        if i in memo:
-            return memo[i]
-        stack = [i]
-        while stack:
-            x = stack[-1]
-            if x in memo:
-                stack.pop()
-                continue
-            if self.generation[x] <= base:
-                memo[x] = frozenset((x,))
-                stack.pop()
-                continue
-            pars = [int(p) for p in (self.mother[x], self.father[x]) if p >= 0]
-            missing = [p for p in pars if p not in memo]
-            if missing:
-                stack.extend(missing)
-                continue
-            acc = {x}
-            for p in pars:
-                acc |= memo[p]
-            memo[x] = frozenset(acc)
-            stack.pop()
-        return memo[i]
+        before ``base_generation`` is a founder: its own ancestors are not followed)."""
+        _, anc, _ = self._sweep([0], [int(i)], self._base(base_generation))
+        return frozenset(int(x) for x in anc)
 
     def common_ancestors(self, a: int, b: int, base_generation: int | None = None) -> frozenset:
         """Recent common ancestors of ``a`` and ``b``, counting each as its own ancestor (so a
         lineal ancestor of the other is one, and ``a`` is one of ``(a, a)``)."""
         return (self.ancestors_or_self(a, base_generation)
                 & self.ancestors_or_self(b, base_generation))
+
+    def _pair_args(self, a, b):
+        a, b = np.broadcast_arrays(np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64))
+        return a.ravel(), b.ravel()
+
+    def _mrca_sweep(self, a, b, base: int, window: bool = False):
+        """MRCAs of each pair by a joint sweep of both ancestries that stops, per pair, at the
+        first generation holding a common ancestor (so its cost is the pair's recent ancestry
+        only, unless the pair is unrelated).
+
+        Returns ``(n_mrca, t_hat, (pair, mrca), (pair, node))``: counts, generations (``-inf``
+        when unrelated), the MRCAs, and with ``window`` every ancestor-or-self of either member
+        reached (for a related pair: those at or after ``t_hat``).
+        """
+        m = self.n
+        k = a.size
+        n_mrca = np.zeros(k, dtype=np.int64)
+        t_hat = np.full(k, -np.inf)
+        hit_j, hit_x, win_j, win_x = [], [], [], []
+        cost = self._row_cost(a, base) + self._row_cost(b, base)
+        for s, e in self._chunks(cost):
+            kk = e - s
+            j = np.arange(kk, dtype=np.int64)
+
+            def stop(g, t, x, s=s):
+                side0 = (t & 1) == 0
+                k0 = (t[side0] >> 1) * m + x[side0]
+                k1 = (t[~side0] >> 1) * m + x[~side0]
+                common = np.intersect1d(k0, k1, assume_unique=True)
+                if not common.size:
+                    return None
+                jj, xx = common // m, common % m
+                hit_j.append(s + jj)
+                hit_x.append(xx)
+                done = np.unique(jj)
+                n_mrca[s + done] = np.bincount(jj)[done]
+                t_hat[s + done] = g
+                return np.concatenate([2 * done, 2 * done + 1])
+
+            t, x, _ = self._sweep(np.concatenate([2 * j, 2 * j + 1]),
+                                  np.concatenate([a[s:e], b[s:e]]), base, stop=stop)
+            if window:
+                win_j.append(s + (t >> 1))
+                win_x.append(x)
+        cat = lambda lst: np.concatenate(lst) if lst else np.zeros(0, np.int64)  # noqa: E731
+        return n_mrca, t_hat, (cat(hit_j), cat(hit_x)), (cat(win_j), cat(win_x))
+
+    def mrca_pairs(self, a, b, base_generation: int | None = None
+                   ) -> tuple[np.ndarray, np.ndarray]:
+        """Number of MRCAs and their generation ``t_hat`` for each pair ``(a[k], b[k])``
+        (``t_hat = -inf`` for an unrelated pair); see :meth:`mrca`."""
+        a, b = self._pair_args(a, b)
+        n_mrca, t_hat, _, _ = self._mrca_sweep(a, b, self._base(base_generation))
+        return n_mrca, t_hat
 
     def mrca(self, a: int, b: int, base_generation: int | None = None
              ) -> tuple[int | None, tuple[int, ...]]:
@@ -1275,11 +1568,74 @@ class Pedigree:
         ancestors of that generation, sorted. ``{b}`` when ``b`` is an ancestor of ``a``,
         ``{a}`` for ``a == b``; ``(None, ())`` for an unrelated pair.
         """
-        common = self.common_ancestors(a, b, base_generation)
-        if not common:
+        _, t_hat, (_, mx), _ = self._mrca_sweep(np.array([int(a)]), np.array([int(b)]),
+                                                self._base(base_generation))
+        if t_hat[0] == -np.inf:
             return None, ()
-        t_hat = max(int(self.generation[c]) for c in common)
-        return t_hat, tuple(sorted(c for c in common if self.generation[c] == t_hat))
+        return int(t_hat[0]), tuple(sorted(int(x) for x in mx))
+
+    def max_mrcas_pairs(self, a, b, base_generation: int | None = None) -> dict:
+        """The ``Max-MRCAs`` clauses for each pair ``(a[k], b[k])``, as arrays: ``n_mrca``,
+        ``more_than_two``, ``no_shared_child``, ``stray_ancestor``, ``violated`` (see
+        :meth:`max_mrcas`).
+
+        Clause 3 needs every common ancestor back to the base generation, so each member's
+        whole ancestry is traced (once per individual per chunk, shared by its pairs).
+        """
+        a, b = self._pair_args(a, b)
+        base = self._base(base_generation)
+        m, gen = self.n, self.generation
+        k = a.size
+        out = {key: np.zeros(k, dtype=bool)
+               for key in ("more_than_two", "no_shared_child", "stray_ancestor")}
+        n_mrca = np.zeros(k, dtype=np.int64)
+        cost = self._row_cost(a, base) + self._row_cost(b, base)
+        for s, e in self._chunks(cost):
+            kk = e - s
+            members, inv = np.unique(np.concatenate([a[s:e], b[s:e]]), return_inverse=True)
+            indptr, anc, _ = self._rows(members, base)
+            ja, pa = self._row_entries(indptr, inv[:kk])
+            jb, pb = self._row_entries(indptr, inv[kk:])
+            xa, xb = anc[pa], anc[pb]
+            ka, kb = ja * m + xa, jb * m + xb
+            sa, _ = self._match(ka, kb)
+            cj, cx = ja[sa], xa[sa]                       # common ancestors, sorted by pair
+            if not cj.size:
+                continue
+            first = np.empty(cj.size, dtype=bool)
+            first[0] = True
+            np.not_equal(cj[1:], cj[:-1], out=first[1:])
+            starts = np.flatnonzero(first)
+            t_max = np.full(kk, -1, dtype=np.int64)
+            t_max[cj[starts]] = np.maximum.reduceat(gen[cx].astype(np.int64), starts)
+            is_m = gen[cx] == t_max[cj]
+            mj, mx = cj[is_m], cx[is_m]                   # MRCAs, sorted by pair then index
+            n = np.bincount(mj, minlength=kk)
+            n_mrca[s:e] = n
+            out["more_than_two"][s:e] = n > 2
+            # clause 2: two MRCAs, and each member has an ancestor-or-self child of both
+            two = np.flatnonzero(n == 2)
+            if two.size:
+                sel = np.isin(mj, two)
+                pairs2 = mx[sel].reshape(-1, 2)
+                couple = np.full(kk, -2, dtype=np.int64)
+                couple[mj[sel][0::2]] = pairs2[:, 0] * m + pairs2[:, 1]
+                has = np.zeros((kk, 2), dtype=bool)
+                for side, (jj, xx) in enumerate(((ja, xa), (jb, xb))):
+                    hit = self._couple[xx] == couple[jj]
+                    has[jj[hit], side] = True
+                out["no_shared_child"][s:e] = (n == 2) & ~(has[:, 0] & has[:, 1])
+            # clause 3: a common ancestor that is not an ancestor-or-self of an MRCA
+            umx, minv = np.unique(mx, return_inverse=True)
+            mptr, manc, _ = self._rows(umx, base)
+            cj2, cp = self._row_entries(mptr, minv)
+            covered = np.unique(mj[cj2] * m + manc[cp])
+            common = cj * m + cx
+            stray = ~np.isin(common, covered, assume_unique=True)
+            out["stray_ancestor"][s + np.unique(cj[stray])] = True
+        out["violated"] = out["more_than_two"] | out["no_shared_child"] | out["stray_ancestor"]
+        out["n_mrca"] = n_mrca
+        return out
 
     def max_mrcas(self, a: int, b: int, base_generation: int | None = None) -> dict:
         """The ``Max-MRCAs`` assumption for one pair, clause by clause.
@@ -1292,24 +1648,33 @@ class Pedigree:
             a child of both); ``stray_ancestor`` (clause 3: a common ancestor that is neither an
             MRCA nor an ancestor of one); ``violated`` (any of the three).
         """
-        common = self.common_ancestors(a, b, base_generation)
-        _, mrcas = self.mrca(a, b, base_generation)
-        n = len(mrcas)
-        no_child = False
-        if n == 2:
-            couple = {int(mrcas[0]), int(mrcas[1])}
-            for p in (a, b):
-                anc = self.ancestors_or_self(p, base_generation)
-                if not any({int(self.mother[x]), int(self.father[x])} == couple for x in anc):
-                    no_child = True
-        covered: set = set()
-        for m in mrcas:
-            covered |= self.ancestors_or_self(m, base_generation)
-        stray = bool(common - covered)
-        out = {"n_mrca": n, "more_than_two": n > 2, "no_shared_child": no_child,
-               "stray_ancestor": stray}
-        out["violated"] = out["more_than_two"] or no_child or stray
-        return out
+        out = self.max_mrcas_pairs(int(a), int(b), base_generation)
+        res = {key: bool(v[0]) for key, v in out.items() if key != "n_mrca"}
+        return {"n_mrca": int(out["n_mrca"][0]), **res}
+
+    def unrelated_mates_pairs(self, a, b, base_generation: int | None = None) -> dict:
+        """The ``Unrelated-mates`` check for each pair ``(a[k], b[k])``, as arrays:
+        ``n_couples``, ``n_related``, ``violated`` (see :meth:`unrelated_mates`).
+
+        The window of a pair is its ancestry from the MRCAs down, so it is traced only that
+        far; each distinct couple of the windows is then tested once, by a sweep that stops at
+        the couple's first common ancestor.
+        """
+        a, b = self._pair_args(a, b)
+        base = self._base(base_generation)
+        k = a.size
+        _, t_hat, _, (wj, wx) = self._mrca_sweep(a, b, base, window=True)
+        gen = self.generation
+        keep = ((t_hat[wj] > -np.inf) & (gen[wx] >= t_hat[wj]) & (gen[wx] > base)
+                & (self._couple[wx] >= 0))
+        pc = np.unique(np.column_stack([wj[keep], self._couple[wx[keep]]]), axis=0)
+        pj, pck = pc[:, 0], pc[:, 1]                      # distinct (pair, couple)
+        couples, cinv = np.unique(pck, return_inverse=True)
+        _, ct, _, _ = self._mrca_sweep(couples // self.n, couples % self.n, base)
+        related = (ct > -np.inf)[cinv]
+        n_couples = np.bincount(pj, minlength=k)
+        n_related = np.bincount(pj[related], minlength=k)
+        return {"n_couples": n_couples, "n_related": n_related, "violated": n_related > 0}
 
     def unrelated_mates(self, a: int, b: int, base_generation: int | None = None) -> dict:
         """The ``Unrelated-mates`` assumption as it bears on one pair.
@@ -1333,21 +1698,9 @@ class Pedigree:
             ``n_couples`` (couples in the window), ``n_related`` (of them, related), ``violated``
             (``n_related > 0``).
         """
-        a, b = int(a), int(b)
-        base = self._base(base_generation)
-        t_hat, mrcas = self.mrca(a, b, base_generation)
-        if t_hat is None:
-            return {"n_couples": 0, "n_related": 0, "violated": False}
-        window = self.ancestors_or_self(a, base_generation) | self.ancestors_or_self(b, base_generation)
-        couples: set = set()
-        for x in window:
-            if self.generation[x] < t_hat or self.generation[x] <= base:
-                continue
-            m, f = int(self.mother[x]), int(self.father[x])
-            if m >= 0 and f >= 0:
-                couples.add((min(m, f), max(m, f)))
-        n_related = sum(1 for m, f in couples if self.common_ancestors(m, f, base_generation))
-        return {"n_couples": len(couples), "n_related": n_related, "violated": n_related > 0}
+        out = self.unrelated_mates_pairs(int(a), int(b), base_generation)
+        return {"n_couples": int(out["n_couples"][0]), "n_related": int(out["n_related"][0]),
+                "violated": bool(out["violated"][0])}
 
     def relative_class(self, a: int, b: int, base_generation: int | None = None) -> str:
         """``self``, ``lineal``, ``unrelated``, ``half`` (one MRCA), ``full`` (two) or
@@ -1452,16 +1805,133 @@ class Pedigree:
             out.extend(found)
         return out
 
-    def coalescence_tally(self, a: int, b: int, base_generation: int | None = None,
-                          max_chains: int = 200_000) -> dict[tuple[str, str], tuple[int, float]]:
-        """Per side pair ``(u, v)``, the number of possible coalescence paths and the sum of
-        ``2^-|C|`` over them (``\\widehat\\Theta^{(uv)}_{ab}``)."""
-        out = {(x, y): (0, 0.0) for x in _SIDES for y in _SIDES}
-        for c in self.coalescence_paths(a, b, base_generation=base_generation,
-                                        max_chains=max_chains):
-            n, w = out[(c.u, c.v)]
-            out[(c.u, c.v)] = (n + 1, w + 2.0 ** -c.length)
+    def _path_count_memo(self, base: int) -> np.ndarray:
+        """Per individual, the number of possible coalescence paths between its two alleles
+        relative to ``base`` (0 when not inbreedable; -1 until computed)."""
+        if base not in self._memo_S:
+            self._memo_S[base] = np.where(self._inbreedable(base), -1, 0).astype(np.int64)
+        return self._memo_S[base]
+
+    def _ensure_path_counts(self, members, base: int) -> np.ndarray:
+        """Path counts between the two alleles of every strict ancestor of ``members``, oldest
+        generation first (as :meth:`_ensure_inbreeding`)."""
+        S = self._path_count_memo(base)
+        par = self._strict_ancestors(members, base)
+        need = par[S[par] < 0]
+        gens = self.generation[need]
+        for g in np.unique(gens):
+            grp = need[gens == g]
+            counts, _ = self._allele_pair_sums(2 * grp, 2 * grp + 1, base, half=False)
+            if counts.size and int(counts.max()) >= 2 ** 62:
+                raise OverflowError("more than 2^62 possible coalescence paths between the two "
+                                    "alleles of an ancestor; pass a more recent base_generation")
+            S[grp] = counts.astype(np.int64)
+        return S
+
+    def _allele_resid(self, base: int, count: bool):
+        """``r`` per allele of the allele-level ``Theta_z = A D A'``: 1 for a founder allele;
+        otherwise ``1 - 2 z^2 (1 + Theta_z(parent's two alleles))``, which is ``(1 - F_p) / 2``
+        for ``z = 1/2`` (weights) and ``-1 - 2 S_p`` for ``z = 1`` (path counts)."""
+        gen = self.generation
+        par_of = np.empty(2 * self.n, dtype=np.int64)
+        par_of[0::2] = self.mother
+        par_of[1::2] = self.father
+        memo = self._path_count_memo(base) if count else self._inbreeding_memo(base)
+
+        def resid(al):
+            p = par_of[al]
+            inner = (gen[al >> 1] > base) & (p >= 0)
+            if count:
+                out = np.ones(al.size, dtype=np.int64)
+                out[inner] = -1 - 2 * memo[p[inner]]
+            else:
+                out = np.ones(al.size, dtype=np.float64)
+                out[inner] = 0.5 * (1.0 - memo[p[inner]])
+            return out
+        return resid
+
+    def _allele_pair_sums(self, alpha, beta, base: int, *, half: bool = True,
+                          count: bool = True):
+        """For allele pairs ``(alpha[k], beta[k])``: the number of possible coalescence paths
+        between them and the sum of ``2^-|C|`` over those paths (each None when not asked).
+
+        Both are ``Theta_z(alpha, beta) = sum_s A_z(alpha, s) A_z(beta, s) r_z(s)``, with
+        ``A_z(alpha, s)`` the sum of ``z^steps`` over the transmission chains from allele ``s``
+        down to ``alpha``; ``z = 1`` counts the paths and ``z = 1/2`` weighs them. This is the
+        recursion of ``eq:possible-cpaths`` (expand the later allele into its two parent alleles;
+        one zero-length path from an allele to itself) solved by triangular factorization, as
+        Henderson's ``T D T'`` solves the kinship recursion. Assumes the per-individual
+        ``F`` and path counts of every strict ancestor are known.
+        """
+        alpha = np.asarray(alpha, dtype=np.int64)
+        beta = np.asarray(beta, dtype=np.int64)
+        k = alpha.size
+        counts = np.zeros(k, dtype=np.int64) if count else None
+        weights = np.zeros(k, dtype=np.float64) if half else None
+        spec = []
+        if count:
+            spec.append((1, np.int64))
+        if half:
+            spec.append((0.5, np.float64))
+        r_count = self._allele_resid(base, True) if count else None
+        r_half = self._allele_resid(base, False) if half else None
+        cost = self._row_cost(alpha, base, True) + self._row_cost(beta, base, True)
+        for s, e in self._chunks(cost):
+            kk = e - s
+            members, inv = np.unique(np.concatenate([alpha[s:e], beta[s:e]]),
+                                     return_inverse=True)
+            indptr, anc, ws = self._rows(members, base, allele=True, weights=spec)
+            ia, ib = inv[:kk], inv[kk:]
+            if count:
+                c = self._pair_dot((indptr, anc, ws[0]), ia, ib, r_count, allele=True,
+                                   exact_int=True)
+                if c.dtype == object and counts.dtype != object:
+                    counts = counts.astype(object)
+                counts[s:e] = c
+            if half:
+                weights[s:e] = self._pair_dot((indptr, anc, ws[-1]), ia, ib, r_half,
+                                              allele=True)
+        return counts, weights
+
+    def coalescence_tally_pairs(self, a, b, base_generation: int | None = None) -> np.ndarray:
+        """Per pair ``(a[k], b[k])`` and side pair ``(u, v)`` in ``(mm, mp, pm, pp)`` order, the
+        number of possible coalescence paths and the sum of ``2^-|C|`` over them
+        (``\\widehat\\Theta^{(uv)}_{ab}``): a ``(k, 4, 2)`` float64 array.
+
+        Computed without listing the paths (see :meth:`_allele_pair_sums`): the cost is that of
+        the two members' allele ancestries, not of the number of paths.
+        """
+        a, b = self._pair_args(a, b)
+        base = self._base(base_generation)
+        out = np.zeros((a.size, 4, 2), dtype=np.float64)
+        if not a.size:
+            return out
+        members = np.unique(np.concatenate([a, b]))
+        self._ensure_inbreeding(members, base)
+        self._ensure_path_counts(members, base)
+        u = np.array([0, 0, 1, 1])
+        v = np.array([0, 1, 0, 1])
+        alpha = (2 * a[:, None] + u).ravel()
+        beta = (2 * b[:, None] + v).ravel()
+        counts, weights = self._allele_pair_sums(alpha, beta, base)
+        out[:, :, 0] = np.asarray(counts, dtype=np.float64).reshape(-1, 4)
+        out[:, :, 1] = weights.reshape(-1, 4)
         return out
+
+    def coalescence_tally(self, a: int, b: int, base_generation: int | None = None
+                          ) -> dict[tuple[str, str], tuple[int, float]]:
+        """Per side pair ``(u, v)``, the number of possible coalescence paths and the sum of
+        ``2^-|C|`` over them (``\\widehat\\Theta^{(uv)}_{ab}``), computed without listing the
+        paths (see :meth:`coalescence_tally_pairs`)."""
+        a, b = int(a), int(b)
+        base = self._base(base_generation)
+        self._ensure_inbreeding(np.array([a, b]), base)
+        self._ensure_path_counts(np.array([a, b]), base)
+        alpha = np.array([2 * a, 2 * a, 2 * a + 1, 2 * a + 1])
+        beta = np.array([2 * b, 2 * b + 1, 2 * b, 2 * b + 1])
+        counts, weights = self._allele_pair_sums(alpha, beta, base)
+        keys = [(x, y) for x in _SIDES for y in _SIDES]
+        return {key: (int(c), float(w)) for key, c, w in zip(keys, counts, weights)}
 
     # -- kinship --------------------------------------------------------------------------
 
@@ -1492,61 +1962,28 @@ class Pedigree:
 
         Notes
         -----
-        The classical recursion, expanding the member of the later generation into its
-        parents, run on all pairs at once with duplicate terms merged at every step, so
-        the work is bounded by the number of distinct ancestor pairs rather than by the
-        number of routes.
+        The values of the classical recursion (expand the member of the later generation into
+        its parents), computed as Henderson's ``phi(a, b) = sum_s T_as T_bs D_s / 2`` over the
+        common ancestors ``s``: ``T_as`` is the expected fraction of ``a``'s genome inherited
+        from ``s`` (``2^-steps`` summed over routes) and ``D_s`` the Mendelian-sampling
+        variance of ``s``, ``1 - (2 + F_mother + F_father)/4`` (unknown parents count as
+        non-inbred founders). The ``F`` of every ancestor of the pairs is computed first, one
+        generation at a time from the oldest, and kept (one value per individual and base
+        generation). Each member's ancestry is traced once per chunk of pairs, so time and
+        memory grow with the sizes of the members' ancestries (at most ``2^(G+1)``, and linear
+        in ``G`` once an ancestry spans whole generations), not with ancestor pairs.
         """
         a, b = np.broadcast_arrays(np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64))
         shape = a.shape
         a, b = a.ravel(), b.ravel()
         base = self._base(base_generation)
-        out = np.zeros(a.size, dtype=np.float64)
-        q = np.arange(a.size, dtype=np.int64)
-        w = np.ones(a.size, dtype=np.float64)
-        gen, mo, fa = self.generation, self.mother, self.father
-        while q.size:
-            ga, gb = gen[a], gen[b]
-            swap = gb > ga
-            a, b = np.where(swap, b, a), np.where(swap, a, b)
-            ga = np.maximum(ga, gb)
-            level = ga.max()
-            act = ga == level
-            if level <= base:
-                same = a == b
-                np.add.at(out, q[same], 0.5 * w[same])
-                break
-            qa, aa, ba, wa = q[act], a[act], b[act], w[act]
-            q, a, b, w = q[~act], a[~act], b[~act], w[~act]
-            same = aa == ba
-            np.add.at(out, qa[same], 0.5 * wa[same])
-            # self term: + 1/2 phi(mother, father)
-            s_ok = same & (mo[aa] >= 0) & (fa[aa] >= 0)
-            new_q = [qa[s_ok]]
-            new_a = [mo[aa[s_ok]]]
-            new_b = [fa[aa[s_ok]]]
-            new_w = [0.5 * wa[s_ok]]
-            # different: 1/2 phi(mother, b) + 1/2 phi(father, b)
-            for par in (mo, fa):
-                ok = ~same & (par[aa] >= 0)
-                new_q.append(qa[ok])
-                new_a.append(par[aa[ok]])
-                new_b.append(ba[ok])
-                new_w.append(0.5 * wa[ok])
-            q = np.concatenate([q, *new_q])
-            a = np.concatenate([a, *new_a])
-            b = np.concatenate([b, *new_b])
-            w = np.concatenate([w, *new_w])
-            if q.size:
-                lo, hi = np.minimum(a, b), np.maximum(a, b)
-                order = np.lexsort((hi, lo, q))
-                q, lo, hi, w = q[order], lo[order], hi[order], w[order]
-                first = np.ones(q.size, dtype=bool)
-                first[1:] = (q[1:] != q[:-1]) | (lo[1:] != lo[:-1]) | (hi[1:] != hi[:-1])
-                starts = np.flatnonzero(first)
-                w = np.add.reduceat(w, starts)
-                q, a, b = q[starts], lo[starts], hi[starts]
-        return out.reshape(shape)
+        if not a.size:
+            return np.zeros(shape, dtype=np.float64)
+        lo, hi = np.minimum(a, b), np.maximum(a, b)
+        uniq, inv = np.unique(lo * self.n + hi, return_inverse=True)
+        ua, ub = uniq // self.n, uniq % self.n
+        self._ensure_inbreeding(np.concatenate([ua, ub]), base)
+        return self._kinship_pairs(ua, ub, base)[inv].reshape(shape)
 
     def inbreeding(self, individuals, base_generation: int | None = None) -> np.ndarray:
         """Inbreeding coefficient ``F_i = phi(mother_i, father_i)`` (0 when a parent is unknown
