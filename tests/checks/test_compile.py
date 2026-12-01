@@ -905,3 +905,120 @@ def test_two_unit_level_factors_need_an_explicit_regressor():
     assert not sync(t, cond_tex("V_A g_i g_j")).of_kind("bad_entry")
     t.claims[-1]["regressor"] = "g_i g_k"                                      # an unbound letter
     assert sync(t, cond_tex("V_A g_i g_j")).of_kind("unparsable_equation")
+
+
+# -- symbol keys: kind, ref, status, define; assumption decided_by ----------------------------------
+
+def _with_symbols(t: Translation, *extra: dict) -> Translation:
+    t.symbols = [*t.symbols, *extra]
+    return t
+
+
+def test_kind_and_ref_are_documentary_and_copied_into_the_plan():
+    t = translation()
+    next(s for s in t.symbols if s["id"] == "V_E").update(kind="variance component", ref=["S4", "S9"])
+    d = compile_plan(t, tex(), **EVAL)
+    sym = next(s for s in d["symbols"] if s["id"] == "V_E")
+    assert sym["kind"] == "variance component" and sym["ref"] == ["S4", "S9"]
+    bad = translation()
+    next(s for s in bad.symbols if s["id"] == "V_E").update(ref="S4")
+    assert any("`ref` is a list" in f.message for f in sync(bad, tex()).errors)
+
+
+def test_a_todo_symbol_needs_a_reason_and_is_counted_in_coverage():
+    t = translation()
+    next(s for s in t.symbols if s["id"] == "V_E").update(status="todo")
+    assert any("needs a `reason`" in f.message for f in sync(t, tex()).errors)
+    next(s for s in t.symbols if s["id"] == "V_E").update(reason="no quantity yet")
+    r = sync(t, tex())
+    assert r.ok() and r.coverage["symbols_todo"] == 1 and r.coverage["symbols_todo_ids"] == ["V_E"]
+    d = compile_plan(t, tex(), **EVAL)
+    sym = next(s for s in d["symbols"] if s["id"] == "V_E")
+    assert sym["status"] == "todo" and sym["reason"] == "no quantity yet"
+    assert d["document"]["coverage"]["symbols_todo"] == 1
+    other = next(s for s in compile_plan(translation(), tex(), **EVAL)["symbols"] if s["id"] == "V_E")
+    assert "status" not in other
+    with pytest.raises(CompileError):
+        t2 = translation()
+        next(s for s in t2.symbols if s["id"] == "V_E").update(status="maybe")
+        compile_plan(t2, tex(), **EVAL)
+
+
+def _h_symbol(**kw) -> dict:
+    return {"tex": 'H^{(t)}', "id": "H", "indices": {"t": "generation"}, **kw}
+
+
+def _h_tex() -> TexDoc:
+    return tex("\\label{eq:vy}\n\\begin{aligned}\n  V_Y^{(t)} \\;&=\\; V_A^{(t)} + V_E",
+               "\\label{eq:vy}\n\\begin{aligned}\n  H^{(t+1)} \\;&=\\; \\frac{V_A^{(t+1)}}{V_Y^{(t+1)}}")
+
+
+def test_define_with_the_documents_latex_substitutes_the_tree_with_index_bindings():
+    t = _with_symbols(translation(), _h_symbol(define=r'\frac{V_A^{(t)}}{V_Y^{(t)}}'))
+    c = claim(t, "eq:vy")
+    c["lhs"], c["rhs"] = r'H^{(t+1)}', r'\frac{V_A^{(t+1)}}{V_Y^{(t+1)}}'
+    d = compile_plan(t, _h_tex(), **EVAL)
+    lhs = items(d)["eq:vy"]["lhs"]
+    assert lhs["type"] == "op" and lhs["op"] == "div"
+    assert [(a["name"], a["indices"]) for a in lhs["args"]] == [("V_A", {"t": "t+1"}), ("V_Y", {"t": "t+1"})]
+    assert not any(s["id"] == "H" and s["bindings"] for s in d["symbols"])
+    assert next(s for s in d["symbols"] if s["id"] == "H")["define"]
+    assert "H" not in json.dumps({k: v for k, v in items(d)["eq:vy"].items() if k in ("lhs", "rhs")})
+
+
+def test_define_with_an_expr_over_symbol_ids_and_chains():
+    t = _with_symbols(translation(),
+                      {"tex": 'R', "id": "R", "define": {"expr": "V_E / V_Y"}},
+                      {"tex": 'S', "id": "S", "define": {"expr": "R + 1"}})
+    claim(t, "eq:vy")["rhs"] = {"expr": "S"}
+    d = compile_plan(t, tex(), **EVAL)
+    assert ex.to_text(ex.from_json(items(d)["eq:vy"]["rhs"])) == "V_E/V_Y + 1"
+
+
+def test_define_of_an_unknown_id_is_an_error():
+    t = _with_symbols(translation(), {"tex": 'R', "id": "R", "define": {"expr": "V_E / nothing"}})
+    assert any("unknown symbol id(s) ['nothing']" in f.message for f in sync(t, tex()).errors)
+
+
+def test_a_cycle_of_definitions_is_a_compile_error_naming_it():
+    t = _with_symbols(translation(),
+                      {"tex": 'R', "id": "R", "define": {"expr": "S * 2"}},
+                      {"tex": 'S', "id": "S", "define": {"expr": "R + 1"}})
+    with pytest.raises(CompileError) as e:
+        compile_plan(t, tex(), **EVAL)
+    assert "the definitions of symbols form a cycle: R -> S -> R" in str(e.value)
+    t = _with_symbols(translation(), {"tex": 'R', "id": "R", "define": {"expr": "R"}})
+    with pytest.raises(CompileError, match="cycle: R -> R"):
+        compile_plan(t, tex(), **EVAL)
+
+
+def test_a_symbol_has_bindings_or_define_not_both():
+    t = _with_symbols(translation(), {"tex": 'R', "id": "R", "psgs": "var(g)", "define": {"expr": "V_E"}})
+    f = [x.message for x in sync(t, tex()).errors]
+    assert any("bindings or `define`, not both" in m for m in f)
+
+
+def test_define_is_substituted_in_derived_checks_of_assumptions():
+    t = _with_symbols(translation(), {"tex": 'R', "id": "R", "define": {"expr": "V_E / V_Y"}})
+    entry(t, "Additive")["checks"] = {"derived": [{"lhs": {"expr": "R"}, "rhs": {"expr": "V_E / V_Y"}}]}
+    d = compile_plan(t, tex(), **EVAL)
+    item = items(d)["Additive"]["checks"]["derived"][0]
+    assert item["lhs"] == item["rhs"] and item["lhs"]["type"] == "op"
+
+
+def test_decided_by_defaults_and_is_carried_into_the_plan():
+    t = translation()
+    with_pred = next(a for a in t.assumptions if (a.get("checks") or {}).get("structural"))
+    without = next(a for a in t.assumptions if a is not with_pred and not (a.get("checks") or {}).get("structural")
+                   and not (a.get("checks") or {}).get("path_model"))
+    d = compile_plan(t, tex(), **EVAL)
+    by_id = items(d)
+    wid = with_pred.get("box") or with_pred.get("implicit")
+    oid = without.get("box") or without.get("implicit")
+    assert by_id[wid]["decided_by"] == "structural" and by_id[oid]["decided_by"] == "measured"
+    with_pred["decided_by"] = "measured"
+    assert items(compile_plan(t, tex(), **EVAL))[wid]["decided_by"] == "measured"
+    assert Plan.from_dict(compile_plan(t, tex(), **EVAL)).assumption(wid).decided_by == "measured"
+    with_pred["decided_by"] = "both"
+    with pytest.raises(CompileError):
+        compile_plan(t, tex(), **EVAL)

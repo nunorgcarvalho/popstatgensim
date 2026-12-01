@@ -47,7 +47,10 @@ requests (`quantities`):
   its ``on`` says where it is measured, and a generation given as a letter of the claim's
   ``for`` (``on: {generation: t}``) is measured at every generation, the dimension named by
   that letter. A ``spec`` binding (and no ``psgs`` one) reads the complete spec of each study.
-  A symbol with neither binding makes the check ``not_applicable``. The symbol's index
+  A symbol with neither binding makes the check ``not_applicable``; a ``status: todo`` symbol
+  makes it ``not_run`` ("waiting for symbol <id>: <reason>"). A ``psgs`` binding that is arithmetic
+  over statistics (``var(g) / var(y)``) is requested leaf by leaf, with the symbol's ``on``, and
+  the arithmetic is done on each replicate's values (error propagated to first order). The symbol's index
   bindings are applied to its dimensions: a letter renames (``t`` to ``s``), a number selects
   (``t = 0``), ``t+1`` / ``t-1`` shift.
 - a bare name that is not in the symbol table is a registered function with no options
@@ -247,7 +250,7 @@ def set_path(spec: dict, path: str, value: Any) -> dict:
 class Leaf:
     """One leaf of a check's trees, resolved to what produces its value."""
 
-    kind: str                                  # measured | spec | unit
+    kind: str                                  # measured | spec | unit | expr
     rid: str = ""                              # request id (measured)
     request: dict | None = None                # canonical quantity dict (measured)
     on: dict = field(default_factory=dict)
@@ -259,6 +262,18 @@ class Leaf:
     shown: str = ""                            # the request as people read it (messages)
     nominal: str | None = None                 # spec path of the symbol's nominal value (row)
     symbol: str | None = None                  # the symbol's id, if the leaf is one
+    tree: Any = None                           # expr: the binding's expression tree
+    parts: dict = field(default_factory=dict)  # expr: statistic leaf key -> Leaf, the tree's leaves
+
+
+def _measured(lf: "Leaf") -> Iterable["Leaf"]:
+    """The leaves of a request that a quantity measures: the leaf itself, or the statistic leaves
+    of an expression binding."""
+    if lf.kind == "measured":
+        yield lf
+    elif lf.kind == "expr":
+        for part in lf.parts.values():
+            yield from _measured(part)
 
 
 @dataclass
@@ -292,7 +307,7 @@ class Check:
         return int(r) if r is not None else None
 
     def requests(self) -> list[tuple[str, dict, dict]]:
-        out = [(lf.rid, lf.request, lf.on) for lf in self.leaves.values() if lf.kind == "measured"]
+        out = [(m.rid, m.request, m.on) for lf in self.leaves.values() for m in _measured(lf)]
         out += list(self.extra.get("requests", []))
         return out
 
@@ -753,33 +768,59 @@ class Engine:
         shown = self._shown.setdefault(rid, _request_text(q, on))
         return Leaf("measured", rid, q, dict(on), dims, select, relations=rels, shown=shown)
 
+    def _stat_leaf(self, node: ex.Node, chk: Check, on: dict, dims: dict, trait: str | None = None) -> Leaf:
+        """The request of a statistic or call written in the text route (``mean(Theta_hat; ...)``)."""
+        name = node.stat if isinstance(node, ex.Stat) else node.name
+        if isinstance(node, ex.Stat) and node.given:
+            raise _Verdict("error", f"{ex.to_text(node)}: a conditional expectation is judged "
+                           "with mode: conditional")
+        opts = {k: _option_value(v) for k, v in node.options}
+        select = {}
+        if "select" in opts:
+            select = {"*": opts.pop("select")}
+        request = {"stat": name, "args": [ex.to_text(a) for a in node.args], **opts}
+        if trait is not None:
+            request.setdefault("trait", trait)
+        return self._request(request, dict(on), chk, dict(dims), select)
+
+    def _registry_leaf(self, node: ex.Sym, chk: Check, on: dict, dims: dict) -> Leaf:
+        """A bare name that is not in the symbol table: a registered function, or a variable."""
+        from ..quantities import FUNCTIONS, VARIABLES
+
+        if node.name in VARIABLES:
+            return Leaf("unit", text=ex.to_text(node))
+        if node.name in FUNCTIONS and not node.indices and node.role is None:
+            request = {"stat": node.name, "args": []}
+            if node.trait is not None:
+                request["trait"] = node.trait
+            return self._request(request, dict(on), chk, dict(dims), {})
+        raise _Verdict("not_applicable", f"symbol {node.name!r} is not in the symbol table")
+
+    def _symbol_on(self, sym: Symbol, chk: Check) -> tuple[dict, dict]:
+        """Where a symbol is measured: its ``on`` (a generation letter measured at every
+        generation, as the dimension that letter names) completed by the check's ``on``."""
+        on: dict = {}
+        dims: dict = {}
+        for k, v in (sym.on or {}).items():
+            if k == "generation" and isinstance(v, str) and _LETTER.match(v):
+                on["generation"] = "each"
+                dims["generation"] = v
+            else:
+                on[k] = v
+        for k, v in (chk.options.get("on") or {}).items():
+            on.setdefault(k, v)
+        return on, dims
+
     def _leaf(self, node: ex.Node, chk: Check) -> Leaf:
         if isinstance(node, (ex.Stat, ex.Call)):
-            name = node.stat if isinstance(node, ex.Stat) else node.name
-            if isinstance(node, ex.Stat) and node.given:
-                raise _Verdict("error", f"{ex.to_text(node)}: a conditional expectation is judged "
-                               "with mode: conditional")
-            opts = {k: _option_value(v) for k, v in node.options}
-            select = {}
-            if "select" in opts:
-                select = {"*": opts.pop("select")}
-            request = {"stat": name, "args": [ex.to_text(a) for a in node.args], **opts}
-            on = dict(chk.options.get("on") or {})
-            return self._request(request, on, chk, {}, select)
+            return self._stat_leaf(node, chk, dict(chk.options.get("on") or {}), {})
         if not isinstance(node, ex.Sym):
             raise EngineError(f"not a leaf: {node!r}")
         sym = self.symbols.get(node.name)
         if sym is None:
-            from ..quantities import FUNCTIONS, VARIABLES
-
-            if node.name in VARIABLES:
-                return Leaf("unit", text=ex.to_text(node))
-            if node.name in FUNCTIONS and not node.indices and node.role is None:
-                request = {"stat": node.name, "args": []}
-                if node.trait is not None:
-                    request["trait"] = node.trait
-                return self._request(request, dict(chk.options.get("on") or {}), chk, {}, {})
-            raise _Verdict("not_applicable", f"symbol {node.name!r} is not in the symbol table")
+            return self._registry_leaf(node, chk, dict(chk.options.get("on") or {}), {})
+        if sym.status == "todo":
+            raise _Verdict("not_run", f"waiting for symbol {sym.id}: {sym.reason or 'no reason given'}")
         psgs = sym.bindings.get("psgs")
         spec = sym.bindings.get("spec")
         if psgs is None:
@@ -787,7 +828,50 @@ class Engine:
                 raise _Verdict("not_applicable", f"symbol {sym.id!r} has no psgs binding")
             return Leaf("spec", path=str(spec), symbol=sym.id)
         text = str(psgs).strip()
-        from ..quantities import FUNCTIONS, STATISTICS, VARIABLES
+        tree = self._binding_expression(text)
+        if tree is not None:
+            lf = self._expression_leaf(sym, tree, node, chk)
+        else:
+            lf = self._binding_leaf(sym, text, node, chk)
+        if lf.kind != "unit":
+            lf.symbol = sym.id
+            if spec is not None:               # bound to both: psgs measures it, the spec's value
+                lf.nominal = str(spec)         # is reported beside it as `nominal`
+        return lf
+
+    @staticmethod
+    def _binding_expression(text: str) -> ex.Node | None:
+        """The tree of a psgs binding that is arithmetic over statistics (``var(g) / var(y)``), or
+        ``None`` when the binding is a single request or variable."""
+        try:
+            tree = ex.parse(text)
+        except ex.ExprError:
+            return None
+        return tree if isinstance(tree, (ex.Op, ex.Sum)) else None
+
+    def _expression_leaf(self, sym: Symbol, tree: ex.Node, node: ex.Sym, chk: Check) -> Leaf:
+        """A symbol bound to a quantity expression: each statistic leaf is requested (where the
+        symbol is measured) and the arithmetic is done on the replicate's values (`_leaf_value`)."""
+        on, dims = self._symbol_on(sym, chk)
+        parts: dict[str, Leaf] = {}
+        for n in _stat_leaves(tree):
+            key = ex.to_text(n)
+            if key in parts:
+                continue
+            if isinstance(n, ex.Sym):
+                part = self._registry_leaf(n, chk, on, dims)
+            else:
+                part = self._stat_leaf(n, chk, on, dims, node.trait)
+            if part.kind == "unit":
+                raise _Verdict("error", f"symbol {sym.id!r}: {key} in the binding is a variable of "
+                               "individuals or pairs, not a quantity; use it inside a statistic")
+            parts[key] = part
+        rels = tuple(sorted({r for part in parts.values() for r in part.relations}))
+        shown = ex.to_text(tree)
+        return Leaf("expr", tree=tree, parts=parts, relations=rels, shown=shown)
+
+    def _binding_leaf(self, sym: Symbol, text: str, node: ex.Sym, chk: Check) -> Leaf:
+        from ..quantities import FUNCTIONS, STATISTICS
 
         if "(" not in text and text not in STATISTICS and text not in FUNCTIONS:
             if re.match(r"^[A-Za-z_][A-Za-z0-9_.]*$", text):
@@ -802,21 +886,8 @@ class Engine:
             raise _Verdict("error", f"symbol {sym.id!r}: {e}") from None
         if node.trait is not None:
             request["trait"] = node.trait
-        on: dict = {}
-        dims: dict = {}
-        for k, v in (sym.on or {}).items():
-            if k == "generation" and isinstance(v, str) and _LETTER.match(v):
-                on["generation"] = "each"
-                dims["generation"] = v
-            else:
-                on[k] = v
-        for k, v in (chk.options.get("on") or {}).items():
-            on.setdefault(k, v)
-        lf = self._request(request, on, chk, dims, {})
-        lf.symbol = sym.id
-        if spec is not None:                   # bound to both: psgs measures it, the spec's value
-            lf.nominal = str(spec)             # is reported beside it as `nominal`
-        return lf
+        on, dims = self._symbol_on(sym, chk)
+        return self._request(request, on, chk, dims, {})
 
     # -- conditional claims ------------------------------------------------------------------
 
@@ -1246,6 +1317,10 @@ class Engine:
             except EngineError as e:
                 raise _Verdict("error", str(e)) from None
             return ex.Labeled.of(float(v)), ex.Labeled.of(0.0)
+        if lf.kind == "expr":                  # the arithmetic of a binding, on this replicate's values
+            env = {k: self._leaf_value(part, ms, st, chk) for k, part in lf.parts.items()}
+            val = self._evaluate(lf.tree, env)
+            return val, self._propagated_se(lf.tree, env, val)
         m = ms.get(lf.rid)
         if m is None:
             raise self._missing(lf.rid, st)
@@ -1523,7 +1598,8 @@ class Engine:
         for res in self._derived.get((aid, scenario), []):
             derived.append(_verdict_without(res, except_pairs))
         return J.assumption_status(None if sv is None else sv["verdict"], derived,
-                                   self._sensitivity.get((aid, scenario)))
+                                   self._sensitivity.get((aid, scenario)),
+                                   self.plan.assumption(aid).decided_by)
 
     def _claim_record(self, chk: Check, scenario: str, res: dict) -> CheckResult:
         rec = self._record(chk, scenario, res)

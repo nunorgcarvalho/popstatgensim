@@ -269,12 +269,20 @@ class Assumption:
     reason: str | None = None
     excluded: bool = False       # never in force (for example inside a do-not-edit block)
     provisional: str | None = None   # why this entry stands only until the user rules or writes more
+    decided_by: str | None = None    # "structural" | "measured": which evidence decides the status
+                                     # (None: structural when the entry has a predicate, else measured)
 
     def __post_init__(self) -> None:
         if self.kind not in ASSUMPTION_KINDS:
             raise ValueError(f"assumption {self.id}: kind {self.kind!r} not in {ASSUMPTION_KINDS}")
         if self.status not in STATUSES:
             raise ValueError(f"assumption {self.id}: status {self.status!r} not in {STATUSES}")
+        if self.decided_by is None:
+            self.decided_by = "structural" if (
+                self.checks.get("structural") or self.checks.get("path_model")) else "measured"
+        if self.decided_by not in ("structural", "measured"):
+            raise ValueError(f"assumption {self.id}: decided_by {self.decided_by!r} is not "
+                             "structural or measured")
         if self.ends.pairs is not None:
             raise ValueError(f"assumption {self.id}: `ends` is for the whole domain; use partial_ends "
                              "for an end restricted to pairs")
@@ -309,6 +317,7 @@ class Assumption:
             "structural": jsonable(self.structural),
             "excluded": self.excluded,
             "provisional": self.provisional,
+            "decided_by": self.decided_by,
         })
         return d
 
@@ -334,6 +343,7 @@ class Assumption:
             reason=d.get("reason"),
             excluded=bool(d.get("excluded", False)),
             provisional=d.get("provisional"),
+            decided_by=d.get("decided_by"),
         )
 
 
@@ -504,18 +514,35 @@ class Symbol:
     bindings: dict[str, Any] = field(default_factory=dict)
     on: dict[str, Any] = field(default_factory=dict)
     size_of: str | None = None       # an index type, for a symbol that is the size of that index set
+    kind: str | None = None          # documentary: free text for the report's table of notation
+    ref: list[str] = field(default_factory=list)   # documentary: ids in the psgw inventory
+    status: str = "active"           # "active" | "todo" (cannot be evaluated yet; see reason)
+    reason: str | None = None        # why a todo symbol waits
+    define: Any = None               # documentary: the definition as written (already substituted)
 
     def to_dict(self) -> dict[str, Any]:
         d = {"id": self.id, "tex": self.tex, "indices": dict(self.indices),
              "bindings": jsonable(self.bindings), "on": jsonable(self.on)}
         if self.size_of is not None:
             d["size_of"] = self.size_of
+        if self.kind is not None:
+            d["kind"] = self.kind
+        if self.ref:
+            d["ref"] = list(self.ref)
+        if self.status != "active":
+            d["status"] = self.status
+        if self.reason is not None:
+            d["reason"] = self.reason
+        if self.define is not None:
+            d["define"] = jsonable(self.define)
         return d
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "Symbol":
         return cls(_req(d, "id", "symbol"), _req(d, "tex", "symbol"), dict(d.get("indices") or {}),
-                   dict(d.get("bindings") or {}), dict(d.get("on") or {}), d.get("size_of"))
+                   dict(d.get("bindings") or {}), dict(d.get("on") or {}), d.get("size_of"),
+                   d.get("kind"), list(d.get("ref") or []), d.get("status", "active"), d.get("reason"),
+                   d.get("define"))
 
 
 @dataclass
