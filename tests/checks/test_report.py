@@ -81,11 +81,11 @@ def test_the_top_lists_the_inconclusive_claim_with_its_replicates(slice_run):
     # seed-specific (fixtures use project seeds 9 and 10, 8 replicates; the Student quantile on 7 df
     # is about 5.5): the largest of the rows' needs, the one nearest its band edge; a regression
     # value of the machinery, not a statement about the claim
-    assert "needs 127209 replicates (have 8)" in line
+    assert "needs 8629 replicates (have 8)" in line
     assert "- profile: toy" in md and "popstatgensim" in md and "rho_y: measured" in md
     assert "seeds:" in md
     html = files["index.html"]
-    assert 'class="need"' in html and "needs 127209 replicates" in html
+    assert 'class="need"' in html and "needs 8629 replicates" in html
 
 
 def test_the_report_shows_the_interval_quantile_and_the_within_run_se(slice_run):

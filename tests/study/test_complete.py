@@ -221,6 +221,20 @@ def test_errors_carry_the_location():
         complete(s)
 
 
+def test_a_component_named_like_a_registered_name_is_refused_and_defaults_are_the_lowercase_kind():
+    done = complete(traited())
+    comps = done["population"]["traits"]["traits"][0]["components"]
+    assert [c["name"] for c in comps] == ["additive", "noise"]
+    for clash, what in (("A", "variable"), ("Theta", "variable"), ("mean", "statistic"), ("log", "expression function")):
+        s = traited()
+        s["population"]["traits"]["traits"][0]["components"][0]["name"] = clash
+        with pytest.raises(SpecError, match=rf"component name '{clash}' is a registered {what}"):
+            complete(s)
+    s = traited()
+    s["population"]["traits"]["traits"][0]["components"][1]["name"] = "E"       # not registered
+    assert complete(s)["population"]["traits"]["traits"][0]["components"][1]["name"] == "E"
+
+
 def test_unknown_schema_and_foreign_tool_block_are_refused():
     s = minimal()
     s["schema"] = "psgs.study/2"

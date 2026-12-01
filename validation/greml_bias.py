@@ -64,7 +64,7 @@ def rep_random(size, seed, threads, am=False):
     res = _fit(c, "y", threads)
     e = res.get("h2", "snp")
     out = {"h2_snp": e.estimate, "se": e.se,
-           "h2": t.h2["y"], "h2_genic": float(t.genic["y.A"]) / t.var_y["y"]}
+           "h2": t.h2["y"], "h2_genic": float(t.genic["y.additive"]) / t.var_y["y"]}
     # one member per sibship: no full siblings in the sample
     fam = c.family("sibship")
     _, first = np.unique(fam, return_index=True)
@@ -72,7 +72,7 @@ def rep_random(size, seed, threads, am=False):
     t1 = one.truth("y")
     r1 = _fit(one, "y", threads)
     out.update(h2_snp_one=r1.get("h2", "snp").estimate, h2_one=t1.h2["y"],
-               h2_genic_one=float(t1.genic["y.A"]) / t1.var_y["y"], n_one=one.n)
+               h2_genic_one=float(t1.genic["y.additive"]) / t1.var_y["y"], n_one=one.n)
     return out
 
 
@@ -89,9 +89,9 @@ def rep_strat(size, seed, threads):
     pop.run(2)
     c = pop.cohort()
     t = c.truth("y")
-    out = {"h2": t.h2["y"], "share_deme": t.share["y.C_deme"]}
+    out = {"h2": t.h2["y"], "share_deme": t.share["y.group_deme"]}
     # with deme fixed effects the estimand is the within-deme heritability
-    A, y = c.phenotype("y", "A"), c.phenotype("y")
+    A, y = c.phenotype("y", "additive"), c.phenotype("y")
     deme = c.attr("deme")
     w = {d: np.mean(deme == d) for d in np.unique(deme)}
     va_w = sum(np.var(A[deme == d]) * f for d, f in w.items())
@@ -108,7 +108,7 @@ def rep_rdr(size, seed, threads):
 
     arch = psg.Architecture()
     arch.trait("y", psg.Additive(var=0.4), psg.ParentalGenetic(var=0.1), psg.Noise(var=0.5))
-    arch.correlate("y.A", "y.A_par", r=0.5)
+    arch.correlate("y.additive", "y.parental_genetic", r=0.5)
     pop = psg.Population(genome=_genome(psg, size["m"]), founders=psg.founders.Independent(n=size["n"]),
                          traits=arch, seed=seed)
     pop.run(2)

@@ -25,8 +25,8 @@ def test_construction_makes_generation_zero_with_traits():
     for t in ("edu", "income"):
         assert np.isfinite(pop.values.get(t)).all()
     # founders get 0 for components that need parents, recorded by the engine
-    assert (pop.values.get("edu", "A_par") == 0).all() and (pop.values.get("edu", "VT") == 0).all()
-    assert pop.log[0]["traits"]["no_parents"]["edu.A_par"] == 400
+    assert (pop.values.get("edu", "parental_genetic") == 0).all() and (pop.values.get("edu", "transmission") == 0).all()
+    assert pop.log[0]["traits"]["no_parents"]["edu.parental_genetic"] == 400
     assert pop.log[0]["founders"]["deme_sizes"] == [200, 200]
     assert set(pop.log[0]["timing"]) == {"founders", "realize", "traits"}
     assert "Population(" in repr(pop)
@@ -314,7 +314,7 @@ def test_coordinates_follow_the_structure_in_force():
     rows = ind.generation_slice(1)
     xy = np.column_stack([ind.attrs["x"][rows], ind.attrs["y"][rows]])
     np.testing.assert_array_equal(xy, pop.coords(1)[ind.deme[rows]])
-    F = pop.values.get("y", "F")
+    F = pop.values.get("y", "field")
     # the field is a function of the deme's position: one value per deme in each generation
     for g in (0, 1):
         r = ind.generation_slice(g)
@@ -323,7 +323,7 @@ def test_coordinates_follow_the_structure_in_force():
     # a new structure with other coordinates: the same field read at the new positions
     moved = psg.Structure(sizes=(40, 40, 40, 40), coords=np.array([[0, 0], [1, 0], [5, 5], [6, 5]]))
     pop.run(1, structure=moved)
-    F = pop.values.get("y", "F")
+    F = pop.values.get("y", "field")
     r1, r2 = ind.generation_slice(1), ind.generation_slice(2)
     f1 = {k: F[r1][ind.deme[r1] == k][0] for k in range(4)}
     f2 = {k: F[r2][ind.deme[r2] == k][0] for k in range(4)}
@@ -340,18 +340,18 @@ def test_add_trait_equals_declaring_it_at_construction():
             a.trait("z", psg.Additive(var=0.3, n_causal=80), psg.ParentalGenetic(var=0.1, n_causal=80),
                     psg.Causal(source="y", coef=0.2), psg.Group(by="deme", var=0.1),
                     psg.Group(by="sibship", var=0.1), psg.Noise(var=0.5))
-            a.correlate("z.A", "z.A_par", r=0.4)
+            a.correlate("z.additive", "z.parental_genetic", r=0.4)
         return a
     mating = psg.Mating(assortment=psg.Assortment(on="y", r=0.4))
     a = small_population(traits=arch(True), mating=mating, generations=3)
     b = small_population(traits=arch(False), mating=mating, generations=3)
     z = arch(True)["z"]
-    b.add_trait("z", *z.components, correlate=[("z.A", "z.A_par", 0.4)])
+    b.add_trait("z", *z.components, correlate=[("z.additive", "z.parental_genetic", 0.4)])
     same_population(a, b, genotypes=False)
     assert b.log[-1]["added_traits"]["z"] == {"evaluated": [0, 1, 2, 3], "skipped": []}
     for g in range(4):
         assert b.architecture.diagnostics[g]["no_parents"] == a.architecture.diagnostics[g]["no_parents"]
-    for lab in ("z.A", "z.A_par"):
+    for lab in ("z.additive", "z.parental_genetic"):
         np.testing.assert_array_equal(a.architecture.effects(lab)[1], b.architecture.effects(lab)[1])
 
 
@@ -366,7 +366,7 @@ def test_add_trait_skips_generations_without_genotypes_and_rejects_bad_correlati
     assert np.isnan(v[pop.individuals.generation_slice(2)]).all()
     assert np.isfinite(v[pop.individuals.generation_slice(3)]).all()
     with pytest.raises(ValueError, match="existing trait"):
-        pop.add_trait("q", psg.Additive(var=0.1, n_causal=10), correlate=[("q.A", "y.A", 0.5)])
+        pop.add_trait("q", psg.Additive(var=0.1, n_causal=10), correlate=[("q.additive", "y.additive", 0.5)])
     with pytest.raises(ValueError, match="already exists"):
         pop.add_trait("y", psg.Noise(var=1.0))
 

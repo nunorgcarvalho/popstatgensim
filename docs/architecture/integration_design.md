@@ -203,8 +203,8 @@ population:
   traits:
     y:
       components:
-        - {kind: additive, name: A, var: 0.5}
-        - {kind: noise, name: E, var: 0.5}
+        - {kind: additive, name: additive, var: 0.5}
+        - {kind: noise, name: noise, var: 0.5}
   mating:    {assortment: null}
   structure: null
   seed:      {project: 1, replicate: 0}      # resolved to an integer by `complete`
@@ -405,7 +405,7 @@ A variable is a named value per unit. The unit decides which index sets it can b
 
 | unit | variables (psgw symbol in brackets) |
 |---|---|
-| individual | `y` [`y_i`], `g` [`g_i`], `e` [`e_i`], any `component` by name (`A`, `E`, ...), `g_perp` [`g^\perp_i`], `h_m`, `h_p` (the genetic value carried by the maternal and by the paternal haplotype, `g = h_m + h_p`), `f` [`f_i`, realized], `f_hat`, `n_offspring`, `n_mates`, `sex`, `deme`, `generation`, any attribute column |
+| individual | `y` [`y_i`], `g` [`g_i`], `e` [`e_i`], any `component` by name (`additive`, `noise`, ...), `g_perp` [`g^\perp_i`], `h_m`, `h_p` (the genetic value carried by the maternal and by the paternal haplotype, `g = h_m + h_p`), `f` [`f_i`, realized], `f_hat`, `n_offspring`, `n_mates`, `sex`, `deme`, `generation`, any attribute column |
 | individual and site | `G` [`G_{ik}`], `x` [`x_{ik}`], `x_std`, `G_m`, `G_p`, `x_m`, `x_p` [`x^{(u)}_{ik}`], `T_m`, `T_p` [`T^{(u)}_{ik}`, in psgw's coding], `x_perp`, `x_perp_m`, `x_perp_p`, `f_site` [`f_{ik}`] |
 | site | `p` [`p_k`, the reference frequency; see decision V1], `q`, `p_now` (realized in the cohort), `beta`, `beta_std`, `is_causal` |
 | pair | `Theta`, `pi`, `Theta_hat`, `pi_hat`, `A` [`A_{ij}`, at the reference frequency over the chosen sites], `IBS`, `d_deg`, `d_mu`, `d_lin`, `n_mrca` |

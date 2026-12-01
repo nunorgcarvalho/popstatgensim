@@ -35,13 +35,13 @@ def full_architecture() -> Architecture:
         ParentalGenetic(var=0.05, dist="laplace"),
         ParentalGenetic(var=0.01, parent="mother", sites=np.array([1, 5, 9, 40]), calibrate="realized"),
         Transmission(source="edu", coef=0.15),
-        Transmission(source="income.A", coef=0.1, relation="mother", name="VT_inc"),
+        Transmission(source="income.additive", coef=0.1, relation="mother", name="VT_inc"),
         Group(by="sibship", var=0.10),
-        Group(by="deme", var=0.05, corr_with="edu.A", r=0.3, pin=True),
+        Group(by="deme", var=0.05, corr_with="edu.additive", r=0.3, pin=True),
         Field(var=0.02, scale=1.5, n_features=64),
         Field(var=0.01, scale=3.0, on=("x", "y")),
         Covariate(attr="sex", coef=0.2, standardize=True),
-        Interaction(a="edu.A", b="edu.C_sibship", coef=0.05),
+        Interaction(a="edu.additive", b="edu.group_sibship", coef=0.05),
         Noise(var=0.30),
         link=Threshold(prevalence=0.2),
     )
@@ -54,8 +54,8 @@ def full_architecture() -> Architecture:
         Causal(source="edu.liability", coef=0.3),
         Noise(var=0.6, pin=True),
     )
-    arch.correlate("edu.A", "edu.A_par", r=0.5)
-    arch.correlate("income.A", "income.A_ann", r=-0.2)
+    arch.correlate("edu.additive", "edu.parental_genetic", r=0.5)
+    arch.correlate("income.additive", "income.A_ann", r=-0.2)
     return arch
 
 
@@ -63,25 +63,25 @@ def full_architecture() -> Architecture:
 
 
 def test_default_names():
-    assert Additive(var=1).name == "A"
-    assert Dominance(var=1).name == "D"
-    assert ParentalGenetic(var=1).name == "A_par"
-    assert ParentalGenetic(var=1, parent="mother").name == "A_mother"
-    assert Transmission(source="edu", coef=1).name == "VT"
-    assert Transmission(source="edu", coef=1, relation="father").name == "VT_father"
-    assert Group(by="sibship", var=1).name == "C_sibship"
-    assert Causal(source="edu.A", coef=1).name == "causal_edu_A"
-    assert Covariate(attr="sex", coef=1).name == "cov_sex"
-    assert Interaction(a="edu.A", b="edu.E", coef=1).name == "edu_A_x_edu_E"
-    assert Field(var=1, scale=1).name == "F"
-    assert Field(var=1, scale=1, on=("x", "y")).name == "F_x_y"
-    assert Noise(var=1).name == "E"
+    assert Additive(var=1).name == "additive"
+    assert Dominance(var=1).name == "dominance"
+    assert ParentalGenetic(var=1).name == "parental_genetic"
+    assert ParentalGenetic(var=1, parent="mother").name == "parental_genetic_mother"
+    assert Transmission(source="edu", coef=1).name == "transmission"
+    assert Transmission(source="edu", coef=1, relation="father").name == "transmission_father"
+    assert Group(by="sibship", var=1).name == "group_sibship"
+    assert Causal(source="edu.additive", coef=1).name == "causal_edu_additive"
+    assert Covariate(attr="sex", coef=1).name == "covariate_sex"
+    assert Interaction(a="edu.additive", b="edu.noise", coef=1).name == "edu_additive_x_edu_noise"
+    assert Field(var=1, scale=1).name == "field"
+    assert Field(var=1, scale=1, on=("x", "y")).name == "field_x_y"
+    assert Noise(var=1).name == "noise"
     assert Additive(var=1, name="A2").name == "A2"
 
 
 def test_replace_keeps_defaulted_names_in_step():
     g = Group(by="sibship", var=1)
-    assert g.replace(by="deme").name == "C_deme"
+    assert g.replace(by="deme").name == "group_deme"
     named = Group(by="sibship", var=1, name="shared")
     assert named.replace(by="deme").name == "shared"
 
@@ -123,7 +123,7 @@ def test_n_causal_count_versus_fraction():
 
 
 def test_trait_rejects_duplicate_component_names():
-    with pytest.raises(SpecError, match="two components named 'A'"):
+    with pytest.raises(SpecError, match="two components named 'additive'"):
         Trait(name="t", components=(Additive(var=1), Additive(var=2)))
 
 
@@ -139,12 +139,12 @@ def test_reading_a_later_trait_in_the_same_generation_is_an_error():
 
 def test_reading_a_later_component_of_the_same_trait_is_an_error():
     arch = Architecture()
-    with pytest.raises(SpecError, match="reads 'edu.A', which is declared after it"):
-        arch.trait("edu", Interaction(a="edu.A", b="edu.E", coef=1), Additive(var=1), Noise(var=1))
+    with pytest.raises(SpecError, match="reads 'edu.additive', which is declared after it"):
+        arch.trait("edu", Interaction(a="edu.additive", b="edu.noise", coef=1), Additive(var=1), Noise(var=1))
     with pytest.raises(SpecError, match="own observed value"):
         arch.trait("edu", Additive(var=1), Causal(source="edu", coef=1))
     with pytest.raises(SpecError, match="declared after it"):
-        arch.trait("edu", Group(by="deme", var=1, corr_with="edu.A", r=0.2), Additive(var=1))
+        arch.trait("edu", Group(by="deme", var=1, corr_with="edu.additive", r=0.2), Additive(var=1))
 
 
 def test_order_error_names_the_offending_trait():
@@ -161,7 +161,7 @@ def test_order_error_names_the_offending_trait():
 def test_transmission_may_read_any_trait():
     arch = Architecture()
     arch.trait("edu", Additive(var=1), Transmission(source="edu", coef=0.2),     # its own y
-               Transmission(source="income.A", coef=0.1, name="VT2"), Noise(var=1))  # a later trait
+               Transmission(source="income.additive", coef=0.1, name="VT2"), Noise(var=1))  # a later trait
     with pytest.raises(SpecError, match="no trait 'income'"):
         Architecture.from_dict(arch.to_dict())                     # strict: income missing
     arch.trait("income", Additive(var=1), Causal(source="edu", coef=0.5))
@@ -196,57 +196,57 @@ def two_traits():
 
 def test_correlated_sets_and_selection_inheritance():
     arch = two_traits()
-    arch.correlate("t1.A", "t1.A_par", r=0.5)
-    arch.correlate("t1.A", "t2.A", r=0.3)
+    arch.correlate("t1.additive", "t1.parental_genetic", r=0.5)
+    arch.correlate("t1.additive", "t2.additive", r=0.3)
     sets = arch.correlated_sets()
-    assert [s.members for s in sets] == [("t1.A", "t1.A_par", "t2.A"), ("t2.D",)]
+    assert [s.members for s in sets] == [("t1.additive", "t1.parental_genetic", "t2.additive"), ("t2.dominance",)]
     big = sets[0]
-    assert big.n_causal == 50                                      # inherited by A_par and t2.A
-    assert big.stream == "effects:t1.A+t1.A_par+t2.A"
+    assert big.n_causal == 50                                      # inherited by parental_genetic and t2.additive
+    assert big.stream == "effects:t1.additive+t1.parental_genetic+t2.additive"
     np.testing.assert_array_equal(big.corr, [[1, .5, .3], [.5, 1, 0], [.3, 0, 1]])
 
 
 def test_conflicting_selection_is_an_error():
     arch = Architecture()
     arch.trait("t", Additive(var=1, n_causal=50), Additive(var=1, n_causal=60, name="B"))
-    with pytest.raises(SpecError, match="share one causal set, but t.A has n_causal=50 and t.B has n_causal=60"):
-        arch.correlate("t.A", "t.B", r=0.2)
+    with pytest.raises(SpecError, match="share one causal set, but t.additive has n_causal=50 and t.B has n_causal=60"):
+        arch.correlate("t.additive", "t.B", r=0.2)
     arch2 = Architecture()
     arch2.trait("t", Additive(var=1, sites=np.array([1, 2, 3])),
                 Additive(var=1, sites=np.array([3, 2, 1]), name="B"),   # same set, other order
                 Additive(var=1, sites=np.array([1, 2]), name="C"))
-    arch2.correlate("t.A", "t.B", r=0.2)
+    arch2.correlate("t.additive", "t.B", r=0.2)
     with pytest.raises(SpecError, match="sites="):
-        arch2.correlate("t.A", "t.C", r=0.2)
+        arch2.correlate("t.additive", "t.C", r=0.2)
 
 
 def test_correlation_rules():
     arch = two_traits()
     with pytest.raises(SpecError, match="not a genetic component"):
-        arch.correlate("t1.A", "t1.E", r=0.1)
+        arch.correlate("t1.additive", "t1.noise", r=0.1)
     with pytest.raises(SpecError, match="not a component"):
-        arch.correlate("t1.A", "t1.X", r=0.1)
+        arch.correlate("t1.additive", "t1.X", r=0.1)
     with pytest.raises(SpecError, match="with itself"):
-        arch.correlate("t1.A", "t1.A", r=0.1)
+        arch.correlate("t1.additive", "t1.additive", r=0.1)
     with pytest.raises(SpecError, match="r must be in"):
-        arch.correlate("t1.A", "t2.A", r=1.5)
-    arch.correlate("t1.A", "t2.A", r=0.1)
+        arch.correlate("t1.additive", "t2.additive", r=1.5)
+    arch.correlate("t1.additive", "t2.additive", r=0.1)
     with pytest.raises(SpecError, match="already correlated"):
-        arch.correlate("t2.A", "t1.A", r=0.2)
+        arch.correlate("t2.additive", "t1.additive", r=0.2)
     with pytest.raises(SpecError, match="need the same dist"):
         other = Architecture().trait("t", Additive(var=1), Additive(var=1, dist="laplace", name="B"))
-        other.correlate("t.A", "t.B", r=0.2)
+        other.correlate("t.additive", "t.B", r=0.2)
     with pytest.raises(SpecError, match="no spread"):
         other = Architecture().trait("t", Additive(var=1, dist="equal"), Additive(var=1, dist="equal", name="B"))
-        other.correlate("t.A", "t.B", r=0.2)
+        other.correlate("t.additive", "t.B", r=0.2)
     with pytest.raises(SpecError, match="explicit effects"):
         other = Architecture().trait("t", Additive(var=1), Additive(effects=np.ones(4), name="B"))
-        other.correlate("t.A", "t.B", r=0.2)
+        other.correlate("t.additive", "t.B", r=0.2)
 
 
 def three(r_ab, r_bc, r_ac):
     arch = Architecture().trait("t", Additive(var=1), Additive(var=1, name="B"), Additive(var=1, name="C"))
-    return arch.correlate("t.A", "t.B", r=r_ab).correlate("t.B", "t.C", r=r_bc).correlate("t.A", "t.C", r=r_ac)
+    return arch.correlate("t.additive", "t.B", r=r_ab).correlate("t.B", "t.C", r=r_bc).correlate("t.additive", "t.C", r=r_ac)
 
 
 def test_non_psd_correlation_raises():
@@ -259,7 +259,7 @@ def test_non_psd_correlation_raises():
     with pytest.raises(SpecError, match="not positive semi-definite"):
         Architecture(traits=bad.traits, correlations=bad.correlations)
     half = Architecture().trait("t", Additive(var=1), Additive(var=1, name="B"), Additive(var=1, name="C"))
-    half.correlate("t.A", "t.B", r=0.9).correlate("t.B", "t.C", r=0.9)   # A-C not given counts as 0
+    half.correlate("t.additive", "t.B", r=0.9).correlate("t.B", "t.C", r=0.9)   # A-C not given counts as 0
     with pytest.raises(SpecError, match="pairs not given are 0"):
         Architecture.from_dict(half.to_dict())
 
@@ -268,7 +268,7 @@ def test_failed_builder_call_leaves_the_architecture_unchanged():
     arch = two_traits()
     before = arch.to_dict()
     with pytest.raises(SpecError):
-        arch.correlate("t1.A", "t1.E", r=0.1)
+        arch.correlate("t1.additive", "t1.noise", r=0.1)
     with pytest.raises(SpecError):
         arch.trait("t3", Causal(source="t4", coef=1))
     assert arch.to_dict() == before

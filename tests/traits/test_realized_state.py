@@ -13,7 +13,7 @@ def test_state_round_trip_reproduces_evaluation():
     arch = psg.Architecture()
     arch.trait("y", psg.Additive(var=0.3, n_causal=60), psg.ParentalGenetic(var=0.1, n_causal=60),
                psg.Field(var=0.2, scale=1.0), psg.Group(by="deme", var=0.1), psg.Noise(var=0.3))
-    arch.correlate("y.A", "y.A_par", r=0.4)
+    arch.correlate("y.additive", "y.parental_genetic", r=0.4)
     pop = psg.Population(genome=psg.GenomeMap.uniform(300, n_chrom=2, morgans=2.0),
                          founders=psg.founders.Structured.grid(2, 1, n=40, fst_by_level=[0.05]),
                          traits=arch, structure=psg.Structure.grid(2, 1, n=40, m=0.1), seed=3)

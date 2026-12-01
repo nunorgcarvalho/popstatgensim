@@ -4,16 +4,16 @@
 
     arch = Architecture()
     arch.trait("edu",
-        Additive(var=0.4, n_causal=2000),            # "A"
-        ParentalGenetic(var=0.05),                    # "A_par"
-        Transmission(source="edu", coef=0.15),        # "VT": parents' mean phenotype
-        Group(by="sibship", var=0.10),                # "C_sibship"
-        Group(by="deme", var=0.05),                   # "C_deme"
-        Noise(var=0.30),                              # "E"
+        Additive(var=0.4, n_causal=2000),            # "additive"
+        ParentalGenetic(var=0.05),                    # "parental_genetic"
+        Transmission(source="edu", coef=0.15),        # "transmission": parents' mean phenotype
+        Group(by="sibship", var=0.10),                # "group_sibship"
+        Group(by="deme", var=0.05),                   # "group_deme"
+        Noise(var=0.30),                              # "noise"
     )
     arch.trait("income", Additive(var=0.2), Causal(source="edu", coef=0.3), Noise(var=0.6))
-    arch.correlate("edu.A", "edu.A_par", r=0.5)
-    arch.correlate("edu.A", "income.A", r=0.3)
+    arch.correlate("edu.additive", "edu.parental_genetic", r=0.5)
+    arch.correlate("edu.additive", "income.additive", r=0.3)
 
 **Declaration order is evaluation order.** Within a generation a component may read any trait
 or component declared before it; across generations (``Transmission``) it may read anything.

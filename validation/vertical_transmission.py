@@ -71,7 +71,7 @@ def one_replicate(relation, b, size, seed):
     def val(label, ids):
         return Q.values(pop, label, ids, trait="y")
 
-    vt_name = "VT" if relation == "parents" else "VT_mother"
+    vt_name = "transmission" if relation == "parents" else "transmission_mother"
     meas = {k: [] for k in ("V_y", "C_Ay", "V_VT", "C_A_VT", "cov_mo")}
     VA, VE = [], []
     for g in range(pop.n_generations):
@@ -87,7 +87,7 @@ def one_replicate(relation, b, size, seed):
             mo = np.asarray(pop.individuals.mother)[idx]
             meas["cov_mo"].append(float(np.cov(y, val("y", mo), ddof=0)[0, 1]))
         VA.append(float(np.var(A)))
-        VE.append(float(np.var(val("E", idx))))
+        VE.append(float(np.var(val("noise", idx))))
     pred = recursion(VA, VE, b, relation, size["generations"])
     return meas, pred
 

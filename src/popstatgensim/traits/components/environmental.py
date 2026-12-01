@@ -121,7 +121,7 @@ class Group(VarComponent, kind="group"):
         return self.by not in FAMILY_GROUPS
 
     def default_name(self) -> str:
-        return f"C_{self.by}"
+        return f"group_{self.by}"
 
     def references(self):
         return [] if self.corr_with is None else [(self.corr_with, "now")]
@@ -199,7 +199,7 @@ class Field(VarComponent, kind="field"):
         return (self.on,) if isinstance(self.on, str) else tuple(self.on)
 
     def default_name(self) -> str:
-        return "F" if self.on == "deme" else "F_" + "_".join(self.attributes)
+        return "field" if self.on == "deme" else "field_" + "_".join(self.attributes)
 
     def draw_features(self, rng: np.random.Generator, dim: int) -> dict[str, np.ndarray]:
         """Random Fourier features of the squared-exponential kernel (drawn once)."""
@@ -230,7 +230,7 @@ class Noise(VarComponent, kind="noise"):
         _check_var(self.var)
 
     def default_name(self) -> str:
-        return "E"
+        return "noise"
 
     def evaluate(self, ev: "Evaluation") -> np.ndarray:
         return math.sqrt(self.var) * ev.rng("noise", ev.generation).standard_normal(ev.n)

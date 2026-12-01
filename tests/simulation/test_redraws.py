@@ -21,7 +21,7 @@ def haps(pop):
     return pop.genome.haplotypes(slice(0, pop.individuals.n))
 
 
-def effects(pop, label="y.A"):
+def effects(pop, label="y.additive"):
     return pop.architecture.state()["effects"][label]
 
 
@@ -73,8 +73,8 @@ def test_draw_key_through_the_spec_and_run_study():
     base = {"genome": {"kind": "unlinked_sites", "n_sites": 300},
             "founders": {"kind": "independent", "n": 60}, "seed": 4,
             "traits": {"traits": []}, "keep_genotypes": "all", "schedule": [{"generations": 2}]}
-    trait = {"name": "y", "components": [{"kind": "additive", "name": "A", "var": 0.5,
-                                           "n_causal": 50}, {"kind": "noise", "name": "E", "var": 0.5}]}
+    trait = {"name": "y", "components": [{"kind": "additive", "name": "additive", "var": 0.5,
+                                           "n_causal": 50}, {"kind": "noise", "name": "noise", "var": 0.5}]}
     sheet = {"population": {**base, "added_traits": [{"trait": trait, "draw_key": 7}]}}
     c = complete(sheet)
     assert c["population"]["added_traits"][0]["draw_key"] == 7

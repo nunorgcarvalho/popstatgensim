@@ -49,7 +49,7 @@ def _corr(a, b):
 
 def test_truth_effects_A_rebuild_g(pop):
     ind = np.arange(pop.individuals.generation_slice(-1).start, pop.individuals.n)
-    np.testing.assert_allclose(_g_total(pop, ind), pop.values.get("y", "A", individuals=ind),
+    np.testing.assert_allclose(_g_total(pop, ind), pop.values.get("y", "additive", individuals=ind),
                                atol=1e-9)
     t = pop.truth(ind)
     np.testing.assert_array_equal(t.p0, pop.p0)
@@ -60,16 +60,16 @@ def test_truth_effects_A_rebuild_g(pop):
 # -- mate correlations and segregation variance -----------------------------------------------
 
 def test_mate_correlations_match_union_table(pop):
-    mc = B.mate_correlations(pop, "y", values=("y", "g", "A", "E"))
+    mc = B.mate_correlations(pop, "y", values=("y", "g", "additive", "noise"))
     u = pop.unions
     rows = np.flatnonzero(np.asarray(u.generation) == pop.generation)
     mo, fa = np.asarray(u.mother)[rows], np.asarray(u.father)[rows]
     assert mc.generation == pop.generation and mc.n_pairs == rows.size
     y = pop.values.get("y")
     assert mc.rho_y == pytest.approx(_corr(y[mo], y[fa]), abs=1e-12)
-    g = pop.values.get("y", "A")
+    g = pop.values.get("y", "additive")
     assert mc.rho_g == pytest.approx(_corr(g[mo], g[fa]), abs=1e-12)
-    assert mc.corr["A"] == pytest.approx(mc.rho_g, abs=1e-12)        # g = A here
+    assert mc.corr["additive"] == pytest.approx(mc.rho_g, abs=1e-12)        # g = A here
     assert sum(mc.n_pairs_by_round.values()) == mc.n_pairs
     assert mc.rho_y_by_round() == {r: c["y"] for r, c in mc.corr_by_round.items()}
     assert mc.table()[-1]["round"] == "all"
@@ -94,7 +94,7 @@ def test_mate_correlations_per_round_under_polygyny():
 
 def test_segregation_variance_by_hand(pop):
     ind = np.arange(pop.individuals.generation_slice(-1).start, pop.individuals.n)
-    g = pop.values.get("y", "A")
+    g = pop.values.get("y", "additive")
     mo, fa = pop.individuals.mother[ind], pop.individuals.father[ind]
     want = np.var(g[ind] - 0.5 * (g[mo] + g[fa]))
     assert B.segregation_variance(pop, "y") == pytest.approx(want, rel=1e-12)
@@ -109,7 +109,7 @@ def test_am_quantities_match_direct_computation(pop):
     m = B.am_quantities(pop, "y")
     ind = np.arange(pop.individuals.generation_slice(-1).start, pop.individuals.n)
     y = pop.values.get("y", individuals=ind)
-    g = pop.values.get("y", "A", individuals=ind)
+    g = pop.values.get("y", "additive", individuals=ind)
     assert m.generation == pop.generation and m.n == ind.size
     assert m.V_A == pytest.approx(np.var(g), rel=1e-10)
     assert m.V_Y == pytest.approx(np.var(y), rel=1e-10)
@@ -135,7 +135,7 @@ def test_am_quantities_match_direct_computation(pop):
     assert (m.rho_y, m.rho_g, m.n_mate_pairs) == (mc.rho_y, mc.rho_g, mc.n_pairs)
     assert m.var_seg == pytest.approx(B.segregation_variance(pop, "y"), rel=1e-12)
     parents = np.unique(np.concatenate([pop.individuals.mother[ind], pop.individuals.father[ind]]))
-    pg = pop.values.get("y", "A", individuals=parents)
+    pg = pop.values.get("y", "additive", individuals=parents)
     assert m.parent_V_A == pytest.approx(np.var(pg), rel=1e-10)
     # drift against p0, all sites
     freq = pop.cohort().genotypes.freq
@@ -159,7 +159,7 @@ def test_am_quantities_of_a_cohort(pop):
     c = pop.cohort().sample(200)
     m = c.am_quantities("y", drift=False)
     assert m.n == 200 and m.generation == pop.generation
-    assert m.V_A == pytest.approx(np.var(c.phenotype("y", "A")), rel=1e-10)
+    assert m.V_A == pytest.approx(np.var(c.phenotype("y", "additive")), rel=1e-10)
     assert m.n_mate_pairs == np.unique(c.attr("union")).size
 
 
@@ -235,14 +235,14 @@ def _pair_moments(v, a, b, symmetric):
 def test_relative_covariance_table(pop):
     c = pop.cohort(generations=[-2, -1])
     kinds = ["mates", "parent_offspring", "full_siblings", "first_cousins"]
-    rc = c.relative_covariance("y", kinds, values=("y", "g", "C_sibship"))
+    rc = c.relative_covariance("y", kinds, values=("y", "g", "group_sibship"))
     assert len(rc.rows) == 12 and rc.n == c.n and rc.generations == c.generations
-    y, g, cs = c.phenotype("y"), c.phenotype("y", "A"), c.phenotype("y", "C_sibship")
+    y, g, cs = c.phenotype("y"), c.phenotype("y", "additive"), c.phenotype("y", "group_sibship")
     # measured theory inputs
     assert rc.inputs["V_A"] == pytest.approx(np.var(g)) and rc.inputs["V_Y"] == pytest.approx(np.var(y))
     u = pop.unions
     k = np.isin(np.asarray(u.generation), c.generations)
-    yall, gall = pop.values.get("y"), pop.values.get("y", "A")
+    yall, gall = pop.values.get("y"), pop.values.get("y", "additive")
     mo, fa = np.asarray(u.mother)[k], np.asarray(u.father)[k]
     assert rc.inputs["rho_y"] == pytest.approx(_corr(yall[mo], yall[fa]))
     assert rc.inputs["rho_g"] == pytest.approx(_corr(gall[mo], gall[fa]))
@@ -273,13 +273,13 @@ def test_relative_covariance_table(pop):
     for kind in kinds:
         pairs = c.pairs(kind)
         sym = kind != "parent_offspring"
-        for lab, v in (("y", y), ("g", g), ("C_sibship", cs)):
+        for lab, v in (("y", y), ("g", g), ("group_sibship", cs)):
             row = rc.row(kind, lab)
             assert row["n_pairs"] == pairs.shape[0] > 0
             cov, corr = _pair_moments(v, pairs[:, 0], pairs[:, 1], sym)
             assert row["cov"] == pytest.approx(cov, abs=1e-12)
             assert row["corr"] == pytest.approx(corr, abs=1e-12)
-            if lab == "C_sibship":
+            if lab == "group_sibship":
                 assert math.isnan(row["pred_cov"]) and math.isnan(row["pred_corr"])
         if kind == "mates":
             continue
@@ -291,9 +291,9 @@ def test_relative_covariance_table(pop):
     # full siblings: V_A (1 + rho_g) / 2 for both y and g (no proband correction for sinks)
     V_A, rho_g = rc.inputs["V_A"], rc.inputs["rho_g"]
     assert rc.row("full_siblings")["pred_cov"] == pytest.approx(V_A * (1 + rho_g) / 2)
-    # the C_sibship component is what makes sibling phenotypes more alike than the theory says
-    assert rc.row("full_siblings", "C_sibship")["corr"] == pytest.approx(1.0)
-    assert rc.row("first_cousins", "C_sibship")["corr"] < 0.5
+    # the group_sibship component is what makes sibling phenotypes more alike than the theory says
+    assert rc.row("full_siblings", "group_sibship")["corr"] == pytest.approx(1.0)
+    assert rc.row("first_cousins", "group_sibship")["corr"] < 0.5
     text = str(rc)
     assert "Relative covariances of y" in text and "full_siblings" in text and "pred_corr" in text
     assert f"(generations {c.generations})" in text and "mates of generations" in text

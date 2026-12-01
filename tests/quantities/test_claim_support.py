@@ -44,7 +44,7 @@ def dense(pop, cohort):
     beta = np.zeros(p.size)
     beta[sites] = b
     return dict(ids=ids, hap=hap, G=hap.sum(1), p=p, beta=beta, causal=sites,
-                g=pop.values.get("y", "A", individuals=ids), y=pop.values.get("y", None, individuals=ids))
+                g=pop.values.get("y", "additive", individuals=ids), y=pop.values.get("y", None, individuals=ids))
 
 
 # -- max, min, rms -------------------------------------------------------------------------------

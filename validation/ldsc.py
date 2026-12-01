@@ -46,13 +46,13 @@ def one_replicate(size, seed, threads):
     arch = psg.Architecture()
     arch.trait("y1", psg.Additive(var=0.4), psg.Noise(var=0.6))
     arch.trait("y2", psg.Additive(var=0.4), psg.Noise(var=0.6))
-    arch.correlate("y1.A", "y2.A", r=0.5)
+    arch.correlate("y1.additive", "y2.additive", r=0.5)
     pop = psg.Population(genome=gmap, founders=founders, traits=arch, seed=seed)
     c = pop.cohort(generation=0)
     gw, ref = c.subset(np.arange(n)), c.subset(np.arange(n, n + nref))
     half1, half2 = gw.subset(np.arange(n // 2)), gw.subset(np.arange(n // 2, n))
     t = gw.truth()
-    out = {"h2_genic": float(t.genic["y1.A"]) / t.var_y["y1"], "h2_real": t.h2["y1"],
+    out = {"h2_genic": float(t.genic["y1.additive"]) / t.var_y["y1"], "h2_real": t.h2["y1"],
            "rg_genic": t.rg_genic["y1", "y2"], "rg_real": t.rg["y1", "y2"],
            "rho_p": float(np.corrcoef(gw.phenotype("y1"), gw.phenotype("y2"))[0, 1]),
            "panel_size": founders.panel_size}

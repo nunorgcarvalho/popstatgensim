@@ -28,7 +28,7 @@ def rich_arch():
                psg.Group(by="deme", var=0.05), psg.Noise(var=0.3))
     arch.trait("income", psg.Additive(var=0.2, n_causal=100), psg.Causal(source="edu", coef=0.3),
                psg.Noise(var=0.6))
-    arch.correlate("edu.A", "edu.A_par", r=0.5)
+    arch.correlate("edu.additive", "edu.parental_genetic", r=0.5)
     return arch
 
 

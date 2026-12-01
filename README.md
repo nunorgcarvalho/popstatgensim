@@ -72,7 +72,7 @@ import popstatgensim as psg
 arch = psg.Architecture()
 arch.trait("y", psg.Additive(var=0.4, n_causal=2000), psg.ParentalGenetic(var=0.1),
            psg.Noise(var=0.5))
-arch.correlate("y.A", "y.A_par", r=0.5)
+arch.correlate("y.additive", "y.parental_genetic", r=0.5)
 
 # Founders on a human-like map; mates assort on y; UK partner and family-size presets.
 pop = psg.Population(

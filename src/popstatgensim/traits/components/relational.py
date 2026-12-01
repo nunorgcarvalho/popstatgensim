@@ -83,7 +83,8 @@ class Transmission(Component, kind="transmission"):
             raise ValueError("reduce applies only to relation='parents'")
 
     def default_name(self) -> str:
-        return {"parents": "VT", "mother": "VT_mother", "father": "VT_father"}[self.relation]
+        return {"parents": "transmission", "mother": "transmission_mother",
+                "father": "transmission_father"}[self.relation]
 
     def references(self):
         return [(self.source, "parents")]
@@ -153,7 +154,7 @@ class Covariate(Component, kind="covariate"):
         return Tags(role="environmental", reads=frozenset({"attribute"}), attributes=(self.attr,))
 
     def default_name(self) -> str:
-        return f"cov_{self.attr}"
+        return f"covariate_{self.attr}"
 
     def evaluate(self, ev: "Evaluation") -> np.ndarray:
         x = ev.attribute(self.attr)

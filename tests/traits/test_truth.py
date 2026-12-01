@@ -33,7 +33,7 @@ def architecture():
     arch.trait("income", Additive(var=0.2, n_causal=60), Causal(source="edu", coef=0.3),
                Causal(source="dis", coef=1.0), Causal(source="dis.liability", coef=0.2, name="from_lia"),
                Noise(var=0.6))
-    arch.correlate("edu.A", "edu.A_par", r=0.5)
+    arch.correlate("edu.additive", "edu.parental_genetic", r=0.5)
     return arch
 
 
@@ -70,17 +70,17 @@ def test_moments_and_shares(evaluated):
             assert np.isclose(t.mean[lab], cols[:, i].mean())
     # g is the genetic value of the own genotype (D-0038): additive plus dominance; e := latent - g
     # is the rest, parental (indirect) genetic components included
-    e_edu = sum(val(pop, f"edu.{c}", ind) for c in ("A_par", "VT", "C_sibship", "E"))
-    g_edu = val(pop, "edu.A", ind) + val(pop, "edu.D", ind)
+    e_edu = sum(val(pop, f"edu.{c}", ind) for c in ("parental_genetic", "transmission", "group_sibship", "noise"))
+    g_edu = val(pop, "edu.additive", ind) + val(pop, "edu.dominance", ind)
     assert np.isclose(t.var["edu.e"], np.var(e_edu))
     assert np.isclose(t.var["edu.g"], np.var(g_edu))
-    assert np.isclose(t.var["edu.g_add"], np.var(val(pop, "edu.A", ind)))
+    assert np.isclose(t.var["edu.g_add"], np.var(val(pop, "edu.additive", ind)))
     assert np.allclose(val(pop, "edu", ind), g_edu + e_edu)
-    e_dis = val(pop, "dis.liability", ind) - val(pop, "dis.A", ind)
+    e_dis = val(pop, "dis.liability", ind) - val(pop, "dis.additive", ind)
     assert np.isclose(t.var["dis.e"], np.var(e_dis))
-    i, j = t.labels.index("edu.A"), t.labels.index("edu.VT")
+    i, j = t.labels.index("edu.additive"), t.labels.index("edu.transmission")
     assert np.isclose(t.cov[i, j], np.cov(cols[:, i], cols[:, j], ddof=0)[0, 1])
-    assert np.isclose(t.covariance("edu.A", "edu.VT"), t.cov[i, j])
+    assert np.isclose(t.covariance("edu.additive", "edu.transmission"), t.cov[i, j])
     for tr in t.traits:
         comps = [lab for lab in t.share if lab.startswith(tr + ".")]
         pairs = [k for k in t.cov_share if k[0].startswith(tr + ".")]
@@ -88,9 +88,9 @@ def test_moments_and_shares(evaluated):
     assert np.isclose(t.var_latent["edu"], t.var_y["edu"])
     assert np.isclose(t.var_latent["dis"], t.var["dis.liability"])
     assert np.isclose(t.var_y["dis"], val(pop, "dis", ind).var())
-    assert t.cov_share["edu.A", "edu.VT"] == t.cov_share["edu.VT", "edu.A"]
-    assert ("edu.VT", "edu.A") in t.cov_share and t.cov_share.get(("x", "y")) is None
-    assert t.pinned == ["edu.E"]
+    assert t.cov_share["edu.additive", "edu.transmission"] == t.cov_share["edu.transmission", "edu.additive"]
+    assert ("edu.transmission", "edu.additive") in t.cov_share and t.cov_share.get(("x", "y")) is None
+    assert t.pinned == ["edu.noise"]
     assert np.all(np.abs(np.diag(t.corr) - 1) < 1e-12)
 
 
@@ -98,20 +98,20 @@ def test_h2_follows_causal_paths(evaluated):
     pop, real = evaluated
     t = real.truth(pop.values)
     ind = last(pop)
-    a_edu = val(pop, "edu.A", ind)
-    a_inc = val(pop, "income.A", ind)
-    a_dis = val(pop, "dis.A", ind)
+    a_edu = val(pop, "edu.additive", ind)
+    a_inc = val(pop, "income.additive", ind)
+    a_dis = val(pop, "dis.additive", ind)
     # income: own A + 0.3 x edu's additive value + 0.2 x dis's (via the liability; the 0/1 y adds none)
     g_total = a_inc + 0.3 * a_edu + 0.2 * a_dis
     assert np.isclose(t.var_A["income"], np.var(g_total))
     assert np.isclose(t.covariance("income.g_add", "income.g_add"), np.var(g_total))
-    d_edu = val(pop, "edu.D", ind)
+    d_edu = val(pop, "edu.dominance", ind)
     # g also holds dominance, here that of edu passed through the causal path
     assert np.isclose(t.covariance("income.g", "income.g"), np.var(g_total + 0.3 * d_edu))
     assert np.isclose(t.h2["income"], np.var(g_total) / t.var_latent["income"])
     assert np.isclose(t.h2_direct["income"], np.var(a_inc) / t.var_latent["income"])
     assert np.isclose(t.var_A_direct["edu"], np.var(a_edu)) and np.isclose(t.var_A["edu"], np.var(a_edu))
-    d = val(pop, "edu.D", ind)
+    d = val(pop, "edu.dominance", ind)
     assert np.isclose(t.var_D["edu"], np.var(d))
     assert np.isclose(t.H2["edu"], np.var(a_edu + d) / t.var_latent["edu"])       # Var(g) / Var(latent)
     assert np.isclose(t.var_g["edu"], np.var(a_edu + d))
@@ -123,32 +123,32 @@ def test_genic_variances_and_rg(evaluated):
     pop, real = evaluated
     t = real.truth(pop.values)
     p0 = pop.p0
-    assert np.isclose(t.genic["edu.A"], 0.4) and np.isclose(t.genic["edu.A_par"], 0.05)
-    assert np.isclose(t.genic["edu.D"], 0.05) and np.isclose(t.genic["income.A"], 0.2)
+    assert np.isclose(t.genic["edu.additive"], 0.4) and np.isclose(t.genic["edu.parental_genetic"], 0.05)
+    assert np.isclose(t.genic["edu.dominance"], 0.05) and np.isclose(t.genic["income.additive"], 0.2)
     m = p0.size
     full = {}
-    for lab in ("edu.A", "income.A", "dis.A"):
+    for lab in ("edu.additive", "income.additive", "dis.additive"):
         s, b = real.effects(lab)
         full[lab] = np.zeros(m)
         full[lab][s] = b
-    b_inc = full["income.A"] + 0.3 * full["edu.A"] + 0.2 * full["dis.A"]
+    b_inc = full["income.additive"] + 0.3 * full["edu.additive"] + 0.2 * full["dis.additive"]
     w = 2 * p0 * (1 - p0)
     assert np.isclose(t.genic_var_A["income"], w @ b_inc**2)
     assert np.isclose(t.genic_var_A["edu"], 0.4)
     ind = last(pop)
-    a_edu, a_inc = val(pop, "edu.A", ind), val(pop, "income.A", ind) + 0.3 * val(pop, "edu.A", ind) \
-        + 0.2 * val(pop, "dis.A", ind)
+    a_edu, a_inc = val(pop, "edu.additive", ind), val(pop, "income.additive", ind) + 0.3 * val(pop, "edu.additive", ind) \
+        + 0.2 * val(pop, "dis.additive", ind)
     assert np.isclose(t.rg["edu", "income"], np.corrcoef(a_edu, a_inc)[0, 1])
     assert t.rg["income", "edu"] == t.rg["edu", "income"]
-    want = (w @ (full["edu.A"] * b_inc)) / np.sqrt((w @ full["edu.A"]**2) * (w @ b_inc**2))
+    want = (w @ (full["edu.additive"] * b_inc)) / np.sqrt((w @ full["edu.additive"]**2) * (w @ b_inc**2))
     assert np.isclose(t.rg_genic["edu", "income"], want)
     assert t.genic_current is None
     with pytest.raises(ValueError, match="needs store"):
         real.truth(pop.values, current_freq=True)
     tc = real.truth(pop.values, store=pop.store, current_freq=True)
-    s, b = real.effects("edu.A")
+    s, b = real.effects("edu.additive")
     p = pop.store.genotypes(ind, s).mean(axis=0) / 2
-    assert np.isclose(tc.genic_current["edu.A"], np.sum(2 * p * (1 - p) * b**2))
+    assert np.isclose(tc.genic_current["edu.additive"], np.sum(2 * p * (1 - p) * b**2))
     p_all = pop.store.genotypes(ind).mean(axis=0) / 2
     assert np.isclose(tc.genic_var_A_current["income"], (2 * p_all * (1 - p_all)) @ b_inc**2)
 
@@ -158,7 +158,7 @@ def test_scope_and_individuals(evaluated):
     t = real.truth(pop.values, individuals=np.arange(pop.table.n), trait="income")
     assert t.traits == ["income"] and t.generations == [0, 1, 2] and t.n == pop.table.n
     assert all(lab.startswith("income") for lab in t.labels)
-    assert set(t.genic) == {"income.A"} and t.pinned == []
+    assert set(t.genic) == {"income.additive"} and t.pinned == []
     assert len(t.rg) == 0
     mask = np.zeros(pop.table.n, bool)
     mask[:N0] = True
@@ -184,7 +184,7 @@ def test_relative_correlations(evaluated):
     po = enumerate_relation(ped, "parent_offspring", ind)
     assert np.isclose(t.relatives["parent_offspring"]["edu"], np.corrcoef(y[po[:, 0]], y[po[:, 1]])[0, 1])
     assert t.n_pairs["mates"] == N0 // 2                               # generation-1 couples
-    assert -1 <= t.relatives["mates"]["edu.A"] <= 1
+    assert -1 <= t.relatives["mates"]["edu.additive"] <= 1
     with pytest.raises(ValueError, match="needs pedigree"):
         real.truth(pop.values, relatives=("mates",))
 
@@ -195,7 +195,7 @@ def test_to_dict_is_strict_json(evaluated):
     s = json.dumps(d, allow_nan=False)
     back = json.loads(s)
     assert back["h2"].keys() == {"edu", "dis", "income"}
-    assert "edu.A~edu.VT" in back["cov_share"] and "edu~income" in back["rg"]
+    assert "edu.additive~edu.transmission" in back["cov_share"] and "edu~income" in back["rg"]
     assert "effects" not in back
     assert "effects" in real.truth(pop.values).to_dict(effects=True)
 
