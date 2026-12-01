@@ -1,0 +1,175 @@
+"""Figures as inline SVG, drawn from the ``figure`` data of a record. Colors come from CSS classes
+of the page (so light and dark both read); sizes and numbers are formatted deterministically."""
+
+from __future__ import annotations
+
+import math
+from html import escape
+from typing import Any, Sequence
+
+W, H = 360, 150
+PAD_L, PAD_R, PAD_T, PAD_B = 46, 10, 10, 26
+
+
+def num(x: Any) -> float | None:
+    """A finite float, or None (``"nan"``, ``None``, and non-numbers are not drawn)."""
+    if isinstance(x, bool):
+        return None
+    try:
+        v = float(x)
+    except (TypeError, ValueError):
+        return None
+    return v if math.isfinite(v) else None
+
+
+def fmt(x: Any) -> str:
+    """Short, deterministic text of a number (4 significant figures)."""
+    if x is None:
+        return "-"
+    if isinstance(x, bool):
+        return str(x).lower()
+    if isinstance(x, int):
+        return str(x)
+    v = num(x)
+    if v is None:
+        return escape(str(x))
+    if v == 0:
+        return "0"
+    return f"{v:.4g}"
+
+
+def _p(v: float) -> str:
+    return f"{v:.1f}"
+
+
+def _seq(x: Any, n: int) -> list[Any]:
+    if isinstance(x, (list, tuple)):
+        out = list(x)
+    else:
+        out = [x] * n
+    return (out + [None] * n)[:n]
+
+
+def _svg(body: str, title: str) -> str:
+    return (f'<svg class="fig" viewBox="0 0 {W} {H}" role="img" aria-label="{escape(title)}" '
+            f'xmlns="http://www.w3.org/2000/svg">{body}</svg>')
+
+
+def _verdict_class(v: Any) -> str:
+    return "v-" + (v if isinstance(v, str) and v.isidentifier() else "none")
+
+
+def band_plot(labels: Sequence[Any], deviation: Any, se: Any, band: Any, z: Any, verdicts: Any,
+              title: str = "deviation within its tolerance band") -> str:
+    """Deviation per label as a point with a z-SE bar, over the tolerance band (shaded)."""
+    n = max(len(labels), 1)
+    labels = list(labels) if labels else [""]
+    dev, ses, bnd, ver = (_seq(deviation, n), _seq(se, n), _seq(band, n), _seq(verdicts, n))
+    zz = num(z) or 1.0
+    top = 0.0
+    for d, s, b in zip(dev, ses, bnd):
+        d, s, b = num(d), num(s), num(b)
+        top = max(top, abs(d) + zz * (s or 0) if d is not None else 0, b or 0)
+    top = top * 1.15 or 1.0
+    iw, ih = W - PAD_L - PAD_R, H - PAD_T - PAD_B
+    slot = iw / n
+    y = lambda v: PAD_T + ih / 2 - v / top * ih / 2
+    out = [f'<line class="ax" x1="{PAD_L}" x2="{W - PAD_R}" y1="{_p(y(0))}" y2="{_p(y(0))}"/>',
+           f'<line class="ax" x1="{PAD_L}" x2="{PAD_L}" y1="{PAD_T}" y2="{PAD_T + ih}"/>']
+    for v in (top, 0.0, -top):
+        out.append(f'<text class="tk" x="{PAD_L - 4}" y="{_p(y(v) + 3)}" text-anchor="end">{fmt(v)}</text>')
+    step = max(1, math.ceil(n / 8))
+    for i in range(n):
+        cx = PAD_L + slot * (i + 0.5)
+        b = num(bnd[i])
+        if b is not None:
+            out.append(f'<rect class="band" x="{_p(cx - slot / 2)}" y="{_p(y(b))}" width="{_p(slot)}" '
+                       f'height="{_p(y(-b) - y(b))}"/>')
+        d, s = num(dev[i]), num(ses[i])
+        if d is not None:
+            if s is not None:
+                out.append(f'<line class="bar {_verdict_class(ver[i])}" x1="{_p(cx)}" x2="{_p(cx)}" '
+                           f'y1="{_p(y(d - zz * s))}" y2="{_p(y(d + zz * s))}"/>')
+            out.append(f'<circle class="pt {_verdict_class(ver[i])}" cx="{_p(cx)}" cy="{_p(y(d))}" r="3.2"/>')
+        if i % step == 0:
+            lab = escape(str(labels[i] if i < len(labels) else ""))[:10]
+            out.append(f'<text class="tk" x="{_p(cx)}" y="{H - 10}" text-anchor="middle">{lab}</text>')
+    return _svg("".join(out), title)
+
+
+def sweep_plot(data: dict, title: str = "deviation along the sweep") -> str:
+    """One curve per target: deviation (with SE bar) against the driver or the swept value, the
+    tolerance band, and the tripping point as a vertical dashed line."""
+    targets = [t for t in (data.get("targets") or []) if isinstance(t, dict)]
+    pts = [(num(p.get("x")), num(p.get("deviation")), num(p.get("se")), num(p.get("band")), p.get("verdict"))
+           for t in targets for p in (t.get("points") or []) if isinstance(p, dict)]
+    pts = [p for p in pts if p[0] is not None and p[1] is not None]
+    if not pts:
+        return ""
+    xs = [p[0] for p in pts]
+    logx = min(xs) > 0 and max(xs) / min(xs) >= 20
+    fx = (lambda v: math.log10(v)) if logx else (lambda v: v)
+    lo, hi = fx(min(xs)), fx(max(xs))
+    span = (hi - lo) or 1.0
+    iw, ih = W - PAD_L - PAD_R, H - PAD_T - PAD_B
+    x = lambda v: PAD_L + (fx(v) - lo) / span * (iw - 12) + 6
+    ymax = max(max(abs(p[1]) + (p[2] or 0) for p in pts), max((p[3] or 0) for p in pts)) * 1.15 or 1.0
+    ymin = -ymax if any(p[1] < 0 for p in pts) else 0.0
+    y = lambda v: PAD_T + ih - (v - ymin) / (ymax - ymin) * ih
+    out = [f'<line class="ax" x1="{PAD_L}" x2="{W - PAD_R}" y1="{_p(y(max(ymin, 0.0)))}" y2="{_p(y(max(ymin, 0.0)))}"/>',
+           f'<line class="ax" x1="{PAD_L}" x2="{PAD_L}" y1="{PAD_T}" y2="{PAD_T + ih}"/>']
+    for v in (ymax, ymin):
+        out.append(f'<text class="tk" x="{PAD_L - 4}" y="{_p(y(v) + 3)}" text-anchor="end">{fmt(v)}</text>')
+    for tgt in targets:
+        tp = sorted((p for p in (tgt.get("points") or []) if isinstance(p, dict)
+                     and num(p.get("x")) is not None and num(p.get("deviation")) is not None),
+                    key=lambda p: num(p["x"]))
+        if not tp:
+            continue
+        bands = [(x(num(p["x"])), num(p.get("band"))) for p in tp if num(p.get("band")) is not None]
+        if bands:
+            upper = " ".join(f"{_p(a)},{_p(y(b))}" for a, b in bands)
+            out.append(f'<polyline class="bandline" points="{upper}"/>')
+            if ymin < 0:
+                lower = " ".join(f"{_p(a)},{_p(y(-b))}" for a, b in bands)
+                out.append(f'<polyline class="bandline" points="{lower}"/>')
+        out.append('<polyline class="curve" points="' + " ".join(
+            f"{_p(x(num(p['x'])))},{_p(y(num(p['deviation'])))}" for p in tp) + '"/>')
+        for p in tp:
+            cx, d, s = x(num(p["x"])), num(p["deviation"]), num(p.get("se"))
+            if s is not None:
+                out.append(f'<line class="bar {_verdict_class(p.get("verdict"))}" x1="{_p(cx)}" x2="{_p(cx)}" '
+                           f'y1="{_p(y(d - s))}" y2="{_p(y(d + s))}"/>')
+            out.append(f'<circle class="pt {_verdict_class(p.get("verdict"))}" cx="{_p(cx)}" cy="{_p(y(d))}" r="3.2"/>')
+        trip = num(tgt.get("trips_at"))
+        if trip is not None and (not logx or trip > 0):
+            tx = min(max(x(trip), PAD_L), W - PAD_R)
+            out.append(f'<line class="trip" x1="{_p(tx)}" x2="{_p(tx)}" y1="{PAD_T}" y2="{PAD_T + ih}"/>')
+    ends = [min(xs), max(xs)]
+    for v, anchor in zip(ends, ("start", "end")):
+        out.append(f'<text class="tk" x="{_p(x(v))}" y="{H - 10}" text-anchor="{anchor}">{fmt(v)}</text>')
+    axis = str(data.get("axis") or "")
+    out.append(f'<text class="tk" x="{_p(PAD_L + iw / 2)}" y="{H - 10}" text-anchor="middle">'
+               f'{escape(axis)}{" (log)" if logx else ""}</text>')
+    return _svg("".join(out), title)
+
+
+def figure_svg(fig: Any) -> str:
+    """The SVG of a record's ``figure``, or an empty string when it holds nothing drawable (an
+    unknown kind, missing data): a report shows what it can and never fails on the rest."""
+    if not isinstance(fig, dict) or not isinstance(fig.get("data"), dict):
+        return ""
+    data, kind = fig["data"], fig.get("kind")
+    try:
+        if kind == "sweep":
+            return sweep_plot(data)
+        if kind == "interval":
+            return band_plot([""], data.get("deviation"), data.get("se"), data.get("band"),
+                             data.get("confidence_z"), None, "deviation within its tolerance band")
+        if kind in ("series", "forest") and "deviation" in data:
+            labels = data.get("labels") or []
+            return band_plot(labels, data.get("deviation"), data.get("se"), data.get("band"),
+                             data.get("confidence_z"), data.get("verdict"))
+    except (TypeError, ValueError, ZeroDivisionError):
+        return ""
+    return ""
