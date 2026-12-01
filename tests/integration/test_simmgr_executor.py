@@ -18,7 +18,7 @@ from popstatgensim import cli
 from popstatgensim.checks import engine as E
 from popstatgensim.checks.core.records import Measurement
 from popstatgensim.checks.executors import (LocalExecutor, SimmgrExecutor, SimmgrExecutorError,
-                                            result_row, unwrap_result_row)
+                                            expand_result_row, result_row, unwrap_result_row)
 from popstatgensim.integration.simmgr import tool
 from popstatgensim.study import complete, digest
 
@@ -136,3 +136,40 @@ def test_the_slice_judged_from_node_artifacts_matches_the_local_run(slice_files,
     judged = [json.loads(x) for x in res.read_text().splitlines()]
     local_results = [json.loads(x) for x in (out / "local" / "results.jsonl").read_text().splitlines()]
     assert code2 == code and _strip(judged) == _strip(local_results)
+
+
+def _error_row(study, spec, status="failed_oom", kind="measure", **extra):
+    rec = {"schema": "simmgr.node_error/1", "node_id": "ab" * 32, "kind": kind, "status": status,
+           "reason": "oom killed", "parents_not_succeeded": {}, "spec": spec, **extra}
+    return result_row(rec, study=study, node="ab" * 32, node_kind=kind, status=status)
+
+
+def test_a_node_error_row_becomes_one_error_line_per_request():
+    spec = {"measurements": [{"id": "r1"}, {"id": "r2"}]}
+    lines = expand_result_row(_error_row("s" * 64, spec))
+    assert [(x["schema"], x["study"], x["id"]) for x in lines] == [
+        ("psgs.measurement_error/1", "s" * 64, "r1"), ("psgs.measurement_error/1", "s" * 64, "r2")]
+    assert "measure" in lines[0]["error"] and "failed_oom" in lines[0]["error"] and "oom killed" in lines[0]["error"]
+    est = expand_result_row(_error_row("s" * 64, {"measurement": {"id": "e1"}, "records": {}}, kind="estimate"))
+    assert [x["id"] for x in est] == ["e1"]
+    # a node without requests (a population) says what failed, once, with no request id
+    blocked = expand_result_row(_error_row("s" * 64, {"n": 5}, status="blocked", kind="population",
+                                           parents_not_succeeded={"pop": {"node_id": "c" * 64, "status": "failed_oom"}}))
+    assert len(blocked) == 1 and blocked[0]["id"] is None and "pop failed_oom" in blocked[0]["error"]
+    res = SimmgrExecutor.read([_error_row("s" * 64, spec)])
+    assert [(e.study, e.id) for e in res.errors] == [("s" * 64, "r1"), ("s" * 64, "r2")] and not res.records
+
+
+def test_the_judge_reports_error_for_the_requests_of_a_failed_node(slice_files, tmp_path):
+    out, req = slice_files
+    rows = []
+    for s in req["studies"]:
+        reqs = [{"id": m["id"]} for m in s["spec"].get("measurements") or ()]
+        rows.append(_error_row(s["digest"], {"measurements": reqs}))
+    mfile = tmp_path / "results.jsonl"
+    mfile.write_text("".join(json.dumps(r) + "\n" for r in rows))
+    res = tmp_path / "judged.jsonl"
+    assert cli.main(["check", "judge", str(HAND), "--requirements", str(out / "requirements.json"),
+                     "--measurements", str(mfile), "-o", str(res)]) in (0, 1, 2)
+    verdicts = {json.loads(x)["verdict"] for x in res.read_text().splitlines()}
+    assert "error" in verdicts and "not_run" not in verdicts
