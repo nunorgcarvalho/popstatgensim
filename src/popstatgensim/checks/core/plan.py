@@ -49,6 +49,13 @@ Scenarios have one of three kinds (`SCENARIO_KINDS`):
                                                         # schedule phase k (0-based), or generation g;
                                                         # default {"generation": 0}. A profile may
                                                         # change sizes, never structure.
+                  "equilibrium"?: {"from": t, "tolerance"?: {"rel": r}}
+                                                        # the equilibrium window, t >= from in document
+                                                        # time (design 4.5): a symbol bound with
+                                                        # `on: {generation: eq}` is averaged over it,
+                                                        # and a no-trend check is added per quantity
+                                                        # (`tolerance.rel`: the drift across the
+                                                        # window as a fraction of the quantity).
                                                         # `replicates` is a count of populations or a
                                                         # map per level ({population: 3, traits: 100};
                                                         # levels `population`, `traits`, `founders`;
@@ -250,6 +257,15 @@ class ConditionalEnd:
 _GENERATION = re.compile(r"^\s*(?:(\d+)|([A-Za-z]'*)\s*(?:([+-])\s*(\d+))?)\s*$")
 
 
+#: The generation selector of a symbol or claim measured over the equilibrium window (design 4.5).
+EQUILIBRIUM = "eq"
+
+
+def is_equilibrium(value: Any) -> bool:
+    """Whether an ``on.generation`` is the equilibrium window (``eq``), not a generation."""
+    return isinstance(value, str) and value.strip() == EQUILIBRIUM
+
+
 def parse_generation(value: Any) -> tuple[str | None, int]:
     """A generation of an `on`: an integer (document time) or the claim's generation letter with an
     offset (`t`, `t+1`, `t-1`). Returns ``(letter or None, number)``: ``(None, 3)`` for the generation 3,
@@ -276,7 +292,7 @@ def resolve_on(options: Mapping[str, Any], symbol_id: str | None, symbol_on: Map
     for the symbol, the symbol's own `on`, the claim's `on`. ``options`` is the claim's options and
     ``symbol_on`` the symbol table entry's `on` (empty or None when it has none). An operator or a leaf
     with no symbol takes the claim's `on`. Generations may still be expressions in the claim's
-    generation letter (see :func:`parse_generation`)."""
+    generation letter (see :func:`parse_generation`), or ``eq``, the equilibrium window."""
     own = (options.get("on_symbol") or {}).get(symbol_id) if symbol_id is not None else None
     if own:
         return dict(own)
@@ -500,14 +516,16 @@ class Scenario:
     description: str = ""
     spec: dict[str, Any] | None = None                       # pedigree and path_model only
     generation_origin: dict[str, int] | None = None          # simulation only (defaults to generation 0)
+    equilibrium: dict[str, Any] | None = None                # simulation only: {from: t, tolerance?: {rel}}
 
     def __post_init__(self) -> None:
         if self.kind not in SCENARIO_KINDS:
             raise ValueError(f"scenario {self.name}: kind {self.kind!r} not in {SCENARIO_KINDS}")
         if self.kind in EXACT_SCENARIO_KINDS:
-            if self.profiles or self.replicates is not None or self.generation_origin is not None:
+            if self.profiles or self.replicates is not None or self.generation_origin is not None \
+                    or self.equilibrium is not None:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} is exact and takes no "
-                                 "profiles, replicates or generation_origin")
+                                 "profiles, replicates, generation_origin or equilibrium")
             if self.spec is None:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} needs a spec")
         else:
@@ -523,6 +541,28 @@ class Scenario:
                 raise ValueError(f"scenario {self.name}: generation_origin is {{phase: k}} or "
                                  f"{{generation: g}} with a non-negative integer, got {go!r}")
             self.generation_origin = dict(go)
+            if self.equilibrium is not None:
+                self.equilibrium = self._checked_equilibrium(self.equilibrium)
+
+    def _checked_equilibrium(self, eq: Any) -> dict[str, Any]:
+        """``{from: t}`` (document time, an integer) with an optional ``tolerance: {rel: r}``."""
+        if not isinstance(eq, Mapping) or "from" not in eq or set(eq) - {"from", "tolerance"}:
+            raise ValueError(f"scenario {self.name}: equilibrium is {{from: t}} (with an optional "
+                             f"tolerance: {{rel: r}}), got {eq!r}")
+        t = eq["from"]
+        if isinstance(t, bool) or not isinstance(t, int):
+            raise ValueError(f"scenario {self.name}: equilibrium.from is an integer generation in "
+                             f"document time, got {t!r}")
+        out: dict[str, Any] = {"from": int(t)}
+        if eq.get("tolerance") is not None:
+            tol = eq["tolerance"]
+            if not isinstance(tol, Mapping) or set(tol) != {"rel"} or isinstance(tol["rel"], bool) \
+                    or not isinstance(tol["rel"], (int, float)) or not tol["rel"] > 0:
+                raise ValueError(f"scenario {self.name}: equilibrium.tolerance is {{rel: r}} with "
+                                 f"r > 0 (the drift across the window as a fraction of the "
+                                 f"quantity), got {tol!r}")
+            out["tolerance"] = {"rel": float(tol["rel"])}
+        return out
 
     @property
     def per_profile(self) -> bool:
@@ -635,6 +675,8 @@ class Scenario:
         else:
             d = {"kind": self.kind, "profiles": jsonable(self.profiles), "replicates": self.replicates,
                  "generation_origin": dict(self.generation_origin)}
+            if self.equilibrium is not None:
+                d["equilibrium"] = jsonable(self.equilibrium)
         if self.description:
             d["description"] = self.description
         return d
@@ -643,7 +685,7 @@ class Scenario:
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> "Scenario":
         kind = d.get("kind", "simulation")
         if kind in EXACT_SCENARIO_KINDS:
-            bad = [k for k in ("profiles", "replicates", "generation_origin") if k in d]
+            bad = [k for k in ("profiles", "replicates", "generation_origin", "equilibrium") if k in d]
             if bad:
                 raise ValueError(f"scenario {name}: kind {kind!r} must not have {bad}")
             return cls(name, kind, description=d.get("description", ""),
@@ -651,7 +693,8 @@ class Scenario:
         if "spec" in d:
             raise ValueError(f"scenario {name}: kind {kind!r} must not have 'spec'")
         return cls(name, kind, dict(d.get("profiles") or {}), d.get("replicates", 1),
-                   d.get("description", ""), generation_origin=d.get("generation_origin"))
+                   d.get("description", ""), generation_origin=d.get("generation_origin"),
+                   equilibrium=d.get("equilibrium"))
 
 
 @dataclass

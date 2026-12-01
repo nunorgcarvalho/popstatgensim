@@ -362,7 +362,7 @@ def test_a_symbols_own_on_is_validated():
     t = translation(on_claim())
     for e in t.symbols:
         if e["id"] == "V_A":
-            e["on"] = {"generation": "eq"}
+            e["on"] = {"generation": "eq+1"}          # `eq` alone is the equilibrium window (design 4.5)
     assert "a generation is an integer, or a generation letter" in errors(t, TexDoc.from_text(TEX_TEXT))
     for e in t.symbols:
         if e["id"] == "V_A":
