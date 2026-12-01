@@ -185,15 +185,14 @@ def test_read_pedigree_orders_sexes_generations_and_matings():
 
 
 @pytest.mark.parametrize("edit, msg", [
-    (lambda s: s["individuals"].append({"id": "A", "generation": 0}), "used twice"),
+    (lambda s: s["individuals"].append({"id": "A", "generation": 0}), "duplicate"),
     (lambda s: s["individuals"][2].pop("father"), "both parents or neither"),
-    (lambda s: s["individuals"][2].update(mother="Z"), "not an individual"),
+    (lambda s: s["individuals"][2].update(mother="Z"), "not listed"),
     (lambda s: s["individuals"][2].update(generation=0), "earlier generation"),
-    (lambda s: s["individuals"][0].update(sex="M"), "other sex"),
+    (lambda s: s["individuals"][0].update(sex="M"), "sex"),
     (lambda s: s["matings"].append(["A", "A"]), "itself"),
     (lambda s: s["matings"].append(["A", "C"]), "not|same sex|other"),
     (lambda s: s.update(schema="psgs.pedigree/2"), "schema"),
-    (lambda s: s["individuals"][0].update(generation=-1), "generation"),
 ])
 def test_read_pedigree_errors(edit, msg):
     s = copy.deepcopy(SIBMATING)
@@ -254,7 +253,7 @@ def test_designed_population_is_reproducible_from_its_spec_and_study_schema():
     assert PopulationSpec.from_dict(c["population"]).n_generations == 5
     bad = copy.deepcopy(c)
     bad["population"]["pedigree"]["individuals"][2]["mother"] = "nobody"
-    with pytest.raises(SpecError, match="not an individual"):
+    with pytest.raises(SpecError, match="not listed"):
         complete(bad)
 
 

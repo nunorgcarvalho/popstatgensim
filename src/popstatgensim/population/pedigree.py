@@ -81,6 +81,7 @@ from ..theory.relatives import PathSignature, predicted_corr, predicted_cov, sig
 
 __all__ = ["Pedigree", "Path", "Chain", "Relationship", "CoalescencePath", "PEDIGREE_SCHEMA"]
 
+_SEX_CODES = {"F": 0, "f": 0, 0: 0, "M": 1, "m": 1, 1: 1}
 #: Schema tag of a hand-built pedigree spec (integration design, section 4.5).
 PEDIGREE_SCHEMA = "psgs.pedigree/1"
 
@@ -564,7 +565,9 @@ class Pedigree:
         matings with offspring are implied by the parents. Row ``k`` of the pedigree is the
         ``k``-th listed individual, and the ids become :attr:`labels`. Sex is known for
         parents only (mothers female, fathers male), so an id that is a mother in one row and
-        a father in another is an error.
+        a father in another is an error. An optional ``sex`` (``"F"``/``"M"``, or 0/1) per
+        individual sets the sex of an individual who is not a parent (and is checked against
+        the role of one who is).
         """
         if not isinstance(spec, Mapping):
             raise TypeError("a pedigree spec is a mapping (parsed JSON)")
@@ -581,7 +584,7 @@ class Pedigree:
         for k, row in enumerate(rows):
             if not isinstance(row, Mapping):
                 raise ValueError(f"individuals[{k}] is not a mapping")
-            extra = set(row) - {"id", "generation", "mother", "father"}
+            extra = set(row) - {"id", "generation", "mother", "father", "sex"}
             if extra:
                 raise ValueError(f"individuals[{k}]: unknown keys {sorted(extra)}")
             if "id" not in row or "generation" not in row:
@@ -616,6 +619,17 @@ class Pedigree:
         sex = np.full(n, -1, dtype=np.int8)
         sex[mother[mother >= 0]] = 0
         sex[father[father >= 0]] = 1
+        for k, row in enumerate(rows):
+            s = row.get("sex")
+            if s is None:
+                continue
+            if s not in _SEX_CODES:
+                raise ValueError(f"individual {row['id']!r}: sex must be 'F', 'M', 0 or 1, "
+                                 f"got {s!r}")
+            if sex[k] >= 0 and sex[k] != _SEX_CODES[s]:
+                raise ValueError(f"individual {row['id']!r}: sex {s!r} contradicts its role "
+                                 "as a parent")
+            sex[k] = _SEX_CODES[s]
         matings = spec.get("matings") or []
         pairs = []
         for k, m in enumerate(matings):
@@ -624,6 +638,8 @@ class Pedigree:
             for x in m:
                 if x not in index:
                     raise ValueError(f"matings[{k}]: {x!r} is not listed")
+            if m[0] == m[1]:
+                raise ValueError(f"matings[{k}]: an individual cannot mate with itself")
             pairs.append((index[m[0]], index[m[1]]))
         both_known = (mother >= 0) & (father >= 0)
         couples = np.column_stack([mother[both_known], father[both_known]])

@@ -8,7 +8,8 @@ offspring::
                      {"id": "C", "generation": 1, "mother": "A", "father": "B"}, ...],
      "matings": [["B", "D"]]}
 
-`read_pedigree` validates it and returns a `DesignedPedigree`: the individuals in the order of a
+`read_pedigree` parses it with `population.Pedigree.from_spec` (the one parser of the schema),
+adds what a population needs, and returns a `DesignedPedigree`: the individuals in the order of a
 population's global indices (every founder first, then each later generation in the order the spec
 lists it), with sexes and parent indices. `Population.from_pedigree` builds a population on it.
 
@@ -35,11 +36,10 @@ from typing import Any, Mapping
 import numpy as np
 
 from ..core.errors import SpecError
+from ..population.pedigree import PEDIGREE_SCHEMA, Pedigree
 
 __all__ = ["PEDIGREE_SCHEMA", "DesignedPedigree", "read_pedigree"]
 
-PEDIGREE_SCHEMA = "psgs.pedigree/1"
-_SEX = {"F": 0, "f": 0, 0: 0, "M": 1, "m": 1, 1: 1}
 
 
 @dataclass(frozen=True)
@@ -54,6 +54,7 @@ class DesignedPedigree:
     mother, father : (n,) int64, global indices (-1 for founders)
     matings : (u, 2) int64, ``(mother, father)`` of each childless mating
     spec : dict, the normalized spec (`to_dict`)
+    pedigree : `population.Pedigree`, the same pedigree in the spec's own order
     """
 
     ids: tuple[str, ...]
@@ -63,6 +64,7 @@ class DesignedPedigree:
     father: np.ndarray
     matings: np.ndarray
     spec: dict
+    pedigree: Pedigree | None = None
 
     @property
     def n(self) -> int:
@@ -89,78 +91,29 @@ class DesignedPedigree:
         return self.spec
 
 
-def _fail(msg: str):
-    raise SpecError(f"pedigree: {msg}")
-
-
 def read_pedigree(spec: Mapping | DesignedPedigree) -> DesignedPedigree:
-    """Validate a ``psgs.pedigree/1`` spec and return it as a `DesignedPedigree`."""
+    """Parse a ``psgs.pedigree/1`` spec (`Pedigree.from_spec`) and return it as a `DesignedPedigree`."""
     if isinstance(spec, DesignedPedigree):
         return spec
-    if not isinstance(spec, Mapping):
-        _fail(f"expected a mapping, got {type(spec).__name__}")
-    if spec.get("schema", PEDIGREE_SCHEMA) != PEDIGREE_SCHEMA:
-        _fail(f"schema {spec['schema']!r} is not {PEDIGREE_SCHEMA!r}")
-    rows = spec.get("individuals")
-    if not isinstance(rows, (list, tuple)) or not rows:
-        _fail("'individuals' must be a non-empty list")
-    ids: list[str] = []
-    gen: list[int] = []
-    par: list[tuple[str | None, str | None]] = []
-    sex: list[int | None] = []
-    for i, r in enumerate(rows):
-        if not isinstance(r, Mapping) or "id" not in r:
-            _fail(f"individuals[{i}] needs an 'id'")
-        name = str(r["id"])
-        if name in ids:
-            _fail(f"individuals[{i}]: the id {name!r} is used twice")
-        g = r.get("generation")
-        if isinstance(g, bool) or not isinstance(g, (int, np.integer)) or g < 0:
-            _fail(f"individuals[{i}] ({name!r}): 'generation' must be an int >= 0, got {g!r}")
-        m, f = r.get("mother"), r.get("father")
-        if (m is None) != (f is None):
-            _fail(f"individuals[{i}] ({name!r}): give both parents or neither")
-        s = r.get("sex")
-        if s is not None and s not in _SEX:
-            _fail(f"individuals[{i}] ({name!r}): sex must be 'F', 'M', 0 or 1, got {s!r}")
-        ids.append(name)
-        gen.append(int(g))
-        par.append((None if m is None else str(m), None if f is None else str(f)))
-        sex.append(None if s is None else _SEX[s])
-    pos = {n: i for i, n in enumerate(ids)}
-    for i, (m, f) in enumerate(par):
-        for role, p in (("mother", m), ("father", f)):
-            if p is None:
-                continue
-            if p not in pos:
-                _fail(f"{ids[i]!r}: {role} {p!r} is not an individual")
-            if gen[pos[p]] >= gen[i]:
-                _fail(f"{ids[i]!r}: {role} {p!r} must be in an earlier generation")
-    # roles fix sexes
-    sexes = list(sex)
+    try:
+        ped = Pedigree.from_spec(spec)
+        return _designed(ped, spec)
+    except SpecError:
+        raise
+    except (ValueError, TypeError) as e:
+        raise SpecError(f"pedigree: {e}") from None
 
-    def assign(name: str, s: int, what: str) -> None:
-        j = pos[name]
-        if sexes[j] is not None and sexes[j] != s:
-            _fail(f"{name!r} is {what} but has the other sex")
-        sexes[j] = s
 
-    for m, f in par:
-        if m is not None:
-            assign(m, 0, "a mother")
-            assign(f, 1, "a father")
-    mat = spec.get("matings") or []
-    pairs: list[tuple[str, str]] = []
-    for k, e in enumerate(mat):
-        if not isinstance(e, (list, tuple)) or len(e) != 2:
-            _fail(f"matings[{k}] must be a pair of ids")
-        a, b = str(e[0]), str(e[1])
-        for x in (a, b):
-            if x not in pos:
-                _fail(f"matings[{k}]: {x!r} is not an individual")
-        if a == b:
-            _fail(f"matings[{k}]: an individual cannot mate with itself")
-        sa, sb = sexes[pos[a]], sexes[pos[b]]
+def _designed(ped: Pedigree, raw: Mapping) -> DesignedPedigree:
+    ids = ped.labels
+    n = ped.n
+    if np.any((ped.mother >= 0) != (ped.father >= 0)):
+        raise SpecError("pedigree: give both parents or neither")
+    sexes = [None if s < 0 else int(s) for s in ped.sex]
+    pairs: list[tuple[int, int]] = []
+    for k, (a_id, b_id) in enumerate(ped.to_spec().get("matings", [])):
+        a, b = ped.index(a_id), ped.index(b_id)
+        sa, sb = sexes[a], sexes[b]
         if sa is None and sb is None:
             sa, sb = 0, 1
         elif sa is None:
@@ -168,21 +121,17 @@ def read_pedigree(spec: Mapping | DesignedPedigree) -> DesignedPedigree:
         elif sb is None:
             sb = 1 - sa
         if sa == sb:
-            _fail(f"matings[{k}]: {a!r} and {b!r} have the same sex")
-        assign(a, sa, "in a mating")
-        assign(b, sb, "in a mating")
+            raise SpecError(f"pedigree: matings[{k}]: {a_id!r} and {b_id!r} have the same sex")
+        sexes[a], sexes[b] = sa, sb
         pairs.append((a, b) if sa == 0 else (b, a))
-    # population generations
-    pgen = [0] * len(ids)
-    order = sorted(range(len(ids)), key=lambda i: gen[i])
-    for i in order:
-        m, f = par[i]
-        if m is not None:
-            pgen[i] = 1 + max(pgen[pos[m]], pgen[pos[f]])
+    # population generations: founders 0, every other individual one past its latest parent
+    pgen = [0] * n
+    for i in sorted(range(n), key=lambda i: ped.generation[i]):
+        if ped.mother[i] >= 0:
+            pgen[i] = 1 + max(pgen[ped.mother[i]], pgen[ped.father[i]])
     # global order: founders (spec order), then each generation (spec order)
-    glob = sorted(range(len(ids)), key=lambda i: (pgen[i], i))
+    glob = sorted(range(n), key=lambda i: (pgen[i], i))
     new = {old: j for j, old in enumerate(glob)}
-    n = len(ids)
     s_out = np.zeros(n, np.int8)
     toggle = 0
     for j, old in enumerate(glob):
@@ -193,23 +142,14 @@ def read_pedigree(spec: Mapping | DesignedPedigree) -> DesignedPedigree:
         s_out[j] = s
     mo = np.full(n, -1, np.int64)
     fa = np.full(n, -1, np.int64)
-    for old, (m, f) in enumerate(par):
-        if m is not None:
-            mo[new[old]], fa[new[old]] = new[pos[m]], new[pos[f]]
-    g_out = np.array([pgen[o] for o in glob], np.int64)
-    mt = np.array([(new[pos[m]], new[pos[f]]) for m, f in pairs], np.int64).reshape(-1, 2)
-    names = tuple(ids[o] for o in glob)
-    norm = {"schema": PEDIGREE_SCHEMA,
-            "individuals": [_row(ids[i], gen[i], par[i], sex[i]) for i in range(n)],
-            "matings": [[str(a), str(b)] for a, b in (map(str, e) for e in mat)]}
-    return DesignedPedigree(ids=names, sex=s_out, generation=g_out, mother=mo, father=fa,
-                            matings=mt, spec=norm)
-
-
-def _row(name: str, g: int, parents: tuple, sex: Any) -> dict:
-    out: dict[str, Any] = {"id": name, "generation": g}
-    if parents[0] is not None:
-        out["mother"], out["father"] = parents
-    if sex is not None:
-        out["sex"] = "F" if sex == 0 else "M"
-    return out
+    for old in range(n):
+        if ped.mother[old] >= 0:
+            mo[new[old]], fa[new[old]] = new[int(ped.mother[old])], new[int(ped.father[old])]
+    mt = np.array([(new[m], new[f]) for m, f in pairs], np.int64).reshape(-1, 2)
+    norm = ped.to_spec()
+    for row, src in zip(norm["individuals"], raw["individuals"]):
+        if src.get("sex") is not None:
+            row["sex"] = "F" if ped.sex[ped.index(row["id"])] == 0 else "M"
+    return DesignedPedigree(ids=tuple(ids[o] for o in glob), sex=s_out,
+                            generation=np.array([pgen[o] for o in glob], np.int64),
+                            mother=mo, father=fa, matings=mt, spec=norm, pedigree=ped)

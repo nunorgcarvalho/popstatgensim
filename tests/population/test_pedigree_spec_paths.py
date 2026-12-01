@@ -53,7 +53,7 @@ def _spec(rows, **kw):
     ({"schema": "psgs.pedigree/2", "individuals": [{"id": "A", "generation": 0}]}, "schema"),
     (_spec([]), "non-empty"),
     (_spec([{"id": "A", "generation": 0}], extra=1), "unknown keys"),
-    (_spec([{"id": "A", "generation": 0, "sex": 0}]), "unknown keys"),
+    (_spec([{"id": "A", "generation": 0, "height": 0}]), "unknown keys"),
     (_spec([{"id": "A"}]), "needs 'id' and 'generation'"),
     (_spec([{"id": 3, "generation": 0}]), "non-empty string"),
     (_spec([{"id": "A", "generation": 0.5}]), "integer"),
