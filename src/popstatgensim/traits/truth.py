@@ -5,7 +5,7 @@ unless genic variances at the individuals' current frequencies are asked for) an
 :class:`Truth` record. The common questions are one attribute (and key) away::
 
     t = realized.truth(values, individuals)
-    t.h2["edu"]                      # true h2: Var(g) / Var(latent)
+    t.h2["edu"]                      # true narrow-sense h2: Var(g_add) / Var(latent)
     t.var_A_direct["edu"]            # realized variance of the direct additive components
     t.genic["edu.A"]                 # genic variance sum 2 p0 (1 - p0) b^2 of one component
     t.rg["edu", "income"]            # genetic correlation (either order)
@@ -19,24 +19,28 @@ Definitions
 - ``latent`` is the sum of a trait's components (its ``liability`` with a link; ``y`` itself
   otherwise). Shares are of ``Var(latent)``, and ``sum(share) + sum(cov_share) = 1`` exactly
   for each trait.
-- ``g`` of a trait is the additive genetic value of the individual's own genotype: its
-  ``Additive`` components plus ``coef`` times the ``g`` (or additive component) of every
-  ``Causal`` source, recursively. ``h2 = Var(g) / Var(latent)``; ``h2_direct`` uses the
-  trait's own ``Additive`` components only. Parental genetic effects and transmission are
-  indirect (they act through the parents' genotypes or phenotypes) and are not part of
-  ``g``; neither are interactions, nor anything read through a nonlinear link.
+- ``g`` of a trait is the genetic value of the individual's own genotype, whatever its form
+  (D-0038): the sum of its components tagged ``in_g`` (``Additive``, ``Dominance``, and an
+  ``Interaction`` or ``Causal`` whose inputs are all functions of the own genotype; see
+  :func:`~popstatgensim.traits.components.base.g_components`), plus ``coef`` times the same of
+  every ``Causal`` source, recursively. Parental genetic effects and transmission act through
+  relatives and are not part of ``g``; neither is anything read through a nonlinear link.
+- ``g_add`` is the additive part of ``g``: its ``Additive`` components (through ``Causal``
+  weights). The per-allele effects (``effects_A``), the genic variances and ``rg`` describe
+  ``g_add``. ``h2 = Var(g_add) / Var(latent)`` (narrow sense), ``h2_direct`` uses the trait's own
+  ``Additive`` components only, and ``H2 = Var(g) / Var(latent)`` (broad sense).
 - ``e`` of a trait is its latent value minus ``g`` (``e := latent - g``, before any link), so
   ``latent = g + e`` holds by construction (psgw's ``eq:additive-pheno-y``). It therefore holds
-  everything that is not the additive value of the own genotype: environmental, covariate and
-  transmission components, parental genetic effects, dominance and interactions. Whether ``e``
-  is a function of environmental information only is a property of the architecture (checked
-  by the structural predicates), not of this label.
-- ``D_total`` is the same for ``Dominance``; ``H2 = Var(g + D_total) / Var(latent)``.
+  everything that is not a function of the own genotype: environmental, covariate and
+  transmission components, parental (indirect) genetic effects, and interactions with an
+  environmental component. Whether ``e`` is a function of environmental information only is a
+  property of the architecture (checked by the structural predicates), not of this label.
+- ``D_total`` is the same for ``Dominance`` (a part of ``g``, not of ``g_add``).
 - ``genic`` variances are ``sum_j v_j b_j^2`` with the component's genic weight ``v_j``
   (``2 p (1 - p)`` for additive effects) at ``p0`` or, with ``current_freq=True``, at the
   individuals' allele frequencies; ``genic_var_A`` is that of ``g``'s per-allele effects.
   They use the realized per-allele effects, before any ``pin`` rescaling.
-- ``rg`` is the realized correlation of two traits' ``g``; ``rg_genic`` the correlation
+- ``rg`` is the realized correlation of two traits' ``g_add``; ``rg_genic`` the correlation
   of their per-allele effects weighted by ``2 p0 (1 - p0)``.
 - ``relatives[class][label]`` is the correlation of a value between members of the pairs of a
   relationship class (``"mates"`` gives mates), from a ``Pedigree``; symmetric classes use
@@ -51,11 +55,11 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from ..core.errors import MissingDataError
-from .components.base import LIABILITY, parse_ref
+from .components.base import LIABILITY, g_components, parse_ref
 from .components.genetic import Additive, Dominance
 from .components.relational import Causal
 
-__all__ = ["Truth", "PairDict", "truth", "additive_parts", "additive_effects"]
+__all__ = ["Truth", "PairDict", "truth", "additive_parts", "additive_effects", "g_parts"]
 
 class PairDict(dict):
     """A dict keyed by pairs ``(a, b)`` in which ``(b, a)`` finds the same entry."""
@@ -97,16 +101,16 @@ class Truth:
     Per-trait dicts are keyed by trait name, per-component dicts by ``"trait.component"``, and
     pair dicts (:class:`PairDict`) by a pair of either, in either order.
 
-    ``effects_A[trait]`` is ``(sites, b)``: the per-allele effects of the trait's ``g``
+    ``effects_A[trait]`` is ``(sites, b)``: the per-allele effects of the trait's ``g_add``
     (int64 global sites, float64 effects per copy of allele ``"A"``, on the trait's scale), so
-    ``g = sum_j b_j (x_j - 2 p0_j)``. ``p0`` is the (M,) reference frequency vector those
+    ``g_add = sum_j b_j (x_j - 2 p0_j)``. ``p0`` is the (M,) reference frequency vector those
     values are centered on (the realized architecture's array, not a copy).
     """
 
     n: int
     generations: list[int]
     traits: list[str]
-    labels: list[str]                  # columns of cov: components, liability, g, e, y (= "t")
+    labels: list[str]                  # columns of cov: components, liability, g, g_add, e, y (= "t")
     cov: np.ndarray                    # (L, L), ddof=0
     mean: dict[str, float]
     var: dict[str, float]              # label -> variance
@@ -116,13 +120,14 @@ class Truth:
     cov_share: PairDict                # ("t.c1", "t.c2") -> 2 Cov / Var(latent)
     h2: dict[str, float]
     h2_direct: dict[str, float]
-    H2: dict[str, float]
-    var_A: dict[str, float]            # Var(g)
+    H2: dict[str, float]               # Var(g) / Var(latent)
+    var_A: dict[str, float]            # Var(g_add)
+    var_g: dict[str, float]            # Var(g)
     var_A_direct: dict[str, float]     # Var(own Additive components)
     var_D: dict[str, float]            # Var(D_total)
     genic: dict[str, float]            # "t.c" -> genic variance at p0 (genetic components)
-    genic_var_A: dict[str, float]      # trait -> genic variance of g at p0
-    rg: PairDict                       # (t1, t2) -> Corr(g_1, g_2)
+    genic_var_A: dict[str, float]      # trait -> genic variance of g_add at p0
+    rg: PairDict                       # (t1, t2) -> Corr(g_add_1, g_add_2)
     rg_genic: PairDict                 # (t1, t2) -> genic correlation at p0
     pinned: list[str]
     effects: dict[str, tuple[np.ndarray, np.ndarray]] = field(repr=False)
@@ -141,7 +146,7 @@ class Truth:
             return self.cov / np.outer(sd, sd)
 
     def covariance(self, a: str, b: str) -> float:
-        """Cov of two labels (``"t.c"``, ``"t.g"``, ``"t.liability"`` or ``"t"`` for y)."""
+        """Cov of two labels (``"t.c"``, ``"t.g"``, ``"t.g_add"``, ``"t.liability"`` or ``"t"`` for y)."""
         return float(self.cov[self.labels.index(a), self.labels.index(b)])
 
     def to_dict(self, effects: bool = False) -> dict:
@@ -167,9 +172,14 @@ def _resolve_individuals(table, individuals) -> np.ndarray:
     return a.astype(np.int64).reshape(-1)
 
 
+def _in_g(arch) -> set:
+    return g_components({t.name: list(t.components) for t in arch.traits},
+                        {t.name: t.link for t in arch.traits})
+
+
 def _linear_parts(arch, ref: str, kind) -> dict[str, float]:
-    """Weights of the ``kind`` leaf components (a class or tuple of classes, e.g. Additive or
-    Dominance) making up ``ref`` linearly."""
+    """Weights of the leaf components making up ``ref`` linearly. ``kind`` is a class or tuple of
+    classes (e.g. Additive or Dominance), or a set of ``(trait, component)`` pairs (``in_g``)."""
     t, c = parse_ref(ref)
     trait = arch[t]
     if c is None and trait.link is not None:
@@ -181,11 +191,11 @@ def _linear_parts(arch, ref: str, kind) -> dict[str, float]:
                 out[k] = out.get(k, 0.0) + w
         return out
     comp = trait.component(c)
-    if isinstance(comp, kind):
-        return {ref: 1.0}
     if isinstance(comp, Causal):
         return {k: comp.coef * w for k, w in _linear_parts(arch, comp.source, kind).items()}
-    return {}
+    if isinstance(kind, (set, frozenset)):
+        return {ref: 1.0} if (t, c) in kind else {}
+    return {ref: 1.0} if isinstance(comp, kind) else {}
 
 
 def _combined_effects(realized, weights: dict[str, float]) -> tuple[np.ndarray, np.ndarray]:
@@ -201,12 +211,17 @@ def _combined_effects(realized, weights: dict[str, float]) -> tuple[np.ndarray, 
 
 
 def additive_parts(arch, trait: str) -> dict[str, float]:
-    """``{"t.c": weight}``: the additive components whose weighted sum is ``g`` of ``trait``."""
+    """``{"t.c": weight}``: the additive components whose weighted sum is ``g_add`` of ``trait``."""
     return _linear_parts(arch, f"{trait}.{LIABILITY}", Additive)
 
 
+def g_parts(arch, trait: str) -> dict[str, float]:
+    """``{"t.c": weight}``: the ``in_g`` components whose weighted sum is ``g`` of ``trait``."""
+    return _linear_parts(arch, f"{trait}.{LIABILITY}", _in_g(arch))
+
+
 def additive_effects(realized, trait: str) -> tuple[np.ndarray, np.ndarray]:
-    """``(sites, b)``: per-allele effects of ``g`` of ``trait`` (``Truth.effects_A[trait]``)."""
+    """``(sites, b)``: per-allele effects of ``g_add`` of ``trait`` (``Truth.effects_A[trait]``)."""
     return _combined_effects(realized, additive_parts(realized.spec, trait))
 
 
@@ -294,7 +309,8 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
         return out
 
     labels, cols = [], []
-    add_w, dom_w, direct_w = {}, {}, {}
+    add_w, dom_w, direct_w, g_w = {}, {}, {}, {}
+    in_g = _in_g(arch)
     for t in scope:
         tr = arch[t]
         for c in tr.components:
@@ -306,10 +322,14 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
         add_w[t] = _linear_parts(arch, f"{t}.{LIABILITY}", Additive)
         dom_w[t] = _linear_parts(arch, f"{t}.{LIABILITY}", Dominance)
         direct_w[t] = {f"{t}.{c.name}": 1.0 for c in tr.components if isinstance(c, Additive)}
+        g_w[t] = _linear_parts(arch, f"{t}.{LIABILITY}", in_g)
+        g_col = combine(g_w[t])
         labels.append(f"{t}.g")
+        cols.append(g_col)
+        labels.append(f"{t}.g_add")
         cols.append(combine(add_w[t]))
         labels.append(f"{t}.e")
-        cols.append(value(f"{t}.{LIABILITY}" if tr.link is not None else t) - cols[-1])
+        cols.append(value(f"{t}.{LIABILITY}" if tr.link is not None else t) - g_col)
         labels.append(t)
         cols.append(value(t))
     x = np.column_stack(cols)
@@ -320,7 +340,7 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
     var = {lab: float(cov[i, i]) for i, lab in enumerate(labels)}
 
     var_y, var_latent, share, cov_share = {}, {}, {}, PairDict()
-    h2, h2_direct, H2, var_A, var_A_direct, var_D = {}, {}, {}, {}, {}, {}
+    h2, h2_direct, H2, var_A, var_g, var_A_direct, var_D = {}, {}, {}, {}, {}, {}, {}
     for t in scope:
         tr = arch[t]
         comps = [f"{t}.{c.name}" for c in tr.components]
@@ -331,7 +351,7 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
             share[a] = _ratio(var[a], vl)
             for b in comps[i + 1:]:
                 cov_share[(a, b)] = _ratio(2.0 * float(cov[pos[a], pos[b]]), vl)
-        a_tot = xc[:, pos[f"{t}.g"]]
+        a_tot = xc[:, pos[f"{t}.g_add"]]
         d_tot = combine(dom_w[t])
         d_tot = d_tot - d_tot.mean()
         a_dir = combine(direct_w[t])
@@ -340,7 +360,8 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
         var_A_direct[t] = float(np.var(a_dir))
         h2[t] = _ratio(var_A[t], vl)
         h2_direct[t] = _ratio(var_A_direct[t], vl)
-        H2[t] = _ratio(float((a_tot + d_tot) @ (a_tot + d_tot)) / ind.size, vl)
+        var_g[t] = var[f"{t}.g"]
+        H2[t] = _ratio(var_g[t], vl)
 
     p0 = realized.p0
     genetic = [lab for lab in realized.genetic_labels if parse_ref(lab)[0] in scope]
@@ -370,7 +391,7 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
     rg, rg_genic = PairDict(), PairDict()
     for i, t1 in enumerate(scope):
         for t2 in scope[i + 1:]:
-            a1, a2 = pos[f"{t1}.g"], pos[f"{t2}.g"]
+            a1, a2 = pos[f"{t1}.g_add"], pos[f"{t2}.g_add"]
             rg[(t1, t2)] = _ratio(float(cov[a1, a2]), math.sqrt(cov[a1, a1] * cov[a2, a2]))
             (s1, b1), (s2, b2) = tot[t1], tot[t2]
             u = np.union1d(s1, s2)
@@ -401,7 +422,7 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
     return Truth(n=int(ind.size), generations=generations, traits=scope, labels=labels, cov=cov,
                  mean={lab: float(mu[i]) for i, lab in enumerate(labels)}, var=var,
                  var_y=var_y, var_latent=var_latent, share=share, cov_share=cov_share, h2=h2,
-                 h2_direct=h2_direct, H2=H2, var_A=var_A, var_A_direct=var_A_direct, var_D=var_D,
+                 h2_direct=h2_direct, H2=H2, var_A=var_A, var_g=var_g, var_A_direct=var_A_direct, var_D=var_D,
                  genic=genic, genic_var_A=genic_var_A, rg=rg, rg_genic=rg_genic,
                  pinned=[p for p in realized.pinned if parse_ref(p)[0] in scope],
                  effects=effects, genic_current=genic_current,

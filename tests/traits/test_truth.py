@@ -61,17 +61,21 @@ def test_moments_and_shares(evaluated):
     t = real.truth(pop.values)                                       # default: latest generation
     ind = last(pop)
     assert t.n == N0 and t.generations == [2] and t.traits == ["edu", "dis", "income"]
-    cols = np.column_stack([val(pop, lab, ind) if not lab.endswith((".g", ".e")) else
+    derived = (".g", ".g_add", ".e")
+    cols = np.column_stack([val(pop, lab, ind) if not lab.endswith(derived) else
                             np.zeros(N0) for lab in t.labels])
     for i, lab in enumerate(t.labels):
-        if not lab.endswith((".g", ".e")):
+        if not lab.endswith(derived):
             assert np.isclose(t.var[lab], np.var(cols[:, i]))
             assert np.isclose(t.mean[lab], cols[:, i].mean())
-    # e := latent - g: everything but the own additive value, parental genetic and dominance
-    # components included
-    e_edu = sum(val(pop, f"edu.{c}", ind) for c in ("A_par", "VT", "C_sibship", "D", "E"))
+    # g is the genetic value of the own genotype (D-0038): additive plus dominance; e := latent - g
+    # is the rest, parental (indirect) genetic components included
+    e_edu = sum(val(pop, f"edu.{c}", ind) for c in ("A_par", "VT", "C_sibship", "E"))
+    g_edu = val(pop, "edu.A", ind) + val(pop, "edu.D", ind)
     assert np.isclose(t.var["edu.e"], np.var(e_edu))
-    assert np.allclose(val(pop, "edu", ind), val(pop, "edu.A", ind) + e_edu)
+    assert np.isclose(t.var["edu.g"], np.var(g_edu))
+    assert np.isclose(t.var["edu.g_add"], np.var(val(pop, "edu.A", ind)))
+    assert np.allclose(val(pop, "edu", ind), g_edu + e_edu)
     e_dis = val(pop, "dis.liability", ind) - val(pop, "dis.A", ind)
     assert np.isclose(t.var["dis.e"], np.var(e_dis))
     i, j = t.labels.index("edu.A"), t.labels.index("edu.VT")
@@ -100,13 +104,17 @@ def test_h2_follows_causal_paths(evaluated):
     # income: own A + 0.3 x edu's additive value + 0.2 x dis's (via the liability; the 0/1 y adds none)
     g_total = a_inc + 0.3 * a_edu + 0.2 * a_dis
     assert np.isclose(t.var_A["income"], np.var(g_total))
-    assert np.isclose(t.covariance("income.g", "income.g"), np.var(g_total))
+    assert np.isclose(t.covariance("income.g_add", "income.g_add"), np.var(g_total))
+    d_edu = val(pop, "edu.D", ind)
+    # g also holds dominance, here that of edu passed through the causal path
+    assert np.isclose(t.covariance("income.g", "income.g"), np.var(g_total + 0.3 * d_edu))
     assert np.isclose(t.h2["income"], np.var(g_total) / t.var_latent["income"])
     assert np.isclose(t.h2_direct["income"], np.var(a_inc) / t.var_latent["income"])
     assert np.isclose(t.var_A_direct["edu"], np.var(a_edu)) and np.isclose(t.var_A["edu"], np.var(a_edu))
     d = val(pop, "edu.D", ind)
     assert np.isclose(t.var_D["edu"], np.var(d))
-    assert np.isclose(t.H2["edu"], np.var(a_edu + d) / t.var_latent["edu"])
+    assert np.isclose(t.H2["edu"], np.var(a_edu + d) / t.var_latent["edu"])       # Var(g) / Var(latent)
+    assert np.isclose(t.var_g["edu"], np.var(a_edu + d))
     assert np.isclose(t.var_D["income"], 0.3**2 * np.var(d))           # dominance passes through too
     assert np.isclose(t.h2["dis"], np.var(a_dis) / t.var["dis.liability"])
 

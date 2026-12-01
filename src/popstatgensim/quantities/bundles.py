@@ -18,7 +18,8 @@ always returned, with its printed table:
 Value labels
 ------------
 Functions taking ``values`` accept, per trait: ``"y"`` (the observed value), ``"g"`` (the
-additive value of the individual's own genotype, as in `traits.Truth`), ``"e"`` (``latent -
+genetic value of the individual's own genotype, additive, dominance and gene-by-gene
+interaction, as in `traits.Truth`), ``"g_add"`` (its additive part), ``"e"`` (``latent -
 g``), any component name of the trait (``"A"``, ``"E"``, ``"VT"``, ...), ``"liability"``, or
 ``"trait.component"`` for another trait. Variances and covariances are population moments
 (``ddof=0``).
@@ -283,7 +284,7 @@ def segregation_variance(pop, trait: str, *, value: str = "g", generation: int =
     pop : Population
     trait : str
     value : str
-        Value label (default ``"g"``, the additive genetic value).
+        Value label (default ``"g"``, the genetic value of the own genotype).
     generation : int
         Offspring generation (default the latest); or give ``individuals``.
     individuals : array of global indices, optional
@@ -334,14 +335,15 @@ class AMMeasurements:
     n : int
         Individuals measured.
     V_A : float
-        ``Var(g)``: the realized additive variance, what the writeup predicts.
+        ``Var(g)``: the realized variance of the genetic value of the own genotype (the additive
+        variance when the trait has only additive genetic components), what the writeup predicts.
     V_Y : float
         ``Var(y)``.
     h2 : float
         ``V_A / V_Y`` (absorbs the realized genetic-environmental covariance).
     V_E : float
         ``Var(e)``, ``e = latent - g`` (``Var(y - g)`` for a trait without a link): everything
-        that is not the additive value of the own genotype (parental genetic effects,
+        that is not a function of the own genotype (parental genetic effects,
         transmission, groups, noise).
     h2_cov_free : float
         ``V_A / (V_A + V_E)``, the writeup's definition under its ``GE-indep`` assumption
@@ -700,7 +702,7 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
         ``"parent_offspring"``, ...), or `theory.relatives.PathSignature` values. Default
         `DEFAULT_KINDS`.
     values : sequence of value labels
-        Default ``("y", "g")``: the phenotype and the additive genetic value. Any component name
+        Default ``("y", "g")``: the phenotype and the genetic value of the own genotype. Any component name
         works for the simulated moments.
     theory : mapping, optional
         Inputs of the prediction to use instead of the measured ones: any of ``V_A``, ``V_Y``,

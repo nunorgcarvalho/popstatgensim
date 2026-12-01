@@ -41,9 +41,13 @@ Trait predicates are written against the tags every component declares
 information flows through the references a component makes (``Causal``, ``Transmission``,
 ``Interaction``, ``Group(corr_with=...)``), so each component is resolved, to a fixed point, to
 the kinds of information it carries (genetic, environmental) and whether its own-genotype part is
-linear. The value label ``e`` is ``y - g`` with ``g`` the components tagged ``in_g``, so ``e`` is a
-function of environmental information only exactly when no component outside ``g`` carries
-genetic information.
+linear. The value label ``g`` is the genetic value of the individual's own genotype (D-0038): the
+sum of the components that are functions of the own genotype only (``in_g``: ``Additive``,
+``Dominance``, and a ``Causal`` or ``Interaction`` all of whose inputs are in ``g``), and ``e`` is
+``y - g``. So ``e`` is a function of environmental information only exactly when no component
+outside ``g`` carries genetic information, which is what an indirect genetic effect or a
+gene-by-environment interaction breaks (the gene-environment independence boxes), while
+``Additive-phenotype`` is broken only by a gene-by-environment interaction or a link.
 """
 
 from __future__ import annotations
@@ -470,6 +474,7 @@ class _Comp:
     info: set = field(default_factory=set)
     genome: set = field(default_factory=set)       # own | parental | group
     nonlinear: bool = False
+    in_g: bool = False        # a function of the own genotype only: summed into g
 
     @property
     def key(self) -> tuple[str, str]:
@@ -481,7 +486,7 @@ class _Traits:
 
     def __init__(self, study: Mapping):
         from ..traits.components import Component        # lazy: keeps `checks` import-light
-        from ..traits.components.base import LIABILITY, parse_ref
+        from ..traits.components.base import LIABILITY, g_components, parse_ref
 
         self.links = {}
         self.comps: list[_Comp] = []
@@ -510,6 +515,9 @@ class _Traits:
                         raise PredicateError(f"{c.path} reads {ref!r}: no such component")
                 c.refs.append((srcs, when, ref))
         self._resolve()
+        in_g = g_components({t: [c.comp for c in cs] for t, cs in self.by_trait.items()}, self.links)
+        for c in self.comps:
+            c.in_g = c.key in in_g
 
     def _resolve(self) -> None:
         for c in self.comps:
@@ -575,14 +583,16 @@ def _no_link(study, trait=None):
 def _e_environmental(study, trait=None):
     """``e = y - g`` is a function of environmental information only.
 
-    Violated by every component outside ``g`` that carries genetic information: ``Dominance``,
-    ``ParentalGenetic``, an ``Interaction`` or ``Causal`` on genetic values, a ``Transmission``
-    of a value with a genetic part, a ``Group`` loaded on a genetic value.
+    Violated by every component outside ``g`` that carries genetic information: a
+    ``ParentalGenetic`` (an indirect genetic effect), a gene-by-environment ``Interaction`` or a
+    ``Causal`` on a value that is not a pure genotype function, a ``Transmission`` of a value with
+    a genetic part, a ``Group`` loaded on a genetic value. ``Dominance`` and gene-by-gene
+    ``Interaction`` are part of ``g`` and do not violate it.
     """
     T = _Traits(study)
     items = []
     for c in T.select(trait):
-        if c.tags.in_g or _G not in c.info:
+        if c.in_g or _G not in c.info:
             continue
         how = ("is a genetic component outside g, so its value is part of e" if c.tags.role == "genetic"
                else "reads a value that carries genetic information, so its value (part of e) does too")
@@ -592,8 +602,14 @@ def _e_environmental(study, trait=None):
 
 @named("trait.is_additive_phenotype")
 def _additive_phenotype(study, trait=None):
-    """``y = g + e`` with ``g`` genetic and ``e`` environmental only, and no link (box A1)."""
-    parts = [_no_link(study, trait), _e_environmental(study, trait)]
+    """``y = g + e`` with no link and no gene-by-environment interaction (box A1, D-0038).
+
+    ``g`` is the genetic value of the own genotype, dominance and gene-by-gene interaction
+    included, and ``e = y - g`` is everything else, so neither dominance, gene-by-gene
+    interaction, nor an indirect genetic effect (which bears on the GE-independence boxes, via
+    ``trait.e_is_environmental``) breaks it.
+    """
+    parts = [_no_link(study, trait), _no_gxe(study, trait)]
     return _bad([b for o in parts for b in o.because])
 
 
@@ -657,7 +673,7 @@ def _env_indep_genetics(study, trait=None):
     items = list(_e_environmental(study, trait).because)
     structured = _deme_structure(study)
     for c in T.select(trait):
-        if c.tags.in_g or c.tags.role == "genetic":
+        if c.in_g or c.tags.role == "genetic":
             continue
         if "deme" in c.tags.reads and structured:
             items.append(_item(c.path, _kind(c), "reads the deme and the demes differ in allele "
@@ -679,7 +695,7 @@ def _env_independent(study, trait=None):
     T = _Traits(study)
     items = []
     for c in T.select(trait):
-        if c.tags.in_g:
+        if c.in_g:
             continue
         other = sorted(c.tags.reads - {"noise"})
         if other:

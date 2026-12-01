@@ -120,7 +120,7 @@ def eo_am(genotypes, weights, *, adjust_pcs: int = 0, even_against_odd: bool = T
         Regress the even-chromosome score on the odd one (default) or the reverse.
     trait : str, optional
         With a cohort: also report the truth ``theta`` = correlation between the parts of the
-        trait's true additive value (``g``) on odd and on even chromosomes, in the same
+        trait's true additive value (``g_add``) on odd and on even chromosomes, in the same
         individuals. A noisy score estimates an attenuated version of that (each score's
         correlation with its true part enters), so expect ``theta`` below the truth by the
         scores' accuracy.
