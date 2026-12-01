@@ -374,7 +374,9 @@ def r8_world(slopes, sds, units, flat_site=None):
             for o in "mp":
                 for s, b in enumerate(slopes):
                     b = float("nan") if s == flat_site else b + rng.normal(0, 1e-4)
-                    labels += [[o, s, "intercept"], [o, s, "x_m[u] + x_p[u]"]]
+                    # the quantity API labels a coefficient by its regressor at the origin
+                    role = "mother" if o == "m" else "father"
+                    labels += [[o, s, "intercept"], [o, s, f"x_m[{role}] + x_p[{role}]"]]
                     values += [rng.normal(0, 1e-4), b]
                     ns += [units[s]] * 2
             return {"value": values, "se": [1e-3] * len(values), "se_method": "analytic",

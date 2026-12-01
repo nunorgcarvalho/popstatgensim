@@ -1889,7 +1889,7 @@ class Engine:
         env = {k: self._leaf_value(lf, ms, st, chk) for k, lf in chk.leaves.items()}
         c = self._evaluate(chk.extra["scale"], env)
         names = ["intercept", *slf.request["args"][1:]]
-        position = {str(n): k for k, n in enumerate(names)}
+        position = self._coefficient_positions(slf, names)
         regs = chk.extra["regressors"]
         coef = self._cells(sval)
         cse = self._cells(sse) if sse is not None else {}
@@ -1897,8 +1897,10 @@ class Engine:
         for key, v in coef.items():
             lab = dict(key).get("coefficient")
             rest = tuple(kv for kv in key if kv[0] != "coefficient")
-            k = position.get(str(lab))
+            k = position(rest, lab)
             if k is None:
+                if not math.isfinite(v):           # a cell of the label grid the record does not have
+                    continue                       # (another origin's instance of a regressor)
                 raise _Verdict("error", f"the fit has an unexpected coefficient {lab!r}")
             groups.setdefault(rest, {})[k] = (v, cse.get(key, float("nan")))
         groups = {rest: by for rest, by in groups.items() if len(by) == len(names)}
@@ -1927,6 +1929,44 @@ class Engine:
             values[rest] = out
             ses[rest] = se
         return values, ses
+
+    @staticmethod
+    def _coefficient_positions(slf: Leaf, names: Sequence[str]):
+        """``position(labels, coefficient label) -> index in names``: a fit enumerated over origins
+        labels its coefficients by the regressors as instantiated for each origin (``x_m[father]``
+        for ``x_m[u]`` at ``u = p``), so the request's texts are instantiated the same way."""
+        from ..quantities.origins import bind, request_letters
+
+        letters = request_letters(slf.request)
+        level_of = {d: lev for lev, d in slf.dims.items()}
+
+        def norm(text: Any) -> str:
+            return re.sub(r"\s+", "", str(text))
+
+        exact = {norm(n): k for k, n in enumerate(names)}
+
+        def position(rest: tuple, lab: Any) -> int | None:
+            k = exact.get(norm(lab))
+            if k is not None or not letters:
+                return k
+            assign = {}
+            for d, value in rest:
+                lev = level_of.get(d)
+                if lev == "origin" and len(letters) == 1:
+                    assign[letters[0]] = value
+                elif lev is not None and lev.startswith("origin_"):
+                    assign[lev[len("origin_"):]] = value
+            if set(assign) != set(letters):
+                return None
+            for j, n in enumerate(names[1:], start=1):
+                try:
+                    if norm(bind(str(n), assign)) == norm(lab):
+                        return j
+                except (ValueError, SyntaxError, KeyError):
+                    continue
+            return None
+
+        return position
 
     def _combine_sites(self, chk: Check, groups: dict, spreads: dict, units: dict, site: str
                        ) -> tuple[dict, dict]:
