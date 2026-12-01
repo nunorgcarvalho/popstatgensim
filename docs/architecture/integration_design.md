@@ -299,6 +299,33 @@ node's spec contains the draw only when the node has something random to draw: a
 without a sampling step and a trait with explicit effects are unchanged by it, and stay shared
 across replicates.
 
+**What a population keeps is resolved from what is asked of it.** How many generations of
+genotypes a population keeps is not left to a default that a later request may run into;
+`complete` resolves `population.keep_genotypes` to the generations that are needed and writes
+them out. The needs come from three places:
+
+- the measurements: every variable declares what it reads (section 3.2), so a request at a
+  generation needs that generation's genotypes or haplotypes (and the parents', for a variable
+  that reads a parent);
+- `redraw`, a study field listing the levels the study must be able to redraw
+  (`redraw: [traits]`). It is a property of the scenario, the same in every study of it
+  whatever its draw index, so that draw 0 and draw 7 have the same population node. For
+  `traits`, every trait that can leave the population node does (section 6.1), and the
+  population keeps the genotypes of the generations at which those traits are measured, plus
+  the generation before for a component that reads the parents' genotypes, plus every earlier
+  generation for one that reads the parents' values. For `founders` nothing has to be kept: a
+  founder draw is a new simulation with the founders' stream keyed, and the transmissions come
+  out identical (above);
+- an explicit `keep_genotypes` in the sheet, which may ask for more and is an error if it asks
+  for less than the needs.
+
+Two refusals protect the meaning of a draw. A draw index other than 0 for a level that is not
+in `redraw` is an error: a draw must never be silently without effect. And `redraw: [traits]`
+is refused when a trait to be redrawn cannot leave the population node (it drives mating or
+fertility, or its effects are correlated with those of a trait that does): the genomes then
+depend on the effects, there is no such thing as redrawing effects on fixed genomes, and the
+claim needs replicate populations instead.
+
 **Sheet-level layering** (shared by psgs's sweeps and simmgr's sheets; twenty lines of code in
 each, on purpose not shared):
 
@@ -512,10 +539,11 @@ exports, and the only thing the judge reads.
 - `quantities.evaluate(pop, cohort, requests) -> list[Measurement]` evaluates a batch on a
   `QuantityContext` that caches variables, pair lists, pedigree kinship of pair lists and
   decoded genotype blocks, so many requests share one pass over the genome.
-- **During or after the run.** A request whose generations still have what it needs after the
-  run is evaluated then. A request that needs genotypes of a generation the store will have
-  dropped is evaluated by a recorder at that generation, generated from the spec. With the
-  mosaic store every generation stays decodable, so this only matters for dense stores.
+- **Retention follows the requests.** `complete` resolves what the population keeps from what
+  the study's measurements read (section 2.3), so a request never meets a generation whose
+  genotypes were dropped; a study that names a smaller retention explicitly is refused when it
+  is completed, not when it runs. With the mosaic store every generation stays decodable, so
+  this only matters for dense stores.
 - **Site-pair objects** (`D_gametic`, `D_nongametic` for `k != l`) are never materialized over
   all pairs by default. They are requested in a reduced form (their diagonal; the sums
   `sum_l beta_l D_{kl}` and `sum_l beta_l D_{k/l}`, which are covariances of an allele with
@@ -1088,7 +1116,10 @@ One entry per symbol of the document, in psgw's own LaTeX with macros unexpanded
   over symbol ids. The compiler substitutes the definition's tree wherever the symbol occurs,
   for every tool at once; a cycle is a compile error; a symbol has bindings or `define`, not
   both. It is the form to prefer whenever the document contains the definition (`h^2`, the
-  co-path coefficient, `\sigma_\beta^2` as a spec variance over `M`).
+  co-path coefficient, `\sigma_\beta^2` as a spec variance over `M`). In the compiled plan a
+  definition is `{"define": {"tree": <expression tree>, "source": <the text as written>}}`,
+  at the symbol's top level, or inside one tool's binding for a definition that holds for that
+  tool only (section 7).
 - A binding written with origin letters (`x_{u}`) is a template that the engine expands: an
   index of type `origin` is finite, so letters that `for` binds to `origins` are enumerated
   over `m` and `p`, each combination a label of the result, and a sum over origins is written
@@ -1685,8 +1716,11 @@ Node kinds are defined by the tool. For psgs:
 - **The `traits` level** generalizes today's "trait runs over a population": psgs already
   guarantees that a trait added after the fact has the values it would have had at
   construction when it does not drive mating. psgs's `plan` therefore moves such traits out of
-  the population node automatically, so many architectures, or many effect draws on fixed
-  genomes (inventory gap G11), reuse one simulated history.
+  the population node whenever the population keeps the genotypes they need, and always when
+  the study declares `redraw: [traits]` (section 2.3), so many architectures, or many effect
+  draws on fixed genomes (inventory gap G11), reuse one simulated history. The traits node
+  recomputes the traits' values from the stored allele states at the generations that are
+  measured, nothing more.
 - **Heavy kinds run one node per job**, declared by the kind (`packing: one_per_job`). That is
   the officially supported form of "apply different estimators to the same population and
   sample, in parallel across Slurm jobs".
@@ -1895,7 +1929,7 @@ its status in the scenario already attached.
 |---|---|---|
 | `{"node": "<family>"}` | everything that is a value of a person or an allele: `y`, `g`, `e`, `g_perp`, `x`, `x_allele`, ... | a family of nodes in the shared vocabulary. The symbol's own indices say which node: the individual (resolved through the scenario's `individuals`, including accessors such as `m(i)`, which pathMgr resolves on the model's pedigree), the site and the origin. pathMgr's adapter owns the map from a family and its indices to its node names (and builds a genotype as the sum of its two allele nodes) |
 | `{"symbol": "<name>", "generation": ...}` | parameters: `V_A`, `V_E`, `rho_y`, `beta` | a symbol of the model. `generation` is optional: a number is that generation in document time (`0`), a string is one of the symbol's index letters (`"t"`), `"eq"` is equilibrium |
-| `{"define": <LaTeX or {expr}>}` | a quantity the document defines through others and pathMgr has no object for | the definition, in terms of other symbols, used for this tool only (psgs keeps its own binding): the expected IBD state as the correlation of two founder alleles, the expected kinship as the average of the four, the expected inbreeding coefficient as the kinship of the two alleles of one person |
+| `{"define": <LaTeX or {expr}>}` (compiled: `{"define": {"tree", "source"}}`) | a quantity the document defines through others and pathMgr has no object for | the definition, in terms of other symbols, used for this tool only (psgs keeps its own binding): the expected IBD state as the correlation of two founder alleles, the expected kinship as the average of the four, the expected inbreeding coefficient as the kinship of the two alleles of one person |
 
 Quantities of the pedigree as a graph (`d_mu`, the number of coalescence paths, the genetic
 degree) get no `pathmgr` binding: they are not path analysis, and the `pedigree` method checks
