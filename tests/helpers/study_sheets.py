@@ -52,5 +52,21 @@ def structured() -> dict:
     }
 
 
+def demes() -> dict:
+    """One founder deme split over two demes by probabilities, then over three."""
+    return {
+        "population": {
+            "genome": {"kind": "unlinked_sites", "n_sites": 80},
+            "founders": {"kind": "independent", "n": 80},
+            "structure": {"sizes": [50, 50], "migration": [[0.9, 0.1], [0.1, 0.9]],
+                          "names": ["deme0", "deme1"]},
+            "deme_map": [[0.5, 0.5]],
+            "schedule": [{"generations": 1},
+                         {"generations": 1, "structure": {"sizes": [30, 30, 30]},
+                          "deme_map": [[1.0, 0.0, 0.0], [0.0, 0.5, 0.5]]}],
+        },
+    }
+
+
 def copy_of(sheet: dict) -> dict:
     return copy.deepcopy(sheet)

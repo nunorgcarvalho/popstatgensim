@@ -8,7 +8,7 @@ import json
 
 import pytest
 from helpers.populations import same_population
-from helpers.study_sheets import minimal, structured, traited
+from helpers.study_sheets import demes, minimal, structured, traited
 
 import popstatgensim as psg
 from popstatgensim.core.errors import SpecError
@@ -16,7 +16,7 @@ from popstatgensim.simulation.population import Population
 from popstatgensim.study import (BEHAVIOR, StudySpec, canonical_json, complete, derive_seed,
                                  digest, effective_phases)
 
-SHEETS = {"minimal": minimal, "traited": traited, "structured": structured}
+SHEETS = {"minimal": minimal, "traited": traited, "structured": structured, "demes": demes}
 
 
 def through_json(x):
