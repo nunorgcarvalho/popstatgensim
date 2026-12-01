@@ -1103,6 +1103,12 @@ suspected error in the document is verified one level down before it is reported
   behind a verdict; `figure` holds only what a drawing needs.
 - A symbol bound both to a measured quantity and to a spec parameter is evaluated at the
   measured value, and its row reports the spec's value beside it as `nominal`.
+- `provenance.item_digest` is the digest of the compiled plan item the record judged (SHA-256 of
+  the item's canonical JSON without its offsets into the `.tex`: `checks/core/digest.py`), and
+  `provenance.plan_digest` that of the whole plan. The judge writes both into every record; pathMgr
+  copies `item_digest` from the plan item it evaluates. A reader compares `item_digest` with the
+  item's current digest to see that a record judged a statement that has since changed (reader
+  design, section 8.3); a record with neither field is of unknown age.
 - `check judge` exits non-zero when any result is `error`, any diagnosis is `discrepancy`, any
   assumption carries `structural_measured_conflict`, any assumption is `violated` where the
   plan expected `holds`, and, with `--strict`, when any result is `inconclusive`. Each judge rule has a test that feeds it a wrong right side and
@@ -2092,7 +2098,9 @@ it is the user's script (section 11, U4).
 
 `python -m popstatgensim check report plan.json results/*.jsonl -o report/` reads the compiled
 plan and result records from any tool and writes `index.html` (one self-contained file),
-`report.md` (the summary, for logs and messages) and `results.json` (everything merged). For
+`report.md` (the summary, for logs and messages), `results.json` (everything merged) and
+`reader.json` (the bundle of the web reader: reader design, section 8; schema in
+`docs/schemas/psgs.reader_bundle.1.schema.json`). For
 the psgw document the page and `results.json` are committed beside the translation (D-0037),
 with a provenance block: the commits of popstatgensim and pathMgr, the digest of the compiled
 plan, the profile and the seeds.
