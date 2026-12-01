@@ -1,0 +1,414 @@
+# Acceptance fixture of task C2 (docs/architecture/integration_design.md, section 10): results
+# of Part 3 of docs/integration/psgw_v2_inventory.md, with their LaTeX taken verbatim from the
+# inventory, which quotes relative_covariance.tex. One entry per equation chain; a result with
+# several chains has several entries (R1a, R1b, ...).
+#
+# Transcription rules:
+# - The inventory is a Markdown table, so it escapes every `|` as `\|`. That escape is undone
+#   here (`\big\|` -> `\big|`); the .tex has `|` at each of these places (checked against
+#   relative_covariance.tex, e.g. L489, L784, L799).
+# - Nothing else is changed. Where the inventory condenses the .tex (`\IBD(...)`, `\cdots`),
+#   the condensed side is kept and expected to fail; `source: tex` entries then quote the
+#   .tex itself (branch restructure; line numbers of 2026-11-30) so the full form is tested too,
+#   and `source: tex-excerpt` entries join sides that the .tex separates by a `cases` block.
+#
+# `expect` lists one outcome per side: `ok`, or the reason category of the LatexError
+# (undeclared-symbol, unsupported, syntax, ambiguous). `why` explains every expected failure.
+
+- id: R1a
+  where: L298
+  latex: '\E[G_{ik}] = 2 p_k'
+  expect: [ok, ok]
+- id: R1b
+  where: L299
+  latex: '\Var[G_{ik}^{(u)}] = p_k q_k'
+  expect: [ok, ok]
+- id: R1c
+  where: L307
+  latex: '\E[x_{ik}^{(u)}] = \E[x_{ik}] = 0'
+  expect: [ok, ok, ok]
+- id: R2
+  where: L315
+  latex: '\Var[\tilde{x}_{ik}^{(u)}] = \tfrac12'
+  expect: [ok, ok]
+- id: R3
+  where: eq:genetic-value
+  latex: 'g_i = \sum_{k=1}^{M} \beta_k\, x_{ik} = \sum_{k=1}^{M} \tilde{\beta}_k\, \tilde{x}_{ik}'
+  expect: [ok, ok, ok]
+- id: R5
+  where: eq:lineal-dist
+  latex: '\dlin_{ij} = \big|\, t_i - t_j \,\big|'
+  expect: [ok, ok]
+- id: R6
+  where: fig:step-sib
+  latex: '\dmu = 2'
+  expect: [undeclared-symbol, ok]
+  why: >-
+    The caption writes the mating distance without the pair's indices, so no template
+    (\dmu_{ij}) can tell which pair it is about; the caption's claims are pedigree checks
+    on the figure (kind ped) and belong in the plain form.
+- id: R7
+  where: fig:path-example
+  latex: '\PedPath(i,j) =\big(\Lin(i,D),\ \Mu(D,F),\ \Lin(Q,F),\ \Mu(Q,L),\ \Lin(L,j)\big)'
+  expect: [undeclared-symbol, undeclared-symbol]
+  why: >-
+    A pedigree path is a tuple of chains, not a number; nothing in it is an expression.
+- id: R8
+  where: L576
+  latex: '\E[x^{(u)}_{ik} \mid x^{(m)}_{u(i),k}, x^{(p)}_{u(i),k}] = \tfrac12 x_{u(i),k}'
+  expect: [ok, ok]
+- id: R9
+  where: eq:allele-transmit-T
+  latex: 'x^{\perp(u)}_{ik} = \big(T^{(u)}_{ik} - \tfrac12\big)\big(x^{(m)}_{u(i),k} - x^{(p)}_{u(i),k}\big)'
+  expect: [ok, ok]
+- id: R10a
+  where: eq:genotype-transmit
+  latex: 'x_{ik} = \tfrac12 x_{m(i),k} + \tfrac12 x_{p(i),k} + x^{\perp}_{ik}'
+  expect: [ok, ok]
+- id: R10b
+  where: L601
+  latex: '\E\big[x_{ik} \mid x_{m(i),k},\, x_{p(i),k}\big] = \tfrac12 x_{m(i),k} + \tfrac12 x_{p(i),k}'
+  expect: [ok, ok]
+- id: R11a
+  where: eq:g-transmit
+  latex: 'g_i = \tfrac12 g_{m(i)} + \tfrac12 g_{p(i)} + g^{\perp}_i'
+  expect: [ok, ok]
+- id: R11b
+  where: L615
+  latex: '\E\big[g_i \mid g_{m(i)},\, g_{p(i)}\big] = \tfrac12 g_{m(i)} + \tfrac12 g_{p(i)}'
+  expect: [ok, ok]
+- id: R12
+  where: L628
+  latex: '\IBS = 1 - \big(G^{(u)}_{ik} - G^{(v)}_{jk}\big)^2'
+  expect: [undeclared-symbol, ok]
+  why: >-
+    The inventory condenses \IBS\big(G^{(u)}_{ik}, G^{(v)}_{jk}\big) to a bare \IBS, which names
+    no allele pair; R12-tex quotes the .tex.
+- id: R12-tex
+  source: tex-excerpt
+  where: eq:ibs (L623, L628; the cases lines between them left out)
+  latex: '\IBS\big(G^{(u)}_{ik}, G^{(v)}_{jk}\big) = 1 - \big(G^{(u)}_{ik} - G^{(v)}_{jk}\big)^2'
+  expect: [ok, ok]
+- id: R14a
+  where: eq:inbreeding
+  latex: 'f_i = 2\Theta_{ii} - 1 = \frac{1}{M} \sum_{k=1}^{M} \Theta^{(mp)}_{iik}'
+  expect: [ok, ok, ok]
+- id: R14b
+  where: eq:inbreeding
+  latex: 'f_i = \frac{1}{M} \sum_{k=1}^{M} f_{ik}'
+  expect: [ok, ok]
+- id: R15
+  where: eq:ibd-founder
+  latex: '\Theta^{(uv)}_{ijk} = \IBD(...) = \frac{\Cov\big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\big|\; \Tinfo\big]}{p_k q_k} = \Corr[\cdots \mid \Tinfo]'
+  expect: [ok, undeclared-symbol, ok, unsupported]
+  why: >-
+    Sides 2 and 4 are the inventory's condensations, `\IBD(...)` and `\Corr[\cdots ...]`;
+    R15-tex quotes the .tex.
+- id: R15-tex
+  source: tex-excerpt
+  where: eq:ibd-founder (L778-L786; the cases lines left out)
+  latex: '\Theta^{(uv)}_{ijk} \;=\; \IBD\big(x_{ik}^{(u)}, x_{jk}^{(v)}\big) \;=\; \frac{\Cov\big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\big|\; \Tinfo\big]}{p_k q_k} \;=\; \Corr\Big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\Big|\; \Tinfo \Big]'
+  expect: [ok, ok, ok, ok]
+- id: R16
+  where: eq:allele-kinship
+  latex: '\widehat\Theta^{(uv)}_{ij} := \E\big[\Theta^{(uv)}_{ijk} \;\big|\; \Pinfo\big] = \Corr\big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\big|\; \Pinfo\big]'
+  expect: [ok, ok, ok]
+- id: R17
+  where: eq:kinship-hat
+  latex: '\widehat\Theta_{ij} = \E[\Theta_{ij} \mid \Pinfo] = \frac14 \sum_{u,v} \widehat\Theta^{(uv)}_{ij}'
+  expect: [ok, ok, ok]
+- id: R18
+  where: eq:inbreeding-hat
+  latex: '\widehat{f}_i = \E[f_i \mid \Pinfo] = \widehat\Theta^{(mp)}_{ii} = \widehat\Theta_{m(i)p(i)}'
+  expect: [ok, ok, ok, ok]
+- id: R19
+  where: eq:founder-resid-var
+  latex: '\Var\big[\mathring{x}^{\perp(u)}_{ik} \;\big|\; \Pinfo\big] = \tfrac12 p_k q_k \big(1 - \widehat{f}_{u(i)}\big)'
+  expect: [ok, ok]
+- id: R20
+  where: tab:ibd-one-gen
+  latex: '\tfrac14 + \tfrac18(\widehat{f}_m+\widehat{f}_p) + \tfrac12\widehat\Theta_{mp}'
+  expect: [ok]
+  note: The table cell for random alleles of two full siblings (its row label is \widehat\Theta_{ij}).
+- id: R21a
+  where: L906
+  latex: '2^{t_i - t}'
+  expect: [ok]
+- id: R21b
+  where: L908
+  latex: '2^{-(t_i - t)}'
+  expect: [ok]
+- id: R22a
+  where: eq:ibd-cpaths
+  latex: '\widehat\Theta^{(uv)}_{ij} = \sum_{\Cpath \in \Cset(\mathring{x}_i^{(u)}, \mathring{x}_j^{(v)})} 2^{-|\Cpath|}'
+  expect: [ok, unsupported]
+  why: A sum over a set of coalescence paths is not a sum over an index.
+- id: R22b
+  where: eq:kinship-cpaths
+  latex: '\widehat\Theta_{ij} = \frac14 \sum_{\Cpath \in \Cset(i,j)} 2^{-|\Cpath|}'
+  expect: [ok, unsupported]
+  why: As R22a.
+- id: R24
+  where: eq:kinship-well-behaved
+  latex: '\widehat\Theta_{ij} = \frac14 \, |\Cset(i,j)| \; 2^{- |\Cpath(i,j)|}'
+  expect: [ok, undeclared-symbol]
+  why: >-
+    The count of coalescence paths and their length are pedigree functions (task Q4's
+    `n_mrca`-style quantities), not symbols of the table; they belong in the plain form.
+- id: R25a
+  where: eq:kinship-degree
+  latex: '\widehat\Theta_{ij} = \tfrac12\, 2^{-\ddeg_{ij}}'
+  expect: [ok, ok]
+- id: R25b
+  where: eq:degree-kinship
+  latex: '\ddeg_{ij} = -\log_2\!\big(\widehat\Theta_{ij}\big) - 1 = -\log_2 (\widehat\pi_{ij})'
+  expect: [ok, ok, ok]
+- id: R27
+  where: fig:fractional-degree
+  latex: '\widehat\Theta_{ij} = \tfrac18 + \tfrac{1}{16} = \tfrac{3}{16}'
+  expect: [ok, ok, ok]
+- id: R27b
+  where: fig:fractional-degree
+  latex: '\ddeg_{ij} = -\log_2 \tfrac38 \approx 1.42'
+  expect: [ok, ok, ok]
+- id: R29
+  where: L1180
+  latex: '\Cov[x^{(m)}_{ik},x^{(p)}_{ik}] = p_k q_k \E[ f_{ik}]'
+  expect: [ok, ok]
+- id: R30a
+  where: L1187
+  latex: '\Cov[x^{(m)}_{ik}, x^{(p)}_{ik}] = p_k q_k \E[ f_{ik}] = \frac{p_k q_k}{2 N_e} \approx 0'
+  expect: [ok, ok, ok, ok]
+- id: R30b
+  where: L1194
+  latex: '\E\big[\IBD(x^{(u)}_{ik}, x^{(v)}_{jk})\big] = \frac{1}{2 N_e}'
+  expect: [ok, ok]
+- id: R31a
+  where: eq:var-x
+  latex: '\Var[x_{ik}] = 2 p_k q_k \Big(1 + \frac{1}{2 N_e}\Big) \approx 2 p_k q_k'
+  expect: [ok, ok, ok]
+- id: R31b
+  where: L1211
+  latex: '\Var[\tilde{x}_{ik}] \approx 1'
+  expect: [ok, ok]
+- id: R32
+  where: L1164
+  latex: '(|\mathcal{M}| - 1)^{-1}'
+  expect: [ok]
+- id: R33a
+  where: L1218
+  latex: '\E\big[y_i y_j \mid \Iinfo_{ij}\big] = \Cov\big[y_i, y_j \mid \Iinfo_{ij}\big]'
+  expect: [ok, ok]
+- id: R33b
+  where: L1222
+  latex: '\E[y_i y_j] = \E[g_i g_j] \qquad (i \neq j)'
+  expect: [ok, ok]
+- id: R34
+  where: eq:cov-geno-effects
+  latex: '\E\big[y_i y_j \mid \bX, \bbeta\big] = \E\big[g_i g_j \mid \bX, \bbeta\big] = \sum_{k}\sum_{k''} \beta_k \beta_{k''}\, x_{ik}\, x_{jk''}'
+  expect: [ok, ok, ok]
+- id: R35
+  where: eq:cov-geno-sum
+  latex: '\E\big[g_i g_j \mid \bX\big] = \sum_{k}\sum_{k''} \E\big[\beta_k \beta_{k''} \mid p_k, p_{k''}\big]\, x_{ik}\, x_{jk''}'
+  expect: [ok, ok]
+- id: R36
+  where: eq:cov-geno-diag
+  latex: '\E\big[g_i g_j \mid \bX\big] = \sum_{k} \E\big[\beta_k^2 \mid p_k\big]\, x_{ik}\, x_{jk} = \sigma_\beta^2 \sum_{k} \big[2p_k q_k\big]^{\alpha}\, x_{ik}\, x_{jk}'
+  expect: [ok, ok, ok]
+- id: R38
+  where: eq:additive-variance-effects
+  latex: '\E[V_A] = \E\Big[\Var\big[g_i \mid \bX, \bbeta\big]\Big] = \Var[g_i] - \Var\Big[\E\big[g_i \mid \bX, \bbeta\big]\Big] \approx \cdots \approx M \sigma_\beta^2'
+  expect: [ok, ok, ok, unsupported, ok]
+  why: The fourth side is the inventory's elision of four lines; R38-tex quotes them.
+- id: R38-tex
+  source: tex
+  where: eq:additive-variance-effects (L1325-L1333)
+  latex: |-
+    \begin{aligned}
+        \E[V_A]
+        \;&=\; \E\Big[\Var\big[g_i \mid \bX, \bbeta\big]\Big] \\
+        \;&=\; \Var[g_i] \;-\; \Var\Big[\E\big[g_i \mid \bX, \bbeta\big]\Big] \\
+        \;&\approx\; \Var[g_i] \;=\; \E\big[g_i^2\big] \\
+        \;&=\; \E\Big[\, \E\big[g_i g_i \mid \bX\big] \Big] \\
+        \;&=\; \E\bigg[\, \sum_{k=1}^{M} \E\big[\beta_k^2 \mid p_k\big]\, x_{ik}^2 \bigg] \\
+        \;&=\; \sum_{k=1}^{M} \E\big[\beta_k^2 \mid p_k\big]\, \E\big[x_{ik}^2\big] \\
+        \;&\approx\; \sum_{k=1}^{M} \sigma_\beta^2 \big[2p_k q_k\big]^{-1}\, 2p_k q_k \;=\; M \sigma_\beta^2
+    \end{aligned}
+  expect: [ok, ok, ok, ok, ok, ok, ok, ok, ok, ok]
+- id: R40a
+  where: A30
+  latex: 'V_A \approx \E[V_A] \approx M\sigma_\beta^2'
+  expect: [ok, ok, ok]
+- id: R40b
+  where: L1349
+  latex: '\frac{\Var\big[V_A \mid \bX\big]}{\E\big[V_A \mid \bX\big]^2} \approx \frac{\kappa - 3 + 2\bar{\ell}}{M}'
+  expect: [ok, ok]
+- id: R41
+  where: eq:allele-cross-ibd
+  latex: '\E\big[x^{(u)}_{ik}\, x^{(v)}_{jk} \;\big|\; \Theta^{(uv)}_{ijk}\big] = p_k q_k\, \Theta^{(uv)}_{ijk}'
+  expect: [ok, ok]
+- id: R42
+  where: eq:grm-kinship
+  latex: '\E\big[A_{ij} \mid \Theta_{ij}\big] = 2\, \Theta_{ij} = \pi_{ij}'
+  expect: [ok, ok, ok]
+- id: R43a
+  where: eq:cov-grm
+  latex: '\E\big[y_i y_j \mid A_{ij}\big] \approx V_A\, A_{ij}'
+  expect: [ok, ok]
+- id: R43b
+  where: eq:cov-geno-va
+  latex: '\approx V_A \cdot \frac{1}{M}\sum_{k} \frac{x_{ik}\, x_{jk}}{2p_k q_k}'
+  expect: [syntax, ok]
+  why: >-
+    The inventory quotes a continuation line whose left side is on the line before; the
+    empty first side is reported rather than guessed.
+- id: R44
+  where: eq:cov-kinship
+  latex: '\E\big[y_i y_j \mid \Theta_{ij}\big] \approx V_A\, \pi_{ij}'
+  expect: [ok, ok]
+- id: R45
+  where: eq:cov-degree
+  latex: '\E\big[y_i y_j \mid \ddeg_{ij}\big] \approx V_A\, 2^{-\ddeg_{ij}}'
+  expect: [ok, ok]
+- id: R46a
+  where: L1413
+  latex: '\E\big[y_i y_j \mid A_{ij}, \Theta_{ij}\big] = \E\big[y_i y_j \mid A_{ij}\big]'
+  expect: [ok, ok]
+- id: R46b
+  where: L1441
+  latex: '\E\big[y_i y_j \mid \Theta_{ij}, \ddeg_{ij}\big] = \E\big[y_i y_j \mid \Theta_{ij}\big]'
+  expect: [ok, ok]
+- id: R48
+  where: L1475
+  latex: '\Corr[\,y_m, y_p\,] = \rho_y'
+  expect: [ok, ok]
+- id: R49a
+  where: tab:am-pair-within
+  latex: '\Var[x_{ik}] = 2p_k q_k'
+  expect: [ok, ok]
+- id: R49b
+  where: tab:am-pair-within
+  latex: '\Cov[x_{i1}, x_{i2}] = 0'
+  expect: [ok, ok]
+- id: R49c
+  where: tab:am-pair-within
+  latex: '\Cov[x_{ik}, g_i] = 2p_kq_k\beta_k'
+  expect: [ok, ok]
+- id: R49d
+  where: tab:am-pair-within
+  latex: '\Var[g_i] = \VAo'
+  expect: [ok, ok]
+- id: R49e
+  where: tab:am-pair-within
+  latex: '\Cov[g_i, e_i] = 0'
+  expect: [ok, ok]
+- id: R49f
+  where: tab:am-pair-within
+  latex: '\Var[y_i] = \VYo'
+  expect: [ok, ok]
+- id: R50
+  where: eq:leg-rule
+  latex: '\Cov[\,w_m,\, z_p\,] = \Cov[\,w_m,\, y_m\,] \cdot \frac{\rho_y}{\VYo} \cdot \Cov[\,y_p,\, z_p\,]'
+  expect: [undeclared-symbol, undeclared-symbol]
+  why: >-
+    w and z are metavariables (any variable of either mate), so the rule is a schema; each
+    instance (R51's sixteen cells) is a claim of its own.
+- id: R52
+  where: L1581
+  latex: '\Cov[\,x_{mk},\, x_{pl}\,] = 4p_k q_k\,p_l q_l\,\beta_k\beta_l\,\rho_y/\VYo \neq 0'
+  expect: [ok, ok, ok]
+- id: R53a
+  where: L1583
+  latex: '\Cov[\,e_m,\, g_p\,] = \VAo V_E \,\rho_y/\VYo \neq 0'
+  expect: [ok, ok, ok]
+- id: R53b
+  where: L1586
+  latex: '\Cov[\,e_m,\, e_p\,] = V_E^2\,\rho_y/\VYo'
+  expect: [ok, ok]
+- id: R54
+  where: L1587
+  latex: '\rhogo = \Corr[\,g_m,\, g_p\,] = \rho_y\,\frac{\VAo}{\VYo} = \rho_y\,\hsqo'
+  expect: [ok, ok, ok, ok]
+- id: R54-tex
+  source: tex
+  where: L1587-L1589 (the sum over variant pairs)
+  latex: '\sum_{k}\sum_{l}\beta_k\beta_l \cdot 4p_k q_k\,p_l q_l\,\beta_k\beta_l\,\rho_y/\VYo = \big(\sum_k 2p_k q_k\,\beta_k^2\big)^2\rho_y/\VYo = (\VAo)^2\rho_y/\VYo'
+  expect: [ok, ok, ok]
+- id: R55a
+  where: eq:x-from-D
+  latex: '\Cov[\,x_{ik},\, x_{il}\,] = 2\big(D^{(t)}_{kl} + D^{(t)}_{k/l}\big)'
+  expect: [ok, ok]
+- id: R55b
+  where: eq:x-from-D
+  latex: '\Var[x_{ik}] = 2(p_kq_k + D^{(t)}_{k/k})'
+  expect: [ok, ok]
+- id: R56
+  where: eq:D-gametic
+  latex: 'D^{(t)}_{kk} = p_k q_k \qquad \text{for all } t'
+  expect: [ok, ok]
+- id: R57
+  where: eq:gamma-from-D
+  latex: '\gamma^{(t)}_k = \beta_k + \frac{1}{p_k q_k}\Big(\sum_{l \neq k} \beta_l\, D^{(t)}_{kl} + \sum_{l=1}^{M} \beta_l\, D^{(t)}_{k/l}\Big)'
+  expect: [ok, ok]
+- id: R57-tex
+  source: tex
+  where: eq:gamma-from-D (L1640-L1645)
+  latex: |-
+    \begin{aligned}
+        \gamma^{(t)}_k
+        \;&=\; \frac{1}{p_k q_k}\Big(\underbrace{\Cov\big[\,x^{(u)}_{ik},\, e_i\,\big]}_{0} + \sum_{l=1}^{M} \beta_l\,\Cov\big[\,x^{(u)}_{ik},\, x_{il}\,\big]\Big) \\
+        \;&=\; \frac{1}{p_k q_k} \sum_{l=1}^{M} \beta_l \Big(D^{(t)}_{kl} + D^{(t)}_{k/l}\Big) \\
+        \;&=\; \beta_k + \frac{1}{p_k q_k}\Big(\sum_{l \neq k} \beta_l\, D^{(t)}_{kl} + \sum_{l=1}^{M} \beta_l\, D^{(t)}_{k/l}\Big)
+    \end{aligned}
+  expect: [ok, ok, ok, ok]
+- id: R58
+  where: eq:VA-from-gamma
+  latex: '\VAt = \Var[\,g_i\,] = \sum_{k} 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k'
+  expect: [ok, ok, ok]
+- id: R59a
+  where: L1664
+  latex: '\VYt = \VAt + V_E'
+  expect: [ok, ok]
+- id: R59b
+  where: eq:hsq-t
+  latex: '\hsqt = \frac{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k}{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k + V_E}'
+  expect: [ok, ok]
+- id: R60
+  where: eq:rhog-t
+  latex: '\rhogt = \rho_y\,\frac{\VAt}{\VYt} = \rho_y\,\hsqt'
+  expect: [ok, ok, ok]
+- id: R60-tex
+  source: tex
+  where: eq:rhog-t (L1677-L1683)
+  latex: |-
+    \begin{equation}\label{eq:rhog-t}
+    \begin{aligned}
+        \rhogt \;&=\; \frac{\Cov[\,g_m,\, g_p\,]}{\sqrt{\Var[g_m]\,\Var[g_p]}} \\
+        \;&=\; \frac{\overbrace{\Cov[\,g_m,\, y_m\,]}^{\VAt} \cdot\; \dfrac{\rho_y}{\VYt} \;\cdot \overbrace{\Cov[\,y_p,\, g_p\,]}^{\VAt}}{\VAt} \\
+        \;&=\; \rho_y\,\frac{\VAt}{\VYt} \;=\; \rho_y\,\hsqt
+    \end{aligned}
+    \end{equation}
+  expect: [ok, ok, ok, ok, ok]
+- id: R61
+  where: eq:seg-var-allele
+  latex: '\Var\big[x^{\perp(u)\;(t+1)}_{ik}\big] = \tfrac12\big(p_k q_k - D^{(t)}_{k/k}\big)'
+  expect: [ok, ok]
+- id: R62a
+  where: eq:seg-var-x
+  latex: '\Var\big[x^{\perp\;(t+1)}_{ik}\big] = p_k q_k - D^{(t)}_{k/k}'
+  expect: [ok, ok]
+- id: R62b
+  where: eq:seg-var-x
+  latex: '\Cov\big[x^{\perp(m)}_{ik},\, x^{\perp(p)}_{ik}\big] = 0'
+  expect: [ok, ok]
+- id: R63
+  where: fig:path-diagram-example
+  latex: '\Cov[g_o, g_m] = \tfrac12 V_A + \tfrac12 \rho_y V_A^2 / V_Y'
+  expect: [ok, ok]
+- id: R64
+  where: eq:ram
+  latex: '\bSigma = \B{F}(\bI-\B{B})^{-1}\bS(\bI-\B{B})^{-\intercal}\B{F}^{\intercal}'
+  expect: [undeclared-symbol, undeclared-symbol]
+  why: >-
+    Matrix algebra (the RAM covariance formula) is pathMgr's own domain (sym only); the subset
+    has no matrices or transposes.
