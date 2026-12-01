@@ -75,6 +75,14 @@ time ``t``. A scenario's ``generation_origin`` gives ``t0`` (`Engine.origin`: ``
 the executor for generation ``t + t0``, and converts the labels of a record back (``t = g - t0``).
 Records keep the absolute labels; a table row shows ``t`` and keeps ``generation`` (absolute).
 
+**Equilibrium** (design 4.5). A scenario's ``equilibrium: {from: t}`` is the window ``t >= from``.
+A quantity bound with ``on: {generation: eq}`` is requested at the window's generations (one
+measurement) and reduced in `_reduce_window` to one number per replicate, the window mean (a
+binding that is arithmetic is averaged after the arithmetic); the spread across replicates is
+judged as for any quantity. `_equilibrium_checks` adds one derived record per such quantity, the
+no-trend check: the drift (least-squares slope times the window's span) against 0 within a
+fraction of the window mean, flagged ``equilibrium_trend``.
+
 Leaves are evaluated per replicate on labeled arrays (`expr.evaluate`). Labels a record gives
 no units (value null, or ``n_units`` 0: a generation with no mate pairs) are dropped from the
 judging with one message listing them; a check all of whose labels have no units is an ``error``
@@ -711,7 +719,8 @@ class Engine:
         zero width as a relative band); the judge then treats it like any derived check, with the
         spread of the drift across replicates (or, with one, its within-run standard error) and
         the three zones, so that "equilibrium was reached" can fail, or be inconclusive when the
-        run is too small to say. It is recorded under the claim that first reads the quantity."""
+        run is too small to say. It is recorded under the claim that first reads the quantity, as a
+        derived record with the flag ``equilibrium_trend`` and its own ``provenance.check``."""
         import dataclasses
 
         seen: set = set()
@@ -1219,7 +1228,9 @@ class Engine:
         shift: dict = {}
         for k, v in base.items():
             m = _OFFSET.match(v) if isinstance(v, str) else None
-            if k == "generation" and isinstance(v, str) and _LETTER.match(v):
+            if k == "generation" and v == EQUILIBRIUM:       # the window, not a generation letter
+                on[k] = v
+            elif k == "generation" and isinstance(v, str) and _LETTER.match(v):
                 on["generation"] = "each"
                 dims["generation"] = v
             elif k == "generation" and m:
@@ -1620,6 +1631,7 @@ class Engine:
                     f"({len(win)} generations) in {chk.extra['equilibrium']['quantity']}: the drift is the "
                     "change of the fitted line over the window")
             res["messages"] = [what, *(res.get("messages") or [])]
+            res["flags"] = ["equilibrium_trend", *(res.get("flags") or [])]
             eq_records.append(self._record(chk, s, res, kind="derived"))
         # sensitivity
         self._sensitivity: dict[tuple[str, str], str] = {}
@@ -3262,7 +3274,8 @@ def _record_diagnosis(verdict: str, rows: list[tuple[str, str | None, list]]):
 
 def exit_status(results: Sequence[CheckResult], strict: bool = False) -> int:
     """1 when any result is an error, any diagnosis a discrepancy, any assumption violated where
-    the plan expected it to hold, any structural-measured conflict, or (strict) any result
+    the plan expected it to hold, any structural-measured conflict, any violated no-trend check of
+    an equilibrium window (design 4.5), or (strict) any result
     inconclusive; else 0 (section 4.6)."""
     for r in results:
         v = r.verdict.value
@@ -3271,6 +3284,8 @@ def exit_status(results: Sequence[CheckResult], strict: bool = False) -> int:
         if r.diagnosis is not None and r.diagnosis.value == "discrepancy":
             return 1
         if "unexpected_violation" in r.flags or "structural_measured_conflict" in r.flags:
+            return 1
+        if "equilibrium_trend" in r.flags and v == "violated":     # equilibrium was not reached
             return 1
         if strict and v == "inconclusive":
             return 1

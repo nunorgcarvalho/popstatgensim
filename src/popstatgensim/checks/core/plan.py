@@ -49,12 +49,12 @@ Scenarios have one of three kinds (`SCENARIO_KINDS`):
                                                         # schedule phase k (0-based), or generation g;
                                                         # default {"generation": 0}. A profile may
                                                         # change sizes, never structure.
-                  "equilibrium"?: {"from": t, "tolerance"?: {"rel": r}}
+                  "equilibrium"?: {"from": t, "tolerance"?: {"rel": r, "abs": a}}
                                                         # the equilibrium window, t >= from in document
                                                         # time (design 4.5): a symbol bound with
                                                         # `on: {generation: eq}` is averaged over it,
                                                         # and a no-trend check is added per quantity
-                                                        # (`tolerance.rel`: the drift across the
+                                                        # (`tolerance`: the drift across the
                                                         # window as a fraction of the quantity).
                                                         # `replicates` is a count of populations or a
                                                         # map per level ({population: 3, traits: 100};
@@ -516,7 +516,7 @@ class Scenario:
     description: str = ""
     spec: dict[str, Any] | None = None                       # pedigree and path_model only
     generation_origin: dict[str, int] | None = None          # simulation only (defaults to generation 0)
-    equilibrium: dict[str, Any] | None = None                # simulation only: {from: t, tolerance?: {rel}}
+    equilibrium: dict[str, Any] | None = None                # simulation only: {from: t, tolerance?: {rel, abs}}
 
     def __post_init__(self) -> None:
         if self.kind not in SCENARIO_KINDS:
@@ -556,12 +556,12 @@ class Scenario:
         out: dict[str, Any] = {"from": int(t)}
         if eq.get("tolerance") is not None:
             tol = eq["tolerance"]
-            if not isinstance(tol, Mapping) or set(tol) != {"rel"} or isinstance(tol["rel"], bool) \
-                    or not isinstance(tol["rel"], (int, float)) or not tol["rel"] > 0:
-                raise ValueError(f"scenario {self.name}: equilibrium.tolerance is {{rel: r}} with "
-                                 f"r > 0 (the drift across the window as a fraction of the "
-                                 f"quantity), got {tol!r}")
-            out["tolerance"] = {"rel": float(tol["rel"])}
+            if not isinstance(tol, Mapping) or not tol or set(tol) - {"rel", "abs"} or any(
+                    isinstance(v, bool) or not isinstance(v, (int, float)) or not v > 0 for v in tol.values()):
+                raise ValueError(f"scenario {self.name}: equilibrium.tolerance is {{rel: r}} and/or "
+                                 f"{{abs: a}} with positive numbers (the drift across the window as a "
+                                 f"fraction of the quantity, or in its units), got {tol!r}")
+            out["tolerance"] = {k: float(v) for k, v in tol.items()}
         return out
 
     @property
