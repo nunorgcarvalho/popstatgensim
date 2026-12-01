@@ -39,7 +39,8 @@ def keep(c):
 # -- what a request reads --------------------------------------------------------------------------
 
 def test_a_request_declares_what_it_reads():
-    assert reads("var(g)") == {"needs": {"values"}, "genomes": False, "parents": False, "traits": True}
+    assert reads("var(g)") == {"needs": {"values"}, "genomes": False, "parents": False, "back": 0,
+                                  "since": None, "traits": True}
     r = reads("mean(f_hat)")
     assert not r["genomes"] and not r["traits"]
     r = reads("mean(x)")                       # allele states of the individual's own generation

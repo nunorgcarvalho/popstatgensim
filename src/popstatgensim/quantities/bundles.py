@@ -759,7 +759,7 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
     rows = []
     for kind in kinds:
         name, sig, _ = _kind_name(kind)
-        base = {"pairs": _pairs_option(kind), "trait": trait}
+        base = {"pairs": _pairs_option(kind), "members": "both", "trait": trait}
         reqs = [{"id": "n", "quantity": {"stat": "count", "args": [], **base}}]
         for lab in labels:
             for stat in ("cov", "corr"):

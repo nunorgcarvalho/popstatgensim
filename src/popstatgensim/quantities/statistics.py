@@ -86,10 +86,19 @@ def _from_moments(stat: str, n, m, C):
             return (n * m[..., 0])[..., None] if m.shape[-1] else np.asarray(n, float)[..., None]
         if stat == "slope":
             Cxx, Cxy = C[..., 1:, 1:], C[..., 1:, 0]
-            try:
-                beta = np.linalg.solve(Cxx, Cxy[..., None])[..., 0]
-            except np.linalg.LinAlgError:
-                beta = np.full(Cxy.shape, np.nan)
+            # a regressor without variance (relative to its own scale), or regressors that are
+            # collinear, have no least-squares solution: the coefficients are null, not noise
+            d = np.diagonal(Cxx, axis1=-2, axis2=-1)
+            flat = ~(d > 1e-12 * m[..., 1:] ** 2 + 1e-300)
+            bad = flat.any(axis=-1) | ~np.isfinite(Cxy).all(axis=-1)
+            dd = np.where(flat, 1.0, d)
+            R = Cxx / np.sqrt(dd[..., :, None] * dd[..., None, :])
+            if R.shape[-1] > 1:
+                bad |= ~(np.linalg.cond(np.where(np.isfinite(R), R, 0.0)) < 1e10)
+            eye = np.broadcast_to(np.eye(Cxx.shape[-1]), Cxx.shape)
+            safe = np.where(bad[..., None, None], eye, Cxx)
+            beta = np.linalg.solve(safe, np.where(bad[..., None], 0.0, Cxy)[..., None])[..., 0]
+            beta = np.where(bad[..., None], np.nan, beta)
             icpt = m[..., 0] - np.einsum("...k,...k->...", beta, m[..., 1:])
             return np.concatenate([icpt[..., None], beta], axis=-1)
     raise ValueError(f"no moment form for {stat}")

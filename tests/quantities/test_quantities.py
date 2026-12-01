@@ -211,8 +211,8 @@ def test_cross_value_pair_statistics_in_both_orders(pop, cohort):
         assert next(listed) == pytest.approx(np.corrcoef(e[a], g[b])[0, 1], rel=1e-12)
     po = enumerate_relation(ped, "parent_offspring", cohort.idx)
     a, b = po[:, 0], po[:, 1]
-    m1 = Q.measure(pop, "cov(g[i], e[j]; pairs=parent_offspring)", cohort)
-    m2 = Q.measure(pop, "cov(e[i], g[j]; pairs=parent_offspring)", cohort)
+    m1 = Q.measure(pop, "cov(g[i], e[j]; pairs=parent_offspring, members=both)", cohort)
+    m2 = Q.measure(pop, "cov(e[i], g[j]; pairs=parent_offspring, members=both)", cohort)
     assert m1.value == pytest.approx(np.cov(g[a], e[b], ddof=0)[0, 1], rel=1e-12)    # parent g
     assert m2.value == pytest.approx(np.cov(e[a], g[b], ddof=0)[0, 1], rel=1e-12)    # child g
     assert m1.value != pytest.approx(m2.value)              # parental genetic effects: e_o ~ g_p
@@ -249,11 +249,11 @@ def test_jackknife_is_delete_one_family(pop, cohort):
 
 
 def test_relation_sets_give_one_value_per_relation(pop, cohort):
-    m = Q.measure(pop, "corr(g[i], g[j]; pairs=nuclear_family+unrelated+full_siblings)", cohort)
+    m = Q.measure(pop, "corr(g[i], g[j]; pairs=nuclear_family+unrelated+full_siblings, members=both)", cohort)
     assert m.index == {"name": "relation",
                        "labels": ["mates", "parent_offspring", "full_siblings", "unrelated"]}
     for rel, v, k in zip(m.index["labels"][:3], m.value, m.n_units):
-        assert v == pytest.approx(Q.measure(pop, f"corr(g[i], g[j]; pairs={rel})", cohort).value,
+        assert v == pytest.approx(Q.measure(pop, f"corr(g[i], g[j]; pairs={rel}, members=both)", cohort).value,
                                   rel=1e-15)
         assert k == enumerate_relation(pop.pedigree, rel, cohort.idx).shape[0]
     assert abs(m.value[3]) < 0.15 and m.value[0] > 0.1                # unrelated vs mates
