@@ -28,9 +28,11 @@ What `complete` decides, beyond writing defaults:
 
 * **Draws and redraws.** ``draws: {founders: 0, traits: 0, cohort: 0}`` and ``redraw: []`` are
   written when missing (see `study.spec`). A ``draws`` index other than 0 for a level that is not in
-  ``redraw`` is refused (a draw must never be silently without effect); ``redraw: [traits]`` is refused
-  while a trait to be redrawn drives mating or fertility, or its effects are correlated with those of
-  a trait that does (the genomes would then depend on the effects), and ``redraw: [founders]`` while
+  ``redraw`` is refused (a draw must never be silently without effect); ``redraw: [traits]`` redraws the
+  traits that can leave the population node and leaves the others as they are (a trait that drives
+  mating or fertility, or whose effects are correlated with those of one that does, since the genomes
+  then depend on its effects); it is refused only when none can move. ``redraw_traits`` records which
+  traits the redraw covers (visible and part of the study's digest). ``redraw: [founders]`` is refused while
   a trait drives mating (the pedigree would change with the founders).
 * **Retention.** For a dense store ``population.keep_genotypes`` is resolved from what the study asks
   of it (`study.retention`): the generations its measurements read, and under ``redraw: [traits]``
@@ -164,10 +166,11 @@ def _canonical_measurement(m):
         raise SpecError(f"measurements[{m.get('id')!r}].quantity: {e}") from e
 
 
-def _check_redraws(out: dict) -> list:
+def _check_redraws(out: dict) -> tuple[list, list]:
     """Refuse a draw that cannot take effect and a redraw that has no meaning (see the module
     notes); returns the traits that will be computed after the population (those of the ``traits``
-    node), which the retention depends on."""
+    node), which the retention depends on, and the names of those a redraw covers (see
+    ``redraw_traits`` in `study.spec`)."""
     from ..integration.split import _driving, split_traits
     from ..traits.architecture import Trait
 
@@ -186,7 +189,7 @@ def _check_redraws(out: dict) -> list:
                             "redrawing the founders would make a different pedigree, and a founder "
                             "redraw holds the pedigree and the transmissions fixed")
     if "traits" not in redraw:
-        return []
+        return [], []
     split = split_traits(pop, redraw_traits=True)
     by_name = {t["name"]: Trait.from_dict(t) for t in (pop.get("traits") or {}).get("traits") or ()}
     stuck = []
@@ -196,12 +199,16 @@ def _check_redraws(out: dict) -> list:
             stuck.append(f"{n} ({split.why[n]})")
     stuck += [f"{a['trait']['name']} (it was added before the last phase)"
               for a in split.kept_added if added_trait_is_random(a)]
-    if stuck:
+    covered = [a["trait"]["name"] for a in split.added if added_trait_is_random(a)]
+    if stuck and not covered:
+        # a trait that cannot leave the population is left as it is (its genomes depend on its
+        # effects); the redraw is refused only when no trait is left that it could redraw
         raise SpecError("redraw: [traits] but " + "; ".join(stuck) + " cannot leave the population: the "
                         "genomes then depend on its effects, so there is no redrawing the effects on "
-                        "fixed genomes; a claim of this scenario needs replicate populations "
-                        "(replicate_level: population) instead")
-    return [AddedTrait.from_dict(a).trait for a in split.added]
+                        "fixed genomes, and no other trait of the study can be redrawn; a claim of "
+                        "this scenario needs replicate populations (replicate_level: population) "
+                        "instead")
+    return [AddedTrait.from_dict(a).trait for a in split.added], covered
 
 
 def _random(trait: dict) -> bool:
@@ -236,6 +243,7 @@ def complete(sheet: Mapping | StudySpec, *, completed: bool | None = None) -> di
     if isinstance(d.get("redraw"), (list, tuple)) and all(isinstance(r, str) for r in d["redraw"]):
         d["redraw"] = sorted(set(d["redraw"]))
     out = StudySpec.from_dict(d).to_dict()
-    redrawn = _check_redraws(out)
+    redrawn, covered = _check_redraws(out)
+    out["redraw_traits"] = covered
     out["population"] = resolve_keep(out["population"], out, redrawn, completed=was_completed)
     return StudySpec.from_dict(out).to_dict()

@@ -57,8 +57,11 @@ property of the scenario, the same in every study of it whatever its draw index,
 and draw 7 have the same population node; a ``draws`` index other than 0 for a level that is not
 listed is refused when the study is completed. ``redraw: [traits]`` moves every trait that can
 leave the population node to the ``traits`` node and makes `study.complete` resolve the dense
-store's retention to the generations the measured traits need (see `study.retention`); it is
-refused while a trait to be redrawn drives mating or fertility.
+store's retention to the generations the measured traits need (see `study.retention`). A trait that
+cannot leave (it drives mating or fertility, or its effects are correlated with those of one that
+does) is left as it is; the redraw is refused only when no trait can move. ``redraw_traits`` is
+written by `study.complete` (a sheet's value is ignored): the traits the redraw covers, which is
+part of the complete spec and so of its digest.
 
 Redraws and designed pedigrees
 ------------------------------
@@ -471,6 +474,7 @@ class StudySpec(Spec):
     population: PopulationSpec
     draws: DrawsSpec = field(default_factory=DrawsSpec)
     redraw: tuple[str, ...] = ()
+    redraw_traits: tuple[str, ...] = ()
     cohorts: dict[str, CohortSpec] = field(default_factory=dict)
     records: dict[str, RecordSpec] = field(default_factory=dict)
     measurements: tuple[MeasurementSpec, ...] = ()
@@ -481,6 +485,8 @@ class StudySpec(Spec):
         out = super()._dump(loc)
         if not self.exports:
             del out["exports"]      # optional section: a study without it keeps its digest
+        if not self.redraw_traits:
+            del out["redraw_traits"]   # written by `complete` when a traits redraw covers traits
         return out
 
     def validate(self):

@@ -164,11 +164,32 @@ def assortative(traits=None):
     return s
 
 
-def test_redrawing_traits_is_refused_while_a_trait_to_be_redrawn_drives_mating():
+def test_redrawing_traits_is_refused_when_no_trait_can_move():
     with pytest.raises(SpecError, match=r"redraw: \[traits\] but y \(it drives mating\) cannot leave the "
                                         r"population.*replicate populations"):
         complete({**assortative(), "redraw": ["traits"]})
     complete(assortative())                                      # without the redraw it is fine
+
+
+def test_a_redraw_covers_the_traits_that_can_move_and_leaves_the_driving_one():
+    s = {**assortative([trait("y"), trait("z")]), "redraw": ["traits"]}
+    c = complete(s)
+    assert c["redraw"] == ["traits"] and c["redraw_traits"] == ["z"]
+    assert [t["name"] for t in c["population"]["traits"]["traits"]] == ["y", "z"]   # the sheet's own traits
+    assert complete(c) == c                                                          # idempotent
+    # the recorded field is part of the complete spec, so of its digest
+    from popstatgensim.study import digest
+
+    assert digest(c) != digest({k: v for k, v in c.items() if k != "redraw_traits"})
+    assert "redraw_traits" not in complete(assortative([trait("y"), trait("z")]))   # no traits redraw
+
+
+def test_a_redraw_with_only_explicit_effects_moving_still_has_nothing_to_cover_when_one_is_stuck():
+    z = trait("z")
+    z["components"][0].pop("n_causal")
+    z["components"][0]["effects"] = [0.1] * 60
+    with pytest.raises(SpecError, match=r"redraw: \[traits\] but y \(it drives mating\)"):
+        complete({**assortative([trait("y"), z]), "redraw": ["traits"]})
 
 
 def test_redrawing_traits_is_refused_when_effects_are_correlated_with_a_driving_trait():
@@ -177,6 +198,9 @@ def test_redrawing_traits_is_refused_when_effects_are_correlated_with_a_driving_
     s["population"]["traits"]["correlations"] = [{"a": "y.A", "b": "z.A", "r": 0.5}]
     with pytest.raises(SpecError, match=r"redraw: \[traits\] but .*correlated with another trait's"):
         complete({**s, "redraw": ["traits"]})
+    # a third trait that is neither driving nor correlated can still be redrawn
+    s["population"]["traits"]["traits"].append(trait("w"))
+    assert complete({**s, "redraw": ["traits"]})["redraw_traits"] == ["w"]
 
 
 def test_a_driving_trait_with_explicit_effects_has_nothing_to_redraw():
@@ -213,6 +237,16 @@ def test_a_traits_draw_changes_the_effects_and_leaves_the_genotypes_bit_identica
     plain = run_study(sheet(measurements=m), measure=False).population
     np.testing.assert_array_equal(zero.values.get("y")[last], plain.values.get("y")[last])
     np.testing.assert_array_equal(zero.individuals.mother, plain.individuals.mother)
+
+
+def test_a_traits_draw_redraws_z_and_keeps_the_driving_y_with_the_genomes():
+    m = [{"id": "v", "quantity": "var(g)", "on": {"generation": [-1]}, "args": {"trait": "z"}}]
+    base = {**assortative([trait("y"), trait("z")]), "redraw": ["traits"], "measurements": m}
+    zero, one = (run_study({**copy.deepcopy(base), "draws": {"traits": r}}, measure=False).population
+                 for r in (0, 1))
+    np.testing.assert_array_equal(_haps(one, True), _haps(zero, True))
+    np.testing.assert_array_equal(one.architecture.effects("y.A")[1], zero.architecture.effects("y.A")[1])
+    assert not np.array_equal(one.architecture.effects("z.A")[1], zero.architecture.effects("z.A")[1])
 
 
 def test_a_founders_draw_changes_the_founder_alleles_and_leaves_pedigree_and_transmissions():
