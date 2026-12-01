@@ -99,7 +99,10 @@ reading it as a PDF motivate the three kinds of augmentation:
 2. **No invented text.** Every sentence on screen is the author's (document, glossary), a
    record's or the plan's (verification), or one of the fixed interface phrases of
    `reader/static/strings.js`. That file is the complete list of words the reader itself says,
-   so the user can review the reader's whole voice in one place.
+   so the user can review the reader's whole voice in one place. The two voices look different:
+   the document's typeface is used only for the document and the glossary; everything from
+   records and from the translation (scenario descriptions, notes, reasons) is set in the
+   interface's typeface, so that agent-written text is never mistaken for the author's.
 3. **Fidelity is checked by a machine**, not assumed from a successful build (section 4.9).
 4. **Fail loudly on what is not understood.** A LaTeX construct the converter does not know stops
    the build with a line number. Nothing is silently dropped.
@@ -681,6 +684,9 @@ carries the state, so color is never the only signal.
 Hovering a marker of a quoted sentence tints that sentence, which is how the reader shows the
 extent of a prose claim without styling the text at rest.
 
+The shapes, fills and the toy style have a key: one small panel in the view menu, which the
+top bar's "toy run" notice also opens.
+
 With markers switched on, the outline shows a thin bar beside each section, divided by the
 states of the items in it: a map of what is verified and what is not.
 
@@ -693,10 +699,15 @@ From top to bottom:
 2. **The statement as written**: the display, or the quoted sentence.
 3. **One block per check**, grouped by method. Each block is closed to one line and opens.
 
-   *Simulation (psgs).* The scenario's description from the translation, and its sizes
-   (individuals, variants, generations, replicates). What was compared: the left and right sides
-   as numbers, the deviation with its interval, and the tolerance, in one sentence built from
-   the record's fields. The record's figure, drawn by psgs and embedded as SVG (8.2): an interval
+   *Simulation (psgs).* The scenario's name and its sizes (individuals, variants, generations,
+   replicates); the scenario's description is agent-written and sits behind a closed "About
+   this scenario (from the translation)". What was compared, in one sentence built from the
+   record's fields and worded by the kind of check: for a regression across variants, "slope
+   1.001 against 1 across 200 variants, tolerance 0.02" (from the row's `coefficient`); where
+   the item has `measured_as`, a line "Measured: <left> against <right>" first, since the
+   quantity checked is often not the two written sides (a statement `V_A ≈ E[V_A]` is checked
+   as a coefficient of variation against zero); "left" and "right" only when the check is the
+   two sides as written. The word is "tolerance", not "band". The record's figure, drawn by psgs and embedded as SVG (8.2): an interval
    against its band; a scatter of measured against predicted per variant with the fitted slope; a
    row per relation; a series over generations; a sweep. Below it, the table of rows, collapsed.
 
@@ -735,7 +746,9 @@ t = 0." Everything in it comes from the plan, which exists as soon as the transl
    from ...") and whether the reading is provisional. While the card is open, a thin rail in the
    article's left margin spans the stretch where the assumption is in force, dashed where it is
    partly revoked.
-3. **Status by scenario**, a small table: for each simulation scenario, what the simulation's
+3. **Status by scenario**, a small table, simulations first; path models and pedigrees, where
+   an assumption is simply taken as given, are folded into one closed line ("assumed in 12 path
+   models and pedigrees"). For each simulation scenario, what the simulation's
    design guarantees (the structural verdict, with its reasons: "mates are chosen on a trait")
    and what was measured (the derived checks, each opening to numbers and figure as in 7.3).
    Violations the translation declares as intended (`expect`) are marked as such. A sensitivity
