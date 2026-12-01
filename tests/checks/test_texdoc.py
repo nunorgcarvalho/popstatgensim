@@ -174,3 +174,54 @@ def test_parse_anchor_takes_exactly_one_kind():
     for bad in ({}, {"box": "a", "label": "b"}, {"box": "a", "near": "x"}, {"line": 3}):
         with pytest.raises(ValueError):
             parse_anchor(bad)
+
+
+# -- tracked changes and sideways floats (psgw 4bfcd8a) --------------------------------------------
+
+REV = r"""\section{Revised}
+Intro \remove{old words \label{rm:inline}}\add{new words \label{add:inline}} outro.
+\begin{removed}
+\begin{assumption}{Gone}{Dropped box}
+Statement.
+\end{assumption}
+\begin{equation}\label{eq:gone} a = b \end{equation}
+\end{removed}
+\begin{added}
+\begin{equation}\label{eq:new} c = d \end{equation}
+\end{added}
+\begin{sidewaysfigure}
+\caption{Wide picture \add{with $x$}.}\label{fig:wide}
+\end{sidewaysfigure}
+\begin{sidewaystable}
+\caption{Wide table}\label{tab:wide}
+\end{sidewaystable}
+\adds{kept} \addendum{kept}
+"""
+
+
+def test_removed_text_and_boxes_are_not_seen():
+    d = TexDoc.from_text(REV)
+    assert d.boxes == []
+    names = {lab.name for lab in d.labels}
+    assert "eq:gone" not in names and "rm:inline" not in names
+    assert {"add:inline", "eq:new"} <= names
+    assert d.find_quote("old words") == []
+
+
+def test_add_is_unwrapped_and_offsets_are_stable():
+    d = TexDoc.from_text(REV)
+    assert len(d.clean) == len(REV) and d.clean.count("\n") == REV.count("\n")
+    assert len(d.find_quote("new words")) == 1
+    assert d.find_quote("Intro new words")          # the macro and braces vanish from the flow
+    assert d.clean.count("{kept}") == 2 and r"\addendum{kept}" in d.clean and r"\adds{kept}" in d.clean
+    pos = REV.index(r"\label{eq:new}")
+    assert d.line_of(pos) == REV[:pos].count("\n") + 1
+
+
+def test_sideways_floats_are_floats():
+    d = TexDoc.from_text(REV)
+    wide = {lab.name: lab for lab in d.labels}
+    assert wide["fig:wide"].kind == "float" and wide["tab:wide"].kind == "float"
+    disp = wide["fig:wide"].display
+    assert disp.env == "sidewaysfigure" and "Wide picture" in d.text_between(disp.pos, disp.end)
+    assert wide["tab:wide"].display.env == "sidewaystable"
