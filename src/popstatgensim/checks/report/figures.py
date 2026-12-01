@@ -8,6 +8,7 @@ from html import escape
 from typing import Any, Sequence
 
 W, H = 360, 150
+MAX_POINTS = 400            # a figure of more points than this is drawn with evenly spaced ones
 PAD_L, PAD_R, PAD_T, PAD_B = 46, 10, 10, 26
 
 
@@ -154,18 +155,93 @@ def sweep_plot(data: dict, title: str = "deviation along the sweep") -> str:
     return _svg("".join(out), title)
 
 
+def scatter_plot(data: dict, slope: Any = None, title: str = "measured against predicted") -> str:
+    """The measured value (left side, vertical) against the predicted one (right side,
+    horizontal), one point per label, with the line of equality (dashed) and the fitted line.
+    ``slope`` is the fitted slope when the record states one; otherwise it is the least-squares
+    slope of the points drawn from ``data``."""
+    pairs = [(num(a), num(b)) for a, b in zip(data.get("rhs") or [], data.get("lhs") or [])]
+    pairs = [(a, b) for a, b in pairs if a is not None and b is not None]
+    if not pairs:
+        return ""
+    xs, ys = [a for a, _ in pairs], [b for _, b in pairs]
+    lo, hi = min(xs + ys), max(xs + ys)
+    pad = (hi - lo) * 0.06 or abs(hi) * 0.06 or 1.0
+    lo, hi = lo - pad, hi + pad
+    iw, ih = W - PAD_L - PAD_R, H - PAD_T - PAD_B
+    x = lambda v: PAD_L + (v - lo) / (hi - lo) * iw
+    y = lambda v: PAD_T + ih - (v - lo) / (hi - lo) * ih
+    out = [f'<line class="ax" x1="{PAD_L}" x2="{W - PAD_R}" y1="{PAD_T + ih}" y2="{PAD_T + ih}"/>',
+           f'<line class="ax" x1="{PAD_L}" x2="{PAD_L}" y1="{PAD_T}" y2="{PAD_T + ih}"/>',
+           f'<line class="ident" x1="{_p(x(lo))}" x2="{_p(x(hi))}" y1="{_p(y(lo))}" y2="{_p(y(hi))}"/>']
+    for v in (lo + pad, hi - pad):
+        out.append(f'<text class="tk" x="{PAD_L - 4}" y="{_p(y(v) + 3)}" text-anchor="end">{fmt(v)}</text>')
+        out.append(f'<text class="tk" x="{_p(x(v))}" y="{H - 10}" text-anchor="middle">{fmt(v)}</text>')
+    n = len(pairs)
+    mx, my = sum(xs) / n, sum(ys) / n
+    sxx = sum((a - mx) ** 2 for a in xs)
+    b = num(slope)
+    if b is None and sxx > 0:
+        b = sum((a - mx) * (c - my) for a, c in pairs) / sxx
+    if b is not None:
+        a0 = my - b * mx
+        ends = [(lo, a0 + b * lo), (hi, a0 + b * hi)]
+        # clip the fitted line to the plot rectangle
+        pts = []
+        for px, py in ends:
+            if py < lo or py > hi:
+                py = min(max(py, lo), hi)
+                px = (py - a0) / b if b else px
+            pts.append((min(max(px, lo), hi), py))
+        out.append(f'<line class="fit" x1="{_p(x(pts[0][0]))}" x2="{_p(x(pts[1][0]))}" '
+                   f'y1="{_p(y(pts[0][1]))}" y2="{_p(y(pts[1][1]))}"/>')
+    for a, c in pairs:
+        out.append(f'<circle class="pt" cx="{_p(x(a))}" cy="{_p(y(c))}" r="1.6"/>')
+    if b is not None:
+        out.append(f'<text class="tk" x="{W - PAD_R}" y="{PAD_T + 8}" text-anchor="end">slope {fmt(b)}</text>')
+    return _svg("".join(out), title)
+
+
+def fitted_slope(rec: dict) -> Any:
+    """The slope a regression record states, from the row of its table named ``slope``, or None."""
+    for row in rec.get("table") or []:
+        if isinstance(row, dict) and row.get("coefficient") == "slope" and num(row.get("value")) is not None:
+            return row["value"]
+    return None
+
+
+def thin(data: dict, cap: int | None) -> tuple[dict, int, int]:
+    """``(data, shown, total)``: every list of ``data`` that is as long as its ``labels`` cut to at
+    most ``cap`` evenly spaced entries (the same ones in each list). Without ``cap``, or when the
+    figure is short enough, ``data`` is returned as it is."""
+    labels = data.get("labels")
+    total = len(labels) if isinstance(labels, list) else 0
+    if not cap or total <= cap:
+        return data, total, total
+    keep = sorted({round(i * (total - 1) / (cap - 1)) for i in range(cap)}) if cap > 1 else [0]
+    cut = {k: ([v[i] for i in keep] if isinstance(v, list) and len(v) == total else v)
+           for k, v in data.items()}
+    return cut, len(keep), total
+
+
 def _mult(data: dict) -> Any:
     """The multiplier of a drawn SE bar: the Student quantile when the record has one, else z."""
     return data.get("quantile") if data.get("quantile") is not None else data.get("confidence_z")
 
 
-def figure_svg(fig: Any) -> str:
+def figure_svg(fig: Any, slope: Any = None, max_points: int | None = None) -> str:
     """The SVG of a record's ``figure``, or an empty string when it holds nothing drawable (an
-    unknown kind, missing data): a report shows what it can and never fails on the rest."""
+    unknown kind, missing data): a report shows what it can and never fails on the rest.
+    ``slope`` is the fitted slope of a scatter, when the record states one; ``max_points`` limits
+    the points of a scatter, series or forest to that many evenly spaced ones."""
     if not isinstance(fig, dict) or not isinstance(fig.get("data"), dict):
         return ""
     data, kind = fig["data"], fig.get("kind")
     try:
+        if kind in ("scatter", "series", "forest"):
+            data = thin(data, max_points)[0]
+        if kind == "scatter":
+            return scatter_plot(data, slope)
         if kind == "sweep":
             return sweep_plot(data)
         if kind == "interval":

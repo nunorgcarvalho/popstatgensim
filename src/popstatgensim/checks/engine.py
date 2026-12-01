@@ -192,6 +192,7 @@ from . import executors as _executors
 from . import lowering as _lowering
 from .core import expr as ex
 from .core import judge as J
+from .core.digest import item_digest, plan_digest
 from .core.plan import DEFAULT_CONVENTIONS, EQUILIBRIUM, Plan
 from .core.records import MEASUREMENT_ERROR_SCHEMA, CheckResult, Measurement, MeasurementError
 
@@ -1761,7 +1762,23 @@ class Engine:
             self._needed[(aid, s)] = any(not all(studies_of.get((c, s), [True])) for c in claims)
         for rec in [*struct_records, *derived_records, *sens_records]:
             self._expectation_flags(rec)
-        return results + struct_records + derived_records + eq_records + sens_records + claim_records
+        out = results + struct_records + derived_records + eq_records + sens_records + claim_records
+        self._stamp(out)
+        return out
+
+    def _stamp(self, records: Sequence[CheckResult]) -> None:
+        """Write ``provenance.item_digest`` (the digest of the compiled item the record judged) and
+        ``provenance.plan_digest`` into every record, so that a later reader can tell a record of a
+        statement that has since changed from a current one (reader design 8.3)."""
+        if getattr(self, "_digests", None) is None:
+            self._plan_digest = plan_digest(self.raw)
+            self._digests = {(it.get("kind"), it.get("label")): item_digest(it)
+                             for it in self.raw.get("items", [])}
+        for rec in records:
+            key = (rec.subject.get("type"), rec.subject.get("id"))
+            if key in self._digests:
+                rec.provenance["item_digest"] = self._digests[key]
+            rec.provenance["plan_digest"] = self._plan_digest
 
     def _expectation_flags(self, rec: CheckResult) -> None:
         if rec.subject.get("type") != "assumption" or rec.scenario is None:

@@ -11,7 +11,7 @@ import re
 from html import escape
 from typing import Any
 
-from .figures import figure_svg, fmt
+from .figures import MAX_POINTS, figure_svg, fitted_slope, fmt
 from .model import CHECKS, METHODS, Model, diagnosis_of, is_flag, rank
 
 KATEX = "0.16.9"
@@ -211,7 +211,7 @@ def panel(rec: dict, show_method: bool = True) -> str:
         cells.append(f'<dt>replicates needed</dt><dd class="need">{fv(rec["replicates_needed"])}</dd>')
     if cells:
         parts.append(f'<dl class="kv">{"".join(cells)}</dl>')
-    svg = figure_svg(rec.get("figure"))
+    svg = figure_svg(rec.get("figure"), fitted_slope(rec), MAX_POINTS)
     if svg:
         parts.append(f'<div class="figwrap">{svg}</div>')
     parts.append(sweep_html(rec.get("sweep")))
@@ -549,6 +549,7 @@ th:first-child,td:first-child{text-align:left}thead th{color:var(--mut);font-wei
 .fig .ax{stroke:var(--ax);stroke-width:1}.fig .tk{fill:var(--mut);font-size:9px}
 .fig .band{fill:var(--band)}.fig .bandline{fill:none;stroke:var(--accent);stroke-width:1;stroke-dasharray:3 2}
 .fig .curve{fill:none;stroke:var(--ax);stroke-width:1}
+.fig .ident{stroke:var(--ax);stroke-width:1;stroke-dasharray:2 3}.fig .fit{stroke:var(--accent);stroke-width:1.2}
 .fig .trip{stroke:var(--bad);stroke-width:1;stroke-dasharray:4 3}
 .fig .pt{fill:var(--none)}.fig .bar{stroke:var(--none);stroke-width:1.4}
 .fig .v-holds,.fig .v-by_construction{fill:var(--good);stroke:var(--good)}

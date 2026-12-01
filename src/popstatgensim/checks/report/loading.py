@@ -11,12 +11,9 @@ import json
 from pathlib import Path
 from typing import Any, Iterable
 
+from ..core.digest import canonical  # noqa: F401  (re-exported: the identity of a record)
+
 CHECK_RESULT_PREFIX = "psgs.check_result/"
-
-
-def canonical(obj: Any) -> str:
-    """The canonical JSON text of a value (sorted keys, no spaces): the identity of a record."""
-    return json.dumps(obj, sort_keys=True, separators=(",", ":"), ensure_ascii=False, default=str)
 
 
 def expand_paths(paths: Iterable[str | Path]) -> list[Path]:
