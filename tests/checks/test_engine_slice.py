@@ -67,6 +67,9 @@ def test_structural_random_mating(slice_run):
 
 
 def test_claim_rhog(slice_run):
+    # The verdict (and the counts pinned in test_report.py) are seed-specific regression values of
+    # the machinery at toy size with project seeds 9 and 10 in the fixtures, not statements about
+    # the claim: another seed can make a 3-replicate toy run violated by chance.
     r = find(slice_run[2], "eq:rhog-t", "derived", "am_from_rm")
     assert r["verdict"] in ("holds", "inconclusive")
     # the table shows document time (t = 0 is the first assortatively mated generation, generation
