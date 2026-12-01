@@ -39,9 +39,11 @@ a trait without a link (on a liability scale the observed-scale target is ambigu
   ``var[op] = 2 Cov(g, P)`` with ``P`` the sum of the trait's ``ParentalGenetic``
   components (0 when there are none), each also as ``h2[<label>]`` (over ``Var(y)``).
 
-``snp_partition``: the true genic variance ``V_k = Σ 2 p0 (1 - p0) b²`` of the trait's additive
-effects at the sites of class ``k`` (at the reference frequencies ``p0``; causal sites outside every
-class are ignored): ``var[<class>] = V_k``, ``h2[<class>] = V_k / Var(y)``, ``h2`` the sum, and
+``snp_partition``: the true genic variance ``V_k = Σ 2 p (1 - p) b²`` of the trait's additive
+effects at the sites of class ``k`` (causal sites outside every class are ignored). ``p`` is the
+cohort's allele frequency at measurement with ``freq="current"`` (the default: it is what GREML
+targets after drift, since the GRM is centered at the sample's frequencies), or the reference
+frequency ``p0`` of the founders with ``freq="reference"``: ``var[<class>] = V_k``, ``h2[<class>] = V_k / Var(y)``, ``h2`` the sum, and
 ``enrichment[<class>] = (V_k / Σ V) / (m_k / Σ m)`` with ``m_k`` the class's polymorphic SNP count.
 
 ``var_e`` is never filled: what the residual absorbs depends on the components fitted.
@@ -146,10 +148,18 @@ def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
     return used, y, grms, X, comps, messages, part
 
 
-def _partition_truth(cohort, trait: str, part) -> dict:
+def _partition_truth(cohort, trait: str, part, freq: str = "current") -> dict:
+    if freq not in ("current", "reference"):
+        raise ValueError(f"freq is 'current' or 'reference', got {freq!r}")
     T = cohort.truth(trait)
     sites, b = T.effects_A[trait]
-    p0 = np.asarray(T.p0)[sites]
+    if freq == "reference":
+        p0 = np.asarray(T.p0)[sites]
+    else:                                  # in-sample frequency of the members used
+        from ..traits.truth import _current_freq
+
+        cohort.pop.require_genotypes(cohort.idx, "partition truth at current frequencies")
+        p0 = _current_freq(cohort.pop.genome, cohort.idx, sites)
     pos = np.searchsorted(part.sites, sites)
     pos = np.minimum(pos, part.sites.size - 1)
     inside = part.sites[pos] == sites
@@ -167,8 +177,9 @@ def _partition_truth(cohort, trait: str, part) -> dict:
 
 
 def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str],
-                 partition=None) -> dict | None:
-    """True values of the parameters whose true value is unambiguous (module docstring)."""
+                 partition=None, freq: str = "current") -> dict | None:
+    """True values of the parameters whose true value is unambiguous (module docstring).
+    ``freq`` (``"current"`` or ``"reference"``) is the allele frequency of the partition truth."""
     from ..traits.components.genetic import ParentalGenetic
     from ..traits.components.relational import Transmission
 
@@ -180,7 +191,7 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     if tr.link is not None:
         return None
     if tuple(comps) == ("snp_partition",):
-        return None if partition is None else _partition_truth(cohort, t, partition)
+        return None if partition is None else _partition_truth(cohort, t, partition, freq)
     T = cohort.truth(t)
     var_y = T.var_y[t]
     var_A = T.var_A[t]
@@ -209,7 +220,7 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
 
 def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs: int = 0,
               depth: int = DEFAULT_DEPTH, partition=None, partition_options=None,
-              pass_counts: bool = False, **kwargs):
+              partition_freq: str = "current", pass_counts: bool = False, **kwargs):
     """``fn(y, grms, ...)`` on a cohort's phenotype and relationship matrices (``greml``,
     ``he``), with the truth attached (module docstring)."""
     import time
@@ -220,7 +231,8 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
         partition, partition_options)
     t_build = time.time() - t0
     if truth is None:
-        truth = cohort_truth(used, trait, comps, [g.label for g in grms], part)
+        truth = cohort_truth(used, trait, comps, [g.label for g in grms], part,
+                              partition_freq)
     elif truth is False:
         truth = None
     if part is not None and pass_counts:

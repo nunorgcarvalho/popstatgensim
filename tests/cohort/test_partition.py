@@ -116,3 +116,28 @@ def test_enrichment_recovers_the_simulated_enrichment(cohort):
         greml(cohort, "y", components="snp", partition=part_labels)
     he_like = cohort_truth(cohort, "y", ("snp_partition",), [], None)
     assert he_like is None
+
+
+def test_partition_truth_at_current_or_reference_frequencies():
+    arch = psg.Architecture()
+    arch.trait("y", psg.Additive(var=0.4, sites=ANN, name="enr"), psg.Additive(var=0.1, name="bg"),
+               psg.Noise(var=0.5))
+    pop = psg.Population(genome=psg.GenomeMap.uniform(M, n_chrom=3, morgans=3.0),
+                         founders=psg.founders.Independent(n=150), traits=arch, seed=4).run(3)
+    cohort = pop.cohort()                 # drifted: its frequencies differ from the founders'
+    part = cohort.grm_partition(ANN.astype(int))
+    cur = cohort_truth(cohort, "y", ("snp_partition",), [], part)
+    assert cur == cohort_truth(cohort, "y", ("snp_partition",), [], part, freq="current")
+    ref = cohort_truth(cohort, "y", ("snp_partition",), [], part, freq="reference")
+    # by hand: V_k = sum 2 p (1 - p) b^2 over the class's causal sites, p the cohort's own frequency
+    T = cohort.truth("y")
+    s, b = T.effects_A["y"]
+    p_cur = cohort.view(s).freq
+    p_ref = np.asarray(T.p0)[s]
+    cls = ANN[s]
+    for p, out in ((p_cur, cur), (p_ref, ref)):
+        v = 2 * p * (1 - p) * b * b
+        assert out["var[1]"] == pytest.approx(v[cls].sum()) and out["var[0]"] == pytest.approx(v[~cls].sum())
+    assert cur["var[1]"] != pytest.approx(ref["var[1]"], rel=1e-9)   # sampling moved the frequencies
+    with pytest.raises(ValueError, match="freq is"):
+        cohort_truth(cohort, "y", ("snp_partition",), [], part, freq="founder")

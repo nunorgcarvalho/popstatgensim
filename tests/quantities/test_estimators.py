@@ -234,8 +234,42 @@ def test_component_selects_one_estimate_row():
 
 
 # -- partitioned GRM record ------------------------------------------------------------------------
-# (the study sheet's RecordSpec table, in study/spec.py, does not know this kind yet; the record
-# store and the estimators do)
+
+def test_grm_partition_is_a_study_sheet_record_kind():
+    from popstatgensim.study import GrmPartitionRecord, RecordSpec
+
+    rec = {"kind": "grm_partition", "on": {"cohort": "sample"},
+           "args": {"partition": "maf2", "prefix": "m"}}
+    spec = StudySpec.from_dict(sheet(records={"parts": rec}, measurements=[
+        {"id": "g", "quantity": "estimator.greml", "on": {"cohort": "sample"},
+         "args": {"trait": "y", "grms": ["parts"]}}]))
+    assert isinstance(spec.records["parts"], GrmPartitionRecord)
+    assert isinstance(spec.records["parts"], RecordSpec)
+    c = complete(spec)
+    assert c["records"]["parts"] == rec and complete(c) == c
+    with pytest.raises(ValueError, match="needs args.partition"):
+        StudySpec.from_dict(sheet(records={"parts": {"kind": "grm_partition",
+                                                     "on": {"cohort": "sample"}}}))
+    with pytest.raises(ValueError, match="takes"):
+        StudySpec.from_dict(sheet(records={"parts": {**rec, "args": {"partition": "maf2",
+                                                                      "bogus": 1}}}))
+
+
+@needs_falconer
+def test_a_sheet_with_a_partition_record_runs_end_to_end():
+    rec = {"kind": "grm_partition", "on": {"cohort": "sample"}, "args": {"partition": "maf2"}}
+    probe = run_study(sheet(records={"parts": rec}, measurements=[
+        {"id": "g", "quantity": "estimator.greml", "on": {"cohort": "sample"},
+         "args": {"trait": "y", "grms": ["parts"]}}]))
+    names = [m.id for m in probe.measurements if "enrichment[" in m.id]
+    assert len(names) == 2
+    comp = names[0].split(":", 1)[1]
+    res = run_study(sheet(records={"parts": rec}, measurements=[
+        {"id": "e", "quantity": f"estimator.greml(; component={comp})", "on": {"cohort": "sample"},
+         "args": {"trait": "y", "grms": ["parts"]}}]))
+    (row,) = [m for m in res.measurements if m.id == "e"]
+    assert row.quantity["component"] == comp and row.provenance["truth"] is not None
+    assert res.records.n_built["grm_partition"] == 1
 
 @needs_falconer
 def test_grm_partition_record_gives_enrichment_rows():
