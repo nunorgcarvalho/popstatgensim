@@ -10,6 +10,7 @@ from typing import Any, Sequence
 W, H = 360, 150
 MAX_POINTS = 400            # a figure of more points than this is drawn with evenly spaced ones
 PAD_L, PAD_R, PAD_T, PAD_B = 46, 10, 10, 26
+SCATTER_PAD_L, SCATTER_PAD_B, SCATTER_TICKS = 58, 40, 5     # a scatter has two titled axes, five ticks each
 
 
 def num(x: Any) -> float | None:
@@ -156,8 +157,8 @@ def sweep_plot(data: dict, title: str = "deviation along the sweep") -> str:
 
 
 def scatter_plot(data: dict, slope: Any = None, title: str = "measured against predicted") -> str:
-    """The measured value (left side, vertical) against the predicted one (right side,
-    horizontal), one point per label, with the line of equality (dashed) and the fitted line.
+    """The measured value (left side, vertical, titled ``measured``) against the predicted one (right
+    side, horizontal, titled ``predicted``), one point per label, with the line of equality (dashed) and the fitted line.
     ``slope`` is the fitted slope when the record states one; otherwise it is the least-squares
     slope of the points drawn from ``data``."""
     pairs = [(num(a), num(b)) for a, b in zip(data.get("rhs") or [], data.get("lhs") or [])]
@@ -168,15 +169,21 @@ def scatter_plot(data: dict, slope: Any = None, title: str = "measured against p
     lo, hi = min(xs + ys), max(xs + ys)
     pad = (hi - lo) * 0.06 or abs(hi) * 0.06 or 1.0
     lo, hi = lo - pad, hi + pad
-    iw, ih = W - PAD_L - PAD_R, H - PAD_T - PAD_B
-    x = lambda v: PAD_L + (v - lo) / (hi - lo) * iw
+    pl, pb = SCATTER_PAD_L, SCATTER_PAD_B           # room for the axis titles beside the tick labels
+    iw, ih = W - pl - PAD_R, H - PAD_T - pb
+    x = lambda v: pl + (v - lo) / (hi - lo) * iw
     y = lambda v: PAD_T + ih - (v - lo) / (hi - lo) * ih
-    out = [f'<line class="ax" x1="{PAD_L}" x2="{W - PAD_R}" y1="{PAD_T + ih}" y2="{PAD_T + ih}"/>',
-           f'<line class="ax" x1="{PAD_L}" x2="{PAD_L}" y1="{PAD_T}" y2="{PAD_T + ih}"/>',
+    out = [f'<line class="ax" x1="{pl}" x2="{W - PAD_R}" y1="{PAD_T + ih}" y2="{PAD_T + ih}"/>',
+           f'<line class="ax" x1="{pl}" x2="{pl}" y1="{PAD_T}" y2="{PAD_T + ih}"/>',
            f'<line class="ident" x1="{_p(x(lo))}" x2="{_p(x(hi))}" y1="{_p(y(lo))}" y2="{_p(y(hi))}"/>']
-    for v in (lo + pad, hi - pad):
-        out.append(f'<text class="tk" x="{PAD_L - 4}" y="{_p(y(v) + 3)}" text-anchor="end">{fmt(v)}</text>')
-        out.append(f'<text class="tk" x="{_p(x(v))}" y="{H - 10}" text-anchor="middle">{fmt(v)}</text>')
+    first, last = lo + pad, hi - pad
+    for i in range(SCATTER_TICKS):
+        v = first + (last - first) * i / (SCATTER_TICKS - 1)
+        out.append(f'<text class="tk" x="{pl - 4}" y="{_p(y(v) + 3)}" text-anchor="end">{fmt(v)}</text>')
+        out.append(f'<text class="tk" x="{_p(x(v))}" y="{H - pb + 12}" text-anchor="middle">{fmt(v)}</text>')
+    out.append(f'<text class="tk" x="{_p(pl + iw / 2)}" y="{H - 3}" text-anchor="middle">predicted</text>')
+    out.append(f'<text class="tk" transform="rotate(-90)" x="{_p(-(PAD_T + ih / 2))}" y="9" '
+               'text-anchor="middle">measured</text>')
     n = len(pairs)
     mx, my = sum(xs) / n, sum(ys) / n
     sxx = sum((a - mx) ** 2 for a in xs)

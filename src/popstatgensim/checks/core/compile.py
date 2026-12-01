@@ -2169,7 +2169,7 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
                     c: _Collector) -> Scenario | None:
     subject = f"scenario {name}"
     kind = s.get("kind", "simulation")
-    extra = set(s) - {"kind", "profiles", "replicates", "spec", "description", "generation_origin",
+    extra = set(s) - {"kind", "profiles", "replicates", "spec", "description", "title", "generation_origin",
                       "equilibrium"}
     if extra:
         c.bad(subject, f"unknown key(s) {sorted(extra)}")
@@ -2188,7 +2188,8 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
                     c.bad(subject, f"profile {p}: complete failed: {type(err).__name__}: {err}")
                     return None
             sc = Scenario(name, kind, done, s.get("replicates", 1), s.get("description", ""),
-                          generation_origin=s.get("generation_origin"), equilibrium=s.get("equilibrium"))
+                          generation_origin=s.get("generation_origin"), equilibrium=s.get("equilibrium"),
+                          title=s.get("title", ""))
             _check_equilibrium_window(sc, done, subject, c)
             phase = sc.generation_origin.get("phase")
             if phase is not None:

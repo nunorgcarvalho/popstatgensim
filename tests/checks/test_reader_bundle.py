@@ -485,3 +485,24 @@ def test_the_cli_writes_reader_json(slice_run, tmp_path):
     code = cli.main(["check", "report", str(out / "plan.json"), str(results), "-o", str(tmp_path / "o")])
     assert code == 0
     assert json.loads((tmp_path / "o" / "reader.json").read_text())["schema"] == BUNDLE_SCHEMA
+
+
+def test_a_scatter_has_axis_titles_and_five_ticks_per_axis():
+    svg = figure_svg({"kind": "scatter", "data": {"labels": [0, 1, 2], "lhs": [1, 2, 3], "rhs": [1, 2, 3.1]}})
+    assert ">predicted</text>" in svg and ">measured</text>" in svg
+    assert svg.count('class="tk"') >= 12          # 2 titles, 5 ticks per axis (and the slope note)
+
+
+def test_scenario_titles_are_the_translations_own_or_derived():
+    from popstatgensim.checks.report.bundle import scenario_title
+
+    assert scenario_title("rm", {"title": "Random mating"}) == "Random mating"
+    assert scenario_title("am_from_rm", {}) == "Am from rm"
+    assert scenario_title("fig-step-sib", {"title": "  "}) == "Fig step sib"
+
+
+def test_the_bundle_carries_a_title_per_scenario(slice_run):
+    _, plan, results = slice_run
+    b = bundle_of(plan, records_of(results))
+    assert all(isinstance(s["title"], str) and s["title"] for s in b["scenarios"].values())
+    assert validate(b, SCHEMA) == []

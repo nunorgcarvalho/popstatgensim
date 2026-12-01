@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any, Iterable
 
 from ..core import expr as ex
@@ -385,6 +386,17 @@ def build_items(model: Model, expected: dict[tuple[str, str], list[dict]], evide
     return items
 
 
+def scenario_title(name: str, sc: dict) -> str:
+    """A short human title: the scenario's own ``title`` (``scenarios.yaml``) when it has one, else
+    derived from its name: separators become spaces and the first letter is capitalized
+    (``am_from_rm`` -> ``Am from rm``)."""
+    t = sc.get("title")
+    if isinstance(t, str) and t.strip():
+        return t.strip()
+    s = re.sub(r"[_\-]+", " ", name).strip()
+    return s[:1].upper() + s[1:]
+
+
 def build_scenarios(model: Model, profile: str | None) -> dict[str, dict]:
     sizes = {}
     for row in model.scenario_sizes():
@@ -401,7 +413,7 @@ def build_scenarios(model: Model, profile: str | None) -> dict[str, dict]:
             if row is not None:
                 s = {"profile": row["profile"], "individuals": row.get("individuals"), "sites": row.get("sites"),
                      "generations": row.get("generations"), "replicates": row.get("replicates")}
-        out[name] = {"kind": kind, "description": sc.get("description"), "sizes": s,
+        out[name] = {"kind": kind, "title": scenario_title(name, sc), "description": sc.get("description"), "sizes": s,
                      "digest": sha256(canonical(sc)), "diagram": sc.get("diagram")}
     return out
 

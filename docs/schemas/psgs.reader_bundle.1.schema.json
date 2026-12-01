@@ -70,9 +70,10 @@
     },
     "scenario": {
       "type": "object",
-      "required": ["kind", "description", "sizes", "digest", "diagram"],
+      "required": ["kind", "title", "description", "sizes", "digest", "diagram"],
       "properties": {
         "kind": {"enum": ["simulation", "pedigree", "path_model"]},
+        "title": {"type": "string", "description": "short human title: the scenario's `title` in scenarios.yaml, else derived from its name (separators to spaces, first letter capitalized)"},
         "description": {"type": ["string", "null"]},
         "sizes": {
           "type": ["object", "null"],

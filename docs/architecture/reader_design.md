@@ -826,7 +826,7 @@ YAML or `sync.lock`.
  "run":        {"profiles": ["full"], "evidential": true, "tools": [...], "plan_digest": "...",
                 "record_schemas": [...], "replicates": {...}, "seeds": [...]},
  "conventions": {...}, "tolerance": {...}, "notes": {item id: text},
- "scenarios":  {name: {"kind": "simulation" | "pedigree" | "path_model", "description": "...",
+ "scenarios":  {name: {"kind": "simulation" | "pedigree" | "path_model", "title": "Random mating", "description": "...",
                        "sizes": {"individuals", "sites", "generations", "replicates"} | null,
                        "digest": "...", "diagram": {"tikz": "..."} | null}},
  "symbols":    [{"id", "tex": [...], "indices": {...}, "bindings": {...}, "kind", "status"}],
@@ -956,6 +956,8 @@ was silent, each stated in the module's docstring:
   rows (`rows_total`).
 - **Scope anchors** (`scope.ends.at`, `partial_ends[].at`) are anchors like an item's, and may also be
   `section` (a heading) or `section_end` (where a section ends, for an assumption scoped by `until`).
+- **Scenario titles.** `scenarios[].title` is the scenario's optional `title` in `scenarios.yaml`; without one it is derived from the name (separators to spaces, first letter capitalized: `am_from_rm` is "Am from rm"), so a translation that wants a nicer title adds the key.
+- **Scatter axes.** A scatter is titled `predicted` (horizontal, the right side) and `measured` (vertical, the left side), with five tick labels on each axis.
 - **Extras beyond 8.2**: `summary` (counts by state and by verdict), `outside` (records whose subject
   is not an item), `run.expected_from`, `run.records`, `scenarios[].sizes.profile`, `rollup.checks`
   (`expected` and `consistent` counts, for "Confirmed in 1 of 3 checks").
