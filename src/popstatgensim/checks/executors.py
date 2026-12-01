@@ -298,11 +298,15 @@ class SimmgrExecutor:
 
     @classmethod
     def write_sheet(cls, requirements: Mapping[str, Any], path, **kw) -> Path:
-        """Write `sheet` to ``path`` as JSON (which simmgr reads as it does YAML)."""
-        from ..study import canonical_json
+        """Write `sheet` to ``path`` as JSON (which simmgr reads as it does YAML).
 
+        The keys keep the order `sheet` built them in (not sorted): simmgr applies a set's
+        overrides in file order, and ``redraw`` must come before ``draws`` or the completion
+        refuses a founder redraw. The sheet id is a digest of the sheet's content, not of its
+        text, so it does not depend on the order."""
         p = Path(path)
-        p.write_text(canonical_json(cls.sheet(requirements, **kw)) + "\n", encoding="utf-8")
+        p.write_text(json.dumps(cls.sheet(requirements, **kw), indent=1, ensure_ascii=False) + "\n",
+                     encoding="utf-8")
         return p
 
     # phase two: the results
