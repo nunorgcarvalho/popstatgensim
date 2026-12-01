@@ -449,3 +449,26 @@ def test_simmgr_expands_replicates_of_population_traits_and_cohort(simmgr):
     # cohort is shared across draws too
     assert count["population"] == 2 and count["traits"] == 2 * 3
     assert count["cohort"] == 2 * (1 + 2) and count["measure"] >= 2 * 3
+
+
+def test_simmgr_expands_a_sheet_of_trait_redraw_and_export_studies(simmgr):
+    # a traits redraw writes ``redraw_traits`` into the complete spec, and a study may carry
+    # ``exports``; the sheet must state both (an empty list where a study has none) so that every
+    # study expands to its own digest, whichever study is the base
+    from popstatgensim.checks.executors import SimmgrExecutor
+
+    plain = complete(study(traits=[fixed_y(), trait("z", 0.3)]))
+    redrawn = complete(study(traits=[fixed_y(), trait("z", 0.3)], redraw=["traits"],
+                             draws={"traits": 1}))
+    exported = complete(study(traits=[fixed_y(), trait("z", 0.3)], redraw=["traits"],
+                              records={"g": {"kind": "grm", "on": {"cohort": "s"}}},
+                              exports=[{"cohort": "s", "options": {"genotype_format": "bed"}}]))
+    assert "redraw_traits" in redrawn and "exports" in exported and "exports" not in plain
+    for order in ([plain, redrawn, exported], [exported, redrawn, plain]):
+        studies = [{"digest": digest(c), "spec": c, "roles": []} for c in order]
+        req = {"schema": "psgs.requirements/1", "plan": "cd" * 32, "profile": "toy",
+               "studies": studies}
+        exp = simmgr["sheet"].expand_sheet(SimmgrExecutor.sheet(req))
+        assert [s.collection_path for s in exp.studies] == [s["digest"] for s in studies]
+        assert [s.spec_digest for s in exp.studies] == [s["digest"] for s in studies]
+        assert [s.plan.complete for s in exp.studies] == [s["spec"] for s in studies]
