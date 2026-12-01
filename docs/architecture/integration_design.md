@@ -1,10 +1,11 @@
 # Integration design: spec sheets, derived quantities, checks, the psgw translation, simmgr's job graph, pathMgr
 
-Status: design, 2026-11-30, branch `wt/worker-general-20261130-171552` (from `beta`). Written for
-the coordinator and the workers who will implement it. Sections marked **[contract]** are
-interfaces that parallel tasks are built against; change them only through the coordinator.
-Section 11 lists every decision that is the user's, with the default the design uses until the
-user rules and what changes under each answer.
+Status: design of 2026-11-30, amended on 2026-12-01 after the vertical slice (sections 3 to 5)
+and with the user's rulings D-0032 to D-0038 (section 11). Written for the coordinator and the
+workers who implement it. Sections marked **[contract]** are interfaces that parallel tasks are
+built against; change them only through the coordinator. Section 11 lists the decisions that
+are the user's: those ruled, and those still open with the default in use and what changes
+under each answer.
 
 Inputs: `docs/integration/psgw_v2_inventory.md` (this repository; cited as "the psgw inventory",
 with its IDs `S<n>`, `A<n>`, `I<n>`, `R<n>`, `G<n>`, `V<n>`, `Q<n>`, `C<n>`), simmgr branch `v2`
@@ -159,8 +160,11 @@ The user's rule is that psgw's symbols and terms are used for all downstream pur
 - Terms follow the document: *mates* (not spouses), *genetic value* (not breeding value),
   *genotypic similarity*, *full-relatives* and *half-relatives*, *lineal*, *IBD state*.
   psgs's relation `spouses` is renamed `mates`; the value label `A_total` becomes `g`; a new
-  label `e` is the sum of a trait's non-genetic components (inventory G4). No aliases are kept
-  (no backwards compatibility).
+  label `e` is `y - g`. By the user's ruling (D-0038), `g` is the genetic value of the
+  individual's own genotype, whatever its form (additive, dominance, gene-by-gene
+  interaction), and `e` is everything else, so an indirect genetic effect (a parent's genotype
+  acting on the offspring's phenotype) is part of `e`. No aliases are kept (no backwards
+  compatibility).
 - Where psgs's convention differs from psgw's, the quantity API follows psgw and converts at
   the boundary, in one place. The known cases: psgw's `T = 1` means the parent's maternal
   allele was passed on, psgs's `strand = 0` means the same, so `T = 1 - strand`; psgw
@@ -341,6 +345,12 @@ A variable is a named value per unit. The unit decides which index sets it can b
 | pair | `Theta`, `pi`, `Theta_hat`, `pi_hat`, `A` [`A_{ij}`, at the reference frequency over the chosen sites], `IBS`, `d_deg`, `d_mu`, `d_lin`, `n_mrca` |
 | pair, site and two parents of origin | `Theta_uv` [`\Theta^{(uv)}_{ijk}`] and the allele product `x_u[i]*x_v[j]` |
 
+- **`g` and `e`** (D-0038). `g` is the sum of the trait's components that are functions of the
+  individual's own genotype only; `e = y - g` holds the rest, including components that read a
+  relative's genotype or value. Which boxes each kind of component bears on follows from that:
+  an interaction between a genetic and an environmental component breaks `Additive-phenotype`;
+  gene-by-gene interaction breaks `Additivity`; dominance breaks `Linearity`; indirect genetic
+  effects break none of these and bear on the gene-environment independence boxes.
 - **Roles.** In a pair statistic `v[i]` and `v[j]` are the two members, in the relation's
   stated order (section 3.3). On an individual, `v[mother]` and `v[father]` read the parents'
   value: `var(g - 0.5*g[mother] - 0.5*g[father])` is the segregation variance, and
@@ -421,12 +431,29 @@ One request evaluated on one cohort gives one `Measurement` (JSON):
  "index": {"name": "generation", "labels": [3, 4, 5]},
  "value": [0.398, 0.401, 0.396], "se": [0.006, 0.006, 0.006], "se_method": "jackknife",
  "n_units": [10000, 10000, 10000],
- "provenance": {"node": "a1b2...", "replicate": 0, "tool": "popstatgensim 0.9.0+g56fb258"}}
+ "provenance": {"study": "9f2c...", "node": "a1b2...", "tool": "popstatgensim 0.9.0+g56fb258"}}
 ```
 
 A scalar has no `index`. Values larger than a few thousand numbers go to a sidecar `.npz` and
 the record holds its path and digest. Records are what executors return, what simmgr stores and
 exports, and the only thing the judge reads.
+
+- **Where a request is measured.** A request names a generation or a cohort in `on`; without
+  one it is measured at the latest generation. The generation of a pair statistic is the
+  generation of the pair's members (of `j`, the younger, for relations across generations), so
+  mates of the latest generation do not exist and a statistic over mates states its `on`.
+- **No units is not a number.** A label with no units keeps its place with `value: null` and
+  `n_units: 0`, so vectors stay aligned across replicates; a scalar request with no units is a
+  record with a null value. The string `"nan"` is reserved for a value that is undefined
+  although units exist (a correlation with zero variance).
+- **Which study a record belongs to.** `provenance.study` is the digest of the complete study
+  spec: the full `sha256` of its canonical JSON (section 2.4), computed identically by psgs
+  (`study.digest`) and by simmgr. A measurement's `id` is derived from its content (the first
+  16 hexadecimal digits of the digest of the canonical request and its `on`), so the same
+  request asked by two checks is one measurement.
+- **A request that failed** is a line of the same file as the records,
+  `{"schema": "psgs.measurement_error/1", "study", "id", "error"}`. A reader thus sees, for
+  every requested measurement, a record, an error, or nothing (not run yet).
 
 ### 3.6 Evaluation
 
@@ -472,9 +499,14 @@ measurements:
   - {id: he,    quantity: estimator.he,    on: {cohort: sample}, args: {trait: y, grms: [grm_snp]}}
 ```
 
-- An estimator returns its `EstimateResult`; each row becomes a `Measurement` named
-  `estimator.greml:h2[snp]`, so estimates and truths sit in one table and a derived check can
-  compare `estimator.greml:h2[snp]` with `var(g)/var(y)` like any two quantities.
+- **Several outputs, one record.** A registered function with several outputs (an estimator's
+  `EstimateResult`, a function returning a few summaries) gives one record indexed by
+  `component`. The option `component=<label>`, part of the quantity API and applied inside
+  `quantities.evaluate`, selects one: `estimator.greml(...; component=h2[snp])`. Estimates and
+  truths then sit in one table, and a derived check compares that request with
+  `var(g)/var(y)` like any two quantities.
+- A registered function declares `dimensionless=True` when its value has no units; the
+  default tolerance for quantities predicted to be zero relies on it (section 4.3).
 - `records` (GRM, summary statistics, LD Scores, LD blocks) are named so that two estimators
   on the same sample share one matrix. In simmgr each record and each heavy measurement is its
   own node (section 6), which is what lets several estimators run in parallel on one stored
@@ -515,11 +547,19 @@ report
   and a rule for judging their values. That makes the judge testable on stored records, lets
   one population serve every check of a scenario, and makes scaling out a property of the
   executor, not of the checks.
-- **Executors.** `Executor.run(studies: list[dict]) -> Iterable[Measurement]`.
-  `LocalExecutor(jobs=n)` runs complete study specs in this process or a process pool: this is
-  psgs standing alone. `SimmgrExecutor` is two-phase: `check plan` writes a simmgr sheet,
-  simmgr runs it on Slurm, `check judge --results <file>` reads the exported records. It
-  writes and reads files and does not import simmgr.
+- **Executors.** `Executor.run(studies: list[dict])` returns an object with `records` (the
+  measurements) and `errors` (`{study, id, error}` for each request that could not be served;
+  section 3.5). `LocalExecutor(jobs=n)` runs complete study specs in this process or a process
+  pool: this is psgs standing alone. `SimmgrExecutor` is two-phase: `check plan` writes a
+  simmgr sheet, simmgr runs it on Slurm, `check judge --results <file>` reads the exported
+  records. It writes and reads files and does not import simmgr.
+- **Requirements.** `check plan` also writes what it asked for (`schema: psgs.requirements/1`):
+  `{"plan": <digest of the compiled plan>, "profile", "studies": [{"digest", "spec", "roles":
+  [{"scenario", "replicate", "sweep": {"check", "value"} | null}]}]}`. A study is keyed by its
+  digest and may serve several roles (a sweep's own value is the base scenario), in which case
+  it is run once. The judge maps records back to scenario, replicate and sweep value through
+  this file, and reports a check whose measurement is an error as `error` and one whose
+  measurement is absent as `not_run`.
 - **Profiles.** Every scenario has a `toy` profile (seconds, for tests and for developing a
   translation) and a `full` profile (the sizes a report quotes), as `validation/` has today.
 
@@ -549,9 +589,11 @@ Two mechanisms keep the simulator free to change, which is the user's condition 
   `parental_value`, `group`, `deme`, `attribute`, `noise`), `linear_in_genotype`,
   `is_interaction`. Effect-size distributions declare `symmetric`. Named predicates are written
   against tags, never against class names, so a component added later is classified by its own
-  declaration. Example: `Additive-phenotype` holds when no component is an interaction between
-  roles, every genetic component reads only `own_genotype`, no environmental component reads a
-  genotype or a value, and the trait has no link.
+  declaration. Example: `Additive-phenotype` holds when no component is an interaction between a
+  genetic and an environmental component and the trait has no link (D-0038: dominance,
+  gene-by-gene interaction and indirect genetic effects do not break it). `Linearity` holds
+  when every genetic component is `linear_in_genotype`; `Additivity` when no component is an
+  interaction between genetic components.
 - **Capabilities.** `popstatgensim.capabilities()` returns what the simulator can do at all
   (`mutation: false`, `overlapping_generations: false`, `multiallelic: false`,
   `ploidy: 2`, `values_change_after_birth: false`). An assumption that no psgs simulation can
@@ -579,10 +621,23 @@ plan binds it to a spec parameter. Predictions are evaluated at measured `rho_y`
 `V_A`, `V_Y` (D-0009, D-0012), per matching round where rounds differ (D-0014). This is a
 property of the symbol bindings (section 5.2), so the rule is stated once.
 
-**The tolerance** is the user's "when violation becomes alarming":
-`{abs: 0.005}`, `{rel: 0.02}` (relative to `|rhs|`), or `{rel: 0.02, of: "var(y)"}` (relative
-to a stated scale, needed when the target is zero). A plan has a default policy
-(`tolerance: {exact: ..., approx: ...}`) and any entry may override it.
+**The tolerance** is the user's "when violation becomes alarming". Its forms are
+`{abs: 0.005}`, `{rel: 0.02}` (relative to `|rhs|`) and `{rel: 0.02, of: "var(y)"}` (relative
+to a stated scale); with both `abs` and `rel` the band is the wider of the two. A plan has a
+default policy, by the user's ruling (D-0032)
+`{z: 3, exact: {rel: 0.02}, approx: {rel: 0.05}, zero: {abs: 0.01}}`, and any entry may
+override it. `exact` applies to `=`, `approx` to `≈`, and `zero` when one side is the number 0:
+
+- `zero.abs` is an absolute band, so it applies as it stands only when the other side has no
+  units: its top-level statistic is `corr` or `fraction`, or a registered function declared
+  dimensionless;
+- any other quantity predicted to be zero (a covariance, a mean, a difference) must name a
+  scale, `tolerance: {of: <expr>}`, and its band is `zero.abs` times that scale. The compile
+  step writes this out as `{rel: <zero.abs>, of: <expr>}`, so the judge only ever sees the
+  three forms above, and refuses a predicted-zero check that has neither a dimensionless side
+  nor a scale;
+- `of` always scales a relative tolerance. `{abs: a, of: x}` without `rel` is refused at
+  compile: write `{rel: a, of: x}`.
 
 **The verdict has three zones**, from the interval `d ± z·s` (`z` from the plan, default 3)
 against the band `[-tol, +tol]`:
@@ -603,7 +658,11 @@ against the band `[-tol, +tol]`:
   approximation may state its expected error (`error_scale: "1/(2*N_e)"`), which the result
   reports next to the measured deviation.
 - Claims of sign or inequality (`!=`, `>`, `<`) hold when the interval lies entirely on the
-  stated side, beyond `min:` if one is given. The existing "bias as expected" checks are this.
+  stated side, beyond `min:` if one is given. A `!=` claim is `violated` when the interval lies
+  inside the tolerance band (the difference is credibly negligible). The existing "bias as
+  expected" checks are this.
+- An assumption's own derived check is read as `≈` for an approximation and as `=` otherwise,
+  unless it states its relation.
 
 **Indexed deviations.** When the two sides are vectors (over sites, generations, relations,
 demes), `aggregate` says how to judge them:
@@ -619,10 +678,17 @@ that thousands of them fall on a line (result R52 of the psgw inventory is state
 The regressor is a realized quantity, so ordinary least squares is right and no
 errors-in-variables correction applies (D-0025).
 
-**Conditional claims** (`E[y_i y_j | Theta_ij] ≈ V_A pi_ij`): `mode: conditional` regresses a
-unit-level left side on a unit-level right side over the units of an index set (slope 1,
-intercept 0), with `also:` naming extra regressors whose coefficient should be 0. That last
-form is the test for the two screening assumptions (`Kinship-screened`, `Degree-screened`).
+**Conditional claims** (`E[y_i y_j | Theta_ij] ≈ V_A pi_ij`) are judged by a regression that
+runs inside the quantity engine, because unit-level values never leave it (section 8). The
+right side must factor into scalar quantities `C` times one unit-level expression `U`
+(here `V_A` times `pi_ij`); the engine requests `slope(lhs ~ U + also...)` over the claim's
+index set and the standard deviations of the regressors, and judges per replicate the
+coefficient of `U` divided by `C` against 1 with the claim's own tolerance, and the intercept
+and each `also` coefficient, standardized by `C` times the regressor's spread, against 0 with
+the `zero` band. `also:` names extra regressors whose coefficient should be 0; that form is
+the test for the two screening assumptions (`Kinship-screened`, `Degree-screened`). A right
+side with more than one unit-level factor is refused at compile unless the entry names its
+`regressor:`.
 
 **Statistics and plots.** Every result carries a tidy `table` (the rows behind the verdict,
 including the intermediate quantities, D-0016) and a `figure`: a kind and its data, not a
@@ -648,8 +714,15 @@ At every value the target derived checks are judged as in section 4.3. The resul
 target, the curve of deviation and interval against the parameter (or the driver), and:
 
 - `trips_between`: the last value at which the target holds and the first at which it does not;
-- `trips_at`: the interpolated value where `|d|` crosses the tolerance;
+- `trips_at`: the value of the parameter where `|d|` crosses the tolerance, interpolated on a
+  logarithmic scale of the parameter;
+- `trips_at_driver`: the driver interpolated the same way at that point (for `Large-Ne`, the
+  measured `1/(2 N_e)` at which the approximation trips, which is the number a reader wants);
 - `margin`: the scenario's own value divided by `trips_at`.
+
+A sweep's result is named `<assumption>.sensitivity` (with `[n]` when an assumption has several
+sweeps), and a derived check `<assumption>.derived` (likewise); these are the names `targets`
+uses.
 
 The verdict for the scenario is `holds` when every target holds at the scenario's own value,
 and the report states the margin ("the approximations it justifies hold down to `N` of about
@@ -663,10 +736,12 @@ it is a simmgr sheet, which is the first place the two tools meet.
 ### 4.5 Assumptions, claims, scenarios and scope
 
 **Assumption.** `id`; `kind` (`assumption`, `approximation`, or `implicit` for one the text
-relies on without a box); `statement`; where it starts (an anchor); how it ends; its checks
-(`structural`, `derived`, `sensitivity`, any subset); `justifies` (ids of approximations it is
-the reason for, drawn in the report as a chain); `expect` (per scenario, `holds` or `violated`,
-so that a violation the text itself announces is not reported as a surprise).
+relies on without a box); `statement`; where it starts (an anchor); how it ends, wholly
+(`ends`) or for some pairs only (`partial_ends`, below); its checks (`structural`, `derived`,
+`sensitivity`, `path_model`, any subset); `justifies` (ids of what it is the reason for, drawn
+in the report as a chain); `expect` (per scenario, `holds` or `violated`, for a violation that
+is intended, as in a violation study); `provisional` (a reason, for an entry that stands only
+until the user rules or writes more of the document).
 
 **Claim.** `id`; anchor; `relation` (`=`, `≈`, `!=`, `<`, `>`); `lhs`, `rhs`; `for` (what its
 index letters range over: `{t: generations, k: sites, R: close_family}`); `methods`, a subset of
@@ -707,6 +782,17 @@ kinds it evaluates. A plan normally has a handful: for the psgw document, a rand
 scenario, an assortative-mating scenario started from random mating, small-population variants
 for sweeps, the figure pedigrees, and a few path models.
 
+**Document time.** A simulation scenario may carry `generation_origin`: `{"phase": k}` or
+`{"generation": g}`, default `{"generation": 0}`. With `{"phase": k}` the document's `t = 0` is
+the generation that mates first under phase `k` of the schedule, that is, the absolute
+generation equal to the number of generations run by the phases before `k` (two generations of
+random mating followed by assortative mating, with `{"phase": 1}`, puts `t = 0` at absolute
+generation 2). Everything a plan writes is in document time: `for: {t: generations}`, a
+claim's `generations` option (a list, or `{from, to}`), a symbol's `on: {generation: t}`, and
+literal indices such as the superscript `(0)`. The engine converts with `g = t + t0`; records
+keep absolute generations; result tables show `t` and keep the absolute generation in the row.
+A negative `t` is a generation before the origin.
+
 **Scope.** Every assumption has a start position and an end position in the order of the plan
 (for a translation, the order of the document, section 5.3). The end is one of: never;
 `revoked_at: <anchor>`; `replaced_by: <id>` (it ends where the replacement starts);
@@ -714,6 +800,43 @@ for sweeps, the figure pedigrees, and a few path models.
 claim is computed**: every assumption whose interval contains the claim's position. An item
 may set `scope_as_of: <anchor>` to be judged as if it stood elsewhere, which the document's
 appendices need (they "may refer to content established after its original reference").
+
+**Scope for some pairs only** (D-0034). When the text says what breaks an assumption and for
+which pairs (assortative mating breaks `Env-indep` for mates), the assumption is not ended: its
+domain shrinks. `partial_ends` is a list of ends (`revoked_at` or `until`, each an anchor) that
+carry `pairs`, the relations or relation sets for which the assumption stops holding from that
+anchor on. Being in force stays a matter of position alone; the relation part travels with it:
+each entry of a claim's in-force list is `{"id", "status", "except_pairs"}`, where
+`except_pairs` is the union of the partial ends located before the claim.
+
+- **Applicability.** An assumption in force with `except_pairs` `E` applies to a result unless
+  every relation the result refers to is in `E`. A result refers to the relation of its row
+  when the claim is indexed by relation, otherwise to the `pairs` of the requests on its two
+  sides; a claim about individuals refers to no relation, so the assumption applies. The
+  diagnosis uses only the assumptions that apply, row by row.
+- **Structural predicates by pairs.** `checks.structural` (and `checks.path_model`) may be a
+  list of clauses `{pairs: all | [relations], predicate}`; a bare predicate is one clause over
+  all pairs. A clause is dropped where its pairs lie entirely inside `except_pairs`. Without
+  this an assortative-mating scenario would count against `Env-indep` for siblings, although
+  the assumption was revoked only for mates. The verdict therefore depends on where a claim
+  stands, and the compiled plan carries it per claim (section 5.7).
+- **Measured checks by pairs.** A partial end is accepted only on an assumption whose derived
+  checks are indexed by relation and cover the relations named. The rows of relations for
+  which the assumption is out of force are reported as information ("not in force for these
+  pairs since ..."), never as a violation.
+
+**The status of an assumption in a scenario** combines its checks. The structural predicate is
+a guarantee: "violated" there means "not guaranteed by the spec", and it settles the status
+only when nothing was measured.
+
+1. No derived or sensitivity check: the status is the structural verdict (`by_construction`,
+   and `assumed` on a path model, count as holding).
+2. Otherwise a conclusive measured verdict wins (the worst, if several); failing that, `holds`
+   if the structural predicate holds; failing that, `inconclusive` if a measured check was
+   inconclusive, else `not_evaluated`.
+3. The flag `structural_measured_conflict` marks an assumption whose structural predicate holds
+   while a measured check is violated: a wrong predicate or a simulator bug. It is listed with
+   the discrepancies and fails `check judge` (section 4.6).
 
 **How a claim is judged in a scenario.**
 
@@ -747,7 +870,8 @@ suspected error in the document is verified one level down before it is reported
  "check": "derived", "method": "simulation", "scenario": "am_from_rm", "profile": "full",
  "verdict": "holds", "flags": ["nonzero_deviation"], "diagnosis": "confirmed",
  "lhs": 0.2391, "rhs": 0.2402, "deviation": -0.0011, "se": 0.0003, "z": -3.7,
- "tolerance": {"abs": 0.005}, "confidence_z": 3.0, "replicates": 6,
+ "tolerance": {"rel": 0.02}, "band": 0.0048, "confidence_z": 3.0, "replicates": 6,
+ "replicates_needed": null, "error_scale": null, "because": [], "sweep": null,
  "in_force": ["Additive-phenotype", "..."], "rests_on": {"GE-indep-within": "holds", "Primary-AM": "holds"},
  "table": [], "figure": {"kind": "series", "data": []},
  "messages": [], "provenance": {"nodes": ["a1b2..."], "tool": "popstatgensim 0.9.0+g56fb258"}}
@@ -756,9 +880,20 @@ suspected error in the document is verified one level down before it is reported
 - `verdict` is one of `holds`, `violated`, `inconclusive`, `by_construction`,
   `not_applicable` (with a reason), `not_run`, `error`. `method` is one of `spec`,
   `simulation`, `pedigree`, `self`, `symbolic`. pathMgr writes the same record.
+- `tolerance` is the rule that was applied and `band` the half-width it came to (a list over
+  labels when the result is indexed). `replicates_needed` says, for an inconclusive result,
+  roughly how many replicates would resolve it. `error_scale` is the measured value of an
+  approximation's stated error. `because` holds the reasons of a structural result (the spec
+  paths that broke it) and is empty for other results.
+- A sensitivity result carries `sweep`: `{"parameter": {<path>: [values]}, "driver", "own",
+  "targets": [{"id", "own_verdict", "trips_between", "trips_at", "trips_at_driver", "margin",
+  "curve": [{"value", "driver", "deviation", "se", "verdict"}]}]}`. `table` holds the rows
+  behind a verdict; `figure` holds only what a drawing needs.
+- A symbol bound both to a measured quantity and to a spec parameter is evaluated at the
+  measured value, and its row reports the spec's value beside it as `nominal`.
 - `check judge` exits non-zero when any result is `error`, any diagnosis is `discrepancy`, any
-  assumption is `violated` where the plan expected `holds`, and, with `--strict`, when any
-  result is `inconclusive`. Each judge rule has a test that feeds it a wrong right side and
+  assumption carries `structural_measured_conflict`, any assumption is `violated` where the
+  plan expected `holds`, and, with `--strict`, when any result is `inconclusive`. Each judge rule has a test that feeds it a wrong right side and
   requires the verdict to flip (D-0022).
 
 ## 5. The psgw translation format **[contract]**
@@ -788,12 +923,15 @@ writeups/statistical_genetics/relative_covariance/
 The files are read as YAML 1.2 would read them: only `true` and `false` are booleans. (PyYAML's
 default, YAML 1.1, also reads `on`, `off`, `yes` and `no` as booleans, which silently turns a
 sheet's `assortment: {on: y}` and a symbol's `on:` key into `True`; `checks/translation.py` reads
-with a loader that does not.) Generated files (compiled plan, measurement and result records, the report) go to an output
-directory outside the repository, by default under scratch, as that folder's current README
-already requires of heavy artifacts. Another writeup gets its own `verification/` folder; the
-format is not specific to this document.
+with a loader that does not.) Heavy generated files (measurement records, simulation artifacts) go to an output directory
+outside the repository, by default under scratch. The report is different: with fixed seeds and
+the same tool versions it is reproducible, so the generated report (the HTML page and
+`results.json`) is committed beside the translation, with a provenance block, and regenerated
+when the `.tex`, the translation or the tools change (D-0037). Another writeup gets its own
+`verification/` folder; the format is not specific to this document.
 
-Branch and commit handling in that repository are the user's to confirm (section 11, U2).
+In that repository agents work and commit on a dedicated branch (`verification`, from
+`restructure`) in their own worktree; the `.tex` is never edited (D-0036).
 
 ### 5.2 The symbol table
 
@@ -980,8 +1118,9 @@ the entry to give `regressor:` itself (the document's LaTeX or `{expr: ...}`).
 A **predicted-zero check** (one side the number 0, in a claim or a derived check) takes
 `tolerance.zero.abs` directly only when the other side's top-level statistic is `corr` or
 `fraction` (or a registered function declared dimensionless, passed to the compiler); any other
-gives a scale, `tolerance: {of: <expr>}`, and its band is `zero.abs` times that scale. Compile
-refuses a predicted-zero check with neither.
+gives a scale, `tolerance: {of: <expr>}`, and its band is `zero.abs` times that scale, written
+into the compiled plan as `{rel: <zero.abs>, of: <expr>}`. Compile refuses a predicted-zero
+check with neither, and refuses `{abs, of}` without `rel` anywhere (section 4.3).
 
 **The escape hatch.** Where the LaTeX is not worth parsing (a table cell, a caption, a claim
 spread over prose), the side is given as a quantity expression and the LaTeX is kept only as
@@ -1027,7 +1166,9 @@ The compiled plan does not distinguish the two routes: both are trees.
       - lhs: {expr: 'corr(g[i], e[j]; pairs=close_family+unrelated)'}
         rhs: {expr: '0'}
         tolerance: {abs: 0.01}
-  expect: {am_from_rm: violated}        # the text says assortative mating breaks it
+  partial_ends:                          # the text says assortative mating breaks it, for these pairs
+    - revoked_at: {quote: 'which breaks \assumptionid{GE-indep-across}'}
+      pairs: [mates]
 
 - implicit: I5
   quote: 'any other correlations between mates'' values emerge from their association with the phenotype'
@@ -1074,7 +1215,7 @@ conventions:
   V_A0: genic                     # V3, D-0018
   expectation: within_population  # V5
   M: all_sites                    # V6
-  breaks: revokes                 # V11 (D-0033): revokes | in_force
+  breaks: revokes                 # V11 (D-0034): revokes | in_force
   well_behaved_scope: document    # V10 (D-0033): document | section
   independence: first_moments     # V12
   rho_y: measured                 # V13, D-0009
@@ -1131,8 +1272,7 @@ every kind, with `verdict` one of `holds`, `violated`, `by_construction`, `assum
 only, section 7) and `not_evaluated` (the assumption has no predicate for that kind of
 scenario). A reader that finds no entry treats it as `not_evaluated`. Which predicate applies
 depends on the scenario's kind: a simulation scenario gets `checks.structural` evaluated on each
-profile's complete spec (when the profiles differ, the worst verdict is kept, with the profile
-named in each reason); a path-model scenario gets `checks.path_model`, a predicate over its spec
+profile's complete spec (the verdicts must agree, as stated above); a path-model scenario gets `checks.path_model`, a predicate over its spec
 or the string `assumed`; a pedigree scenario has no predicate kind and is always
 `not_evaluated`. An entry with `status: todo` or `skip`, or no predicate of the right kind, is
 `not_evaluated` everywhere; a predicate that cannot be evaluated is a compile error naming the
@@ -1348,7 +1488,11 @@ that work resumes; they are documented and versioned for that reason.
 - `measure` and `estimate` nodes write measurement records (section 3.5).
   `simmgr export-results --sheet S [--where ...] -o results.jsonl` writes every record joined
   with its study's collection path, axis values, replicate indices and node ids. This file is
-  what `check judge` reads and what any other analysis loads.
+  what `check judge` reads and what any other analysis loads. A node may serve several studies,
+  so records stored with a node carry no study; the export writes one row per study and record
+  and sets `provenance.study` to the study's digest (section 3.5). For every requested
+  measurement of a failed node, or of a node with a failed ancestor, it writes an error line
+  instead, so that a failure and a measurement not run yet stay distinguishable.
 - Selection understands the three hierarchies: `kind=estimate`, `set=am_strength/small_n`,
   `params.population.founders.n >= 2000`, `status=failed_oom`, `descendants-of=<node>`,
   `ancestors-of=<node>`, combined with `and`, `or`, `not`.
@@ -1461,7 +1605,10 @@ it is the user's script (section 11, U4).
 
 `python -m popstatgensim check report plan.json results/*.jsonl -o report/` reads the compiled
 plan and result records from any tool and writes `index.html` (one self-contained file),
-`report.md` (the summary, for logs and messages) and `results.json` (everything merged).
+`report.md` (the summary, for logs and messages) and `results.json` (everything merged). For
+the psgw document the page and `results.json` are committed beside the translation (D-0037),
+with a provenance block: the commits of popstatgensim and pathMgr, the digest of the compiled
+plan, the profile and the seeds.
 
 - **Document order.** Items appear in the order of the `.tex`, under its section headings.
   Nothing in the report is written by hand: every sentence comes from a record, plus the
@@ -1537,6 +1684,10 @@ sync tool counts them as covered.
 
 ## 10. Task breakdown
 
+This is the breakdown as designed on 2026-11-30. The coordinator has since split, merged and
+re-assigned tasks (for example a follow-up to C5 for the amendments made after the slice); the
+live state of every task is in thesisMgr's task files, not here.
+
 Branches: psgs **`integration`** (new, from `beta`); simmgr **`v2`**; pathMgr
 **`integration`**; psgw **`verification`** from `restructure` (subject to decision U2). Models:
 Sonnet unless noted; Opus where the task is mostly judgment; Haiku for mechanical sweeps.
@@ -1609,17 +1760,27 @@ asserts into claims.
 
 ## 11. Decisions that are the user's
 
-### 11.1 About the design
+### 11.1 Ruled
+
+| id | ruling | recorded as | where it lives in the design |
+|---|---|---|---|
+| U2 | In popstatgenwriteups agents work and commit on a dedicated branch (`verification`, from `restructure`) in their own worktree; the `.tex` is never edited | D-0036 | section 5.1 |
+| U2 (reports) | The generated report (HTML page and `results.json`) is committed beside the translation with a provenance block, because fixed seeds make it reproducible | D-0037 | sections 5.1, 8 |
+| U3, V14 | Default tolerances: exact claims 2% of the predicted value; quantities predicted to be zero 0.01 absolute; approximations 5%; decisions at 3 standard errors; any entry may override | D-0032 | sections 4.3, 5.6 (`zero` applies as it stands only to quantities without units; others name a scale) |
+| U4 | The v1-era `simulation/` folder may be deleted once superseded | the user, 2026-11-30, relayed by the coordinator | task W5 |
+| U5 | Sizes and replicate counts of full runs and sweeps are the coordinator's call | the user, 2026-11-30, relayed by the coordinator | scenario profiles |
+| V4 | `Random-mating` covers pairing only females with males; the report notes it | D-0035 | the predicate `mating.is_random` |
+| V10, C1 | `Unrelated-mates` and `Max-MRCAs` apply to the whole document. `Random-mates-unrelated` only shows that random mating is (approximately) sufficient for `Unrelated-mates`; under assortative mating `Unrelated-mates` still holds and that approximation is not relevant | D-0033 | `well_behaved_scope: document`; a `justifies` chain (`Large-Ne` and `Random-mating` justify `Random-mates-unrelated`, which supports `Unrelated-mates`), with no conflict flagged; `Unrelated-mates` keeps its own derived check |
+| V11, C2 | "Breaks" is a revocation at the sentence that says so, and only for the relations the text names. Boxes whose related text says "no assortative mating" are revoked with `Random-mating` until section 3 of the document is written out; those entries are provisional | D-0034 | `breaks: revokes`; `partial_ends` with `pairs`; `provisional`; sections 4.5, 5.5, 5.7 |
+| (new) | `g` is the genetic value of the individual's own genotype (dominance and gene-by-gene interaction included); `e = y - g` (indirect genetic effects are in `e`). `Additive-phenotype` is broken only by gene-by-environment interaction or a link; `Additivity` excludes gene-by-gene interaction; `Linearity` excludes dominance | D-0038 | sections 1.3, 3.2, 4.2 |
+
+### 11.2 Open, about the design
 
 | id | question | what the design assumes until ruled | under the other answer |
 |---|---|---|---|
 | U1 | May the shared pieces live in psgs, with the other projects meeting it only through data formats, and no new repository? | yes (section 1) | a small shared package becomes a fifth project; `checks/core` moves into it unchanged and pathMgr imports it instead of having its own reader |
-| U2 | In popstatgenwriteups: which branch holds `verification/`, who stages and commits, and do generated reports go into the repository? | a branch `verification` from `restructure`, worked in a separate git worktree so the user's checkout is never touched; agents stage at the start of each round as that repository requires and commit only when the user says; reports stay outside the repository | files directly on `restructure`: no worktree, the same staging and commit rules; nothing else changes |
-| U3 | What deviation is "alarming"? The default tolerances. | exact claims 2% of the predicted value; correlations and other quantities predicted to be zero 0.01 in absolute terms; approximations 5%; decisions at 3 standard errors | one line in `document.yaml`; any entry can still override it |
-| U4 | May the v1-era `simulation/` folder be deleted once superseded, and may the figure script's asserts move into claims over time? | deletion is task W5 and waits for the user's word; the figure script is left alone | nothing is deleted; the old folder stays unrunnable on psgs `beta` |
-| U5 | Full-size runs and sweeps go to Slurm (a sweep is its values times its replicates in populations). | they are submitted through simmgr under the standing permission, at the sizes of `docs/validation_report.md` | sizes or replicate counts are reduced in the scenario profiles |
 
-### 11.2 About the document's meaning
+### 11.3 Open, about the document's meaning
 
 These come from the psgw inventory (its IDs are kept). None blocks implementation: each is a
 line in `document.yaml` or a field on an entry, and the report states which reading it used.
@@ -1629,15 +1790,11 @@ line in `document.yaml` or a field on an entry, and the report states which read
 | V1 | In a simulation, what is `p_k`? | psgs's reference frequency (the realized founder frequency), in line with D-0009's pinned base standardization | binding it to the founder spectrum's expected frequency changes `p`, and every standardized quantity acquires sampling noise from the founders |
 | V2, C3 | Does `Constant-freq` mean expected frequencies (true under drift) or realized ones? | realized, judged by a derived check and a sweep over population size | `expected`: the box becomes structural only (no selection, no migration) and drift is reported under `Large-Ne` instead |
 | V3, C5 | Which `V_A` does each formula mean: realized `Var[g]`, the genic sum, or `M σ_β²`? | `V_A` and `V_A^{(t)}` are realized; `V_A^{(0)}` is genic (D-0018); `M σ_β²` only where the text writes it | each is a separate symbol entry, so a ruling re-binds one symbol |
-| V4 | Does pairing only females with males satisfy `Random-mating`? | yes: sex-stratified random pairing counts, and the report notes it | the box is `violated` in every psgs scenario and section 2's claims are diagnosed against it |
 | V5, I1 | What does an expectation average over? | individuals within one population for moments of individual values; sites for statements about effect sizes; replicate populations and effect draws for `E[V_A]` and its variance | sets the replicate level (population or `traits`) of the affected claims |
 | V6 | Is `M` every site or the causal sites? | scenarios make every site causal, so the two coincide | scenarios with fewer causal sites need the ruling per symbol |
 | V7 | When is `N_e` "large"? | above the tripping point of the approximations it justifies, at the tolerances of U3 (section 4.4) | a fixed threshold turns the sweep into a single derived check |
-| V10, C1 | Are `Unrelated-mates` and `Max-MRCAs` in force for the whole document or only in the section on well-behaved pedigrees? | whole document, as the scope rule says; the report flags that they then stand beside `Random-mates-unrelated`, which makes a different exact claim about the same quantity | `section`: both get `until:` the end of that section and the conflict disappears |
-| V11, C2 | When the text says assortative mating "breaks" an assumption, is that a revocation? | no: `GE-indep-across`, `GE-joint-indep-across` and `Env-indep` stay in force in section 3 with `expect: violated`, and claims resting on them are diagnosed `explained, expected` | `revokes`: they end at the sentence that says so. Either way the user is asked separately about the five boxes section 3 never mentions but whose justification needs random mating (`Random-mates-unrelated`, `Effects-genotype-independence`, `Many-variants`, `Kinship-screened`, `Degree-screened`) |
 | V12 | What confirms "independent" in a simulation? | zero correlation, plus the correlations of each value with the other's square | first moments only, or a named list of moments per box |
 | V13 | Is `ρ_y` the specified or the measured correlation, and is "all covariance between mates passes through `y`" part of `Primary-AM`? | measured (D-0009), per matching round (D-0014); the second is an implicit assumption (I5) with its own check | `nominal`: predictions use the spec's value and the gap from rank matching shows up as deviation |
-| V14 | Tolerances for approximations the text gives no error scale for | U3's default for approximations | per-entry values |
 | V15 | What would confirm the "hierarchy of information"? | nothing: it is listed as qualitative and unchecked | the inventory's reading (variance of `y_i y_j` explained rises along the hierarchy) becomes a claim |
 | Q1, Q2 | Two steps use slightly more than the boxes state (`E[y_i \| I_ij] = 0`; joint, not pairwise, independence of environments from the genotype matrix) | reported as notes on the affected claims; the checks test what the derivation uses | if the boxes are strengthened in the document, the notes disappear at the next sync |
 | I1-I13 | Should the unstated assumptions become boxes? | they are checked as `implicit` entries either way | boxed ones are anchored by id instead of by quote |
