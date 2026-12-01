@@ -469,6 +469,17 @@ def regression_coefficients(y: np.ndarray, x: np.ndarray) -> tuple[float, float,
     return b, a, math.sqrt(s2 / sxx), math.sqrt(s2 * (1.0 / n + xm * xm / sxx))
 
 
+def reverse_slope(y: np.ndarray, x: np.ndarray) -> float | None:
+    """The slope of the reverse regression: OLS of ``x`` on ``y`` (``None`` if ``y`` is constant).
+    Its product with the forward slope of ``y`` on ``x`` is the squared correlation."""
+    y = np.asarray(y, dtype=float)
+    x = np.asarray(x, dtype=float)
+    syy = float(((y - y.mean()) ** 2).sum())
+    if syy <= 0:
+        return None
+    return float(((x - x.mean()) * (y - y.mean())).sum() / syy)
+
+
 def judge_coefficients(values: Mapping[str, Any], targets: Mapping[str, float],
                        tolerances: Mapping[str, float], z: float,
                        within_se: Mapping[str, float] | None = None,
@@ -492,8 +503,19 @@ def judge_coefficients(values: Mapping[str, Any], targets: Mapping[str, float],
 def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
                   tolerance: Mapping[str, Any], z: float, aggregate: str = "each",
                   scale: Any = None, within_se: Any = None, minimum: float = 0.0,
-                  excluded: Sequence[bool] | None = None, se_within: Any = None) -> dict[str, Any]:
+                  excluded: Sequence[bool] | None = None, se_within: Any = None,
+                  noisy_sides: bool = False) -> dict[str, Any]:
     """Judge two sides that are vectors over ``labels`` (rule 4).
+
+    ``noisy_sides`` (``regression`` only; design 4.3) says that both sides hold realized
+    statistics with independent sampling noise (the engine decides this on the canonical requests).
+    The reverse regression is then fitted too and ``reverse_slope`` and ``slope_product`` (the
+    means over the replicates of the reverse slope and of the product of the two slopes) are
+    returned. When the forward slope, the reverse slope and their product are all below 1, noise
+    on both sides is the signature (it attenuates both slopes): the flag ``attenuation_risk`` is
+    set and a ``violated`` verdict becomes ``inconclusive``, since the slope alone cannot tell a
+    real departure from attenuation (the intercept is biased by it too, so it is downgraded with
+    the slope).
 
     ``lhs``, ``rhs`` (and ``scale`` for a tolerance with ``of``) are arrays of shape
     ``(R, L)``; a 1-d array is one replicate. ``within_se`` is ``(L,)`` (one replicate only: the
@@ -612,7 +634,25 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
         if n_rep == 1:
             flags.append("single_replicate")
         zz = bonferroni_z(z, 2)
-        out.update(verdict=verdict, flags=flags, rows=rows, z=zz,
+        messages: list[str] = []
+        if noisy_sides:
+            rev = [reverse_slope(Lk[r], Rk[r]) for r in range(n_rep)]
+            if all(v is not None for v in rev):
+                fwd_m = float(np.mean(slopes))
+                rev_m = float(np.mean(rev))
+                prod_m = float(np.mean([b * v for b, v in zip(slopes, rev)]))
+                out.update(reverse_slope=rev_m, slope_product=prod_m)
+                if fwd_m < 1.0 and rev_m < 1.0 and prod_m < 1.0:
+                    if "attenuation_risk" not in flags:
+                        flags.append("attenuation_risk")
+                    msg = (f"both sides are realized statistics with independent noise: the slope "
+                           f"({fwd_m:.4g}) and the reverse slope ({rev_m:.4g}) are both below 1 "
+                           f"(product {prod_m:.4g}), the signature of attenuation")
+                    if verdict == "violated":
+                        verdict = "inconclusive"
+                        msg += "; the slope alone cannot show a violation, so the result is inconclusive"
+                    messages.append(msg)
+        out.update(verdict=verdict, flags=flags, rows=rows, z=zz, messages=messages,
                    q=student_quantile(zz, n_rep - 1 if n_rep > 1 else None),
                    se_within=rows[0]["se_within"],
                    deviation=rows[0]["deviation"], se=rows[0]["se"], band=tol_slope,

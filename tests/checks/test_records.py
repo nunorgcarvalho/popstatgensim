@@ -23,6 +23,7 @@ RESULT = {
     "lhs": 0.2391, "rhs": 0.2402, "deviation": -0.0011, "se": 0.0003, "z": -3.7,
     "tolerance": {"abs": 0.005}, "band": 0.005, "confidence_z": 3.0,
     "quantile": 5.5, "df": 5, "se_within": 0.0004, "replicates": 6,
+    "reverse_slope": None, "slope_product": None,
     "replicates_needed": None, "error_scale": None, "because": [], "sweep": None,
     "in_force": ["Additive-phenotype"], "rests_on": {"GE-indep-within": "holds"},
     "table": [], "figure": {"kind": "series", "data": []}, "messages": [], "reason": None,
