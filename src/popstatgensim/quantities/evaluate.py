@@ -34,12 +34,13 @@ from typing import Any
 import numpy as np
 
 from ..checks.core.records import Estimate, Measurement
+from . import site
 from .context import QuantityContext
 from .grammar import PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format, parse
 from .registry import FUNCTIONS
 from .statistics import check_arity, compute, output_labels
 from .units import individual_units, pair_units
-from .variables import VARIABLES, resolve_individual
+from .variables import SITE_UNITS, VARIABLES, is_data_name, resolve_individual
 
 __all__ = ["evaluate", "measure", "needs", "values"]
 
@@ -95,7 +96,7 @@ class _Frame:
             return resolve_individual(ctx, ref.name, trait, self.A if ref.role == "i" else self.B, opts)
         if ref.role in PAIR_ROLES:
             raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
-        if v is not None and v.unit == "pair":
+        if v is not None and v.unit == "pair" and not is_data_name(ctx, ref.name, trait):
             raise ValueError(f"{ref.name!r} is a pair variable: it needs pairs=<relation>")
         ids = self.roles[ref.role]
         return resolve_individual(ctx, ref.name, trait, ids, opts)
@@ -141,10 +142,18 @@ def _algebra(ctx, q: dict) -> _Result:
     args = [Expr(a) for a in q["args"]]
     check_arity(stat, len(args))
     opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
-    if "over" in opts or "sites" in opts:
-        raise NotImplementedError("site-level index sets (over=, sites=) are not available yet")
     where = Expr(opts["where"]) if "where" in opts else None
     by = Expr(opts["by"]) if "by" in opts else None
+    by_site = by is not None and by.text == "site"
+    p = float(opts.get("p", 0.5))
+    if "over" in opts:
+        if by_site:
+            raise ValueError("over=sites and by=site cannot be combined")
+        levels, rows = site.over_sites(ctx, stat, args, where, by, opts, output_labels(
+            stat, [a.text for a in args]), p)
+        res = _Result(levels)
+        res.rows = rows
+        return res
     if "pairs" in opts:
         unit_sets, rel_level = pair_units(ctx, opts["pairs"], opts)
     else:
@@ -152,29 +161,37 @@ def _algebra(ctx, q: dict) -> _Result:
             if k in opts:
                 raise ValueError(f"option {k!r} applies to pair statistics (pairs=...)")
         unit_sets, rel_level = [individual_units(ctx)], False
-    exprs = args + [x for x in (where, by) if x is not None]
+    exprs = args + [x for x in (where, None if by_site else by) if x is not None]
     refs = list(dict.fromkeys(r for e in exprs for r in e.refs))
     out_labels = output_labels(stat, [a.text for a in args])
     levels = (["relation"] if rel_level else []) + ([by.text] if by else []) \
         + (["coefficient"] if out_labels else [])
     res = _Result(levels)
-    p = float(opts.get("p", 0.5))
+    bad = next((r for r in refs if VARIABLES.get(r.name) is not None
+                and VARIABLES[r.name].unit in SITE_UNITS), None)
+    if bad is not None and not by_site:
+        raise ValueError(f"{bad.text()} is a {VARIABLES[bad.name].unit}-level variable: ask for one "
+                         "value per site with by=site, or use over=sites")
     for units in unit_sets:
         frame = _Frame(ctx, units, opts)
         frame.build(refs, bool(opts.get("symmetrize", True)))
         n = frame.n_rows
-        Z = (np.column_stack([np.broadcast_to(a.evaluate(frame.resolve), (n,)) for a in args])
-             if args else np.zeros((n, 0)))
-        keep = np.ones(n, dtype=bool)
-        if where is not None:
-            keep = np.broadcast_to(where.evaluate(frame.resolve), (n,)) != 0
-        by_vals = np.broadcast_to(by.evaluate(frame.resolve), (n,)) if by is not None else None
         if "se" in opts:
             method = opts["se"]
         elif _exact(refs, units):
             method = "exact"
         else:
             method = "jackknife" if units.kind == "pair" else "analytic"
+        if by_site:
+            res.rows.extend(site.by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p,
+                                              out_labels, ((units.label,) if rel_level else ())))
+            continue
+        Z = (np.column_stack([np.broadcast_to(a.evaluate(frame.resolve), (n,)) for a in args])
+             if args else np.zeros((n, 0)))
+        keep = np.ones(n, dtype=bool)
+        if where is not None:
+            keep = np.broadcast_to(where.evaluate(frame.resolve), (n,)) != 0
+        by_vals = (np.broadcast_to(by.evaluate(frame.resolve), (n,)) if by is not None else None)
         if by_vals is not None:
             if np.isnan(by_vals[keep]).any():
                 raise ValueError(f"by={by.text} is undefined for some units")
@@ -360,4 +377,6 @@ def needs(request) -> set[str]:
                 out.add("pedigree")
     if "pairs" in q:
         out.add("pedigree")
+    if q.get("sites") in ("causal", "noncausal"):
+        out.add("effects")
     return out

@@ -329,7 +329,7 @@ def test_errors(pop, cohort):
         Q.measure(pop, "nope(y)", cohort)
     with pytest.raises(ValueError, match="mate pairs"):
         Q.measure(pop, "mean(round; pairs=full_siblings)", cohort)
-    with pytest.raises(NotImplementedError):
+    with pytest.raises(ValueError, match="site variables only"):
         Q.measure(pop, "mean(y; over=sites)", cohort)
     with pytest.raises(KeyError):
         Q.measure(pop, "var(g; trait=nope)", cohort)
@@ -357,15 +357,12 @@ def test_truth_and_quantities_agree(pop, cohort):
 
 
 def test_registered_functions_and_needs(pop, cohort):
-    m = Q.measure(pop, "hw_departure", cohort)
-    assert m.index["name"] == "component" and m.index["labels"] == ["sum_beta2_a", "mean_a_kk",
-                                                                     "max_abs_a_kk"]
-    assert Q.measure(pop, "genic_V_A", cohort).se_method == "exact"
+    assert Q.measure(pop, "M_e", cohort).se_method == "exact"
     assert "M_e" in Q.FUNCTIONS and "g" in Q.VARIABLES and "Theta_hat" in Q.variable_names("pair")
     assert Q.needs("var(g)") == {"values"}
     assert Q.needs("mean(Theta_hat; pairs=mates)") == {"pedigree"}
     assert Q.needs("var(g[mother])") == {"values", "pedigree"}
-    assert Q.needs("hw_departure") == {"haplotypes", "effects"}
+    assert Q.needs("sum(beta**2 * D_nongametic; over=sites, sites=causal)") == {"haplotypes", "effects"}
 
 
 def test_cohort_quantity_forward(pop, cohort):

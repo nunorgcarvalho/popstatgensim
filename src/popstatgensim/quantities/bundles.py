@@ -10,7 +10,8 @@ always returned, with its printed table:
 - `segregation_variance` -> float: ``var(g - 0.5*g[mother] - 0.5*g[father])``.
 - `am_quantities` -> `AMMeasurements`: ``var(g)``, ``var(y)``, ``var(e)``, ``corr(g, e)``, the
   mate correlations of the parents' matings, the segregation variance, the parents' moments, and
-  the registered functions ``genic_V_A``, ``M_e``, ``sum_beta4``, ``hw_departure``, ``drift``.
+  the site-level sums over ``g``'s effects (``sum(beta_std**4; over=sites, sites=causal)``, the
+  disequilibrium and drift requests of `quantities.site`) and the function ``M_e``.
 - `relative_covariance` -> `RelativeCovariance`: ``cov`` and ``corr`` of ``v[i], v[j]`` per
   relation (double entry for symmetric ones), next to ``theory.relatives.predicted_cov``.
 
@@ -431,6 +432,41 @@ def _ratio(a: float, b: float) -> float:
     return a / b if (b > 0 and not math.isnan(b)) else math.nan
 
 
+#: Requests of the drift diagnostic (``drift_summary`` combines them): the cohort's allele
+#: frequencies ``p_now`` against the reference frequencies ``p`` at every site.
+_DRIFT = {
+    "mean_het_now": "mean(2*p_now*(1 - p_now); over=sites)",
+    "mean_het_base": "mean(2*p*q; over=sites)",
+    "mean_abs_dp": "mean(abs(p_now - p); over=sites)",
+    "max_abs_dp": "quantile(abs(p_now - p); p=1, over=sites)",
+    "mean_rel_dp": "mean(abs(p_now - p) / p; over=sites, where=p > 0)",
+    "max_rel_dp": "quantile(abs(p_now - p) / p; p=1, over=sites, where=p > 0)",
+    "mean_rel_dsd": ("mean(abs(sqrt(2*p_now*(1 - p_now)) - sqrt(2*p*q)) / sqrt(2*p*q); "
+                     "over=sites, where=p*q > 0)"),
+    "max_rel_dsd": ("quantile(abs(sqrt(2*p_now*(1 - p_now)) - sqrt(2*p*q)) / sqrt(2*p*q); p=1, "
+                    "over=sites, where=p*q > 0)"),
+    "n_lost": "count(; over=sites, where=p_now == 0 or p_now == 1)",
+    "n_lost_base": "count(; over=sites, where=p == 0 or p == 1)",
+    "M": "count(; over=sites)",
+}
+
+
+def drift_requests() -> list[dict]:
+    """The requests of the drift diagnostic, ids prefixed ``drift.``."""
+    return [{"id": f"drift.{k}", "quantity": q} for k, q in _DRIFT.items()]
+
+
+def drift_summary(ms: Mapping) -> dict:
+    """The drift dict (``rel_dhet``, ``mean_het_now``, ... ``M``) from the evaluated
+    `drift_requests`, keyed by id."""
+    out = {k: _scalar(ms[f"drift.{k}"]) for k in _DRIFT}
+    for k in ("n_lost", "n_lost_base", "M"):
+        out[k] = int(out[k])
+    het_now, het_base = out["mean_het_now"], out["mean_het_base"]
+    out["rel_dhet"] = het_now / het_base - 1.0 if het_base > 0 else math.nan
+    return {"rel_dhet": out.pop("rel_dhet"), **out}
+
+
 def am_quantities(pop, trait: str, *, generation: int = -1, individuals=None,
                   hw_departure: bool = True, drift: bool = True) -> AMMeasurements:
     """Measure every quantity the AM equilibrium predictions need
@@ -465,22 +501,25 @@ def am_quantities(pop, trait: str, *, generation: int = -1, individuals=None,
         ind = np.asarray(individuals, dtype=np.int64).reshape(-1)
         gens = np.unique(np.asarray(pop.individuals.generation)[ind])
         gen = int(gens[0]) if gens.size == 1 else None
+    causal = "over=sites, sites=causal"
     reqs = [{"id": k, "quantity": q, "args": {"trait": trait}} for k, q in (
         ("V_A", "var(g)"), ("V_Y", "var(y)"), ("V_E", "var(e)"), ("corr_g_e", "corr(g, e)"),
-        ("genic_V_A", "genic_V_A"), ("M_e", "M_e"), ("sum_beta4", "sum_beta4"))]
+        ("genic_V_A", f"sum(2*p*q*beta**2; {causal})"), ("M_e", "M_e"),
+        ("sum_beta4", f"sum(beta_std**4; {causal})"),
+        ("genic_V_A_current", f"sum(2*p_now*(1 - p_now)*beta**2; {causal})"))]
     if drift:
-        reqs.append({"id": "drift", "quantity": "drift"})
-    reqs.append({"id": "genic_V_A_current", "quantity": "genic_V_A(; freq=now)",
-                 "args": {"trait": trait}})
+        reqs.extend(drift_requests())
     if hw_departure:
-        reqs.append({"id": "hw", "quantity": "hw_departure", "args": {"trait": trait}})
+        reqs.extend({"id": k, "quantity": q, "args": {"trait": trait}} for k, q in (
+            ("sum_beta2_a", f"sum(beta**2 * D_nongametic; {causal})"),
+            ("mean_a_kk", f"mean(D_nongametic / (2*p*q); {causal}, where=p*q > 0)"),
+            ("max_abs_a_kk", f"quantile(abs(D_nongametic / (2*p*q)); p=1, {causal}, where=p*q > 0)")))
     ms = {m.id: m for m in evaluate(pop, ind, reqs)}
     V_A, V_Y, V_E = (_scalar(ms[k]) for k in ("V_A", "V_Y", "V_E"))
-    hw = _by_label(ms["hw"]) if hw_departure else {}
+    hw = {k: _scalar(ms[k]) for k in ("sum_beta2_a", "mean_a_kk", "max_abs_a_kk")} if hw_departure else {}
     drift_d = None
     if drift:
-        drift_d = {k: (int(v) if k in ("n_lost", "n_lost_base", "M") else v)
-                   for k, v in _by_label(ms["drift"]).items()}
+        drift_d = drift_summary(ms)
         drift_d["generations_elapsed"] = gen
     out = AMMeasurements(generation=gen, trait=trait, n=int(ind.size), V_A=V_A, V_Y=V_Y,
                          h2=_ratio(V_A, V_Y), V_E=V_E, h2_cov_free=_ratio(V_A, V_A + V_E),
