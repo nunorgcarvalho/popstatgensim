@@ -1920,6 +1920,9 @@ class Engine:
                        messages=list(out["messages"]))
             if isinstance(out["deviation"], (int, float)) and out.get("se"):
                 res["z"] = out["deviation"] / out["se"]
+            if out["verdict"] == "not_applicable":       # every row is out of force (D-0034)
+                res["reason"] = ("the assumption is not in force for any relation of this check at the "
+                                 "claims judged here; its rows are information only")
             kind = "scatter" if agg == "regression" else (
                 "series" if dims and dims[0] in ("generation", self._for_letter(chk, _GEN_TYPES))
                 and len(dims) == 1 else "forest")
@@ -2691,11 +2694,17 @@ class Engine:
         expected = {aid: self.plan.assumption(aid).expect.get(scenario, "holds")
                     for aid in claim.rests_on if aid in self.relevant}
         record_refs = set().union(*(refs_of(r) for r in rows)) if (rel_dims and rows) else refs_all
-        rec.in_force = [aid for aid in entries if applies(aid, record_refs)]
+        # design 4.5: every assumption in force at the claim's position, partial ends included, as
+        # {id, status, except_pairs, applies}; `applies` is false when every relation the result
+        # refers to is among the pairs it no longer holds for
+        applicable = [aid for aid in entries if applies(aid, record_refs)]
+        rec.in_force = [{"id": aid, "status": entries[aid]["status"],
+                         "except_pairs": list(entries[aid]["except_pairs"]),
+                         "applies": aid in applicable} for aid in entries]
         rec.rests_on = statuses(record_refs)
         # admissibility: an applicable in-force assumption violated structurally
         broken = []
-        for aid in rec.in_force:
+        for aid in applicable:
             sv = self.structural_verdict(aid, scenario, entries[aid])
             if sv is not None and sv["verdict"] == "violated":
                 broken.append(aid)

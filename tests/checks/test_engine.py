@@ -232,7 +232,7 @@ def test_claim_over_generations_holds_and_is_confirmed():
     assert r.verdict.value == "holds" and r.diagnosis.value == "confirmed"
     assert [row["label"] for row in r.table] == GENS
     assert r.figure["kind"] == "series" and r.rests_on == {"A": "holds"}
-    assert r.in_force == ["A"]
+    assert r.in_force == [{"id": "A", "status": "active", "except_pairs": [], "applies": True}]
 
 
 def test_claim_with_a_wrong_rhs_is_a_discrepancy():
@@ -439,6 +439,22 @@ def test_partial_end_makes_the_assumption_not_apply_to_those_pairs():
     assert crow["full_siblings"]["rests_on"] == {"GE": "holds"}
     assert c.diagnosis.value == "discrepancy"
     assert any("not in force for the pairs mates" in m for m in c.messages)
+    # the record lists the partially revoked assumption with its pairs, not drop it (item 6 of the
+    # toy run's triage)
+    assert c.in_force == [{"id": "GE", "status": "active", "except_pairs": ["mates"], "applies": True}]
+
+
+def test_an_assumption_out_of_force_for_every_relation_of_a_claim_is_listed_as_not_applying():
+    p = relation_plan(["mates", "full_siblings", "parent_offspring"])
+    _, res, _ = run(p, relation_world())
+    c = by(res, "c")
+    entry = c.in_force[0]
+    assert entry["id"] == "GE" and entry["applies"] is False
+    assert set(entry["except_pairs"]) >= {"mates", "full_siblings", "parent_offspring"}
+    from popstatgensim.checks.report import build_report
+
+    html = build_report(p, [r.to_dict() for r in res])["index.html"]
+    assert "<s>GE <em>except" in html and "not in force here" in html
 
 
 def test_partial_end_with_the_claim_holding_for_mates():

@@ -240,7 +240,7 @@ class CheckResult:
     error_scale: float | None = None
     because: list[Any] = field(default_factory=list)
     sweep: dict[str, Any] | None = None
-    in_force: list[str] = field(default_factory=list)
+    in_force: list[Any] = field(default_factory=list)   # claims: {id, status, except_pairs, applies}
     rests_on: dict[str, str] = field(default_factory=dict)   # assumption id -> its verdict string
     table: list[Any] = field(default_factory=list)
     figure: dict[str, Any] | None = None

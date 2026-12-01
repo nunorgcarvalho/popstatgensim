@@ -228,14 +228,27 @@ def chips(model: Model, rec: dict) -> str:
     """The assumptions in force at a claim, in this scenario, colored by their status there; the
     ones the claim rests on are marked."""
     rests = rec.get("rests_on") if isinstance(rec.get("rests_on"), dict) else {}
-    ids = list(rec.get("in_force") or [])
+    # an entry is an id (older records, pathMgr) or {id, status, except_pairs, applies} (design 4.5)
+    entries = {}
+    for x in rec.get("in_force") or []:
+        if isinstance(x, dict):
+            entries[str(x.get("id"))] = x
+        else:
+            entries[str(x)] = {"id": str(x)}
+    ids = list(entries)
     ids += [k for k in sorted(rests) if k not in ids]
     out = []
     for a in ids:
         a = str(a)
         status = rests.get(a) or model.status(a, rec.get("scenario"))
         anchor = model.item_ids.get(("assumption", a))
+        ent = entries.get(a) or {}
         label = e(a)
+        if ent.get("except_pairs"):
+            label += f' <em>except {e(", ".join(map(str, ent["except_pairs"])))}</em>'
+        if ent.get("applies") is False:
+            status = "not in force here"
+            label = f"<s>{label}</s>"
         inner = f'<a href="#{anchor}">{label}</a>' if anchor else label
         rest = " rests" if a in rests else ""
         out.append(f'<span class="chip c-{e(status) if str(status).isidentifier() else "none"}{rest}" '
