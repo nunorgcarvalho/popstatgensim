@@ -96,6 +96,24 @@ unit-level expression ``U`` (leaves bound to variables). The engine requests
 replicate the coefficient of ``U`` divided by ``C`` against 1, and the intercept and each
 ``also`` coefficient, standardized by ``C * sd(U)`` (times ``sd`` of the regressor), against 0.
 
+Claims lowered by their letters (design 5.8)
+--------------------------------------------
+A check whose trees index a symbol by letters (the LaTeX route), whose ``for`` names units, sites
+or origins, or that has a ``replicate_level`` is lowered by `checks.lowering`: a **population
+claim** is judged as above on its rewritten sides (operators, ``each(...; over=sites)`` and site sums
+as requests); an **identity over units** requests ``max(abs(lhs - rhs))`` and ``rms(rhs)`` (and
+``rms(lhs - rhs)`` for ``≈``) and holds when, in every replicate and label, the ratio is within
+floating-point tolerance (`Engine.IDENTITY_TOLERANCE`) for ``=`` or the approximation's relative
+tolerance for ``≈``, with no standard error; a **conditional claim** requests ``slope`` and ``sd``
+over its index set (a relation set pooled with ``pool=true`` unless ``pool: false``) and is judged per
+label of the fit (origins, sites, generations), the confidence widened over labels and coefficients.
+A claim at ``replicate_level`` ``traits`` or ``founders`` has its requests measured in every draw of
+that level as well (`requirements` adds the studies ``{draws: {level: d}}``, ``d >= 1``, with roles
+carrying ``draws``; draw 0 is the population's own study): an ensemble moment of a population quantity
+is the mean or variance over the draws of each population, and a unit-level one is a conditional fit
+within each draw, averaged over the draws. Populations are the replicates; with one population the
+draws are (an ensemble variance is then ``inconclusive``).
+
 Scope per relation (D-0034)
 ---------------------------
 A compiled claim's ``in_force`` entries are ``{"id", "status", "except_pairs": [relations],
@@ -143,6 +161,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import numpy as np
 
 from . import executors as _executors
+from . import lowering as _lowering
 from .core import expr as ex
 from .core import judge as J
 from .core.plan import DEFAULT_CONVENTIONS, Plan
@@ -264,6 +283,8 @@ class Leaf:
     symbol: str | None = None                  # the symbol's id, if the leaf is one
     tree: Any = None                           # expr: the binding's expression tree
     parts: dict = field(default_factory=dict)  # expr: statistic leaf key -> Leaf, the tree's leaves
+    shift: dict = field(default_factory=dict)  # dimension -> offset of the record's labels (t+1)
+    stat: str | None = None                    # ensemble: mean | var | sd over the draws
 
 
 def _measured(lf: "Leaf") -> Iterable["Leaf"]:
@@ -271,7 +292,7 @@ def _measured(lf: "Leaf") -> Iterable["Leaf"]:
     of an expression binding."""
     if lf.kind == "measured":
         yield lf
-    elif lf.kind == "expr":
+    elif lf.kind in ("expr", "ensemble"):
         for part in lf.parts.values():
             yield from _measured(part)
 
@@ -295,6 +316,8 @@ class Check:
     extra: dict = field(default_factory=dict)      # conditional: request ids
     predicted_zero: bool = False
     dimensionless: bool = False                    # the left side's statistic has no units
+    level: str = "population"                      # replicate level of its outermost moments
+    form: str | None = None                        # design 5.8: population | identity | conditional
 
     @property
     def target_id(self) -> str:
@@ -320,13 +343,17 @@ class Role:
     scenario: str
     replicate: int
     sweep: dict | None = None
+    draws: dict | None = None       # {level: d} for a draw below the population (design 5.8)
 
     def to_dict(self) -> dict:
-        return {"scenario": self.scenario, "replicate": self.replicate, "sweep": self.sweep}
+        d = {"scenario": self.scenario, "replicate": self.replicate, "sweep": self.sweep}
+        if self.draws:
+            d["draws"] = dict(self.draws)
+        return d
 
     @classmethod
     def from_dict(cls, d: Mapping) -> "Role":
-        return cls(d["scenario"], int(d["replicate"]), d.get("sweep"))
+        return cls(d["scenario"], int(d["replicate"]), d.get("sweep"), dict(d.get("draws") or {}) or None)
 
 
 @dataclass
@@ -365,6 +392,7 @@ class _Run:
     digest: str
     spec: dict
     replicate: int
+    draws: dict = field(default_factory=dict)
 
 
 def requirements_to_dict(studies: Sequence[Study], profile: str, plan_digest: str | None = None) -> dict:
@@ -658,6 +686,9 @@ class Engine:
             return
         try:
             chk.dimensionless = self._dimensionless(chk.lhs)
+            if self._lowered_route(chk):
+                self._prepare_lowered(chk)
+                return
             if self._conditional(chk):
                 self._set_tolerance(chk)
                 self._prepare_conditional(chk)
@@ -689,8 +720,120 @@ class Engine:
                 chk.extra["of"] = t
         except _Verdict as v:
             chk.problem = v
+        except _lowering.Refusal as r:
+            chk.problem = _Verdict(r.verdict, r.reason)
         except (J.JudgeError, EngineError, ex.ExprError, ValueError) as e:
             chk.problem = _Verdict("error", str(e))
+
+    # -- design 5.8: claims lowered from their letters -----------------------------------------
+
+    _UNIT_FOR = ("individuals", "sites", "site", "origins", "origin")
+
+    def _lowered_route(self, chk: Check) -> bool:
+        """Whether a check is lowered by `checks.lowering` (design 5.8): its trees index a symbol by
+        letters, its ``for`` names units, sites or origins, or it has a replicate level. Checks in the
+        plain text route (statistics as written, ``mode: conditional`` with ``pairs``) keep the
+        engine's own reading."""
+        if (chk.options.get("replicate_level") or "population") != "population":
+            return True
+        if any(str(k).startswith("(") or str(v) in self._UNIT_FOR for k, v in chk.for_.items()):
+            return True
+        if any(isinstance(n, ex.Sym) and n.indices for side in (chk.lhs, chk.rhs)
+               for n in ex.walk(side)):
+            return True
+        return not self._conditional(chk) and any(
+            _lowering.has_bare_site_symbol(side, self.symbols) for side in (chk.lhs, chk.rhs))
+
+    def _spec_value(self, chk: Check):
+        def value(path: str) -> Any:
+            if not chk.scenario:
+                raise KeyError(path)
+            try:
+                return get_path(self.scenario_spec(chk.scenario), path)
+            except EngineError as e:
+                raise KeyError(str(e)) from None
+        return value
+
+    def _lowered_leaf(self, req: "_lowering.Request", chk: Check) -> Leaf:
+        lf = self._request(dict(req.request), dict(req.on), chk, dict(req.dims), {})
+        lf.shift = dict(req.shift)
+        return lf
+
+    def _prepare_lowered(self, chk: Check) -> None:
+        low = _lowering.lower(chk.lhs, chk.rhs, relation=chk.relation, for_=chk.for_,
+                              options=chk.options, symbols=self.symbols,
+                              relation_sets=self.relation_sets, spec_value=self._spec_value(chk))
+        chk.form = low.form
+        chk.level = low.level
+        if chk.level != "population" and chk.scenario:
+            counts = self.plan.scenarios[chk.scenario].replicate_counts
+            if chk.level not in counts:
+                raise _Verdict("error", f"replicate_level {chk.level}, but scenario {chk.scenario!r} "
+                               f"gives no count for it (`replicates: {{{chk.level}: n}}`)")
+        if low.form == "conditional":
+            self._set_tolerance(chk)
+            for key, req in low.leaves.items():           # placeholders of the scale
+                chk.leaves[key] = self._lowered_leaf(req, chk)
+            sl = self._lowered_leaf(low.slope, chk)
+            sds = [self._lowered_leaf(r, chk) for r in low.sds]
+            for node in _stat_leaves(low.scale):
+                key = ex.to_text(node)
+                if key not in chk.leaves:
+                    chk.leaves[key] = self._leaf(node, chk)
+            reqs = [(lf.rid, lf.request, lf.on) for lf in (sl, *sds)]
+            chk.extra.update(conditional=True, slope=sl.rid, sds=[lf.rid for lf in sds],
+                             slope_leaf=sl, sd_leaves=sds, scale=low.scale, regressors=low.regressors,
+                             requests=reqs, relations=sl.relations, pooled=low.pooled)
+            return
+        if low.form == "identity":
+            self._set_tolerance(chk)
+            ids = {k: self._lowered_leaf(r, chk) for k, r in low.identity.items()}
+            chk.extra.update(identity=ids, requests=[(lf.rid, lf.request, lf.on) for lf in ids.values()],
+                             relations=ids["diff"].relations)
+            return
+        chk.lhs, chk.rhs = low.lhs, low.rhs
+        for node in [*_stat_leaves(chk.lhs), *_stat_leaves(chk.rhs)]:
+            key = ex.to_text(node)
+            if key in chk.leaves:
+                continue
+            if key in low.leaves:
+                chk.leaves[key] = self._lowered_leaf(low.leaves[key], chk)
+            elif key in low.ensemble:
+                stat, tree = low.ensemble[key]
+                parts = {}
+                for n in _stat_leaves(tree):
+                    k2 = ex.to_text(n)
+                    if k2 in parts:
+                        continue
+                    parts[k2] = (self._lowered_leaf(low.leaves[k2], chk) if k2 in low.leaves
+                                 else self._leaf(n, chk))
+                chk.leaves[key] = Leaf("ensemble", tree=tree, parts=parts, stat=stat,
+                                       shown=f"{stat} over the {chk.level} draws of {ex.to_text(tree)}",
+                                       relations=tuple(sorted({r for p in parts.values()
+                                                               for r in p.relations})))
+            else:
+                lf = self._leaf(node, chk)
+                if lf.kind == "unit":
+                    raise _Verdict("error", f"{key} is a variable of individuals or pairs, not a "
+                                   "quantity; use it inside a moment operator")
+                chk.leaves[key] = lf
+        self._set_tolerance(chk)
+        for name in ("error_scale",):
+            if chk.options.get(name):
+                t = _tree(chk.options[name], f"{chk.key}.{name}")
+                for node in _stat_leaves(t):
+                    key = ex.to_text(node)
+                    if key not in chk.leaves:
+                        chk.leaves[key] = self._leaf(node, chk)
+                chk.extra[name] = t
+        of = (chk.tolerance or {}).get("of")
+        if of:
+            t = _tree(of, f"{chk.key}.tolerance.of")
+            for node in _stat_leaves(t):
+                key = ex.to_text(node)
+                if key not in chk.leaves:
+                    chk.leaves[key] = self._leaf(node, chk)
+            chk.extra["of"] = t
 
     def _set_tolerance(self, chk: Check) -> None:
         """The tolerance the check is judged with (`judge.resolve_tolerance`): the entry's own, or
@@ -796,20 +939,37 @@ class Engine:
             return self._request(request, dict(on), chk, dict(dims), {})
         raise _Verdict("not_applicable", f"symbol {node.name!r} is not in the symbol table")
 
-    def _symbol_on(self, sym: Symbol, chk: Check) -> tuple[dict, dict]:
-        """Where a symbol is measured: its ``on`` (a generation letter measured at every
-        generation, as the dimension that letter names) completed by the check's ``on``."""
+    def _symbol_on(self, sym: Symbol, chk: Check) -> tuple[dict, dict, dict]:
+        """Where a symbol is measured (design 5.8): the claim's ``on_symbol`` entry for it, else its
+        own ``on`` completed by the check's ``on``. A generation letter (``t``, or ``t+1``) is
+        measured at every generation, as the dimension that letter names, with the offset as a
+        shift of the labels. For a lowered claim, a leaf with no generation of its own is measured
+        at every generation when ``for`` has one generation letter. Returns ``(on, dims, shift)``."""
         on: dict = {}
         dims: dict = {}
-        for k, v in (sym.on or {}).items():
+        shift: dict = {}
+        own = (chk.options.get("on_symbol") or {}).get(sym.id)
+        base = dict(own) if own else dict(sym.on or {})
+        if not own:
+            for k, v in (chk.options.get("on") or {}).items():
+                base.setdefault(k, v)
+        for k, v in base.items():
+            m = _OFFSET.match(v) if isinstance(v, str) else None
             if k == "generation" and isinstance(v, str) and _LETTER.match(v):
                 on["generation"] = "each"
                 dims["generation"] = v
+            elif k == "generation" and m:
+                on["generation"] = "each"
+                dims["generation"] = m.group(1)
+                shift[m.group(1)] = int(m.group(3)) * (1 if m.group(2) == "+" else -1)
             else:
                 on[k] = v
-        for k, v in (chk.options.get("on") or {}).items():
-            on.setdefault(k, v)
-        return on, dims
+        if chk.form is not None and "generation" not in on:
+            letter = self._for_letter(chk, _GEN_TYPES)
+            if letter is not None:
+                on["generation"] = "each"
+                dims["generation"] = letter
+        return on, dims, shift
 
     def _leaf(self, node: ex.Node, chk: Check) -> Leaf:
         if isinstance(node, (ex.Stat, ex.Call)):
@@ -852,7 +1012,7 @@ class Engine:
     def _expression_leaf(self, sym: Symbol, tree: ex.Node, node: ex.Sym, chk: Check) -> Leaf:
         """A symbol bound to a quantity expression: each statistic leaf is requested (where the
         symbol is measured) and the arithmetic is done on the replicate's values (`_leaf_value`)."""
-        on, dims = self._symbol_on(sym, chk)
+        on, dims, shift = self._symbol_on(sym, chk)
         parts: dict[str, Leaf] = {}
         for n in _stat_leaves(tree):
             key = ex.to_text(n)
@@ -865,6 +1025,7 @@ class Engine:
             if part.kind == "unit":
                 raise _Verdict("error", f"symbol {sym.id!r}: {key} in the binding is a variable of "
                                "individuals or pairs, not a quantity; use it inside a statistic")
+            part.shift = dict(shift)
             parts[key] = part
         rels = tuple(sorted({r for part in parts.values() for r in part.relations}))
         shown = ex.to_text(tree)
@@ -886,8 +1047,10 @@ class Engine:
             raise _Verdict("error", f"symbol {sym.id!r}: {e}") from None
         if node.trait is not None:
             request["trait"] = node.trait
-        on, dims = self._symbol_on(sym, chk)
-        return self._request(request, on, chk, dims, {})
+        on, dims, shift = self._symbol_on(sym, chk)
+        lf = self._request(request, on, chk, dims, {})
+        lf.shift = shift
+        return lf
 
     # -- conditional claims ------------------------------------------------------------------
 
@@ -944,10 +1107,12 @@ class Engine:
         if isinstance(lhs, ex.Stat):
             index_opts = {k: _option_value(v) for k, v in lhs.options}
             lhs = lhs.args[0]
-        for k in ("pairs", "members", "symmetrize", "where", "by", "trait", "n_pairs", "depth",
+        for k in ("pairs", "pool", "members", "symmetrize", "where", "by", "trait", "n_pairs", "depth",
                   "seed_key"):
             if k in chk.options:
                 index_opts[k] = chk.options[k]
+        if "pairs" in index_opts and "pool" not in index_opts and self._relation_set(index_opts["pairs"]):
+            index_opts["pool"] = True             # a conditional claim pools a relation set (5.8)
         factors = list(chk.rhs.args) if isinstance(chk.rhs, ex.Op) and chk.rhs.op == "mul" else [chk.rhs]
         unit = [f for f in factors if self._is_unit(f)]
         scalar = [f for f in factors if not self._is_unit(f)]
@@ -964,17 +1129,24 @@ class Engine:
         reqs = []
         sl = self._request(slope, on, chk, {}, {})
         reqs.append((sl.rid, sl.request, sl.on))
-        sds = []
+        sds, sd_leaves = [], []
         for r in regressors:
             sd = self._request({"stat": "sd", "args": [r], **index_opts}, on, chk, {}, {})
             reqs.append((sd.rid, sd.request, sd.on))
             sds.append(sd.rid)
+            sd_leaves.append(sd)
         c_tree = ex.mul(*scalar) if scalar else ex.Num(1)
         for node in _stat_leaves(c_tree):
             key = ex.to_text(node)
             chk.leaves.setdefault(key, self._leaf(node, chk))
-        chk.extra.update(conditional=True, slope=sl.rid, sds=sds, scale=c_tree,
-                         regressors=regressors, requests=reqs, relations=sl.relations)
+        chk.extra.update(conditional=True, slope=sl.rid, sds=sds, scale=c_tree, slope_leaf=sl,
+                         sd_leaves=sd_leaves, regressors=regressors, requests=reqs,
+                         relations=sl.relations, pooled=bool(index_opts.get("pool")))
+
+    def _relation_set(self, pairs: Any) -> bool:
+        """Whether a ``pairs`` value names several relations (a set, or relations joined by +)."""
+        names = [p.strip() for p in str(pairs).split("+")]
+        return len(names) > 1 or any(n in self.relation_sets for n in names)
 
     # -- requirements ------------------------------------------------------------------------
 
@@ -1026,8 +1198,17 @@ class Engine:
                 continue
             reqs = [r for c in checks for r in c.requests()]
             base = self.scenario_spec(s)
+            counts = self.plan.scenarios[s].replicate_counts
+            levels = sorted({c.level for c in checks} - {"population"})
             for r in range(self._replicates(s)):
                 add(base, reqs, r, Role(s, r))
+                # the draws below the population (design 5.8): draw 0 is the population's own study
+                for level in levels:
+                    lreqs = [q for c in checks if c.level == level for q in c.requests()]
+                    for d in range(1, int(counts.get(level, 1))):
+                        spec = copy.deepcopy(base)
+                        spec.setdefault("draws", {})[level] = d
+                        add(spec, lreqs, r, Role(s, r, draws={level: d}))
         for sw in self.sweeps:
             try:
                 values, paths = self._sweep_values(sw.block)
@@ -1124,7 +1305,7 @@ class Engine:
         swept: dict[tuple[str, str], dict[int, list[_Run]]] = {}
         for st in studies:
             for role in st.roles:
-                run = _Run(st.digest, st.spec, role.replicate)
+                run = _Run(st.digest, st.spec, role.replicate, dict(role.draws or {}))
                 if role.sweep is None:
                     main.setdefault(role.scenario, []).append(run)
                     continue
@@ -1137,7 +1318,10 @@ class Engine:
                     continue
                 swept.setdefault((sw.name, sw.scenario), {}).setdefault(k, []).append(run)
         for runs in [*main.values(), *(r for d in swept.values() for r in d.values())]:
-            runs.sort(key=lambda r: r.replicate)
+            runs.sort(key=lambda r: (r.replicate, sorted(r.draws.items())))
+        draws = {s: [r for r in runs if r.draws] for s, runs in main.items()}
+        main = {s: [r for r in runs if not r.draws] for s, runs in main.items()}
+        self._draw_runs = draws
         self._by_study = by_study
         results: list[CheckResult] = list(self.records_fixed)
 
@@ -1324,8 +1508,14 @@ class Engine:
         m = ms.get(lf.rid)
         if m is None:
             raise self._missing(lf.rid, st)
-        return _labeled(m, lf, self.origin(chk.scenario) if chk.scenario else 0, self._drops,
-                        lf.shown)
+        val, se = _labeled(m, lf, self.origin(chk.scenario) if chk.scenario else 0, self._drops,
+                           lf.shown)
+        for dim, off in lf.shift.items():       # measured at t + off: the labels are t
+            if dim in val.dims and off:
+                val = ex.Labeled(val.values, val.dims, {**val.labels, dim: val.labels[dim] - off})
+                if se is not None:
+                    se = ex.Labeled(se.values, se.dims, {**se.labels, dim: se.labels[dim] - off})
+        return val, se
 
     def _bind(self, node: ex.Sym, val: ex.Labeled) -> ex.Labeled:
         for letter, bound in node.indices:
@@ -1394,8 +1584,12 @@ class Engine:
             return {"verdict": "not_run", "reason": None,
                     "messages": [f"no study was run for scenario {scenario!r}"]}
         try:
+            if chk.level != "population":
+                return self._judge_ensemble(chk, studies)
             if chk.extra.get("conditional"):
                 return self._judge_conditional(chk, studies)
+            if chk.extra.get("identity"):
+                return self._judge_identity(chk, studies)
             envs, used = self._values(chk, studies)
             lhs = [self._evaluate(chk.lhs, e) for e in envs]
             rhs = [self._evaluate(chk.rhs, e) for e in envs]
@@ -1534,64 +1728,291 @@ class Engine:
                 continue
         return out
 
-    def _judge_conditional(self, chk: Check, studies: Sequence[_Run]) -> dict:
-        values: dict[str, list] = {"slope": [], "intercept": []}
+    # -- conditional claims, identities and ensembles (design 4.3, 5.8) ------------------------
+
+    @staticmethod
+    def _cells(val: ex.Labeled) -> dict[tuple, float]:
+        """``{((dim, label), ...): value}`` for every cell of a labeled array."""
+        out = {}
+        arr = np.asarray(val.values, dtype=float)
+        if not val.dims:
+            return {(): float(arr)}
+        for ix in np.ndindex(arr.shape):
+            key = tuple((d, _plain_label(val.labels[d][i])) for d, i in zip(val.dims, ix))
+            out[key] = float(arr[ix])
+        return out
+
+    @staticmethod
+    def _at(val: ex.Labeled, key: tuple) -> float:
+        """The value of a labeled array at the labels of ``key`` it has (others ignored)."""
+        x = val
+        for d, lab in key:
+            if d in x.dims:
+                x = x.sel(d, lab)
+        if x.dims:
+            raise _Verdict("error", f"a value is still indexed by {list(x.dims)} where one number "
+                           "is needed")
+        return x.item()
+
+    def _conditional_cells(self, chk: Check, st: _Run) -> tuple[dict, dict]:
+        """One study's standardized coefficients of a conditional claim, per label of the fit:
+        ``({key: {name: value}}, {key: {name: within-run se}})``. ``slope`` is the coefficient of
+        ``U`` over the scale ``C``; the intercept and each ``also`` coefficient (times the spread of
+        its regressor) are divided by ``C`` times the spread of ``U`` (design 4.3)."""
+        ms = self._by_study.get(st.digest, {})
+        slf = chk.extra["slope_leaf"]
+        if ms.get(slf.rid) is None:
+            raise self._missing(slf.rid, st)
+        sval, sse = self._leaf_value(slf, ms, st, chk)
+        sds = []
+        for lf in chk.extra["sd_leaves"]:
+            if ms.get(lf.rid) is None:
+                raise self._missing(lf.rid, st)
+            sds.append(self._leaf_value(lf, ms, st, chk)[0])
+        env = {k: self._leaf_value(lf, ms, st, chk) for k, lf in chk.leaves.items()}
+        c = self._evaluate(chk.extra["scale"], env)
+        names = ["intercept", *slf.request["args"][1:]]
+        position = {str(n): k for k, n in enumerate(names)}
         regs = chk.extra["regressors"]
-        for a in regs[1:]:
-            values[f"also {a}"] = []
-        ses: dict[str, float] = {}
-        all_ses: list[dict[str, float]] = []
-        used = []
-        for st in studies:
-            ms = self._by_study.get(st.digest, {})
-            sl = ms.get(chk.extra["slope"])
-            if sl is None:
-                raise self._missing(chk.extra["slope"], st)
-            sds = []
-            for rid in chk.extra["sds"]:
-                m = ms.get(rid)
-                if m is None:
-                    raise self._missing(rid, st)
-                sds.append(float(np.asarray(m.value, dtype=float).ravel()[0]))
-            env = {k: self._leaf_value(lf, ms, st, chk) for k, lf in chk.leaves.items()}
-            c = self._evaluate(chk.extra["scale"], env)
-            if c.dims:
-                raise _Verdict("error", "the scalar factor of a conditional claim must be a scalar")
-            c = c.item()
-            coef = np.asarray(sl.value, dtype=float).ravel()
-            cse = np.asarray(sl.se if sl.se is not None else [np.nan] * coef.size, dtype=float).ravel()
-            values["slope"].append(coef[1] / c)
-            values["intercept"].append(coef[0] / (c * sds[0]))
-            ses = {"slope": cse[1] / abs(c), "intercept": cse[0] / abs(c * sds[0])}
-            for k, a in enumerate(regs[1:], start=2):
-                values[f"also {a}"].append(coef[k] * sds[k - 1] / (c * sds[0]))
-                ses[f"also {a}"] = cse[k] * sds[k - 1] / abs(c * sds[0])
-            all_ses.append(dict(ses))
-            used.append(st)
+        values: dict[tuple, dict[str, float]] = {}
+        ses: dict[tuple, dict[str, float]] = {}
+        coef = self._cells(sval)
+        cse = self._cells(sse) if sse is not None else {}
+        groups: dict[tuple, dict[int, tuple[float, float]]] = {}
+        for key, v in coef.items():
+            lab = dict(key).get("coefficient")
+            rest = tuple(kv for kv in key if kv[0] != "coefficient")
+            k = position.get(str(lab))
+            if k is None:
+                raise _Verdict("error", f"the fit has an unexpected coefficient {lab!r}")
+            groups.setdefault(rest, {})[k] = (v, cse.get(key, float("nan")))
+        for rest, by in groups.items():
+            if len(by) != len(names):
+                continue
+            cc = self._at(c, rest)
+            s0 = self._at(sds[0], rest)
+            out = {"slope": by[1][0] / cc, "intercept": by[0][0] / (cc * s0)}
+            se = {"slope": by[1][1] / abs(cc), "intercept": by[0][1] / abs(cc * s0)}
+            for j, a in enumerate(regs[1:], start=2):
+                sj = self._at(sds[j - 1], rest)
+                out[f"also {a}"] = by[j][0] * sj / (cc * s0)
+                se[f"also {a}"] = by[j][1] * sj / abs(cc * s0)
+            values[rest] = out
+            ses[rest] = se
+        return values, ses
+
+    def _judge_coefficient_cells(self, chk: Check, per_rep: list[dict], ses_rep: list[dict],
+                                 used: Sequence[_Run], note: str, df: int | None = None) -> dict:
+        """Judge standardized coefficients given per replicate and label: the slope against 1, the
+        intercept and each ``also`` coefficient against 0, all in the claim's relative band
+        (design 4.3), the confidence widened over labels and coefficients (Bonferroni)."""
+        keys = [k for k in per_rep[0] if all(k in p for p in per_rep)]
+        if not keys:
+            raise _Verdict("error", "the fit has no label present in every replicate")
         tol = chk.tolerance or {}
         width = float(tol.get("rel", tol.get("abs", 0.05)))
-        targets = {k: (1.0 if k == "slope" else 0.0) for k in values}
-        pooled = None
-        if len(used) > 1 and all(np.isfinite(list(a.values())).all() for a in all_ses):
-            pooled = {k: float(np.sqrt(sum(a[k] ** 2 for a in all_ses)) / len(all_ses)) for k in values}
-        verdict, rows = J.judge_coefficients(values, targets, {k: width for k in values}, self.z,
-                                             ses if len(used) == 1 else None, pooled)
+        zz = J.bonferroni_z(self.z, len(keys))
+        rows: list[dict] = []
+        verdicts = []
+        for key in keys:
+            values = {n: [p[key][n] for p in per_rep] for n in per_rep[0][key]}
+            targets = {n: (1.0 if n == "slope" else 0.0) for n in values}
+            single = ses_rep[0].get(key) if len(per_rep) == 1 else None
+            pooled = None
+            if len(per_rep) > 1 and all(key in s and np.isfinite(list(s[key].values())).all() for s in ses_rep):
+                pooled = {n: float(np.sqrt(sum(s[key][n] ** 2 for s in ses_rep)) / len(ses_rep))
+                          for n in values}
+            verdict, rws = J.judge_coefficients(values, targets, {n: width for n in values}, zz,
+                                                single, pooled)
+            verdicts.append(verdict)
+            for r in rws:
+                if key:
+                    r["label"] = _plain_label(tuple(lab for _, lab in key))
+                rows.append(r)
+        verdict = J.worst(verdicts)
+        lead = next((r for r in rows if r["verdict"] == verdict), rows[0])
         needs = [r["replicates_needed"] for r in rows if r["replicates_needed"]]
-        return {"verdict": verdict,
-                "flags": ["single_replicate"] if len(used) == 1 else [],
-                "deviation": rows[0]["deviation"],
-                "se": rows[0]["se"], "z": rows[0]["z_score"], "band": width,
-                "confidence_z": rows[0]["confidence_z"], "quantile": rows[0]["quantile"],
-                "df": rows[0]["df"], "se_within": rows[0]["se_within"], "lhs": rows[0]["value"], "rhs": 1.0,
-                "replicates": len(used), "rows": rows, "dims": [], "rel_dims": [],
-                "replicates_needed": max(needs) if verdict == "inconclusive" and needs else None,
-                "studies": [s.digest for s in used],
-                "messages": [f"conditional: slope of {regs[0]} over the scalar factor against 1; "
-                             "intercept and extra regressors, standardized, against 0"],
-                "figure": {"kind": "forest", "data": {
-                    "dims": ["coefficient"], "labels": [r["coefficient"] for r in rows],
-                    "confidence_z": rows[0]["confidence_z"], "quantile": rows[0]["quantile"],
-                    **{k: [r[k] for r in rows] for k in ("deviation", "se", "band", "verdict")}}}}
+        dims = [d for d, _ in keys[0]]
+        pbr = None
+        if chk.extra.get("pooled") and used:
+            m = self._by_study.get(used[0].digest, {}).get(chk.extra["slope"])
+            pbr = (getattr(m, "provenance", None) or {}).get("pairs_by_relation") if m else None
+            if pbr is not None:
+                for r in rows:
+                    r["pairs_by_relation"] = pbr
+        rel_dims = [d for d in dims if d == "relation" or d == self._relation_letter(chk)]
+        res = {"verdict": verdict,
+               "flags": ["single_replicate"] if len(per_rep) == 1 else [],
+               "deviation": lead["deviation"], "se": lead["se"], "z": lead["z_score"],
+               "band": width, "confidence_z": lead["confidence_z"], "quantile": lead.get("quantile"),
+               "df": lead.get("df"), "se_within": lead.get("se_within"), "lhs": lead["value"],
+               "rhs": lead["target"], "replicates": len(per_rep), "rows": rows, "dims": dims,
+               "rel_dims": rel_dims,
+               "replicates_needed": max(needs) if verdict == "inconclusive" and needs else None,
+               "studies": [s.digest for s in used],
+               "messages": [note],
+               "figure": {"kind": "forest", "data": {
+                   "dims": [*dims, "coefficient"],
+                   "labels": [[*(_as_tuple(r["label"]) if "label" in r else ()), r["coefficient"]]
+                              if dims else r["coefficient"] for r in rows],
+                   "confidence_z": lead["confidence_z"], "quantile": lead.get("quantile"),
+                   **{k: [r[k] for r in rows] for k in ("deviation", "se", "band", "verdict")}}}}
+        return res
+
+    def _judge_conditional(self, chk: Check, studies: Sequence[_Run]) -> dict:
+        per_rep, ses_rep, used = [], [], []
+        for st in studies:
+            v, s = self._conditional_cells(chk, st)
+            per_rep.append(v)
+            ses_rep.append(s)
+            used.append(st)
+        regs = chk.extra["regressors"]
+        note = (f"conditional: slope of {regs[0]} over the scalar factor against 1; intercept and "
+                "extra regressors, standardized, against 0"
+                + (" (one regression over the pairs of all the set's relations)"
+                   if chk.extra.get("pooled") else ""))
+        return self._judge_coefficient_cells(chk, per_rep, ses_rep, used, note)
+
+    #: Relative floating-point tolerance of an identity over units claimed with `=` (design 5.8:
+    #: an identity holds for every unit or it does not).
+    IDENTITY_TOLERANCE = 1e-9
+
+    def _judge_identity(self, chk: Check, studies: Sequence[_Run]) -> dict:
+        """An identity over units (design 5.8): per replicate and label, ``max|lhs - rhs|`` (for
+        ``≈``, ``rms(lhs - rhs)``) relative to ``rms(rhs)``, against floating-point tolerance for
+        ``=`` and the approximation's relative tolerance for ``≈``. No standard error: the worst
+        replicate decides."""
+        if chk.relation not in ("=", "≈"):
+            raise _Verdict("error", f"an identity over units is claimed with = or ≈, not {chk.relation}")
+        ids = chk.extra["identity"]
+        D, S, A, used = [], [], [], []
+        for st in studies:
+            ms = self._by_study.get(st.digest, {})
+            got = {}
+            for name, lf in ids.items():
+                if ms.get(lf.rid) is None:
+                    raise self._missing(lf.rid, st)
+                got[name] = self._leaf_value(lf, ms, st, chk)[0]
+            D.append(got["diff"])
+            S.append(got["scale"])
+            if "approx" in got:
+                A.append(got["approx"])
+            used.append(st)
+        dims, labels, Dm, Sm, Am = _stack(D, S, A or None)
+        if chk.relation == "≈":
+            tol = float((chk.tolerance or {}).get("rel", self.policy["approx"].get("rel", 0.05)))
+            num = Am
+            what = "rms(lhs - rhs) / rms(rhs)"
+        else:
+            tol = self.IDENTITY_TOLERANCE
+            num = Dm
+            what = "max|lhs - rhs| / rms(rhs)"
+        ratio = np.where(Sm > 0, num / np.where(Sm > 0, Sm, 1.0), num)
+        worst = ratio.max(axis=0)
+        rows = []
+        for k, lab in enumerate(labels):
+            rows.append({"label": None if lab is None else _plain_label(lab),
+                         "deviation": float(worst[k]), "band": tol,
+                         "max_abs_difference": float(Dm[:, k].max()), "rms_rhs": float(Sm[:, k].max()),
+                         "verdict": "holds" if worst[k] <= tol else "violated"})
+        verdict = "violated" if any(r["verdict"] == "violated" for r in rows) else "holds"
+        lead = max(range(len(rows)), key=lambda k: rows[k]["deviation"])
+        rel_dims = [d for d in dims if d == "relation" or d == self._relation_letter(chk)]
+        return {"verdict": verdict, "flags": [], "deviation": rows[lead]["deviation"], "se": None,
+                "band": tol, "lhs": None, "rhs": None, "replicates": len(used), "rows": rows,
+                "dims": dims, "rel_dims": rel_dims, "studies": [s.digest for s in used],
+                "messages": [f"identity over units: {what} against "
+                             + ("floating-point tolerance" if chk.relation == "=" else
+                                "the approximation's tolerance")
+                             + "; the worst replicate and label decide"],
+                "figure": {"kind": "forest" if dims else "interval", "data": {
+                    "dims": dims, "labels": [r["label"] for r in rows],
+                    "deviation": [r["deviation"] for r in rows], "band": tol}}}
+
+    def _draws_of(self, chk: Check, studies: Sequence[_Run]) -> dict[int, list[_Run]]:
+        """The runs of an ensemble check per population replicate: its own study (draw 0) first,
+        then the draws of the check's level."""
+        out: dict[int, list[_Run]] = {r.replicate: [r] for r in studies}
+        for run in getattr(self, "_draw_runs", {}).get(chk.scenario, []):
+            if set(run.draws) == {chk.level} and run.replicate in out:
+                out[run.replicate].append(run)
+        return out
+
+    def _judge_ensemble(self, chk: Check, studies: Sequence[_Run]) -> dict:
+        """A claim whose outermost moments average over the draws of a level (design 5.8)."""
+        groups = self._draws_of(chk, studies)
+        n_pop = len(groups)
+        if chk.extra.get("conditional"):
+            per_pop, ses_pop, used = [], [], []
+            for r, runs in sorted(groups.items()):
+                cells = [self._conditional_cells(chk, run)[0] for run in runs]
+                keys = [k for k in cells[0] if all(k in c for c in cells)]
+                if n_pop == 1:                 # one population: the draws supply the spread
+                    for c in cells:
+                        per_pop.append({k: c[k] for k in keys})
+                        ses_pop.append({})
+                    used += runs
+                    continue
+                per_pop.append({k: {n: float(np.mean([c[k][n] for c in cells])) for n in cells[0][k]}
+                                for k in keys})
+                ses_pop.append({})
+                used.append(runs[0])
+            note = (f"ensemble over the {chk.level} draws: the conditional claim is fitted within each "
+                    f"draw and the coefficients averaged over the draws of each population ("
+                    + (f"one population: its {len(per_pop)} draws are the replicates)" if n_pop == 1
+                       else f"{n_pop} populations are the replicates)"))
+            return self._judge_coefficient_cells(chk, per_pop, ses_pop, used, note)
+        ens = {k: lf for k, lf in chk.leaves.items() if lf.kind == "ensemble"}
+        if n_pop == 1 and any(lf.stat != "mean" for lf in ens.values()):
+            return {"verdict": "inconclusive", "reason": None, "flags": [],
+                    "messages": [f"an ensemble {', '.join(sorted({lf.stat for lf in ens.values()}))} "
+                                 "from one population has no standard error; the scenario needs "
+                                 "several populations"]}
+        envs, used = [], []
+        for r, runs in sorted(groups.items()):
+            ms0 = self._by_study.get(runs[0].digest, {})
+            base = {k: self._leaf_value(lf, ms0, runs[0], chk) for k, lf in chk.leaves.items()
+                    if lf.kind != "ensemble"}
+            draws = {k: [] for k in ens}
+            for run in runs:
+                ms = self._by_study.get(run.digest, {})
+                for k, lf in ens.items():
+                    penv = {pk: self._leaf_value(p, ms, run, chk) for pk, p in lf.parts.items()}
+                    draws[k].append(self._evaluate(lf.tree, penv))
+            if n_pop == 1:
+                for d in range(len(runs)):
+                    envs.append({**base, **{k: (draws[k][d], None) for k in ens}})
+                    used.append(runs[d])
+                continue
+            env = dict(base)
+            for k, lf in ens.items():
+                vals = draws[k]
+                mean = vals[0]
+                for v in vals[1:]:
+                    mean = mean.binary(v, np.add)
+                mean = mean.unary(lambda a, n=len(vals): a / n)
+                if lf.stat == "mean":
+                    env[k] = (mean, None)
+                    continue
+                if len(vals) < 2:
+                    raise _Verdict("inconclusive", f"an ensemble {lf.stat} needs at least two draws")
+                acc = None
+                for v in vals:
+                    sq = v.binary(mean, lambda a, b: (a - b) ** 2)
+                    acc = sq if acc is None else acc.binary(sq, np.add)
+                var = acc.unary(lambda a, n=len(vals): a / (n - 1))
+                env[k] = (var if lf.stat == "var" else var.unary(np.sqrt), None)
+            envs.append(env)
+            used.append(runs[0])
+        lhs = [self._evaluate(chk.lhs, e) for e in envs]
+        rhs = [self._evaluate(chk.rhs, e) for e in envs]
+        scale = [self._evaluate(chk.extra["of"], e) for e in envs] if "of" in chk.extra else None
+        res = self._judge_arrays(chk, lhs, rhs, scale, None, None, set(), used)
+        res["messages"].insert(0, f"ensemble over the {chk.level} draws: "
+                               + (f"one population, its {len(envs)} draws are the replicates"
+                                  if n_pop == 1 else f"{n_pop} populations are the replicates")
+                               + "; leaves outside the moments are read on each population's own study")
+        return res
 
     # -- records -----------------------------------------------------------------------------
 

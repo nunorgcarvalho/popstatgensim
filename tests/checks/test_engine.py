@@ -461,7 +461,7 @@ def test_conditional_claim_flips():
     many = {"sc": scenario(replicates=8)}
     eng, res, fake = run(plan([c], many), conditional_world())
     assert by(res, "c").verdict.value == "holds"
-    assert any(t.startswith("slope(y[i] * y[j] ~ pi_hat; pairs=close_family)") for t, _ in fake.seen)
+    assert any(t.startswith("slope(y[i] * y[j] ~ pi_hat; pairs=close_family, pool=true)") for t, _ in fake.seen)
     _, res, _ = run(plan([c], many), conditional_world(scale=1.5))
     assert by(res, "c").verdict.value == "violated"
 
