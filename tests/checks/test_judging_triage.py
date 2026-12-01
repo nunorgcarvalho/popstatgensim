@@ -307,3 +307,59 @@ def test_an_assumptions_derived_check_may_be_a_test_of_the_simulator_method_self
     assert "vacuous" in by["simulation"].flags
     assert "vacuous" not in by["self"].flags and by["self"].verdict.value == "holds"
     assert by["self"].tolerance == {"rel": 1e-8, "abs": 1e-10}
+
+
+# -- a degenerate value is an error naming the request (items 2, 3, 9) ------------------------------
+
+def degenerate_world(values, n_units):
+    """gamma per site with the given values (None: no value) and unit counts; beta = gamma."""
+    def fn(text, on, spec, rng):
+        if text == "each(gamma; over=sites)":
+            return per_site(values, n_units=n_units)
+        if text == "each(beta; over=sites)":
+            return per_site([0.1 * (k + 1) for k in range(len(values))], se=0.0)
+        raise AssertionError(text)
+    return fn
+
+
+def test_a_null_value_with_units_is_an_error_naming_the_request_not_a_dropped_label():
+    """The quantities give a null slope (a regressor with no spread) or a null variance (no finite
+    value) together with its unit count: the judge must not drop that label as one without units."""
+    c = claim("gk", 1, S("gamma", k="k"), S("beta"), for_={"k": "sites"},
+              options={"aggregate": "regression"})
+    vals = [0.1 * (k + 1) for k in range(N_SITES)]
+    vals[3] = None
+    _, res, _ = run(plan([c]), degenerate_world(vals, [50] * N_SITES))
+    rec = result(res, "gk")
+    assert rec.verdict.value == "error"
+    assert "each(gamma; over=sites)" in rec.messages[0]
+    assert "no value at 1 of 8 site labels (3) although they have units" in rec.messages[0]
+    # a label with no units is dropped and the rest judged, as before
+    units = [50] * N_SITES
+    units[3] = 0
+    _, res, _ = run(plan([c]), degenerate_world(vals, units))
+    rec = result(res, "gk")
+    assert rec.verdict.value == "holds"
+    assert any(m.startswith("not judged, no units: each(gamma; over=sites)") for m in rec.messages)
+
+
+def test_a_scalar_null_with_units_is_an_error_that_says_so():
+    c = claim("s", 1, S("V_A"), ex.Num(0.5))
+
+    def fn(text, on, spec, rng):
+        return {"value": None, "se": None, "se_method": "none", "n_units": 100}
+    _, res, _ = run(plan([c]), fn)
+    rec = result(res, "s")
+    assert rec.verdict.value == "error"
+    assert "var(g)" in rec.messages[0] and "although it has 100 units" in rec.messages[0]
+
+
+def test_a_nan_with_units_read_back_from_a_file_is_the_same_error():
+    """A record written to JSON keeps NaN as the string "nan": with units it is degenerate too."""
+    c = claim("gk", 1, S("gamma", k="k"), S("beta"), for_={"k": "sites"},
+              options={"aggregate": "regression"})
+    vals = [0.1 * (k + 1) for k in range(N_SITES)]
+    vals[5] = "nan"
+    _, res, _ = run(plan([c]), degenerate_world(vals, [50] * N_SITES))
+    rec = result(res, "gk")
+    assert rec.verdict.value == "error" and "although they have units" in rec.messages[0]

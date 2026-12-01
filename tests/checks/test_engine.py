@@ -863,7 +863,7 @@ def test_a_nan_value_with_units_is_not_silently_dropped():
         return with_units([0.5, float("nan"), 0.5, 0.5], [100] * 4)
 
     _, res, _ = run(plan([claim("c", 1, sym("V_A"), num(0.5), for_={"t": "generations"})]), fn)
-    assert by(res, "c").verdict.value == "error" and "not finite" in by(res, "c").messages[0]
+    assert by(res, "c").verdict.value == "error" and "although they have units" in by(res, "c").messages[0]
 
 
 # -- document time (ruling 6) -------------------------------------------------------------------------

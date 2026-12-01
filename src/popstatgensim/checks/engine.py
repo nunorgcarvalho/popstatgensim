@@ -2817,8 +2817,12 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
     shown = shown or lf.shown or m.id
     se_none = m.se_method in (None, "none") or m.se is None
     if m.index is None:
-        if m.value is None or _units(m.n_units, 1)[0] == 0:
+        if _units(m.n_units, 1)[0] == 0:
             raise _Verdict("error", f"{shown}: no units at {_where(m.on)}, so it has no value")
+        n = _known_units(m.n_units, 1)[0]
+        if m.value is None or (n > 0 and _is_nan(m.value)):
+            raise _Verdict("error", f"{shown}: no value at {_where(m.on)}" + (
+                f" although it has {_count(n)} units: {DEGENERATE}" if n > 0 else ""))
         v = float(m.value)
         if finite and not math.isfinite(v):
             raise _Verdict("error", f"{shown}: the value is not finite")
@@ -2833,7 +2837,18 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
     if isinstance(names, str):
         names, labels = [names], [[x] for x in labels]
     levels = list(names)
-    empty = (np.array([x is None for x in raw]) & finite) | (units == 0)   # finite=False keeps NaN
+    null = np.array([x is None for x in raw], dtype=bool)
+    known = _known_units(m.n_units, values.size)
+    degenerate = (null | np.isnan(values)) & (known > 0)      # null, or NaN ("nan" in a file)
+    if finite and degenerate.any():
+        # a value the quantity could not give although it had units (a slope with a regressor that
+        # does not vary, a variance of a response with no finite value): never a label to drop
+        bad = [list(l) if len(l) > 1 else l[0] for l, d in zip(map(tuple, labels), degenerate) if d]
+        raise _Verdict("error", f"{shown}: no value at {len(bad)} of {values.size} "
+                       f"{'/'.join(levels)} labels "
+                       f"({', '.join(map(str, bad[:4]))}{', ...' if len(bad) > 4 else ''}) although "
+                       f"they have units: {DEGENERATE}")
+    empty = (null & finite) | (units == 0)   # finite=False keeps NaN
     if empty.any() and drops is not None:
         d = drops.setdefault(shown, {"levels": levels, "labels": set()})
         d["labels"].update(tuple(l) for l, e in zip(labels, empty) if e)
@@ -2877,6 +2892,33 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
            for d, u in zip(dims, uniq)}
     val = ex.Labeled(arr, dims, lab)
     return val, (None if se_none else ex.Labeled(sarr, dims, lab))
+
+
+#: Why a quantity with units has no value (design 3.5, with the quantities' null for a degenerate
+#: statistic): the check is an error naming the request, never a label silently dropped.
+DEGENERATE = ("the statistic is undefined there (a regressor or a variable with no spread, or no "
+              "finite value to average), so the check cannot be judged")
+
+
+def _count(n: float) -> str:
+    return str(int(n)) if float(n).is_integer() else str(n)
+
+
+def _is_nan(x: Any) -> bool:
+    try:
+        return math.isnan(float(x))
+    except (TypeError, ValueError):
+        return False
+
+
+def _known_units(n_units: Any, size: int) -> np.ndarray:
+    """A record's ``n_units`` per label where it is stated, NaN where it is not."""
+    if n_units is None:
+        return np.full(size, np.nan)
+    if np.size(n_units) not in (1, size):
+        return np.full(size, np.nan)
+    return np.broadcast_to(np.asarray([np.nan if x is None else x for x in np.atleast_1d(n_units)],
+                                      dtype=float), (size,))
 
 
 def _units(n_units: Any, size: int) -> np.ndarray:
