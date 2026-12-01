@@ -510,6 +510,7 @@ class Engine:
         self._shown: dict[str, str] = {}            # measurement id -> the request as read
         self._drops: dict[str, dict] = {}           # labels without units, noted while judging
         self._origins: dict[str, int] = {}
+        self._respec: dict[tuple, Check] = {}         # checks lowered again for a study's spec
         self._build()
 
     @property
@@ -788,7 +789,7 @@ class Engine:
         if values == own:
             return chk
         key = (chk.key, chk.scenario, values)
-        cache = self.__dict__.setdefault("_respec", {})
+        cache = self._respec
         if key not in cache:
             new = Check(chk.key, dict(chk.subject), chk.relation, None, None,
                         copy.deepcopy(chk.source_tolerance), dict(chk.options), dict(chk.for_),
