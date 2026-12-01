@@ -1764,11 +1764,12 @@ asserts into claims.
 
 | id | ruling | recorded as | where it lives in the design |
 |---|---|---|---|
+| U1 | The shared pieces (the spec-sheet back end, the derived-quantity API, the checking API) live in psgs, and the other projects meet it only through data formats; no new repository | D-0041, recorded by the coordinator as following from the user's integration request, which assigned these APIs to psgs; the user has been told and may overturn it | section 1 |
 | U2 | In popstatgenwriteups agents work and commit on a dedicated branch (`verification`, from `restructure`) in their own worktree; the `.tex` is never edited | D-0036 | section 5.1 |
 | U2 (reports) | The generated report (HTML page and `results.json`) is committed beside the translation with a provenance block, because fixed seeds make it reproducible | D-0037 | sections 5.1, 8 |
 | U3, V14 | Default tolerances: exact claims 2% of the predicted value; quantities predicted to be zero 0.01 absolute; approximations 5%; decisions at 3 standard errors; any entry may override | D-0032 | sections 4.3, 5.6 (`zero` applies as it stands only to quantities without units; others name a scale) |
-| U4 | The v1-era `simulation/` folder may be deleted once superseded | the user, 2026-11-30, relayed by the coordinator | task W5 |
-| U5 | Sizes and replicate counts of full runs and sweeps are the coordinator's call | the user, 2026-11-30, relayed by the coordinator | scenario profiles |
+| U4 | The v1-era `simulation/` folder may be deleted once superseded | D-0039 | task W5 |
+| U5 | Sizes and replicate counts of full runs and sweeps are the coordinator's call, starting from those of `docs/validation_report.md` | D-0040 | scenario profiles |
 | V4 | `Random-mating` covers pairing only females with males; the report notes it | D-0035 | the predicate `mating.is_random` |
 | V10, C1 | `Unrelated-mates` and `Max-MRCAs` apply to the whole document. `Random-mates-unrelated` only shows that random mating is (approximately) sufficient for `Unrelated-mates`; under assortative mating `Unrelated-mates` still holds and that approximation is not relevant | D-0033 | `well_behaved_scope: document`; a `justifies` chain (`Large-Ne` and `Random-mating` justify `Random-mates-unrelated`, which supports `Unrelated-mates`), with no conflict flagged; `Unrelated-mates` keeps its own derived check |
 | V11, C2 | "Breaks" is a revocation at the sentence that says so, and only for the relations the text names. Boxes whose related text says "no assortative mating" are revoked with `Random-mating` until section 3 of the document is written out; those entries are provisional | D-0034 | `breaks: revokes`; `partial_ends` with `pairs`; `provisional`; sections 4.5, 5.5, 5.7 |
@@ -1776,9 +1777,7 @@ asserts into claims.
 
 ### 11.2 Open, about the design
 
-| id | question | what the design assumes until ruled | under the other answer |
-|---|---|---|---|
-| U1 | May the shared pieces live in psgs, with the other projects meeting it only through data formats, and no new repository? | yes (section 1) | a small shared package becomes a fifth project; `checks/core` moves into it unchanged and pathMgr imports it instead of having its own reader |
+None: U1 is settled (section 11.1).
 
 ### 11.3 Open, about the document's meaning
 
