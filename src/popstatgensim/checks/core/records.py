@@ -133,7 +133,7 @@ class Measurement:
     quantity: dict[str, Any]
     value: Any
     on: dict[str, Any] = field(default_factory=dict)
-    index: dict[str, Any] | None = None
+    index: Any = None      # {"name": ..., "labels": [...]} for an indexed value, None for a scalar
     se: Any = None
     se_method: str | None = None
     n_units: Any = None

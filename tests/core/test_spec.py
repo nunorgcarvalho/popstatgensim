@@ -357,3 +357,19 @@ def test_any_and_bare_tuple_fields_are_not_type_checked():
     a = Loose(x=1, items=(1, "a", 2.5))
     assert a.x == 1 and a.items == (1, "a", 2.5)
     assert Loose.from_dict(a.to_dict()) == a
+
+
+def test_static_signatures_are_visible_to_type_checkers():
+    """Spec is marked with typing.dataclass_transform in a form pyright/Pylance can follow, and
+    the component classes expose their fields as keyword-only parameters."""
+    import inspect
+    import sys
+
+    import popstatgensim as psg
+    from popstatgensim.core.spec import Spec
+
+    if sys.version_info >= (3, 11):
+        assert Spec.__dataclass_transform__["kw_only_default"] is True
+    params = inspect.signature(psg.Additive).parameters
+    assert {"var", "n_causal", "name"} <= set(params)
+    assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in params.values())

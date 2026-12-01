@@ -21,6 +21,7 @@ nested specs, which may be given as dicts.
 import dataclasses
 import difflib
 import json
+import sys
 import types
 import typing
 from collections.abc import Mapping
@@ -32,7 +33,11 @@ import numpy as np
 from .errors import SpecError
 
 __all__ = ["Spec", "field"]
-_transform = getattr(typing, "dataclass_transform", lambda **_: lambda c: c)  # Python 3.10
+if sys.version_info >= (3, 11):
+    from typing import dataclass_transform as _transform  # a form type checkers can follow
+else:  # Python 3.10: no dataclass_transform; the runtime stub is a no-op
+    def _transform(**_):
+        return lambda c: c
 
 
 def _err(loc: str, detail: str) -> SpecError:

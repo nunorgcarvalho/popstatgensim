@@ -297,7 +297,7 @@ class SumStats:
     se: np.ndarray
     n: np.ndarray
     freq: np.ndarray
-    z: np.ndarray | None = None
+    z: np.ndarray = None  # type: ignore[assignment]  # never None after __post_init__ (beta / se)
     design: str = "population"
     trait: str | None = None
     a1: str = "A"

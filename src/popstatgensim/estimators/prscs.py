@@ -26,13 +26,16 @@ from __future__ import annotations
 import math
 import time
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import TYPE_CHECKING, Any, Mapping, overload
 
 import numpy as np
 
 from ..cohort.records import LDBlocks, SumStats, intersect
 from ._falconer import falconer
 from .result import Estimate, EstimateResult, versions
+
+if TYPE_CHECKING:
+    from ..cohort import Cohort
 
 __all__ = ["prscs", "PolygenicScore"]
 
@@ -191,9 +194,51 @@ def _seed(seed: Any) -> int | None:
     raise TypeError(f"seed must be an int, a numpy Generator or None, got {type(seed).__name__}")
 
 
+@overload
 def prscs(
-    sumstats: SumStats,
-    ld_blocks: LDBlocks,
+    sumstats: SumStats | Cohort,
+    ld_blocks: LDBlocks | str,
+    *,
+    reference: Any = None,
+    block_cm: float = 1.0,
+    design: str = "population",
+    covariates: Any = None,
+    pcs: int = 0,
+    phi: list,
+    n_iter: int = 1000,
+    n_burnin: int = 500,
+    seed: int | np.random.Generator | None = None,
+    n_threads: int = 1,
+    by_chromosome: bool = False,
+    truth: Mapping[str, float] | None = None,
+    **options: Any,
+) -> list[PolygenicScore]: ...
+
+
+@overload
+def prscs(
+    sumstats: SumStats | Cohort,
+    ld_blocks: LDBlocks | str,
+    *,
+    reference: Any = None,
+    block_cm: float = 1.0,
+    design: str = "population",
+    covariates: Any = None,
+    pcs: int = 0,
+    phi: float | None = None,
+    n_iter: int = 1000,
+    n_burnin: int = 500,
+    seed: int | np.random.Generator | None = None,
+    n_threads: int = 1,
+    by_chromosome: bool = False,
+    truth: Mapping[str, float] | None = None,
+    **options: Any,
+) -> PolygenicScore: ...
+
+
+def prscs(
+    sumstats: SumStats | Cohort,
+    ld_blocks: LDBlocks | str,
     *,
     reference: Any = None,
     block_cm: float = 1.0,

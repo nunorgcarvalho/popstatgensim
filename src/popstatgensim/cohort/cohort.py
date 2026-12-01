@@ -25,11 +25,16 @@ from __future__ import annotations
 
 import logging
 import math
+from typing import TYPE_CHECKING, Literal, overload
 
 import numpy as np
 
 from ..core.errors import MissingDataError
 from .genotypes import GenotypeView
+
+if TYPE_CHECKING:
+    from .gwas import TrioSumStats
+    from .records import SumStats
 
 __all__ = ["Cohort"]
 
@@ -366,6 +371,16 @@ class Cohort:
         store = self.pop.genome
         return kept, rdr_grms(kept.genotypes, GenotypeView(store, mo), GenotypeView(store, fa),
                               **options)
+
+    @overload
+    def gwas(self, trait: str, *, component: str | None = None,
+             design: Literal["population", "sib_difference"] = "population", covariates=None,
+             pcs: int = 0, sites=None, block_size: int | None = None) -> "SumStats": ...
+
+    @overload
+    def gwas(self, trait: str, *, component: str | None = None, design: Literal["trio"],
+             covariates=None, pcs: int = 0, sites=None,
+             block_size: int | None = None) -> "TrioSumStats": ...
 
     def gwas(self, trait: str, *, component: str | None = None, design: str = "population",
              covariates=None, pcs: int = 0, sites=None, block_size: int | None = None):
