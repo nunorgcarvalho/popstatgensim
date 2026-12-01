@@ -19,7 +19,8 @@ What `complete` decides, beyond writing defaults:
   (`BEHAVIOR`); a sheet that already carries a different block is refused.
 
 Seeds of cohorts (``seed_key``) default to 0 and are keys into the population's streams, not
-seeds. Quantity requests are stored as written.
+seeds. Quantity requests are stored in their canonical form (`quantities.canonical`), so
+equivalent texts complete to the same spec.
 """
 
 from __future__ import annotations
@@ -30,6 +31,7 @@ from typing import Any, Mapping
 
 from ..core.errors import SpecError
 from ..core.spec import Spec
+from ..quantities.grammar import canonical as canonical_quantity
 from .canonical import canonical_json, digest
 from .spec import POPULATION_SCHEMA, STUDY_SCHEMA, PopulationSpec, StudySpec
 
@@ -102,6 +104,17 @@ def complete_population(population: Mapping | PopulationSpec) -> dict:
     return PopulationSpec.from_dict(out).to_dict()
 
 
+def _canonical_measurement(m):
+    """The measurement with its quantity in canonical form (anything else is left for
+    `StudySpec` to validate)."""
+    if not isinstance(m, Mapping) or not isinstance(m.get("quantity"), (str, Mapping)):
+        return m
+    try:
+        return {**m, "quantity": canonical_quantity(m["quantity"])}
+    except ValueError as e:
+        raise SpecError(f"measurements[{m.get('id')!r}].quantity: {e}") from e
+
+
 def complete(sheet: Mapping | StudySpec) -> dict:
     """The complete spec of a study sheet: plain JSON, every default written, every seed an
     integer, idempotent. Raises `SpecError` (with the location) for anything invalid."""
@@ -119,5 +132,6 @@ def complete(sheet: Mapping | StudySpec) -> dict:
                             f"popstatgensim with behavior {BEHAVIOR}; complete it again from "
                             "the sheet it came from")
     d["population"] = complete_population(d["population"])
+    d["measurements"] = [_canonical_measurement(m) for m in d.get("measurements") or ()]
     d["tool"] = {"name": "popstatgensim", "behavior": dict(BEHAVIOR)}
     return StudySpec.from_dict(d).to_dict()

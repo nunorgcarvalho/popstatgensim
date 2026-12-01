@@ -14,7 +14,6 @@ measurement records, which `StudyResult.measurements` keeps in that order.
 
 from __future__ import annotations
 
-import importlib.util
 import json
 import os
 from dataclasses import dataclass, field
@@ -23,7 +22,7 @@ from typing import Mapping
 
 import numpy as np
 
-from ..core.errors import PopStatGenError, SpecError
+from ..core.errors import SpecError
 from .canonical import canonical_json
 from .complete import complete
 from .spec import CohortSpec, StudySpec
@@ -119,9 +118,6 @@ def _build(pop, name: str, spec: CohortSpec, parent):
 def _measure(pop, cohorts: Mapping, measurements) -> list:
     if not measurements:
         return []
-    if importlib.util.find_spec("popstatgensim.quantities") is None:
-        raise PopStatGenError("the study has measurements, which need popstatgensim.quantities "
-                              "(the quantity API); it is not installed in this version")
     from .. import quantities
 
     census = pop.cohort(idx=np.arange(pop.individuals.n))

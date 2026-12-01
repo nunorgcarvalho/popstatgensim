@@ -28,8 +28,7 @@ def traited() -> dict:
                     "parents": {"generations": [-2]},
                     "sample": {"from": "latest", "n": 50, "seed_key": 2}},
         "measurements": [{"id": "va", "quantity": "var(g)", "on": {"generation": "each"}},
-                         {"id": "h2", "quantity": "var(g) / var(y)", "on": {"cohort": "sample"},
-                          "args": {"trait": "y"}}],
+                         {"id": "vy", "quantity": "var(y)", "on": {"cohort": "sample"}}],
     }
 
 

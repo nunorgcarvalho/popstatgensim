@@ -300,6 +300,16 @@ def test_effects_of_an_added_trait_are_those_of_adding_it_interactively():
     assert pop.values.has("z")
 
 
+def test_quantities_complete_to_their_canonical_form():
+    a, b = minimal(), minimal()
+    a["measurements"] = [{"id": "v", "quantity": "var( g )", "on": {"generation": "each"}}]
+    b["measurements"] = [{"id": "v", "quantity": "var(g)", "on": {"generation": "each"}}]
+    ca = complete(a)
+    assert ca["measurements"][0]["quantity"] == "var(g)"
+    assert ca == complete(b) and complete(ca) == ca
+    assert canonical_json(ca) == canonical_json(complete(b))
+
+
 def test_complete_does_not_need_the_simulator():
     import subprocess
     import sys

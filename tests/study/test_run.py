@@ -24,22 +24,6 @@ from popstatgensim.study import StudyResult, complete, run_study
 SRC = str(Path(__file__).resolve().parents[2] / "src")
 
 
-@pytest.fixture
-def fake_quantities(monkeypatch):
-    """A stand-in for popstatgensim.quantities that records how it is called."""
-    mod = importlib.util.module_from_spec(importlib.machinery.ModuleSpec("popstatgensim.quantities",
-                                                                         None))
-    mod.calls = []
-
-    def evaluate(pop, cohort, requests):
-        mod.calls.append((cohort.n, [r["id"] for r in requests], requests))
-        return [{"id": r["id"], "n": cohort.n} for r in requests]
-
-    mod.evaluate = evaluate
-    monkeypatch.setitem(sys.modules, "popstatgensim.quantities", mod)
-    return mod
-
-
 # -- cohorts --------------------------------------------------------------------------------------
 
 def test_cohorts_follow_the_spec():
@@ -112,27 +96,22 @@ def test_cohort_errors_name_the_cohort():
 
 # -- measurements ---------------------------------------------------------------------------------
 
-def test_measurements_are_evaluated_on_their_cohorts(fake_quantities):
+def test_measurements_are_evaluated_on_their_cohorts():
     r = run_study(traited())
-    assert r.measurements == [{"id": "va", "n": r.population.individuals.n},
-                              {"id": "h2", "n": 50}]
-    (n_census, ids, reqs), (n_sample, ids2, _) = fake_quantities.calls
-    assert ids == ["va"] and ids2 == ["h2"] and n_sample == 50
-    assert reqs[0] == {"id": "va", "quantity": "var(g)", "on": {"generation": "each"}, "args": {}}
+    assert [m.id for m in r.measurements] == ["va", "vy"]
+    va, vy = r.measurements
+    assert va.on == {"generation": "each"} and vy.on == {"cohort": "sample"}
+    assert len(va.value) == r.population.generation + 1      # one value per generation
+    assert vy.n_units == 50                                  # taken on the 50-member sample
 
 
-def test_measurements_without_the_quantity_api_say_so(monkeypatch):
-    real = importlib.util.find_spec
-    monkeypatch.setattr(importlib.util, "find_spec",
-                        lambda name, *a: None if name == "popstatgensim.quantities" else real(name, *a))
-    with pytest.raises(PopStatGenError, match="quantity API"):
-        run_study(traited())
+def test_measure_false_skips_the_measurements():
     assert run_study(traited(), measure=False).measurements == []
 
 
 # -- writing and the command line ----------------------------------------------------------------
 
-def test_write_saves_spec_cohorts_records_and_population(tmp_path, fake_quantities):
+def test_write_saves_spec_cohorts_records_and_population(tmp_path):
     r = run_study(traited())
     out = r.write(tmp_path / "run")
     assert json.loads((out / "spec.json").read_text()) == r.spec
@@ -140,7 +119,7 @@ def test_write_saves_spec_cohorts_records_and_population(tmp_path, fake_quantiti
     assert sorted(z.files) == ["latest", "parents", "sample"]
     np.testing.assert_array_equal(z["sample"], r.cohorts["sample"].idx)
     lines = (out / "measurements.jsonl").read_text().splitlines()
-    assert [json.loads(x)["id"] for x in lines] == ["va", "h2"]
+    assert [json.loads(x)["id"] for x in lines] == ["va", "vy"]
     loaded = Population.load(out / "population")
     same_population(loaded, r.population)
     assert loaded.spec() == r.spec["population"]
