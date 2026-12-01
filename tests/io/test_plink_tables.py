@@ -149,11 +149,11 @@ def test_phenotype_and_covariate_tables(tmp_path):
     assert [r[1] for r in rows[1:]] == individual_ids(c.idx).tolist()
     assert [r[0] for r in rows[1:]] == family_ids(pop, c.idx).tolist()
     np.testing.assert_array_equal([float(r[2]) for r in rows[1:]], c.phenotype("edu"))  # exact
-    path = write_phenotypes(c, tmp_path / "g.phen", ["edu.A", "income"], header=False,
+    path = write_phenotypes(c, tmp_path / "g.phen", ["edu.additive", "income"], header=False,
                             missing="-9", id_prefix="P", fid="iid")
     rows = read_text(path)
     assert len(rows) == c.n and rows[0][0] == rows[0][1] == f"P{c.idx[0]}"
-    np.testing.assert_array_equal([float(r[2]) for r in rows], c.phenotype("edu", "A"))
+    np.testing.assert_array_equal([float(r[2]) for r in rows], c.phenotype("edu", "additive"))
     with pytest.raises(psg.MissingDataError):
         write_phenotypes(c, tmp_path / "x", ["nope"])
     path = write_covariates(c, tmp_path / "c.tsv", ["sex", "deme", "edu"], pcs=2)

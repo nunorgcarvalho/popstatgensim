@@ -38,10 +38,10 @@ def test_inputs_build_each_component(pop):
     np.testing.assert_allclose(grms[2].K, 2 * c.pedigree_kinship().toarray())
     np.testing.assert_array_equal(X[:, 0], c.attr("sex"))
     whole = pop.cohort(generations=[0, 1])
-    used, y, grms, _, _, msgs, _ = cohort_inputs(whole, "z.A", "rdr")
+    used, y, grms, _, _, msgs, _ = cohort_inputs(whole, "z.additive", "rdr")
     assert used.generations == [1] and [g.label for g in grms] == ["o", "p", "op"]
     assert "300 of 600 members lack parents" in msgs[0]
-    np.testing.assert_array_equal(y, used.phenotype("z", "A"))
+    np.testing.assert_array_equal(y, used.phenotype("z", "additive"))
     for bad in ((), ("snp", "snp"), ("gcta",)):
         with pytest.raises(ValueError):
             cohort_inputs(c, "y", bad)
@@ -56,13 +56,13 @@ def test_truth_rules(pop):
     assert cohort_truth(c, "y", ("snp",), ["snp"]) == {"h2": h2, "var[snp]": T.var_A["y"], "h2[snp]": h2}
     assert cohort_truth(c, "y", ("snp", "ibd"), ["snp", "ibd"]) == {"h2": h2}
     assert cohort_truth(c, "d", ("snp",), ["snp"]) is None              # liability scale
-    assert cohort_truth(c, "y.A", ("snp",), ["snp"]) is None
+    assert cohort_truth(c, "y.additive", ("snp",), ["snp"]) is None
     assert cohort_truth(c, "y", ("rdr", "snp"), ["o", "p", "op", "snp"]) is None
     z = cohort_truth(c, "z", ("rdr",), ["o", "p", "op"])
     vy = T.var_y["z"]
     assert z["var[o]"] == pytest.approx(T.var_A["z"])
-    assert z["var[p]"] == pytest.approx(T.var["z.A_par"])
-    assert z["var[op]"] == pytest.approx(2 * T.covariance("z.g", "z.A_par"))
+    assert z["var[p]"] == pytest.approx(T.var["z.parental_genetic"])
+    assert z["var[op]"] == pytest.approx(2 * T.covariance("z.g", "z.parental_genetic"))
     assert z["h2[p]"] == pytest.approx(z["var[p]"] / vy)
     y = cohort_truth(c, "y", ("rdr",), ["o", "p", "op"])
     assert y["var[p]"] == 0.0 and y["var[op]"] == 0.0

@@ -41,7 +41,7 @@ def dense(pop, cohort):
     beta[sites] = b
     h = np.einsum("nuk,k->nu", hap - p, beta)
     y = pop.values.get("y", None, individuals=ids)
-    g = pop.values.get("y", "A", individuals=ids)
+    g = pop.values.get("y", "additive", individuals=ids)
     return dict(ids=ids, hap=hap, G=hap.sum(1), p=p, beta=beta, causal=sites, h=h, y=y, g=g,
                 het=2 * p * (1 - p))
 
@@ -151,9 +151,9 @@ def test_A_matches_the_dense_grm_at_the_reference_frequency(pop, cohort, dense):
     assert m.value == pytest.approx(A_s[pairs[:, 0], pairs[:, 1]].var(), abs=1e-12)
 
 
-def test_A_of_full_siblings_is_one_half_on_average_and_a_component_called_A_still_resolves(pop, cohort):
+def test_A_of_full_siblings_is_one_half_on_average_and_the_additive_component_resolves_by_its_own_name(pop, cohort):
     assert Q.measure(pop, "mean(A; pairs=full_siblings)", cohort).value == pytest.approx(0.5, abs=0.05)
-    assert Q.measure(pop, "var(A)", cohort).value == Q.measure(pop, "var(g)", cohort).value
+    assert Q.measure(pop, "var(additive)", cohort).value == Q.measure(pop, "var(g)", cohort).value
 
 
 # -- individual variables h_m, h_p ---------------------------------------------------------------

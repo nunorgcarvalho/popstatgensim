@@ -38,7 +38,7 @@ def test_exact_weights_at_r2_equal_h2(pop):
     # the score is g up to a constant (g = sum b (x - 2 p0))
     c = pop.cohort()
     score = w.score(c)
-    a = c.phenotype("y", "A")
+    a = c.phenotype("y", "additive")
     np.testing.assert_allclose(score - score.mean(), a - a.mean(), atol=1e-9)
     causal = simulate_pgs_weights(t, r2=h2, sites="causal", rng=0)
     np.testing.assert_array_equal(causal.site, s)

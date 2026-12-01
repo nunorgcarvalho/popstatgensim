@@ -76,11 +76,11 @@ def with_phase_mating(mating):
 # (box, label, spec builder, a path fragment `because` must contain)
 VIOLATIONS = [
     ("Additive-phenotype", "threshold link", lambda: study(link={"kind": "threshold", "prevalence": .1}), "traits.y.link"),
-    ("Additive-phenotype", "gxe interaction", lambda: study([Additive(var=.4), Noise(var=.5), Interaction(a="y.A", b="y.E", coef=.3)]), "components[2]"),
+    ("Additive-phenotype", "gxe interaction", lambda: study([Additive(var=.4), Noise(var=.5), Interaction(a="y.additive", b="y.noise", coef=.3)]), "components[2]"),
     ("GE-indep-within", "parental genetic", lambda: study([Additive(var=.4), ParentalGenetic(var=.1), Noise(var=.5)]), "components[1]"),
     ("GE-indep-within", "transmission of y", lambda: study([Additive(var=.4), Transmission(source="y", coef=.2), Noise(var=.5)]), "components[1]"),
-    ("GE-indep-within", "gxe interaction", lambda: study([Additive(var=.4), Noise(var=.5), Interaction(a="y.A", b="y.E", coef=.3)]), "components[2]"),
-    ("GE-indep-within", "group loaded on genetics", lambda: study([Additive(var=.4), Group(by="sibship", var=.1, corr_with="y.A", r=.5), Noise(var=.4)]), "components[1]"),
+    ("GE-indep-within", "gxe interaction", lambda: study([Additive(var=.4), Noise(var=.5), Interaction(a="y.additive", b="y.noise", coef=.3)]), "components[2]"),
+    ("GE-indep-within", "group loaded on genetics", lambda: study([Additive(var=.4), Group(by="sibship", var=.1, corr_with="y.additive", r=.5), Noise(var=.4)]), "components[1]"),
     ("GE-indep-within", "deme group with structure", lambda: study([Additive(var=.4), Group(by="deme", var=.1), Noise(var=.5)], structure=islands(), founders=STRUCTURED), "components[1]"),
     ("GE-indep-within", "attribute covariate", lambda: study([Additive(var=.4), Covariate(attr="age", coef=1.0), Noise(var=.5)]), "components[1]"),
     ("GE-indep-across", "parental genetic", lambda: study([Additive(var=.4), ParentalGenetic(var=.1), Noise(var=.5)]), "components[1]"),
@@ -91,7 +91,7 @@ VIOLATIONS = [
     ("Additivity", "epistasis", lambda: study([Additive(var=.2, name="A1"), Additive(var=.2, name="A2"), Interaction(a="y.A1", b="y.A2", coef=.3), Noise(var=.5)]), "components[2]"),
     ("Linearity", "dominance", lambda: study([Additive(var=.4), Dominance(var=.1), Noise(var=.5)]), "components[1]"),
     ("Linearity", "epistasis", lambda: study([Additive(var=.2, name="A1"), Additive(var=.2, name="A2"), Interaction(a="y.A1", b="y.A2", coef=.3), Noise(var=.5)]), "components[2]"),
-    ("Effects-env-constant", "gxe", lambda: study([Additive(var=.4), Noise(var=.5), Interaction(a="y.A", b="y.E", coef=.3)]), "components[2]"),
+    ("Effects-env-constant", "gxe", lambda: study([Additive(var=.4), Noise(var=.5), Interaction(a="y.additive", b="y.noise", coef=.3)]), "components[2]"),
     ("Effects-first-moment-zero", "equal effects", lambda: study([Additive(var=.5, dist="equal"), Noise(var=.5)]), "components[0].dist"),
     ("Effects-first-moment-zero", "explicit effects", lambda: study([Additive(var=.5, effects=[0.1, -0.1, 0.2]), Noise(var=.5)]), "components[0].effects"),
     ("No-mating-loops", "cycles and several mates", lambda: study(mating={"assortment": None, "forbid_cycles": False, "partners": {"q": [1.0, 0.5]}}), "mating.forbid_cycles"),
@@ -102,7 +102,7 @@ VIOLATIONS = [
     ("Random-mating", "assortment", am_study, "mating.assortment"),
     ("Random-mating", "isolated demes", lambda: study(structure=islands(2, 0.0), founders=STRUCTURED), "structure"),
     ("Random-mating", "avoid relatives", lambda: study(mating={"avoid_relatives": 2}), "avoid_relatives"),
-    ("GE-joint-indep-within", "group loaded on genetics", lambda: study([Additive(var=.4), Group(by="sibship", var=.1, corr_with="y.A", r=.5), Noise(var=.4)]), "components[1]"),
+    ("GE-joint-indep-within", "group loaded on genetics", lambda: study([Additive(var=.4), Group(by="sibship", var=.1, corr_with="y.additive", r=.5), Noise(var=.4)]), "components[1]"),
     ("GE-joint-indep-across", "assortment", am_study, "mating.assortment"),
     ("Effects-second-moment-var-constant", "maf_min", lambda: study([Additive(var=.5, maf_min=0.05), Noise(var=.5)]), "components[0].maf_min"),
     ("Effects-second-moment-var-constant", "annotation", lambda: study([Additive(var=.5, sites=[1, 5, 9]), Noise(var=.5)]), "components[0].sites"),
@@ -113,7 +113,7 @@ VIOLATIONS = [
     ("Effects-alpha-minus-one", "alpha", lambda: study([Additive(var=.5, alpha=-0.5), Noise(var=.5)]), "components[0].alpha"),
     ("Effects-alpha-minus-one", "maf_min", lambda: study([Additive(var=.5, maf_min=0.1), Noise(var=.5)]), "components[0].maf_min"),
     ("Primary-AM", "random mating", lambda: study(), "mating.assortment"),
-    ("Primary-AM", "component assortment", lambda: study(mating={"assortment": {"on": "y.A", "r": 0.4}}), "assortment.on"),
+    ("Primary-AM", "component assortment", lambda: study(mating={"assortment": {"on": "y.additive", "r": 0.4}}), "assortment.on"),
     ("Primary-AM", "sex-specific", lambda: study(mating={"assortment": {"on": "y", "r": 0.4, "male_on": "y"}}), "male_on"),
     ("Primary-AM", "weighted index", lambda: study(mating={"assortment": {"on": {"y": 1.0}, "r": 0.4}}), "assortment.on"),
     ("Primary-AM", "r changes", lambda: study(schedule=[{"generations": 2, "mating": {"assortment": {"on": "y", "r": 0.4}}}, {"generations": 2, "mating": {"assortment": {"on": "y", "r": 0.2}}}]), "phase[1].mating.assortment"),
@@ -212,7 +212,7 @@ def test_component_tags():
     assert not ParentalGenetic(var=.1).tags().in_g
     assert ParentalGenetic(var=.1).tags().reads == {"parental_genotype"}
     assert Noise(var=.1).tags().reads == {"noise"} and Noise(var=.1).tags().role == "environmental"
-    g = Group(by="deme", var=.1, corr_with="y.A", r=.2).tags()
+    g = Group(by="deme", var=.1, corr_with="y.additive", r=.2).tags()
     assert g.reads == {"group", "deme", "own_value"}
     assert Group(by="sibship", var=.1).tags().reads == {"group"}
     assert Group(by="site_type", var=.1).tags().attributes == ("site_type",)
@@ -222,8 +222,8 @@ def test_component_tags():
     assert Covariate(attr="deme", coef=1).tags().reads == {"deme"}
     t = Transmission(source="y", coef=.1).tags()
     assert t.role == "relational" and t.reads == {"parental_value"}
-    assert Causal(source="y.A", coef=1).tags().reads == {"own_value"}
-    i = Interaction(a="y.A", b="y.E", coef=1).tags()
+    assert Causal(source="y.additive", coef=1).tags().reads == {"own_value"}
+    i = Interaction(a="y.additive", b="y.noise", coef=1).tags()
     assert i.is_interaction and not i.linear_in_genotype
 
 
@@ -239,9 +239,9 @@ def test_effect_distributions_declare_their_properties():
 # --- information flow through references ------------------------------------------------------
 
 def test_genetic_information_flows_through_references():
-    sp = study([Additive(var=.4), Noise(var=.5), Causal(source="y.E", coef=.5)])
+    sp = study([Additive(var=.4), Noise(var=.5), Causal(source="y.noise", coef=.5)])
     assert holds({"named": "trait.is_additive_phenotype"}, sp)           # environmental source
-    sp = study([Additive(var=.4), Noise(var=.5), Causal(source="y.A", coef=.5)])
+    sp = study([Additive(var=.4), Noise(var=.5), Causal(source="y.additive", coef=.5)])
     assert holds({"named": "trait.is_additive_phenotype"}, sp)           # genetic source: in g (D-0038)
     assert holds({"named": "trait.e_is_environmental"}, sp)
     two = {"a": {"components": comps(Additive(var=.4), Noise(var=.5))},
@@ -265,7 +265,7 @@ def test_epistasis_and_gxe_are_told_apart():
                  Interaction(a="y.A1", b="y.A2", coef=.3), Noise(var=.5)])
     assert not holds({"named": "trait.genetic_value_additive"}, gxg)
     assert holds({"named": "trait.no_gxe"}, gxg)
-    gxe = study([Additive(var=.4), Noise(var=.5), Interaction(a="y.A", b="y.E", coef=.3)])
+    gxe = study([Additive(var=.4), Noise(var=.5), Interaction(a="y.additive", b="y.noise", coef=.3)])
     assert holds({"named": "trait.genetic_value_additive"}, gxe)
     assert not holds({"named": "trait.no_gxe"}, gxe)
     exe = study([Noise(var=.3, name="E1"), Noise(var=.3, name="E2"),
@@ -280,7 +280,7 @@ def test_g_is_the_genetic_value_of_the_own_genotype_d0038():
     gxg = study([Additive(var=.2, name="A1"), Additive(var=.2, name="A2"),
                  Interaction(a="y.A1", b="y.A2", coef=.3), Noise(var=.5)])
     par = study([Additive(var=.4), ParentalGenetic(var=.1), Noise(var=.5)])
-    gxe = study([Additive(var=.4), Noise(var=.5), Interaction(a="y.A", b="y.E", coef=.3)])
+    gxe = study([Additive(var=.4), Noise(var=.5), Interaction(a="y.additive", b="y.noise", coef=.3)])
     # dominance: in g, so only Linearity breaks
     assert holds(A1, dom) and holds(A2, dom) and holds(A6, dom) and not holds(A7, dom)
     # gene-by-gene interaction: in g, so Additivity (and Linearity) break, not Additive-phenotype
@@ -298,11 +298,11 @@ def test_in_g_is_resolved_through_references():
     from popstatgensim.traits.components.base import g_components
 
     by = {"y": [Additive(var=.2, name="A1"), Dominance(var=.1), Noise(var=.3),
-                ParentalGenetic(var=.1), Interaction(a="y.A1", b="y.D", coef=.2, name="GG"),
-                Interaction(a="y.A1", b="y.E", coef=.2, name="GE"),
-                Causal(source="y.A1", coef=.5, name="CA"), Causal(source="y.E", coef=.5, name="CE"),
+                ParentalGenetic(var=.1), Interaction(a="y.A1", b="y.dominance", coef=.2, name="GG"),
+                Interaction(a="y.A1", b="y.noise", coef=.2, name="GE"),
+                Causal(source="y.A1", coef=.5, name="CA"), Causal(source="y.noise", coef=.5, name="CE"),
                 Transmission(source="y.A1", coef=.2, name="T")]}
-    assert {c for _, c in g_components(by)} == {"A1", "D", "GG", "CA"}
+    assert {c for _, c in g_components(by)} == {"A1", "dominance", "GG", "CA"}
 
 
 def test_unknown_references_and_traits_are_errors_not_verdicts():
@@ -503,7 +503,7 @@ def test_added_traits_are_part_of_the_view():
     pop.run(2)
     assert holds(BOXES["Additive-phenotype"], pop.spec())
     pop.add_trait("z", psg.Additive(var=0.3, n_causal=50), psg.Noise(var=0.5),
-                  psg.Interaction(a="z.A", b="z.E", coef=0.2))
+                  psg.Interaction(a="z.additive", b="z.noise", coef=0.2))
     out = evaluate(BOXES["Additive-phenotype"], pop.spec())
     assert out.verdict is Verdict.VIOLATED and ".z." in out.because[0]["path"]
     assert holds({"named": "trait.is_additive_phenotype", "args": {"trait": "y"}}, pop.spec())
@@ -526,7 +526,7 @@ def test_the_study_spec_form_of_the_study_package():
     assert holds(BOXES["Additive-phenotype"], sp)
     pop["added_traits"] = [{"trait": {"name": "z", "link": None,
                                       "components": comps(Additive(var=.3), Noise(var=.5),
-                                                          Interaction(a="z.A", b="z.E", coef=.2))},
+                                                          Interaction(a="z.additive", b="z.noise", coef=.2))},
                             "correlations": [], "after": 2}]
     out = evaluate(BOXES["Additive-phenotype"], sp)
     assert out.verdict is Verdict.VIOLATED and ".z." in out.because[0]["path"]

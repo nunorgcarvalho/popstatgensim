@@ -169,8 +169,8 @@ class Component(Spec, abstract=True):
     Parameters
     ----------
     name : str or None
-        Unique within the trait. ``None`` gives the kind's default name (``"A"``, ``"E"``,
-        ``"C_sibship"``, ...), which is then stored in the field.
+        Unique within the trait. ``None`` gives the kind's default name (``"additive"``,
+        ``"noise"``, ``"group_sibship"``, ...), which is then stored in the field.
     """
 
     name: str | None = None
@@ -190,6 +190,12 @@ class Component(Spec, abstract=True):
         if self.name in RESERVED_NAMES:
             raise ValueError(f"component name {self.name!r} is reserved "
                              f"({', '.join(map(repr, RESERVED_NAMES))})")
+        from ...quantities.names import reserved_name      # lazy: quantities reads the traits
+        what = reserved_name(self.name)
+        if what is not None:
+            raise ValueError(f"component name {self.name!r} is a registered {what}, so a request "
+                             f"could not tell the component from it; choose another name (the "
+                             f"default is the lowercase kind, e.g. 'additive' or 'noise')")
 
     # --- interface -----------------------------------------------------------------------------
 

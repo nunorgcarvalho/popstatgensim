@@ -243,12 +243,12 @@ class GeneticComponent(VarComponent, abstract=True):
 
 
 class Additive(GeneticComponent, kind="additive"):
-    """Direct additive genetic value: ``sum_j b_j (x_ij - 2 p0_j)``. Default name ``"A"``."""
+    """Direct additive genetic value: ``sum_j b_j (x_ij - 2 p0_j)``. Default name ``"additive"``."""
 
     in_g = True
 
     def default_name(self) -> str:
-        return "A"
+        return "additive"
 
     def center(self, p0):
         return 2.0 * p0
@@ -261,7 +261,7 @@ class Additive(GeneticComponent, kind="additive"):
 
 
 class Dominance(GeneticComponent, kind="dominance"):
-    """Dominance deviation: ``sum_j d_j (1[x_ij = 1] - 2 p0_j (1 - p0_j))``. Default name ``"D"``.
+    """Dominance deviation: ``sum_j d_j (1[x_ij = 1] - 2 p0_j (1 - p0_j))``. Default name ``"dominance"``.
 
     The genic weight is the Hardy-Weinberg variance of the heterozygote indicator,
     ``H (1 - H)`` with ``H = 2 p0 (1 - p0)``; ``alpha`` still scales with ``2 p0 (1 - p0)``.
@@ -272,7 +272,7 @@ class Dominance(GeneticComponent, kind="dominance"):
     in_g = True                    # a function of the own genotype (D-0038): part of g, not of g_add
 
     def default_name(self) -> str:
-        return "D"
+        return "dominance"
 
     def center(self, p0):
         return 2.0 * p0 * (1.0 - p0)
@@ -292,7 +292,8 @@ class ParentalGenetic(GeneticComponent, kind="parental_genetic"):
     ----------
     parent : {"both", "mother", "father"}
         ``"mother"`` or ``"father"`` reads one parent: ``sum_j e_j (x_parent,j - 2 p0_j)``.
-        Default names ``"A_par"``, ``"A_mother"``, ``"A_father"``.
+        Default names ``"parental_genetic"``, ``"parental_genetic_mother"``,
+        ``"parental_genetic_father"``.
 
     Notes
     -----
@@ -308,7 +309,8 @@ class ParentalGenetic(GeneticComponent, kind="parental_genetic"):
     reads = frozenset({"parental_genotype"})
 
     def default_name(self) -> str:
-        return {"both": "A_par", "mother": "A_mother", "father": "A_father"}[self.parent]
+        return {"both": "parental_genetic", "mother": "parental_genetic_mother",
+                "father": "parental_genetic_father"}[self.parent]
 
     @property
     def term(self) -> str:

@@ -23,7 +23,7 @@ def test_construction_and_basic_reads(pop):
     assert isinstance(c, Cohort) and len(c) == c.n == 600 and c.generations == [2, 3]
     assert not c.idx.flags.writeable
     np.testing.assert_array_equal(c.phenotype("edu"), pop.values.get("edu")[c.idx])
-    np.testing.assert_array_equal(c.phenotype("edu", "A"), pop.values.get("edu", "A")[c.idx])
+    np.testing.assert_array_equal(c.phenotype("edu", "additive"), pop.values.get("edu", "additive")[c.idx])
     for name in ("sex", "deme", "generation", "mother", "father", "union"):
         np.testing.assert_array_equal(c.attr(name), np.asarray(getattr(pop.individuals, name))[c.idx])
     with pytest.raises(MissingDataError, match="no attribute"):
@@ -131,7 +131,7 @@ def test_design_matrix(pop):
     assert G.shape == (c.n, 2)
     one = pop.cohort().design("generation")
     assert one is None                                # a constant column is dropped
-    X = c.design(["edu.A", "x"] if "x" in pop.individuals.attrs else ["edu.A"], pcs=2)
+    X = c.design(["edu.additive", "x"] if "x" in pop.individuals.attrs else ["edu.additive"], pcs=2)
     assert X.shape[0] == c.n and X.shape[1] >= 3
     np.testing.assert_array_equal(c.design(np.ones((c.n, 1)) * np.arange(c.n)[:, None]),
                                   np.arange(c.n, dtype=float)[:, None])
@@ -150,12 +150,12 @@ def test_gwas_designs_forward_with_family_information(pop):
     s = c.gwas("edu", design="sib_difference")
     t = gwas(c.genotypes, c.phenotype("edu"), design="sib_difference", family=c.family())
     np.testing.assert_allclose(s.beta, t.beta)
-    tr = c.gwas("edu", component="A", design="trio")
+    tr = c.gwas("edu", component="additive", design="trio")
     kept, mo, fa = c.with_parents()
-    ref = gwas(kept.genotypes, kept.phenotype("edu", "A"), design="trio",
+    ref = gwas(kept.genotypes, kept.phenotype("edu", "additive"), design="trio",
                mother=GenotypeView(pop.genome, mo), father=GenotypeView(pop.genome, fa))
     np.testing.assert_allclose(tr.direct.beta, ref.direct.beta)
-    assert tr.direct.trait == "edu.A"
+    assert tr.direct.trait == "edu.additive"
     with pytest.raises(MissingDataError, match="trio"):
         pop.cohort(generation=0).gwas("edu", design="trio")
 

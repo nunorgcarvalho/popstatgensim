@@ -172,7 +172,7 @@ def test_allocate_rejects_bad_input():
 def test_offspring_specs_round_trip():
     for spec in (Offspring.equal(), Offspring.poisson(fertility=("edu", 0.3)),
                  Offspring.pmf([0.25, 0.5, 0.25], retarget=False), Offspring.preset("uk_1970"),
-                 Offspring.preset("uk_1970", fertility=("edu.A", -0.2))):
+                 Offspring.preset("uk_1970", fertility=("edu.additive", -0.2))):
         d = json.loads(json.dumps(spec.to_dict()))
         assert Offspring.from_dict(d) == spec
     assert isinstance(Offspring.from_dict({"kind": "equal"}), EqualOffspring)

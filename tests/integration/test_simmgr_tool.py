@@ -58,11 +58,11 @@ def test_a_trait_that_drives_mating_stays_and_the_others_move():
     assert sp.added[0]["after"] == 2 and sp.added[0]["draw_key"] is None
 
 
-@pytest.mark.parametrize("on", ["y.A", {"y": 1.0, "z": 0.5}])
+@pytest.mark.parametrize("on", ["y.additive", {"y": 1.0, "z": 0.5}])
 def test_a_component_or_a_weighted_index_in_the_assortment_drives_mating(on):
     s = study(schedule=[{"generations": 2, "mating": {"assortment": {"on": on, "r": 0.3}}}],
               traits=[trait("y", extra=[]), trait("z", 0.3), trait("w", 0.2)])
-    s["population"]["traits"]["traits"][0]["components"][0]["name"] = "A"
+    s["population"]["traits"]["traits"][0]["components"][0]["name"] = "additive"
     sp = split_traits(complete(s)["population"])
     assert set(sp.stayed) == (set("yz") if isinstance(on, dict) else {"y"})
     assert "w" in sp.moved
@@ -82,9 +82,9 @@ def test_what_a_driving_trait_reads_stays_and_what_reads_it_moves():
 
 def test_correlated_traits_and_dependencies_on_later_traits_stay():
     s = study(traits=[trait("a"), trait("b", 0.3), trait("y")])
-    s["population"]["traits"]["correlations"] = [{"a": "a.A", "b": "b.A", "r": 0.3}]
+    s["population"]["traits"]["correlations"] = [{"a": "a.additive", "b": "b.additive", "r": 0.3}]
     for t in s["population"]["traits"]["traits"][:2]:
-        t["components"][0]["name"] = "A"
+        t["components"][0]["name"] = "additive"
     sp = split_traits(complete(s)["population"])
     assert set(sp.stayed) == {"a", "b", "y"} and not sp.moved
     # a moves-candidate that reads a trait added after it stays
@@ -218,7 +218,7 @@ def test_replicates_of_traits_share_the_population_and_cohorts_and_differ_in_eff
     assert ids[0]["pop"] == ids[1]["pop"] == ids[2]["pop"]
     assert ids[0]["cohort:s"] == ids[1]["cohort:s"] == ids[2]["cohort:s"]
     assert len({ids[r]["traits"] for r in ids}) == 3
-    effects = [pops[r].architecture.effects("z.A")[1] for r in ids]
+    effects = [pops[r].architecture.effects("z.additive")[1] for r in ids]
     assert not np.array_equal(effects[0], effects[1]) and not np.array_equal(effects[1], effects[2])
     # the population (and so the driving trait y) does not change; draw 0 is the unkeyed draw
     np.testing.assert_array_equal(pops[0].values.get("y"), pops[1].values.get("y"))
@@ -285,10 +285,10 @@ def test_values_of_a_split_trait_equal_those_of_the_unsplit_study(run):
     got = graft(pop, d.load(d.artifact(ids["traits"])))
     assert got.architecture.spec.trait_names == ["y", "z"]
     assert pop.architecture.spec.trait_names == ["y"] and not pop.values.has("z")   # parent untouched
-    for t, comps in (("y", [None, "A", "E"]), ("z", [None, "A", "E"])):
+    for t, comps in (("y", [None, "additive", "noise"]), ("z", [None, "additive", "noise"])):
         for comp in comps:
             np.testing.assert_array_equal(got.values.get(t, comp), unsplit.values.get(t, comp))
-    for lab in ("y.A", "z.A"):
+    for lab in ("y.additive", "z.additive"):
         for a, b in zip(got.architecture.effects(lab), unsplit.architecture.effects(lab)):
             np.testing.assert_array_equal(a, b)
 

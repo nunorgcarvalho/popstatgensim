@@ -71,7 +71,7 @@ def test_vertical_transmission_adds_its_structural_covariance():
     ind = pop.individuals
     r1 = ind.generation_slice(1)
     kids = np.arange(r1.start, r1.stop)
-    y, A, VT = pop.values.get("y"), pop.values.get("y", "A"), pop.values.get("y", "VT")
+    y, A, VT = pop.values.get("y"), pop.values.get("y", "additive"), pop.values.get("y", "transmission")
     m, f = ind.mother[kids], ind.father[kids]
     np.testing.assert_allclose(VT[kids], c * 0.5 * (y[m] + y[f]), rtol=0, atol=1e-12)
     parent, child = np.concatenate([m, f]), np.concatenate([kids, kids])

@@ -7,10 +7,10 @@ unless genic variances at the individuals' current frequencies are asked for) an
     t = realized.truth(values, individuals)
     t.h2["edu"]                      # true narrow-sense h2: Var(g_add) / Var(latent)
     t.var_A_direct["edu"]            # realized variance of the direct additive components
-    t.genic["edu.A"]                 # genic variance sum 2 p0 (1 - p0) b^2 of one component
+    t.genic["edu.additive"]         # genic variance sum 2 p0 (1 - p0) b^2 of one component
     t.rg["edu", "income"]            # genetic correlation (either order)
-    t.share["edu.C_deme"]            # Var(component) / Var(latent)
-    t.cov_share["edu.A", "edu.C_deme"]   # 2 Cov / Var(latent), the covariance's share
+    t.share["edu.group_deme"]        # Var(component) / Var(latent)
+    t.cov_share["edu.additive", "edu.group_deme"]   # 2 Cov / Var(latent), the covariance's share
 
 Definitions
 -----------
