@@ -256,7 +256,8 @@ def test_holds_despite_a_violated_assumption():
     a = assumption("A", 0.5, checks={"structural": {"named": "mating.is_random", "args": {"phase": "all"}}},
                    expect={"sc": "violated"})
     p = plan([a, claim("c", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"},
-                       rests_on=["A"], tolerance={"abs": 0.01})], {"sc": scenario(assort=0.5)})
+                       rests_on=["A"], tolerance={"abs": 0.01})],
+             {"sc": scenario(replicates=10, assort=0.5)})   # 10 replicates: q = 4.1 (design 4.3)
     _, res, _ = run(p, am_world())
     assert by(res, "c").diagnosis.value == "holds_despite"
 
@@ -849,7 +850,7 @@ def test_a_nan_value_with_units_is_not_silently_dropped():
 # -- document time (ruling 6) -------------------------------------------------------------------------
 
 def origin_plan(origin=None):
-    sc = scenario(assort=0.5)                    # phases: 1 random-mating generation, then 3 of AM
+    sc = scenario(replicates=10, assort=0.5)     # phases: 1 random-mating generation, then 3 of AM
     if origin is not None:
         sc["generation_origin"] = origin
     c = claim("c", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"}, tolerance={"abs": 0.01},
