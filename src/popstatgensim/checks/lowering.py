@@ -512,9 +512,8 @@ def product(fs: Sequence[ex.Node]) -> ex.Node:
 def separate_sums(node: ex.Node, symbols: "_Symbols | None" = None) -> ex.Node:
     """Site sums with the factors that do not involve their index moved out; a nested site sum
     whose body separates becomes a product of single sums; one that does not is refused."""
-    node = _map(node, lambda n: separate_sums(n, symbols))
     if not (isinstance(node, ex.Sum) and node.over in ("site", None)):
-        return node
+        return _map(node, lambda n: separate_sums(n, symbols))
     indices = []
     cur: ex.Node = node
     while isinstance(cur, ex.Sum) and cur.over in ("site", None):
@@ -526,6 +525,7 @@ def separate_sums(node: ex.Node, symbols: "_Symbols | None" = None) -> ex.Node:
                        "3.6) to check it")
         indices.append(cur.index)
         cur = cur.body
+    cur = separate_sums(cur, symbols)        # the chain of nested sums is separated as one
     fs = factors(cur)
     out: list[ex.Node] = []
     groups: dict[str, list[ex.Node]] = {k: [] for k in indices}
@@ -1029,6 +1029,8 @@ def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
         lw.sites_are_units = True
     lhs = write_out_origins(lhs)
     rhs = write_out_origins(rhs)
+    lw._individual_letters(lhs)                 # every individual letter is bound (refused first)
+    lw._individual_letters(rhs)
     # sites are the units when an operator's argument involves no individual
     for side in (lhs, rhs):
         for op in lw.operators(side):

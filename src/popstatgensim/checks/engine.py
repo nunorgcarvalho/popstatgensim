@@ -1801,7 +1801,7 @@ class Engine:
             targets = {n: (1.0 if n == "slope" else 0.0) for n in values}
             single = ses_rep[0].get(key) if len(per_rep) == 1 else None
             pooled = None
-            if len(per_rep) > 1 and all(np.isfinite(list(s.get(key, {}).values())).all() for s in ses_rep):
+            if len(per_rep) > 1 and all(key in s and np.isfinite(list(s[key].values())).all() for s in ses_rep):
                 pooled = {n: float(np.sqrt(sum(s[key][n] ** 2 for s in ses_rep)) / len(ses_rep))
                           for n in values}
             verdict, rws = J.judge_coefficients(values, targets, {n: width for n in values}, zz,
