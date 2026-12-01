@@ -23,8 +23,8 @@ KATEX_SRI = {
 }
 
 TABLE_COLUMNS = ("target", "label", "generation", "value", "driver", "lhs", "rhs", "deviation", "se",
-                 "z_score", "band", "verdict", "replicates_needed")
-SKIP_COLUMNS = {"interval", "flags", "messages", "confidence_z"}
+                 "se_within", "z_score", "band", "verdict", "replicates_needed")
+SKIP_COLUMNS = {"interval", "flags", "messages", "confidence_z", "quantile", "df"}
 
 
 def e(x: Any) -> str:
@@ -98,7 +98,8 @@ def table_html(rows: list, big: int = 12) -> str:
     rows = [r for r in rows if isinstance(r, dict)]
     if not rows:
         return ""
-    keys = [k for k in TABLE_COLUMNS if any(k in r for r in rows)]
+    keys = [k for k in TABLE_COLUMNS
+            if any(r.get(k) is not None for r in rows) or (k != "se_within" and any(k in r for r in rows))]
     extra = sorted({k for r in rows for k, v in r.items()
                     if k not in keys and k not in SKIP_COLUMNS and not isinstance(v, (list,))})
     keys += extra
@@ -179,13 +180,17 @@ def panel(rec: dict, show_method: bool = True) -> str:
                 li.append(f"<li>{e(b)}</li>")
         parts.append(f'<ul class="because">{"".join(li)}</ul>')
     nums = [("left", rec.get("lhs")), ("right", rec.get("rhs")), ("deviation", rec.get("deviation")),
-            ("SE", rec.get("se")), ("z", rec.get("z")), ("band", rec.get("band")),
+            ("SE", rec.get("se")), ("SE within run", rec.get("se_within")), ("z", rec.get("z")), ("band", rec.get("band")),
             ("replicates", rec.get("replicates")), ("error scale", rec.get("error_scale"))]
     cells = [f"<dt>{k}</dt><dd>{fv(v)}</dd>" for k, v in nums if v is not None]
     if rec.get("tolerance"):
         cells.append(f"<dt>tolerance</dt><dd>{tolerance_text(rec['tolerance'])}</dd>")
     if rec.get("confidence_z") is not None:
         cells.append(f"<dt>interval z</dt><dd>{fv(rec['confidence_z'])}</dd>")
+    if rec.get("quantile") is not None:
+        cells.append(f"<dt>interval quantile</dt><dd>{fv(rec['quantile'])}"
+                     + (f" (Student, {fv(rec['df'])} df)" if rec.get("df") is not None else " (normal)")
+                     + "</dd>")
     if rec.get("replicates_needed") is not None:
         cells.append(f'<dt>replicates needed</dt><dd class="need">{fv(rec["replicates_needed"])}</dd>')
     if cells:

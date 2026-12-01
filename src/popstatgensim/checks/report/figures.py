@@ -61,7 +61,7 @@ def _verdict_class(v: Any) -> str:
 
 def band_plot(labels: Sequence[Any], deviation: Any, se: Any, band: Any, z: Any, verdicts: Any,
               title: str = "deviation within its tolerance band") -> str:
-    """Deviation per label as a point with a z-SE bar, over the tolerance band (shaded)."""
+    """Deviation per label as a point with a q-SE bar (q the interval's multiplier), over the tolerance band (shaded)."""
     n = max(len(labels), 1)
     labels = list(labels) if labels else [""]
     dev, ses, bnd, ver = (_seq(deviation, n), _seq(se, n), _seq(band, n), _seq(verdicts, n))
@@ -154,6 +154,11 @@ def sweep_plot(data: dict, title: str = "deviation along the sweep") -> str:
     return _svg("".join(out), title)
 
 
+def _mult(data: dict) -> Any:
+    """The multiplier of a drawn SE bar: the Student quantile when the record has one, else z."""
+    return data.get("quantile") if data.get("quantile") is not None else data.get("confidence_z")
+
+
 def figure_svg(fig: Any) -> str:
     """The SVG of a record's ``figure``, or an empty string when it holds nothing drawable (an
     unknown kind, missing data): a report shows what it can and never fails on the rest."""
@@ -165,11 +170,11 @@ def figure_svg(fig: Any) -> str:
             return sweep_plot(data)
         if kind == "interval":
             return band_plot([""], data.get("deviation"), data.get("se"), data.get("band"),
-                             data.get("confidence_z"), None, "deviation within its tolerance band")
+                             _mult(data), None, "deviation within its tolerance band")
         if kind in ("series", "forest") and "deviation" in data:
             labels = data.get("labels") or []
             return band_plot(labels, data.get("deviation"), data.get("se"), data.get("band"),
-                             data.get("confidence_z"), data.get("verdict"))
+                             _mult(data), data.get("verdict"))
     except (TypeError, ValueError, ZeroDivisionError):
         return ""
     return ""

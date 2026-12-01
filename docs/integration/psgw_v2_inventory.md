@@ -9,6 +9,10 @@ Read-only inventory: nothing in psgw was edited, built, staged or committed.
   commonly-used terms"); the file had no uncommitted changes when read. 2048 lines.
   **Every `Lnnn` below is a line of that file at that commit.** The compiled PDF was not used;
   the source wins.
+- **4bfcd8a.** The user's next commit (2026-12-01, first generation of offspring and the AM
+  dynamics ported from v1) is recorded as a delta in **Part 6**, with line numbers of 4bfcd8a,
+  and the work it makes for the translation is listed in **Part 7**. Rows of Parts 1-5 that
+  changed carry a short "4bfcd8a:" note pointing there.
 - **Also read.** `RESTRUCTURE.md` (the v2 plan, dated 2026-10-07; parts of it are already
   superseded by the source, e.g. the source uses Weir's `D^{(t)}_{kl}`, `D^{(t)}_{k/l}` where the
   plan says `a`, `s`), `tex/macros.sty`, `tex/config.sty` (the `assumption` and `approximation`
@@ -46,7 +50,9 @@ Read-only inventory: nothing in psgw was edited, built, staged or committed.
   equations (`eq:rhog-eq`, `eq:VA-eq`, `eq:chain-weight`, `eq:proband-correction`,
   `tab:relationship-classes`, ...) exists in v2 yet, although `theory/am.py`,
   `theory/relatives.py`, `cohort/measure.py` and psgw's `simulation/` cite them by those v1
-  labels.
+  labels. **4bfcd8a:** first generation of offspring, compounding and equilibrium are now written,
+  and `eq:rhog-eq`, `eq:VA-eq`, `eq:VA-eq-exact`, `eq:VA-eq-correction`, `eq:hsq-eq` and
+  `eq:Me-def` exist again under their v1 labels (Part 6).
 - Appendices: A `app:vocabulary` (L1761), B `app:path-analysis` (L1868), C `app:badly-behaved`
   (L1959), and a stub D `app:terminology` (L2041).
 
@@ -133,12 +139,12 @@ IDs `S<n>` are referenced from Parts 3 and 5.
 | S39 | `t`, generation | | "partitioned into generations indexed by $t \in \mathbb{Z}$" (in Discrete-generations) | index | L432 | yes: `Individuals.generation` |
 | S40 | run; cycle; forest; tree | | "A \emph{run} of edges is a sequence of edges in which each edge begins at the node where the previous one ends."; cycle, forest, tree defined in No-mating-loops | graph terms | L438, L442-L443 | |
 | S41 | `\Mu(i,j)`, mating chain | `\Mu` = `\overleftrightarrow{\mathcal{M}}` | "For $i \neq j$ in the same tree, the \emph{mating chain} $\Mu(i,j)$ is that unique run of edges connecting them, read as the ordered list of individuals it passes through" | pair, pedigree | L449 | partial: only inside `Pedigree.paths` / `relate` (at most one mating chain per path, `max_mating=6`) |
-| S42 | `\dmu_{ij}`, mating distance | `\dmu` = `d^{(\mathcal{M})}` | `\dmu_{ij} \;:=\; \big|\Mu(i,j)\big| - 1`, `\in \mathbb{Z}_{\geq 0} \cup \{\infty\}`; `\dmu_{ii} = 0`, `\infty` across trees | pair, pedigree | `eq:mating-dist` L450-L454 | partial: `N_mu` of a `PathSignature` mating chain; no general pairwise function |
+| S42 | `\dmu_{ij}`, mating distance | `\dmu` = `d^{(\mathcal{M})}` | `\dmu_{ij} \;:=\; \big\|\Mu(i,j)\big\| - 1`, `\in \mathbb{Z}_{\geq 0} \cup \{\infty\}`; `\dmu_{ii} = 0`, `\infty` across trees | pair, pedigree | `eq:mating-dist` L450-L454 | partial: `N_mu` of a `PathSignature` mating chain; no general pairwise function |
 | S43 | `t_i` | | "the generation that an individual $i$ belongs to" | individual attribute | L481 | yes: `Individuals.generation` |
 | S44 | `m(i)`, `p(i)` | | "the two parents, mother and father, of an individual $i$" | function (individual to individual) | L482 | yes: `Individuals.mother/father`, `Pedigree.parents(i)` |
 | S45 | ancestor, descendant, lineal relatives | | "If a directed run leads from $j$ to $i$, then $j$ is an \textbf{ancestor} of $i$, $i$ is a \textbf{descendant} of $j$, and the two are \textbf{lineal relatives} to each other." | pair relation | L483 | yes: `Pedigree.ancestors/descendants`, `relatives.lineal(ped, depth)` |
 | S46 | `\Lin(j,i)`, lineal chain | `\Lin` = `\overrightarrow{\mathcal{L}}` | "a directed run from $j$ (the source) to $i$ (the sink), read as the ordered list of individuals it passes through" | pair, pedigree | L485 | yes: `Pedigree.lineal_paths` |
-| S47 | `\dlin_{ij}`, lineal distance | `\dlin` = `d^{(\mathcal{L})}` | `\dlin_{ij} \;:=\; \big|\Lin(j,i)\big| - 1 \;=\; \big|\, t_i - t_j \,\big|`; `\dlin_{ii} = 0`, `\infty` if not lineal relatives | pair, pedigree | `eq:lineal-dist` L486-L491 | derivable |
+| S47 | `\dlin_{ij}`, lineal distance | `\dlin` = `d^{(\mathcal{L})}` | `\dlin_{ij} \;:=\; \big\|\Lin(j,i)\big\| - 1 \;=\; \big\|\, t_i - t_j \,\big\|`; `\dlin_{ii} = 0`, `\infty` if not lineal relatives | pair, pedigree | `eq:lineal-dist` L486-L491 | derivable |
 | S48 | `\PedPath(i,j)`, pedigree path; probands | `\PedPath` = `\overleftrightarrow{\mathbf{P}}` | "a sequence of chains, alternating between lineal and mating, in which each chain shares an end individual with the next. The first chain has an end at $i$, the last has an end at $j$, and no individual is visited twice across the entire pedigree path." | pair, pedigree | L495-L498 | partial: `population.pedigree.Path` / `Pedigree.paths` (at most one mating chain; the document's own example `fig:path-example` has two) |
 | S49 | chain digraph; out-degree `N_o`; in-degree | | nodes are chains, edges join lineal and mating chains, "directed such that the older chain points to the younger chain"; `N_o \in \{0,1,2\}`; constraint L504-L505 that a mating chain with an out-edge contains both parents of the second-oldest individual of the lineal chain it points to | graph object; per chain integer | L499-L505 | partial: `PathSignature.sum_N_o`, `mating_chains` = ((`N_mu`, `N_o`), ...) |
 | S50 | dominant path | | "the single best pedigree path at condensing the information of the pedigree regarding two individuals. The exact meaning of ``best'' depends on the specific applications discussed later" | pair, pedigree | L531-L534 | partial: `Relationship.dominant` (largest-covariance path when parameters are given, else the label path) |
@@ -185,7 +191,7 @@ IDs `S<n>` are referenced from Parts 3 and 5.
 | S76 | outbred (genotype, individual, pedigree) | | "A genotype is outbred if its two alleles are not IBD, an individual is outbred if all of its genotypes are outbred, and a pedigree is outbred if all of its individuals are outbred." | predicate | L750-L751 | derivable |
 | S77 | path analysis; path diagram | | "a powerful tool for determining the covariance between variables given a causal model, represented by a directed graph called a \textbf{path diagram}" | term | L758 | pathMgr, not psgs |
 | S78 | `\mathring{x}`, `\mathring{x}^{(u)}_{ik}`, founder alleles; founders | | "the alleles possessed by the baseline generation (i.e., \textbf{founders}) that are transmitted down the pedigree"; `\mathring{x}_{ik}^{(u)}` "references the specific founder allele that individual $i$'s $u$-sided allele at variant $k$ is ultimately inherited from"; `\mathring{x}^{(u)}_{ik} = \tfrac12 \mathring{x}^{(m)}_{u(i),k} + \tfrac12 \mathring{x}^{(p)}_{u(i),k} + \mathring{x}^{\perp(u)}_{ik}` | allele RV | L760-L774, `eq:founder-transmit` L767-L773 | derivable: `origin()` founder id, its allele from `FounderHaplotypes` |
-| S79 | `\widehat\Theta^{(uv)}_{ij}`, expected IBD state given the pedigree | | `\widehat\Theta^{(uv)}_{ij} \;:=\; \E\big[\Theta^{(uv)}_{ijk} \;\big|\; \Pinfo\big] = \Corr\big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\big|\; \Pinfo\big]` | pair, pedigree (per allele side) | `eq:allele-kinship` L796-L807 | no (psgs kinship is not split by parent-of-origin) |
+| S79 | `\widehat\Theta^{(uv)}_{ij}`, expected IBD state given the pedigree | | `\widehat\Theta^{(uv)}_{ij} \;:=\; \E\big[\Theta^{(uv)}_{ijk} \;\big\|\; \Pinfo\big] = \Corr\big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\big\|\; \Pinfo\big]` | pair, pedigree (per allele side) | `eq:allele-kinship` L796-L807 | no (psgs kinship is not split by parent-of-origin) |
 | S80 | `\widehat\Theta_{ij}`, `\widehat{f}_i` | | `\widehat\Theta_{ij} \;=\; \E[\Theta_{ij} \mid \Pinfo] \;=\; \frac14 \sum_{u,v} \widehat\Theta^{(uv)}_{ij}`; `\widehat{f}_i \;=\; \E[f_i \mid \Pinfo] \;=\; \widehat\Theta^{(mp)}_{ii} \;=\; \widehat\Theta_{m(i)p(i)}` | pair, pedigree; individual, pedigree | `eq:kinship-hat` L815, `eq:inbreeding-hat` L816 | yes: `Pedigree.kinship(a, b, base_generation=)`, `Pedigree.inbreeding`, `kinship_matrix`, `cohort pedigree_kinship` (`base_generation` plays `t_B`) |
 | S81 | "random allele" | | "a \emph{random} allele of an individual means averaging over their two alleles" | term | L850 | |
 | S82 | focal allele | | the sink allele of a transmission chain | term | L897 | |
@@ -852,7 +858,9 @@ comparisons: A3, A4, A19, A25; A31 and A32 are pair-level regressions.
   A28 (`Related`: "no assortative mating"; prose L1282 says non-random mating violates it), A30
   (justification "under random mating", L1341), A31, A32. Results derived under them (all of
   Section 2) are not re-derived for AM. The checker needs a rule: treat "breaks" as an implicit
-  revocation, or report these as in force and expect them to fail under AM.
+  revocation, or report these as in force and expect them to fail under AM. **4bfcd8a:** the "breaks"
+  sentences are gone, while the covariances that break the boxes are still stated (Part 6, E1-E3,
+  C12, V18).
 - **C3. `Constant-freq` vs a finite `N_e`.** A12's `Related` says "no drift (i.e., infinite
   population size)", while A22 defines a finite `N_e` and A23 uses it. As stated, A12 is about
   `\E[G^{(u)}_{ik}]`, which neutral drift leaves unchanged; realized frequencies still drift and
@@ -886,7 +894,7 @@ call) and, either way, a check the verifier needs.
 | ID | Claim the text relies on (verbatim where it exists) | Where | Used by | Type and check |
 |---|---|---|---|---|
 | I1 | Which randomness an `\E[\cdot]` averages over: "while effect sizes and functional properties are fixed, they will often be treated as if they are random variables. The randomness we're modeling is driven by our uncertainty in distinguishing individual variants." `V_A` is `\Var[g_i \mid \Ginfo, \bbeta]`, "of a random individual $i$ from the population". | L371-L374, L377-L381 | every moment in the document | decision (Part 5, V5): over individuals of one population, over sites, or over replicate populations |
-| I2 | The base generation is in Hardy-Weinberg and linkage equilibrium: `tab:am-pair-within` has `\Var[x_{ik}] = 2p_kq_k` and zero cross-variant covariance, because "the mates are themselves the offspring of random mating" | L1548 | `tab:am-pair-within`, `tab:am-pair-between`, `\VAo` as genic | S (`founders.Independent`, unlinked map, random-mating burn-in) then D: base-generation `D_{k/k}` and off-diagonal `D_{kl}`, `D_{k/l}` against 0 |
+| I2 | The base generation is in Hardy-Weinberg and linkage equilibrium: `tab:am-pair-within` has `\Var[x_{ik}] = 2p_kq_k` and zero cross-variant covariance, because "the mates are themselves the offspring of random mating" | L1548 | `tab:am-pair-within`, `tab:am-pair-between`, `\VAo` as genic | S (`founders.Independent`, unlinked map, random-mating burn-in) then D: base-generation `D_{k/k}` and off-diagonal `D_{kl}`, `D_{k/l}` against 0. **4bfcd8a:** boxed as A35 Founder-equilibrium, anchor sentence gone; withdrawn (Part 6.3) |
 | I3 | Founder alleles have uncorrelated states (L762, see C4); `eq:ibd-founder` divides by `p_k q_k` | L762, L784 | `eq:ibd-founder`, `eq:allele-kinship`, `tab:ibd-one-gen` | S: unstructured `Independent` founders, one deme |
 | I4 | Non-IBD allele pairs have zero expected cross-product: "\assumptionid{Random-mating} ensures that the individuals along those non-overlapping transmission chains are chosen roughly at random from the population, meaning the alleles transmitted along each chain are uncorrelated. Therefore, without knowledge of genotypes, non-IBD allele pairs have an expected cross-product of $0$." (v1 boxed this as `Non-IBD-indep`) | L1382-L1384 | `eq:allele-cross-ibd`, `eq:grm-kinship`, `eq:cov-kinship`, `eq:cov-degree` | D: mean `x^{(u)}_{ik} x^{(v)}_{jk}` over allele pairs with `\Theta^{(uv)}_{ijk} = 0`, per relative class, against 0 |
 | I5 | Under AM all cross-mate covariance passes through the phenotype: "any other correlations between mates' values emerge from their association with the phenotype"; "every chain between a variable $w_m$ of one mate and a variable $z_p$ of the other crosses the co-path edge once" | L1478, L1549 | `eq:leg-rule`, `tab:am-pair-between`, `eq:rhog-t` | D: the cross-mate covariance matrix of (alleles, `g`, `e`, `y`) is rank one, `\Cov[w_m, y_m] \Cov[y_p, z_p] \rho_y / V_Y` (psgw `simulation/pair_structure.py` did this for v1) |
@@ -896,7 +904,7 @@ call) and, either way, a check the verifier needs.
 | I9 | The population mean genetic value is near zero: "the following approximation assumes that the population's mean genetic value, $\E[g_i \mid \bX, \bbeta]$, is approximately zero. Because we assume \assumptionid{Large-Ne}, realized allele frequencies are close enough to their expectation" | L1335-L1336 | `eq:additive-variance-effects` | unboxed approximation; D + Sens: per-generation mean of `A_total` against 0 (psgs centers on `p0`, so it measures drift) |
 | I10 | "for $M$ genotyped variants, which include all causal variants for the trait of interest" | L1227 | Section 2.2-2.4 | S: the analyzed site set contains every causal site |
 | I11 | The AM process starts at `t = 0` from a randomly mating population | L1498 | Section 3 | S: `pop.run(n_rm)` then `pop.run(n, mating=Mating(assortment=...))` |
-| I12 | "For clarity, we temporarily assume there are only two variants in the genome." (lifted at L1578: "We also generalize from two variants to $M$ variants") | L1510-L1578 | `fig:am-pair`, two tables | S, scoped; the only explicitly temporary assumption |
+| I12 | "For clarity, we temporarily assume there are only two variants in the genome." (lifted at L1578: "We also generalize from two variants to $M$ variants") | L1510-L1578 | `fig:am-pair`, two tables | S, scoped; the only explicitly temporary assumption. **4bfcd8a:** withdrawn (Part 6.3, E5) |
 | I13 | `\widehat\Theta` stands in for the realized value: "We treat this expected IBD state as an estimate of the realized variant-specific IBD state." | L793 | Section 1.6.4 on | no check needed; affects what "given the pedigree" means in Part 3 |
 
 Unboxed `\approx` steps (each inherits the boxes it cites): `eq:var-x` last line (A23);
@@ -996,21 +1004,21 @@ sub-labels separately where they are separately labeled).
 | R46 | A31: `\E\big[y_i y_j \mid A_{ij}, \Theta_{ij}\big] = \E\big[y_i y_j \mid A_{ij}\big]`; A32: `\E\big[y_i y_j \mid \Theta_{ij}, \ddeg_{ij}\big] = \E\big[y_i y_j \mid \Theta_{ij}\big]` | L1413, L1441 | RM | A31, A32 | S60, S72, S91 | sim (joint regressions, Part 2) | derivable (both regressors available) |
 | R47 | "Hierarchy of information": degree, then kinship, then GRM, then effect sizes give increasing "granularity" in the expected cross-product | L1457-L1465 | RM | all of Section 2 | S60, S72, S91, S25 | qual (one reading: the variance of `y_i y_j` explained by each predictor increases down the list) | derivable |
 | R48 | A33 measured: `\Corr[\,y_m, y_p\,] = \rho_y`, constant over generations (I7) | L1475, L1500 | AM | A33 | S104 | sim | yes (`mate_correlations`, per round and pooled) |
-| R49 | `tab:am-pair-within`: within-mate covariances at `t=0` (`\Var[x_{ik}] = 2p_k q_k`, `\Cov[x_{i1}, x_{i2}] = 0`, `\Cov[x_{ik}, g_i] = 2p_kq_k\beta_k`, `\Var[g_i] = \VAo`, `\Cov[g_i, e_i] = 0`, `\Var[y_i] = \VYo`); "the covariance between two variables belonging to the same individual remains unchanged" | L1527-L1548 | AM (t=0) | A2, A15, A20, A21 (for the parents' generation), I2, I12 | S21, S31-S33, S108 | sim among generation-0 mates | partial: `g`, `e`, `y` blocks yes (`Truth`); the `x` rows derivable |
-| R50 | `\Cov[\,w_m,\, z_p\,] = \Cov[\,w_m,\, y_m\,] \cdot \frac{\rho_y}{\VYo} \cdot \Cov[\,y_p,\, z_p\,]` | `eq:leg-rule` L1549-L1552 | AM (t=0) | A33, I5 | S104, S108 | sim (rank-one test of the cross-mate covariance matrix) | derivable; no cross-value pair function (Part 5, G5) |
-| R51 | `tab:am-pair-between`: the 4 x 4 cross-mate block (`x_{mk}`, `g_m`, `e_m`, `y_m` against `x_{pl}`, `g_p`, `e_p`, `y_p`), each `\times \rho_y / \VYo` | L1554-L1575 | AM (t=0) | R50's | S104, S108 | sim | derivable |
-| R52 | Result 1: `\Cov[\,x_{mk},\, x_{pl}\,] = 4p_k q_k\,p_l q_l\,\beta_k\beta_l\,\rho_y/\VYo \neq 0` "for every pair of variants $k$ and $l$ where $\beta_k , \beta_l \neq 0$" | L1581-L1582 | AM (t=0) | R50's | S16, S21 | sim (regress the site-pair cross-mate covariance on `4p_kq_kp_lq_l\beta_k\beta_l`: slope `\rho_y/\VYo`) | derivable |
-| R53 | Result 2: `\Cov[\,e_m,\, g_p\,] = \VAo V_E \,\rho_y/\VYo \neq 0`; `\Cov[\,e_m,\, e_p\,] = V_E^2\,\rho_y/\VYo` | L1583-L1586 | AM (t=0) | R50's | S6, S7, S32 | sim | partial: `e` must be formed as `y - A_total`; cross-value mate covariance derivable |
-| R54 | Result 3: `\rhogo = \Corr[\,g_m,\, g_p\,] = \rho_y\,\frac{\VAo}{\VYo} = \rho_y\,\hsqo`, and the sum over `M^2` variant pairs giving `(\VAo)^2\rho_y/\VYo` | L1587-L1589 | AM (t=0) | R50's, I2 | S104, S105, S108 | sim | yes (`mate_correlations`, `am_quantities`) |
+| R49 | `tab:am-pair-within`: within-mate covariances at `t=0` (`\Var[x_{ik}] = 2p_k q_k`, `\Cov[x_{i1}, x_{i2}] = 0`, `\Cov[x_{ik}, g_i] = 2p_kq_k\beta_k`, `\Var[g_i] = \VAo`, `\Cov[g_i, e_i] = 0`, `\Var[y_i] = \VYo`); "the covariance between two variables belonging to the same individual remains unchanged" | L1527-L1548 | AM (t=0) | A2, A15, A20, A21 (for the parents' generation), I2, I12 | S21, S31-S33, S108 | sim among generation-0 mates | partial: `g`, `e`, `y` blocks yes (`Truth`); the `x` rows derivable **4bfcd8a:** removed (Part 6.4.1) |
+| R50 | `\Cov[\,w_m,\, z_p\,] = \Cov[\,w_m,\, y_m\,] \cdot \frac{\rho_y}{\VYo} \cdot \Cov[\,y_p,\, z_p\,]` | `eq:leg-rule` L1549-L1552 | AM (t=0) | A33, I5 | S104, S108 | sim (rank-one test of the cross-mate covariance matrix) | derivable; no cross-value pair function (Part 5, G5) **4bfcd8a:** moved to L1667, rests on A35 (Part 6.4.1) |
+| R51 | `tab:am-pair-between`: the 4 x 4 cross-mate block (`x_{mk}`, `g_m`, `e_m`, `y_m` against `x_{pl}`, `g_p`, `e_p`, `y_p`), each `\times \rho_y / \VYo` | L1554-L1575 | AM (t=0) | R50's | S104, S108 | sim | derivable **4bfcd8a:** removed (Part 6.4.1) |
+| R52 | Result 1: `\Cov[\,x_{mk},\, x_{pl}\,] = 4p_k q_k\,p_l q_l\,\beta_k\beta_l\,\rho_y/\VYo \neq 0` "for every pair of variants $k$ and $l$ where $\beta_k , \beta_l \neq 0$" | L1581-L1582 | AM (t=0) | R50's | S16, S21 | sim (regress the site-pair cross-mate covariance on `4p_kq_kp_lq_l\beta_k\beta_l`: slope `\rho_y/\VYo`) | derivable **4bfcd8a:** rewritten at allele level (Part 6.4.1) |
+| R53 | Result 2: `\Cov[\,e_m,\, g_p\,] = \VAo V_E \,\rho_y/\VYo \neq 0`; `\Cov[\,e_m,\, e_p\,] = V_E^2\,\rho_y/\VYo` | L1583-L1586 | AM (t=0) | R50's | S6, S7, S32 | sim | partial: `e` must be formed as `y - A_total`; cross-value mate covariance derivable **4bfcd8a:** rewritten (Part 6.4.1) |
+| R54 | Result 3: `\rhogo = \Corr[\,g_m,\, g_p\,] = \rho_y\,\frac{\VAo}{\VYo} = \rho_y\,\hsqo`, and the sum over `M^2` variant pairs giving `(\VAo)^2\rho_y/\VYo` | L1587-L1589 | AM (t=0) | R50's, I2 | S104, S105, S108 | sim | yes (`mate_correlations`, `am_quantities`) **4bfcd8a:** removed (Part 6.4.1) |
 | R55 | `\Cov[\,x_{ik},\, x_{il}\,] = 2\big(D^{(t)}_{kl} + D^{(t)}_{k/l}\big)` (for `k = l`, `\Var[x_{ik}] = 2(p_kq_k + D^{(t)}_{k/k})`) | `eq:x-from-D` L1615-L1623 | AM | I6 | S110, S111 | sim (tests I6: the two cross-gamete covariances agree) | derivable |
 | R56 | `D^{(t)}_{kk} = p_k q_k \qquad \text{for all } t` | `eq:D-gametic` L1609-L1612 | AM | A12 | S111 | sim per generation (realized allele variance vs `p_0q_0`) | derivable |
 | R57 | `\gamma^{(t)}_k = \beta_k + \frac{1}{p_k q_k}\Big(\sum_{l \neq k} \beta_l\, D^{(t)}_{kl} + \sum_{l=1}^{M} \beta_l\, D^{(t)}_{k/l}\Big)`; "A single allele can therefore covary with the phenotype through any variant the individual carries" | `eq:gamma-from-D` L1639-L1648 | AM | A24, I6 | S110, S111, S113 | sim (measured `\gamma` vs the right side with measured `D`s) | derivable (no `\gamma` or full `D` function) |
 | R58 | `\VAt = \Var[\,g_i\,] = \sum_{k} 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k` | `eq:VA-from-gamma` L1652-L1661 | AM | A24 | S107, S113 | sim per generation | partial (`V_A` yes, `\gamma` derivable) |
-| R59 | `\VYt = \VAt + V_E`; `\hsqt = \frac{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k}{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k + V_E}` | L1664, `eq:hsq-t` L1666-L1671 | AM | A2, I8 | S114 | sim per generation | yes (`am_quantities`: `V_Y`, `V_E`, `h2`, `h2_cov_free`, `corr_g_e`) |
+| R59 | `\VYt = \VAt + V_E`; `\hsqt = \frac{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k}{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k + V_E}` | L1664, `eq:hsq-t` L1666-L1671 | AM | A2, I8 | S114 | sim per generation | yes (`am_quantities`: `V_Y`, `V_E`, `h2`, `h2_cov_free`, `corr_g_e`) **4bfcd8a:** quote now ambiguous (Part 6.4.1) |
 | R60 | `\rhogt = \rho_y\,\frac{\VAt}{\VYt} = \rho_y\,\hsqt` for every `t` | `eq:rhog-t` L1674-L1684 | AM | A2, A20, A33, I5 | S105, S107, S114 | sim per generation (a test, not an identity: `\rho_g` and `h^2` are measured separately) | yes (`mate_correlations` + `am_quantities`; `compare_trajectory` compares with `am_trajectory`) |
 | R61 | `\Var\big[x^{\perp(u)\;(t+1)}_{ik}\big] = \tfrac12\big(p_k q_k - D^{(t)}_{k/k}\big)` | `eq:seg-var-allele` L1691-L1698 | AM | A15 | S110, S115 | sim per site (offspring generation `t+1` against parents' `D_{k/k}`) | derivable |
 | R62 | `\Var\big[x^{\perp\;(t+1)}_{ik}\big] = p_k q_k - D^{(t)}_{k/k}`, with `\Cov\big[x^{\perp(m)}_{ik},\, x^{\perp(p)}_{ik}\big] = 0` | `eq:seg-var-x` L1700-L1707 | AM | A15 | S110, S115 | sim | derivable (the genetic-value analog `segregation_variance` exists) |
-| R63 | `fig:path-diagram-example` caption: `\Cov[g_o, g_m] = \tfrac12 V_A + \tfrac12 \rho_y V_A^2 / V_Y` (first generation of AM) | L1897 | AM (t=0 to 1) | A33, I5, I2 | S104, S31 | sim (parent-offspring `Cov(g)` in the first AM offspring generation) and sym | partial: `relative_covariance` (`A_total`, parent-offspring) with the v1-based theory |
+| R63 | `fig:path-diagram-example` caption: `\Cov[g_o, g_m] = \tfrac12 V_A + \tfrac12 \rho_y V_A^2 / V_Y` (first generation of AM) | L1897 | AM (t=0 to 1) | A33, I5, I2 | S104, S31 | sim (parent-offspring `Cov(g)` in the first AM offspring generation) and sym | partial: `relative_covariance` (`A_total`, parent-offspring) with the v1-based theory **4bfcd8a:** A37-A41 in force here by the scope rule (C9) (Part 6.4.1) |
 | R64 | `\bSigma = \B{F}(\bI-\B{B})^{-1}\bS(\bI-\B{B})^{-\intercal}\B{F}^{\intercal}` and its tracing form | `eq:ram` L1936, `eq:ram-trace` L1949-L1955 | n/a | none | S119 | sym (pathMgr) | n/a |
 
 ### 3.3 Part 3 counts
@@ -1110,6 +1118,9 @@ The other checks (`check_mated_pair_2v`, `check_allele_level`, `check_segregatio
 `check_one_step_rules`) target v1 labels. Of those, `check_g_transmit` covers the content of
 v2 R11 and `check_segregation_variance` the content of R61-R62 at `t = 0`, under v1 names.
 
+**4bfcd8a:** three new checks (`check_am_offspring`, `check_am_compounding`, `check_am_dynamics_numeric`) cover
+16 new rows; `check_am_pair` now asserts tables the text no longer has (Part 6.5).
+
 This script is pathMgr's domain (exact algebra, no sampling), not something psgs replaces; the
 psgs-side design only needs to know which rows already have a symbolic leg: **R6, R7, R11,
 R16, R19, R20, R22-R26, R49-R54, R61-R63** (20 rows). `fig:fractional-degree` (R27) and
@@ -1144,7 +1155,7 @@ R18, R21, R27-R48, R55-R60. Every Section 2 result (R29-R47) is in that set.
 | G13 | Structural predicates over a spec: "only `Additive` and `Noise`", "no `Interaction` between genetic and environmental components", "unlinked map", "symmetric effect distribution", ... | every S check in Part 2 | `pop.spec()` is plain JSON, so these are cheap to write; nothing exists. This is the core of the requested API |
 | G14 | Ensembles: expectations over replicate populations and the replicate variance of a statistic | I1, A30, R38, R40 | simmgr's territory (shared populations, fan-out) |
 | G15 | Simulation on designed pedigrees (inbred parents, double first cousins, long mating chains) rather than on what random mating produces | R19, R20, R27, R28, A19 | `Pedigree.from_individuals` gives exact pedigree checks; genomes on a hand-built pedigree need `GenomeStore.from_arrays` plus traits, with no convenience API. psgw's `simulation/README.md` names the same gap ("designed-pedigree mode") |
-| G16 | (Reverse gap) psgs implements v1 results that v2 does not contain yet | `theory.am`, `theory.relatives`, `compare_to_theory` | their docstrings cite v1 labels (`eq:rhog-eq`, `eq:chain-weight`, ...); they need re-pointing when v2's Section 3 is filled |
+| G16 | (Reverse gap) psgs implements v1 results that v2 does not contain yet. **4bfcd8a:** narrowed (Part 6.6) | `theory.am`, `theory.relatives`, `compare_to_theory` | their docstrings cite v1 labels (`eq:rhog-eq`, `eq:chain-weight`, ...); they need re-pointing when v2's Section 3 is filled |
 
 ### 5.2 Statements too vague to check without a decision (V, Q)
 
@@ -1209,3 +1220,766 @@ alleles redrawn under fixed transmissions (G11).
 | psgs status of the 64 | yes 14, derivable 28, partial 16, no 5, n/a 1 |
 | Covered by existing psgw code (Part 4) | 20 symbolically (`make_figures.py`), 4 by simulation (`simulation/`, v1-era, cannot run on beta), 43 by neither |
 | Gaps (Part 5) | 16 missing psgs capabilities (G1-G16), 17 decisions (V1-V15, Q1-Q2) |
+| At 4bfcd8a | see Part 6.8 |
+
+---
+
+## Part 6. Delta for psgw 4bfcd8a
+
+Every item in this part is new or changed at **4bfcd8a**. Parts 1 to 5 above keep their
+f0d1518 line numbers. Where an earlier row changed, it carries a short "4bfcd8a:" note that
+points here.
+
+### 6.0 Source and how to read this part
+
+- **Source.** The same file at commit `4bfcd8a` (2026-12-01, "relative_covariance v2: first
+  generation of offspring, AM dynamics ported from v1"), on `origin/restructure`; the local
+  `restructure` branch was still at f0d1518 when read. 2469 lines. **Every `Lnnn` in Parts 6
+  and 7 is a line of 4bfcd8a.** It was read with `git show` into scratch. The user's checkout
+  was not touched, and nothing in psgw was edited.
+- **What changed.** Only Section 3 changed. Lines L1-L1499 are identical, and L1500 changes one
+  word ("a fixed assortative mating strength"). `sec:am-first-gen-mates` moved from before
+  "Commonly-used terms" to after "Segregation variation" (L1629) and was rewritten. The
+  previously empty subsections `sec:am-first-gen-offspring` (L1679), `sec:am-compounding`
+  (L1791) and `sec:am-equilibrium` (L1968) are now filled. After old L1719, every line is
+  shifted by +421, so the appendices moved by +421 lines (old L1897 is now L2318) without
+  textual change. The do-not-edit marker still follows `sec:am-given-genotypes` (L2170).
+  - Removed: `tab:am-pair-within`, `tab:am-pair-between`, `item:rhog-hsq` (Result 3), the
+    sentence that made two variants a temporary assumption, the base-generation justification
+    ("since the mates are themselves the offspring of random mating"), and the sentences that
+    said assortative mating "breaks" GE-indep-across, GE-joint-indep-across and Env-indep.
+  - Added: seven boxes (one of them inside a tracked deletion), 30 labeled displays, two
+    `sidewaysfigure` path diagrams (`fig:am-offspring`, `fig:am-reduced`), and a `\toself` at
+    L1789, "I haven't fully revised the next two sections" (Compounding and Equilibrium).
+  - Revision markup: there are 20 `\add{...}`, 8 `\remove{...}` and one
+    `\begin{removed}...\end{removed}` block (L1821-L1829). `tex/config.sty` (L61-L63) calls
+    this scaffolding "meant to be stripped once the revision is accepted". `\remove` and
+    `removed` mark deleted text and `\add` marks inserted text.
+  - No dangling references; the new citation keys (`Sunde2024NatComm`, `OConnor2019AJHG`) are in
+    `bib/references.bib`.
+- **Re-derivation.** I re-derived every new result by hand. I then iterated the exact
+  allele-level covariance recursion (the path model of `fig:am-reduced`, unlinked sites, primary
+  assortment) in numpy for 5 and 200 variants, with effects drawn at random. This is arithmetic,
+  not a simulation. Each new result is compared with that iteration. 6.4 says "confirmed" when a
+  result agrees, and otherwise says what was found.
+
+### 6.1 Sync findings against 4bfcd8a (step 1)
+
+How the findings were produced:
+- **Code.** popstatgensim branch `wt/worker-popstatgensim-20261201-024128` (commit `859f861`,
+  "check sync: sync lock ..."), used as `PYTHONPATH`.
+- **Translation.** psgw `verification` at `c5f1dbc`, extracted with `git archive` together with
+  `tex/`.
+- **Steps.** First `check sync DIR --tex <f0d1518 .tex> --lock <scratch>/sync.lock --accept`
+  (182 anchors), then `check sync DIR --tex <4bfcd8a .tex> --lock <scratch>/sync.lock` (text and
+  `--json`).
+- **Baseline.** Before the lock, the same translation against f0d1518 gave exit 0: no errors, no
+  coverage warnings, and 14 `missing_rests_on` notes.
+
+**Against 4bfcd8a: exit 1, 65 findings.**
+
+| kind | count | class | what they are |
+|---|---|---|---|
+| `stale_anchor` | 21 | error | the three `partial_ends` quotes of GE-indep-across, GE-joint-indep-across, Env-indep (E1, E2); I2's quote (E4); I12's quote and its `until` (E5); 6 claims on `tab:am-pair-within` and 4 on `tab:am-pair-between` (tables removed); R52, R53, R54, R54/variant-sum (rewritten or removed); R59 (its quote `$\VYt = \VAt + V_E$` now occurs twice, L1581 and L1891: needs `near:`) |
+| `untranslated_box` | 7 | coverage | Founder-equilibrium, Unlinked (inside the `removed` block, G17), AM-equilibrium, Large-Me, Moderate-AM, Uniform-inflation, VA-inflation |
+| `unclassified_display` | 28 | coverage | every new label except the two `sidewaysfigure` ones, which the tool does not see (G18); 4 of the 28 (`eq:Me-def`, `eq:Me-bound`, `eq:gamma-eq-approx`, `eq:VA-eq`) sit inside boxes and are covered once those boxes have entries |
+| `missing_rests_on` | 6 | note | unchanged notes from Sections 2-3 (the R53/R54 and `eq:leg-rule` notes of the baseline went with their anchors) |
+| `reordered` | 3 | note | `fig:am-pair`, `eq:leg-rule` and the `\Cov[e_m, e_p]` quote moved relative to the other anchors (`sec:am-first-gen-mates` now comes after the disequilibrium definitions) |
+| `changed_statement` | 0 | warning | no box and no definition display changed text |
+| `changed_equation`, `unknown_symbol` | 0 | error | no anchored claim's LaTeX changed; macros are expanded before matching, so raw forms such as `V_A^{(1)}`, `h^2_{(1)}`, `\rho_g^{(t-1)}` match the existing generation templates |
+| `possible_scope_event` | 0 | note | the heuristic needs an `\assumptionid` next to a scope word. It caught none of the nine scope events of 6.3.2, because the new text cites no ids at them. Withdrawn scope events still show up, as stale anchors |
+
+Coverage against 4bfcd8a: 41 boxes in the source (33 translated, 1 todo, 7 untranslated),
+120 labeled displays (47 claims, 37 definitions, 8 skipped, 28 unclassified); 113 symbols; 118
+claims (101 active).
+
+### 6.2 Symbols and terms (Part 1 continued)
+
+#### New (S120-S125)
+
+| ID | Symbol / term | Macro | Definition (verbatim where defined) | Kind | Where | psgs today |
+|---|---|---|---|---|---|---|
+| S120 | founder generation, `t=0`; base population, `t \leq 0` | | "We begin at the founder generation, $t=0$." `tab:am-recursion` column "$t \leq 0$ base pop.", caption: "its ancestors mated at random, so $\gamma$ and both disequilibrium coefficients take these values at every $t \leq 0$" | index value; term | L1630, L1906-L1965 | partial: psgs's founders (generation 0) or the generation of a scenario's `generation_origin`; which one is the document's `t = 0` is V16 |
+| S121 | transmission edges and the segregation residual as a path-diagram source | | "we can model transmission by drawing an edge from each parental allele to their respective inherited allele in the offspring and adding an exogenous source of variance, the segregation residual. The directed edges have a coefficient of $\tfrac12$" | graph object (path model) | L1682-L1683, `fig:am-offspring` L1685-L1696 | n/a (pathMgr); the residual variance is S55/S115 |
+| S122 | autonomous, second-order, nonlinear difference equation; fixed point; contraction | | "\emph{autonomous} because the update rule is the same at every generation, and second-order because it reaches back two of them"; "a \emph{fixed point}: a $\gamma$ that the update leaves unchanged" | terms | L1901-L1904 | n/a |
+| S123 | intergenerational equilibrium; the `(\mathrm{eq})` quantities `\gamma^{(\mathrm{eq})}_k`, `D^{(\mathrm{eq})}_{kl}`, `D^{(\mathrm{eq})}_{k/l}`, `\VAeq`, `\VYeq`, `\hsqeq`, `\rhogeq` | `\VAeq`, `\VYeq`, `\hsqeq`, `\rhogeq` | AM-equilibrium: "the covariances have stopped changing from one generation to the next"; "we look for a $\gamma$ satisfying $\gamma^{(t+1)}_k = \gamma^{(t)}_k = \gamma^{(t-1)}_k$, which we write $\gamma^{(\mathrm{eq})}_k$" | equilibrium values (site, site pair, population) | L1969-L1975, L1977-L2140 | no: the design's equilibrium window (design 4.5, `on: {generation: eq}`) is not implemented (G19). `theory.am.predict_*` give the closed forms |
+| S124 | `\mueq`, co-path coefficient at equilibrium | `\mueq` = `\mu^{(\mathrm{eq})}` | "We write $\mueq := \rho_y/\VYeq$ for the co-path coefficient at equilibrium, so that $\rhogeq = \mueq\,\VAeq$" (inside `\add{}`) | population parameter (equilibrium) | L1977 | derivable: measured `rho_y / var(y)` over the equilibrium window (G19) |
+| S125 | `M_e`, effective number of variants | | `M_e \;:=\; \frac{\big(\VAo\big)^2}{\sum_k \big(2 p_k q_k \beta_k^2\big)^2}`; "$M_e = M$ when all variants \add{explain the same share of the additive variance}" | population parameter | `eq:Me-def` L2003-L2005 (inside Large-Me), L2006 | yes: registered quantity `M_e` (`quantities/site.py`, standardized at the reference frequencies over the causal sites) and `theory.am.effective_n_variants` |
+
+#### Existing symbols with new uses
+
+| ID | New use at 4bfcd8a | Where |
+|---|---|---|
+| S105, S107 | `\rhogo` is now defined only through `eq:rhog-t` at `t = 0` (old Result 3 removed); "rearranging Equation~\eqref{eq:rhog-t} to $\rho_y/\VYo = \rhogo/\VAo$" | L1719, `tab:am-recursion` |
+| S107, S114 | written without macros: `V_A^{(1)}`, `V_Y^{(1)}`, `V_Y^{(t-1)}`, `\rho_g^{(t-1)}`, `h^2_{(1)}` (= `\hsqt` expanded at `t = 1`) | `tab:am-recursion`, L1891, L1896 |
+| S110, S111 | literal generations `D^{(0)}`, `D^{(1)}`, `D^{(2)}`, offsets `D^{(t+1)}`, `D^{(t-1)}`, and `D^{(\mathrm{eq})}` | L1640-L2140 |
+| S113 | `\gamma^{(0)}_k`, `\gamma^{(1)}_k`, `\gamma^{(t\pm1)}_k`, `\gamma^{(\mathrm{eq})}_k` | L1644-L2033 |
+| S115 | `x^{\perp(u)\;(t+1)}_{ik}` as an underbrace of `eq:gamma-recursion` and a row of `tab:am-recursion` | L1881, L1906-L1965 |
+| S20, S21 | with individual literals: the parents' alleles `x^{(u)}_{mk}`, `x^{(v)}_{pl}` and genotypes `x_{mk}`, `x_{pl}`; offspring `i`, `j` | L1674, L1708-L1710, `tab:am-relatives-gen1` |
+| S118 | co-path coefficient instances `\rho_y/\VYo` (L1668, L1715), `\rho_y/\VYt` (L1814), `\rho_y/V_Y^{(1)}` (L1805), `\mueq` (S124) | |
+| S88 | relations of `tab:am-relatives-gen1`: "self" `(i, i)`, "full siblings" `(i, j)`, "parent--offspring" `(m, i)`, the parent in generation 0 and the offspring in generation 1 | L1769 |
+
+Not in force: `B^{(m)}_{ok}`, v1's transmission indicator, appears only inside the deleted
+Unlinked box (L1825).
+
+#### Notation clashes (continuing 1-10)
+
+11. `j` is a **site** index in `eq:gamma-closed` (L1895-L1897) and in "$\VAt = \sum_j 2 p_j q_j
+    \beta_j \gamma^{(t)}_j$" (L1891). Everywhere else `j` is the second **individual** of a pair,
+    including `tab:am-relatives-gen1` in the previous subsection ("full siblings is $(i, j)$").
+    The translation's templates type an index by its slot, so `p_j` is a site there. A claim
+    that binds `j` in `for` cannot also use `j` as a site.
+12. In `eq:D-gametic-recursion`, `i` is the **generation-$t$ parent** ("where $i$ is the
+    generation-$t$ parent", L1835). The left side `D^{(t+1)}_{kl}` belongs to the offspring, and
+    in the rest of the subsection `i` is the offspring (e.g. `x^{(m)}_{ik}`, L1704-L1708).
+13. "Founders". In Section 1.6 the founders are the baseline generation `t_B` of the IBD
+    definitions (S71, S78; Outbred-founders). In Section 3 they are the generation `t = 0` that
+    first mates assortatively (S120; Founder-equilibrium). The two coincide only if the baseline
+    is placed at the start of assortative mating (V16).
+
+Counts: 6 new numbered symbols and terms (S120-S125), 8 existing symbols with new uses, 3 new
+notation clashes (11-13), and 1 symbol that is not in force.
+
+### 6.3 Assumptions and approximations (Part 2 continued)
+
+#### 6.3.1 The new boxes
+
+**7 new boxes** in the source, numbered `A35`-`A41` in document order: 5 assumptions and 2
+approximations. One of the assumptions (A36) sits inside a tracked deletion and is never in
+force. No existing box changed its statement (`changed_statement` 0).
+
+##### A35 `[Founder-equilibrium]` assumption, "Founders are in Hardy--Weinberg and linkage equilibrium" (4bfcd8a)
+- **Statement** (L1633-L1637): "All founder alleles within an individual $i$ are uncorrelated with
+  each other, within or across variants:" `\Cov\big[x^{(u)}_{ik},\, x^{(v)}_{il}\big] \;=\; 0
+  \qquad \text{unless } u = v \text{ and } k = l .`
+- **Related**: "Hardy--Weinberg equilibrium (same variant, different gametes) and linkage
+  equilibrium (different variants); founders descend from many generations of random mating."
+- **Introduced** `sec:am-first-gen-mates` L1633. **Revoked**: never. It puts the old implicit I2
+  in a box (I2's anchor sentence is gone, E4). It also covers the within-individual half of I3
+  (C4); I3's other half, no correlation between founders (no structure), stays implicit.
+- **Type**: S then D. Which one decides depends on V16:
+  - If the document's `t = 0` is psgs's founder generation, the check is structural:
+    `founders.in_equilibrium` and `genome.is_unlinked`.
+  - With a random-mating burn-in (`am_from_rm` today, `generation_origin: {phase: 1}`), the
+    `t = 0` generation is in Hardy-Weinberg and linkage equilibrium only up to drift and
+    finite-sample LD. The check is then derived: at `t = 0`, `D^{(0)}_{k/l}` (all `k, l`) and
+    `D^{(0)}_{kl}` (`k \neq l`) against 0 (R65), and `V_A` against the genic `\VAo` (the old I2
+    checks).
+
+##### A36 `[Unlinked]` assumption, "Variants are independently segregated" (4bfcd8a; deleted, never in force)
+- **Statement** (L1824-L1828): "The transmission indicators of different variants are
+  independent: for $k \neq l$, $B^{(m)}_{ok} \perp B^{(m)}_{ol}$, and likewise on the paternal
+  side. Equivalently, every pair of causal variants recombines with probability $\tfrac12$ in
+  every meiosis."
+- **Related**: "free recombination, no physical linkage".
+- **Introduced** L1824, inside `\begin{removed}` (L1821-L1829), together with its lead-in "To
+  make derivations easier, we also assume ...". config.sty defines `removed` as the block form of
+  `\remove`, that is, text being taken out. The box is therefore deleted text and never in force.
+  Its content is already A15 Independent-assortment, which L1831 cites instead. It still uses
+  v1's `B` for the transmission indicator (v2 uses `T`).
+- **Type**: S (`genome.is_unlinked`), moot. The sync tool reports it as an untranslated box
+  (G17).
+
+##### A37 `[AM-equilibrium]` assumption, "Intergenerational equilibrium" (4bfcd8a)
+- **Statement** (L1972-L1975): "Assortment has been operating at the same strength for long
+  enough that the covariances have stopped changing from one generation to the next."
+- **Related**: "equilibrium assortative mating; reached after roughly six to ten generations
+  \citep{Sunde2024NatComm}."
+- **Introduced** `sec:am-equilibrium` L1972. **Revoked**: never. By the scope rule it is in force
+  to the end of the document, including Appendix B's first-generation caption (C9).
+- **Type**: D + Sens.
+  - Derived: over an equilibrium window (design 4.5, `equilibrium: {from: t}`), no trend in
+    `\gamma^{(t)}_k` (per site), `D`, `\VAt` or `\rhogt` across the window's generations. This is
+    the automatic no-trend check of design 4.5.
+  - Sensitivity: the generation at which the window starts.
+  - Sizing from theory (psgs `theory.am.am_trajectory`, `h^2_0 = 0.5`, `r = 0.5`): `V_A` is
+    3.5% from its equilibrium at `t = 6`, 0.9% at `t = 10`, 0.4% at `t = 12` and 0.03% at
+    `t = 20`, and the gap shrinks by a factor of about 0.7 per generation. An exact claim at the
+    2% tolerance therefore needs the window to start at `t >= 9`, and `t >= 12` leaves a
+    margin.
+  - Not evaluable today (G19).
+
+##### A38 `[Large-Me]` assumption, "The additive variance is spread across many variants" (4bfcd8a)
+- **Statement** (L2001-L2018):
+  - It defines `M_e` (`eq:Me-def`, S125) and then: "Specifically, we assume that the effective
+    number of variants is large:" `M_e \;\gg\; 1 .` "Equivalently, no single variant explains an
+    appreciable share of the additive variance."
+  - It derives `eq:Me-bound`, `\frac{2 p_k q_k \beta_k^2}{\VAo} \;\leq\; \frac{1}{\sqrt{M_e}}`
+    "for every $k$", so "$M_e \gg 1$ forces every variance share below $M_e^{-1/2} \ll 1$".
+- **Related**: "the polygenic, or infinitesimal, model with large $M$; $M_e$ is estimable from
+  summary statistics \citep{OConnor2019AJHG}."
+- **Introduced** L2001. **Revoked**: never. Justifies A40 and A41 together with A39.
+- **Type**: Sens (+ D). As with A22 Large-Ne, "$\gg 1$" has no threshold (V21). The assumption is
+  as good as the approximations it justifies, whose stated errors are
+  `\frac{2\rhogeq}{1-\rhogeq} \cdot \frac{2p_kq_k\beta_k^2}{\VAo}` (A40) and
+  `\frac{\rhogeq}{2(1-\rhogeq) M_e}` (A41).
+  - Check: sweep the number of causal sites (and the effect distribution), find where A40 and
+    A41 trip, and report the scenario's `M_e` (psgs `M_e`).
+  - The box holds two labeled displays: `eq:Me-def` is a definition and `eq:Me-bound` a self
+    check (R87).
+
+##### A39 `[Moderate-AM]` assumption, "Assortment is not maximal" (4bfcd8a)
+- **Statement** (L2020-L2023): "The genetic correlation between mates stays bounded away from its
+  ceiling, $\rhogeq < 1$, so that $1 - \rhogeq$ is not close to zero."
+- **Related**: "any trait that is not both highly heritable and highly assorted."
+- **Introduced** L2020. **Revoked**: never. Justifies A40 and A41.
+- **Type**: Sens (+ D). "Bounded away" has no threshold (V21).
+  - Derived: the measured `\rhogeq`.
+  - Sensitivity: sweep `r` (and `h^2_0`), with A40 and A41 as targets.
+  - By `eq:rhog-eq`, `\rhogeq` reaches 1 only when `\rho_y = 1` and `h^2_0 \geq \tfrac12`. The
+    related text says exactly this.
+
+##### A40 `[Uniform-inflation]` approximation, "Assortment inflates every variant's marginal effect size alike" (4bfcd8a)
+- **Statement** (L2025-L2034): `eq:gamma-eq-approx`, `\gamma^{(\mathrm{eq})}_k = \frac{2\beta_k}{(1-\rhogeq) +
+  \sqrt{(1-\rhogeq)^2 + 4\,\mueq\, p_k q_k\,\beta_k^2}} \approx \frac{\beta_k}{1-\rhogeq}`, with
+  the term under the root marked "negligible". "Every variant is therefore inflated above its
+  base-population value $\beta_k$ by the same factor $1/(1-\rhogeq)$, whatever its effect size."
+- **Justification** (L2035-L2040):
+  - The neglected term, relative to the one it sits beside, is
+    `\frac{4\,\mueq\, p_k q_k\,\beta_k^2}{(1-\rhogeq)^2} = \frac{2\,\rhogeq}{1-\rhogeq} \cdot
+    \frac{2 p_k q_k \beta_k^2}{\VAo}`, "using $\mueq = \rhogeq/\VAeq$ together with the $\VAeq =
+    \VAo/(1-\rhogeq)$ that this approximation itself yields below".
+  - "The first factor is bounded by Moderate-AM and the second is small by Large-Me via
+    Equation~\eqref{eq:Me-bound}, so neither alone suffices. All that's required is that the
+    product of the two is close to 0."
+- **Introduced** L2025. **Revoked**: never.
+- **Type**: D + Sens. Derived at equilibrium: per site, `\gamma^{(\mathrm{eq})}_k` against
+  `\beta_k/(1-\rhogeq)`, judged as a regression across sites (slope 1). Its `error_scale` is the
+  per-site term above, which is at most `\frac{2\rhogeq}{1-\rhogeq} M_e^{-1/2}` by
+  `eq:Me-bound`.
+  - Numerically (exact recursion, `\rhogeq \approx 0.29`): with 200 variants (`M_e \approx 78`),
+    `\gamma (1-\rhogeq)/\beta` lies in [0.9926, 1.0000]; with 5 variants (`M_e \approx 2.6`) it
+    lies in [0.906, 0.993].
+  - The justification sizes the term with A41's own result (acknowledged in the text; see Q3).
+
+##### A41 `[VA-inflation]` approximation, "The additive variance inflates by a single factor" (4bfcd8a)
+- **Statement** (L2081-L2085): "The bracketed correction in Equation~\eqref{eq:VA-eq-correction}
+  is negligible, leaving the additive variance at equilibrium as the base-population value scaled
+  by one factor that depends on nothing but the genetic correlation between mates:" `\VAeq \;=\;
+  \frac{\VAo}{1-\rhogeq}` (`eq:VA-eq`).
+- **Justification** (L2086-L2090): a relative error of `\frac{\rhogeq}{2(1-\rhogeq)} \cdot
+  \frac{1}{M_e}`, "small by Large-Me and bounded by Moderate-AM. The error is signed: dropping
+  the term \emph{overstates} $\VAeq$".
+- **Introduced** L2081. **Revoked**: never.
+- **Type**: D + Sens.
+  - Derived at equilibrium: `\VAeq` against `\VAo/(1-\rhogeq)`, relation `≈` (the box writes `=`,
+    C10). `error_scale` is `\rhogeq/(2(1-\rhogeq)M_e)`, and a sign check that the prediction
+    exceeds the measurement.
+  - Numerically: the relative overstatement is 0.00266 against a predicted 0.00267 with 200
+    variants, and 0.0722 against 0.0747 with 5 variants.
+  - `\VAo` is the genic variance (convention V3, C5).
+
+#### 6.3.2 Scope events at 4bfcd8a
+
+| ID | Event | Where | Effect | Translation now |
+|---|---|---|---|---|
+| E1 | The sentence "which breaks \assumptionid{GE-indep-across} and \assumptionid{GE-joint-indep-across}" is gone. Item 2 now reads "One mate's environment is correlated with the other's genetic value and environmental value; [...] Despite one mate's genotype or environment not causally affecting the other's, the two still become correlated due to the phenotypic matching." | L1675-L1676 | The mates-only partial revocation (D-0034) has lost its anchor, while the text still states the covariances that violate both boxes (C12, V18) | `partial_ends`: stale |
+| E2 | "breaking \assumptionid{Env-indep}" is gone; `\Cov[e_m, e_p] = V_E^2\rho_y/\VYo` is still stated | L1675 | As E1, for Env-indep | `partial_ends`: stale |
+| E3 | New: "Our earlier result that genetic and environmental values become correlated across mates causes the same genetic-environmental value correlation to appear in parent-offspring pairs", with `\Cov[e_m, g_i] = \rho_y\VAo V_E/(2\VYo)` (L1781) | L1787 | Contradicts GE-indep-across, and at the allele level GE-joint-indep-across, for parent-offspring pairs. No id is cited, so no tool flags it | Not represented (the entries' notes already expect these rows to fail) |
+| E4 | Implicit I2 put in a box as A35 Founder-equilibrium | L1633 | A35 is in force from L1633; I2's anchor is gone | I2: stale |
+| E5 | Implicit I12 (two variants, temporarily) withdrawn. Only the captions keep it: "For clarity, only two variants are shown" (L1659) and "for two variants, $k$ and $l$" (L1689, L1802) | L1659 | I12 no longer exists | I12 and its `until`: stale |
+| E6 | A36 Unlinked introduced inside a `removed` block | L1821-L1829 | Never in force | untranslated box |
+| E7 | `\toself{I haven't fully revised the next two sections}` just before `sec:am-compounding` | L1789 | Not an end of scope, but the user marks Compounding and Equilibrium as unrevised, so entries anchored there are provisional (V19). The sync tool blanks `\toself`, so nothing reports it | none |
+| E8 | A37 AM-equilibrium starts | L1972 | In force to the end, including the first-generation caption of Appendix B (R63, C9) | untranslated box |
+| E9 | A section-scoped convention: "Throughout this section, assume all quantities are their expectations conditioned on $\Pinfo$ and $\bbeta$ unless stated otherwise." | L1511-L1513 | Implicit I14, scoped to "this section" (V17) | none |
+
+#### 6.3.3 In-force timeline, new sections
+
+| ID | Tag | Kind | Introduced | Ends | Primary type |
+|---|---|---|---|---|---|
+| A35 | Founder-equilibrium | assumption | L1633 | | S, D |
+| A36 | Unlinked | assumption | L1824 | deleted text (inside `removed`): never in force | S |
+| A37 | AM-equilibrium | assumption | L1972 | | D, Sens |
+| A38 | Large-Me | assumption | L2001 | | Sens, D |
+| A39 | Moderate-AM | assumption | L2020 | | Sens, D |
+| A40 | Uniform-inflation | approximation | L2025 | | D, Sens |
+| A41 | VA-inflation | approximation | L2081 | | D, Sens |
+
+The boxes of Part 2 keep their lines (A1-A34 all lie before L1500). The rule is still
+mechanical. From L1633 on, the set in force is A1-A12, A14-A20 and A22-A35 (A13 replaced, A21
+revoked). The translation also revokes A28 and I4 together with A21, provisionally (D-0034).
+Then:
+
+| position | adds | in force there |
+|---|---|---|
+| `eq:D-gen0` (L1640) to `tab:am-recursion` (L1964) | A35 | the set above. The partial ends of A3, A4, A25 for mates (and for parent-offspring from L1787) depend on V18 |
+| `eq:gamma-eq-quadratic` (L1979) on | A37 | + A37 |
+| `eq:Me-bound` (L2013) on | A38 | + A38 |
+| `eq:gamma-eq-approx` (L2026) on | A39, A40 | + A39, A40 |
+| `eq:hsq-eq` (L2093) to the end, appendices included | A41 | + A41 |
+
+Implicit assumptions in force over the new sections: I1, I3, I5-I11, I13 (Part 2.4), I14 and
+I15 (below). I2 is replaced by A35; I12 is withdrawn.
+
+#### 6.3.4 Implicit assumptions (continuing I1-I13)
+
+| ID | Claim the text relies on (verbatim where it exists) | Where | Used by | Type and check |
+|---|---|---|---|---|
+| I14 (4bfcd8a) | "Note that derivations from path analysis are akin to conditioning on the pedigree, $\Pinfo$, and effect sizes, $\bbeta$, but averaging across genotypes, $\Ginfo$, environments, $\Einfo$, and transmission states, $\Tinfo$. Throughout this section, assume all quantities are their expectations conditioned on $\Pinfo$ and $\bbeta$ unless stated otherwise." | L1511-L1513 | every result of `sec:am-dynamics` (or of all of `sec:am`: V17) | A reading that settles I1/V5 for Section 3. In one simulated population, `\bbeta` is fixed (psgs draws effects once per trait), and a moment over the individuals (or the pairs of a named relation) of one generation averages over `\Ginfo`, `\Einfo` and `\Tinfo`; "given `\Pinfo`" is the relation the claim names. This is the existing convention `expectation: within_population`, so nothing extra is measured |
+| I15 (4bfcd8a) | The individuals who mate carry their generation's within-individual covariances: matching decides who pairs with whom, not who mates. f0d1518 stated this with the removed table ("the covariance between two variables belonging to the same individual remains unchanged", old L1520); 4bfcd8a uses it without saying so | L1674 (`\Cov[x^{(u)}_{mk}, y_m] = p_kq_k\gamma^{(0)}_k`), L1812-L1814 (the parents' `\gamma^{(t)}_k`) | R52, R70, R72, R75 | S: every individual mates (monogamous matching, balanced sexes), or A20 Constant-fitness when some do not. D: `\gamma` and `D` among mates against the whole generation |
+
+**Withdrawn** at 4bfcd8a: I2 (now the box A35) and I12 (the temporary two-variant genome).
+
+#### 6.3.5 Conflicts (continuing C1-C7)
+
+- **C8. `eq:gamma-closed` does not start where the text says (possible document error).**
+  - L1899: the closed form holds "with $\gamma^{(t)}_k = \beta_k$ for every $t \leq 0$", and the
+    caption of `tab:am-recursion` repeats that this "is what lets the second-order
+    Equation~\eqref{eq:gamma-closed} start".
+  - At `t = 0` the closed form replaces `D^{(0)}_{k/k}` by
+    `(\rho_y/V_Y^{(-1)})(p_kq_k\gamma^{(-1)}_k)^2 = \rho_y(p_kq_k\beta_k)^2/\VYo \neq 0`. But
+    generation `-1` mated at random, and `eq:D-gen0` says `D^{(0)}_{k/k} = 0`.
+  - So with the stated start the closed form gives
+    `\gamma^{(1)}_k = \beta_k(1 + \tfrac12\rhogo) - \rho_y p_kq_k\beta_k^3/(2\VYo)`, not
+    `eq:gamma-gen1`.
+  - It is exact for every `t \geq 1`, that is, started from the pair `\gamma^{(0)} = \beta`,
+    `\gamma^{(1)} = \beta(1+\tfrac12\rhogo)`. Equivalently, `\rho_y` in its last term must be 0
+    when `t - 1 < 0`.
+  - Verified numerically: with 5 variants the error is 0.00612, equal to the predicted term; from
+    `t = 1` on it is 0 to `1e-16`.
+  - psgw's `make_figures.py::check_am_dynamics_numeric` checks the closed form only from `t = 1`,
+    so it cannot see this.
+- **C9. `AM-equilibrium` is in force where the text is about the first generation.**
+  - A37 (L1972) has no end, so by the scope rule (L48, L100) it and A38-A41 are in force
+    throughout the appendices.
+  - Appendix B's `fig:path-diagram-example` caption (R63, L2318) is a first-generation result
+    (`t = 0` to 1), when the population is not at equilibrium.
+  - The appendix itself says it "may refer to content established after its original reference";
+    the translation needs `scope_as_of` on R63. The same value now appears in the body as the
+    parent-offspring genetic-value cell of `tab:am-relatives-gen1`,
+    `\tfrac12\VAo(1+\rhogo) = \tfrac12\VAo + \tfrac12\rho_y(\VAo)^2/\VYo`.
+- **C10. `=` where the document's own rule asks for `≈`.**
+  - L50-L52: "Equations that follow directly from approximations use the approximation symbol
+    ($\approx$)".
+  - These displays follow from A40 or A41 but write `=`: `eq:VA-eq` (the statement of the
+    approximation box A41 itself), `eq:hsq-eq` from its third expression on, `eq:rhog-quadratic`
+    and `eq:rhog-eq`, the last two lines of `eq:D-eq` (after its `\approx`), and the second
+    equality of `eq:covx-eq`.
+  - `eq:gamma-eq-approx` (inside A40) and `eq:VA-eq-correction` do use `\approx`.
+  - The relation of a claim decides its default tolerance (2% for exact, 5% for approximate), so
+    the translation has to choose (V20).
+- **C11. Revision markup the tools read as content.**
+  - 20 `\add{}`, 8 `\remove{}` and one `removed` block (L1821-L1829) are scaffolding (config.sty
+    L61-L63).
+  - The sync tool counts the deleted Unlinked box as an untranslated box.
+  - It would match quotes against struck text.
+  - A quote written through an `\add{...}` goes stale when the user strips the markup. The
+    affected sentences include L1803-L1804, L1813, L1831, L1835, L1838, L1977 and L2006.
+  - Fix: G17.
+- **C12. Covariances stated without a revocation.**
+  - With the "breaks" sentences gone (E1, E2), L1675 still states `\Cov[e_m, g_p] \neq 0` and
+    `\Cov[e_m, e_p] \neq 0` for mates. L1787 states `\Cov[e_m, g_i] \neq 0` for parent-offspring
+    pairs (E3).
+  - Under the literal scope rule, GE-indep-across, GE-joint-indep-across and Env-indep stay in
+    force for those pairs, and the document contradicts them.
+  - D-0034 made "breaks" a revocation for the named pairs, but the sentences it applied to no
+    longer exist (V18).
+
+Unboxed `≈` steps added (each inherits the boxes it cites): `eq:VA-eq-drag` (A40, with A41's value
+to size the term), `eq:VA-eq-correction` (A40), `eq:D-eq` (A40, then A41), and, under C10,
+`eq:hsq-eq`, `eq:rhog-eq` and `eq:covx-eq` (A41). That is **6 new**, 14 in all.
+
+Counts for 6.3:
+- **Boxes**: 7 new. In force: 4 assumptions (A35, A37, A38, A39) and 2 approximations (A40,
+  A41); A36 is deleted text. The source now has 41 boxes, 40 of them not deleted.
+- **Primary type of the 6 in force**: S 1 (A35), D 3 (A37, A40, A41), Sens 2 (A38, A39). All six
+  have a derived component and five a sensitivity component.
+- **Scope events**: 9 (E1-E9).
+- **Implicit assumptions**: 2 new (I14, I15) and 2 withdrawn (I2, I12).
+- **Conflicts**: 5 new (C8-C12).
+- **Unboxed `≈` steps**: 6 new.
+
+### 6.4 Checkable results (Part 3 continued)
+
+#### 6.4.1 Existing results that changed (4bfcd8a)
+
+| ID | Item | Change at 4bfcd8a |
+|---|---|---|
+| R49 | `tab:am-pair-within` | **Removed** (the table and "the covariance between two variables belonging to the same individual remains unchanged"). Its `x` rows survive as A35/R65; its `g`, `e`, `y` cells are the `t \leq 0` column of `tab:am-recursion` (R84); the "unchanged" statement is now implicit (I15) |
+| R50 | `eq:leg-rule` | Text unchanged; it moved to L1667, after A35 and the segregation paragraph (the three `reordered` notes). It now rests on A33, I5, I15 and A35. The Random-mating and Independent-assortment justification of the base generation is gone |
+| R51 | `tab:am-pair-between` | **Removed.** Its cells follow from R50 and are restated only in R52 and R53 |
+| R52 | Result 1 | **Changed** (L1673-L1674), now at the allele level: "Causal alleles become correlated across mates." `\Cov[\,x^{(u)}_{mk},\, y_m\,] = p_k q_k \gamma^{(0)}_k = p_k q_k \beta_k` and `\Cov[\,x^{(u)}_{mk},\, x^{(v)}_{pl}\,] = p_k q_k\,p_l q_l\,\beta_k\beta_l\,\rho_y/\VYo`, "non-zero for every pair of variants $k$ and $l$ where $\beta_k , \beta_l \neq 0$ (and if $\rho_y \neq 0$)". Re-derived: the leg rule with `\Cov[x^{(u)}_{mk}, y_m] = p_kq_k\gamma^{(0)}_k` (`eq:gamma-def`) and `\gamma^{(0)} = \beta` (R66). The old genotype-level form is the sum over `u, v`, 4 times this, so the two are consistent. Rests on A33, I5, I15, A35, A24 |
+| R53 | Result 2 | **Changed** (L1675-L1676). The same two covariances, `\Cov[\,e_m,\, g_p\,] = \VAo V_E \,\rho_y/\VYo` and `\Cov[\,e_m,\, e_p\,] = V_E^2\,\rho_y/\VYo`, without "\neq 0" and without the "breaks" sentences (E1, E2) |
+| R54 | Result 3 (`item:rhog-hsq`) | **Removed.** `\rhogo = \rho_y\hsqo` is now `eq:rhog-t` at `t = 0` (L1591: "holds for any $t$") and the `t \leq 0` cell of `tab:am-recursion` |
+| R59 | `\VYt = \VAt + V_E` | Text unchanged at L1581, but the same string now also occurs at L1891: the quote anchor needs `near: eq:hsq-t` |
+| R63 | `fig:path-diagram-example` caption | Text unchanged, now L2318. A37-A41 are in force there by the scope rule (C9). The body now gives the same value: `tab:am-relatives-gen1`, parent-offspring genetic values, `\tfrac12\VAo(1+\rhogo)` |
+
+#### 6.4.2 New definition labels
+
+`eq:Me-def` (inside A38, S125). `\mueq` (L1977) is defined inline, without a label. Total: 42
+definition labels.
+
+#### 6.4.3 New results (R65-R99), in document order
+
+All are in the AM regime. "(G20)" marks a result that needs measurements from two generations
+(`t` and `t+1`) in one claim. "(G19)" marks one that needs the equilibrium window.
+
+| ID | Result (source LaTeX, condensed) | Where | Rests on | Symbols | Kind | psgs today | Re-derived |
+|---|---|---|---|---|---|---|---|
+| R65 | `D^{(0)}_{kl} = 0 \quad (k \neq l) , \qquad D^{(0)}_{k/l} = 0 \quad \text{for all } k, l` | `eq:D-gen0` L1640-L1642 | A35 | S110, S111 | sim at `t = 0` (site pairs, mean against 0 on the scale `p q`) | derivable (`D_matrix` on a sample of sites; reduced `D_*_beta`) | confirmed (A35 with `u \neq v`, and with `u = v`, `k \neq l`) |
+| R66 | `\gamma^{(0)}_k = \beta_k` | L1643-L1644 | A35, A24 (via `eq:gamma-from-D`) | S113 | sim (regress `\gamma` at `t = 0` on `\beta`: slope 1) | yes (`gamma`) | confirmed (R57 with R65) |
+| R67 | "Our subsequent derivations will show that this is the equilibrium state of the population under random mating ($\rho_y = 0 $)." | L1645 | A37 | S113, S123 | sym (`eq:gamma-eq` at `\rho_y = 0` gives `2\beta/(1+1) = \beta`, `eq:D-eq` gives 0) and sim (`rm`, late generations) | derivable | confirmed |
+| R68 | `fig:am-offspring` caption: each offspring allele's self-loop `\tfrac12 p_k q_k` "is its segregation variance, Equation~\eqref{eq:seg-var-allele} evaluated at $D^{(0)}_{k/k} = 0$"; transmission edges of `\tfrac12` | L1688-L1692 | A14, A15, A35 | S55, S115, S121 | sim (R61 at `t = 0`) and sym | derivable (`x_perp_var`) | confirmed |
+| R69 | `D^{(1)}_{kl} = 0 \qquad (k \neq l)` | `eq:D-gen1-gametic` L1698-L1701 | A35, A14, A15 | S111 | sim at `t = 1` (site pairs, against 0) | derivable (G20 not needed) | confirmed (`\tfrac14(D^{(0)}_{kl} + D^{(0)}_{k/l})\cdot 2 = 0`; the residual terms vanish because `T` at `k` and `l` are independent) |
+| R70 | four chains, each `\tfrac{p_kq_kp_lq_l\beta_k\beta_l\rho_y}{4\VYo}`; `D^{(1)}_{k/l} = \frac{p_k q_k \beta_k\, p_l q_l \beta_l\, \rho_y}{\VYo} = p_k q_k\, p_l q_l\,\frac{\beta_k\beta_l}{\VAo}\,\rhogo` | L1703-L1723, `eq:D-gen1` | A33, I5, I15, A35, A14, A15, A24; `eq:rhog-t` at `t = 0` for the second form; `\VAo` genic (C5) | S110, S104, S108 | sim (regress `D^{(1)}_{k/l}` over site pairs on `p_kq_kp_lq_l\beta_k\beta_l`: slope `\rho_y/\VYo`) and sym | derivable (G20) | confirmed (`D^{(1)}_{k/l} = \tfrac14\Cov[x_{mk}, x_{pl}]`, the leg rule gives `4 p_kq_k\beta_k p_lq_l\beta_l\rho_y/\VYo`, and the residuals add nothing) |
+| R71 | `\gamma^{(1)}_k = \beta_k(1 + \tfrac12\rhogo)`; "Every variant's marginal effect size is inflated above its effect size by the same factor." | `eq:gamma-gen1` L1725-L1735 | R69, R70, A24; `\VAo` genic | S113 | sim (regress `\gamma^{(1)}` on `\beta`: slope `1 + \tfrac12\rhogo`) and sym | derivable (`gamma`; G20) | confirmed (`\frac{\rhogo}{\VAo}\sum_l p_lq_l\beta_l^2 = \tfrac12\rhogo`); numerically exact |
+| R72 | `tab:am-relatives-gen1`, 12 cells: rows "genotypes, $k = l$", "genotypes, $k \neq l$", "genetic values", "phenotypes" × columns self `(i,i)`, full siblings `(i,j)`, parent-offspring `(m,i)`, e.g. `\tfrac12\VAo(1 + \rhogo)` (full siblings, genetic values) and `\tfrac12\VAo(1 + \rho_y)` (parent-offspring, phenotypes). L1738: "Every entry there turns out to be its random-mating value plus a term proportional to $\rhogo$ (or $\rho_y$)". L1776: parent-offspring and full siblings "only differ at the phenotypic level" | L1737-L1776 | R70, R71, A33, I5, I15, A35, A14, A15, A2, A4 (the offspring's own `e`), A20 | S21, S6, S2, S88 | sim per relation (genotype rows by site and over site pairs; `g`, `y` rows scalar) and sym | partial: per-relation pair covariances exist (cross-generation pairs with `members=anchored`); the `k \neq l` rows need a site-pair statistic across two individuals (as R52); G20 | confirmed all 12: self `2(D_{kk} + D_{k/k})`; full siblings `\tfrac14(\Var x_m + \Var x_p + 2\Cov[x_m, x_p])`; parent-offspring `\tfrac12\Var x_m + \tfrac12\Cov[x_m, x_p]`; phenotypes add `\Cov[e_m, g_i]` for parent-offspring only |
+| R73 | `\Cov[y_m, y_i] = \Cov[g_m, g_i] + \Cov[e_m, g_i] = \tfrac12\VAo + \frac{\rho_y (\VAo)^2}{2\VYo} + \frac{\rho_y\VAo V_E}{2\VYo} = \tfrac12\VAo(1+\rho_y)`, "where the last step uses $\VYo = \VAo + V_E$"; L1787: the parent's environment correlates with the offspring's genetic value | L1776-L1787 | R53, A33, I5, A14, A2, A4 | S2, S6, S7 | sim (mother-offspring and father-offspring; `\Cov[e_m, g_i]` on its own) | derivable (`cov(e[i], g[j]; pairs=parent_offspring)`) | confirmed (`\Cov[e_m, g_i] = \tfrac12\Cov[e_m, g_p] = \tfrac12\VAo V_E\rho_y/\VYo`). It contradicts A3 and A25 for parent-offspring pairs (E3, C12) |
+| R74 | `fig:am-reduced` caption: "No bidirected edge joins two alleles on the same gamete because $D^{(1)}_{kl} = 0$"; the cross-gamete edges carry `D^{(1)}_{k/l}`; "The co-path still carries the correlation $\rho_y$, but contributes $\rho_y/V_Y^{(1)}$, since $V_Y$ has grown." | L1798-L1808 | R69, R70 | S118 | sym (`check_am_compounding`); its content is R69, R70 and R75 | n/a (figure) | consistent |
+| R75 | `D^{(t+1)}_{k/l} = \frac{\rho_y}{\VYt}\; p_k q_k \gamma^{(t)}_k\; p_l q_l \gamma^{(t)}_l`; "Setting $t=0$ recovers Equation~\eqref{eq:D-gen1}" | `eq:D-nongametic-recursion` L1811-L1818 | A33, I5 (the leg rule in every generation), I15, A14, A15, A24, I6 | S110, S113 | sim per generation (site pairs: slope `\rho_y/\VYt` on `p_kq_k\gamma_k p_lq_l\gamma_l`) and sym | derivable (`D_matrix`, `gamma`; G20) | confirmed (`\tfrac14\Cov[x_{mk}, x_{pl}]` with `\Cov[x_{mk}, y_m] = 2p_kq_k\gamma^{(t)}_k`) |
+| R76 | `D^{(t+1)}_{kl} = \tfrac14 \Cov[x_{ik}, x_{il}] = \tfrac12(D^{(t)}_{kl} + D^{(t)}_{k/l}) \quad (k \neq l)`, "where $i$ is the generation-$t$ parent" (clash 12); the interpretation (L1836-L1837) and the `k = l` exception (L1838) | `eq:D-gametic-recursion` L1820-L1838 | A14, A15, I6 | S111 | sim (site pairs, `t+1` against `t`) and sym | derivable (G20) | confirmed (each of the four parental pairs has probability `\tfrac14`; the cross-gamete terms give `2D_{k/l}` under I6) |
+| R77 | `D^{(2)}_{kl} = \tfrac12 D^{(1)}_{k/l} = p_k q_k\, p_l q_l\, \beta_k\beta_l\,\rho_y/(2\VYo)` | L1840 | R69, R70, R76 | S111 | sim at `t = 2` (site pairs) | derivable | confirmed |
+| R78 | `p_k q_k\, \gamma^{(t+1)}_k = \sum_{l=1}^{M} \beta_l(D^{(t+1)}_{kl} + D^{(t+1)}_{k/l})`, split into across- and same-gamete sums | `eq:gamma-split` L1842-L1848 | as R57 | S113 | self (R57 at `t+1`, times `p_kq_k`) | yes, as R57 | a restatement of `eq:gamma-from-D` |
+| R79 | `\sum_{l} \beta_l\,D^{(t+1)}_{k/l} = \frac{\rho_y}{\VYt} p_k q_k \gamma^{(t)}_k \sum_l \beta_l p_l q_l \gamma^{(t)}_l = \tfrac12\rhogt\, p_k q_k \gamma^{(t)}_k` | `eq:gamma-part-across` L1849-L1857 | R75, R58, R60 | S110, S113 | sim per site (`D_nongametic_beta` at `t+1` on `p_kq_k\gamma^{(t)}_k`: slope `\tfrac12\rhogt`) | derivable (G20) | confirmed (`\sum_l\beta_lp_lq_l\gamma_l = \VAt/2`) |
+| R80 | `\sum_{l} \beta_l\,D^{(t+1)}_{kl} = \tfrac12\,p_k q_k \gamma^{(t)}_k + \tfrac12\,\beta_k(p_k q_k - D^{(t)}_{k/k})` | `eq:gamma-part-same` L1859-L1870 | R76, R56, R57 | S111, S113 | sim per site (`D_gametic_beta`) | derivable (G20) | confirmed (add and subtract the `l = k` term of the recursion) |
+| R81 | `\gamma^{(t+1)}_k = \tfrac12(1 + \rhogt)\gamma^{(t)}_k + \frac{\beta_k}{p_k q_k}\tfrac12(p_k q_k - D^{(t)}_{k/k})`, the last factor being `\Var[x^{\perp(u)\;(t+1)}_{ik}]`; "Under random mating $\rhogt = 0$ and only the $1$ remains" | `eq:gamma-recursion` L1871-L1884 | R79, R80, R61 | S113, S115 | sim per site per generation and sym | derivable (G20) | confirmed; numerically exact |
+| R82 | `eq:gamma-closed` (the second-order closed form in `\beta`, `p`, `\rho_y`, `V_E` and the two previous `\gamma`), "with $\gamma^{(t)}_k = \beta_k$ for every $t \leq 0$" | L1890-L1899 | R81, R60, R58, R59, R75 at `t-1` | S113 | sym (iterate against the exact recursion) and sim | derivable (G20) | **confirmed for `t \geq 1` only; wrong at `t = 0` with the stated start (C8)** |
+| R83 | "autonomous second-order difference equation", "\emph{nonlinear}"; "The leading factor $\tfrac12\big(1 + \rhogt\big)$ is less than one whenever $\rhogt < 1$, which makes the update a contraction near such a point, so the approach to it is geometric rather than oscillatory or divergent" | L1901-L1904 | R82 | S122 | qual (operational: the distance to the fixed point shrinks by a roughly constant factor per generation; sym by iteration, sim by a log-linear fit of `\|\VAt - \VAeq\|`) | derivable | plausible, not a proof: the update's derivative also acts through `\VAt` in `\rhogt` and through the second-order term. psgs `am_trajectory` shrinks the gap by about 0.7 per generation, between `\tfrac12(1+\rhogeq) \approx 0.65` and 1 |
+| R84 | `tab:am-recursion`: 9 rows (`\gamma`, `D_{k/l}`, `D_{kl}`; `\Var[x_{ik}]`, segregation variance, `\VAt`, `\VYt`, `\hsqt`, `\rhogt`) × 3 columns (`t \leq 0`, `t = 1`, general `t`), and its caption | L1906-L1965 | R58-R62, R65, R66, R69-R71, R75, R76, R81 | S107, S110, S111, S113-S115 | sim per generation and sym | derivable (G20) | every cell confirmed, e.g. at `t = 1`: `\Var[x_{ik}] = 2p_kq_k + 2(p_kq_k\beta_k)^2\rhogo/\VAo`, segregation variance `\tfrac12p_kq_k - (p_kq_k\beta_k)^2\rhogo/(2\VAo)`, `V_A^{(1)} = \VAo(1+\tfrac12\rhogo)`. Readings: the `t \leq 0` cell of `\rhogt` holds at `t = 0` only (V23); the caption's "only $\gamma$ is a recursion" against "the three recursions" (Q4) |
+| R85 | `eq:gamma-eq-quadratic`: with `D^{(\mathrm{eq})}_{k/k} = \mueq(p_k q_k \gamma^{(\mathrm{eq})}_k)^2`, `0 = \mueq\, p_k q_k\,\beta_k (\gamma^{(\mathrm{eq})}_k)^2 + (1-\rhogeq) \gamma^{(\mathrm{eq})}_k - \beta_k` | L1976-L1987 | A37, R81, R75 | S113, S123, S124 | sim (equilibrium window) and sym | no (G19) | confirmed |
+| R86 | `eq:gamma-eq`: the root `\frac{-(1-\rhogeq) \pm \sqrt{\cdots}}{2\mueq p_k q_k\beta_k} = \frac{2\beta_k}{(1-\rhogeq) + \sqrt{(1-\rhogeq)^2 + 4\mueq p_k q_k\beta_k^2}}`; "Only the positive root is admissible" | L1989-L1999 | R85 | as R85 | sim (per-site regression over the window) and sym | no (G19) | confirmed (rationalized root; the other root has the sign opposite to `\beta_k` and diverges as `\mueq \to 0`); numerically exact |
+| R87 | `eq:Me-bound`: `\frac{2 p_k q_k \beta_k^2}{\VAo} \leq \frac{1}{\sqrt{M_e}}` for every `k`; "$M_e = M$ when all variants explain the same share of the additive variance" | L2006, L2010-L2016 | `eq:Me-def` | S125 | self (any effects: the largest share against `M_e^{-1/2}`) | derivable (`M_e`, `beta_std`) | confirmed. The "smaller by a factor of three" than O'Connor et al. (L2006) is a literature claim, not checkable here (Q5) |
+| R88 | A40's statement and its justification identity `\frac{4\mueq p_k q_k\beta_k^2}{(1-\rhogeq)^2} = \frac{2\rhogeq}{1-\rhogeq}\cdot\frac{2p_kq_k\beta_k^2}{\VAo}` (given A41) | `eq:gamma-eq-approx` L2025-L2040 | A37-A41 | S113, S123-S125 | sim (A40's derived check) and sym | no (G19) | confirmed |
+| R89 | `eq:VA-eq-exact`: `\VAeq = \sum_k\sum_l \beta_k\beta_l \Cov[x_{ik}, x_{il}] = \cdots = \frac{\VAo - 2\sum_k \beta_k^2 D^{(\mathrm{eq})}_{k/k}}{1-\rhogeq}` | L2041-L2059 | A37, R75, R96, R58, R60, R55 | S123 | sim (exact claim over the window; A37 must hold to the tolerance) | partial: `theory.am.predict_VA_eq_exact(VA_0, sum_beta2_a, rho_g)`, and the bundle's `sum_beta2_a` is `sum(beta**2 * D_nongametic)`, v2's sum; G19 | confirmed; numerically exact |
+| R90 | "half of this numerator, $\tfrac12\big(\VAo - 2\sum_k \beta_k^2 D^{(\mathrm{eq})}_{k/k}\big)$, will come up again as the variance of the deviation of offspring genetic values from their parents' average" | L2061 | A14, A15 | S57 | sim (`segregation_variance` against half the numerator) | yes (`segregation_variance`; `theory.am.predict_seg_var_exact`) | confirmed, and it holds in every generation: `\Var[g^{\perp\,(t+1)}] = \sum_k\beta_k^2(p_kq_k - D^{(t)}_{k/k})`, since the residuals at different sites and of the two meioses are uncorrelated (A15). The subsection it points to (`sec:am-g-inheritance`) is still empty |
+| R91 | `eq:VA-eq-drag`: `2\sum_k \beta_k^2 D^{(\mathrm{eq})}_{k/k} = 2\mueq\sum_k\beta_k^2(p_kq_k\gamma^{(\mathrm{eq})}_k)^2 \approx \cdots = \frac{\rhogeq}{2\VAo(1-\rhogeq)}\sum_k(2p_kq_k\beta_k^2)^2`; L2073: "the error in this discarded term is guaranteed to be smaller than the error in the term we are approximating" | L2062-L2074 | A40, A41 (to size the term), R75 | S123-S125 | sim and sym | no (G19) | algebra confirmed; the "guaranteed" sentence is not shown (Q3) |
+| R92 | `eq:VA-eq-correction`: `\VAeq \approx \frac{\VAo}{1-\rhogeq}[1 - \frac{\rhogeq}{2(1-\rhogeq)}\cdot\frac{\sum_k (2 p_k q_k \beta_k^2)^2}{(\VAo)^2}]`; "The last factor [...] is exactly $1/M_e$" | L2075-L2079 | R89, R91, A40 | S123, S125 | sim | partial: `theory.am.predict_VA_eq_corrected`; G19 | confirmed; relative error -1.4e-5 (200 variants) and -7.9e-3 (5 variants) |
+| R93 | A41's statement `\VAeq = \frac{\VAo}{1-\rhogeq}` (`eq:VA-eq`); "dropping the term \emph{overstates} $\VAeq$" | L2081-L2090 | A37-A41 | S123 | sim (A41's derived check, with `error_scale` and sign) | partial: `theory.am.predict_VA_eq`; G19 | confirmed (overstatement 0.00266 against a predicted 0.00267) |
+| R94 | `eq:hsq-eq`: `\hsqeq = \frac{\VAeq}{\VAeq + V_E} = \frac{\VAo}{\VAo + (1-\rhogeq)V_E} = \frac{\hsqo}{1 - \rhogeq(1-\hsqo)}` | L2092-L2101 | A41, A2, I8 | S123 | sim | partial: `theory.am.predict_h2_eq`; G19 | confirmed (the first two equalities exact, the rest through A41; written `=`, C10) |
+| R95 | `eq:rhog-quadratic`, `eq:rhog-eq`: `\rhogeq = \frac{1 - \sqrt{1 - 4\rho_y\hsqo(1-\hsqo)}}{2(1-\hsqo)}`; "The negative root is the admissible one and the discriminant is never negative." | L2103-L2116 | R94 (A41), R60 | S104, S123 | sim and sym | partial: `theory.am.predict_rho_g_eq`; G19 | confirmed: the discriminant is non-negative because `4\rho_y h(1-h) \leq 1` for `\|\rho_y\| \leq 1`; the "−" root is 0 at `\rho_y = 0` |
+| R96 | `eq:D-eq-gametic`: `D^{(\mathrm{eq})}_{kl} = D^{(\mathrm{eq})}_{k/l} \quad (k \neq l)`; "at equilibrium, the covariance between alleles on the same gamete vs opposite gametes is the same" | L2117-L2126 | A37, R76 | S110, S111, S123 | sim (site pairs over the window) | no (G19) | confirmed (exact; numerically 1e-19) |
+| R97 | `eq:D-eq`: `D^{(\mathrm{eq})}_{k/l} = \mueq p_kq_k\gamma^{(\mathrm{eq})}_k p_lq_l\gamma^{(\mathrm{eq})}_l \approx \cdots = \frac{p_kq_k\beta_k\, p_lq_l\beta_l}{\VAo}\cdot\frac{\rhogeq}{1-\rhogeq}` | L2127-L2136 | R75 at equilibrium, A40, A41 | S110, S123 | sim (site pairs: slope `\rhogeq/(\VAo(1-\rhogeq))`) | no (G19) | confirmed; largest relative error over site pairs 1.1% (200 variants) and 8.2% (5 variants) |
+| R98 | `eq:covx-eq`: `\Cov[x_{ik}, x_{il}] = 4D^{(\mathrm{eq})}_{k/l} = \frac{4 p_kq_k\beta_k\, p_lq_l\beta_l}{\VAo}\cdot\frac{\rhogeq}{1-\rhogeq} \quad (k \neq l)` | L2137-L2140 | R96, R97, R55 | S21, S123 | sim (site pairs) | no (G19) | confirmed (the first equality exact, the second inherits R97's `≈`; written `=`, C10) |
+| R99 | A37's related text: equilibrium "reached after roughly six to ten generations \citep{Sunde2024NatComm}" | L1974 | A37 | S123 | qual (operational: the first generation at which the no-trend check holds) | derivable over generations | theory at `h^2_0 = 0.5`, `r = 0.5`: `V_A` within 3.5% of equilibrium at `t = 6` and 0.9% at `t = 10`, consistent with "roughly" |
+
+#### 6.4.4 Counts for 6.4
+
+- **New**: 35 results (R65-R99) and 1 definition label (`eq:Me-def`).
+- **Changed existing results**: 8 rows of 6.4.1.
+  - 3 removed (R49, R51, R54) and 2 rewritten (R52, R53).
+  - 1 moved (R50).
+  - 1 with an ambiguous anchor (R59) and 1 with a scope problem (R63).
+- **By kind** (first listed): sim 28 (R65, R66, R68-R73, R75-R77, R79-R81, R84-R86, R88-R98),
+  sym 3 (R67, R74, R82), self 2 (R78, R87), qual 2 (R83, R99).
+- **By psgs status**:
+  - yes 3 (R66, R78, R90);
+  - derivable 18 (R65, R67-R71, R73, R75-R77, R79-R84, R87, R99), 10 of them (R70, R71,
+    R73, R75, R76, R79-R82, R84) needing G20 to put two generations in one claim;
+  - partial 6 (R72, R89, R92-R95);
+  - no 7 (R85, R86, R88, R91, R96-R98, all G19);
+  - n/a 1 (R74).
+- **Totals**: 96 results in force (R1-R99 less the 3 removed) and 42 definition labels.
+
+### 6.5 Existing verification code (Part 4 continued)
+
+`simulation/` is unchanged (v1-era).
+
+`figures/make_figures.py` gained 453 lines at 4bfcd8a: two path-model builders
+(`am_offspring`, `am_reduced`) and three checks.
+
+| Check | v2 items asserted | Inventory rows |
+|---|---|---|
+| `check_am_offspring` | `eq:D-gen1` and its four-chain derivation, `eq:D-gen1-gametic`, `eq:gamma-gen1`, every entry of `tab:am-relatives-gen1`, the parent-offspring phenotype decomposition | R69-R73 |
+| `check_am_compounding` | `eq:D-nongametic-recursion`, `eq:D-gametic-recursion`, `eq:gamma-recursion` one generation on, and `fig:am-reduced`'s claim that segregation keeps the offspring allele variance at `p_k q_k` | R74-R76, R81 |
+| `check_am_dynamics_numeric` | exact allele-level recursion over 400 generations against `eq:gamma-recursion`, `eq:gamma-closed` (**from `t = 1` only**, C8), `eq:gamma-eq` (exact), `eq:VA-eq-exact`, `eq:D-eq-gametic`; `eq:VA-eq`, `eq:rhog-eq` and `eq:gamma-eq-approx` within a few times their stated errors | R81, R82 (partly), R86, R88, R89, R93, R95, R96 |
+
+Two stale points in that script:
+- The docstring of `check_am_dynamics_numeric` lists `eq:D-eq`, but the code has no assertion on
+  it.
+- `check_am_pair` still asserts the removed `tab:am-pair-within`, `tab:am-pair-between` and
+  Result 3 against the diagram. It is harmless, but it now checks text the document no longer
+  has.
+
+**Symbolic coverage of the new rows**: 16 of 35 (R69-R76, R81, R82, R86, R88, R89, R93, R95, R96;
+R82 only for `t >= 1`). Not covered: R65-R68, R77-R80, R83-R85, R87, R90-R92, R94, R97-R99 (19).
+No new row has a simulation check in psgw.
+
+### 6.6 Gaps and readings (Part 5 continued)
+
+#### 6.6.1 psgs gaps (G)
+
+| ID | Missing | Needed by | Notes |
+|---|---|---|---|
+| G16 (changed, 4bfcd8a) | (Reverse gap, narrowed) v2 now contains `eq:rhog-eq`, `eq:VA-eq`, `eq:VA-eq-exact`, `eq:VA-eq-correction`, `eq:hsq-eq`, `eq:Me-def` under the same labels `theory.am` cites, and the recursion under new labels | `theory.am`, `cohort/measure.py`, `compare_to_theory` | Still to re-point: `am_trajectory`'s docstring cites v1's `eq:c-recursion`, `eq:VA-from-as` and "Table as-recursion", whose v2 counterparts are `eq:gamma-recursion`, `eq:VA-from-gamma` and `tab:am-recursion`. `predict_VA_eq_exact` describes `a_kk` as standardized, while the bundle passes `sum(beta**2 * D_nongametic)`, which is v2's `\sum_k\beta_k^2 D_{k/k}`, so the docstring needs the v2 wording. Still absent from v2: `eq:g-seg-var` (pointed to by R90, `sec:am-g-inheritance` empty), `eq:chain-weight`, `eq:proband-correction`, `eq:path-product`, `tab:relationship-classes` |
+| G17 (4bfcd8a) | The sync tool (`checks/core/texdoc.py`) does not understand the revision markup. It should blank `\begin{removed}...\end{removed}` and `\remove{...}` (deleted text) and unwrap `\add{...}` (inserted text kept, wrapper dropped), so that anchors are written against the accepted text | A36, C11; every quote through an `\add{}` | Small change beside the existing note blanking (`NOTE_COMMANDS`). Until then the translation carries a `status: skip` entry for Unlinked |
+| G18 (4bfcd8a) | `texdoc.FLOAT_ENVS` lacks `sidewaysfigure` (and `sidewaystable`) | R68, R74 | `fig:am-offspring` and `fig:am-reduced` are invisible to the coverage count and cannot be label anchors. One-line fix |
+| G19 (4bfcd8a) | The equilibrium window of design 4.5 (`equilibrium: {from: t}` on a scenario, `on: {generation: eq}` for `(eq)` symbols, and the automatic no-trend check) is not implemented: the engine has no `eq` generation | A37, R85-R98, S123, S124 | The `(eq)` symbols of the translation are `to_do` for this reason |
+| G20 (4bfcd8a) | Per-symbol measurement generations (`on_symbol`, design 5.8) are not implemented | R70-R72, R75-R84 and the old R63 | Every compounding result relates generation `t+1` to generation-`t` parameters. Today a claim has one `on` |
+
+#### 6.6.2 Readings and questions for the user (V, Q)
+
+| ID | What is vague | Where | Options (my reading first) |
+|---|---|---|---|
+| V16 (4bfcd8a) | What is the document's `t = 0`? L1630 says "We begin at the founder generation, $t=0$", and A35 says the founders are in HWE and LE ("founders descend from many generations of random mating"). L1498 says "starting with a randomly-mating population that then switches to primary assortative mating at generation $t=0$" (I11). In psgs, `am_from_rm` puts `t = 0` at absolute generation 2, after two generations of random mating, so its `t = 0` generation is not psgs's founders and is in equilibrium only up to drift and finite-sample LD. Section 1.6 also calls the baseline generation `t_B` "founders" (clash 13) | A35, S120, I11, `scenarios.yaml` | (a) **My reading:** document founders = psgs founders: `generation_origin: {generation: 0}` with assortment from the first mating. A35 then holds by construction (independent founders, unlinked genome), and I11 is read as "the founders' ancestors mated at random". (b) Keep the random-mating burn-in and judge A35 by its derived check at `t = 0` |
+| V17 (4bfcd8a) | "Throughout this section, assume all quantities are their expectations conditioned on $\Pinfo$ and $\bbeta$" (I14): is "this section" `sec:am-dynamics` (the subsection it sits in) or all of `sec:am`? | L1511-L1513 | Scope I14 until the end of `sec:am` (Section 3.3 will speak about relatives "given the path"). Either way, the reading for checks stays `expectation: within_population` |
+| V18 (4bfcd8a) | The "breaks" sentences that D-0034 turned into mates-only revocations are gone (E1, E2), while the text still states the violating covariances for mates (L1675) and now for parent-offspring pairs (L1787, E3) | A3, A4, A25, C12 | (a) **My reading:** keep the partial revocations, anchored at the sentences that state the covariances: for mates at L1675 (A3, A25, A4) and for parent-offspring at L1787 (A3, A25), provisional until the user writes explicit statements. This is D-0034's intent ("likely their ancestors" too). (b) Drop them: the boxes stay in force for those pairs, and every assortative claim rests on an assumption that is expected to be violated |
+| V19 (4bfcd8a) | `\toself{I haven't fully revised the next two sections}` (L1789): how should findings in Compounding and Equilibrium be reported? | E7, C8 | Mark those entries `provisional: "unrevised (L1789)"`, and report C8 as a finding for the user's revision, not as a verified error of a finished section |
+| V20 (4bfcd8a) | `=` against `≈` in displays derived from A40 or A41 (C10) | R93-R95, R97, R98 | Treat them as `≈` (5%, with A41's `error_scale`), and say so in each entry's note |
+| V21 (4bfcd8a) | "$M_e \gg 1$" and "$1 - \rhogeq$ is not close to zero" have no thresholds | A38, A39 | As for Large-Ne (V7): sensitivity sweeps, over the number of causal sites for A38 and over `r` for A39, with A40 and A41 as targets |
+| V22 (4bfcd8a) | When is a simulated population at equilibrium (A37)? | A37, R85-R98 | A window from `t = 12` (theory: `V_A` within 0.4%). The full `am_from_rm` profile then needs about 16-20 assortative generations; it has 10 today |
+| V23 (4bfcd8a) | `tab:am-recursion`'s "$t \leq 0$" column: `\gamma` and `D` take those values at every `t \leq 0`, but the `\rhogt` cell (`\rho_y\hsqo`) holds at `t = 0` only (`\rho_g^{(t)} = 0` for `t < 0`). The segregation-variance row is labeled `x^{\perp(u)\;(t+1)}` while the caption says each column gives "that generation's own value" | R84 | Read column `t` of that row as the residual of generation `t+1` in terms of generation-`t` quantities, and the `\rhogt` cell of the first column as `t = 0` |
+| Q3 (4bfcd8a) | "the error in this discarded term is guaranteed to be smaller than the error in the term we are approximating" (L2073): not shown | R91, A40 | Numerically consistent (the `eq:VA-eq-correction` residual is 1.4e-5 against `eq:VA-eq`'s 2.7e-3), but not a proof. Ask whether the user wants it checked or reworded |
+| Q4 (4bfcd8a) | The caption of `tab:am-recursion` says "only $\gamma$ is a recursion the others do not feed: the two disequilibrium coefficients are read off it", and also "The three recursions therefore reach back to $t-1$". `D^{(t)}_{kl}` follows its own recursion (`eq:D-gametic-recursion`) | R84 | `D^{(t)}_{kl}` is read off the history of `\gamma` (`\sum_{s<t}2^{-(t-s)}D^{(s)}_{k/l}`), so the sentence is loose rather than wrong; wording only |
+| Q5 (4bfcd8a) | "ours is smaller by a factor of three" than O'Connor et al.'s `M_e` (L2006) | R87 | A literature claim; listed as not checkable |
+
+### 6.7 Possible document errors and loose statements
+
+In order of weight. None was edited.
+
+1. **`eq:gamma-closed` and its start (C8).** With "$\gamma^{(t)}_k = \beta_k$ for every $t \leq
+   0$" (L1899), the closed form gives the wrong `\gamma^{(1)}`. The error per site is
+   `-\rho_y p_kq_k\beta_k^3/(2\VYo)`, which is `-\tfrac12\rhogo\beta_k \cdot p_kq_k\beta_k^2/\VAo`,
+   of the order of `\rhogo\beta_k/\sqrt{M_e}`. The `tab:am-recursion` caption repeats the claim.
+   It holds from `t = 1`. Verified with the exact recursion (machine precision from `t = 1`; at
+   `t = 0` the error equals the predicted term), and the figure script's own check starts at
+   `t = 1`.
+2. **`=` after approximations (C10)** in `eq:VA-eq`, `eq:hsq-eq`, `eq:rhog-quadratic`,
+   `eq:rhog-eq`, `eq:D-eq` and `eq:covx-eq`, against the document's own rule (L50-L52).
+3. **Stated covariances against boxes still in force (C12)**, now that the "breaks" sentences are
+   gone (L1675, L1787).
+4. **AM-equilibrium has no end (C9)**: by the rule it applies to the first-generation caption in
+   Appendix B.
+5. **Loose sentences**: L2073 "guaranteed" (Q3); the `tab:am-recursion` caption (Q4); the
+   segregation-variance row label against "that generation's own value" (V23); the contraction
+   argument (R83) is heuristic.
+6. **Notation**: `j` as a site index (clash 11); `i` as the parent in `eq:D-gametic-recursion`
+   (clash 12); v1's `B` inside the deleted Unlinked box.
+7. **Revision scaffolding** left in the source (C11): 20 `\add`, 8 `\remove` and one `removed`
+   block. This is expected while the revision is open (L1789).
+
+### 6.8 Updated summary of counts
+
+| Category | f0d1518 | 4bfcd8a |
+|---|---|---|
+| Symbols and terms in force | 119 (S1-S119), 10 clashes | 125 (S1-S125), 13 clashes |
+| Boxes in the source | 34 (31 assumptions, 3 approximations) | 41: 40 not deleted (35 assumptions, 5 approximations) plus 1 deleted (A36) |
+| by primary type (not deleted) | S 27, D 6, Sens 1 | S 28, D 9, Sens 3 |
+| Explicit end-of-scope events | 2 | 2. The 3 "breaks" partial ends are gone; 9 scope events at 4bfcd8a (E1-E9) |
+| Implicit assumptions / unboxed `≈` steps | 13 / 8 | 13 (I1, I3-I11, I13-I15) / 14 |
+| Conflicts | 7 (C1-C7) | 12 (C1-C12) |
+| Results | 64 (R1-R64) and 41 definition labels | 96 in the text (R1-R99 less R49, R51, R54) and 42 definition labels |
+| New results by kind | | sim 28, sym 3, self 2, qual 2 |
+| New results by psgs status | | yes 3, derivable 18, partial 6, no 7, n/a 1 |
+| Symbolic coverage in `make_figures.py` | 20 rows | 20 - 3 removed (R49, R51, R54) + 16 new = 33 |
+| psgs gaps / decisions | G1-G16 / V1-V15, Q1-Q2 | G1-G20 (G16 narrowed) / V1-V23, Q1-Q5 |
+| Sync findings (translation at `c5f1dbc` against 4bfcd8a) | 0 errors, 0 warnings, 14 notes | 21 errors, 35 warnings, 9 notes (65) |
+
+---
+
+## Part 7. Translation work list for 4bfcd8a
+
+This is the work for the follow-up task that updates psgw `verification` (`c5f1dbc`) to
+4bfcd8a. It is ordered by dependency: each step needs only the steps above it. File names are
+those of `writeups/statistical_genetics/relative_covariance/verification/`. "W" items are
+translation edits; "P" items are psgs changes that some W items wait for. Readings the user has
+not ruled on (V16-V23, Q3-Q5) are written in as the defaults below and marked `provisional`, so a
+ruling changes one line.
+
+**Size**: 106 entry-level translation edits in five files, plus 4 psgs packages (P1-P4) and a
+verification step.
+- `document.yaml`: 3.
+- `symbols.yaml`: 11.
+- `assumptions.yaml`: 17.
+- `claims.yaml`: 12 removals, 6 changes, 48 new claims, 5 skips, 1 definition (72).
+- `scenarios.yaml`: 3.
+- psgs: 4 packages.
+
+### Step 0. psgs preconditions (popstatgensim; can run in parallel with steps 1-3)
+
+- **P1 (G17).** `texdoc.py`: blank `removed` blocks and `\remove{}`, and unwrap `\add{}`. Add a
+  test with a box inside `removed`.
+- **P2 (G18).** Add `sidewaysfigure` and `sidewaystable` to `FLOAT_ENVS`, with a test.
+- **P3 (G20).** `on_symbol` per claim (design 5.8): generations as `t`, `t+1`, `t-1` per symbol.
+  The compounding claims need it.
+- **P4 (G19).** The equilibrium window: a scenario's `equilibrium: {from}`, `on: {generation: eq}`,
+  and the automatic no-trend check. The equilibrium claims need it.
+- Without P1 and P2 the sync keeps one coverage warning (Unlinked) and cannot anchor the two
+  sideways figures. Without P3 and P4 the corresponding claims are written now with `status:
+  todo` and a reason naming the package.
+
+### Step 1. `document.yaml` (3)
+
+1. Add the conventions:
+   - `document_time: founders` (V16, option a);
+   - `approx_after_approximation: approx` (V20);
+   - `section3_expectation: within_population` (V17), with a comment that points to I14.
+2. `notes:`
+   - Founder-equilibrium: how psgs's founders satisfy it.
+   - Env-indep, rewritten: the "breaking" sentence is gone (E2), and the entry follows V18.
+3. `relation_sets`: `nuclear_family_gen1: [self, full_siblings, parent_offspring]` for
+   `tab:am-relatives-gen1` (or use psgs's `nuclear_family` if it is exactly these).
+
+### Step 2. `symbols.yaml` (11)
+
+1. Add `M_e` (S125): `tex: 'M_e'`, `psgs: M_e`.
+2. Add `\mueq` (S124): `define: '\rho_y / \VYeq'`, with the comment that it is S118 at equilibrium.
+3. The `(eq)` symbols `\rhogeq`, `\VAeq`, `\VYeq` and `\hsqeq`:
+   - Once P4 lands, remove these four `to_do` entries. The generation templates (`\rhogt`,
+     `\VAt`, `\VYt`, `\hsqt`) then match them with the literal `\mathrm{eq}`, and `on:
+     {generation: eq}` follows.
+   - Until then, rewrite their notes ("not yet in the v2 text" is no longer true: L1977-L2140).
+   - Counts as 4 edits.
+4. `\hsqt`, `\hsqo`: replace `to_do` with `define: '\VAt / \VYt'` and `define: '\VAo / \VYo'`
+   (design 5.2 prefers `define`; `eq:hsq-eq` and `eq:rhog-eq` use them). `\mu`: `define: '\rho_y
+   / V_Y'`. Counts as 3 edits.
+5. `\gamma^{(t)}_{k}` and `D^{(t)}_{\cdot}`: notes on the literal generations `0`, `1`, `2`, the
+   offsets `t\pm1`, and `\mathrm{eq}` (counts as 1).
+6. Add clash notes 11 (`j` as a site index in `eq:gamma-closed`) and 12 (`i` as the parent in
+   `eq:D-gametic-recursion`) where `p`, `\gamma` and `x` are declared (counts as 1).
+
+### Step 3. `assumptions.yaml` (17)
+
+Removals and replacements first, because claims cite these ids.
+
+1. **I2**: remove the entry. Its checks move to `box: Founder-equilibrium` (3.4).
+2. **I12**: remove the entry (withdrawn at 4bfcd8a, E5).
+3. **Unlinked**: add `box: Unlinked`, `status: skip`, `reason: 'inside a removed block (tracked
+   deletion, tex/config.sty); never in force; content is Independent-assortment'`. Drop the entry
+   once P1 lands.
+4. **Founder-equilibrium** (A35), new.
+   - `structural: {all: [{named: founders.in_equilibrium}, {named: genome.is_unlinked}]}`.
+   - `path_model: assumed`.
+   - `derived`, all at `{generation: 0}`: I2's two checks, plus the off-diagonal `D^{(0)}_{kl}`
+     and `D^{(0)}_{k/l}` on a sample of sites.
+   - `decided_by: structural` under V16 option a.
+5. **AM-equilibrium** (A37), new: `derived` is the no-trend check over the window; `sensitivity`
+   is the window start; `status: todo` until P4; `provisional` (V19, V22).
+6. **Large-Me** (A38), new.
+   - `justifies: [Uniform-inflation, VA-inflation]`.
+   - `derived`: report `M_e`.
+   - `sensitivity`: `population.genome.n_sites` over about [20, 50, 100, 200, 2000], targets
+     `Uniform-inflation.derived`, `VA-inflation.derived`.
+   - `provisional` (V19, V21). Its displays `eq:Me-def` and `eq:Me-bound` are covered by the box
+     entry.
+7. **Moderate-AM** (A39), new.
+   - `justifies` as above.
+   - `derived`: `\rhogeq` measured.
+   - `sensitivity`: `schedule[-1].mating.assortment.r` over about [0.2, 0.5, 0.8, 0.95], same
+     targets.
+   - `provisional`.
+8. **Uniform-inflation** (A40), new.
+   - `kind: approximation`.
+   - `derived`: `gamma` at `eq` against `beta / (1 - rho_g_eq)` over sites, `aggregate:
+     regression`.
+   - `error_scale: '2*rho_g_eq/(1-rho_g_eq) * 2*p*q*beta**2 / V_A0'`.
+   - `status: todo` until P4; `provisional`.
+9. **VA-inflation** (A41), new.
+   - `kind: approximation`.
+   - `derived`: `V_A_eq` against `V_A0 / (1 - rho_g_eq)`, `relation: '≈'`.
+   - `error_scale: 'rho_g_eq/(2*(1-rho_g_eq)*M_e)'`, plus a sign check that the prediction
+     exceeds the measurement.
+   - `status: todo` until P4; `provisional`.
+10. **GE-indep-across**: re-anchor `partial_ends` for `[mates]` at `{quote: 'One mate''s
+    environment is correlated with the other''s genetic value and environmental value'}` (L1675).
+    Add a second partial end for `[parent_offspring]` at `{quote: 'causes the same
+    genetic-environmental value correlation to appear in parent-offspring pairs'}` (L1787). Mark
+    `provisional` (V18) and update the note.
+11. **GE-joint-indep-across**: the same two partial ends. Its relation-indexed derived checks
+    already cover both relations.
+12. **Env-indep**: re-anchor the mates' partial end at L1675 (same quote). No parent-offspring end:
+    the text states none, and the offspring's `e` is independent.
+13. **I5**: note that the leg rule is now used in every generation (L1814) as well as at `t = 0`.
+14. **I14**, new implicit: `quote: 'Throughout this section, assume all quantities are their
+    expectations conditioned on'`, `until: {section_end: 'sec:am'}` (V17), `path_model:
+    assumed`, and a note saying it is the within-population reading.
+15. **I15**, new implicit: `quote: 'We can trace chains between any two variables in order to
+    obtain their covariance.'` (L1665), with the statement of 6.3.4.
+    - `structural`: every individual mates, or `{named: mating.no_selection}`.
+    - `derived`: `\gamma` among mates against the whole generation.
+16. Header comment: update the counts to 40 boxes plus 1 deleted, and the implicit list to I1,
+    I3-I11, I13-I15.
+17. `expect:` for the new boxes in the scenarios built to break them (if 5.3 adds any): an
+    `am_few_sites` scenario is expected to violate Uniform-inflation and VA-inflation.
+
+### Step 4. `claims.yaml` (72)
+
+**4a. Removals (12)**, all stale:
+- `tab:am-pair-within` and its five sub-claims (6);
+- `tab:am-pair-between` and its three sub-claims (4);
+- `R54` and `R54/variant-sum` (2).
+
+**4b. Changes (6)**:
+1. `R52`: new quote at L1674. `lhs: '\Cov[\,x^{(u)}_{mk},\, x^{(v)}_{pl}\,]'`, `rhs: 'p_k
+   q_k\,p_l q_l\,\beta_k\beta_l\,\rho_y/\VYo'`, `for: {u: origins, v: origins, k: sites, l:
+   sites, t: generations}`, `rests_on: [Primary-AM, I5, I15, Founder-equilibrium]`. Add `R52/leg`
+   for `\Cov[\,x^{(u)}_{mk},\, y_m\,] = p_k q_k \gamma^{(0)}_k = p_k q_k \beta_k` (counted under
+   new).
+2. `R53`, `R53/environments`: new quotes without "\neq 0"; `rests_on` replaces I2 with
+   Founder-equilibrium and adds I15.
+3. `R59`: `near: 'eq:hsq-t'`.
+4. `eq:leg-rule`: `rests_on: [Primary-AM, I5, I15, Founder-equilibrium]`; update the note (the
+   tables it pointed to are gone).
+5. `fig:am-pair` (skip): new reason. The diagram's content is now `eq:leg-rule`, R52 and R53.
+6. `fig:path-diagram-example`: `scope_as_of: {section: 'sec:am-first-gen-offspring'}` (C9); and,
+   once P3 lands, `on_symbol` for the parents' `V_A`, `V_Y`, `rho_y` at `t = 0`, replacing the
+   note's workaround.
+
+**4c. New claims (48)**, in document order. Ids follow the file's rule (label, or `R<n>` for a
+quote). `rests_on` as in 6.4.3. Entries in `sec:am-compounding` and `sec:am-equilibrium` are
+`provisional` (V19).
+
+| # | id | anchor | form | status until P3/P4 |
+|---|---|---|---|---|
+| 1-2 | `eq:D-gen0`, `eq:D-gen0/nongametic` | label | `D^{(0)}_{kl} = 0` (k≠l) and `D^{(0)}_{k/l} = 0`, `aggregate: mean`, scale `p*q`, at `t = 0` | active |
+| 3 | `R66` | quote `$\gamma^{(0)}_k = \beta_k$` | regression over sites | active |
+| 4 | `R67` | quote L1645 | `methods: [symbolic]` (`\gamma^{eq}` at `\rho_y = 0`) and a simulation instance on `rm` | active |
+| 5 | `R52/leg` | quote L1674 | `\Cov[x^{(u)}_{mk}, y_m] = p_kq_k\beta_k`, regression | active |
+| 6 | `eq:D-gen1-gametic` | label | predicted zero over site pairs at `t = 1` | active |
+| 7-8 | `eq:D-gen1`, `eq:D-gen1/rhog` | label, `sides` [0,1] and [0,2] | site-pair regression at `t = 1` | todo (P3) |
+| 9 | `eq:gamma-gen1` | label, sides [0, last] | regression of `\gamma^{(1)}` on `\beta` | todo (P3) |
+| 10-21 | `tab:am-relatives-gen1/<row>-<column>` | label | 12 escape-hatch cells: self at `t = 1`; `full_siblings` at `t = 1`; `parent_offspring` with the parent at 0 and the offspring at 1 (`members=anchored`) | todo (P3) |
+| 22-23 | `R73`, `R73/e-g` | quote L1779-L1783, quote L1787 | `\Cov[y_m, y_i] = \tfrac12\VAo(1+\rho_y)` and `\Cov[e_m, g_i]` on `parent_offspring` | todo (P3) |
+| 24 | `eq:D-nongametic-recursion` | label | site-pair regression, `t+1` against `t` | todo (P3) |
+| 25 | `eq:D-gametic-recursion` | label | `individuals: {i: parent}` (clash 12) or the escape hatch | todo (P3) |
+| 26 | `R77` | quote L1840 | site pairs at `t = 2` | active |
+| 27 | `eq:gamma-part-across` | label | `D_nongametic_beta` against `\tfrac12\rhogt p q \gamma` | todo (P3) |
+| 28 | `eq:gamma-part-same` | label | `D_gametic_beta` | todo (P3) |
+| 29 | `eq:gamma-recursion` | label | regression per site | todo (P3) |
+| 30 | `eq:gamma-closed` | label | `generations: {from: 1}` (C8), with a note giving the `t = 0` finding | todo (P3) |
+| 31 | `R83` | quote L1904 | `kind: qualitative` (geometric approach) | active |
+| 32-37 | `tab:am-recursion/<cell>` | label | the six `t = 1` cells not already claimed: `\Var[x]`, segregation variance, `V_A`, `V_Y`, `h^2`, `\rho_g` | todo (P3) |
+| 38 | `eq:gamma-eq` | label, sides [0, last] | regression over sites over the window | todo (P4) |
+| 39-40 | `eq:Me-bound`, `R87` | label (inside A38), quote L2006 | `methods: [self]` | active |
+| 41 | `eq:VA-eq-exact` | label, sides [0, last] | over the window | todo (P4) |
+| 42 | `R90` | quote L2061 | `segregation_variance` against half the numerator. It holds in every generation, so it can be active now in `t` form | active |
+| 43 | `eq:VA-eq-drag` | label | `≈` | todo (P4) |
+| 44 | `eq:VA-eq-correction` | label | `≈` | todo (P4) |
+| 45 | `eq:hsq-eq` | label | `≈` (V20) | todo (P4) |
+| 46 | `eq:rhog-eq` | label | `≈` (V20) | todo (P4) |
+| 47 | `eq:D-eq-gametic` | label | site pairs over the window | todo (P4) |
+| 48 | `eq:covx-eq` | label | site pairs, `≈` (V20). `eq:D-eq` is claimed through it, or separately if preferred | todo (P4) |
+
+`eq:gamma-eq-approx` and `eq:VA-eq` sit inside A40 and A41 and are those entries' derived checks,
+so they get no separate claim. R99 is a note on AM-equilibrium, not a claim.
+
+**4d. Skips (5)**, `status: skip` with a reason:
+- `fig:am-offspring` and `fig:am-reduced` (path diagrams whose content is R61 at `t = 0`, R69,
+  R70 and R75), once P2 lands;
+- `eq:gamma-split` (R57 at `t+1`);
+- `eq:gamma-eq-quadratic` (carried by `eq:gamma-eq`);
+- `eq:rhog-quadratic` (carried by `eq:rhog-eq`).
+
+**4e. Definitions (1)**: add `eq:Me-def`. It is inside the Large-Me box, so the box entry also
+covers it; listing it states that it is a definition.
+
+### Step 5. `scenarios.yaml` (3)
+
+1. `am_from_rm`:
+   - Under V16 option a, drop the random-mating phase and set `generation_origin: {generation:
+     0}`. Under option b, keep the phase.
+   - Lengthen the full profile's assortative phase to 20 generations and add `equilibrium:
+     {from: 12}` (V22). The toy profile needs at least 6 generations to exercise the window.
+2. A sensitivity scenario `am_few_sites` (few causal sites, small `M_e`), as a violation study
+   for Uniform-inflation and VA-inflation. It can instead be the `n_sites` sweep of Large-Me.
+3. Header comment: update the "Not here yet" list (equilibrium window, the `M_e` sweep), and point
+   out that `generation_origin` now encodes V16.
+
+### Step 6. Verify
+
+1. Run `check sync DIR --tex <4bfcd8a .tex>`. Target: 0 errors, and coverage warnings only for
+   what P1 and P2 have not fixed yet.
+2. Then `check sync --accept` against 4bfcd8a, so the lock records this version. Commit
+   `sync.lock` with the translation.
+3. Then `check compile` and `make toy`.
+4. Then report to the user the readings marked `provisional` (V16-V23, Q3-Q5) and the possible
+   document errors of 6.7.

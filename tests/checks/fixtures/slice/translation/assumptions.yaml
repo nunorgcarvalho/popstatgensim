@@ -8,7 +8,7 @@
   checks:
     sensitivity:
       parameter: {population.founders.n: [25, 50, 100, 200, 400, 800]}
-      replicates: 3
+      replicates: 8
       driver: '1/(2*N_e)'
       targets: [Random-mates-unrelated.derived]
       scenarios: [rm]
