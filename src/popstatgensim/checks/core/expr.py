@@ -29,11 +29,26 @@ Every node is a JSON object with a ``"type"``.
     ``le``, ``gt``, ``ge`` (2; used in ``where=`` options). There is no ``sub``:
     ``a - b`` is ``add(a, neg(b))``.
 ``sum``
-    ``{"type": "sum", "index": "k", "lower": expr|null, "upper": expr|null,
-    "excluding": "l"|null, "body": expr}``: the sum over the index letter ``index`` (primes
-    allowed, ``"k'"``), from ``lower`` to ``upper`` when given, skipping the terms where
-    ``index`` equals the index named by ``excluding`` (``\\sum_{l \\neq k}`` has ``index: "l"``,
-    ``excluding: "k"``).
+    ``{"type": "sum", "index": "l", "over": "site", "lower": expr|null, "upper": expr|null,
+    "excluding": "k"|null, "body": expr}``: the sum over the index letter ``index`` (primes
+    allowed, ``"k'"``).
+
+    - Binding is by name: an index value in the body equal to ``index`` is bound by the
+      nearest enclosing sum with that index. An index value is a variable if and only if an
+      enclosing sum binds it or it is a key of the claim's ``for``; anything else is a literal
+      (``"0"``, ``"m"``, ``"p"``, a role). Inside a text index expression (``"t+1"``,
+      ``"u(i)"``) letters are found as identifier tokens (a letter plus trailing primes); for a
+      sum index the only arithmetic allowed is a generation offset (``"t+1"``).
+    - ``over`` (optional; readers use it when present) is the index type of the bound letter:
+      ``site``, ``generation``, ``individual``, ``origin`` or ``relation``. The LaTeX front end
+      fills it from the template slot the letter occupies (``\\beta_l`` against the template
+      ``\\beta_{k}``, whose ``k`` is a site, makes ``l`` a site).
+    - ``lower`` and ``upper`` both null mean the whole index set of that type
+      (``\\sum_{k=1}^{M}`` is normalized to nulls). Non-null bounds are only for generation
+      sums (integers or a ``for`` letter) and are inclusive.
+    - ``excluding`` names a letter free in the sum (bound outside it, or by ``for``), of the
+      same index type; the terms where the bound letter equals it are dropped
+      (``\\sum_{l \\neq k}`` has ``index: "l"``, ``excluding: "k"``).
 ``stat``
     ``{"type": "stat", "stat": <name>, "args": [expr, ...], "options": {...}}`` with ``stat``
     one of ``mean`` (also the expectation ``\\E``), ``var``, ``cov``, ``corr``, and the
@@ -63,8 +78,8 @@ Text form (the safe parser; nothing is ever passed to ``eval``)
     options   := NAME "=" value ("," NAME "=" value)*
 
 ``log``, ``log2``, ``sqrt``, ``abs`` and ``exp`` are operators; the statistics above are
-statistics (``slope(y ~ x1 + x2)``); ``sum_over(k, body; lower=1, upper=M, excluding=l)`` is
-an index sum; any other ``NAME(...)`` is a ``call``. An option value is parsed as an
+statistics (``slope(y ~ x1 + x2)``); ``sum_over(l, body; over=site, excluding=k)`` (and
+``lower=``, ``upper=`` for generation sums) is an index sum; any other ``NAME(...)`` is a ``call``. An option value is parsed as an
 expression for ``where``, as a list for ``[a, b]``, as a number or boolean when it is one,
 and is otherwise kept as its source text (``pairs=close_family+unrelated``, ``sites=sample(500)``).
 
@@ -108,6 +123,7 @@ OPS: dict[str, int | None] = {          # name -> arity (None: n-ary, at least 2
 }
 UNARY_FUNCTIONS = ("sqrt", "log", "log2", "exp", "abs")
 COMPARISONS = {"==": "eq", "!=": "ne", "<": "lt", "<=": "le", ">": "gt", ">=": "ge"}
+INDEX_TYPES = ("site", "generation", "individual", "origin", "relation")
 STATS = ("mean", "var", "cov", "corr", "sd", "sum", "count", "fraction", "quantile", "slope")
 
 _INDEX_LETTER = re.compile(r"^[A-Za-z][A-Za-z0-9]*'*$")
@@ -160,6 +176,7 @@ class Sum:
     lower: "Node | None" = None
     upper: "Node | None" = None
     excluding: str | None = None
+    over: str | None = None
 
 
 @dataclass(frozen=True)
@@ -217,6 +234,14 @@ def _check(node: Node) -> Node:
             raise ExprError(f"sum: index must be an index letter, got {node.index!r}")
         if node.excluding is not None and not _INDEX_LETTER.match(str(node.excluding)):
             raise ExprError(f"sum: excluding must be an index letter, got {node.excluding!r}")
+        if node.excluding is not None and node.excluding == node.index:
+            raise ExprError(f"sum over {node.index}: cannot exclude its own index")
+        if node.over is not None and node.over not in INDEX_TYPES:
+            raise ExprError(f"sum: over must be one of {INDEX_TYPES}, got {node.over!r}")
+        if node.over not in (None, "generation") and (node.lower is not None
+                                                       or node.upper is not None):
+            raise ExprError(f"sum over {node.index} ({node.over}): bounds are only allowed on "
+                            f"generation sums; null bounds mean the whole index set")
     elif isinstance(node, Stat):
         if node.stat not in STATS:
             raise ExprError(f"stat: unknown statistic {node.stat!r}; known: {list(STATS)}")
@@ -320,7 +345,8 @@ def to_json(node: Node) -> dict[str, Any]:
         return {"type": "sum", "index": node.index,
                 "lower": None if node.lower is None else to_json(node.lower),
                 "upper": None if node.upper is None else to_json(node.upper),
-                "excluding": node.excluding, "body": to_json(node.body)}
+                "excluding": node.excluding, "body": to_json(node.body),
+                **({} if node.over is None else {"over": node.over})}
     if isinstance(node, Stat):
         out = {"type": "stat", "stat": node.stat, "args": [to_json(a) for a in node.args],
                "options": {k: _option_to_json(v) for k, v in node.options}}
@@ -390,7 +416,7 @@ def from_json(d: Mapping[str, Any]) -> Node:
         return _check(Sum(_req(d, "index", "sum"), from_json(_req(d, "body", "sum")),
                           None if lower is None else from_json(lower),
                           None if upper is None else from_json(upper),
-                          d.get("excluding")))
+                          d.get("excluding"), d.get("over")))
     if kind == "stat":
         stat = _req(d, "stat", "stat")
         given = d.get("given") or []
@@ -655,7 +681,7 @@ class _TextParser:
         self.take(",")
         body = self.expr()
         lower = upper = None
-        excluding = None
+        excluding = over = None
         if self.at(";"):
             self.take(";")
             for key, value in self.options(expr_keys=("lower", "upper")):
@@ -665,10 +691,12 @@ class _TextParser:
                     upper = value
                 elif key == "excluding":
                     excluding = str(value)
+                elif key == "over":
+                    over = str(value)
                 else:
                     raise self.error(f"sum_over: unknown option {key!r}")
         self.take(")")
-        return _check(Sum(index, body, lower, upper, excluding))
+        return _check(Sum(index, body, lower, upper, excluding, over))
 
     def options(self, expr_keys: Sequence[str] = ("where",)) -> list[tuple[str, Any]]:
         out = []
@@ -799,7 +827,7 @@ def to_text(node: Node) -> str:
                     f"{_wrap(node.args[1], _PREC['add'])}")
         return f"{node.op}({to_text(node.args[0])})"
     if isinstance(node, Sum):
-        opts = []
+        opts = [] if node.over is None else [f"over={node.over}"]
         if node.lower is not None:
             opts.append(f"lower={to_text(node.lower)}")
         if node.upper is not None:
@@ -1044,20 +1072,27 @@ class _Evaluator:
         raise ExprError(f"not an expression node: {node!r}")
 
     def eval_sum(self, node: Sum) -> Labeled:
+        """Null bounds: every label of the index's dimension. Bounds (generation sums): the
+        labels from ``lower`` to ``upper`` inclusive."""
         body = self.eval(node.body)
         bounds = [None if b is None else self.eval(b).item() for b in (node.lower, node.upper)]
         if node.index not in body.dims:
-            if None in bounds:
-                raise ExprError(f"{to_text(node)}: the body does not vary with {node.index} "
-                                f"and the sum has no numeric bounds")
-            if node.excluding is not None:
-                raise ExprError(f"{to_text(node)}: the body does not vary with {node.index}")
+            if None in bounds or node.excluding is not None:
+                raise ExprError(f"{to_text(node)}: the body does not vary with {node.index}, "
+                                f"so the number of terms is unknown")
             return body.binary(Labeled(np.asarray(bounds[1] - bounds[0] + 1.0)), np.multiply)
-        n = len(body.labels[node.index])
-        if None not in bounds and bounds[1] - bounds[0] + 1 != n:
-            raise ExprError(
-                f"{to_text(node)}: the bounds span {bounds[1] - bounds[0] + 1:g} terms but the "
-                f"dimension {node.index!r} has {n}; partial index ranges are not supported")
+        if bounds != [None, None]:
+            labels = body.labels[node.index]
+            if not np.issubdtype(labels.dtype, np.number):
+                raise ExprError(f"{to_text(node)}: bounds need numeric labels on {node.index!r}")
+            keep = np.ones(labels.shape, dtype=bool)
+            if bounds[0] is not None:
+                keep &= labels >= bounds[0]
+            if bounds[1] is not None:
+                keep &= labels <= bounds[1]
+            axis = body.dims.index(node.index)
+            body = Labeled(np.compress(keep, body.values, axis=axis), body.dims,
+                           {**body.labels, node.index: labels[keep]})
         mask = None
         if node.excluding is not None:
             if node.excluding not in body.dims:

@@ -35,8 +35,9 @@ TEXT_EXAMPLES = [
     "edu.g + 1",
     "x[i=m(i), k=k]",
     "mean(y[i]*y[j] | Theta[i=i, j=j]; pairs=random)",
-    "sum_over(k, beta[k=k]*x[i=i, k=k]; lower=1, upper=M)",
-    "sum_over(l, beta[k=l]*D[k=k, l=l]; excluding=k)",
+    "sum_over(k, beta[k=k]*x[i=i, k=k]; over=site)",
+    "sum_over(l, beta[k=l]*D[k=k, l=l]; over=site, excluding=k)",
+    "sum_over(s, V_A[t=s]; over=generation, lower=1, upper=t)",
     "abs(a - b) + log2(c) - exp(-d) + log(e)",
     "-x**2 + a - (b - c)",
     "a/b/c",
@@ -61,10 +62,12 @@ def test_shapes_follow_the_contract():
         "args": [{"type": "sym", "name": "y", "role": "i"},
                  {"type": "sym", "name": "y", "role": "j"}],
         "options": {"pairs": "mates"}}
-    tree = parse("sum_over(l, beta[k=l]; lower=1, excluding=k)")
-    assert to_json(tree) == {
-        "type": "sum", "index": "l", "lower": {"type": "num", "value": 1}, "upper": None,
-        "excluding": "k", "body": {"type": "sym", "name": "beta", "indices": {"k": "l"}}}
+    tree = parse("sum_over(l, beta[k=l]*D_gametic[k=k, l=l, t=t]; over=site, excluding=k)")
+    assert to_json(tree) == {   # the contract's example
+        "type": "sum", "index": "l", "over": "site", "lower": None, "upper": None,
+        "excluding": "k", "body": {"type": "op", "op": "mul", "args": [
+            {"type": "sym", "name": "beta", "indices": {"k": "l"}},
+            {"type": "sym", "name": "D_gametic", "indices": {"k": "k", "l": "l", "t": "t"}}]}}
     assert to_json(parse("a - b")) == {"type": "op", "op": "add", "args": [
         {"type": "sym", "name": "a"},
         {"type": "op", "op": "neg", "args": [{"type": "sym", "name": "b"}]}]}
@@ -144,7 +147,7 @@ def test_sum_contracts_an_index():
     x = rng.normal(size=(4, 5))
     beta = rng.normal(size=5)
     env = {"x": Labeled(x, ["i", "k"]), "beta": Labeled(beta, ["k"]), "M": 5}
-    g = evaluate(parse("sum_over(k, beta[k=k]*x[i=i, k=k]; lower=1, upper=M)"), env)
+    g = evaluate(parse("sum_over(k, beta[k=k]*x[i=i, k=k]; over=site)"), env)
     assert g.dims == ("i",)
     np.testing.assert_allclose(g.values, x @ beta)
 
@@ -198,7 +201,7 @@ def test_leaves_by_text_key_or_callable():
 @pytest.mark.parametrize("text, env", [
     ("missing", {}),
     ("var(g)", {"g": 1.0}),
-    ("sum_over(k, b[k=k]; lower=1, upper=3)", {"b": Labeled([1.0, 2.0], ["k"])}),
+    ("sum_over(k, b[k=k]; lower=1, upper=3)", {"b": Labeled(["a", "b"], ["k"], {"k": ["a", "b"]})}),
     ("sum_over(k, c)", {"c": 1.0}),
     ("x[i=m(i)]", {"x": Labeled([1.0], ["i"])}),
 ])
@@ -208,4 +211,24 @@ def test_evaluation_errors(text, env):
 
 
 def test_sum_without_index_uses_bounds():
-    assert evaluate(parse("sum_over(k, c; lower=1, upper=M)"), {"c": 2.0, "M": 5}).item() == 10.0
+    assert evaluate(parse("sum_over(s, c; over=generation, lower=1, upper=t)"),
+                    {"c": 2.0, "t": 5}).item() == 10.0
+
+
+def test_generation_bounds_are_inclusive_label_ranges():
+    va = Labeled([1.0, 2.0, 4.0, 8.0], ["s"], {"s": [0, 1, 2, 3]})
+    out = evaluate(parse("sum_over(s, V_A[t=s]; over=generation, lower=1, upper=2)"), {"V_A": Labeled(va.values, ["t"], {"t": [0, 1, 2, 3]})})
+    assert out.item() == 6.0
+
+
+@pytest.mark.parametrize("bad", [
+    {"type": "sum", "index": "k", "over": "site", "lower": {"type": "num", "value": 1},
+     "upper": None, "excluding": None, "body": {"type": "sym", "name": "b"}},
+    {"type": "sum", "index": "k", "over": "planet", "lower": None, "upper": None,
+     "excluding": None, "body": {"type": "sym", "name": "b"}},
+    {"type": "sum", "index": "k", "lower": None, "upper": None, "excluding": "k",
+     "body": {"type": "sym", "name": "b"}},
+])
+def test_sum_contract_violations(bad):
+    with pytest.raises(ExprError):
+        from_json(bad)
