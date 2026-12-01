@@ -196,7 +196,8 @@ def panel(rec: dict, show_method: bool = True) -> str:
     nums = [("relation", relation_text(rel, rec.get("min"))),
             ("left", rec.get("lhs")), ("right", rec.get("rhs")), ("deviation", rec.get("deviation")),
             ("SE", rec.get("se")), ("SE within run", rec.get("se_within")), ("z", rec.get("z")), ("band", rec.get("band")),
-            ("replicates", rec.get("replicates")), ("error scale", rec.get("error_scale"))]
+            ("replicates", rec.get("replicates")), ("error scale", rec.get("error_scale")),
+            ("reverse slope", rec.get("reverse_slope")), ("slope product", rec.get("slope_product"))]
     cells = [f"<dt>{k}</dt><dd>{e(v) if isinstance(v, str) else fv(v)}</dd>" for k, v in nums if v is not None]
     if rec.get("tolerance"):
         cells.append(f"<dt>tolerance</dt><dd>{tolerance_text(rec['tolerance'])}</dd>")

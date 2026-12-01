@@ -1861,6 +1861,54 @@ class Engine:
         except (J.JudgeError, ex.ExprError) as e:
             return {"verdict": "error", "reason": str(e), "messages": [str(e)]}
 
+    @staticmethod
+    def _exact_request(lf: "Leaf") -> bool:
+        """Whether a measured leaf carries no sampling noise: ``each(...; over=sites)`` of
+        variables that are all parameters (``se`` exact), or with ``se`` stated as exact."""
+        from ..quantities import VARIABLES
+        from ..quantities.grammar import Expr
+
+        q = lf.request or {}
+        if q.get("stat") != "each":
+            return False
+        if "se" in q:
+            return q["se"] == "exact"
+        try:
+            refs = [r for a in q.get("args", []) for r in Expr(a).refs]
+        except Exception:                                 # an argument this cannot read: noisy
+            return False
+        return bool(refs) and all(r.name in VARIABLES and VARIABLES[r.name].exact for r in refs)
+
+    @staticmethod
+    def _over_labels(lf: "Leaf") -> bool:
+        """Whether a measured leaf has one value per label (per site, generation or relation)
+        rather than one value for the claim (``N_e``, a correlation, a sum over the sites). The
+        leaf's ``dims`` cannot say: a lowered claim adds its site letter to every request."""
+        q = lf.request or {}
+        gen = (lf.on or {}).get("generation")
+        return ("by" in q or q.get("stat") == "each" or isinstance(gen, (list, tuple))
+                or any(d != "site" for d in lf.dims))
+
+    def _noise_requests(self, node: ex.Node, chk: Check) -> set[str]:
+        """The ids of the requests behind a side that carry sampling noise over the labels: the
+        measured leaves indexed over them that are not exact (spec values, numbers, scalar
+        quantities such as ``N_e``, and exact ``each`` over site parameters add none)."""
+        out: set[str] = set()
+        for n in _stat_leaves(node):
+            lf = chk.leaves.get(ex.to_text(n))
+            if lf is not None:
+                out.update(m.rid for m in _measured(lf)
+                           if self._over_labels(m) and not self._exact_request(m))
+        return out
+
+    def _noisy_sides(self, chk: Check) -> bool:
+        """Whether both sides of a regression claim hold statistics with independent sampling
+        noise (design 4.3): each side has a noisy request and the two sets of requests (after
+        lowering, by canonical request) are not the same. A side of exact quantities only is
+        exact."""
+        left, right = self._noise_requests(chk.lhs, chk), self._noise_requests(chk.rhs, chk)
+        return bool(left) and bool(right) and left != right
+
     def _judge_arrays(self, chk, lhs, rhs, scale, wse, err_scale, excluded, used) -> dict:
         keep = chk.options.get("generations")
         if keep is not None:
@@ -1902,7 +1950,8 @@ class Engine:
                                   z=self.z, aggregate=agg, scale=S,
                                   within_se=W if Rn_all == 1 else None,
                                   se_within=W if Rn_all > 1 else None,
-                                  minimum=float(chk.options.get("min", 0.0)), excluded=excl)
+                                  minimum=float(chk.options.get("min", 0.0)), excluded=excl,
+                                  noisy_sides=agg == "regression" and self._noisy_sides(chk))
             gen_pos = self._generation_position(chk, dims)
             t0 = self.origin(chk.scenario) if chk.scenario else 0
             for row in out["rows"]:
@@ -1917,7 +1966,8 @@ class Engine:
                        quantile=out["q"], df=L.shape[0] - 1 if L.shape[0] > 1 else None,
                        se_within=out["se_within"], lhs=out["lhs"], rhs=out["rhs"], replicates=L.shape[0],
                        replicates_needed=out["replicates_needed"], rows=out["rows"],
-                       messages=list(out["messages"]))
+                       messages=list(out["messages"]),
+                       reverse_slope=out.get("reverse_slope"), slope_product=out.get("slope_product"))
             if isinstance(out["deviation"], (int, float)) and out.get("se"):
                 res["z"] = out["deviation"] / out["se"]
             if out["verdict"] == "not_applicable":       # every row is out of force (D-0034)
@@ -2642,6 +2692,7 @@ class Engine:
             confidence_z=res.get("confidence_z"), quantile=res.get("quantile"), df=res.get("df"),
             se_within=res.get("se_within"), replicates=res.get("replicates"),
             replicates_needed=res.get("replicates_needed"), error_scale=res.get("error_scale"),
+            reverse_slope=res.get("reverse_slope"), slope_product=res.get("slope_product"),
             table=rows, figure=figure,
             messages=msgs, reason=reason,
             provenance={"studies": list(res.get("studies") or []), "tool": _tool(),
