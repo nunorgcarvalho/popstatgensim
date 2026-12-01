@@ -983,7 +983,7 @@ class Engine:
                 and c.problem is None]
 
     def _replicates(self, scenario: str) -> int:
-        base = int(self.plan.scenarios[scenario].replicates or 1)
+        base = self.plan.scenarios[scenario].population_replicates
         extra = [c.replicates for c in self.checks_in(scenario) if c.replicates]
         return max([base, *extra])
 

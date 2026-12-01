@@ -26,7 +26,7 @@ What `complete` decides, beyond writing defaults:
 * **The tool block** ``tool: {name, behavior}`` with the behavior version of each node kind
   (`BEHAVIOR`); a sheet that already carries a different block is refused.
 
-* **Draws.** ``draws: {traits: 0, cohort: 0}`` is written when missing (see `study.spec`).
+* **Draws.** ``draws: {founders: 0, traits: 0, cohort: 0}`` is written when missing (see `study.spec`).
 
 Seeds of cohorts (``seed_key``) default to 0 and are keys into the population's streams, not
 seeds. Quantity requests are stored in their canonical form (`quantities.canonical`), so
