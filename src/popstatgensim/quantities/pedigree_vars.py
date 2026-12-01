@@ -22,6 +22,8 @@ variable            meaning (psgw symbol)
 ``t_hat``           generation of the MRCAs, ``\\hat t_{ij}``; ``-inf`` when unrelated
 ``cpath_length``    ``(t_i - t_hat) + (t_j - t_hat)`` (``eq:cpath-length``); ``inf`` when unrelated
 ``max_mrcas_violated``  1 when the pair violates any clause of ``Max-MRCAs``, else 0
+``unrelated_mates_violated``  1 when a mated couple in the pair's recent ancestry (from their
+                    MRCAs down to the pair) is related, else 0 (``Unrelated-mates`` for the pair)
 ``n_cpaths``        number of possible coalescence paths ``|\\Cset(i,j)|``
 ``Theta_hat_cpaths``  ``(1/4) sum 2^-|C|`` over ``\\Cset(i,j)`` (``eq:kinship-cpaths``); equals
                     ``Theta_hat``, computed the other way
@@ -161,6 +163,18 @@ def _var_max_mrcas_violated(ctx, a, b, relation, options):
     an ancestor of an MRCA), else 0."""
     return _per_pair(ctx, "max_mrcas_violated", a, b, options,
                      lambda ped, x, y, base: float(ped.max_mrcas(x, y, base)["violated"]))
+
+
+@variable("unrelated_mates_violated", unit="pair", needs=("pedigree",), exact=True)
+def _var_unrelated_mates_violated(ctx, a, b, relation, options):
+    """1 when the pair's recent ancestry contains a mated couple who share a recent common
+    ancestor (the ``Unrelated-mates`` assumption as it bears on the pair), else 0. The ancestry
+    is every ancestor of either member at or after the generation of their MRCAs, whose parents
+    are included (an inbred MRCA gives paths sourced above it); 0 for an unrelated pair. With
+    ``max_mrcas_violated`` it selects the pair's well-behaved pedigree. Takes
+    ``base_generation``."""
+    return _per_pair(ctx, "unrelated_mates_violated", a, b, options,
+                     lambda ped, x, y, base: float(ped.unrelated_mates(x, y, base)["violated"]))
 
 
 @variable("n_cpaths", unit="pair", needs=("pedigree",), exact=True)
