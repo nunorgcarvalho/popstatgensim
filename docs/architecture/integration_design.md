@@ -483,3 +483,255 @@ measurements:
 (`compare_to_theory`, `compare_trajectory`) and `validation/_common.py`'s `Check` are
 superseded by check plans (section 4) and deleted when the validation scripts are migrated.
 `traits/truth.py` stays as the convenience record it is, computed through the same variables.
+
+## 4. The assumption- and approximation-checking API **[contract]**
+
+Package `popstatgensim.checks`. Nothing here mentions psgw: a plan can be written in Python or
+YAML for any purpose (the scripts in `validation/` become plans, section 9), and the psgw
+translation is one plan among others.
+
+### 4.1 Plan, execute, judge
+
+```
+plan (assumptions, claims, scenarios, symbols)
+  |  compile: resolve scope; bind symbols; parse expressions            -> compiled plan (JSON)
+  v
+requirements: per scenario, ONE study spec holding every quantity any check needs,
+              times replicates, times sweep values
+  |  executor.run(study specs)                                           -> measurement records
+  v
+judge: pure functions of the records                                     -> result records
+  v
+report
+```
+
+- **A check never simulates and never touches a `Population`.** It declares quantity requests
+  and a rule for judging their values. That makes the judge testable on stored records, lets
+  one population serve every check of a scenario, and makes scaling out a property of the
+  executor, not of the checks.
+- **Executors.** `Executor.run(studies: list[dict]) -> Iterable[Measurement]`.
+  `LocalExecutor(jobs=n)` runs complete study specs in this process or a process pool: this is
+  psgs standing alone. `SimmgrExecutor` is two-phase: `check plan` writes a simmgr sheet,
+  simmgr runs it on Slurm, `check judge --results <file>` reads the exported records. It
+  writes and reads files and does not import simmgr.
+- **Profiles.** Every scenario has a `toy` profile (seconds, for tests and for developing a
+  translation) and a `full` profile (the sizes a report quotes), as `validation/` has today.
+
+### 4.2 Structural checks: predicates over the complete spec
+
+A structural check answers, with yes or no and a reason, whether a simulation *as specified*
+satisfies an assumption. It reads the complete spec and nothing else, so it costs nothing and
+runs before any simulation.
+
+Three building blocks, all usable from a plan file:
+
+1. **Path predicates** (pure data):
+   `{path: population.genome.kind, equals: unlinked}`, with `equals`, `in`, `is_null`,
+   `not_null`, `lt`, `le`, `gt`, `ge`; `every` and `some` over list items
+   (`{every: population.traits.y.components, satisfies: {path: kind, in: [additive, noise]}}`);
+   and a phase selector for anything set by the schedule
+   (`{phase: all | first | last | <index>, path: mating.assortment, is_null: true}`).
+2. **Named predicates** (psgs code, registered like quantities) for facts that need knowledge
+   of the simulator: `trait.is_additive_phenotype(trait)`, `effects.symmetric(trait)`,
+   `mating.is_random(phase)`, `mating.is_primary_am(phase, on)`, `founders.in_equilibrium()`.
+3. **Combinators**: `all`, `any`, `not`.
+
+Two mechanisms keep the simulator free to change, which is the user's condition on hard coding:
+
+- **Component tags.** Each trait component class declares what it is: `role` (`genetic`,
+  `environmental`), `reads` (a subset of `own_genotype`, `parental_genotype`, `own_value`,
+  `parental_value`, `group`, `deme`, `attribute`, `noise`), `linear_in_genotype`,
+  `is_interaction`. Effect-size distributions declare `symmetric`. Named predicates are written
+  against tags, never against class names, so a component added later is classified by its own
+  declaration. Example: `Additive-phenotype` holds when no component is an interaction between
+  roles, every genetic component reads only `own_genotype`, no environmental component reads a
+  genotype or a value, and the trait has no link.
+- **Capabilities.** `popstatgensim.capabilities()` returns what the simulator can do at all
+  (`mutation: false`, `overlapping_generations: false`, `multiallelic: false`,
+  `ploidy: 2`, `values_change_after_birth: false`). An assumption that no psgs simulation can
+  violate today (seven boxes of the psgw inventory: `Biallelic`, `Discrete-generations`,
+  `Segregation`, `No-mutation`, `No-recent-mutation`, `Outbred-founders` at `t_B = 0`,
+  `No-convergence`) is written as a predicate on a capability and reported as
+  `by_construction`. If psgs gains mutation, the capability flips and the same predicate starts
+  reading the spec's mutation rate, with no change to any plan.
+
+Result: `holds` with the verdict `by_construction` or `holds`, or `violated` with `because`: the
+spec paths that broke it and their values.
+
+### 4.3 Derived checks: a measured deviation against a tolerance
+
+A derived check compares two expressions of quantities (a left side and a right side, or a
+quantity and a target) and asks whether their difference is small enough to ignore.
+
+**The deviation.** For replicate `r`, `d_r = lhs_r - rhs_r`, both sides evaluated on the same
+replicate, so shared noise cancels. `d` is the mean over replicates and `s` its standard error
+(SD of `d_r` over `sqrt(R)`). With `R = 1` the within-run standard errors are combined if both
+sides have one; otherwise the verdict is `inconclusive`.
+
+**Measured inputs.** A symbol on the right side is bound to a *measured* quantity unless the
+plan binds it to a spec parameter. Predictions are evaluated at measured `rho_y`, `rho_g`,
+`V_A`, `V_Y` (D-0009, D-0012), per matching round where rounds differ (D-0014). This is a
+property of the symbol bindings (section 5.2), so the rule is stated once.
+
+**The tolerance** is the user's "when violation becomes alarming":
+`{abs: 0.005}`, `{rel: 0.02}` (relative to `|rhs|`), or `{rel: 0.02, of: "var(y)"}` (relative
+to a stated scale, needed when the target is zero). A plan has a default policy
+(`tolerance: {exact: ..., approx: ...}`) and any entry may override it.
+
+**The verdict has three zones**, from the interval `d ± z·s` (`z` from the plan, default 3)
+against the band `[-tol, +tol]`:
+
+| verdict | condition | meaning |
+|---|---|---|
+| `holds` | the interval lies inside the band | the deviation is credibly negligible |
+| `violated` | the interval lies outside the band | the deviation is credibly too large |
+| `inconclusive` | the interval straddles an edge | more replicates are needed; the result says roughly how many |
+
+- A plain "agrees within its standard error" is not a verdict, because a noisy check would
+  always pass (D-0022). A check holds only when it had the resolution to fail.
+- The flag `nonzero_deviation` is set when `|d| > z·s` although the check holds: the claim is
+  good to the tolerance and a real, smaller deviation was measured. This is how consistent
+  small deficits (finding 6 of `docs/validation_report.md`) are reported without failing
+  anything.
+- `=` and `≈` use the same rule; they differ in the default tolerance and in that an
+  approximation may state its expected error (`error_scale: "1/(2*N_e)"`), which the result
+  reports next to the measured deviation.
+- Claims of sign or inequality (`!=`, `>`, `<`) hold when the interval lies entirely on the
+  stated side, beyond `min:` if one is given. The existing "bias as expected" checks are this.
+
+**Indexed deviations.** When the two sides are vectors (over sites, generations, relations,
+demes), `aggregate` says how to judge them:
+
+| `aggregate` | rule | default for |
+|---|---|---|
+| `each` | one sub-result per label, `z` widened for the number of labels (Bonferroni); the overall verdict is the worst | generations, relations |
+| `regression` | per replicate, regress the left side on the right across labels; judge `slope - 1` and the intercept against tolerances | sites, site pairs |
+| `mean`, `rms` | reduce to a scalar per replicate, then judge as a scalar | on request |
+
+Regression is the powerful form for per-site claims, where each site is noisy and the claim is
+that thousands of them fall on a line (result R52 of the psgw inventory is stated that way).
+The regressor is a realized quantity, so ordinary least squares is right and no
+errors-in-variables correction applies (D-0025).
+
+**Conditional claims** (`E[y_i y_j | Theta_ij] ≈ V_A pi_ij`): `mode: conditional` regresses a
+unit-level left side on a unit-level right side over the units of an index set (slope 1,
+intercept 0), with `also:` naming extra regressors whose coefficient should be 0. That last
+form is the test for the two screening assumptions (`Kinship-screened`, `Degree-screened`).
+
+**Statistics and plots.** Every result carries a tidy `table` (the rows behind the verdict,
+including the intermediate quantities, D-0016) and a `figure`: a kind and its data, not a
+drawing. Kinds: `interval` (one deviation in its band), `forest` (one interval per label),
+`scatter` (left against right with the identity line), `series` (over generations),
+`sweep` (section 4.4), `z_histogram` (site-level z-scores against the standard normal).
+Rendering is done by `checks/report` and `plotting/`, so computation and plotting stay apart.
+
+### 4.4 Sensitivity checks: where does the tolerance trip?
+
+A sensitivity assumption ("`N_e` is large") has no truth value of its own; it is as good as the
+downstream approximations it justifies. A sensitivity check is therefore a sweep:
+
+```yaml
+sensitivity:
+  parameter: {population.founders.n: [250, 500, 1000, 2000, 5000, 20000]}   # or zip of several
+  driver: "1/(2*N_e)"                # optional measured quantity for the horizontal axis
+  replicates: 20
+  targets: [Random-mates-unrelated.derived, eq:var-x, eq:additive-variance-effects]
+```
+
+At every value the target derived checks are judged as in section 4.3. The result holds, per
+target, the curve of deviation and interval against the parameter (or the driver), and:
+
+- `trips_between`: the last value at which the target holds and the first at which it does not;
+- `trips_at`: the interpolated value where `|d|` crosses the tolerance;
+- `margin`: the scenario's own value divided by `trips_at`.
+
+The verdict for the scenario is `holds` when every target holds at the scenario's own value,
+and the report states the margin ("the approximations it justifies hold down to `N` of about
+900; this scenario uses 20,000"). If nothing trips inside the swept range the result says so
+and gives the range. This is the operational meaning of "large": above the tripping point of
+the named approximations at the plan's tolerances (decision V7).
+
+A sweep is `values × replicates` populations. Locally that is a process pool; at report sizes
+it is a simmgr sheet, which is the first place the two tools meet.
+
+### 4.5 Assumptions, claims, scenarios and scope
+
+**Assumption.** `id`; `kind` (`assumption`, `approximation`, or `implicit` for one the text
+relies on without a box); `statement`; where it starts (an anchor); how it ends; its checks
+(`structural`, `derived`, `sensitivity`, any subset); `justifies` (ids of approximations it is
+the reason for, drawn in the report as a chain); `expect` (per scenario, `holds` or `violated`,
+so that a violation the text itself announces is not reported as a surprise).
+
+**Claim.** `id`; anchor; `relation` (`=`, `≈`, `!=`, `<`, `>`); `lhs`, `rhs`; `for` (what its
+index letters range over: `{t: generations, k: sites, R: close_family}`); `methods`, a subset of
+
+| method | what runs | tolerance |
+|---|---|---|
+| `simulation` | a derived check on a simulation scenario | the plan's |
+| `pedigree` | exact evaluation on a hand-built pedigree, no sampling | floating point |
+| `self` | a derived check of something true by construction: a test of the simulator | floating point |
+| `symbolic` | pathMgr (section 7) | identity of expressions |
+
+and `rests_on`, the assumptions its derivation cites. A claim that is qualitative
+(`kind: qualitative`) is listed in the report as not checkable until it is given an operational
+form.
+
+**Scenario.** A named simulation spec sheet with profiles and a replicate count, or a named
+hand-built pedigree (the pedigrees of the document's figures; abstract people, no data). A plan
+normally has a handful: for the psgw document, a random-mating scenario, an
+assortative-mating scenario started from random mating, small-population variants for sweeps,
+and the figure pedigrees.
+
+**Scope.** Every assumption has a start position and an end position in the order of the plan
+(for a translation, the order of the document, section 5.3). The end is one of: never;
+`revoked_at: <anchor>`; `replaced_by: <id>` (it ends where the replacement starts);
+`until: <anchor>` (a temporary assumption, or one scoped to a section). **The set in force at a
+claim is computed**: every assumption whose interval contains the claim's position. An item
+may set `scope_as_of: <anchor>` to be judged as if it stood elsewhere, which the document's
+appendices need (they "may refer to content established after its original reference").
+
+**How a claim is judged in a scenario.**
+
+1. Compute the set in force at the claim.
+2. Evaluate each of those assumptions in the scenario: structurally always; derived and
+   sensitivity where it has such checks. A scenario is **admissible** for the claim when every
+   assumption in force holds structurally. The standard report runs each claim in admissible
+   scenarios. A scenario built to break an assumption (a linked genome against
+   `Independent-assortment`) is run on purpose and labeled as a violation study.
+3. Judge the claim.
+4. Attach a **diagnosis**:
+
+| claim | assumptions it rests on | diagnosis |
+|---|---|---|
+| holds | all hold | `confirmed` |
+| holds | some violated | `holds_despite`: the claim is robust to that violation here |
+| fails | some violated | `explained`: names them, and says `expected` if the plan expected the violation |
+| fails | all hold | `discrepancy` |
+
+A `discrepancy` is the only outcome that says something is wrong, and it does not say what.
+The symbolic method separates the cases as psgw's `simulation/README.md` already does: formula
+against pathMgr disagreeing is an algebra error in the document; pathMgr against simulation
+disagreeing is a simulator bug or an assumption that fails without its check noticing. A
+suspected error in the document is verified one level down before it is reported (D-0020).
+
+### 4.6 The result record
+
+```json
+{"schema": "psgs.check_result/1",
+ "subject": {"type": "claim", "id": "eq:rhog-t"},
+ "check": "derived", "method": "simulation", "scenario": "am_from_rm", "profile": "full",
+ "verdict": "holds", "flags": ["nonzero_deviation"], "diagnosis": "confirmed",
+ "lhs": 0.2391, "rhs": 0.2402, "deviation": -0.0011, "se": 0.0003, "z": -3.7,
+ "tolerance": {"abs": 0.005}, "confidence_z": 3.0, "replicates": 6,
+ "in_force": ["Additive-phenotype", "..."], "rests_on": {"GE-indep-within": "holds", "Primary-AM": "holds"},
+ "table": [], "figure": {"kind": "series", "data": []},
+ "messages": [], "provenance": {"nodes": ["a1b2..."], "tool": "popstatgensim 0.9.0+g56fb258"}}
+```
+
+- `verdict` is one of `holds`, `violated`, `inconclusive`, `by_construction`,
+  `not_applicable` (with a reason), `not_run`, `error`. `method` is one of `spec`,
+  `simulation`, `pedigree`, `self`, `symbolic`. pathMgr writes the same record.
+- `check judge` exits non-zero when any result is `error`, any diagnosis is `discrepancy`, any
+  assumption is `violated` where the plan expected `holds`, and, with `--strict`, when any
+  result is `inconclusive`. Each judge rule has a test that feeds it a wrong right side and
+  requires the verdict to flip (D-0022).
