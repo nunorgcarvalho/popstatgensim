@@ -342,7 +342,38 @@ class _Symbols:
         name = _TEMPLATE.sub(fill, b)
         if sym is None and "{" in name:
             raise _err(f"{name}: not a variable")
+        if sym is not None:
+            name = self._fill_letters(node, name)
         return name
+
+    def _fill_letters(self, node: ex.Sym, name: str) -> str:
+        """A binding that is itself a quantity-API template (``Theta_uv``, ``x_u``): its letters are
+        the symbol's origin slots in order, so a literal origin selects the instance (``Theta_mp``)
+        and an origin letter of ``for`` keeps the quantity API's letter for it."""
+        from ..quantities.origins import name_letters
+
+        letters = name_letters(name)
+        slots = [v for k, v in node.indices if self.slot_type(node, k) == "origin"]
+        if not letters or not slots:
+            return name
+        if len(slots) != len(letters):
+            raise _err(f"{node.name}: the binding {name!r} has {len(letters)} origin letter(s) but the "
+                       f"symbol {len(slots)} origin slot(s)")
+        assign = {}
+        for letter, value in zip(letters, slots):
+            if value in ("m", "p"):
+                assign[letter] = value
+            elif value in self.ctx.origins:
+                assign[letter] = self.ctx.origin_role(value)
+            else:
+                raise _err(f"{node.name}: the origin {value!r} is neither m, p nor an origin letter "
+                           "of `for`")
+        tokens = []
+        for tok in name.split("_"):
+            if tok in ("u", "v", "uv"):
+                tok = "".join(assign.get(c, c) for c in tok)
+            tokens.append(tok)
+        return "_".join(tokens)
 
     def variable(self, name: str):
         from ..quantities import FUNCTIONS
@@ -363,13 +394,13 @@ class _Symbols:
         name = self.variable_name(node)
         if name is None:
             return "population"
+        from ..quantities import FUNCTIONS
+
+        if name in FUNCTIONS:
+            return "population"
         v = self.variable(name)
         if v is None:
             if sym is None:
-                from ..quantities import FUNCTIONS
-
-                if name in FUNCTIONS:
-                    return "population"
                 raise Refusal("not_applicable", f"symbol {node.name!r} is not in the symbol table")
             raise _err(f"symbol {node.name!r}: psgs has no variable {name!r}")
         if v.unit == "site":
@@ -509,10 +540,10 @@ def separate_sums(node: ex.Node, symbols: "_Symbols | None" = None) -> ex.Node:
                        f"({ex.to_text(f)} involves {' and '.join(hit)}) would cost the square of the "
                        "number of sites; bind the whole term to a quantity (a reduced form, design "
                        "3.6) to check it")
-    for k in indices:
-        body = product(groups[k]) if groups[k] else ex.Num(1)
-        out.append(ex.Sum(k, body, over="site"))
-    return product(out)
+    sums = [ex.Sum(k, product(groups[k]) if groups[k] else ex.Num(1), over="site") for k in indices]
+    plain = [f for f in out if not isinstance(f, ex.Sum)]
+    inner = [f for f in out if isinstance(f, ex.Sum)]
+    return product([*plain, *sums, *inner])
 
 
 # ------------------------------------------------------------------------------------------
@@ -551,8 +582,10 @@ class _Lowerer:
         if isinstance(node, (ex.Stat, ex.Call)):
             return False
         if isinstance(node, ex.Sym):
-            if self.syms.individual_slots(node):
+            if self.syms.individual_slots(node) or node.role is not None:
                 return True
+            if self.syms.kind(node) == "unit" and self.ctx.unit_letters:
+                return True                     # a variable of the claim's units with no slots (n_cpaths)
             return self.sites_are_units and bool(self._site_letters(node))
         if isinstance(node, ex.Sum):
             body = node.body
@@ -730,6 +763,9 @@ class _Lowerer:
         elif len(slots) > 2:
             raise _err(f"{ex.to_text(node)}: more than two individual slots")
         if node.role is not None and role is None:
+            if self.ctx.pair is not None and node.role.split(".")[0].strip() not in ("i", "j"):
+                raise _err(f"{ex.to_text(node)}: in a claim over pairs, name whose relative it is "
+                           "(an accessor m(i) in the LaTeX, or the role [i.mother])")
             role = node.role
         return ex.Sym(name, (), role, node.trait)
 
@@ -806,6 +842,12 @@ class _Lowerer:
 
     def _each(self, node: ex.Node) -> ex.Sym:
         sites = self._site_letters(node)
+        if not sites and all(not n.indices for n in ex.walk(node) if isinstance(n, ex.Sym)):
+            # the text route (`2*p*q` beside `var(x; by=site)`): the label is the record's `site`
+            on, dims, shift = self.generation(node)
+            req = {"stat": "each", "args": [self.text(self.unit(node, None))], "over": "sites"}
+            self._sites(req)
+            return self._placeholder(Request(req, on, dims, shift))
         if len(sites) != 1:
             raise _err(f"{ex.to_text(node)}: a site-level expression over the sites "
                        f"{', '.join(sorted(sites)) or '(none)'}; one site letter of `for` is "
@@ -958,6 +1000,23 @@ def _ensemble_response(op: ex.Stat) -> ex.Node:
     raise _err(f"an ensemble {op.stat} of unit-level arguments is not lowered (mean, cov and var are)")
 
 
+def has_bare_site_symbol(node: ex.Node, symbols: Mapping[str, Any]) -> bool:
+    """Whether a tree of the text route has a site parameter outside any statistic (``2*p*q``
+    beside ``var(x; by=site)``), which only the lowering turns into ``each(...; over=sites)``."""
+    from ..quantities.origins import lookup
+
+    if isinstance(node, (ex.Stat, ex.Call)):
+        return False
+    if isinstance(node, ex.Sym):
+        if node.indices or node.role is not None:
+            return False
+        sym = symbols.get(node.name)
+        name = node.name if sym is None else str((sym.bindings or {}).get("psgs") or "")
+        v = lookup(name) if re.match(r"^[A-Za-z_][A-Za-z0-9_]*$", name) else None
+        return v is not None and v.unit == "site"
+    return any(has_bare_site_symbol(c, symbols) for c in ex.children(node))
+
+
 def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
           options: Mapping[str, Any], symbols: Mapping[str, Any],
           relation_sets: Mapping[str, Sequence[str]],
@@ -985,7 +1044,9 @@ def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
 
     if (isinstance(lhs, ex.Stat) and lhs.given) or options.get("mode") == "conditional":
         if not isinstance(lhs, ex.Stat) or lhs.stat != "mean":
-            raise _err("a conditional claim's left side is E[a | b]")
+            what = f"\\{lhs.stat.capitalize()}[a | b]" if isinstance(lhs, ex.Stat) else "its left side"
+            raise _err(f"a conditional claim's left side is E[a | b]; {what} is not lowered (a "
+                       "conditional variance or covariance needs the moment bound to a quantity)")
         c = lw.conditional(lhs.args[0], rhs, options.get("also") or [])
         return Lowered("conditional", slope=c["slope"], sds=c["sds"], regressors=c["regressors"],
                        scale=c["scale"], pooled=c["pooled"], leaves=lw.leaves, relations=relations)
@@ -1042,7 +1103,7 @@ def _lower_ensemble(lw: _Lowerer, lhs: ex.Node, rhs: ex.Node, level: str, relati
     if len(rest) == len(fs):
         raise _err("the moment operator of an ensemble claim must be a factor of its side")
     response = _ensemble_response(op)
-    regressor_side = product([*factors(other), *(_inverse(f) for f in rest)])
+    regressor_side = product([*(_inverse(f) for f in rest), *factors(other)])
     c = lw.conditional(response, regressor_side, options.get("also") or [])
     return Lowered("conditional", slope=c["slope"], sds=c["sds"], regressors=c["regressors"],
                    scale=c["scale"], pooled=c["pooled"], leaves=lw.leaves, level=level,
