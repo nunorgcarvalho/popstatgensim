@@ -154,6 +154,13 @@ largest of its rows'. A structural result lists its reasons in ``because``. A se
 ``error`` (an error line for the request) or ``not_run`` (neither a record nor an error line).
 ``provenance.studies`` lists the digests of the studies judged.
 
+A record names the ``relation`` it judged, and a sign or inequality result its ``min`` and no
+``band`` (design 4.6). A check that cannot fail is flagged ``vacuous`` (design 4.5, `_vacuous`): its
+two sides come down to the same requests, or (an equality, method other than ``self``) the two sides
+are equal to rounding in every replicate and label. It gets no ``confirmed`` (nor ``holds_despite``),
+and an assumption's vacuous measured check does not count toward its status. An assumption's derived
+check may say ``method: self`` (a test of the simulator, judged to floating point).
+
 Statuses (`judge.assumption_status`) and diagnoses (`judge.diagnose`) are the judge's rules. When
 the spec guarantees an assumption and a measured check of it is violated, the records carry the
 flag ``structural_measured_conflict`` (the report lists it with the discrepancies).
@@ -694,10 +701,18 @@ class Engine:
 
     def _assumption_check(self, a, k: int, entry: dict, scenario: str) -> Check:
         opts = {kk: v for kk, v in entry.items()
-                if kk not in ("lhs", "rhs", "relation", "tolerance", "scenarios", "for")}
+                if kk not in ("lhs", "rhs", "relation", "tolerance", "scenarios", "for", "method")}
+        # `method: self` marks a derived check of something true by construction (a test of the
+        # simulator, such as no transmission that mismatches the parents' alleles): judged to
+        # floating point, and exempt from the zero-deviation test of a vacuous check (design 4.5)
+        method = entry.get("method", "simulation")
         chk = Check(f"{a.id}.derived[{k}]", {"type": "assumption", "id": a.id},
                     entry.get("relation", "≈" if a.kind == "approximation" else "="), None, None,
-                    entry.get("tolerance"), opts, dict(entry.get("for") or {}), scenario=scenario)
+                    entry.get("tolerance"), opts, dict(entry.get("for") or {}),
+                    method if method in ("simulation", "self") else "simulation", scenario=scenario)
+        if method not in ("simulation", "self"):
+            chk.problem = _Verdict("error", f"a derived check's method is simulation or self, not {method!r}")
+            return chk
         self._prepare(chk, entry.get("lhs"), entry.get("rhs"))
         return chk
 
@@ -1872,12 +1887,55 @@ class Engine:
         if err_scale is not None:
             vals = [float(np.nanmean(np.asarray(e.values, dtype=float))) for e in err_scale]
             res["error_scale"] = float(np.mean(vals))
+        vacuous = self._vacuous(chk, L, R)
+        if vacuous:
+            res["flags"].append("vacuous")
+            res["messages"].append(vacuous)
         if self._drops:
             res["messages"].append("not judged, no units: " + "; ".join(
                 f"{shown} at {'/'.join(map(str, d['levels']))} "
                 + ", ".join(str(l[0] if len(l) == 1 else list(l)) for l in sorted(d["labels"], key=str))
                 for shown, d in sorted(self._drops.items())))
         return res
+
+    #: Two sides equal to this relative precision in every replicate and label are equal by
+    #: construction (rounding apart): the check cannot fail (design 4.5, `vacuous`).
+    VACUOUS_RTOL = 1e-12
+
+    def _side_requests(self, chk: Check, tree: ex.Node) -> set:
+        """What a side of a check comes down to: its measured requests (with the labels' shift,
+        the selected label and the symbol's index bindings, which make one request two different
+        quantities) and its spec values."""
+        out = set()
+        for node in _stat_leaves(tree):
+            lf = chk.leaves.get(ex.to_text(node))
+            if lf is None:
+                continue
+            bind = tuple(node.indices) if isinstance(node, ex.Sym) else ()
+            if lf.kind == "spec":
+                out.add(("spec", lf.path, bind))
+                continue
+            for m in _measured(lf):
+                out.add((m.rid, lf.stat, tuple(sorted(m.shift.items())),
+                         tuple(sorted(m.select.items())), bind))
+        return out
+
+    def _vacuous(self, chk: Check, L: np.ndarray, R: np.ndarray) -> str | None:
+        """Why a check cannot fail, or None (design 4.5): its two sides come down to the same
+        requests (a measured quantity compared with itself; any method and relation), or, for an
+        equality judged by a method other than ``self``, the two sides are equal to rounding in every
+        replicate and label (a quantity that cannot vary in the scenario, or sides equal by
+        construction there). A zero deviation under ``!=``, ``<`` or ``>`` is a failure, not a pass,
+        so the second test is for ``=`` and ``≈`` only."""
+        if chk.lhs is not None and chk.rhs is not None:
+            left, right = self._side_requests(chk, chk.lhs), self._side_requests(chk, chk.rhs)
+            if left and left == right:
+                return ("vacuous: the two sides come down to the same requests (a measured quantity "
+                        "compared with itself), so the check cannot fail")
+        if chk.method != "self" and chk.relation in ("=", "≈") and L.size and np.isclose(L, R, rtol=self.VACUOUS_RTOL, atol=0.0).all():
+            return ("vacuous: the two sides are equal to rounding in every replicate and label (the "
+                    "deviation is zero with no spread), so in this scenario the check cannot fail")
+        return None
 
     def _generation_position(self, chk: Check, dims: Sequence[str]) -> int | None:
         """Where the generation dimension of a check's labels is, if it has one."""
@@ -2522,6 +2580,8 @@ class Engine:
         sv = self.structural_verdict(aid, scenario, entry)
         derived = []
         for res in self._derived.get((aid, scenario), []):
+            if "vacuous" in (res.get("flags") or []):
+                continue                       # a check that cannot fail is no evidence (4.5)
             derived.append(_verdict_without(res, except_pairs))
         return J.assumption_status(None if sv is None else sv["verdict"], derived,
                                    self._sensitivity.get((aid, scenario)),
@@ -2597,6 +2657,12 @@ class Engine:
             d, flags = J.diagnose(rec.verdict.value, rec.rests_on, expected)
             rec.diagnosis = d
         rec.flags.extend(f for f in flags if f not in rec.flags)
+        if "vacuous" in rec.flags:             # a check that cannot fail confirms nothing (4.5)
+            if rec.diagnosis in ("confirmed", "holds_despite"):
+                rec.diagnosis = None
+            for row in rows:
+                if row.get("diagnosis") in ("confirmed", "holds_despite"):
+                    row["diagnosis"] = None
         if rec.diagnosis is not None:
             from .core.records import Diagnosis
 

@@ -221,3 +221,89 @@ def test_the_report_prints_the_relation_of_every_result():
     _, res, _ = run(p, scalar_world({"corr(y[i], y[j]; pairs=mates)": 0.49}))
     files = build_report(p, [r.to_dict() for r in res])
     assert "<dt>relation</dt><dd>left != right</dd>" in files["index.html"]
+
+
+# -- checks that cannot fail (item 8) --------------------------------------------------------------
+
+def equal_world(noise=0.0):
+    """var(g) and var(y) are the same number in each replicate (plus `noise` on var(y))."""
+    def fn(text, on, spec, rng):
+        v = 0.5 + 0.01 * spec["population"]["seed"]["replicate"]
+        if text == "var(y)":
+            v += noise * rng.normal()
+        return {"value": v, "se": 0.001, "se_method": "analytic"}
+    return fn
+
+
+def test_a_quantity_compared_with_itself_is_vacuous_and_confirms_nothing():
+    """R48's form: two symbols bound to one request (the toy run's R48, I6, I15)."""
+    c = claim("same", 1, S("V_A"), S("V_A2"))
+    _, res, _ = run(plan([c]), equal_world())
+    rec = result(res, "same")
+    assert rec.verdict.value == "holds" and "vacuous" in rec.flags
+    assert rec.diagnosis is None
+    assert any("same requests" in m for m in rec.messages)
+
+
+def test_the_self_method_is_not_exempt_from_the_same_requests_test():
+    c = claim("same", 1, S("V_A"), S("V_A2"), methods=("self",))
+    _, res, _ = run(plan([c]), equal_world())
+    assert "vacuous" in result(res, "same").flags
+
+
+def test_a_zero_deviation_with_no_spread_is_vacuous_except_for_the_self_method():
+    """Constant-fitness's form: two different requests equal in every replicate in this scenario."""
+    c = claim("zero", 1, S("V_A"), S("V_Y"))
+    _, res, _ = run(plan([c]), equal_world())
+    rec = result(res, "zero")
+    assert "vacuous" in rec.flags and rec.diagnosis is None
+    assert any("equal to rounding" in m for m in rec.messages)
+    # the self method checks something true by construction: a zero deviation is its pass
+    c_self = claim("zero", 1, S("V_A"), S("V_Y"), methods=("self",))
+    _, res, _ = run(plan([c_self]), equal_world())
+    assert "vacuous" not in result(res, "zero").flags
+    # a check that could have failed, and did not, is not vacuous
+    _, res, _ = run(plan([c]), equal_world(noise=1e-4))
+    rec = result(res, "zero")
+    assert "vacuous" not in rec.flags and rec.diagnosis.value == "confirmed"
+
+
+def test_a_zero_deviation_under_not_equal_is_a_failure_not_a_vacuous_pass():
+    c = claim("ne", 1, S("V_A"), S("V_Y"), relation="!=")
+    _, res, _ = run(plan([c]), equal_world())
+    rec = result(res, "ne")
+    assert rec.verdict.value == "violated" and "vacuous" not in rec.flags
+
+
+def test_a_vacuous_measured_check_does_not_make_its_assumption_hold():
+    a = assumption("Eq-var", 1, checks={"derived": {"lhs": J(S("V_A")), "rhs": J(S("V_A2"))}},
+                   decided_by="measured")
+    c = claim("uses", 2, S("V_A"), ex.Num(0.5), rests_on=["Eq-var"], tolerance={"rel": 0.1})
+    _, res, _ = run(plan([a, c]), equal_world())
+    assert "vacuous" in result(res, "Eq-var").flags
+    assert result(res, "uses").rests_on["Eq-var"] == "not_evaluated"
+
+
+def test_the_report_lists_vacuous_results_apart():
+    from popstatgensim.checks.report import build_report
+
+    c = claim("same", 1, S("V_A"), S("V_A2"))
+    p = plan([c])
+    _, res, _ = run(p, equal_world())
+    files = build_report(p, [r.to_dict() for r in res])
+    assert "## Checks that cannot fail (vacuous) (1)" in files["report.md"]
+    assert "`same`" in files["report.md"].split("(vacuous) (1)")[1]
+
+
+def test_an_assumptions_derived_check_may_be_a_test_of_the_simulator_method_self():
+    """Segregation's T_mismatch = 0 is exact by construction: as `method: self` it is judged to
+    floating point and a zero deviation is its pass, not a vacuous one."""
+    def entry(**kw):
+        return {"lhs": J(S("V_A")), "rhs": J(S("V_Y")), **kw}
+    a = assumption("Exact", 1, checks={"derived": [entry(), entry(method="self")]}, expect={"sc": "holds"})
+    _, res, _ = run(plan([a]), equal_world())
+    recs = [r for r in res if r.subject["id"] == "Exact" and r.check.value == "derived"]
+    by = {r.method.value: r for r in recs}
+    assert "vacuous" in by["simulation"].flags
+    assert "vacuous" not in by["self"].flags and by["self"].verdict.value == "holds"
+    assert by["self"].tolerance == {"rel": 1e-8, "abs": 1e-10}

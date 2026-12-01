@@ -131,7 +131,8 @@ class Model:
     def attention(self) -> dict[str, list[dict]]:
         """The results the top of the report names, each as a small dictionary of record fields."""
         lists: dict[str, list[dict]] = {"discrepancy": [], "unexpected_violation": [],
-                                        "structural_measured_conflict": [], "inconclusive": [], "error": []}
+                                        "structural_measured_conflict": [], "vacuous": [],
+                                        "inconclusive": [], "error": []}
         for r in sorted(self.records, key=self._doc_key):
             entry = {
                 "type": r["subject"]["type"], "id": r["subject"]["id"], "check": r.get("check"),
@@ -147,6 +148,8 @@ class Model:
                 lists["unexpected_violation"].append(entry)
             if is_flag(r, "structural_measured_conflict"):
                 lists["structural_measured_conflict"].append(entry)
+            if is_flag(r, "vacuous"):            # a check that cannot fail: listed apart (4.5)
+                lists["vacuous"].append(entry)
             if r.get("verdict") == "inconclusive":
                 lists["inconclusive"].append(entry)
             if r.get("verdict") == "error":

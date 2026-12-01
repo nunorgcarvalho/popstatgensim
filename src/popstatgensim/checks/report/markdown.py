@@ -39,6 +39,7 @@ def render_markdown(model: Model, title: str = "Verification report") -> str:
     out.append("| all | " + " | ".join(str(cnt["by_verdict"][v]) for v in verdicts) + f" | {cnt['total']} |")
     titles = {"discrepancy": "Discrepancies", "unexpected_violation": "Unexpected violations",
               "structural_measured_conflict": "Structural verdict and measurement disagree",
+              "vacuous": "Checks that cannot fail (vacuous)",
               "inconclusive": "Inconclusive", "error": "Errors"}
     for key, title_ in titles.items():
         lst = att[key]

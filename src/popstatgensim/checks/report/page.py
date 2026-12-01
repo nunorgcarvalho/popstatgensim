@@ -377,6 +377,7 @@ ATTENTION_TITLES = {
     "discrepancy": "Discrepancies",
     "unexpected_violation": "Unexpected violations",
     "structural_measured_conflict": "Structural verdict and measurement disagree",
+    "vacuous": "Checks that cannot fail (vacuous)",
     "inconclusive": "Inconclusive",
     "error": "Errors",
 }
