@@ -42,7 +42,8 @@ from . import relatives as R
 from .pedigree import Pedigree
 
 __all__ = ["Relation", "RELATIONS", "RELATION_SETS", "get_relation", "relation_names",
-           "enumerate_relation", "ALL_PAIRS_LIMIT", "MULTI_CHAIN_LIMIT"]
+           "enumerate_relation", "ALL_PAIRS_LIMIT", "MULTI_CHAIN_LIMIT", "UNBOUNDED_LAG",
+           "relation_lag", "spans_generations"]
 
 
 @dataclass(frozen=True)
@@ -240,6 +241,43 @@ RELATION_SETS["named"] = tuple(n for n, r in RELATIONS.items()
                                if n not in ("self", "all_pairs") and not r.sampled)
 
 _CASE_SIGN = {"sink": 1, "source": -1, "terminal_mating": 0}
+
+
+#: Generations the older member of a named relation can be before the younger one (the member
+#: placed as ``j`` of an anchored pair is the younger). A relation not listed has ``sum_N_lin``
+#: of its signature as a bound, ``UNBOUNDED_LAG`` when it has none.
+_LAG = {
+    "mates": 0, "self": 0, "parent_offspring": 1, "mother_offspring": 1, "father_offspring": 1,
+    "grandparent_grandchild": 2, "full_siblings": 0, "maternal_half_siblings": 0,
+    "paternal_half_siblings": 0, "half_siblings": 0, "step_siblings": 0, "avuncular": 1,
+    "half_avuncular": 1, "first_cousins": 0, "half_first_cousins": 0,
+    "first_cousins_once_removed": 1, "second_cousins": 0, "parents_of_mates": 0,
+    "unrelated": 0, "random": 0,
+}
+
+#: The lag of a relation whose members can be any generations apart (``all_pairs``).
+UNBOUNDED_LAG = 10 ** 6
+
+
+def relation_lag(spec) -> int:
+    """How many generations before one member the other can be, for a relation name or a
+    `PathSignature` (an upper bound: ``sum_N_lin`` for a signature)."""
+    if isinstance(spec, PathSignature):
+        return int(spec.sum_N_lin)
+    rel = get_relation(spec)
+    if rel.name in _LAG:
+        return _LAG[rel.name]
+    return int(rel.signature.sum_N_lin) if rel.signature is not None else UNBOUNDED_LAG
+
+
+def spans_generations(spec) -> bool:
+    """Whether the members of a relation (a name or a `PathSignature`) are in different
+    generations: the pairs of such a relation are dated by their younger member (design 3.5), so
+    its default membership is ``anchored``. A signature spans generations when its two probands
+    sit at different places of the chain digraph (one a sink, the other a source or on a mating)."""
+    if isinstance(spec, PathSignature):
+        return spec.proband_A_case != spec.proband_B_case
+    return get_relation(spec).name in _LAG and _LAG[get_relation(spec).name] > 0     # not all_pairs
 
 
 def relation_names() -> list[str]:

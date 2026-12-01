@@ -16,7 +16,7 @@ from popstatgensim.population.relations import RELATION_SETS, enumerate_relation
 from population.figure_pedigrees import (DOUBLE_HALF_COUSINS, FIGURES, FRACTIONAL_DEGREE,
                                          IBD_COUSINS, PATH_EXAMPLE, STEP_SIB)
 
-PAIR_VARIABLES = ("d_mu", "d_lin", "d_deg", "n_mrca", "t_hat", "cpath_length",
+PAIR_VARIABLES = ("d_mu", "d_lin", "d_deg", "d_deg_kinship", "n_mrca", "t_hat", "cpath_length",
                   "max_mrcas_violated", "n_cpaths", "Theta_hat_cpaths",
                   "Theta_hat_mm", "Theta_hat_mp", "Theta_hat_pm", "Theta_hat_pp")
 
@@ -55,7 +55,7 @@ def test_path_example_caption():
     """R7, fig:path-example: (i, j) is joined by the two-chain path of the caption."""
     ped = Pedigree.from_spec(PATH_EXAMPLE)
     sig = "path(6, 2, [[2, 0], [3, 2]], source, sink)"
-    m = Q.measure(ped, f"count(; pairs={sig})", ped.index(["i", "j"]))
+    m = Q.measure(ped, f"count(; pairs={sig}, members=both)", ped.index(["i", "j"]))
     assert m.value == 1 and m.se_method == "exact"
     # the same path reaches j from C's other parent M as well
     pairs = enumerate_relation(ped, ped.paths(ped.index("i"), ped.index("j"), max_depth=3,
@@ -105,8 +105,12 @@ def test_fractional_degree_caption():
     ped = Pedigree.from_spec(FRACTIONAL_DEGREE)
     assert _pair_value(ped, "Theta_hat", "i", "j") == pytest.approx(3 / 16)
     assert _pair_value(ped, "Theta_hat_cpaths", "i", "j") == pytest.approx(3 / 16)
-    d = _pair_value(ped, "d_deg", "i", "j")
+    # outside a well-behaved pedigree the two definitions of the degree differ: the kinship form
+    # (eq:degree-kinship) is fractional, the coalescence-path form (eq:genetic-degree) is the
+    # path length through the one MRCA
+    d = _pair_value(ped, "d_deg_kinship", "i", "j")
     assert d == pytest.approx(-math.log2(3 / 8)) and round(d, 2) == 1.42
+    assert _pair_value(ped, "d_deg", "i", "j") == 2
     assert _pair_value(ped, "n_mrca", "i", "j") == 1
     assert _pair_value(ped, "max_mrcas_violated", "i", "j") == 1
     assert Q.measure(ped, "sum(Theta_hat; pairs=mates)").value == 0      # unrelated mates
@@ -183,3 +187,4 @@ def test_max_mrcas_violations_takes_one_relation():
     ped = Pedigree.from_spec(STEP_SIB)
     with pytest.raises(ValueError, match="one relation"):
         Q.measure(ped, "max_mrcas_violations(; pairs=nuclear_family)")
+
