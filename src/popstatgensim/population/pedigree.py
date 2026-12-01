@@ -1362,6 +1362,22 @@ class Pedigree:
             yield start, stop
             start = stop
 
+    def _pair_chunks(self, a, b, base: int, allele: bool = False):
+        """Chunks of pairs for row-based evaluation: ``(index, inverse, members)`` per chunk,
+        with ``index`` the pairs of the chunk, ``members`` their distinct members and
+        ``inverse`` the position in ``members`` of each pair's ``a`` then ``b``.
+
+        Pairs are taken in order of their members so that pairs sharing a member tend to share
+        a chunk (and its row); a pair is costed by its larger member's row, the smaller being
+        copied once per pair and the larger shared with neighboring pairs.
+        """
+        order = np.lexsort((np.maximum(a, b), np.minimum(a, b)))
+        ca, cb = self._row_cost(a[order], base, allele), self._row_cost(b[order], base, allele)
+        for s, e in self._chunks(np.maximum(ca, cb)):
+            idx = order[s:e]
+            members, inv = np.unique(np.concatenate([a[idx], b[idx]]), return_inverse=True)
+            yield idx, inv, members
+
     def _rows(self, nodes, base: int, *, allele: bool = False, weights=()):
         """CSR rows ``(indptr, ancestor, [weights])`` of ``nodes``, ancestors sorted per row."""
         nodes = np.asarray(nodes, dtype=np.int64)
@@ -1385,50 +1401,63 @@ class Pedigree:
         return j, np.repeat(starts, counts) + offs
 
     @staticmethod
-    def _match(keys_a, keys_b):
-        """Positions in two sorted unique key arrays of their common keys."""
-        if not keys_a.size or not keys_b.size:
-            return np.zeros(0, np.int64), np.zeros(0, np.int64)
-        pos = np.searchsorted(keys_b, keys_a)
-        pos[pos == keys_b.size] = 0
-        ia = np.flatnonzero(keys_b[pos] == keys_a)
-        return ia, pos[ia]
+    def _row_keys(indptr, anc, m: int) -> np.ndarray:
+        """Sorted keys ``row * m + ancestor`` of CSR rows."""
+        return np.repeat(np.arange(indptr.size - 1, dtype=np.int64), np.diff(indptr)) * m + anc
 
-    def _pair_dot(self, rows, ia, ib, resid, *, allele: bool = False, exact_int: bool = False):
-        """``sum_s w_a(s) w_b(s) r(s)`` over the common ancestors ``s`` of each pair of rows.
+    def _common(self, rows, ia, ib, m: int):
+        """Common ancestors of each pair of rows ``(ia[j], ib[j])``.
 
-        ``rows`` is ``(indptr, ancestor, weight)`` and ``resid`` maps ancestors to ``r``. With
-        ``exact_int`` the weights and ``r`` are integers and the sum is exact (in Python
-        integers when int64 could overflow).
+        The smaller row of each pair is listed and looked up in the other (by its sorted keys),
+        so only one row per pair is copied. Returns ``(j, pos_small, pos_big)``: the pair and
+        the positions of the common ancestor in the two rows, sorted by pair then ancestor.
         """
-        indptr, anc, w = rows
+        indptr, anc, keys = rows
+        size = np.diff(indptr)
+        swap = size[ib] > size[ia]
+        small = np.where(swap, ia, ib)
+        big = np.where(swap, ib, ia)
+        j, ps = self._row_entries(indptr, small)
+        if not j.size:
+            return j, ps, ps
+        q = big[j] * m + anc[ps]
+        pos = np.searchsorted(keys, q)
+        pos[pos == keys.size] = 0
+        hit = np.flatnonzero(keys[pos] == q)
+        return j[hit], ps[hit], pos[hit]
+
+    def _pair_dot(self, rows, ia, ib, terms, *, allele: bool = False) -> list:
+        """``sum_s w(a, s) w(b, s) r(s)`` over the common ancestors ``s`` of each pair of rows.
+
+        ``rows`` is ``(indptr, ancestor, keys)``; ``terms`` is a list of ``(w, resid,
+        exact_int)``, with ``w`` the weights of the row entries and ``resid`` mapping ancestors
+        to ``r``. With ``exact_int`` the weights and ``r`` are integers and the sum is exact (in
+        Python integers when int64 could overflow). Returns one array per term.
+        """
         m = self._graph(allele)[0].size
-        ja, pa = self._row_entries(indptr, ia)
-        jb, pb = self._row_entries(indptr, ib)
-        xa = anc[pa]
-        ka = ja * m + xa
-        kb = jb * m + anc[pb]
-        sa, sb = self._match(ka, kb)
         k = ia.size
-        out = np.zeros(k, dtype=np.int64 if exact_int else np.float64)
-        if not sa.size:
-            return out
-        j = ja[sa]
-        node = xa[sa]
-        wa, wb, r = w[pa[sa]], w[pb[sb]], resid(node)
-        first = np.empty(j.size, dtype=bool)
-        first[0] = True
-        np.not_equal(j[1:], j[:-1], out=first[1:])
-        starts = np.flatnonzero(first)
-        if exact_int:
-            per_pair = np.diff(np.append(starts, j.size)).max()
-            bound = (float(np.abs(wa).max()) * float(np.abs(wb).max())
-                     * float(np.abs(r).max()) * float(per_pair))
-            if bound >= _INT_EXACT_LIMIT:
-                out = out.astype(object)
-                wa, wb, r = wa.astype(object), wb.astype(object), r.astype(object)
-        out[j[starts]] = np.add.reduceat(wa * wb * r, starts)
-        return out
+        j, pa, pb = self._common(rows, ia, ib, m)
+        outs = []
+        if j.size:
+            node = rows[1][pa]
+            first = np.empty(j.size, dtype=bool)
+            first[0] = True
+            np.not_equal(j[1:], j[:-1], out=first[1:])
+            starts = np.flatnonzero(first)
+        for w, resid, exact_int in terms:
+            out = np.zeros(k, dtype=np.int64 if exact_int else np.float64)
+            if j.size:
+                wa, wb, r = w[pa], w[pb], resid(node)
+                if exact_int:
+                    per_pair = np.diff(np.append(starts, j.size)).max()
+                    bound = (float(np.abs(wa).max()) * float(np.abs(wb).max())
+                             * float(np.abs(r).max()) * float(per_pair))
+                    if bound >= _INT_EXACT_LIMIT:
+                        out = out.astype(object)
+                        wa, wb, r = wa.astype(object), wb.astype(object), r.astype(object)
+                out[j[starts]] = np.add.reduceat(wa * wb * r, starts)
+            outs.append(out)
+        return outs
 
     def _inbreedable(self, base: int) -> np.ndarray:
         """Individuals after the base generation with both parents known."""
@@ -1483,12 +1512,11 @@ class Pedigree:
         b = np.asarray(b, dtype=np.int64)
         out = np.zeros(a.size, dtype=np.float64)
         resid = self._ind_resid(base)
-        cost = self._row_cost(a, base) + self._row_cost(b, base)
-        for s, e in self._chunks(cost):
-            members, inv = np.unique(np.concatenate([a[s:e], b[s:e]]), return_inverse=True)
+        for idx, inv, members in self._pair_chunks(a, b, base):
             indptr, anc, (w,) = self._rows(members, base, weights=((0.5, np.float64),))
-            k = e - s
-            out[s:e] = self._pair_dot((indptr, anc, w), inv[:k], inv[k:], resid)
+            rows = (indptr, anc, self._row_keys(indptr, anc, self.n))
+            k = idx.size
+            out[idx] = self._pair_dot(rows, inv[:k], inv[k:], [(w, resid, False)])[0]
         return out
 
     # -- most recent common ancestors -------------------------------------------------------
@@ -1589,17 +1617,13 @@ class Pedigree:
         out = {key: np.zeros(k, dtype=bool)
                for key in ("more_than_two", "no_shared_child", "stray_ancestor")}
         n_mrca = np.zeros(k, dtype=np.int64)
-        cost = self._row_cost(a, base) + self._row_cost(b, base)
-        for s, e in self._chunks(cost):
-            kk = e - s
-            members, inv = np.unique(np.concatenate([a[s:e], b[s:e]]), return_inverse=True)
+        for idx, inv, members in self._pair_chunks(a, b, base):
+            kk = idx.size
             indptr, anc, _ = self._rows(members, base)
-            ja, pa = self._row_entries(indptr, inv[:kk])
-            jb, pb = self._row_entries(indptr, inv[kk:])
-            xa, xb = anc[pa], anc[pb]
-            ka, kb = ja * m + xa, jb * m + xb
-            sa, _ = self._match(ka, kb)
-            cj, cx = ja[sa], xa[sa]                       # common ancestors, sorted by pair
+            rows = (indptr, anc, self._row_keys(indptr, anc, m))
+            ia, ib = inv[:kk], inv[kk:]
+            cj, cpos, _ = self._common(rows, ia, ib, m)
+            cx = anc[cpos]                                # common ancestors, by pair then index
             if not cj.size:
                 continue
             first = np.empty(cj.size, dtype=bool)
@@ -1611,28 +1635,35 @@ class Pedigree:
             is_m = gen[cx] == t_max[cj]
             mj, mx = cj[is_m], cx[is_m]                   # MRCAs, sorted by pair then index
             n = np.bincount(mj, minlength=kk)
-            n_mrca[s:e] = n
-            out["more_than_two"][s:e] = n > 2
+            n_mrca[idx] = n
+            out["more_than_two"][idx] = n > 2
             # clause 2: two MRCAs, and each member has an ancestor-or-self child of both
             two = np.flatnonzero(n == 2)
             if two.size:
                 sel = np.isin(mj, two)
                 pairs2 = mx[sel].reshape(-1, 2)
-                couple = np.full(kk, -2, dtype=np.int64)
-                couple[mj[sel][0::2]] = pairs2[:, 0] * m + pairs2[:, 1]
-                has = np.zeros((kk, 2), dtype=bool)
-                for side, (jj, xx) in enumerate(((ja, xa), (jb, xb))):
-                    hit = self._couple[xx] == couple[jj]
-                    has[jj[hit], side] = True
-                out["no_shared_child"][s:e] = (n == 2) & ~(has[:, 0] & has[:, 1])
+                couple = pairs2[:, 0] * m + pairs2[:, 1]
+                has = np.ones(two.size, dtype=bool)
+                for side in (ia, ib):
+                    jj, pp = self._row_entries(indptr, side[two])
+                    hit = self._couple[anc[pp]] == couple[jj]
+                    has &= np.bincount(jj[hit], minlength=two.size) > 0
+                out["no_shared_child"][idx[two]] = ~has
             # clause 3: a common ancestor that is not an ancestor-or-self of an MRCA
             umx, minv = np.unique(mx, return_inverse=True)
             mptr, manc, _ = self._rows(umx, base)
-            cj2, cp = self._row_entries(mptr, minv)
-            covered = np.unique(mj[cj2] * m + manc[cp])
-            common = cj * m + cx
-            stray = ~np.isin(common, covered, assume_unique=True)
-            out["stray_ancestor"][s + np.unique(cj[stray])] = True
+            mkeys = self._row_keys(mptr, manc, m)
+            mstart = np.zeros(kk + 1, dtype=np.int64)
+            np.cumsum(n, out=mstart[1:])
+            reps = n[cj]
+            e_idx = np.repeat(np.arange(cj.size, dtype=np.int64), reps)
+            offs = np.arange(e_idx.size, dtype=np.int64) - np.repeat(np.cumsum(reps) - reps, reps)
+            q = minv[mstart[cj[e_idx]] + offs] * m + cx[e_idx]
+            pos = np.searchsorted(mkeys, q)
+            pos[pos == mkeys.size] = 0
+            found = mkeys[pos] == q
+            covered = np.bincount(e_idx[found], minlength=cj.size) > 0
+            out["stray_ancestor"][idx[cj[~covered]]] = True
         out["violated"] = out["more_than_two"] | out["no_shared_child"] | out["stray_ancestor"]
         out["n_mrca"] = n_mrca
         return out
@@ -1875,22 +1906,23 @@ class Pedigree:
             spec.append((0.5, np.float64))
         r_count = self._allele_resid(base, True) if count else None
         r_half = self._allele_resid(base, False) if half else None
-        cost = self._row_cost(alpha, base, True) + self._row_cost(beta, base, True)
-        for s, e in self._chunks(cost):
-            kk = e - s
-            members, inv = np.unique(np.concatenate([alpha[s:e], beta[s:e]]),
-                                     return_inverse=True)
+        for idx, inv, members in self._pair_chunks(alpha, beta, base, allele=True):
+            kk = idx.size
             indptr, anc, ws = self._rows(members, base, allele=True, weights=spec)
-            ia, ib = inv[:kk], inv[kk:]
+            rows = (indptr, anc, self._row_keys(indptr, anc, 2 * self.n))
+            terms = []
             if count:
-                c = self._pair_dot((indptr, anc, ws[0]), ia, ib, r_count, allele=True,
-                                   exact_int=True)
+                terms.append((ws[0], r_count, True))
+            if half:
+                terms.append((ws[-1], r_half, False))
+            res = self._pair_dot(rows, inv[:kk], inv[kk:], terms, allele=True)
+            if count:
+                c = res[0]
                 if c.dtype == object and counts.dtype != object:
                     counts = counts.astype(object)
-                counts[s:e] = c
+                counts[idx] = c
             if half:
-                weights[s:e] = self._pair_dot((indptr, anc, ws[-1]), ia, ib, r_half,
-                                              allele=True)
+                weights[idx] = res[-1]
         return counts, weights
 
     def coalescence_tally_pairs(self, a, b, base_generation: int | None = None) -> np.ndarray:
