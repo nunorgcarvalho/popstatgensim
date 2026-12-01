@@ -447,7 +447,7 @@ def real_spec(assort=None, link=None, extra=()):
 
 def test_predicates_read_the_spec_population_writes_today():
     spec = real_spec()
-    assert "population" not in spec and isinstance(spec["traits"]["traits"], list)
+    assert isinstance(spec["traits"], dict) and len(spec["schedule"]) == 2
     assert holds(BOXES["Additive-phenotype"], spec)
     assert holds(BOXES["GE-indep-within"], spec)
     assert holds(BOXES["Independent-assortment"], spec)
@@ -461,7 +461,7 @@ def test_predicates_read_the_spec_population_writes_today():
     assert not holds(BOXES["Additive-phenotype"], real_spec(link=psg.Threshold(prevalence=0.2)))
 
 
-def test_added_traits_in_the_history_are_part_of_the_view():
+def test_added_traits_are_part_of_the_view():
     arch = psg.Architecture()
     arch.trait("y", psg.Additive(var=0.4, n_causal=50), psg.Noise(var=0.5))
     pop = psg.Population(genome=psg.GenomeMap.unlinked_sites(100),

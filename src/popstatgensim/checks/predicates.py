@@ -28,9 +28,9 @@ The view of the spec
 --------------------
 Predicates read the spec in the study form of design section 2.2 (``population.traits`` is a
 mapping from trait name to ``{components, link}`` and ``population.schedule`` lists the phases);
-the dict that ``Population.spec()`` writes today (``traits.traits`` a list, ``history`` a list of
-``run`` and ``add_trait`` operations, no ``population`` wrapper) is converted to that form first
-(:func:`study_view`), so paths in ``because`` follow the study form. A phase's view is the
+a bare population spec (what ``Population.spec()`` writes) is wrapped, and the list form of the
+traits and ``added_traits`` are converted to that form first (:func:`study_view`), so paths in
+``because`` follow the study form. A phase's view is the
 population dict with the ``mating``, ``structure`` and ``deme_map`` in force during it (every
 override stays in force, as in ``Population.run``) and the mating fields defaulted.
 
@@ -55,6 +55,7 @@ from dataclasses import dataclass, field
 from typing import Any
 
 from ..core.capability import capabilities
+from ..study.spec import effective_phases
 from .core.records import Verdict
 
 __all__ = ["Outcome", "PredicateError", "evaluate", "holds", "named", "named_predicates",
@@ -146,15 +147,7 @@ def study_view(spec: Mapping) -> dict:
         tmap = {k: dict(v) for k, v in traits.items()}
     else:
         raise PredicateError("population.traits must be a mapping of traits")
-    schedule = pop.get("schedule")
-    if schedule is None:
-        schedule = []
-        for op in pop.get("history") or []:
-            if op.get("op") == "run":
-                schedule.append({k: v for k, v in op.items() if k != "op"})
-            elif op.get("op") == "add_trait":
-                t = dict(op["trait"])
-                tmap[t["name"]] = t
+    schedule = pop.get("schedule") or []
     for added in pop.get("added_traits") or []:           # P1's form: [{trait, correlations, after}]
         t = dict(added["trait"])
         tmap[t["name"]] = t
@@ -166,29 +159,27 @@ def study_view(spec: Mapping) -> dict:
 def phase_views(study: Mapping) -> list[dict]:
     """One view per phase with generations (all of them when none has): see the module notes.
 
-    TODO: this mirrors ``popstatgensim.study.effective_phases`` (P1), except that it drops
-    phases without generations and completes the mating; switch to that function (and drop
-    the ``history`` fallback of :func:`study_view`) once the study spec is merged.
+    Built on ``popstatgensim.study.effective_phases``; on top of it, phases without generations
+    are dropped, the mating is completed and the ``deme_map`` in force is added.
 
     Each view is the population dict with ``mating`` (completed), ``structure`` and ``deme_map``
     as in force during the phase, plus ``phase`` (its index in the schedule, -1 for the implicit
     phase of a spec without one) and ``generations``.
     """
     pop = study["population"]
-    cur = {"mating": pop.get("mating"), "structure": pop.get("structure"),
-           "deme_map": pop.get("deme_map")}
+    deme_map = pop.get("deme_map")
     views = []
-    for i, entry in enumerate(pop["schedule"]):
-        for k in cur:
-            if entry.get(k) is not None:
-                cur[k] = entry[k]
-        n = int(entry.get("generations", 0) or 0)
-        if n > 0:
-            views.append({**pop, **cur, "mating": _complete_mating(cur["mating"]),
-                          "phase": i, "generations": n})
+    for i, (entry, ph) in enumerate(zip(pop["schedule"], effective_phases(pop))):
+        if entry.get("deme_map") is not None:
+            deme_map = entry["deme_map"]
+        if ph["generations"] > 0:
+            views.append({**pop, "mating": _complete_mating(ph["mating"]),
+                          "structure": ph["structure"], "deme_map": deme_map,
+                          "phase": i, "generations": ph["generations"]})
     if not views:
-        views.append({**pop, **cur, "mating": _complete_mating(cur["mating"]), "phase": -1,
-                      "generations": 0})
+        views.append({**pop, "mating": _complete_mating(pop.get("mating")),
+                      "structure": pop.get("structure"), "deme_map": pop.get("deme_map"),
+                      "phase": -1, "generations": 0})
     return views
 
 
