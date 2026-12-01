@@ -185,7 +185,7 @@ def _population(parsed: StudySpec):
         at = AddedTrait.from_dict(a)
         pop.add_trait(at.trait.name, *at.trait.components, link=at.trait.link,
                       correlate=[(c.a, c.b, c.r) for c in at.correlations],
-                      draw_key=combine_draw(at.draw_key, r))
+                      draw_key=combine_draw(at.draw_key, r), warn_skipped=False)
     return pop
 
 

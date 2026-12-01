@@ -523,7 +523,7 @@ class PsgsTool:
                 raise ValueError("a traits node adds traits after the last phase only")
             pop.add_trait(at.trait.name, *at.trait.components, link=at.trait.link,
                           correlate=[(c.a, c.b, c.r) for c in at.correlations],
-                          draw_key=combine_draw(at.draw_key, draw))
+                          draw_key=combine_draw(at.draw_key, draw), warn_skipped=False)
             names.append(at.trait.name)
         n = pop.individuals.n
         columns = {t: {comp: np.array(col[:n]) for comp, col in pop.values._cols[t].items()}

@@ -665,7 +665,7 @@ class Population:
         return {a["trait"]["name"]: a.get("draw_key") for a in self.added_traits}
 
     def add_trait(self, name: str, *components, link=None, correlate=(),
-                  draw_key: int | None = None) -> "Population":
+                  draw_key: int | None = None, warn_skipped: bool = True) -> "Population":
         """Add a trait to a population that has already run; returns ``self``.
 
         The trait is realized from its own streams (so its effects are those it would have had
@@ -686,6 +686,10 @@ class Population:
             Keys the draw of the new trait's effects (and field features): the same trait added
             to the same genomes with two keys has two independent effect draws, and the genomes
             do not change. None (default) is the draw the trait would have had at construction.
+        warn_skipped : bool
+            Log a warning for the generations that have no genotypes left (default). A ``traits``
+            node of the study graph passes False: its population keeps what the study measures
+            (`study.retention`) and the other generations are skipped on purpose.
         """
         trait = Trait(name=name, components=components, link=link)
         cors = tuple(Correlation(a=a, b=b, r=r) for a, b, r in correlate)
@@ -713,7 +717,7 @@ class Population:
                                   "after": len(self.schedule),
                                   "draw_key": None if draw_key is None else int(draw_key)})
         self.log[-1].setdefault("added_traits", {})[name] = {"evaluated": done, "skipped": skipped}
-        if skipped:
+        if skipped and warn_skipped:
             log.warning("add_trait(%r): generations %s have no genotypes left (%s) and stay "
                         "undefined", name, skipped, self._retention_text())
         return self

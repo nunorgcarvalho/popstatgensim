@@ -157,8 +157,9 @@ def resolve_keep(population: dict, study: Mapping, redrawn: Iterable[Trait] = ()
         where = "storage_options.keep_last" if in_options else "population.keep_genotypes"
         raise SpecError(
             f"{where} = {given!r} keeps the latest {k} generations, but the study needs the "
-            f"genotypes of generations {gens} of {n_gen} ({_why(info, redrawn)}): ask for at least "
-            f"{need}, or 'all', or leave keep_genotypes out and it is resolved from the study")
+            f"genotypes of generations {gens} of {n_gen} ({_why(info, redrawn)}), which is the latest "
+            f"{need}: ask for at least {need}, or 'all', or leave keep_genotypes out and it is "
+            "resolved from the study")
     resolved = max(need, _FLOOR, k or 0)
     out = dict(population)
     if in_options:

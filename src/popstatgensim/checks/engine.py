@@ -1205,6 +1205,10 @@ class Engine:
             levels = sorted({c.level for c in checks} - {"population"})
             if levels:                  # one `redraw` for every study of the scenario (design 2.3)
                 base = {**base, "redraw": levels}
+            # and one retention: what all the scenario's requests need, so that every draw (each
+            # asks for some of them) has the same population node
+            full = self._study(base, reqs, 0)[1]["population"]["keep_genotypes"]
+            base = {**base, "population": {**base["population"], "keep_genotypes": full}}
             for r in range(self._replicates(s)):
                 add(base, reqs, r, Role(s, r))
                 # the draws below the population (design 5.8): draw 0 is the population's own study
