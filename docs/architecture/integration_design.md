@@ -411,7 +411,7 @@ One request evaluated on one cohort gives one `Measurement` (JSON):
 ```json
 {"schema": "psgs.measurement/1",
  "id": "rho_y", "quantity": {"stat": "corr", "args": ["y[i]", "y[j]"], "pairs": "mates"},
- "on": {"cohort": "latest", "generation": 12},
+ "on": {"generation": "each"},
  "index": {"name": "generation", "labels": [3, 4, 5]},
  "value": [0.398, 0.401, 0.396], "se": [0.006, 0.006, 0.006], "se_method": "jackknife",
  "n_units": [10000, 10000, 10000],
@@ -555,8 +555,8 @@ Two mechanisms keep the simulator free to change, which is the user's condition 
   `by_construction`. If psgs gains mutation, the capability flips and the same predicate starts
   reading the spec's mutation rate, with no change to any plan.
 
-Result: `holds` with the verdict `by_construction` or `holds`, or `violated` with `because`: the
-spec paths that broke it and their values.
+Result: the verdict `holds` or `by_construction`, or `violated` with `because`: the spec paths
+that broke it and their values.
 
 ### 4.3 Derived checks: a measured deviation against a tolerance
 
@@ -984,7 +984,9 @@ self-contained JSON file (`schema: psgs.plan/1`):
 - every item in document order with its position, section, kind, quoted statement or equation;
 - for every claim: both sides as expression trees, the symbols with their per-tool bindings,
   the set in force, `rests_on`, methods, tolerances;
-- for every assumption: its interval of force, its checks, its expectations per scenario;
+- for every assumption: its interval of force, its checks, its expectations per scenario, and
+  its structural verdict in every scenario (structural checks need no simulation, so they are
+  evaluated at compile time);
 - the scenarios, already completed (section 2.3) for each profile, and the figure pedigrees.
 
 Everything downstream reads only this file: the psgs engine, the pathMgr evaluator and the
@@ -1356,7 +1358,7 @@ document may be amended after the slice, through the coordinator, before wave 3 
 | Q4 | psgs | Q1 | Pedigree quantities and exact pedigree mode: `n_mrca`, `max_mrcas_violations` (G3), paths with several mating chains and `d_mu` (G6), coalescence-path counts (G8), `Pedigree` from a figure description | Opus | the five figure pedigrees give the values in their captions (R6, R7, R26, R27, R28) |
 | Q5 | psgs | P1, Q1 | Redraws and designed pedigrees: effect redraws on fixed genomes as added traits with a draw key; founder redraw under fixed transmissions (G11); a population built on a given pedigree (G15) | Sonnet | redrawn effects leave genomes bit-identical; a designed pedigree with inbred parents gives the segregation variance of R19 |
 | Q6 | psgs | Q1 | Estimators and records in the quantity registry (`cost="heavy"`, named `records`), measurement rows from `EstimateResult` | Sonnet | GREML and Haseman-Elston on one cohort share one GRM record; rows carry truth beside estimate |
-| C4 | psgs | C1, C2 | `texdoc.py` and `compile.py`: anchors, document order, the sync report, the compiled plan | Sonnet | run on a copy of the real `.tex` with a fixture translation: all 34 boxes found, order matches the inventory, each of the seven sync findings is triggered by a test |
+| C4 | psgs | C1, C2, C3, P1 | `texdoc.py` and `compile.py`: anchors, document order, the sync report, the compiled plan (scenarios completed, structural predicates evaluated) | Sonnet | run on a copy of the real `.tex` with a fixture translation: all 34 boxes found, order matches the inventory, each of the seven sync findings is triggered by a test |
 | C5 | psgs | C1, C2, C3, P1, Q1 | `engine.py`, `judge.py`, `executors.py` (local): requirements, one study per scenario, three-zone verdicts, aggregation modes, conditional claims, sweeps with tripping points, diagnosis, the `check` commands | Opus | the vertical slice runs; every judge rule has a test that flips its verdict with a wrong right side (D-0022) |
 | S2 | simmgr | S1 | Sheets: profiles, nested sets, product and zip axes, replicates per kind, expansion through `complete` and `plan`, the stored expansion | Sonnet | a sheet with two nested sets expands to the expected studies and shared nodes; an unknown path is an error |
 | S3 | simmgr | S1 | Artifact store for any kind (completion marker, claim), `run-node`, the group runner with a cache of loaded parents, events | Sonnet | the two-stage tests' semantics carried over; a second run of a complete node is skipped; a claimed node is not run twice |
@@ -1367,14 +1369,14 @@ document may be amended after the slice, through the coordinator, before wave 3 
 | id | project | depends | task | model | acceptance |
 |---|---|---|---|---|---|
 | C6 | psgs | C5 | `checks/report`: the HTML report, `report.md`, `results.json`, figures from record data | Sonnet, layout reviewed by Opus | the slice's report renders with typeset equations, in document order, with no hand-written text |
-| C7 | psgs | P1, Q6, S1 | `integration/simmgr.py` (the seven node kinds, artifacts through `save` and `load`, automatic split of non-driving traits) and `SimmgrExecutor` | Sonnet | values of a split trait equal those of the unsplit study; the slice gives identical results through simmgr's local runner and the local executor |
+| C7 | psgs | P1, Q6, S1 | `integration/simmgr.py` (the seven node kinds, artifacts through `save` and `load`, automatic split of non-driving traits) and `SimmgrExecutor` | Sonnet | values of a split trait equal those of the unsplit study; every kind runs and reloads through a minimal in-test driver of the protocol (the run through simmgr itself is S7's end-to-end test) |
 | S4 | simmgr | S2, S3 | Scheduler: ready frontier, packing with affinity, `one_per_job` kinds, waves, `--chain` with `afterany` and marker checks, `run --local` | Opus | a three-level graph runs locally and, with a fake `sbatch`, as chained arrays; a failed parent blocks only its descendants |
 | S5 | simmgr | S3 | Status collection by node, retries, one resource model per kind with tool features | Sonnet | the existing classification tests pass on nodes |
 | S6 | simmgr | S2 | `export-results`, hierarchy-aware selection, `diff-sheet`, `gc` | Sonnet | exported rows carry collection path, axes, replicates and node ids |
 | M3 | pathMgr | M2 | Statement evaluators and the `check` command: identity by simplification, numeric path for `≈`, `not_applicable` reasons, decomposition attached | Sonnet | fixture claims give `holds`, `violated` with a difference, and `not_applicable` as designed |
-| W1 | psgw | C4 | `document.yaml`, `symbols.yaml` (the 119 symbols of the inventory's Part 1, with the clashes resolved), `scenarios.yaml` | Opus | `check sync` reports no missing symbol for the claims of W3's fixture; every `psgs` binding resolves |
-| W2 | psgw | W1, C3 | `assumptions.yaml`: 34 boxes and 13 implicit assumptions with their checks | Opus | `check compile` succeeds; the in-force timeline equals the inventory's; toy profile runs |
-| W3 | psgw | W1, C2 | `claims.yaml`: the 64 results and the 41 definitions | Opus | `check sync --strict` passes; toy profile runs for every active claim |
+| W1 | psgw | C4 | `document.yaml`, `symbols.yaml` (the 119 symbols of the inventory's Part 1, with the clashes resolved), `scenarios.yaml` | Opus | `check sync` reports no missing symbol for a fixture of 20 results taken from the inventory; every `psgs` binding resolves |
+| W2 | psgw | W1, C3, C5, Q2-Q5 | `assumptions.yaml`: 34 boxes and 13 implicit assumptions with their checks | Opus | `check compile` succeeds; the in-force timeline equals the inventory's; toy profile runs |
+| W3 | psgw | W1, C2, C5, Q2-Q5 | `claims.yaml`: the 64 results and the 41 definitions | Opus | `check sync --strict` passes; toy profile runs for every active claim |
 
 ### Wave 4
 
