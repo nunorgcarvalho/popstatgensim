@@ -116,6 +116,8 @@ def redraw_founders(old, key: int):
                                attrs={k: np.asarray(v)[rows] for k, v in attrs.items()})
         new._coords.append(old._coords[g])
         new._evaluate(g)
+    if "role" in attrs:                       # the founders' roles (a new column starts at -1)
+        new.individuals.add_attr("role", np.asarray(attrs["role"])[:n0], generation=0)
     new.schedule = copy.deepcopy(old.schedule)
     new.mating, new.structure = old.mating, old.structure
     new._numbering, new._deme_names = old._numbering, old._deme_names

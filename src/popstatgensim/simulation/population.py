@@ -881,6 +881,11 @@ class Population:
         with ``n`` the number of founders); `read_pedigree` gives it as ``n_founders``. The
         population's generations are the pedigree's computed generations: a founder is generation
         0 whatever ``generation`` the spec gives it. Offspring are born in their mother's deme.
+
+        With ``copies: n`` in the spec the design is repeated as ``n`` disjoint families
+        (``founders`` then makes ``n * n_founders``). The individual attribute ``role`` is the
+        position of each person's id in the design (``ped.role_ids``), the same in every copy,
+        and is -1 for individuals born in generations run afterwards.
         """
         from .designed import read_pedigree
         from .redraws import add_designed_generations
@@ -889,6 +894,7 @@ class Population:
         n0 = ped.n_founders
         pop = cls(genome=genome, founders=founders, founder_sex=ped.sex[:n0], **options)
         add_designed_generations(pop, ped)
+        pop.individuals.add_attr("role", ped.role)
         pop._initial["pedigree"] = ped.to_dict()
         return pop
 

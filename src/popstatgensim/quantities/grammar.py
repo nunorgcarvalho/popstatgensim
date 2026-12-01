@@ -249,6 +249,27 @@ def _check(node: ast.AST, text: str, refs: list[VarRef], outer: list[VarRef] | N
     raise ValueError(f"not allowed in an expression: {ast.unparse(node)!r} (in {text!r})")
 
 
+class _RoleNames(ast.NodeTransformer):
+    """``role == E`` compares the ``role`` attribute with the design's person ``E``: a bare name
+    next to ``role`` in a comparison is rewritten to ``role.E`` (the role namespace), so that it
+    cannot be mistaken for a variable or component of that name (see `variables.role_constant`)."""
+
+    @staticmethod
+    def _is_role(node) -> bool:
+        return isinstance(node, ast.Name) and node.id == "role"
+
+    def visit_Compare(self, node):
+        self.generic_visit(node)
+        operands = [node.left, *node.comparators]
+        if any(self._is_role(x) for x in operands):
+            operands = [ast.copy_location(ast.Attribute(value=ast.Name(id="role", ctx=ast.Load()),
+                                                        attr=x.id, ctx=ast.Load()), x)
+                        if isinstance(x, ast.Name) and not self._is_role(x) else x
+                        for x in operands]
+            node.left, node.comparators = operands[0], operands[1:]
+        return node
+
+
 class Expr:
     """A parsed, checked expression: its canonical ``text``, its variable ``refs``, and
     :meth:`evaluate` over a resolver of variable references."""
@@ -261,11 +282,12 @@ class Expr:
             tree = ast.parse(src, mode="eval")
         except SyntaxError as e:
             raise ValueError(f"cannot parse expression {src!r}: {e.msg}") from None
+        self.text = ast.unparse(tree)
+        tree = _RoleNames().visit(tree)
         refs: list[VarRef] = []
         outer: list[VarRef] = []
         _check(tree, src, refs, outer)
         self.tree = tree
-        self.text = ast.unparse(tree)
         #: every variable reference, and those outside any ``sum_sites`` / ``mean_sites``
         self.refs = tuple(dict.fromkeys(refs))
         self.outer_refs = tuple(dict.fromkeys(outer))
