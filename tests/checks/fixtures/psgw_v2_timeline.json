@@ -1,0 +1,229 @@
+[
+ {
+  "id": "Additive-phenotype",
+  "num": 1,
+  "kind": "assumption",
+  "start": 214
+ },
+ {
+  "id": "GE-indep-within",
+  "num": 2,
+  "kind": "assumption",
+  "start": 232
+ },
+ {
+  "id": "GE-indep-across",
+  "num": 3,
+  "kind": "assumption",
+  "start": 238,
+  "breaks_at": 1584
+ },
+ {
+  "id": "Env-indep",
+  "num": 4,
+  "kind": "assumption",
+  "start": 244,
+  "breaks_at": 1586
+ },
+ {
+  "id": "Biallelic",
+  "num": 5,
+  "kind": "assumption",
+  "start": 255
+ },
+ {
+  "id": "Additivity",
+  "num": 6,
+  "kind": "assumption",
+  "start": 266
+ },
+ {
+  "id": "Linearity",
+  "num": 7,
+  "kind": "assumption",
+  "start": 280
+ },
+ {
+  "id": "Effects-env-constant",
+  "num": 8,
+  "kind": "assumption",
+  "start": 342
+ },
+ {
+  "id": "Effects-first-moment-zero",
+  "num": 9,
+  "kind": "assumption",
+  "start": 361
+ },
+ {
+  "id": "Discrete-generations",
+  "num": 10,
+  "kind": "assumption",
+  "start": 431
+ },
+ {
+  "id": "No-mating-loops",
+  "num": 11,
+  "kind": "assumption",
+  "start": 441
+ },
+ {
+  "id": "Constant-freq",
+  "num": 12,
+  "kind": "assumption",
+  "start": 540
+ },
+ {
+  "id": "No-mutation",
+  "num": 13,
+  "kind": "approximation",
+  "start": 549,
+  "ends": {
+   "kind": "replaced_by",
+   "id": "No-recent-mutation"
+  }
+ },
+ {
+  "id": "Segregation",
+  "num": 14,
+  "kind": "assumption",
+  "start": 557
+ },
+ {
+  "id": "Independent-assortment",
+  "num": 15,
+  "kind": "assumption",
+  "start": 568
+ },
+ {
+  "id": "No-recent-mutation",
+  "num": 16,
+  "kind": "assumption",
+  "start": 698
+ },
+ {
+  "id": "Outbred-founders",
+  "num": 17,
+  "kind": "assumption",
+  "start": 709
+ },
+ {
+  "id": "Unrelated-mates",
+  "num": 18,
+  "kind": "assumption",
+  "start": 956,
+  "section_end": 1105
+ },
+ {
+  "id": "Max-MRCAs",
+  "num": 19,
+  "kind": "assumption",
+  "start": 963,
+  "section_end": 1105
+ },
+ {
+  "id": "Constant-fitness",
+  "num": 20,
+  "kind": "assumption",
+  "start": 1149
+ },
+ {
+  "id": "Random-mating",
+  "num": 21,
+  "kind": "assumption",
+  "start": 1159,
+  "ends": {
+   "kind": "revoked_at",
+   "position": 1470
+  }
+ },
+ {
+  "id": "Large-Ne",
+  "num": 22,
+  "kind": "assumption",
+  "start": 1185
+ },
+ {
+  "id": "Random-mates-unrelated",
+  "num": 23,
+  "kind": "approximation",
+  "start": 1192
+ },
+ {
+  "id": "GE-joint-indep-within",
+  "num": 24,
+  "kind": "assumption",
+  "start": 1231
+ },
+ {
+  "id": "GE-joint-indep-across",
+  "num": 25,
+  "kind": "assumption",
+  "start": 1237,
+  "breaks_at": 1584
+ },
+ {
+  "id": "Effects-second-moment-var-constant",
+  "num": 26,
+  "kind": "assumption",
+  "start": 1265
+ },
+ {
+  "id": "Effects-second-moment-covar",
+  "num": 27,
+  "kind": "assumption",
+  "start": 1275
+ },
+ {
+  "id": "Effects-genotype-independence",
+  "num": 28,
+  "kind": "assumption",
+  "start": 1285
+ },
+ {
+  "id": "Effects-alpha-minus-one",
+  "num": 29,
+  "kind": "assumption",
+  "start": 1310
+ },
+ {
+  "id": "Many-variants",
+  "num": 30,
+  "kind": "approximation",
+  "start": 1343
+ },
+ {
+  "id": "Kinship-screened",
+  "num": 31,
+  "kind": "assumption",
+  "start": 1411
+ },
+ {
+  "id": "Degree-screened",
+  "num": 32,
+  "kind": "assumption",
+  "start": 1439
+ },
+ {
+  "id": "Primary-AM",
+  "num": 33,
+  "kind": "assumption",
+  "start": 1473
+ },
+ {
+  "id": "No-convergence",
+  "num": 34,
+  "kind": "assumption",
+  "start": 1489
+ },
+ {
+  "id": "Two-variants",
+  "num": null,
+  "kind": "implicit",
+  "start": 1510,
+  "ends": {
+   "kind": "until",
+   "position": 1578
+  }
+ }
+]
