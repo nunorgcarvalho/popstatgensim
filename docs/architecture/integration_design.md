@@ -407,6 +407,7 @@ A variable is a named value per unit. The unit decides which index sets it can b
 | `sites=all \| causal \| <named mask> \| sample(n)` | which sites a genotype-level variable ranges over |
 | `where=<expression>` | keep the units for which it is true (`where=Theta_uv == 0`) |
 | `members=both \| anchored` | for pairs: both members in the cohort (default), or only `j` |
+| `pool=true` | with `pairs=<relation set>`: the pairs of all its relations form one index set (a pair that belongs to two of them counted once) and the statistic is computed once, instead of once per relation |
 
 **Relations** live in one registry (`population/relations.py`, replacing the dictionary in
 `population/relatives.py`). An entry has a name, whether it is symmetric, the meaning of the
@@ -1134,6 +1135,23 @@ The tool ignores comments and `\toagent`, `\toself`, `\todo`, `\question` notes.
 takes the `.tex` path as an argument, it can be pointed at the user's working copy without
 touching it.
 
+**Following a document that changes.** The checks above compare the translation with the
+`.tex` as it is. Two things need a memory of the `.tex` as it was, kept in a committed file
+`verification/sync.lock` (for every anchor, a digest of its normalized source, and the order of
+the anchors), written only by the deliberate command `check sync --accept`:
+
+- `changed_statement`: the text of a box, or of a display listed as a definition, differs from
+  the lock. Without this a reworded assumption would keep its old predicate and checks
+  unnoticed, since an assumption entry does not quote its statement. A warning until accepted.
+- `reordered`: two anchored items changed their relative order (an assumption now introduced
+  after a claim that rests on it changes what is in force). A note.
+
+And one heuristic note, `possible_scope_event`: a sentence that cites an assumption id next to
+a word such as "revoke", "replace", "no longer", "breaks" or "relax", and that no entry's
+`ends` or `partial_ends` is anchored to. After a large revision of the document, the lists of
+`untranslated_box`, `unclassified_display`, `stale_anchor`, `changed_equation`,
+`changed_statement` and `possible_scope_event` together are the work to do on the translation.
+
 Every entry has `status: active | todo | skip` (with a `reason`), so coverage is explicit and
 the report can say how much of the document is translated. This is what keeps the translation
 cheap to update when the `.tex` changes: run `make sync`, fix what it lists, run the toy
@@ -1439,6 +1457,15 @@ are applied. The types come from `for`: **sampled units** are individuals and pa
   units are pairs, sites and origins, the regressor is `p*q*Theta_uv` and the scale is 1. A
   regressor that is constant over the units (the pedigree relatedness within one relation)
   leaves the slope undefined: the compiler refuses such a claim and asks for a relation set.
+- **A relation set in a conditional claim is pooled.** The claim conditions on the regressor,
+  not on the relation, so `for: {'(i, j)': close_family}` gives one regression over the pairs
+  of all the set's relations (`pool=true` on the request), and a regressor that is constant
+  within each relation, such as the genetic degree, is estimated from the differences between
+  relations. The claim option `pool: false` asks instead for one fit per relation, which makes
+  sense only for a regressor that varies within a relation (realized kinship, genotypic
+  similarity). For population claims and identities a relation set keeps meaning one result
+  per relation. A pooled fit weights each relation by its number of pairs; the result's table
+  gives the pair count per relation so that a fit carried by one relation is visible.
 - A claim whose sides differ (one depends on a sampled unit, the other does not) is a compile
   error that says to wrap the unit-level side in a moment operator.
 - An identity over units is how the `self` method runs, and how exact pedigree claims run on
