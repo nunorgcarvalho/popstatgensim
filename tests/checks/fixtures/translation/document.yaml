@@ -11,7 +11,7 @@ conventions:
   well_behaved_scope: document   # D-0033: Unrelated-mates and Max-MRCAs hold for the whole document
   independence: first_moments
   rho_y: measured
-tolerance: {z: 3, exact: {rel: 0.02}, approx: {rel: 0.05}, correlation: {abs: 0.01}}
+tolerance: {z: 3, exact: {rel: 0.02}, approx: {rel: 0.05}, zero: {abs: 0.01}}
 relation_sets:
   close_family: [full_siblings, half_siblings, parent_offspring]
 notes:

@@ -41,7 +41,12 @@ Assumption items add "assumption_kind" (assumption | approximation | implicit), 
 
 Scenarios have one of three kinds (`SCENARIO_KINDS`):
     simulation   {"kind": "simulation", "profiles": {"toy": spec, "full": spec}, "replicates": n,
-                  "description"?}                       # sized: a spec per profile
+                  "generation_origin": {"phase": k} | {"generation": g}, "description"?}
+                                                        # sized: a spec per profile. The document's
+                                                        # t = 0 is the generation that first mates under
+                                                        # schedule phase k (0-based), or generation g;
+                                                        # default {"generation": 0}. A profile may
+                                                        # change sizes, never structure.
     pedigree     {"kind": "pedigree", "spec": {...}, "description"?}
     path_model   {"kind": "path_model", "spec": {...}, "description"?}
 The two exact kinds have no sizes: validation rejects "profiles" and "replicates" on them.
@@ -109,9 +114,12 @@ STRUCTURAL_VERDICTS = ("holds", "violated", "by_construction", "assumed", "not_e
 # whole document.
 #: Default tolerances (user ruling D-0032, design U3): decisions at `z` standard errors; exact
 #: claims within 2% of the predicted value; approximations 5%; quantities predicted to be zero
-#: 0.01 in absolute terms. A plan's `tolerance` overrides these key by key.
+#: 0.01 in absolute terms, which applies directly only to a dimensionless left side (a `corr` or
+#: `fraction`, or a registered function declared dimensionless); any other predicted-zero check
+#: gives a scale, `tolerance: {of: <expr>}`, and its band is `zero.abs` times that scale.
+#: A plan's `tolerance` overrides these key by key.
 DEFAULT_TOLERANCE: dict[str, Any] = {
-    "z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05}, "correlation": {"abs": 0.01}}
+    "z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05}, "zero": {"abs": 0.01}}
 
 DEFAULT_CONVENTIONS: dict[str, str] = {
     "p_k": "reference_frequency",
@@ -425,14 +433,15 @@ class Scenario:
     replicates: int | None = None                            # simulation only (defaults to 1)
     description: str = ""
     spec: dict[str, Any] | None = None                       # pedigree and path_model only
+    generation_origin: dict[str, int] | None = None          # simulation only (defaults to generation 0)
 
     def __post_init__(self) -> None:
         if self.kind not in SCENARIO_KINDS:
             raise ValueError(f"scenario {self.name}: kind {self.kind!r} not in {SCENARIO_KINDS}")
         if self.kind in EXACT_SCENARIO_KINDS:
-            if self.profiles or self.replicates is not None:
+            if self.profiles or self.replicates is not None or self.generation_origin is not None:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} is exact and takes no "
-                                 "profiles or replicates")
+                                 "profiles, replicates or generation_origin")
             if self.spec is None:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} needs a spec")
         else:
@@ -440,6 +449,13 @@ class Scenario:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} takes profiles, not a spec")
             if self.replicates is None:
                 self.replicates = 1
+            go = self.generation_origin if self.generation_origin is not None else {"generation": 0}
+            if not isinstance(go, Mapping) or len(go) != 1 or next(iter(go)) not in ("phase", "generation") \
+                    or isinstance(next(iter(go.values())), bool) \
+                    or not isinstance(next(iter(go.values())), int) or next(iter(go.values())) < 0:
+                raise ValueError(f"scenario {self.name}: generation_origin is {{phase: k}} or "
+                                 f"{{generation: g}} with a non-negative integer, got {go!r}")
+            self.generation_origin = dict(go)
 
     @property
     def exact(self) -> bool:
@@ -457,7 +473,8 @@ class Scenario:
         if self.exact:
             d: dict[str, Any] = {"kind": self.kind, "spec": jsonable(self.spec)}
         else:
-            d = {"kind": self.kind, "profiles": jsonable(self.profiles), "replicates": self.replicates}
+            d = {"kind": self.kind, "profiles": jsonable(self.profiles), "replicates": self.replicates,
+                 "generation_origin": dict(self.generation_origin)}
         if self.description:
             d["description"] = self.description
         return d
@@ -466,7 +483,7 @@ class Scenario:
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> "Scenario":
         kind = d.get("kind", "simulation")
         if kind in EXACT_SCENARIO_KINDS:
-            bad = [k for k in ("profiles", "replicates") if k in d]
+            bad = [k for k in ("profiles", "replicates", "generation_origin") if k in d]
             if bad:
                 raise ValueError(f"scenario {name}: kind {kind!r} must not have {bad}")
             return cls(name, kind, description=d.get("description", ""),
@@ -474,7 +491,7 @@ class Scenario:
         if "spec" in d:
             raise ValueError(f"scenario {name}: kind {kind!r} must not have 'spec'")
         return cls(name, kind, dict(d.get("profiles") or {}), d.get("replicates", 1),
-                   d.get("description", ""))
+                   d.get("description", ""), generation_origin=d.get("generation_origin"))
 
 
 @dataclass

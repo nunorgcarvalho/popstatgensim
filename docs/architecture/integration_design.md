@@ -968,6 +968,21 @@ ranges over: `generations`, `sites`, `individuals`, `origins`, or the name of a 
 the two letters). Every index letter an expression uses must be bound by a sum or be a key of
 `for` (section 5.7).
 
+A **conditional claim** (a left side `\E[a \mid b]`) is judged by regressing `a` on the
+unit-level factor of its right side, so the right side must factor into scalar quantities times
+one unit-level expression: a product is split into its factors, a sum, a statistic or a symbol is
+one factor, a statistic reduces its arguments (a scalar), and a symbol is unit-level when it fills
+an individual slot with a free index letter. Compile writes the unit-level factor to
+`options.regressor` and the product of the scalars to `options.scale` (a right side with no
+unit-level factor has `regressor: null`); with more than one unit-level factor it fails and asks
+the entry to give `regressor:` itself (the document's LaTeX or `{expr: ...}`).
+
+A **predicted-zero check** (one side the number 0, in a claim or a derived check) takes
+`tolerance.zero.abs` directly only when the other side's top-level statistic is `corr` or
+`fraction` (or a registered function declared dimensionless, passed to the compiler); any other
+gives a scale, `tolerance: {of: <expr>}`, and its band is `zero.abs` times that scale. Compile
+refuses a predicted-zero check with neither.
+
 **The escape hatch.** Where the LaTeX is not worth parsing (a table cell, a caption, a claim
 spread over prose), the side is given as a quantity expression and the LaTeX is kept only as
 the anchor:
@@ -1063,7 +1078,7 @@ conventions:
   well_behaved_scope: document    # V10 (D-0033): document | section
   independence: first_moments     # V12
   rho_y: measured                 # V13, D-0009
-tolerance: {z: 3, exact: {rel: 0.02}, approx: {rel: 0.05}, correlation: {abs: 0.01}}
+tolerance: {z: 3, exact: {rel: 0.02}, approx: {rel: 0.05}, zero: {abs: 0.01}}
 relation_sets: {}
 ```
 
@@ -1097,7 +1112,11 @@ that need the rest of psgs are **functions passed in** (`complete`: `study.compl
 wires them. Compilation refuses to proceed while the sync report (section 5.3) has an error, and
 the error says which entries. A template that no claim uses is dropped, one that a claim uses
 without naming a relation set in `for` is an error, and a scenario name may not contain `@`.
-A simulation scenario needs both profiles. Besides the fields above the plan has, under
+A simulation scenario needs both profiles, and may carry `generation_origin: {phase: k}` (the
+document's `t = 0` is the generation that first mates under schedule phase `k`) or `{generation:
+g}`, default `{generation: 0}`, written into the compiled scenario. **A profile may change sizes,
+not structure**: the structural verdict of an assumption in a scenario must be equal in every
+profile, and compilation fails naming the assumption and scenario otherwise. Besides the fields above the plan has, under
 `document`, the `.tex` path, its digest, the commit, the sync counts and the coverage counts
 (how much of the document is translated), and `scenario_templates` (each template with the
 names it expanded to); and, among the items, one `{"kind": "definition", "label", "position",

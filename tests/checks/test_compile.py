@@ -144,7 +144,7 @@ def test_symbols_carry_bindings_and_size_of(plan_dict):
 
 def test_default_tolerances_are_the_approved_ones(plan_dict):
     assert plan_dict["tolerance"] == {"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05},
-                                      "correlation": {"abs": 0.01}}
+                                      "zero": {"abs": 0.01}}
     t = translation()
     t.document["tolerance"] = {"z": 2}
     assert compile_plan(t, tex(), **EVAL)["tolerance"]["z"] == 2
@@ -172,11 +172,15 @@ def test_structural_verdicts_by_scenario_kind(plan_dict):
     assert by["Additive"]["fig_step_sib"]["verdict"] == "not_evaluated"        # a pedigree
 
 
-def test_profiles_that_disagree_give_the_worst_verdict_with_the_profile_named():
+def test_profiles_may_change_sizes_not_structure():
     t = translation()
     t.scenarios["rm"]["profiles"]["full"] = copy.deepcopy(t.scenarios["am_from_rm"]["profiles"]["toy"])
-    v = items(compile_plan(t, tex(), **EVAL))["Random-mating"]["structural"]["rm"]
-    assert v["verdict"] == "violated" and {b["profile"] for b in v["because"]} == {"full"}
+    with pytest.raises(CompileError, match=r"assumption [\w-]+, scenario rm: the structural verdict differs "
+                                           r"between profiles .*not structure"):
+        compile_plan(t, tex(), **EVAL)
+    t = translation()                      # a different size and seed leave every verdict equal
+    t.scenarios["rm"]["profiles"]["full"]["population"]["founders"]["n"] = 777
+    compile_plan(t, tex(), **EVAL)
 
 
 def test_completed_specs_are_written_for_each_profile(plan_dict):
@@ -717,3 +721,155 @@ def test_a_partial_end_before_the_start_stops_the_compile():
     e["partial_ends"] = [{"revoked_at": {"section": "Phenotypes"}, "pairs": ["mates"]}]
     with pytest.raises(CompileError, match="partial end is at"):
         compile_plan(t, tex(), **EVAL)
+
+
+# -- tolerance for predicted-zero checks ------------------------------------------------------------------
+
+def zero_claim(lhs, **extra):
+    return {"id": "zero-claim", "label": "eq:g", "lhs": {"expr": lhs}, "rhs": {"expr": "0"},
+            "relation": "≈", "scenarios": ["rm"], **extra}
+
+
+def zero_messages(t):
+    return " | ".join(f.message for f in sync(t, tex()).of_kind("bad_entry"))
+
+
+def test_zero_abs_applies_directly_only_to_a_dimensionless_left_side():
+    for lhs in ("corr(g[i], e[j]; pairs=mates)", "fraction(Theta > 0; pairs=mates)"):
+        t = translation()
+        t.claims.append(zero_claim(lhs))
+        assert "predicted-zero" not in zero_messages(t), lhs
+    t = translation()
+    t.claims.append(zero_claim("cov(x_m, x_p; by=site)"))
+    assert "a predicted-zero check needs a dimensionless left side" in zero_messages(t)
+    t.claims[-1]["tolerance"] = {"abs": 0.01}                       # an absolute band is not a scale
+    assert "predicted-zero" in zero_messages(t)
+    t.claims[-1]["tolerance"] = {"of": "p*q"}                      # a scale: band = zero.abs * p*q
+    assert zero_messages(t) == ""
+    t.claims[-1]["tolerance"] = {"of": "p*("}
+    assert "tolerance.of is not an expression" in zero_messages(t)
+    t = translation()
+    t.claims.append(zero_claim("my_dimensionless_fit(g, e)"))
+    assert "predicted-zero" in zero_messages(t)
+    assert "predicted-zero" not in " | ".join(
+        f.message for f in sync(t, tex(), dimensionless={"my_dimensionless_fit"}).of_kind("bad_entry"))
+    with pytest.raises(CompileError, match="predicted-zero"):
+        compile_plan(translation_with(zero_claim("var(g)")), tex(), **EVAL)
+
+
+def translation_with(c):
+    t = translation()
+    t.claims.append(c)
+    return t
+
+
+def test_a_non_zero_prediction_needs_no_scale():
+    t = translation()
+    c = zero_claim("var(g)")
+    c["rhs"] = {"expr": "1"}
+    t.claims.append(c)
+    assert zero_messages(t) == ""
+
+
+def test_a_predicted_zero_derived_check_needs_a_scale_too():
+    t = translation()
+    entry(t, "Large-N")["checks"]["derived"][0].pop("tolerance")
+    assert "checks.derived[0]: a predicted-zero check needs" in zero_messages(t)
+    entry(t, "Large-N")["checks"]["derived"][0]["tolerance"] = {"rel": 0.01, "of": "p*q"}
+    assert zero_messages(t) == ""
+    # the synthetic fixture's other predicted-zero checks are correlations: dimensionless
+    assert next(a for a in BASE_T.assumptions if a.get("box") == "Env-indep")["checks"]["derived"][0]["rhs"] == {"expr": "0"}
+
+
+# -- generation_origin ---------------------------------------------------------------------------------
+
+def test_generation_origin_defaults_to_generation_zero_and_is_carried(plan_dict):
+    assert plan_dict["scenarios"]["rm"]["generation_origin"] == {"generation": 0}
+    t = translation()
+    t.scenarios["am_from_rm"]["generation_origin"] = {"phase": 1}
+    t.scenarios["rm"]["generation_origin"] = {"generation": 2}
+    d = compile_plan(t, tex(), **EVAL)
+    assert d["scenarios"]["am_from_rm"]["generation_origin"] == {"phase": 1}
+    assert d["scenarios"]["rm"]["generation_origin"] == {"generation": 2}
+    assert Plan.from_dict(d).to_dict()["scenarios"] == d["scenarios"]
+    assert "generation_origin" not in d["scenarios"]["fig_step_sib"]          # only sized scenarios have one
+
+
+def test_generation_origin_is_checked():
+    for bad in ({"phase": 1, "generation": 0}, {"phase": -1}, {"generation": 1.5}, {"stage": 1}, {}, "t0"):
+        t = translation()
+        t.scenarios["rm"]["generation_origin"] = bad
+        with pytest.raises(CompileError, match="generation_origin"):
+            compile_plan(t, tex(), **EVAL)
+    t = translation()
+    t.scenarios["rm"]["generation_origin"] = {"phase": 3}                  # the schedule has one phase
+    assert any("not a phase" in f.message for f in sync_with_scenarios(t))
+    t = translation()
+    t.scenarios["fig_step_sib"]["generation_origin"] = {"generation": 0}
+    with pytest.raises(CompileError, match="takes no profiles, replicates or generation_origin|must not have"):
+        compile_plan(t, tex(), **EVAL)
+
+
+def sync_with_scenarios(t):
+    try:
+        compile_plan(t, tex(), **EVAL)
+    except CompileError as e:
+        return e.report.of_kind("bad_entry")
+    return []
+
+
+# -- conditional claims ------------------------------------------------------------------------------------
+
+COV_DISPLAY = ("\\begin{equation}\\label{eq:cov-grm}\n  \\E[y_i y_j \\mid A_{ij}] \\;\\approx\\; V_A A_{ij}\n"
+               "\\end{equation}\n")
+
+
+def conditional(rhs, **extra):
+    t = translation()
+    t.symbols += [{"tex": "A_{ij}", "id": "A", "indices": {"i": "individual", "j": "individual"}},
+                  {"tex": "V_A", "id": "V_A"}]
+    t.claims.append({"id": "cov-grm", "label": "eq:cov-grm", "lhs": "\\E[y_i y_j \\mid A_{ij}]", "rhs": rhs,
+                     "relation": "≈", "for": {"(i, j)": "all_pairs"}, "scenarios": ["rm"], **extra})
+    return t
+
+
+def cond_tex(rhs_tex="V_A A_{ij}"):
+    return tex("We define the centered phenotype:",
+               COV_DISPLAY.replace("V_A A_{ij}", rhs_tex) + "We define the centered phenotype:")
+
+
+def test_a_conditional_claim_factors_into_scalars_times_one_unit_level_expression():
+    t = conditional("V_A A_{ij}")
+    d = compile_plan(t, cond_tex(), **EVAL)
+    c = items(d)["cov-grm"]
+    assert ex.to_text(ex.from_json(c["options"]["regressor"])) == "A[i=i, j=j]" or c["options"]["regressor"]["name"] == "A"
+    assert c["options"]["regressor"]["type"] == "sym" and c["options"]["regressor"]["name"] == "A"
+    assert c["options"]["scale"]["name"] == "V_A"
+    assert c["lhs"]["type"] == "stat" and c["lhs"]["stat"] == "mean" and len(c["lhs"]["given"]) == 1
+
+
+def test_a_scalar_right_side_has_no_regressor():
+    c = items(compile_plan(conditional("V_A"), cond_tex("V_A"), **EVAL))["cov-grm"]
+    assert c["options"]["regressor"] is None and c["options"]["scale"]["name"] == "V_A"
+
+
+def test_a_sum_is_one_unit_level_factor():
+    t = conditional("V_A (g_i + e_i)")
+    c = items(compile_plan(t, cond_tex("V_A (g_i + e_i)"), **EVAL))["cov-grm"]
+    assert c["options"]["regressor"]["type"] == "op" and c["options"]["regressor"]["op"] == "add"
+
+
+def test_two_unit_level_factors_need_an_explicit_regressor():
+    t = conditional("V_A g_i g_j")
+    msg = " | ".join(f.message for f in sync(t, cond_tex("V_A g_i g_j")).of_kind("bad_entry"))
+    assert "must factor into scalar quantities times one unit-level expression" in msg
+    assert "2 unit-level factors" in msg and "give an explicit `regressor:`" in msg
+    with pytest.raises(CompileError):
+        compile_plan(t, cond_tex("V_A g_i g_j"), **EVAL)
+    t.claims[-1]["regressor"] = "g_i g_j"
+    d = compile_plan(t, cond_tex("V_A g_i g_j"), **EVAL)
+    assert items(d)["cov-grm"]["options"]["regressor"]["op"] == "mul"
+    t.claims[-1]["regressor"] = {"expr": "g[i] * g[j]"}
+    assert not sync(t, cond_tex("V_A g_i g_j")).of_kind("bad_entry")
+    t.claims[-1]["regressor"] = "g_i g_k"                                      # an unbound letter
+    assert sync(t, cond_tex("V_A g_i g_j")).of_kind("unparsable_equation")

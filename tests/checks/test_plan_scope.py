@@ -303,7 +303,7 @@ def test_defaults_follow_the_rulings():
     assert DEFAULT_CONVENTIONS["breaks"] == "revokes" and DEFAULT_CONVENTIONS["well_behaved_scope"] == "document"
     assert Plan().convention("breaks") == "revokes"
     assert DEFAULT_TOLERANCE == {"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05},
-                                 "correlation": {"abs": 0.01}}
+                                 "zero": {"abs": 0.01}}
     p = build()
     p.tolerance = {"z": 2}
     assert p.to_dict()["tolerance"] == {**DEFAULT_TOLERANCE, "z": 2}

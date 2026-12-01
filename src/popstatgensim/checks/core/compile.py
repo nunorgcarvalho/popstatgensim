@@ -58,7 +58,16 @@ what they range over: ``generations``, ``sites``, ``individuals``, ``origins``, 
 of ``relation_sets`` for a single letter, a relation for a pair ``(i, j)``), ``scenarios``,
 ``rests_on``, ``methods``, ``kind`` (``quantitative`` or ``qualitative``), ``tolerance``,
 ``options`` (and the shortcuts ``aggregate``, ``mode``, ``where``, ``also``, ``given``,
-``replicates``, ``replicate_level``), ``status``, ``reason``, ``scope_as_of``, ``id``.
+``replicates``, ``replicate_level``), ``regressor``, ``status``, ``reason``, ``scope_as_of``, ``id``.
+A conditional claim (a left side ``E[a | b]``) is judged by regressing ``a`` on the unit-level
+factor of its right side: the right side must factor into scalar quantities times one unit-level
+expression (a sum, a statistic or a symbol is one factor; a symbol is unit-level when it fills an
+individual slot with a free index letter, a statistic reduces its arguments), which compile writes
+to ``options.regressor`` (with ``options.scale``, the product of the scalars); otherwise the entry
+gives ``regressor:`` itself. A predicted-zero check (one side the number 0, in a claim or in a
+derived check) takes ``tolerance.zero.abs`` directly only when the other side is a ``corr`` or a
+``fraction`` (or a function named in ``dimensionless``); any other gives ``tolerance: {of: <expr>}``,
+the scale the band is measured in; compile refuses one with neither.
 
 *Scenarios* are as in section 4.5. A path-model scenario may be a template over a relation:
 ``pedigree: {relation: $R}`` with a claim's ``for: {R: <relation set>}`` becomes one concrete
@@ -131,7 +140,7 @@ _ASSUMPTION_KEYS = {"box", "implicit", "id", "label", "quote", "near", "section"
                     "status", "reason", "ends", "conditional_ends", "scope_as_of", "justifies",
                     "checks", "expect", "note", "provisional", "partial_ends"}
 _OPTION_KEYS = ("aggregate", "mode", "where", "also", "given", "replicates", "replicate_level")
-_CLAIM_KEYS = {"label", "quote", "near", "box", "section", "id", "relation", "lhs", "rhs", "latex",
+_CLAIM_KEYS = {"regressor", "label", "quote", "near", "box", "section", "id", "relation", "lhs", "rhs", "latex",
                "sides", "for", "scenarios", "rests_on", "methods", "kind", "tolerance", "options",
                "status", "reason", "scope_as_of", "note", "statement"} | set(_OPTION_KEYS)
 _SYMBOL_KEYS = {"tex", "id", "indices", "psgs", "pathmgr", "spec", "on", "size_of", "note", "comment"}
@@ -451,9 +460,10 @@ def _in_document_order(findings: Iterable[Finding]) -> list[Finding]:
 
 
 class _Collector:
-    def __init__(self, tex: TexDoc):
+    def __init__(self, tex: TexDoc, dimensionless: Iterable[str] = ()):
         self.tex = tex
         self.findings: list[Finding] = []
+        self.dimensionless = frozenset(dimensionless)
 
     def add(self, kind: str, subject: str, message: str, pos: int | None = None) -> None:
         line = self.tex.line_of(pos) if pos is not None else None
@@ -620,6 +630,33 @@ def _parse_for(for_: Any, relation_sets: Mapping[str, Any], subject: str, c: _Co
     return out, types
 
 
+def _is_zero(j: Any) -> bool:
+    return isinstance(j, Mapping) and j.get("type") == "num" and j.get("value") == 0
+
+
+def _zero_problem(lhs: Any, rhs: Any, tolerance: Any, dimensionless: frozenset[str]) -> str | None:
+    """The problem with a predicted-zero check (one side the number 0), or None. ``zero.abs`` applies
+    directly only when the other side's top-level statistic is ``corr`` or ``fraction`` (or a
+    function declared dimensionless); anything else needs a scale, ``tolerance: {of: <expr>}``."""
+    if _is_zero(lhs) and not _is_zero(rhs):
+        lhs, rhs = rhs, lhs
+    if not _is_zero(rhs) or not isinstance(lhs, Mapping):
+        return None
+    if lhs.get("type") == "stat" and lhs.get("stat") in ("corr", "fraction"):
+        return None
+    if lhs.get("type") == "call" and lhs.get("name") in dimensionless:
+        return None
+    of = (tolerance or {}).get("of") if isinstance(tolerance, Mapping) else None
+    if not of:
+        return ("a predicted-zero check needs a dimensionless left side (a `corr` or `fraction`, or a "
+                "function declared dimensionless) or a scale, `tolerance: {of: <expr>}`")
+    try:
+        ex.parse(str(of))
+    except ExprError as err:
+        return f"tolerance.of is not an expression: {err}"
+    return None
+
+
 def _convert_expr_sides(checks: Any, subject: str, c: _Collector) -> Any:
     """Parse ``{expr: text}`` sides of derived checks into trees; leave the rest as written."""
     if not isinstance(checks, Mapping):
@@ -640,19 +677,25 @@ def _convert_expr_sides(checks: Any, subject: str, c: _Collector) -> Any:
                             item[side] = ex.to_json(ex.parse(str(v["expr"])))
                         except ExprError as e:
                             c.bad(subject, f"checks.derived[{k}].{side}: {e}")
+                if item.get("lhs") is not None and item.get("rhs") is not None:
+                    problem = _zero_problem(item["lhs"], item["rhs"], item.get("tolerance"), c.dimensionless)
+                    if problem:
+                        c.bad(subject, f"checks.derived[{k}]: {problem}")
             new.append(item)
         out["derived"] = new
     return out
 
 
-def analyze(translation: Translation | Mapping[str, Any], tex: TexDoc | str) -> Analysis:
+def analyze(translation: Translation | Mapping[str, Any], tex: TexDoc | str,
+            dimensionless: Iterable[str] = ()) -> Analysis:
     """Read the translation against the document: locate every anchor, parse every claim, and
-    collect the findings of the sync report (no scenarios are built here)."""
+    collect the findings of the sync report (no scenarios are built here). ``dimensionless``
+    names the registered functions declared dimensionless (see the predicted-zero rule)."""
     if not isinstance(translation, Translation):
         translation = Translation.from_dict(translation)
     if not isinstance(tex, TexDoc):
         tex = TexDoc.from_text(tex)
-    c = _Collector(tex)
+    c = _Collector(tex, dimensionless)
     macros = MacroTable.from_sty(translation.macros) if translation.macros else MacroTable()
     table = _build_table(translation, macros, c)
     relation_sets = translation.relation_sets
@@ -805,7 +848,8 @@ def _analyze_claims(t: Translation, tex: TexDoc, table: SymbolTable | None, rela
         options = dict(e.get("options") or {})
         options.update({k2: e[k2] for k2 in _OPTION_KEYS if k2 in e})
         if status == "active" and kind == "quantitative" and loc is not None:
-            lhs, rhs, relation, qualifier = _claim_sides(e, subject, loc, tex, table, types, literals, c)
+            lhs, rhs, relation, qualifier = _claim_sides(e, subject, loc, tex, table, types, literals, c,
+                                                         options)
             if qualifier:
                 options["qualifier"] = qualifier
         scope_as_of = None
@@ -836,8 +880,9 @@ def _analyze_claims(t: Translation, tex: TexDoc, table: SymbolTable | None, rela
     return out, locs, claim_for
 
 
-def _claim_sides(e, subject, loc, tex, table, types, literals, c):
-    """Parse the sides of an active quantitative claim: ``(lhs, rhs, relation, qualifier)``."""
+def _claim_sides(e, subject, loc, tex, table, types, literals, c, options):
+    """Parse the sides of an active quantitative claim: ``(lhs, rhs, relation, qualifier)``. A
+    conditional claim also writes its ``regressor`` and ``scale`` into ``options``."""
     relation = e.get("relation", "=")
     qualifier = None
     sides: list[tuple[str, Any]] = []               # (kind, str | SideResult | tree)
@@ -931,10 +976,88 @@ def _claim_sides(e, subject, loc, tex, table, types, literals, c):
     if failed:
         return None, None, relation, qualifier
     try:
-        return ex.to_json(bound_trees[0]), ex.to_json(bound_trees[1]), relation, qualifier
+        lhs_j, rhs_j = ex.to_json(bound_trees[0]), ex.to_json(bound_trees[1])
     except ExprError as err:
         c.add("unparsable_equation", subject, str(err), loc.pos)
         return None, None, relation, qualifier
+    if relation in ("=", "≈"):
+        problem = _zero_problem(lhs_j, rhs_j, e.get("tolerance"), c.dimensionless)
+        if problem:
+            c.bad(subject, problem)
+    lhs_t = bound_trees[0]
+    if isinstance(lhs_t, ex.Stat) and lhs_t.stat == "mean" and lhs_t.given:
+        _conditional_options(e, subject, loc, bound_trees[1], free, literals, slots, table, c, options)
+    return lhs_j, rhs_j, relation, qualifier
+
+
+def _unit_level(node: Node, bound: frozenset[str], literals: set[str], slots) -> bool:
+    """Whether an expression depends on an individual (or pair) index that nothing inside it
+    binds: a symbol that fills an individual slot with a free letter. Statistics reduce their
+    arguments, so a statistic is a scalar."""
+    if isinstance(node, ex.Sym):
+        slot = slots.get(node.name, {})
+        for placeholder, value in node.indices:
+            if slot.get(placeholder) == "individual":
+                for tok in _value_tokens(value):
+                    if tok not in bound and tok not in literals and len(tok.rstrip("'")) == 1:
+                        return True
+        return False
+    if isinstance(node, ex.Sum):
+        return _unit_level(node.body, bound | {node.index}, literals, slots)
+    if isinstance(node, (ex.Op, ex.Call)):
+        return any(_unit_level(a, bound, literals, slots) for a in node.args)
+    return False
+
+
+def _factors(node: Node) -> list[Node]:
+    """The factors of a product (through ``mul``, ``neg`` and a ``div`` by a quantity); any other
+    node, a sum included, is one factor."""
+    if isinstance(node, ex.Op) and node.op == "mul":
+        return [f for a in node.args for f in _factors(a)]
+    if isinstance(node, ex.Op) and node.op == "neg":
+        return [ex.Num(-1), *_factors(node.args[0])]
+    if isinstance(node, ex.Op) and node.op == "div":
+        return [*_factors(node.args[0]), ex.div(ex.Num(1), node.args[1])]
+    return [node]
+
+
+def _conditional_options(e, subject, loc, rhs: Node, free, literals, slots, table, c, options) -> None:
+    """A conditional claim ``E[a | b] = c`` is judged by regressing ``a`` on the unit-level
+    factor of ``c``: ``c`` must factor into scalar quantities times one unit-level expression,
+    else the entry names the ``regressor`` itself."""
+    given = e.get("regressor")
+    if given is not None:
+        try:
+            if isinstance(given, Mapping) and set(given) == {"expr"}:
+                tree = ex.parse(str(given["expr"]))
+            elif isinstance(given, str) and table is not None:
+                results, relations, _ = parse_sides(given, table)
+                if relations or len(results) != 1 or results[0].error is not None:
+                    raise ExprError(str(results[0].error) if results and results[0].error else
+                                    "give one expression")
+                tree = results[0].tree
+            else:
+                raise ExprError("`regressor` is the document's LaTeX or {expr: ...}")
+        except ExprError as err:
+            c.add("unparsable_equation", subject, f"regressor: {err}", loc.pos)
+            return
+        tree, errs = bind_tree(tree, free, literals, slots)
+        for msg in errs:
+            c.add("unparsable_equation", subject, f"regressor: {msg}", loc.pos)
+        if not errs:
+            options["regressor"] = ex.to_json(tree)
+        return
+    scalars, units = [], []
+    lits = set(literals)
+    for f in _factors(rhs):
+        (units if _unit_level(f, frozenset(), lits, slots) else scalars).append(f)
+    if len(units) > 1:
+        c.bad(subject, "a conditional claim's right side must factor into scalar quantities times one "
+              f"unit-level expression, but has {len(units)} unit-level factors "
+              f"({', '.join(ex.to_text(u) for u in units)}); give an explicit `regressor:`")
+        return
+    options["regressor"] = ex.to_json(units[0]) if units else None
+    options["scale"] = ex.to_json(ex.mul(*scalars)) if scalars else None
 
 
 def _short(s: str, n: int = 70) -> str:
@@ -1015,9 +1138,10 @@ def _coverage(tex: TexDoc, t: Translation, assumption_locs, claim_locs, claims: 
     return cov
 
 
-def sync(translation: Translation | Mapping[str, Any], tex: TexDoc | str) -> SyncReport:
+def sync(translation: Translation | Mapping[str, Any], tex: TexDoc | str,
+         dimensionless: Iterable[str] = ()) -> SyncReport:
     """The sync report of a translation against a document (section 5.3)."""
-    return analyze(translation, tex).report()
+    return analyze(translation, tex, dimensionless).report()
 
 
 # ------------------------------------------------------------------------------------------
@@ -1080,16 +1204,14 @@ def _combine(verdicts: Sequence[dict[str, Any]]) -> dict[str, Any]:
     return {"verdict": worst, "because": [b for v in verdicts if v["verdict"] == worst for b in v["because"]]}
 
 
-def _merge_profiles(results: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
-    """One verdict from the profiles of a simulation scenario: the worst, with the profile named
-    in each reason when they differ."""
-    verdicts = {r["verdict"] for r in results.values()}
-    if len(verdicts) == 1:
-        return next(iter(results.values()))
-    worst = min(verdicts, key=_ORDER.__getitem__)
-    because = [{**b, "profile": p} for p, r in results.items() if r["verdict"] == worst
-               for b in r["because"]]
-    return {"verdict": worst, "because": because}
+def _merge_profiles(results: Mapping[str, dict[str, Any]], where: str) -> dict[str, Any]:
+    """The verdict of a simulation scenario from its profiles. A profile may change sizes, never
+    structure, so the verdict must be the same in every profile; otherwise compilation fails."""
+    verdicts = {p: r["verdict"] for p, r in results.items()}
+    if len(set(verdicts.values())) > 1:
+        raise CompileError(f"{where}: the structural verdict differs between profiles {verdicts}; a "
+                           "profile may change sizes, not structure")
+    return next(iter(results.values()))
 
 
 _NOT_EVALUATED = {"verdict": "not_evaluated", "because": []}
@@ -1114,7 +1236,7 @@ def _structural_tables(a: Assumption, scenarios: Mapping[str, Scenario], plan: P
                 if structural is None:
                     raise CompileError(f"{where}: no `structural` evaluator was passed")
                 v = _merge_profiles({p: _evaluate(structural, pred, spec, where)
-                                     for p, spec in sc.profiles.items()})
+                                     for p, spec in sc.profiles.items()}, where)
             else:
                 if path_model is None:
                     raise CompileError(f"{where}: no `path_model` evaluator was passed")
@@ -1147,14 +1269,14 @@ def _verdict_at(evaluated: Sequence[tuple[Any, dict[str, Any]]], except_pairs: S
 def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str, *,
                  complete: Callable[[dict], dict] | None = None,
                  structural: Evaluator | None = None, path_model: Evaluator | None = None,
-                 commit: str | None = None) -> dict[str, Any]:
+                 commit: str | None = None, dimensionless: Iterable[str] = ()) -> dict[str, Any]:
     """Compile a translation and its document into the plan JSON (``psgs.plan/1``).
 
     ``complete``, ``structural`` and ``path_model`` are the functions of the module docstring;
     ``commit`` is the document's commit, recorded in ``document``. Raises :class:`CompileError`
     (with the sync report in ``.report``) when the report has an error.
     """
-    an = analyze(translation, tex)
+    an = analyze(translation, tex, dimensionless)
     translation, tex = an.translation, an.tex
     c = _Collector(tex)
     c.findings = an.findings
@@ -1227,7 +1349,7 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
                     c: _Collector) -> Scenario | None:
     subject = f"scenario {name}"
     kind = s.get("kind", "simulation")
-    extra = set(s) - {"kind", "profiles", "replicates", "spec", "description"}
+    extra = set(s) - {"kind", "profiles", "replicates", "spec", "description", "generation_origin"}
     if extra:
         c.bad(subject, f"unknown key(s) {sorted(extra)}")
     try:
@@ -1244,7 +1366,16 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
                 except Exception as err:                      # the callable's own error types
                     c.bad(subject, f"profile {p}: complete failed: {type(err).__name__}: {err}")
                     return None
-            return Scenario(name, kind, done, s.get("replicates", 1), s.get("description", ""))
+            sc = Scenario(name, kind, done, s.get("replicates", 1), s.get("description", ""),
+                          generation_origin=s.get("generation_origin"))
+            phase = sc.generation_origin.get("phase")
+            if phase is not None:
+                for p, spec in done.items():
+                    n = len((spec.get("population") or {}).get("schedule") or [])
+                    if phase >= n and n:
+                        c.bad(subject, f"generation_origin phase {phase} is not a phase of the {n}-phase "
+                              f"schedule of profile {p}")
+            return sc
         return Scenario.from_dict(name, {**s, "kind": kind})
     except ValueError as err:
         c.bad(subject, str(err))
