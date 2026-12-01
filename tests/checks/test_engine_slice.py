@@ -64,6 +64,9 @@ def test_sweep_large_ne(slice_run):
     assert curve["own"] == 400 and curve["own_verdict"] == "holds"
     assert curve["trips_between"] is not None and curve["trips_between"][0] > curve["trips_between"][1]
     assert curve["margin"] > 1
+    drivers = [p["driver"] for p in sorted(curve["points"], key=lambda p: p["value"])]
+    assert all(d is not None and d > 0 for d in drivers)          # 1/(2 N_e), measured
+    assert drivers == sorted(drivers, reverse=True)
     assert find(slice_run[2], "Random-mates-unrelated", "derived", "rm")["verdict"] == "holds"
 
 

@@ -45,6 +45,8 @@ requests (`quantities`):
   A symbol with neither binding makes the check ``not_applicable``. The symbol's index
   bindings are applied to its dimensions: a letter renames (``t`` to ``s``), a number selects
   (``t = 0``), ``t+1`` / ``t-1`` shift.
+- a bare name that is not in the symbol table is a registered function with no options
+  (``N_e``) when one is registered, and a variable of individuals or pairs otherwise.
 - a ``stat`` or ``call`` (the plain text route, ``{expr: 'mean(Theta_hat; pairs=mates)'}``) is
   sent as written, measured ``on`` the check's ``on`` option (default `DEFAULT_ON`, the latest
   generation; a study's measurement must name a generation or a cohort). Its
@@ -613,10 +615,15 @@ class Engine:
             raise EngineError(f"not a leaf: {node!r}")
         sym = self.symbols.get(node.name)
         if sym is None:
-            from ..quantities import VARIABLES
+            from ..quantities import FUNCTIONS, VARIABLES
 
             if node.name in VARIABLES:
                 return Leaf("unit", text=ex.to_text(node))
+            if node.name in FUNCTIONS and not node.indices and node.role is None:
+                request = {"stat": node.name, "args": []}
+                if node.trait is not None:
+                    request["trait"] = node.trait
+                return self._request(request, dict(chk.options.get("on") or {}), chk, {}, {})
             raise _Verdict("not_applicable", f"symbol {node.name!r} is not in the symbol table")
         psgs = sym.bindings.get("psgs")
         spec = sym.bindings.get("spec")

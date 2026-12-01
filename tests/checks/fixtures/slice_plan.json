@@ -59,7 +59,7 @@
      "scope_as_of": null, "assumption_kind": "assumption", "statement": "The effective population size is large.",
      "start": 2, "ends": {"kind": "never"}, "conditional_ends": [], "partial_ends": [], "provisional": null,
      "checks": {"sensitivity": {"parameter": {"population.founders.n": [25, 50, 100, 200, 400, 800]},
-                                "replicates": 3, "targets": ["Random-mates-unrelated.derived"],
+                                "replicates": 3, "driver": "1/(2*N_e)", "targets": ["Random-mates-unrelated.derived"],
                                 "scenarios": ["rm"]}},
      "justifies": ["Random-mates-unrelated"], "expect": {"rm": "holds"}, "structural": {}, "excluded": false},
     {"position": 3, "section": "sec:rm", "kind": "assumption", "label": "Random-mates-unrelated",
