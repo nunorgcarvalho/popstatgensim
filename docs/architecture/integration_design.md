@@ -735,9 +735,14 @@ runs inside the quantity engine, because unit-level values never leave it (secti
 right side must factor into scalar quantities `C` times one unit-level expression `U`
 (here `V_A` times `pi_ij`); the engine requests `slope(lhs ~ U + also...)` over the claim's
 index set and the standard deviations of the regressors, and judges per replicate the
-coefficient of `U` divided by `C` against 1 with the claim's own tolerance, and the intercept
-and each `also` coefficient, standardized by `C` times the regressor's spread, against 0 with
-the `zero` band. `also:` names extra regressors whose coefficient should be 0; that form is
+coefficient of `U` divided by `C` against 1, and the intercept and each `also` coefficient
+against 0 after standardizing them: an `also` coefficient times the spread of its regressor,
+and the intercept, each divided by `C` times the spread of `U`. A standardized coefficient is
+thus a fraction of the main effect (what one standard deviation of the extra regressor adds,
+relative to what one standard deviation of `U` does), the same kind of number as the slope's
+relative deviation. So **one band applies to every coefficient: the claim's relative
+tolerance** (`exact` or `approx`, or the entry's own `rel`), not the `zero` band, which is for
+stand-alone quantities predicted to be zero. `also:` names extra regressors whose coefficient should be 0; that form is
 the test for the two screening assumptions (`Kinship-screened`, `Degree-screened`). A right
 side with more than one unit-level factor is refused at compile unless the entry names its
 `regressor:`.
