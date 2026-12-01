@@ -10,8 +10,8 @@ the population node), `checks/executors.py` (`SimmgrExecutor`, `result_row`). De
 | kind | node spec | inputs | artifact |
 |---|---|---|---|
 | `population` | population spec, the traits that drive mating only | none | `population/` (`Population.save`) |
-| `traits` | added traits (declared non-driving ones moved here, and the study's own `added_traits` after the last phase) | `population` | `values.npz` (value columns), `architecture.npz` (realized effects), `manifest.json` |
-| `cohort` | one cohort's steps and `seed_key` (the name and `from` are not in the spec) | `population`, `source` (the cohort it refines) | `idx.npy`, global member indices in cohort order |
+| `traits` | added traits (declared non-driving ones moved here, and the study's own `added_traits` after the last phase), and `draw` when random | `population` | `values.npz` (value columns), `architecture.npz` (realized effects), `manifest.json` |
+| `cohort` | one cohort's steps and `seed_key`, and `draw` when sampled (the name and `from` are not in the spec) | `population`, `source` (the cohort it refines) | `idx.npy`, global member indices in cohort order |
 | `records` | `{kind, args}` of one record | `population`, `cohort`, `traits` if a trait value may be read | `record.npz` (or `r0.npz`, ... for `rdr` and partitions) and `manifest.json` |
 | `measure` | the light requests on one target (a cohort, or the census for `on: {generation}`) | `population`, `cohort` if any, `traits` | `records.jsonl`: measurement records and `psgs.measurement_error/1` lines |
 | `estimate` | one estimator request and the records it names | `population`, `cohort`, `traits`, `record:<name>` | `records.jsonl` as for `measure` |
@@ -37,7 +37,7 @@ against the stored ones, and the stored values are put on a copy of the loaded p
 
 Because the population node's spec no longer holds the moved traits, `complete` derives the seed
 from that spec: studies that differ only in non-driving traits (other architectures, or the same
-traits with another effect draw) have one population node.
+traits with another effect draw, `draws.traits`) have one population node.
 
 ## Results
 
@@ -47,15 +47,48 @@ spec's digest, so a row's `collection_path` is the digest; `SimmgrExecutor.read(
 returns a `RunResult`. `result_row` writes any record in the same row format, and `check judge`
 accepts rows or plain records.
 
+## Seed, replicates and draws
+
+Completion keeps shapes, so every path a sheet sets exists in the completion (simmgr refuses a path
+that does not). Three places carry a replicate index, one path per node kind (the `replicate_path`
+of its `KindInfo`):
+
+| kind | `replicate_path` | what the index does |
+|---|---|---|
+| `population` | `population.seed.replicate` | another seed, hence another population |
+| `traits` | `draws.traits` | the r-th effect draw of every trait of the node, on the same genomes |
+| `cohort` | `draws.cohort` | the r-th sample of every sampled cohort, from the same population |
+
+The sheet's `project_seed_path` is `population.seed.project`.
+
+**The seed.** The completed `population.seed` is `{project, replicate, value}`. `value` is what
+the streams use (`Population.from_spec` reads it) and is recomputed from `project` and `replicate`
+(`H(project, replicate, digest of the population node's spec without its seed)`) whenever
+`project` is not null, so a stale value does not survive completing again. A sheet's plain integer
+`seed: n` is stored as `{project: null, replicate: null, value: n}`; setting a replicate on such a
+seed is an error from `complete`. (simmgr's `set_path` replaces a non-mapping on the way by an
+empty mapping, so a sheet whose base has an integer seed and which sets the replicate silently
+loses the integer and gets project 0; give the base no seed or a `{project, replicate}` one.)
+Example, completed: `{project: 7, replicate: 1, value: 4271...}` (a 53-bit integer).
+
+**Draws.** `draws: {traits: 0, cohort: 0}` is a top-level field of the study. A node's spec holds
+`draw: r` only when the node has something random to draw: a `traits` node with a trait that has
+effects to draw (a genetic component without explicit `effects`, a `field` component, or
+correlations), a `cohort` node with a sampling step (`ascertain` or `n`). A census cohort, a
+cohort that only filters and a trait with explicit effects carry no `draw` and stay shared across
+replicates; the population node never has one, so replicates of `traits` and `cohort` share the
+population node and, for `traits`, the census cohorts. The index is combined with each entry's own
+`draw_key` or `seed_key` by `study.combine_draw`: index 0 leaves the key as written (the unkeyed draw,
+which equals declaring the trait at construction), a positive index maps the pair `(key, draw)`
+injectively to an integer of at least `2**32`. Traits that stay in the population node (they
+drive mating, or the population drops genotypes) and `added_traits` earlier than the last phase
+are part of the population and do not follow `draws.traits`. `run_study` applies the same rules
+(with `draws.traits > 0` it splits the traits as the tool does), so a local run and the nodes agree.
+
+`SimmgrExecutor.sheet` carries a study's `draws` in each set's override together with the other
+sections.
+
 ## Known gaps against simmgr's protocol
 
-* **Seed and replicate paths.** simmgr checks that every path a sheet sets exists in the tool's
-  completion. psgs's completion resolves `population.seed` to an integer, so
-  `population.seed.replicate` (the population's `replicate_path`) and a `project_seed_path` of
-  `population.seed.project` are refused (`UnknownPathError`). A sheet that sets the integer seed
-  directly works.
-* **Replicates of `traits` and `cohort`.** A `replicate_path` is one path in the study; the
-  effect-draw key and the sampling key live under a name (`added_traits[i].draw_key`,
-  `cohorts.<name>.seed_key`). Both kinds declare none, so only a count of 1 is allowed.
 * **Sidecar files.** A record that names a sidecar `.npz` is not copied into the node artifact
   (the quantity engine writes none yet).
