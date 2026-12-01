@@ -923,14 +923,39 @@ literal indices such as the superscript `(0)`. The engine converts with `g = t +
 keep absolute generations; result tables show `t` and keep the absolute generation in the row.
 A negative `t` is a generation before the origin.
 
-**Equilibrium.** A simulation scenario may carry `equilibrium: {"from": t}` (document time). A
-symbol written with the document's `(eq)` superscript is bound like its `(t)` version with
-`on: {generation: eq}`; the engine averages the quantity over the generations `t >= from`
-within each replicate and takes the spread across replicates, never across generations
-(D-0017). A scenario with `equilibrium` gets one automatic derived check per such quantity,
-that it shows no trend over the window, so that "equilibrium was reached" is a statement that
-can fail. Version 2 of the psgw document has no equilibrium results yet; the convention is
-fixed here so that the symbol table can already name them.
+**Equilibrium.** A simulation scenario may carry `equilibrium: {from: t}` (document time; `from` may be `{toy: t1, full: t2}`, one start per profile,
+for a toy profile that runs fewer generations; optionally
+`tolerance: {rel: r}` and/or `{abs: a}`, see below). A symbol written with the document's `(eq)`
+superscript is bound like its `(t)` version with `on: {generation: eq}` (a symbol's own `on`, a
+claim's `on` or an `on_symbol` entry; `eq` takes no offset). The window is `t >= from` up to the last
+generation of the run, in document time (so it moves with `generation_origin`), and holds at least
+two generations in every profile (the compiler refuses a smaller one). A claim that reads a quantity
+at `eq` in a scenario with no `equilibrium` is a compile error.
+
+- **The average.** The engine requests the quantity at the window's generations in one measurement
+  and reduces each replicate to one number: the mean over the window. A symbol bound to an
+  expression (`var(g) / var(y)`) is averaged after the arithmetic, the mean of the per-generation
+  values. In a claim lowered from letters each requested statistic is averaged. The standard error
+  of a replicate's mean is the mean of the per-generation standard errors, the bound for perfectly
+  correlated generations; the spread across replicates, never across generations, is what the judge
+  uses (D-0017).
+- **The no-trend check.** Each scenario with `equilibrium` gets one derived check per quantity that a
+  claim reads at `eq` (one per distinct quantity in the scenario, recorded under the first claim
+  that reads it, with the flag `equilibrium_trend` and `provenance.check`
+  `claim <id>.equilibrium[<symbol>]`). Per replicate it measures the drift: the least-squares slope
+  of the quantity over the window times the window's span, the change the fitted line makes between
+  the first and last generation. It judges `drift = 0` as any derived check does (three zones, the
+  Student quantile on `R - 1` degrees of freedom, `replicates_needed`), with a band of
+  `rel * |window mean|`, where `rel` is the scenario's `equilibrium.tolerance.rel` or the policy's
+  zero width (1%) read as relative; `equilibrium.tolerance.abs` gives an absolute floor, needed for
+  a quantity whose equilibrium value is zero. The drift's within-run standard error, which only
+  matters with one replicate, is the larger of the one propagated from the per-generation standard
+  errors and, from three generations on, the one from the residuals of the fit, so that a window too
+  short or too noisy to show a trend is `inconclusive` and not a pass. A violated check makes the
+  exit status 1.
+
+Version 2 of the psgw document has no equilibrium results yet; the convention is fixed here so that
+the symbol table can already name them.
 
 **Scope.** Every assumption has a start position and an end position in the order of the plan
 (for a translation, the order of the document, section 5.3). The end is one of: never;

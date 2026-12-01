@@ -362,7 +362,7 @@ def test_a_symbols_own_on_is_validated():
     t = translation(on_claim())
     for e in t.symbols:
         if e["id"] == "V_A":
-            e["on"] = {"generation": "eq"}
+            e["on"] = {"generation": "eq+1"}          # `eq` alone is the equilibrium window (design 4.5)
     assert "a generation is an integer, or a generation letter" in errors(t, TexDoc.from_text(TEX_TEXT))
     for e in t.symbols:
         if e["id"] == "V_A":
@@ -425,3 +425,57 @@ def test_a_traits_claim_on_a_scenario_whose_trait_drives_mating_is_refused_at_co
     for profile in t.scenarios["rm"]["profiles"].values():
         profile["population"]["schedule"] = [{"generations": 4, "mating": {"assortment": {"on": "y", "r": 0.4}}}]
     compile_plan(t, tex_with(COV), **EVAL)
+
+
+# -- the equilibrium window (design 4.5) -------------------------------------------------------------------
+
+EQ_SYMBOL = {"tex": r"V_A^{(eq)}", "id": "V_Aeq", "psgs": "var(g)", "on": {"generation": "eq"}}
+EQ_TEX = display("eq:vaeq", r"V_A^{(eq)} \;=\; V_G")
+
+
+def eq_translation(scenarios=None, **kw) -> Translation:
+    return translation(claim("vaeq", "eq:vaeq", r"V_A^{(eq)}", "V_G", **kw), symbols=[EQ_SYMBOL],
+                       scenarios=scenarios)
+
+
+def compile_errors(t: Translation, doc: TexDoc) -> str:
+    try:
+        compile_plan(t, doc, **EVAL)
+    except CompileError as e:
+        return str(e)
+    return ""
+
+
+def test_a_symbol_at_equilibrium_needs_a_scenario_with_an_equilibrium_window():
+    doc = tex_with(EQ_TEX)
+    assert "reads a quantity at equilibrium" in compile_errors(eq_translation(), doc)
+    d = compile_plan(eq_translation({"rm": {"equilibrium": {"from": 2}}}), doc, **EVAL)
+    assert d["scenarios"]["rm"]["equilibrium"] == {"from": 2}
+    assert d["scenarios"]["am_from_rm"].get("equilibrium") is None
+    assert next(s for s in d["symbols"] if s["id"] == "V_Aeq")["on"] == {"generation": "eq"}
+    assert Plan.from_dict(d).to_dict()["scenarios"] == d["scenarios"]
+
+
+def test_a_claims_own_on_at_equilibrium_needs_the_window_too():
+    t = translation(claim("vaeq", "eq:vaeq", r"V_G", "V_G", on={"generation": "eq"}))
+    assert "reads a quantity at equilibrium" in compile_errors(t, tex_with(display("eq:vaeq", r"V_G \;=\; V_G")))
+
+
+def test_the_equilibrium_field_is_validated_in_the_compiler():
+    doc = tex_with(EQ_TEX)
+    for bad, fragment in (({"from": 1.5}, "equilibrium.from is an integer"), ({"to": 3}, "equilibrium is {from: t}"),
+                          ({"from": 4}, "the window holds 1 generation"), ({"from": 9}, "the window holds 0")):
+        with pytest.raises(CompileError, match=fragment.replace("{", r"\{").replace("}", r"\}")):
+            compile_plan(eq_translation({"rm": {"equilibrium": bad}}), doc, **EVAL)
+    # the origin moves the end of the window: rm has generations t = 0..4 at origin 0
+    ok = eq_translation({"rm": {"equilibrium": {"from": 3}, "generation_origin": {"generation": 1}}})
+    with pytest.raises(CompileError, match="holds 1 generation"):
+        compile_plan(ok, doc, **EVAL)
+
+
+def test_a_per_profile_window_is_checked_against_each_profile():
+    doc = tex_with(EQ_TEX)
+    ok = eq_translation({"rm": {"equilibrium": {"from": {"toy": 2, "full": 2}}}})
+    assert compile_plan(ok, doc, **EVAL)["scenarios"]["rm"]["equilibrium"] == {"from": {"toy": 2, "full": 2}}
+    with pytest.raises(CompileError, match="window holds 1 generation"):
+        compile_plan(eq_translation({"rm": {"equilibrium": {"from": {"toy": 2, "full": 4}}}}), doc, **EVAL)

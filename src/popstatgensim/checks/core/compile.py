@@ -170,7 +170,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from . import expr as ex
 from .expr import ExprError, Node
 from .latex import LatexError, MacroTable, SymbolTable, parse_sides
-from .plan import (CLAIM_METHODS, REPLICATE_LEVELS, parse_generation, DEFAULT_TOLERANCE, RELATIONS, STATUSES, STRUCTURAL_VERDICTS, Anchor, Assumption,
+from .plan import (CLAIM_METHODS, REPLICATE_LEVELS, is_equilibrium, parse_generation, DEFAULT_TOLERANCE, RELATIONS, STATUSES, STRUCTURAL_VERDICTS, Anchor, Assumption,
                    Claim, ConditionalEnd, End, Plan, Scenario, Symbol)
 from .records import jsonable
 from .synclock import LockedAnchor, anchor_key, build_lock, digest_of, moved_items, ordered_keys
@@ -1015,12 +1015,13 @@ def _build_table(t: Translation, macros: MacroTable, c: _Collector) -> SymbolTab
 
 
 def _check_symbol_on(on: Any, subject: str, c: "_Collector") -> None:
-    """A symbol's own `on`: ``{generation: <integer | letter | letter+1 | letter-1>}``, the letter
-    standing for the generation letter of the claim that uses it."""
+    """A symbol's own `on`: ``{generation: <integer | letter | letter+1 | letter-1 | eq>}``, the letter
+    standing for the generation letter of the claim that uses it, ``eq`` for the equilibrium window
+    of the scenario (its `equilibrium` field, design 4.5)."""
     if not isinstance(on, Mapping) or set(on) - {"generation"}:
         c.bad(subject, f"`on` is {{generation: ...}}, got {on!r}")
         return
-    if "generation" in on:
+    if "generation" in on and not is_equilibrium(on["generation"]):
         try:
             parse_generation(on["generation"])
         except ValueError as err:
@@ -1585,6 +1586,8 @@ def _check_on(on: Any, generation_letters: set[str], where: str, c: "_Collector"
     extra = set(on) - {"generation"}
     if extra:
         c.bad(where, f"unknown key(s) {sorted(extra)} of `on` (only `generation`)")
+    if "generation" in on and is_equilibrium(on["generation"]):
+        return
     if "generation" in on:
         try:
             letter, _ = parse_generation(on["generation"])
@@ -2075,6 +2078,7 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
                 tolerance=dict(translation.document.get("tolerance") or {}),
                 relation_sets=relation_sets)
     _check_redraw_scenarios(plan, expanded, complete, claim_traits, c)
+    _check_equilibrium_claims(plan, c)
     if lower is not None:
         _validate_lowering(plan, scenarios, lower, c)
     report = SyncReport(_in_document_order(c.findings), an.coverage)
@@ -2159,7 +2163,8 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
                     c: _Collector) -> Scenario | None:
     subject = f"scenario {name}"
     kind = s.get("kind", "simulation")
-    extra = set(s) - {"kind", "profiles", "replicates", "spec", "description", "generation_origin"}
+    extra = set(s) - {"kind", "profiles", "replicates", "spec", "description", "generation_origin",
+                      "equilibrium"}
     if extra:
         c.bad(subject, f"unknown key(s) {sorted(extra)}")
     try:
@@ -2177,7 +2182,8 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
                     c.bad(subject, f"profile {p}: complete failed: {type(err).__name__}: {err}")
                     return None
             sc = Scenario(name, kind, done, s.get("replicates", 1), s.get("description", ""),
-                          generation_origin=s.get("generation_origin"))
+                          generation_origin=s.get("generation_origin"), equilibrium=s.get("equilibrium"))
+            _check_equilibrium_window(sc, done, subject, c)
             phase = sc.generation_origin.get("phase")
             if phase is not None:
                 for p, spec in done.items():
@@ -2190,6 +2196,51 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
     except ValueError as err:
         c.bad(subject, str(err))
         return None
+
+
+def _check_equilibrium_window(sc: Scenario, profiles: Mapping[str, Mapping[str, Any]], subject: str,
+                              c: "_Collector") -> None:
+    """The equilibrium window ``t >= from`` must hold at least two generations in every profile (a
+    trend needs two), so that the no-trend check can be judged; a scenario built on a pedigree has
+    its generation count from the pedigree and is checked when it runs."""
+    if sc.equilibrium is None:
+        return
+    for p, spec in profiles.items():
+        pop = spec.get("population") or {}
+        if pop.get("pedigree") is not None:
+            continue
+        schedule = pop.get("schedule") or []
+        last = sum(int(ph.get("generations", 0)) for ph in schedule)       # the last absolute generation
+        go = sc.generation_origin or {"generation": 0}
+        t0 = int(go["generation"]) if "generation" in go else \
+            sum(int(ph.get("generations", 0)) for ph in schedule[:int(go["phase"])])
+        first = sc.equilibrium_from(p)
+        n = (last - t0) - first + 1
+        if n < 2:
+            c.bad(subject, f"equilibrium from {first}: the window holds {max(n, 0)} "
+                  f"generation(s) in profile {p} (the last generation is t = {last - t0}); a no-trend "
+                  "check needs at least two")
+
+
+def _check_equilibrium_claims(plan: Plan, c: "_Collector") -> None:
+    """A claim that reads a symbol bound with ``on: {generation: eq}`` (its own, the claim's ``on`` or
+    ``on_symbol``) runs only in scenarios that define the equilibrium window."""
+    eq_syms = {s.id for s in plan.symbols if is_equilibrium((s.on or {}).get("generation"))}
+    for cl in plan.claims:
+        if cl.status != "active":
+            continue
+        trees = [ex.from_json(t) if isinstance(t, Mapping) and "type" in t else t for t in (cl.lhs, cl.rhs)]
+        used = {n.name for t in trees if isinstance(t, ex.Node) for n in ex.walk(t) if isinstance(n, ex.Sym)}
+        on_sym = cl.options.get("on_symbol") or {}
+        by_symbol = {k for k, v in on_sym.items() if isinstance(v, Mapping) and is_equilibrium(v.get("generation"))}
+        whole = is_equilibrium((cl.options.get("on") or {}).get("generation"))
+        if not (whole or by_symbol or (used & eq_syms)):
+            continue
+        for sc in cl.scenarios:
+            s = plan.scenarios.get(sc)
+            if s is not None and s.kind == "simulation" and s.equilibrium is None:
+                c.bad(f"claim {cl.id}", f"reads a quantity at equilibrium (on: {{generation: eq}}) but "
+                      f"scenario {sc} has no `equilibrium: {{from: t}}`")
 
 
 def _plan_symbols(t: Translation, tool_defs: Mapping[str, Mapping[str, "_Definition"]] | None = None

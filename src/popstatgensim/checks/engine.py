@@ -75,6 +75,14 @@ time ``t``. A scenario's ``generation_origin`` gives ``t0`` (`Engine.origin`: ``
 the executor for generation ``t + t0``, and converts the labels of a record back (``t = g - t0``).
 Records keep the absolute labels; a table row shows ``t`` and keeps ``generation`` (absolute).
 
+**Equilibrium** (design 4.5). A scenario's ``equilibrium: {from: t}`` is the window ``t >= from``.
+A quantity bound with ``on: {generation: eq}`` is requested at the window's generations (one
+measurement) and reduced in `_reduce_window` to one number per replicate, the window mean (a
+binding that is arithmetic is averaged after the arithmetic); the spread across replicates is
+judged as for any quantity. `_equilibrium_checks` adds one derived record per such quantity, the
+no-trend check: the drift (least-squares slope times the window's span) against 0 within a
+fraction of the window mean, flagged ``equilibrium_trend``.
+
 Leaves are evaluated per replicate on labeled arrays (`expr.evaluate`). Labels a record gives
 no units (value null, or ``n_units`` 0: a generation with no mate pairs) are dropped from the
 judging with one message listing them; a check all of whose labels have no units is an ``error``
@@ -184,7 +192,7 @@ from . import executors as _executors
 from . import lowering as _lowering
 from .core import expr as ex
 from .core import judge as J
-from .core.plan import DEFAULT_CONVENTIONS, Plan
+from .core.plan import DEFAULT_CONVENTIONS, EQUILIBRIUM, Plan
 from .core.records import MEASUREMENT_ERROR_SCHEMA, CheckResult, Measurement, MeasurementError
 
 __all__ = ["Engine", "EngineError", "Study", "Role", "REQUIREMENTS_SCHEMA", "exit_status",
@@ -197,6 +205,8 @@ DEFAULT_ON = {"generation": -1}
 _LETTER = re.compile(r"^[A-Za-z][A-Za-z0-9]*'*$")
 _OFFSET = re.compile(r"^([A-Za-z][A-Za-z0-9]*'*)\s*([+-])\s*(\d+)$")
 _GEN_TYPES = ("generation", "generations")
+#: The dimension a request over the equilibrium window is indexed by until it is reduced (`_reduce_window`).
+_WINDOW_DIM = "generation"
 _SITE_TYPES = ("site", "sites")
 
 
@@ -306,6 +316,8 @@ class Leaf:
     parts: dict = field(default_factory=dict)  # expr: statistic leaf key -> Leaf, the tree's leaves
     shift: dict = field(default_factory=dict)  # dimension -> offset of the record's labels (t+1)
     stat: str | None = None                    # ensemble: mean | var | sd over the draws
+    window: tuple | None = None                # measured at the equilibrium window: its generations (document time)
+    reduce: str | None = None                  # what the leaf's value over the window becomes: mean | drift
 
 
 def _measured(lf: "Leaf") -> Iterable["Leaf"]:
@@ -685,6 +697,7 @@ class Engine:
                 where = scen if not own else ({s for s in own if s in self.sim} | targets)
                 for s in sorted(where):
                     self.assumption_runs.append((self._assumption_check(a, k, entry, s), s))
+        self.eq_runs: list[tuple[Check, str]] = []
         self.target_claims = {(t, s) for s, ts in targets_needed.items() for t in ts
                               if self._target_assumption(t) is None}
         for t, s in sorted(self.target_claims):
@@ -695,6 +708,48 @@ class Engine:
                     raise EngineError(f"sweep target {t!r} is neither an assumption's derived "
                                       "check nor a claim") from None
                 self.claim_runs.append((self._claim_check(claim, "simulation", s), s))
+        self._equilibrium_checks()
+
+    def _equilibrium_checks(self) -> None:
+        """Design 4.5: a scenario with ``equilibrium`` gets one derived check per quantity that a
+        claim reads at equilibrium (``on: {generation: eq}``), that the quantity shows no trend over
+        the window. Per replicate the check measures the *drift*, the change of the least-squares
+        line over the window (`_reduce_window`), against 0 within a band of a fraction of the
+        quantity's window mean (the scenario's ``equilibrium.tolerance``, default the policy's
+        zero width as a relative band); the judge then treats it like any derived check, with the
+        spread of the drift across replicates (or, with one, its within-run standard error) and
+        the three zones, so that "equilibrium was reached" can fail, or be inconclusive when the
+        run is too small to say. It is recorded under the claim that first reads the quantity, as a
+        derived record with the flag ``equilibrium_trend`` and its own ``provenance.check``."""
+        import dataclasses
+
+        seen: set = set()
+        for chk, s in list(self.claim_runs):
+            eq = self.plan.scenarios[s].equilibrium
+            if chk.problem is not None or chk.level != "population" or eq is None:
+                continue
+            for key, lf in chk.leaves.items():
+                if lf.window is None or lf.reduce != "mean":
+                    continue
+                ident = (s, lf.shown, tuple(sorted(m.rid for m in _measured(lf))))
+                if ident in seen:
+                    continue
+                seen.add(ident)
+                tol = dict(eq.get("tolerance") or {})
+                if not tol:
+                    base = J.default_tolerance(self.policy, "=", True)
+                    tol = {"rel": float(base["rel"] if "rel" in base else base["abs"])}
+                if "rel" in tol:
+                    tol["of"] = "eq_scale"
+                name = lf.symbol or key
+                new = Check(f"{chk.key}.equilibrium[{name}]", dict(chk.subject), "=", ex.Sym("eq_trend"),
+                            ex.Num(0), tol, {}, {}, "simulation", s)
+                new.predicted_zero = True
+                new.leaves = {"eq_trend": dataclasses.replace(lf, reduce="drift"), "eq_scale": lf}
+                if "rel" in tol:
+                    new.extra["of"] = ex.Sym("eq_scale")
+                new.extra["equilibrium"] = {"quantity": lf.shown or key, "window": list(lf.window)}
+                self.eq_runs.append((new, s))
 
     def _target_assumption(self, target: str) -> str | None:
         m = re.match(r"^(.+)\.derived(\[\d+\])?$", target)
@@ -1057,7 +1112,13 @@ class Engine:
         g = on.get("generation")
         if isinstance(g, int) and not isinstance(g, bool) and g >= 0 and chk.scenario:
             on["generation"] = g + self.origin(chk.scenario)    # document time to generation
-        if on.get("generation") == "each":
+        window = None
+        if on.get("generation") == EQUILIBRIUM:
+            window = self._window_times(chk)
+            t0 = self.origin(chk.scenario)
+            on["generation"] = [t + t0 for t in window]          # document time to generation
+            dims["generation"] = _WINDOW_DIM
+        elif on.get("generation") == "each":
             dims.setdefault("generation", self._for_letter(chk, _GEN_TYPES) or "generation")
             on["generation"] = self._judged_generations(chk, dims["generation"], shift or {})
         if chk.form is not None and "site" not in dims:
@@ -1070,7 +1131,27 @@ class Engine:
         rid = _rid(q, on)
         shown = self._shown.setdefault(rid, _request_text(q, on))
         return Leaf("measured", rid, q, dict(on), dims, select, relations=rels, shown=shown,
-                    shift=dict(shift or {}))
+                    shift=dict(shift or {}), window=window, reduce="mean" if window else None)
+
+    def _window_times(self, chk: Check) -> tuple[int, ...]:
+        """The generations (document time) of the scenario's equilibrium window, ``t >= from`` up to
+        the last generation of the run (design 4.5)."""
+        if not chk.scenario:
+            raise _Verdict("error", "a quantity at equilibrium (on: {generation: eq}) needs a scenario")
+        eq = self.plan.scenarios[chk.scenario].equilibrium
+        if eq is None:
+            raise _Verdict("error", f"a quantity is measured at equilibrium (on: {{generation: eq}}) but "
+                           f"scenario {chk.scenario!r} has no `equilibrium: {{from: t}}`")
+        from ..study.spec import n_generations
+
+        spec = chk.spec if chk.spec is not None else self.scenario_spec(chk.scenario)
+        t0 = self.origin(chk.scenario)
+        first = self.plan.scenarios[chk.scenario].equilibrium_from(self.profile)
+        last = n_generations(spec["population"]) - 1 - t0
+        if first + t0 < 0 or last < first:
+            raise _Verdict("error", f"scenario {chk.scenario!r}: the equilibrium window t >= {first} is "
+                           f"empty (the run's generations are t = {-t0} to {last})")
+        return tuple(range(first, last + 1))
 
     def _judged_generations(self, chk: Check, dim: str, shift: Mapping) -> Any:
         """``on.generation`` of a request measured at every generation of the claim's generation
@@ -1148,7 +1229,9 @@ class Engine:
         shift: dict = {}
         for k, v in base.items():
             m = _OFFSET.match(v) if isinstance(v, str) else None
-            if k == "generation" and isinstance(v, str) and _LETTER.match(v):
+            if k == "generation" and v == EQUILIBRIUM:       # the window, not a generation letter
+                on[k] = v
+            elif k == "generation" and isinstance(v, str) and _LETTER.match(v):
                 on["generation"] = "each"
                 dims["generation"] = v
             elif k == "generation" and m:
@@ -1225,7 +1308,12 @@ class Engine:
             parts[key] = part
         rels = tuple(sorted({r for part in parts.values() for r in part.relations}))
         shown = ex.to_text(tree)
-        return Leaf("expr", tree=tree, parts=parts, relations=rels, shown=shown)
+        window = next((p.window for p in parts.values() if p.window), None)
+        if window:                             # the binding's value is averaged, not each statistic
+            for part in parts.values():
+                part.reduce = None
+        return Leaf("expr", tree=tree, parts=parts, relations=rels, shown=shown, window=window,
+                    reduce="mean" if window else None)
 
     def _binding_leaf(self, sym: Symbol, text: str, node: ex.Sym, chk: Check) -> Leaf:
         from ..quantities import FUNCTIONS, STATISTICS
@@ -1345,7 +1433,7 @@ class Engine:
     # -- requirements ------------------------------------------------------------------------
 
     def checks_in(self, scenario: str) -> list[Check]:
-        return [c for c, s in [*self.claim_runs, *self.assumption_runs] if s == scenario
+        return [c for c, s in [*self.claim_runs, *self.assumption_runs, *self.eq_runs] if s == scenario
                 and c.problem is None]
 
     def _replicates(self, scenario: str) -> int:
@@ -1535,6 +1623,17 @@ class Engine:
                                     excluded=excluded_by.get((chk.subject["id"], s), set()))
             self._derived.setdefault((chk.subject["id"], s), []).append(res)
             derived_records.append(self._record(chk, s, res, kind="derived"))
+        # the no-trend check of each quantity read at equilibrium (design 4.5)
+        eq_records = []
+        for chk, s in self.eq_runs:
+            res = self._judge_check(chk, s, main.get(s, []))
+            win = chk.extra["equilibrium"]["window"]
+            what = (f"no trend over the equilibrium window t = {win[0]} to {win[-1]} "
+                    f"({len(win)} generations) in {chk.extra['equilibrium']['quantity']}: the drift is the "
+                    "change of the fitted line over the window")
+            res["messages"] = [what, *(res.get("messages") or [])]
+            res["flags"] = ["equilibrium_trend", *(res.get("flags") or [])]
+            eq_records.append(self._record(chk, s, res, kind="derived"))
         # sensitivity
         self._sensitivity: dict[tuple[str, str], str] = {}
         sens_records = []
@@ -1580,7 +1679,7 @@ class Engine:
             self._needed[(aid, s)] = any(not all(studies_of.get((c, s), [True])) for c in claims)
         for rec in [*struct_records, *derived_records, *sens_records]:
             self._expectation_flags(rec)
-        return results + struct_records + derived_records + sens_records + claim_records
+        return results + struct_records + derived_records + eq_records + sens_records + claim_records
 
     def _expectation_flags(self, rec: CheckResult) -> None:
         if rec.subject.get("type") != "assumption" or rec.scenario is None:
@@ -1748,7 +1847,8 @@ class Engine:
         if lf.kind == "expr":                  # the arithmetic of a binding, on this replicate's values
             env = {k: self._leaf_value(part, ms, st, chk) for k, part in lf.parts.items()}
             val = self._evaluate(lf.tree, env)
-            return val, self._propagated_se(lf.tree, env, val)
+            se = self._propagated_se(lf.tree, env, val)
+            return self._reduce_window(lf, val, se) if lf.reduce else (val, se)
         m = ms.get(lf.rid)
         if m is None:
             raise self._missing(lf.rid, st)
@@ -1759,7 +1859,56 @@ class Engine:
                 val = ex.Labeled(val.values, val.dims, {**val.labels, dim: val.labels[dim] - off})
                 if se is not None:
                     se = ex.Labeled(se.values, se.dims, {**se.labels, dim: se.labels[dim] - off})
-        return val, se
+        return self._reduce_window(lf, val, se) if lf.reduce else (val, se)
+
+    def _reduce_window(self, lf: Leaf, val: ex.Labeled, se: ex.Labeled | None
+                       ) -> tuple[ex.Labeled, ex.Labeled | None]:
+        """A replicate's values over the equilibrium window, as one number per label of the other
+        dimensions (design 4.5). ``mean``: the average over the generations of the window; its
+        within-run standard error is the mean of the per-generation ones, the bound when they are
+        perfectly correlated (generations of one run are not independent observations, D-0017),
+        and the spread across replicates is what the judge uses. ``drift``: the least-squares slope
+        over the window times its span, the change the fitted line makes from the first to the last
+        generation; its standard error is the larger of the one propagated from the per-generation
+        standard errors and, with three or more generations, the one from the residuals of the fit."""
+        dim = _WINDOW_DIM
+        if dim not in val.dims:                   # a window of one generation
+            if lf.reduce == "drift":
+                raise _Verdict("error", f"{lf.shown}: the equilibrium window holds one generation, so "
+                               "no trend can be fitted")
+            return val, se
+        ax = val.dims.index(dim)
+        rest = tuple(d for d in val.dims if d != dim)
+        labels = {d: val.labels[d] for d in rest}
+        t = np.asarray(val.labels[dim], dtype=float)
+        y = np.moveaxis(np.asarray(val.values, dtype=float), ax, -1)
+        s = None if se is None else np.moveaxis(np.asarray(se.values, dtype=float), ax, -1)
+        if lf.reduce == "mean":
+            out = y.mean(axis=-1)
+            out_se = None if s is None else s.mean(axis=-1)
+        else:
+            if t.size < 2:
+                raise _Verdict("error", f"{lf.shown}: the equilibrium window holds one generation with "
+                               "units, so no trend can be fitted")
+            tc = t - t.mean()
+            sxx = float((tc ** 2).sum())
+            span = float(t.max() - t.min())
+            w = tc / sxx
+            slope = y @ w
+            out = slope * span
+            ses = []
+            if s is not None:
+                ses.append(np.sqrt((s ** 2) @ (w ** 2)) * span)
+            if t.size >= 3:
+                resid = y - (y.mean(axis=-1, keepdims=True) + slope[..., None] * tc)
+                ses.append(np.sqrt((resid ** 2).sum(axis=-1) / (t.size - 2) / sxx) * span)
+            out_se = None
+            for x in ses:
+                out_se = x if out_se is None else np.fmax(out_se, x)
+        if out_se is not None and not np.isfinite(out_se).any():
+            out_se = None
+        return (ex.Labeled(out, rest, labels),
+                None if out_se is None else ex.Labeled(out_se, rest, labels))
 
     def _bind(self, node: ex.Sym, val: ex.Labeled) -> ex.Labeled:
         for letter, bound in node.indices:
@@ -2938,6 +3087,8 @@ def _where(on: Mapping | None) -> str:
         return "its cohort" if (on or {}).get("cohort") else "the latest generation"
     if g == -1:
         return "the latest generation"
+    if isinstance(g, list):
+        return f"generations {g[0]} to {g[-1]}" if g else "no generation"
     return "every generation" if g == "each" else f"generation {g}"
 
 
@@ -3175,7 +3326,8 @@ def _record_diagnosis(verdict: str, rows: list[tuple[str, str | None, list]]):
 
 def exit_status(results: Sequence[CheckResult], strict: bool = False) -> int:
     """1 when any result is an error, any diagnosis a discrepancy, any assumption violated where
-    the plan expected it to hold, any structural-measured conflict, or (strict) any result
+    the plan expected it to hold, any structural-measured conflict, any violated no-trend check of
+    an equilibrium window (design 4.5), or (strict) any result
     inconclusive; else 0 (section 4.6)."""
     for r in results:
         v = r.verdict.value
@@ -3184,6 +3336,8 @@ def exit_status(results: Sequence[CheckResult], strict: bool = False) -> int:
         if r.diagnosis is not None and r.diagnosis.value == "discrepancy":
             return 1
         if "unexpected_violation" in r.flags or "structural_measured_conflict" in r.flags:
+            return 1
+        if "equilibrium_trend" in r.flags and v == "violated":     # equilibrium was not reached
             return 1
         if strict and v == "inconclusive":
             return 1

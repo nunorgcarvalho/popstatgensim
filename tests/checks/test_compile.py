@@ -838,7 +838,7 @@ def test_generation_origin_is_checked():
     assert any("not a phase" in f.message for f in sync_with_scenarios(t))
     t = translation()
     t.scenarios["fig_step_sib"]["generation_origin"] = {"generation": 0}
-    with pytest.raises(CompileError, match="takes no profiles, replicates or generation_origin|must not have"):
+    with pytest.raises(CompileError, match="takes no profiles, replicates, generation_origin or equilibrium|must not have"):
         compile_plan(t, tex(), **EVAL)
 
 

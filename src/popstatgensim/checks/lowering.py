@@ -80,6 +80,7 @@ from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
 
 from .core import expr as ex
+from .core.plan import EQUILIBRIUM
 
 __all__ = ["Refusal", "Request", "Lowered", "Context", "lower", "MOMENTS", "pedigree_only",
            "lowered_route", "lower_claim"]
@@ -676,6 +677,10 @@ class _Lowerer:
         if len(values) > 1:
             raise _err(f"{ex.to_text(node)} reads the generations {sorted(values)}; one request is "
                        "measured at one generation")
+        if values and on.get("generation") == EQUILIBRIUM:
+            raise _err(f"{ex.to_text(node)} reads the generation {sorted(values)[0]} of a symbol but "
+                       "is measured over the equilibrium window (on: {generation: eq}); one request "
+                       "is measured in one place")
         if values:
             v = values.pop()
             m = _OFFSET.match(v)
@@ -693,6 +698,8 @@ class _Lowerer:
                     raise _err(f"{ex.to_text(node)}: cannot read the generation {v!r}") from None
             return on, dims, shift
         g = on.get("generation")
+        if g == EQUILIBRIUM:
+            return on, dims, shift              # the window of the scenario, resolved by the engine
         if isinstance(g, str) and g != "each":
             m = _OFFSET.match(g)
             letter = m.group(1) if m else g
