@@ -284,6 +284,7 @@ def test_runaway_macro_is_an_error():
     (r"\beta_{k+1}", "undeclared-symbol", ""),     # offsets only for generations
     (r"\gamma^{(u)}_k", "undeclared-symbol", ""),  # an origin letter is not a generation
     (r"y_q", "undeclared-symbol", ""),             # q is not a declared individual literal
+    (r"\beta_k^{(t)}", "undeclared-symbol", ""),  # a parenthesized label is not a power
 ])
 def test_rejections(src, reason, fragment):
     with pytest.raises(LatexError) as err:

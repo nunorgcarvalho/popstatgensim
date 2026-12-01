@@ -22,10 +22,15 @@ Pipeline
 3. **Symbols** (:class:`SymbolTable`). At each position the longest template that matches in
    full wins; ties go to the template with fewer placeholders (``\\VAo`` over ``\\VAt`` at
    ``t = 0``), and a remaining tie is an error. A placeholder (a letter named in the entry's
-   ``indices``) binds one item (``k``, ``k'``, ``l``, ``1``, ``m(i)``) or an index expression
-   containing ``+`` or ``-`` (``t+1``). A superscript that the template does not have is an
-   exponent (``\\beta_k^2``). A letter or control sequence no template matches is an error
-   that names it: every leaf is a declared symbol.
+   ``indices``, with its index type) binds one item or a generation offset, and only a value
+   of its type (:meth:`SymbolTable.accepts`): a placeholder letter of the same type, possibly
+   primed (``k'``); ``t+1`` for a generation; a literal declared for the type (``m`` and ``p``
+   for origins); digits; or, for an individual, a parent of one (``m(i)``, ``u(i)``). So
+   ``x^{\\perp(u)}_{ik}`` cannot be read as ``x^{\\perp(t)}_{ik}`` with ``t = u``. A superscript
+   that the template does not have is an exponent (``\\beta_k^2``), unless it is a
+   parenthesized label (``\\beta_k^{(t)}``), which is then an undeclared symbol. A letter or
+   control sequence no template matches is an error that names it: every leaf is a declared
+   symbol.
 4. **Algebra** (the grammar below), with relations splitting a chain into sides.
 
 Grammar, as implemented
@@ -838,7 +843,7 @@ class SymbolTable:
                                    script_items(a.sub) if a.sub is not None else None, ph, binds,
                                    self.accepts):
                 if ta.sup is None and a.sup is not None:
-                    if last and a.kind == "sym":
+                    if last and a.kind == "sym" and _is_exponent(a.sup):
                         for b2, _ in rec(k + 1, b1):
                             yield b2, a.sup
                     continue
@@ -854,6 +859,13 @@ class SymbolTable:
             if full is None:
                 full = (binds, exponent)
         return full
+
+
+def _is_exponent(raw: Sequence) -> bool:
+    """A superscript is read as a power unless it is a parenthesized label (``^{(t)}``,
+    ``^{(u)}``), which in the document's notation is part of a symbol's name."""
+    items = script_items(raw)
+    return not (len(items) >= 2 and items[0] == "(" and items[-1] == ")")
 
 
 def _match_items(t: list[str] | None, a: list[str] | None, ph: Mapping[str, str],
@@ -1111,8 +1123,7 @@ class _Parser:
     def summation(self, it: Atom) -> Node:
         if it.sub is None:
             raise LatexError("unsupported", "a sum without an index (\\sum with no subscript)")
-        raw = list(it.sub)
-        flat = [x for x in raw]
+        flat = raw = list(it.sub)
         # split the subscript at '=' or \neq
         cut, kind = None, None
         for k, x in enumerate(flat):
@@ -1123,7 +1134,9 @@ class _Parser:
                 cut, kind = k, "!="
                 break
             if isinstance(x, Tok) and x.kind == "cs" and x.text in UNSUPPORTED:
-                raise LatexError("unsupported", f"a sum over a set ({canon(raw)})")
+                what = ("a sum over a set" if x.text == "\\in"
+                        else f"{UNSUPPORTED[x.text]} in a sum's index")
+                raise LatexError("unsupported", f"{what} ({canon(raw)})")
         head = script_items(flat if cut is None else flat[:cut])
         for idx in head:
             if not re.fullmatch(r"[A-Za-z]'*", idx) or idx.rstrip("'") not in self.table.index_letters:
@@ -1144,7 +1157,7 @@ class _Parser:
         upper = None
         if it.sup is not None:
             if len(head) != 1:
-                raise LatexError("unsupported", f"an upper bound on several indices")
+                raise LatexError("unsupported", "an upper bound on several indices")
             upper = self.sub(it.sup)
         if not self.starts_factor() and not _is(self.cur, "-"):
             raise LatexError("syntax", f"\\sum_{{{canon(raw)}}} without a body")

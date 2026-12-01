@@ -1001,8 +1001,10 @@ def evaluate(node: Node, env: Resolver) -> Labeled:
     is looked up first by the node's text form (``to_text``), then, for a symbol, by its name;
     a value found by name is taken to have dimensions named by the template's index letters,
     which are renamed to the bound values (an index bound twice to one letter takes the
-    diagonal, an index bound to a number selects that label). Statistics and calls must be in
-    the mapping under their text form.
+    diagonal, an index bound to a number selects that label). A literal such as the role
+    ``m`` in ``y[i=m]`` is not a variable (section on ``sum`` above), so its value should be
+    supplied under the node's text form. Statistics and calls must be in the mapping under
+    their text form.
     """
     return _Evaluator(env).eval(node)
 
