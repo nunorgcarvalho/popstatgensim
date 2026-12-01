@@ -1,0 +1,363 @@
+"""Evaluation of requests into measurement records (integration design, sections 3.5 and 3.6).
+
+``evaluate(pop, cohort, requests) -> list[Measurement]``. A request is any of
+
+- text, ``"corr(y[i], y[j]; pairs=mates)"``;
+- a request dict, ``{"stat": "corr", "args": [...], "pairs": "mates"}``;
+- a measurement dict as stored in a study spec, ``{"id": ..., "quantity": <text or request
+  dict>, "on": {...}, "args": {...}}``; ``args`` are extra options merged into the request
+  (``trait``, a registered function's keywords).
+
+``on.generation`` restricts the cohort: an integer (negative counts from the latest generation)
+gives that generation; a list, or ``"each"`` (every generation present in the cohort), gives one
+value per generation, the outermost index level ``generation``. Every other key of ``on`` (for
+example ``cohort``) is the caller's and is copied to the record unchanged.
+
+Index levels of a record, outermost first: ``generation`` (from ``on``), ``relation`` (when
+``pairs`` names a relation set or several relations), the ``by`` expression, ``coefficient``
+(``slope``). One level gives ``index = {"name": <level>, "labels": [...]}``; several give
+``name`` as a list and each label as a list. A scalar has no ``index``.
+
+Double entry: a statistic over a symmetric relation uses both orders of every pair, each pair
+counting once (``count`` and ``sum`` average the two orders; ``n_units`` counts pairs).
+
+Missing parents: an individual statistic that reads ``v[mother]`` or ``v[father]`` uses only the
+individuals with both parents recorded (``n_units`` says how many). A value that is undefined
+(NaN) for a unit raises `MissingDataError` rather than being dropped.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import numpy as np
+
+from ..checks.core.records import Estimate, Measurement
+from .context import QuantityContext
+from .grammar import PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format, parse
+from .registry import FUNCTIONS
+from .statistics import check_arity, compute, output_labels
+from .units import individual_units, pair_units
+from .variables import VARIABLES, resolve_individual
+
+__all__ = ["evaluate", "measure", "needs", "values"]
+
+_PASS_THROUGH = ("trait", "base_generation")
+
+
+def _tool() -> str:
+    from .. import __version__
+
+    return f"popstatgensim {__version__}"
+
+
+# -- one request on one context ----------------------------------------------------------------
+
+class _Result:
+    """Rows of one evaluated request: labels per level and an Estimate per row."""
+
+    def __init__(self, levels: list[str]) -> None:
+        self.levels = levels
+        self.rows: list[tuple[tuple, Estimate]] = []
+
+
+def _label(x: float):
+    if isinstance(x, (float, np.floating)) and float(x).is_integer():
+        return int(x)
+    return x.item() if isinstance(x, np.generic) else x
+
+
+class _Frame:
+    """Rows of one index set, with role arrays and a cached variable resolver."""
+
+    def __init__(self, ctx, units, options) -> None:
+        self.ctx, self.units, self.options = ctx, units, options
+        self.cache: dict = {}
+
+    def resolve(self, ref):
+        if ref not in self.cache:
+            self.cache[ref] = self._resolve(ref)
+        return self.cache[ref]
+
+    def _resolve(self, ref):
+        ctx, u, opts = self.ctx, self.units, self.options
+        trait = ref.trait if ref.trait is not None else opts.get("trait")
+        v = VARIABLES.get(ref.name)
+        if u.kind == "pair":
+            if ref.role is None:
+                if v is None or v.unit != "pair":
+                    raise ValueError(f"in a pair statistic an individual variable needs a role: "
+                                     f"{ref.text()}[i] or {ref.text()}[j]")
+                return np.asarray(v.fn(ctx, self.A, self.B, u.relation, opts), dtype=np.float64)
+            if ref.role in PARENT_ROLES:
+                raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j")
+            return resolve_individual(ctx, ref.name, trait, self.A if ref.role == "i" else self.B, opts)
+        if ref.role in PAIR_ROLES:
+            raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
+        if v is not None and v.unit == "pair":
+            raise ValueError(f"{ref.name!r} is a pair variable: it needs pairs=<relation>")
+        ids = self.roles[ref.role]
+        return resolve_individual(ctx, ref.name, trait, ids, opts)
+
+    def build(self, refs, symmetrize: bool) -> None:
+        ctx, u = self.ctx, self.units
+        if u.kind == "individual":
+            ids = u.ids
+            used = {r.role for r in refs} & set(PARENT_ROLES)
+            par = ctx.parents(ids)
+            if used:
+                ok = np.ones(ids.size, dtype=bool)
+                for k, role in enumerate(PARENT_ROLES):
+                    if role in used:
+                        ok &= par[:, k] >= 0
+                ids, par = ids[ok], par[ok]
+            self.roles = {None: ids, "mother": par[:, 0], "father": par[:, 1]}
+            self.unit_id = np.arange(ids.size)
+            self.groups = ctx.birth_group(ids)
+            self.n_rows = ids.size
+            self.doubled = False
+        else:
+            a, b = u.a, u.b
+            g = ctx.birth_group(b)
+            k = np.arange(a.size)
+            self.doubled = bool(u.symmetric and symmetrize)
+            if self.doubled:
+                self.A, self.B = np.concatenate([a, b]), np.concatenate([b, a])
+                self.unit_id, self.groups = np.concatenate([k, k]), np.concatenate([g, g])
+            else:
+                self.A, self.B, self.unit_id, self.groups = a, b, k, g
+            self.n_rows = self.A.size
+
+
+def _exact(refs, units) -> bool:
+    if units.sampled or not refs:
+        return False
+    return all(VARIABLES.get(r.name) is not None and VARIABLES[r.name].exact for r in refs)
+
+
+def _algebra(ctx, q: dict) -> _Result:
+    stat = q["stat"]
+    args = [Expr(a) for a in q["args"]]
+    check_arity(stat, len(args))
+    opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
+    if "over" in opts or "sites" in opts:
+        raise NotImplementedError("site-level index sets (over=, sites=) are not available yet")
+    where = Expr(opts["where"]) if "where" in opts else None
+    by = Expr(opts["by"]) if "by" in opts else None
+    if "pairs" in opts:
+        unit_sets, rel_level = pair_units(ctx, opts["pairs"], opts)
+    else:
+        for k in ("members", "symmetrize", "n_pairs", "depth", "seed_key"):
+            if k in opts:
+                raise ValueError(f"option {k!r} applies to pair statistics (pairs=...)")
+        unit_sets, rel_level = [individual_units(ctx)], False
+    exprs = args + [x for x in (where, by) if x is not None]
+    refs = list(dict.fromkeys(r for e in exprs for r in e.refs))
+    out_labels = output_labels(stat, [a.text for a in args])
+    levels = (["relation"] if rel_level else []) + ([by.text] if by else []) \
+        + (["coefficient"] if out_labels else [])
+    res = _Result(levels)
+    p = float(opts.get("p", 0.5))
+    for units in unit_sets:
+        frame = _Frame(ctx, units, opts)
+        frame.build(refs, bool(opts.get("symmetrize", True)))
+        n = frame.n_rows
+        Z = (np.column_stack([np.broadcast_to(a.evaluate(frame.resolve), (n,)) for a in args])
+             if args else np.zeros((n, 0)))
+        keep = np.ones(n, dtype=bool)
+        if where is not None:
+            keep = np.broadcast_to(where.evaluate(frame.resolve), (n,)) != 0
+        by_vals = np.broadcast_to(by.evaluate(frame.resolve), (n,)) if by is not None else None
+        if "se" in opts:
+            method = opts["se"]
+        elif _exact(refs, units):
+            method = "exact"
+        else:
+            method = "jackknife" if units.kind == "pair" else "analytic"
+        if by_vals is not None:
+            if np.isnan(by_vals[keep]).any():
+                raise ValueError(f"by={by.text} is undefined for some units")
+            groups_by = [(_label(v), keep & (by_vals == v)) for v in np.unique(by_vals[keep])]
+        else:
+            groups_by = [(None, keep)]
+        for blabel, sel in groups_by:
+            vals, ses, m, G = compute(stat, Z[sel], se_method=method, groups=frame.groups[sel], p=p)
+            if frame.doubled and stat in ("count", "sum"):
+                vals, ses = vals / 2.0, ses / 2.0          # each pair once, both orders averaged
+            n_units = int(np.unique(frame.unit_id[sel]).size)
+            prefix = ((units.label,) if rel_level else ()) + ((blabel,) if by is not None else ())
+            for k in range(vals.size):
+                lab = prefix + ((out_labels[k],) if out_labels else ())
+                res.rows.append((lab, Estimate(float(vals[k]), float(ses[k]), m, n_units, G)))
+    return res
+
+
+def _function(ctx, q: dict) -> _Result:
+    f = FUNCTIONS[q["stat"]]
+    opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
+    out = f.fn(ctx, list(q["args"]), **opts)
+    if isinstance(out, Estimate):
+        res = _Result([])
+        res.rows.append(((), out))
+        return res
+    res = _Result([f.index])
+    for k, est in out.items():
+        res.rows.append(((k,), est))
+    return res
+
+
+def _evaluate_one(ctx, q: dict) -> _Result:
+    if q["stat"] in STATISTICS:
+        return _algebra(ctx, q)
+    if q["stat"] in FUNCTIONS:
+        return _function(ctx, q)
+    raise ValueError(f"unknown statistic or function {q['stat']!r}; statistics are "
+                     f"{list(STATISTICS)}, functions {sorted(FUNCTIONS)}")
+
+
+# -- requests -> records -----------------------------------------------------------------------
+
+def _normalize(req) -> tuple[str | None, dict, dict]:
+    """(id, canonical request dict, on) of any accepted request form."""
+    if isinstance(req, str):
+        return None, parse(req), {}
+    if isinstance(req, Mapping) and "quantity" in req:
+        unknown = set(req) - {"id", "quantity", "on", "args"}
+        if unknown:
+            raise ValueError(f"a measurement has id, quantity, on, args; got {sorted(unknown)}")
+        q = parse(req["quantity"])
+        extra = dict(req.get("args") or {})
+        clash = set(extra) & (set(q) - {"stat", "args"})
+        if clash:
+            raise ValueError(f"options {sorted(clash)} given both in the quantity and in args")
+        q = canonical({**q, **extra}) if extra else q
+        return req.get("id"), q, dict(req.get("on") or {})
+    if isinstance(req, Mapping):
+        return None, parse(req), {}
+    raise TypeError(f"a request is text, a request dict or a measurement dict; got {type(req).__name__}")
+
+
+def _generations(ctx, spec) -> tuple[list[int] | None, bool]:
+    """(generations to evaluate, whether they form an index level)."""
+    gen = np.asarray(ctx.individual_column("generation"))[ctx.ids]
+    n_gen = int(np.asarray(ctx.individual_column("generation")).max()) + 1 if ctx.n_population else 0
+
+    def norm(g):
+        g = int(g)
+        g = g + n_gen if g < 0 else g
+        if not 0 <= g < n_gen:
+            raise IndexError(f"generation {g} out of range for {n_gen} generations")
+        return g
+
+    if spec is None:
+        return None, False
+    if isinstance(spec, str):
+        if spec != "each":
+            raise ValueError(f"on.generation is 'each', an integer or a list; got {spec!r}")
+        return sorted(set(gen.tolist())), True
+    if isinstance(spec, (list, tuple)):
+        return [norm(g) for g in spec], True
+    return [norm(spec)], False
+
+
+def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool) -> Measurement:
+    levels = (["generation"] if gen_level else []) + (results[0][1].levels if results else [])
+    rows = [((g,) if gen_level else ()) + lab for g, r in results for lab, _ in r.rows]
+    ests = [e for _, r in results for _, e in r.rows]
+    methods = [e.se_method for e in ests]
+    method = methods[0] if len(set(methods)) == 1 else methods
+    if not levels and len(ests) == 1:
+        e = ests[0]
+        return Measurement(id=id_, quantity=q, value=e.value, on=on, se=e.se, se_method=method,
+                           n_units=e.n_units, n_groups=e.n_groups, provenance={"tool": _tool()})
+    labels = [r[0] for r in rows] if len(levels) == 1 else [list(r) for r in rows]
+    index = {"name": levels[0] if len(levels) == 1 else levels, "labels": labels}
+    return Measurement(id=id_, quantity=q, value=[e.value for e in ests], on=on, index=index,
+                       se=[e.se for e in ests], se_method=method,
+                       n_units=[e.n_units for e in ests], n_groups=[e.n_groups for e in ests],
+                       provenance={"tool": _tool()})
+
+
+def evaluate(pop, cohort=None, requests: Sequence = (), *,
+             context: QuantityContext | None = None) -> list[Measurement]:
+    """Evaluate a batch of requests on one cohort, sharing one `QuantityContext`.
+
+    Parameters
+    ----------
+    pop : Population or Pedigree
+        A bare pedigree serves pedigree variables only (exact pedigree mode).
+    cohort : Cohort, array of global indices, or None
+        Default: every individual.
+    requests : sequence
+        Text, request dicts or measurement dicts (module notes). A single request may be
+        passed without a list.
+    context : QuantityContext, optional
+        Reuse caches across calls (it must be on the same source and cohort).
+
+    Returns
+    -------
+    list of Measurement
+        One per request, in order. ``id`` is the measurement's id, else the canonical text.
+    """
+    if isinstance(requests, (str, Mapping)):
+        requests = [requests]
+    ctx = context if context is not None else QuantityContext(pop, cohort)
+    out = []
+    for req in requests:
+        id_, q, on = _normalize(req)
+        gens, level = _generations(ctx, on.get("generation"))
+        if gens is None:
+            results = [(None, _evaluate_one(ctx, q))]
+        else:
+            col = np.asarray(ctx.individual_column("generation"))[ctx.ids]
+            results = [(g, _evaluate_one(ctx.restrict(ctx.ids[col == g]), q)) for g in gens]
+        out.append(_record(id_ if id_ is not None else format(q), q, on, results, level))
+    return out
+
+
+def measure(pop, request, cohort=None, *, on: Mapping | None = None, id: str | None = None,
+            context: QuantityContext | None = None) -> Measurement:
+    """One request -> one `Measurement` (`evaluate` for a single request)."""
+    if on is not None or id is not None:
+        q = request if isinstance(request, Mapping) and "quantity" in request else {"quantity": request}
+        request = {**q, **({"on": dict(on)} if on is not None else {}),
+                   **({"id": id} if id is not None else {})}
+    return evaluate(pop, cohort, [request], context=context)[0]
+
+
+def values(source, expr: str, ids=None, *, trait: str | None = None) -> np.ndarray:
+    """Per-individual values of an individual-level expression (``"g"``, ``"y - g"``,
+    ``"g - 0.5*g[mother] - 0.5*g[father]"``) at global indices ``ids`` (default everyone).
+
+    Raises ValueError if the expression reads a parent that is not recorded.
+    """
+    ctx = QuantityContext(source, ids)
+    e = Expr(expr)
+    frame = _Frame(ctx, individual_units(ctx), {"trait": trait} if trait is not None else {})
+    frame.build([], True)
+    par = ctx.parents(ctx.ids)
+    for k, role in enumerate(PARENT_ROLES):
+        if any(r.role == role for r in e.refs):
+            if (par[:, k] < 0).any():
+                raise ValueError(f"{expr!r} reads the {role} of individuals without one recorded")
+    return np.broadcast_to(e.evaluate(frame.resolve), (ctx.ids.size,)).copy()
+
+
+def needs(request) -> set[str]:
+    """What a request reads (``values``, ``pedigree``, ``genotypes``, ...), from the variables'
+    and functions' declarations."""
+    _, q, _ = _normalize(request)
+    if q["stat"] in FUNCTIONS:
+        return set(FUNCTIONS[q["stat"]].needs)
+    out: set[str] = set()
+    exprs = [Expr(a) for a in q["args"]] + [Expr(q[k]) for k in ("where", "by") if k in q]
+    for e in exprs:
+        for r in e.refs:
+            v = VARIABLES.get(r.name)
+            out |= set(v.needs) if v is not None else {"values"}
+            if r.role in PARENT_ROLES:
+                out.add("pedigree")
+    if "pairs" in q:
+        out.add("pedigree")
+    return out

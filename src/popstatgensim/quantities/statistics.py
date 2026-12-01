@@ -1,0 +1,233 @@
+"""Statistics and their sampling uncertainty (integration design, section 3.4).
+
+Every statistic takes a data matrix ``Z`` (rows = units, one column per argument) and returns
+one value per output (``slope`` has one per coefficient, intercept first) with a standard error.
+Moments are population moments (denominator ``n``), as everywhere in psgs.
+
+Standard errors
+---------------
+``analytic``  independent units (individuals): ``mean`` ``sqrt(var/n)``; ``var``
+              ``sqrt((m4 - var^2)/n)``; ``sd`` the delta method on ``var``; ``cov``
+              ``sqrt((E[(x-mx)^2 (y-my)^2] - cov^2)/n)``; ``corr`` ``(1 - r^2)/sqrt(n)``
+              (bivariate normal); ``sum`` ``sqrt(n var)``; ``fraction``
+              ``sqrt(p (1 - p)/n)``; ``quantile`` half the distance between the order
+              statistics one binomial SD either side; ``slope`` ordinary least squares.
+``jackknife`` delete-one-group over the rows' groups (families for pair statistics, so that
+              overlapping pairs do not understate the error), for every statistic but
+              ``quantile``: ``(G-1)/G sum_g (theta_(g) - mean theta)^2``. The leave-one-out
+              values come from group sums of centered moments, so the cost is one pass.
+``exact``     no sampling (``count``, and statistics of exact pedigree variables over an
+              enumerated index set): ``se = 0``.
+``none``      not available (``quantile`` under the jackknife).
+"""
+
+from __future__ import annotations
+
+import math
+
+import numpy as np
+
+__all__ = ["STATISTICS", "ARITY", "compute", "output_labels"]
+
+#: name -> (min args, max args); None = unbounded.
+ARITY = {"mean": (1, 1), "var": (1, 1), "sd": (1, 1), "cov": (2, 2), "corr": (2, 2),
+         "sum": (1, 1), "count": (0, 1), "fraction": (1, 1), "quantile": (1, 1),
+         "slope": (2, None)}
+STATISTICS = tuple(ARITY)
+
+
+def output_labels(stat: str, args: list[str]) -> list[str] | None:
+    """Labels of a statistic's outputs when it has several (slope), else None."""
+    if stat == "slope":
+        return ["intercept", *args[1:]]
+    return None
+
+
+def _n_out(stat: str, Z: np.ndarray) -> int:
+    return Z.shape[1] if stat == "slope" else 1
+
+
+def check_arity(stat: str, n: int) -> None:
+    lo, hi = ARITY[stat]
+    if n < lo or (hi is not None and n > hi):
+        want = f"{lo}" if lo == hi else (f"{lo} or more" if hi is None else f"{lo} to {hi}")
+        raise ValueError(f"{stat} takes {want} argument(s), got {n}")
+
+
+# -- values from centered moments (vectorized over a leading axis) ---------------------------
+
+def _from_moments(stat: str, n, m, C):
+    """Statistic from row count ``n`` (...,), means ``m`` (..., k), covariances ``C``
+    (..., k, k); returns (..., q)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if stat in ("mean", "fraction"):
+            return m[..., :1]
+        if stat == "var":
+            return C[..., 0, :1]
+        if stat == "sd":
+            return np.sqrt(C[..., 0, :1])
+        if stat == "cov":
+            return C[..., 0, 1:2]
+        if stat == "corr":
+            return (C[..., 0, 1] / np.sqrt(C[..., 0, 0] * C[..., 1, 1]))[..., None]
+        if stat == "sum":
+            return (n * m[..., 0])[..., None]
+        if stat == "count":
+            return (n * m[..., 0])[..., None] if m.shape[-1] else np.asarray(n, float)[..., None]
+        if stat == "slope":
+            Cxx, Cxy = C[..., 1:, 1:], C[..., 1:, 0]
+            try:
+                beta = np.linalg.solve(Cxx, Cxy[..., None])[..., 0]
+            except np.linalg.LinAlgError:
+                beta = np.full(Cxy.shape, np.nan)
+            icpt = m[..., 0] - np.einsum("...k,...k->...", beta, m[..., 1:])
+            return np.concatenate([icpt[..., None], beta], axis=-1)
+    raise ValueError(f"no moment form for {stat}")
+
+
+def _value(stat: str, Z: np.ndarray, p: float) -> np.ndarray:
+    """Direct (two-pass) value of the statistic."""
+    n = Z.shape[0]
+    if stat == "count":
+        return np.array([float(n if Z.shape[1] == 0 else Z[:, 0].sum())])
+    if n == 0:
+        return np.full(_n_out(stat, Z), np.nan)
+    if stat == "quantile":
+        return np.array([float(np.quantile(Z[:, 0], p))])
+    if stat == "sum":
+        return np.array([float(Z[:, 0].sum())])
+    mu = Z.mean(axis=0)
+    if stat in ("mean", "fraction"):
+        return mu[:1].astype(float)
+    Zc = Z - mu
+    if stat in ("var", "sd"):
+        v = float(Zc[:, 0] @ Zc[:, 0]) / n
+        return np.array([v if stat == "var" else math.sqrt(v)])
+    if stat == "cov":
+        return np.array([float(Zc[:, 0] @ Zc[:, 1]) / n])
+    if stat == "corr":
+        if n < 2:
+            return np.array([np.nan])
+        xc, yc = Zc[:, 0], Zc[:, 1]
+        den = math.sqrt(float(xc @ xc) * float(yc @ yc))
+        return np.array([float(xc @ yc) / den if den > 0 else np.nan])
+    if stat == "slope":
+        C = Zc.T @ Zc / n
+        return _from_moments("slope", np.float64(n), mu, C)
+    raise ValueError(stat)
+
+
+def _analytic(stat: str, Z: np.ndarray, value: np.ndarray, p: float) -> np.ndarray:
+    n = Z.shape[0]
+    if n < 2:
+        return np.full(value.shape, np.nan)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        if stat == "quantile":
+            x = np.sort(Z[:, 0])
+            half = math.sqrt(n * p * (1 - p))
+            lo = int(np.clip(math.floor(n * p - half), 0, n - 1))
+            hi = int(np.clip(math.ceil(n * p + half), 0, n - 1))
+            return np.array([(x[hi] - x[lo]) / 2.0])
+        mu = Z.mean(axis=0)
+        Zc = Z - mu
+        if stat == "mean":
+            return np.array([math.sqrt(float(Zc[:, 0] @ Zc[:, 0]) / n / n)])
+        if stat == "fraction":
+            f = value[0]
+            return np.array([math.sqrt(max(f * (1 - f), 0.0) / n)])
+        if stat == "sum":
+            return np.array([math.sqrt(n * float(Zc[:, 0] @ Zc[:, 0]) / n)])
+        if stat in ("var", "sd"):
+            v = float(Zc[:, 0] @ Zc[:, 0]) / n
+            m4 = float(np.mean(Zc[:, 0] ** 4))
+            se = math.sqrt(max(m4 - v * v, 0.0) / n)
+            return np.array([se if stat == "var" else (se / (2 * math.sqrt(v)) if v > 0 else np.nan)])
+        if stat == "cov":
+            c = value[0]
+            return np.array([math.sqrt(max(float(np.mean((Zc[:, 0] * Zc[:, 1]) ** 2)) - c * c, 0.0) / n)])
+        if stat == "corr":
+            r = value[0]
+            return np.array([(1 - r * r) / math.sqrt(n)])
+        if stat == "slope":
+            X = np.column_stack([np.ones(n), Z[:, 1:]])
+            k = X.shape[1]
+            if n <= k:
+                return np.full(value.shape, np.nan)
+            resid = Z[:, 0] - X @ value
+            s2 = float(resid @ resid) / (n - k)
+            try:
+                cov = s2 * np.linalg.inv(X.T @ X)
+            except np.linalg.LinAlgError:
+                return np.full(value.shape, np.nan)
+            return np.sqrt(np.diag(cov))
+    raise ValueError(stat)
+
+
+def _group_sums(x: np.ndarray, g: np.ndarray, G: int) -> np.ndarray:
+    return np.bincount(g, weights=x, minlength=G)
+
+
+def _jackknife(stat: str, Z: np.ndarray, groups: np.ndarray) -> tuple[np.ndarray, int]:
+    """Delete-one-group jackknife SE from group sums of centered moments."""
+    n, k = Z.shape
+    _, g = np.unique(groups, return_inverse=True)
+    g = g.reshape(-1)
+    G = int(g.max()) + 1 if n else 0
+    q = _n_out(stat, Z)
+    if G < 2:
+        return np.full(q, np.nan), G
+    mu = Z.mean(axis=0) if k else np.zeros(0)
+    Zc = Z - mu
+    n_g = np.bincount(g, minlength=G).astype(np.float64)
+    s_g = np.stack([_group_sums(Zc[:, a], g, G) for a in range(k)], axis=-1) if k else np.zeros((G, 0))
+    S_g = np.zeros((G, k, k))
+    for a in range(k):
+        for b in range(a, k):
+            S_g[:, a, b] = S_g[:, b, a] = _group_sums(Zc[:, a] * Zc[:, b], g, G)
+    n_l = n - n_g
+    keep = n_l > 0
+    s_l = s_g.sum(axis=0) - s_g
+    S_l = S_g.sum(axis=0) - S_g
+    with np.errstate(divide="ignore", invalid="ignore"):
+        d = s_l / n_l[:, None]
+        m_l = mu + d
+        C_l = S_l / n_l[:, None, None] - d[:, :, None] * d[:, None, :]
+    theta = _from_moments(stat, n_l, m_l, C_l)[keep]
+    Gk = theta.shape[0]
+    if Gk < 2:
+        return np.full(q, np.nan), G
+    dev = theta - theta.mean(axis=0)
+    return np.sqrt((Gk - 1) / Gk * (dev * dev).sum(axis=0)), G
+
+
+def compute(stat: str, Z: np.ndarray, *, se_method: str, groups: np.ndarray | None = None,
+            p: float = 0.5) -> tuple[np.ndarray, np.ndarray, str, int | None]:
+    """``(values, ses, se_method, n_groups)`` of statistic ``stat`` over the rows of ``Z``.
+
+    ``se_method`` is the requested method (``analytic``, ``jackknife``, ``exact``, ``none``);
+    the returned one can differ (``count`` is always exact, ``quantile`` has no jackknife).
+    """
+    Z = np.asarray(Z, dtype=np.float64)
+    if Z.ndim == 1:
+        Z = Z[:, None]
+    if stat in ("fraction", "count") and Z.shape[1]:
+        Z = (Z != 0).astype(np.float64)
+    if stat == "quantile" and not 0.0 <= p <= 1.0:
+        raise ValueError(f"quantile p must lie in [0, 1], got {p}")
+    value = _value(stat, Z, p)
+    if stat == "count":
+        se_method = "exact"
+    if se_method == "exact":
+        return value, np.zeros(value.shape), "exact", None
+    if se_method == "none":
+        return value, np.full(value.shape, np.nan), "none", None
+    if se_method == "jackknife":
+        if stat == "quantile":
+            return value, np.full(value.shape, np.nan), "none", None
+        if groups is None:
+            raise ValueError("the jackknife needs groups")
+        se, G = _jackknife(stat, Z, np.asarray(groups))
+        return value, se, "jackknife", G
+    if se_method == "analytic":
+        return value, _analytic(stat, Z, value, p), "analytic", None
+    raise ValueError(f"se is one of analytic, jackknife, exact, none; got {se_method!r}")

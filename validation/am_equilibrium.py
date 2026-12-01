@@ -44,15 +44,16 @@ def build(h2_0, r, n, m, seed):
 def one_replicate(h2_0, r, size, seed):
     from popstatgensim import theory
     from popstatgensim.cohort import measure as M
+    from popstatgensim.quantities import bundles as B
 
     pop = build(h2_0, r, size["n"], size["m"], seed)
-    base = M.am_quantities(pop, "y", drift=False)
+    base = B.am_quantities(pop, "y", drift=False)
     G, last = size["generations"], size["last"]
     acc = {k: [] for k in ("V_A", "h2_cov_free", "rho_y", "rho_g", "var_seg", "sum_beta2_a")}
     for g in range(1, G + 1):
         pop.run(1)
         if g > G - last:
-            q = M.am_quantities(pop, "y", drift=False)
+            q = B.am_quantities(pop, "y", drift=False)
             for k in acc:
                 acc[k].append(getattr(q, k))
     traj = M.compare_trajectory(pop, "y")

@@ -25,9 +25,12 @@ Definitions
   trait's own ``Additive`` components only. Parental genetic effects and transmission are
   indirect (they act through the parents' genotypes or phenotypes) and are not part of
   ``g``; neither are interactions, nor anything read through a nonlinear link.
-- ``e`` of a trait is the sum of its non-genetic components (``NONGENETIC``: group, field, noise,
-  covariate and transmission components, plus ``coef`` times those of every ``Causal`` source).
-  ``Interaction`` components are in neither ``g`` nor ``e``.
+- ``e`` of a trait is its latent value minus ``g`` (``e := latent - g``, before any link), so
+  ``latent = g + e`` holds by construction (psgw's ``eq:additive-pheno-y``). It therefore holds
+  everything that is not the additive value of the own genotype: environmental, covariate and
+  transmission components, parental genetic effects, dominance and interactions. Whether ``e``
+  is a function of environmental information only is a property of the architecture (checked
+  by the structural predicates), not of this label.
 - ``D_total`` is the same for ``Dominance``; ``H2 = Var(g + D_total) / Var(latent)``.
 - ``genic`` variances are ``sum_j v_j b_j^2`` with the component's genic weight ``v_j``
   (``2 p (1 - p)`` for additive effects) at ``p0`` or, with ``current_freq=True``, at the
@@ -49,11 +52,10 @@ import numpy as np
 
 from ..core.errors import MissingDataError
 from .components.base import LIABILITY, parse_ref
-from .components.environmental import Field, Group, Noise
 from .components.genetic import Additive, Dominance
-from .components.relational import Causal, Covariate, Transmission
+from .components.relational import Causal
 
-__all__ = ["Truth", "PairDict", "truth"]
+__all__ = ["Truth", "PairDict", "truth", "additive_parts", "additive_effects"]
 
 class PairDict(dict):
     """A dict keyed by pairs ``(a, b)`` in which ``(b, a)`` finds the same entry."""
@@ -165,15 +167,9 @@ def _resolve_individuals(table, individuals) -> np.ndarray:
     return a.astype(np.int64).reshape(-1)
 
 
-#: Leaf components whose sum is a trait's environmental value ``e`` (value label ``"e"``):
-#: everything that is not a function of the individual's own genotype. ``Interaction`` is in
-#: neither ``g`` nor ``e``.
-NONGENETIC = (Group, Field, Noise, Covariate, Transmission)
-
-
 def _linear_parts(arch, ref: str, kind) -> dict[str, float]:
-    """Weights of the ``kind`` leaf components (a class or tuple of classes, e.g. Additive,
-    Dominance, or ``NONGENETIC``) making up ``ref`` linearly."""
+    """Weights of the ``kind`` leaf components (a class or tuple of classes, e.g. Additive or
+    Dominance) making up ``ref`` linearly."""
     t, c = parse_ref(ref)
     trait = arch[t]
     if c is None and trait.link is not None:
@@ -202,6 +198,16 @@ def _combined_effects(realized, weights: dict[str, float]) -> tuple[np.ndarray, 
     for (s, e), w in zip(parts, weights.values()):
         b[np.searchsorted(sites, s)] += w * e
     return sites, b
+
+
+def additive_parts(arch, trait: str) -> dict[str, float]:
+    """``{"t.c": weight}``: the additive components whose weighted sum is ``g`` of ``trait``."""
+    return _linear_parts(arch, f"{trait}.{LIABILITY}", Additive)
+
+
+def additive_effects(realized, trait: str) -> tuple[np.ndarray, np.ndarray]:
+    """``(sites, b)``: per-allele effects of ``g`` of ``trait`` (``Truth.effects_A[trait]``)."""
+    return _combined_effects(realized, additive_parts(realized.spec, trait))
 
 
 def _current_freq(store, individuals: np.ndarray, sites: np.ndarray, block: int = 4096) -> np.ndarray:
@@ -303,7 +309,7 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
         labels.append(f"{t}.g")
         cols.append(combine(add_w[t]))
         labels.append(f"{t}.e")
-        cols.append(combine(_linear_parts(arch, f"{t}.{LIABILITY}", NONGENETIC)))
+        cols.append(value(f"{t}.{LIABILITY}" if tr.link is not None else t) - cols[-1])
         labels.append(t)
         cols.append(value(t))
     x = np.column_stack(cols)

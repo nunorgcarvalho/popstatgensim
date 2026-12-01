@@ -53,9 +53,14 @@ def recursion(VA, VE, b, relation, G):
     return {"V_y": V, "C_Ay": C, "V_VT": vt, "C_A_VT": cav, "cov_mo": po}
 
 
+def _gen(pop, g):
+    return np.asarray(pop.cohort(g).idx)
+
+
 def one_replicate(relation, b, size, seed):
     import popstatgensim as psg
-    from popstatgensim.cohort import measure as M
+    from popstatgensim import quantities as Q
+    from popstatgensim.quantities import bundles as B
 
     arch = psg.Architecture()
     arch.trait("y", psg.Additive(var=0.5), psg.Transmission(source="y", coef=b, relation=relation),
@@ -63,13 +68,15 @@ def one_replicate(relation, b, size, seed):
     pop = psg.Population(genome=psg.GenomeMap.unlinked_sites(size["m"]),
                          founders=psg.founders.Independent(n=size["n"]), traits=arch, seed=seed)
     pop.run(size["generations"])
-    vals = M._Values(pop, "y")
+    def val(label, ids):
+        return Q.values(pop, label, ids, trait="y")
+
     vt_name = "VT" if relation == "parents" else "VT_mother"
     meas = {k: [] for k in ("V_y", "C_Ay", "V_VT", "C_A_VT", "cov_mo")}
     VA, VE = [], []
     for g in range(pop.n_generations):
-        idx = M._generation_idx(pop, g)
-        A, y, vt = vals.get("g", idx), vals.get("y", idx), vals.get(vt_name, idx)
+        idx = _gen(pop, g)
+        A, y, vt = val("g", idx), val("y", idx), val(vt_name, idx)
         meas["V_y"].append(float(np.var(y)))
         meas["C_Ay"].append(float(np.cov(A, y, ddof=0)[0, 1]))
         meas["V_VT"].append(float(np.var(vt)))
@@ -78,9 +85,9 @@ def one_replicate(relation, b, size, seed):
             meas["cov_mo"].append(np.nan)
         else:
             mo = np.asarray(pop.individuals.mother)[idx]
-            meas["cov_mo"].append(float(np.cov(y, vals.get("y", mo), ddof=0)[0, 1]))
+            meas["cov_mo"].append(float(np.cov(y, val("y", mo), ddof=0)[0, 1]))
         VA.append(float(np.var(A)))
-        VE.append(float(np.var(vals.get("E", idx))))
+        VE.append(float(np.var(val("E", idx))))
     pred = recursion(VA, VE, b, relation, size["generations"])
     return meas, pred
 

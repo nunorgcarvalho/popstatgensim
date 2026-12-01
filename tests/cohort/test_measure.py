@@ -11,6 +11,7 @@ import pytest
 import popstatgensim as psg
 from popstatgensim import theory
 from popstatgensim.cohort import measure as M
+from popstatgensim.quantities import bundles as B
 from popstatgensim.population.relations import RELATIONS
 from popstatgensim.theory.relatives import PathSignature, predicted_cov
 
@@ -59,7 +60,7 @@ def test_truth_effects_A_rebuild_g(pop):
 # -- mate correlations and segregation variance -----------------------------------------------
 
 def test_mate_correlations_match_union_table(pop):
-    mc = M.mate_correlations(pop, "y", values=("y", "g", "A", "E"))
+    mc = B.mate_correlations(pop, "y", values=("y", "g", "A", "E"))
     u = pop.unions
     rows = np.flatnonzero(np.asarray(u.generation) == pop.generation)
     mo, fa = np.asarray(u.mother)[rows], np.asarray(u.father)[rows]
@@ -75,12 +76,12 @@ def test_mate_correlations_match_union_table(pop):
     json.dumps(mc.to_dict())
     assert "Mate correlations of y" in str(mc)
     with pytest.raises(ValueError, match="founders"):
-        M.mate_correlations(pop, "y", generation=0)
+        B.mate_correlations(pop, "y", generation=0)
 
 
 def test_mate_correlations_per_round_under_polygyny():
     pop = _am_pop(seed=5, partners=psg.Partners(q=[1.0, 0.5]), generations=1)
-    mc = M.mate_correlations(pop, "y")
+    mc = B.mate_correlations(pop, "y")
     assert mc.rounds == [0, 1]
     u = pop.unions
     y = pop.values.get("y")
@@ -96,16 +97,16 @@ def test_segregation_variance_by_hand(pop):
     g = pop.values.get("y", "A")
     mo, fa = pop.individuals.mother[ind], pop.individuals.father[ind]
     want = np.var(g[ind] - 0.5 * (g[mo] + g[fa]))
-    assert M.segregation_variance(pop, "y") == pytest.approx(want, rel=1e-12)
+    assert B.segregation_variance(pop, "y") == pytest.approx(want, rel=1e-12)
     assert pop.cohort().segregation_variance("y") == pytest.approx(want, rel=1e-12)
     with pytest.raises(ValueError, match="parents"):
-        M.segregation_variance(pop, "y", generation=0)
+        B.segregation_variance(pop, "y", generation=0)
 
 
 # -- am_quantities ------------------------------------------------------------------------------
 
 def test_am_quantities_match_direct_computation(pop):
-    m = M.am_quantities(pop, "y")
+    m = B.am_quantities(pop, "y")
     ind = np.arange(pop.individuals.generation_slice(-1).start, pop.individuals.n)
     y = pop.values.get("y", individuals=ind)
     g = pop.values.get("y", "A", individuals=ind)
@@ -130,9 +131,9 @@ def test_am_quantities_match_direct_computation(pop):
     a_kk = cov / (2 * pop.p0[s] * (1 - pop.p0[s]))
     assert m.mean_a_kk == pytest.approx(a_kk.mean(), rel=1e-10, abs=1e-14)
     # mating fields describe the unions that produced this generation
-    mc = M.mate_correlations(pop, "y")
+    mc = B.mate_correlations(pop, "y")
     assert (m.rho_y, m.rho_g, m.n_mate_pairs) == (mc.rho_y, mc.rho_g, mc.n_pairs)
-    assert m.var_seg == pytest.approx(M.segregation_variance(pop, "y"), rel=1e-12)
+    assert m.var_seg == pytest.approx(B.segregation_variance(pop, "y"), rel=1e-12)
     parents = np.unique(np.concatenate([pop.individuals.mother[ind], pop.individuals.father[ind]]))
     pg = pop.values.get("y", "A", individuals=parents)
     assert m.parent_V_A == pytest.approx(np.var(pg), rel=1e-10)
@@ -144,12 +145,12 @@ def test_am_quantities_match_direct_computation(pop):
 
 
 def test_am_quantities_founders(pop):
-    m = M.am_quantities(pop, "y", generation=0)
+    m = B.am_quantities(pop, "y", generation=0)
     assert m.generation == 0
     assert m.rho_y is None and m.rho_g is None and m.var_seg is None and m.parent_V_A is None
     assert m.drift["mean_abs_dp"] == 0.0 and m.drift["rel_dhet"] == 0.0
     assert m.genic_V_A_current == pytest.approx(m.genic_V_A, rel=1e-12)   # p0 = founder freq
-    m2 = M.am_quantities(pop, "y", generation=0, hw_departure=False, drift=False)
+    m2 = B.am_quantities(pop, "y", generation=0, hw_departure=False, drift=False)
     assert m2.sum_beta2_a is None and m2.drift is None
     assert m2.genic_V_A_current == pytest.approx(m.genic_V_A_current, rel=1e-12)
 
@@ -164,14 +165,14 @@ def test_am_quantities_of_a_cohort(pop):
 
 def test_am_quantities_unknown_trait(pop):
     with pytest.raises(KeyError):
-        M.am_quantities(pop, "nope")
+        B.am_quantities(pop, "nope")
 
 
 # -- compare_to_theory and compare_trajectory ---------------------------------------------------
 
 def test_compare_to_theory_evaluates_theory_at_measured_inputs(pop):
-    base = M.am_quantities(pop, "y", generation=0)
-    m = M.am_quantities(pop, "y")
+    base = B.am_quantities(pop, "y", generation=0)
+    m = B.am_quantities(pop, "y")
     cmp = M.compare_to_theory(m, base=base)
     assert [r["equation"] for r in cmp.rows] == [
         "eq:rhog-eq", "eq:VA-eq", "eq:VA-eq-correction", "eq:VA-eq-exact", "eq:hsq-eq",
@@ -203,7 +204,7 @@ def test_compare_to_theory_evaluates_theory_at_measured_inputs(pop):
 
 
 def test_compare_to_theory_without_mating_fields_is_nan(pop):
-    base = M.am_quantities(pop, "y", generation=0)
+    base = B.am_quantities(pop, "y", generation=0)
     cmp = M.compare_to_theory(base, base=base)
     assert math.isnan(cmp["eq:VA-eq"]["predicted"]) and math.isnan(cmp["eq:VA-eq"]["rel_err"])
 
@@ -216,7 +217,7 @@ def test_compare_trajectory(pop):
     assert math.isnan(tr.rows[-1]["rho_g"])
     traj = theory.am_trajectory(tr.inputs["h2_0"], tr.inputs["rho_y"], pop.n_generations - 1)
     np.testing.assert_allclose([r["VA_pred"] for r in tr.rows], traj.VA)
-    mc = M.mate_correlations(pop, "y", generation=1)
+    mc = B.mate_correlations(pop, "y", generation=1)
     assert tr.rows[0]["rho_y"] == mc.rho_y
     assert "AM trajectory of y" in str(tr)
     json.dumps(tr.to_dict())
@@ -315,7 +316,7 @@ def test_relative_covariance_options(pop):
         c.relative_covariance("y", theory={"h2": 0.5})
     # default classes; a class with no pairs in the cohort gives NaNs, not an error
     d = c.relative_covariance("y")
-    assert [r["kind"] for r in d.rows[::2]] == list(M.DEFAULT_KINDS)
+    assert [r["kind"] for r in d.rows[::2]] == list(B.DEFAULT_KINDS)
     po = d.row("parent_offspring")
     assert po["n_pairs"] == 0 and math.isnan(po["cov"]) and not math.isnan(po["pred_cov"])
 
