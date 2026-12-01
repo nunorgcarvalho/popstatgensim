@@ -115,3 +115,21 @@ def test_nan_with_units_stays_a_nan_string(pop):
     m = Q.measure(pop, "corr(y, y - y)", pop.cohort(generations=[-1]))        # zero variance
     assert m.n_units > 0 and math.isnan(m.value)
     assert m.to_dict()["value"] == "nan"
+
+
+# -- dimensionless -----------------------------------------------------------------------------
+
+def test_registered_functions_declare_whether_their_outputs_are_unitless():
+    assert Q.FUNCTIONS["N_e"].dimensionless is False                     # the default
+    unitless = {"T_mismatch", "x_perp_corr", "estimator.ldsc_h2", "estimator.ldsc_rg"}
+    assert {n for n, f in Q.FUNCTIONS.items() if f.dimensionless} == unitless
+    from popstatgensim.quantities.registry import quantity
+
+    @quantity("test_unitless_fn", dimensionless=True)
+    def _f(ctx, args):
+        return None
+
+    try:
+        assert Q.FUNCTIONS["test_unitless_fn"].dimensionless is True
+    finally:
+        del Q.FUNCTIONS["test_unitless_fn"]

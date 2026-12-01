@@ -398,7 +398,7 @@ def _h2_truth(ctx, trait, truth):
 
 
 @quantity("estimator.ldsc_h2", needs=("values", "genotypes"), cost="heavy", rows=True,
-          records=("sumstats", "ld", "weights"))
+          records=("sumstats", "ld", "weights"), dimensionless=True)
 def ldsc_h2(ctx, args, *, sumstats=None, ld=None, weights=None, truth=None, **options):
     """SNP heritability by LD Score regression of the ``sumstats`` record against the ``ld``
     (LD Scores) record (`estimators.ldsc_h2`)."""
@@ -413,7 +413,7 @@ def ldsc_h2(ctx, args, *, sumstats=None, ld=None, weights=None, truth=None, **op
 
 
 @quantity("estimator.ldsc_rg", needs=("values", "genotypes"), cost="heavy", rows=True,
-          records=("sumstats_1", "sumstats_2", "ld", "weights"))
+          records=("sumstats_1", "sumstats_2", "ld", "weights"), dimensionless=True)
 def ldsc_rg(ctx, args, *, sumstats_1=None, sumstats_2=None, ld=None, weights=None, truth=None,
             **options):
     """Genetic correlation by cross-trait LD Score regression (`estimators.ldsc_rg`)."""
