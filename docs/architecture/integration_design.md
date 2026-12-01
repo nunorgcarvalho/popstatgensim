@@ -691,8 +691,27 @@ override it. `exact` applies to `=`, `approx` to `≈`, and `zero` when one side
 - `of` always scales a relative tolerance. `{abs: a, of: x}` without `rel` is refused at
   compile: write `{rel: a, of: x}`.
 
-**The verdict has three zones**, from the interval `d ± z·s` (`z` from the plan, default 3)
-against the band `[-tol, +tol]`:
+**The width of the interval.** A standard error estimated from the spread of a few replicates
+is itself uncertain, and treating it as known makes small runs overconfident (with three
+replicates it is off by a factor of several often enough to produce a false `violated`). The
+interval is therefore `d ± q·s`, where `q` is the Student quantile with `R - 1` degrees of
+freedom at the confidence that the plan's `z` states (`z = 3` is 99.73% two-sided):
+
+| replicates `R` | 2 | 3 | 5 | 6 | 10 | 20 | 30 | 100 |
+|---|---|---|---|---|---|---|---|---|
+| `q` for `z = 3` | 236 | 19.2 | 6.6 | 5.5 | 4.1 | 3.5 | 3.3 | 3.1 |
+
+No minimum number of replicates is needed beyond this: with two or three, only an enormous
+deviation is conclusive, which is the right behavior, and a toy run is a test of the plumbing,
+not a source of verdicts. Where the judge widens for several labels or coefficients
+(Bonferroni), it adjusts the confidence first and then takes the Student quantile.
+`replicates_needed` is computed with the quantile of the count it proposes. A within-run
+standard error (one replicate) rests on many units and uses `z` itself; such a result carries
+the flag `single_replicate`. When both exist, the within-run value is reported beside the
+replicate spread as a diagnostic, never substituted for it: it is propagated as if the leaves
+were independent, which they are not when the two sides share noise.
+
+**The verdict has three zones**, from the interval `d ± q·s` against the band `[-tol, +tol]`:
 
 | verdict | condition | meaning |
 |---|---|---|
@@ -702,7 +721,7 @@ against the band `[-tol, +tol]`:
 
 - A plain "agrees within its standard error" is not a verdict, because a noisy check would
   always pass (D-0022). A check holds only when it had the resolution to fail.
-- The flag `nonzero_deviation` is set when `|d| > z·s` although the check holds: the claim is
+- The flag `nonzero_deviation` is set when `|d| > q·s` although the check holds: the claim is
   good to the tolerance and a real, smaller deviation was measured. This is how consistent
   small deficits (finding 6 of `docs/validation_report.md`) are reported without failing
   anything.
