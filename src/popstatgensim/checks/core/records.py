@@ -193,6 +193,11 @@ class CheckResult:
     ``band`` is the half-width it came to, a number or a list over the labels of ``table``.
     ``because`` lists the reasons behind a structural verdict (``{"path", "reason"}``);
     ``error_scale`` is the expected error an approximation states for itself, measured;
+    ``confidence_z`` is the confidence the plan states; the interval is ``deviation ± quantile * se``
+    with ``quantile`` the Student quantile at that confidence on ``df`` degrees of freedom
+    (``replicates - 1``; None with one replicate, where ``quantile`` is ``confidence_z`` and the
+    flag ``single_replicate`` is set). ``se_within`` is the within-run standard error beside a
+    replicate spread, a diagnostic that never replaces ``se``;
     ``replicates_needed`` is the replicates that would resolve an inconclusive result (the largest
     over the rows, which keep their own). A sensitivity result carries ``sweep``::
 
@@ -220,6 +225,9 @@ class CheckResult:
     tolerance: dict[str, Any] | None = None
     band: Any = None
     confidence_z: float | None = None
+    quantile: float | None = None               # the Student multiplier q of the interval d ± q s
+    df: int | None = None                       # its degrees of freedom (None: normal, q = z)
+    se_within: Any = None                       # within-run SE, a diagnostic beside the spread
     replicates: int | None = None
     replicates_needed: int | None = None
     error_scale: float | None = None

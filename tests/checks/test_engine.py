@@ -256,7 +256,8 @@ def test_holds_despite_a_violated_assumption():
     a = assumption("A", 0.5, checks={"structural": {"named": "mating.is_random", "args": {"phase": "all"}}},
                    expect={"sc": "violated"})
     p = plan([a, claim("c", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"},
-                       rests_on=["A"], tolerance={"abs": 0.01})], {"sc": scenario(assort=0.5)})
+                       rests_on=["A"], tolerance={"abs": 0.01})],
+             {"sc": scenario(replicates=10, assort=0.5)})   # 10 replicates: q = 4.1 (design 4.3)
     _, res, _ = run(p, am_world())
     assert by(res, "c").diagnosis.value == "holds_despite"
 
@@ -455,10 +456,13 @@ def test_conditional_claim_flips():
     rhs = op("mul", sym("VA_scalar"), sym("pi"))
     c = claim("c", 1, lhs, rhs, options={"mode": "conditional", "pairs": "close_family"},
               tolerance={"rel": 0.05})
-    eng, res, fake = run(plan([c]), conditional_world())
+    # 8 replicates: with 4 the Student quantile is 9.2 and the intercept's spread (about 0.005 over
+    # the standardized scale) is too wide to settle either way (design 4.3)
+    many = {"sc": scenario(replicates=8)}
+    eng, res, fake = run(plan([c], many), conditional_world())
     assert by(res, "c").verdict.value == "holds"
     assert any(t.startswith("slope(y[i] * y[j] ~ pi_hat; pairs=close_family)") for t, _ in fake.seen)
-    _, res, _ = run(plan([c]), conditional_world(scale=1.5))
+    _, res, _ = run(plan([c], many), conditional_world(scale=1.5))
     assert by(res, "c").verdict.value == "violated"
 
 
@@ -846,7 +850,7 @@ def test_a_nan_value_with_units_is_not_silently_dropped():
 # -- document time (ruling 6) -------------------------------------------------------------------------
 
 def origin_plan(origin=None):
-    sc = scenario(assort=0.5)                    # phases: 1 random-mating generation, then 3 of AM
+    sc = scenario(replicates=10, assort=0.5)     # phases: 1 random-mating generation, then 3 of AM
     if origin is not None:
         sc["generation_origin"] = origin
     c = claim("c", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"}, tolerance={"abs": 0.01},

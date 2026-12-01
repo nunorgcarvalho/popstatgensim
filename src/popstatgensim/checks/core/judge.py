@@ -28,17 +28,25 @@ Rules, as implemented (each has a test that flips its verdict with a wrong right
    and ``s`` the standard deviation of the ``d_r`` (``ddof = 1``) over ``sqrt(R)``. With one
    replicate ``s`` is the within-run standard error propagated by the engine, or None.
 2. **Three zones** (:func:`judge_interval`, relations ``=`` and ``≈``). With the interval
-   ``d ± z s`` and the band ``[-tol, tol]``: ``holds`` when ``|d| + z s <= tol``, ``violated``
-   when ``|d| - z s > tol``, else ``inconclusive``; flag ``nonzero_deviation`` when the check
-   holds and ``|d| > z s``. No standard error: ``inconclusive``. An inconclusive result gives
-   ``replicates_needed``, the R at which ``z s`` would be smaller than ``| tol - |d| |``
-   (``s`` scaling as ``1/sqrt(R)``).
+   ``d ± q s`` and the band ``[-tol, tol]``: ``holds`` when ``|d| + q s <= tol``, ``violated``
+   when ``|d| - q s > tol``, else ``inconclusive``; flag ``nonzero_deviation`` when the check
+   holds and ``|d| > q s``. No standard error: ``inconclusive``. ``q`` is the Student quantile
+   on ``R - 1`` degrees of freedom at the confidence the plan's ``z`` states (``z = 3`` is
+   99.73% two-sided; :func:`student_quantile`), because a standard error estimated from the
+   spread of ``R`` replicates is itself uncertain (design 4.3). Where the judge widens ``z`` for
+   several labels or coefficients (Bonferroni), the confidence is adjusted first and the
+   quantile taken after. One replicate: the within-run standard error rests on many units and
+   uses ``z`` itself (``q = z``), and the result carries the flag ``single_replicate``. An
+   inconclusive result gives ``replicates_needed``, the smallest R at which
+   ``q(R - 1) s1 / sqrt(R) < | tol - |d| |`` (``s1`` the per-replicate SD, ``s * sqrt(R)``).
+   The within-run standard error, where the engine has one beside a replicate spread, is
+   reported as ``se_within``, a diagnostic that never replaces the spread.
 3. **Sign and inequality** (``>``, ``<``, ``!=``; ``min`` defaults to 0). ``>``: ``holds`` when
    ``d - z s > min``, ``violated`` when ``d + z s < min``. ``<`` mirrors it. ``!=``: ``holds``
    when the interval excludes ``[-min, min]``, ``violated`` when it lies inside the tolerance
    band (the difference is credibly negligible), else ``inconclusive``.
 4. **Indexed sides** (:func:`judge_indexed`; ``aggregate``):
-   ``each`` judges every label with ``z`` widened by Bonferroni for the number of labels; the
+   ``each`` judges every label with the confidence widened by Bonferroni for the number of labels; the
    overall verdict is the worst (``violated`` > ``inconclusive`` > ``holds``).
    ``mean`` and ``rms`` reduce each replicate's labels to one number first (the band is then
    relative to the same reduction of the right side).
@@ -86,7 +94,7 @@ from .plan import DEFAULT_TOLERANCE
 __all__ = [
     "DEFAULT_POLICY", "JudgeError", "Judgement", "tolerance_policy", "default_tolerance",
     "resolve_tolerance", "band",
-    "bonferroni_z", "deviation", "judge_interval", "judge_indexed", "judge_coefficients",
+    "bonferroni_z", "student_quantile", "deviation", "judge_interval", "judge_indexed", "judge_coefficients",
     "regression_coefficients", "tripping_point", "assumption_status", "structural_measured_conflict",
     "diagnose", "worst",
     "SEVERITY",
@@ -200,6 +208,87 @@ def bonferroni_z(z: float, n: int) -> float:
     return float(NormalDist().inv_cdf(1.0 - alpha / (2.0 * n)))
 
 
+def _betacf(a: float, b: float, x: float) -> float:
+    """Continued fraction of the incomplete beta function (modified Lentz)."""
+    tiny = 1e-300
+    qab, qap, qam = a + b, a + 1.0, a - 1.0
+    c, d = 1.0, 1.0 - qab * x / qap
+    d = 1.0 / (d if abs(d) > tiny else tiny)
+    h = d
+    for m in range(1, 20000):
+        m2 = 2 * m
+        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / c
+        c = c if abs(c) > tiny else tiny
+        h *= d * c
+        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+        d = 1.0 + aa * d
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        c = 1.0 + aa / c
+        c = c if abs(c) > tiny else tiny
+        delta = d * c
+        h *= delta
+        if abs(delta - 1.0) < 1e-15:
+            break
+    return h
+
+
+def _betainc(a: float, b: float, x: float) -> float:
+    """The regularized incomplete beta function ``I_x(a, b)``."""
+    if x <= 0.0:
+        return 0.0
+    if x >= 1.0:
+        return 1.0
+    ln_front = (math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+                + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return math.exp(ln_front) * _betacf(a, b, x) / a
+    return 1.0 - math.exp(ln_front) * _betacf(b, a, 1.0 - x) / b
+
+
+def _t_two_sided_tail(x: float, df: float) -> float:
+    """``P(|T| > x)`` for a Student ``T`` on ``df`` degrees of freedom (``x >= 0``)."""
+    return _betainc(df / 2.0, 0.5, df / (df + x * x))
+
+
+def student_quantile(z: float, df: float | None) -> float:
+    """The Student quantile ``q`` on ``df`` degrees of freedom whose two-sided tail probability is
+    that of the normal ``z`` (``z = 3`` is 99.73% two-sided).
+
+    ``df`` of None, below 1 or above ``1e5`` gives ``z`` itself (the normal limit; a within-run
+    standard error rests on many units). The tail is taken as ``erfc(z / sqrt 2)`` rather than a
+    confidence near one, so nothing cancels at large ``z``. Degrees of freedom 1 and 2 use the
+    closed forms (``tan(pi p / 2)`` and ``sqrt(2) p / sqrt(1 - p^2)``, with ``p`` the confidence);
+    others invert the Student tail (regularized incomplete beta) by bisection. Standard library
+    only, like the rest of `checks.core`."""
+    z = float(z)
+    if df is None or not math.isfinite(z) or df < 1 or df > 1e5 or z <= 0:
+        return z
+    alpha = math.erfc(z / math.sqrt(2.0))             # two-sided tail probability
+    if alpha <= 0.0:
+        return z
+    if df == 1:
+        return 1.0 / math.tan(math.pi * alpha / 2.0)    # tan(pi p / 2) = cot(pi alpha / 2)
+    if df == 2:
+        return (1.0 - alpha) / math.sqrt(alpha * (1.0 - alpha / 2.0))
+    lo, hi = 0.0, max(z, 1.0)
+    while _t_two_sided_tail(hi, df) > alpha:           # the tail falls as x grows
+        lo, hi = hi, hi * 2.0
+        if hi > 1e300:
+            return z
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        if _t_two_sided_tail(mid, df) > alpha:
+            lo = mid
+        else:
+            hi = mid
+        if hi - lo <= 1e-13 * hi:
+            break
+    return 0.5 * (lo + hi)
+
+
 # ------------------------------------------------------------------------------------------
 # Scalars
 # ------------------------------------------------------------------------------------------
@@ -216,6 +305,9 @@ class Judgement:
     flags: list[str] = field(default_factory=list)
     replicates_needed: int | None = None
     messages: list[str] = field(default_factory=list)
+    q: float | None = None                     # the interval's multiplier: Student quantile at z
+    df: int | None = None                      # its degrees of freedom (None: normal, q = z)
+    se_within: float | None = None             # within-run SE, a diagnostic beside the spread
 
     @property
     def z_score(self) -> float | None:
@@ -227,12 +319,14 @@ class Judgement:
     def interval(self) -> tuple[float, float] | None:
         if self.deviation is None or self.se is None:
             return None
-        return (self.deviation - self.z * self.se, self.deviation + self.z * self.se)
+        q = self.z if self.q is None else self.q
+        return (self.deviation - q * self.se, self.deviation + q * self.se)
 
     def row(self) -> dict[str, Any]:
         iv = self.interval
         return {"verdict": self.verdict, "deviation": self.deviation, "se": self.se,
                 "z_score": self.z_score, "band": self.band, "confidence_z": self.z,
+                "quantile": self.q, "df": self.df, "se_within": self.se_within,
                 "interval": list(iv) if iv else None, "flags": list(self.flags),
                 "replicates_needed": self.replicates_needed}
 
@@ -258,30 +352,58 @@ def deviation(lhs: Any, rhs: Any, within_se: float | None = None) -> tuple[float
     return d, float(d_r.std(ddof=1) / math.sqrt(R)), R
 
 
-def _needed(R: int, s: float, z: float, gap: float) -> int | None:
+def _needed(R: int, s: float, z: float, gap: float, df_of=None) -> int | None:
+    """The smallest R' with ``q(R' - 1) s1 / sqrt(R') < gap``, ``s1 = s sqrt(R)`` the per-replicate
+    SD (rule 2); at least two. ``df_of`` maps R' to the degrees of freedom (default ``R' - 1``)."""
     if s is None or s <= 0 or gap <= 0:
         return None
-    return int(math.ceil(R * (z * s / gap) ** 2)) + (1 if R == 1 else 0)
+    s1 = s * math.sqrt(R)
+    df_of = df_of or (lambda r: r - 1)
+    ok = lambda r: student_quantile(z, df_of(r)) * s1 / math.sqrt(r) < gap
+    hi = max(R + 1, 2)
+    while not ok(hi):
+        hi *= 2
+        if hi > 10_000_000:
+            return None
+    lo = max(R, 1)                                    # the current count does not resolve it
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        lo, hi = (lo, mid) if ok(mid) else (mid, hi)
+    return int(hi)
 
 
 def judge_interval(d: float, s: float | None, tol: float, z: float, relation: str = "=", *,
-                   minimum: float = 0.0, replicates: int = 1) -> Judgement:
-    """The verdict for one deviation (rules 2 and 3)."""
+                   minimum: float = 0.0, replicates: int = 1, df: int | None = None,
+                   se_within: float | None = None) -> Judgement:
+    """The verdict for one deviation (rules 2 and 3).
+
+    ``z`` is the confidence (already widened for several labels, if so); the interval is
+    ``d ± q s`` with ``q`` the Student quantile at ``z`` on ``df`` degrees of freedom, ``df``
+    defaulting to ``replicates - 1`` (the replicates supply the spread; an ensemble claim passes
+    the degrees of freedom of the unit that does). One replicate has no spread: ``s`` is then a
+    within-run SE, ``q = z`` and the result is flagged ``single_replicate``. ``se_within`` is
+    recorded beside the spread as a diagnostic."""
     tol = float(tol)
+    if df is None and replicates >= 2:
+        df = replicates - 1
+    q = student_quantile(z, df)
     if s is None or not math.isfinite(s):
-        return Judgement("inconclusive", d, None, tol, z,
+        return Judgement("inconclusive", d, None, tol, z, q=q, df=df, se_within=se_within,
                          messages=["no standard error: more than one replicate is needed"])
-    lo, hi = d - z * s, d + z * s
-    j = Judgement("inconclusive", d, s, tol, z)
+    lo, hi = d - q * s, d + q * s
+    j = Judgement("inconclusive", d, s, tol, z, q=q, df=df, se_within=se_within)
+    if df is None:
+        j.flags.append("single_replicate")
+    need = lambda gap: _needed(replicates, s, z, gap)
     if relation in ("=", "≈"):
-        if abs(d) + z * s <= tol:
+        if abs(d) + q * s <= tol:
             j.verdict = "holds"
-            if abs(d) > z * s:
+            if abs(d) > q * s:
                 j.flags.append("nonzero_deviation")
-        elif abs(d) - z * s > tol:
+        elif abs(d) - q * s > tol:
             j.verdict = "violated"
         else:
-            j.replicates_needed = _needed(replicates, s, z, abs(tol - abs(d)))
+            j.replicates_needed = need(abs(tol - abs(d)))
         return j
     if relation == ">":
         if lo > minimum:
@@ -289,7 +411,7 @@ def judge_interval(d: float, s: float | None, tol: float, z: float, relation: st
         elif hi < minimum:
             j.verdict = "violated"
         else:
-            j.replicates_needed = _needed(replicates, s, z, abs(d - minimum))
+            j.replicates_needed = need(abs(d - minimum))
         return j
     if relation == "<":
         if hi < -minimum:
@@ -297,15 +419,15 @@ def judge_interval(d: float, s: float | None, tol: float, z: float, relation: st
         elif lo > -minimum:
             j.verdict = "violated"
         else:
-            j.replicates_needed = _needed(replicates, s, z, abs(d + minimum))
+            j.replicates_needed = need(abs(d + minimum))
         return j
     if relation == "!=":
         if lo > minimum or hi < -minimum:
             j.verdict = "holds"
-        elif abs(d) + z * s <= tol:
+        elif abs(d) + q * s <= tol:
             j.verdict = "violated"
         else:
-            j.replicates_needed = _needed(replicates, s, z, max(abs(d) - minimum, 0.0))
+            j.replicates_needed = need(max(abs(d) - minimum, 0.0))
         return j
     raise JudgeError(f"unknown relation {relation!r}")
 
@@ -342,16 +464,19 @@ def regression_coefficients(y: np.ndarray, x: np.ndarray) -> tuple[float, float,
 
 def judge_coefficients(values: Mapping[str, Any], targets: Mapping[str, float],
                        tolerances: Mapping[str, float], z: float,
-                       within_se: Mapping[str, float] | None = None) -> tuple[str, list[dict]]:
+                       within_se: Mapping[str, float] | None = None,
+                       se_within: Mapping[str, float] | None = None) -> tuple[str, list[dict]]:
     """Judge named coefficients against targets (rule 5): ``values[name]`` is 1-d over
-    replicates. Returns ``(verdict, rows)``."""
+    replicates. ``within_se`` is the standard error used with one replicate; ``se_within`` is the
+    diagnostic within-run value reported beside a replicate spread. Returns ``(verdict, rows)``."""
     zz = bonferroni_z(z, len(values))
     rows = []
     for name, v in values.items():
         v = np.atleast_1d(np.asarray(v, dtype=float))
         d, s, R = deviation(v, np.full(v.shape, float(targets[name])),
                             (within_se or {}).get(name))
-        j = judge_interval(d, s, tolerances[name], zz, "=", replicates=R)
+        sw = (within_se or {}).get(name) if R == 1 else (se_within or {}).get(name)
+        j = judge_interval(d, s, tolerances[name], zz, "=", replicates=R, se_within=sw)
         rows.append({"coefficient": name, "value": float(v.mean()), "target": float(targets[name]),
                      **j.row(), "messages": j.messages})
     return worst([r["verdict"] for r in rows]), rows
@@ -360,16 +485,20 @@ def judge_coefficients(values: Mapping[str, Any], targets: Mapping[str, float],
 def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
                   tolerance: Mapping[str, Any], z: float, aggregate: str = "each",
                   scale: Any = None, within_se: Any = None, minimum: float = 0.0,
-                  excluded: Sequence[bool] | None = None) -> dict[str, Any]:
+                  excluded: Sequence[bool] | None = None, se_within: Any = None) -> dict[str, Any]:
     """Judge two sides that are vectors over ``labels`` (rule 4).
 
     ``lhs``, ``rhs`` (and ``scale`` for a tolerance with ``of``) are arrays of shape
-    ``(R, L)``; a 1-d array is one replicate. ``within_se`` is ``(L,)`` (one replicate only).
+    ``(R, L)``; a 1-d array is one replicate. ``within_se`` is ``(L,)`` (one replicate only: the
+    standard error used then).
+    ``se_within`` is ``(L,)``, the within-run standard error reported beside a replicate spread as
+    a diagnostic (for one replicate ``within_se`` is reported).
     ``excluded`` marks labels judged for information only (relations for which the assumption
     is not in force): they get a row but do not enter the overall verdict.
 
     Returns ``{"verdict", "flags", "rows", "deviation", "se", "lhs", "rhs", "band",
-    "z", "replicates_needed", "messages", "summary"}`` (``band``: the half-width of the tolerance,
+    "z", "q", "se_within", "replicates_needed", "messages", "summary"}`` (``q``: the
+    Student multiplier of the intervals; ``se_within``: the diagnostic, per label for ``each``) (``band``: the half-width of the tolerance,
     one per label for ``each``).
     """
     L_ = np.asarray(lhs, dtype=float)
@@ -386,6 +515,8 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
         S_ = np.asarray(scale, dtype=float)
         S_ = np.broadcast_to(S_ if S_.ndim == 2 else S_[None, :] if S_.ndim == 1 else S_, L_.shape)
     excluded = [False] * n_lab if excluded is None else list(excluded)
+    diag = within_se if n_rep == 1 and within_se is not None else se_within
+    diag = None if diag is None else np.asarray(diag, dtype=float)
     out: dict[str, Any] = {"flags": [], "messages": [], "replicates_needed": None}
 
     if aggregate == "each":
@@ -397,7 +528,8 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
             d, s, R = deviation(L_[:, k], R_[:, k], wse)
             tol = float(band(tolerance, R_[:, k].mean(),
                              None if S_ is None else S_[:, k].mean()))
-            j = judge_interval(d, s, tol, zz, relation, minimum=minimum, replicates=R)
+            j = judge_interval(d, s, tol, zz, relation, minimum=minimum, replicates=R,
+                               se_within=None if diag is None else float(diag[k]))
             row = {"label": lab, "lhs": float(L_[:, k].mean()), "rhs": float(R_[:, k].mean()),
                    **j.row(), "messages": j.messages}
             if excluded[k]:
@@ -408,13 +540,16 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
                     needs.append(j.replicates_needed)
             rows.append(row)
         verdict = worst(verdicts) if verdicts else "not_applicable"
-        out.update(verdict=verdict, rows=rows, z=zz,
+        out.update(verdict=verdict, rows=rows, z=zz, q=student_quantile(zz, n_rep - 1 if n_rep > 1 else None),
+                   se_within=None if diag is None else [float(x) for x in diag],
                    lhs=[r["lhs"] for r in rows], rhs=[r["rhs"] for r in rows],
                    deviation=[r["deviation"] for r in rows], se=[r["se"] for r in rows],
                    band=[r["band"] for r in rows])
         if verdict == "holds" and any("nonzero_deviation" in r["flags"] for r in rows
                                       if "not_in_force" not in r["flags"]):
             out["flags"].append("nonzero_deviation")
+        if n_rep == 1:
+            out["flags"].append("single_replicate")
         if verdict == "inconclusive" and needs:
             out["replicates_needed"] = max(needs)
         return out
@@ -435,15 +570,16 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
             l_r, r_r = red(Lk), red(Rk)
             ref = r_r
         wse = None
-        if within_se is not None and n_rep == 1:
-            w = np.asarray(within_se, dtype=float)[keep]
-            wse = float(np.sqrt((w ** 2).sum()) / w.size) if aggregate == "mean" else None
-        d, s, R = deviation(l_r, r_r, wse)
+        if diag is not None and aggregate == "mean":
+            w = diag[keep]
+            wse = float(np.sqrt((w ** 2).sum()) / w.size)
+        d, s, R = deviation(l_r, r_r, wse if n_rep == 1 else None)
         tol = float(band(tolerance, ref.mean(), None if Sk is None else red(Sk).mean()))
         j = judge_interval(d, s, tol, z, relation if aggregate == "mean" else "=",
-                           minimum=minimum, replicates=R)
+                           minimum=minimum, replicates=R, se_within=wse)
         out.update(verdict=j.verdict, flags=j.flags, messages=j.messages,
-                   replicates_needed=j.replicates_needed, z=z, deviation=d, se=s, band=tol,
+                   replicates_needed=j.replicates_needed, z=z, q=j.q, se_within=wse,
+                   deviation=d, se=s, band=tol,
                    lhs=float(l_r.mean()), rhs=float(r_r.mean()),
                    rows=[{"label": lab, "lhs": float(L_[:, k].mean()), "rhs": float(R_[:, k].mean()),
                           "flags": ["not_in_force"] if excluded[k] else []}
@@ -461,17 +597,29 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
         verdict, rows = judge_coefficients(
             {"slope": slopes, "intercept": inters}, {"slope": 1.0, "intercept": 0.0},
             {"slope": tol_slope, "intercept": tol_int}, z,
-            {"slope": se_b[0], "intercept": se_a[0]} if n_rep == 1 else None)
+            {"slope": se_b[0], "intercept": se_a[0]} if n_rep == 1 else None,
+            None if n_rep == 1 else {"slope": _pooled_se(se_b), "intercept": _pooled_se(se_a)})
         flags = ["nonzero_deviation"] if verdict == "holds" and any(
             "nonzero_deviation" in r["flags"] for r in rows) else []
         needs = [r["replicates_needed"] for r in rows if r["replicates_needed"]]
-        out.update(verdict=verdict, flags=flags, rows=rows, z=bonferroni_z(z, 2),
+        if n_rep == 1:
+            flags.append("single_replicate")
+        zz = bonferroni_z(z, 2)
+        out.update(verdict=verdict, flags=flags, rows=rows, z=zz,
+                   q=student_quantile(zz, n_rep - 1 if n_rep > 1 else None),
+                   se_within=rows[0]["se_within"],
                    deviation=rows[0]["deviation"], se=rows[0]["se"], band=tol_slope,
                    lhs=float(np.mean(slopes)), rhs=1.0,
                    replicates_needed=max(needs) if verdict == "inconclusive" and needs else None,
                    summary={"aggregate": "regression", "slope": rows[0], "intercept": rows[1]})
         return out
     raise JudgeError(f"unknown aggregate {aggregate!r}; one of each, mean, rms, regression")
+
+
+def _pooled_se(ses: Sequence[float]) -> float:
+    """The within-run standard error of a mean over replicates: ``sqrt(sum se_r^2) / R``."""
+    a = np.asarray(ses, dtype=float)
+    return float(np.sqrt((a ** 2).sum()) / a.size)
 
 
 def _regression_bands(tolerance: Mapping[str, Any], rhs: np.ndarray,

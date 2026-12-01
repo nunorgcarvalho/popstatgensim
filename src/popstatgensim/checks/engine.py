@@ -1399,12 +1399,18 @@ class Engine:
             envs, used = self._values(chk, studies)
             lhs = [self._evaluate(chk.lhs, e) for e in envs]
             rhs = [self._evaluate(chk.rhs, e) for e in envs]
+            # The within-run SE of each replicate (None where a leaf has none). With one replicate
+            # it is the standard error; with more it is only a diagnostic (design 4.3), pooled
+            # over the replicates as the SE of their mean.
+            wses = []
+            for env, lv, rv in zip(envs, lhs, rhs):
+                sl = self._propagated_se(chk.lhs, env, lv)
+                sr = self._propagated_se(chk.rhs, env, rv)
+                wses.append(None if sl is None or sr is None
+                            else sl.binary(sr, lambda a, b: np.sqrt(a ** 2 + b ** 2)))
             wse = None
-            if len(envs) == 1:
-                sl = self._propagated_se(chk.lhs, envs[0], lhs[0])
-                sr = self._propagated_se(chk.rhs, envs[0], rhs[0])
-                if sl is not None and sr is not None:
-                    wse = sl.binary(sr, lambda a, b: np.sqrt(a ** 2 + b ** 2))
+            if wses and all(w is not None for w in wses):
+                wse = wses[0] if len(wses) == 1 else _pool_within(wses)
             scale = None
             if "of" in chk.extra:
                 scale = [self._evaluate(chk.extra["of"], e) for e in envs]
@@ -1429,21 +1435,25 @@ class Engine:
         W = None
         if wse is not None:
             W = _flatten(wse, dims, labels)
+        Rn_all = L.shape[0]
         rel_dims = [d for d in dims if d == "relation" or d == self._relation_letter(chk)]
         res: dict[str, Any] = {"dims": dims, "studies": [s.digest for s in used], "messages": []}
         if not dims:
             d, s, Rn = J.deviation(L[:, 0], R[:, 0], None if W is None else float(W[0]))
             tol = float(J.band(chk.tolerance, R[:, 0].mean(), None if S is None else S[:, 0].mean()))
             j = J.judge_interval(d, s, tol, self.z, chk.relation,
-                                 minimum=float(chk.options.get("min", 0.0)), replicates=Rn)
+                                 minimum=float(chk.options.get("min", 0.0)), replicates=Rn,
+                                 se_within=None if W is None else float(W[0]))
             res.update(verdict=j.verdict, flags=list(j.flags), deviation=d, se=s,
-                       z=j.z_score, band=tol, confidence_z=self.z, lhs=float(L[:, 0].mean()),
+                       z=j.z_score, band=tol, confidence_z=self.z, quantile=j.q, df=j.df,
+                       se_within=j.se_within, lhs=float(L[:, 0].mean()),
                        rhs=float(R[:, 0].mean()), replicates=Rn, messages=list(j.messages),
                        replicates_needed=j.replicates_needed,
                        rows=[{"label": None, "lhs": float(L[:, 0].mean()),
                               "rhs": float(R[:, 0].mean()), **j.row()}],
                        figure={"kind": "interval", "data": {"deviation": d, "se": s, "band": tol,
-                                                             "confidence_z": self.z}})
+                                                             "confidence_z": self.z,
+                                                             "quantile": j.q}})
         else:
             agg = chk.options.get("aggregate") or "each"
             excl = None
@@ -1451,7 +1461,9 @@ class Engine:
                 pos = dims.index(rel_dims[0])
                 excl = [(_as_tuple(lab)[pos] in excluded) for lab in labels]
             out = J.judge_indexed(L, R, labels, relation=chk.relation, tolerance=chk.tolerance,
-                                  z=self.z, aggregate=agg, scale=S, within_se=W,
+                                  z=self.z, aggregate=agg, scale=S,
+                                  within_se=W if Rn_all == 1 else None,
+                                  se_within=W if Rn_all > 1 else None,
                                   minimum=float(chk.options.get("min", 0.0)), excluded=excl)
             gen_pos = self._generation_position(chk, dims)
             t0 = self.origin(chk.scenario) if chk.scenario else 0
@@ -1464,7 +1476,8 @@ class Engine:
                     row["generation"] = lab[gen_pos] + t0
             res.update(verdict=out["verdict"], flags=list(out["flags"]), deviation=out["deviation"],
                        se=out["se"], band=out["band"], confidence_z=out["z"],
-                       lhs=out["lhs"], rhs=out["rhs"], replicates=L.shape[0],
+                       quantile=out["q"], df=L.shape[0] - 1 if L.shape[0] > 1 else None,
+                       se_within=out["se_within"], lhs=out["lhs"], rhs=out["rhs"], replicates=L.shape[0],
                        replicates_needed=out["replicates_needed"], rows=out["rows"],
                        messages=list(out["messages"]))
             if isinstance(out["deviation"], (int, float)) and out.get("se"):
@@ -1474,7 +1487,7 @@ class Engine:
                 and len(dims) == 1 else "forest")
             data = {"dims": dims, "labels": [_plain_label(x) for x in labels],
                     "lhs": L.mean(axis=0).tolist(), "rhs": R.mean(axis=0).tolist(),
-                    "confidence_z": out["z"]}
+                    "confidence_z": out["z"], "quantile": out["q"]}
             if agg == "each":                          # one interval per label
                 data.update({k: [r[k] for r in out["rows"]] for k in ("deviation", "se", "band",
                                                                      "verdict")})
@@ -1527,6 +1540,7 @@ class Engine:
         for a in regs[1:]:
             values[f"also {a}"] = []
         ses: dict[str, float] = {}
+        all_ses: list[dict[str, float]] = []
         used = []
         for st in studies:
             ms = self._by_study.get(st.digest, {})
@@ -1552,16 +1566,23 @@ class Engine:
             for k, a in enumerate(regs[1:], start=2):
                 values[f"also {a}"].append(coef[k] * sds[k - 1] / (c * sds[0]))
                 ses[f"also {a}"] = cse[k] * sds[k - 1] / abs(c * sds[0])
+            all_ses.append(dict(ses))
             used.append(st)
         tol = chk.tolerance or {}
         width = float(tol.get("rel", tol.get("abs", 0.05)))
         targets = {k: (1.0 if k == "slope" else 0.0) for k in values}
+        pooled = None
+        if len(used) > 1 and all(np.isfinite(list(a.values())).all() for a in all_ses):
+            pooled = {k: float(np.sqrt(sum(a[k] ** 2 for a in all_ses)) / len(all_ses)) for k in values}
         verdict, rows = J.judge_coefficients(values, targets, {k: width for k in values}, self.z,
-                                             ses if len(used) == 1 else None)
+                                             ses if len(used) == 1 else None, pooled)
         needs = [r["replicates_needed"] for r in rows if r["replicates_needed"]]
-        return {"verdict": verdict, "flags": [], "deviation": rows[0]["deviation"],
+        return {"verdict": verdict,
+                "flags": ["single_replicate"] if len(used) == 1 else [],
+                "deviation": rows[0]["deviation"],
                 "se": rows[0]["se"], "z": rows[0]["z_score"], "band": width,
-                "confidence_z": rows[0]["confidence_z"], "lhs": rows[0]["value"], "rhs": 1.0,
+                "confidence_z": rows[0]["confidence_z"], "quantile": rows[0]["quantile"],
+                "df": rows[0]["df"], "se_within": rows[0]["se_within"], "lhs": rows[0]["value"], "rhs": 1.0,
                 "replicates": len(used), "rows": rows, "dims": [], "rel_dims": [],
                 "replicates_needed": max(needs) if verdict == "inconclusive" and needs else None,
                 "studies": [s.digest for s in used],
@@ -1569,7 +1590,7 @@ class Engine:
                              "intercept and extra regressors, standardized, against 0"],
                 "figure": {"kind": "forest", "data": {
                     "dims": ["coefficient"], "labels": [r["coefficient"] for r in rows],
-                    "confidence_z": rows[0]["confidence_z"],
+                    "confidence_z": rows[0]["confidence_z"], "quantile": rows[0]["quantile"],
                     **{k: [r[k] for r in rows] for k in ("deviation", "se", "band", "verdict")}}}}
 
     # -- records -----------------------------------------------------------------------------
@@ -1585,7 +1606,8 @@ class Engine:
             flags=list(res.get("flags") or []), lhs=res.get("lhs"), rhs=res.get("rhs"),
             deviation=res.get("deviation"), se=res.get("se"), z=res.get("z"),
             tolerance=dict(chk.tolerance) if chk.tolerance else None, band=res.get("band"),
-            confidence_z=res.get("confidence_z"), replicates=res.get("replicates"),
+            confidence_z=res.get("confidence_z"), quantile=res.get("quantile"), df=res.get("df"),
+            se_within=res.get("se_within"), replicates=res.get("replicates"),
             replicates_needed=res.get("replicates_needed"), error_scale=res.get("error_scale"),
             table=[dict(r) for r in res.get("rows") or []], figure=res.get("figure"),
             messages=msgs, reason=reason,
@@ -1938,6 +1960,15 @@ def _stack(lhs: list, rhs: list, scale: list | None):
         raise _Verdict("error", "no label has finite values on both sides in every replicate")
     labels = [lab if len(lab) > 1 else lab[0] for lab, k in zip(grid, ok) if k]
     return list(dims), labels, L[:, ok], R[:, ok], (None if S is None else S[:, ok])
+
+
+def _pool_within(wses: Sequence[ex.Labeled]) -> ex.Labeled:
+    """The within-run SE of the mean over replicates: ``sqrt(sum se_r^2) / R``."""
+    total = None
+    for w in wses:
+        sq = w.unary(lambda a: a ** 2)
+        total = sq if total is None else total.binary(sq, np.add)
+    return total.unary(lambda a: np.sqrt(a) / len(wses))
 
 
 def _flatten(v: ex.Labeled, dims: Sequence[str], labels: Sequence[Any]) -> np.ndarray:

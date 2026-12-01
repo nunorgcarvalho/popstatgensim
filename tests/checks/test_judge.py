@@ -66,6 +66,85 @@ def test_bonferroni_widens():
     assert J.bonferroni_z(3.0, 10) > 3.5
 
 
+# -- the Student quantile (design 4.3, "The width of the interval") -----------------------------------
+
+# R -> q at z = 3 (99.73% two-sided), to the design's precision. The design table prints 3.5 for
+# R = 20; the exact quantile on 19 df is 3.447, so the table is pinned at 3.45 here.
+QUANTILE_TABLE = [(2, 235.80, 1.0), (3, 19.21, 0.01), (5, 6.62, 0.01), (6, 5.51, 0.01),
+                  (10, 4.09, 0.01), (20, 3.45, 0.01), (30, 3.28, 0.01), (100, 3.08, 0.01)]
+
+
+@pytest.mark.parametrize("R, q, tol", QUANTILE_TABLE)
+def test_student_quantile_at_z3_matches_the_design_table(R, q, tol):
+    assert J.student_quantile(3.0, R - 1) == pytest.approx(q, abs=tol)
+
+
+def test_student_quantile_closed_forms_and_limits():
+    from math import erf, pi, sqrt, tan
+    conf = erf(3 / sqrt(2))                                       # 0.9973 two-sided
+    assert J.student_quantile(3.0, 1) == pytest.approx(tan(pi * conf / 2), rel=1e-6)
+    assert J.student_quantile(3.0, 2) == pytest.approx(sqrt(2) * conf / sqrt(1 - conf ** 2), rel=1e-6)
+    assert J.student_quantile(3.0, 2) == pytest.approx(19.2067, abs=5e-4)
+    assert J.student_quantile(3.0, None) == 3.0 and J.student_quantile(3.0, 0) == 3.0
+    assert J.student_quantile(3.0, 10 ** 6) == 3.0
+    assert 3.0 < J.student_quantile(3.0, 2000) < 3.005           # decreasing to the normal limit
+    qs = [J.student_quantile(3.0, df) for df in range(1, 40)]
+    assert qs == sorted(qs, reverse=True)
+    assert J.student_quantile(1.96, 4) == pytest.approx(2.776, abs=2e-3)   # the textbook 95% value
+
+
+def test_bonferroni_first_then_the_quantile():
+    zz = J.bonferroni_z(3.0, 5)
+    assert J.student_quantile(zz, 4) > J.student_quantile(3.0, 4)
+    j = J.judge_interval(0.0, 0.01, 0.1, zz, replicates=5)
+    assert j.z == zz and j.q == pytest.approx(J.student_quantile(zz, 4)) and j.df == 4
+
+
+def test_three_replicates_need_a_deviation_of_19_se_to_be_violated():
+    # the interval is d +- q s, q = 19.2 on 2 df: 18 SE off is inconclusive, 21 SE off is violated
+    base = np.array([-1.0, 0.0, 1.0])                              # mean 0, SE = 1/sqrt(3)
+    se = 1 / np.sqrt(3)
+    for off, verdict in ((15, "inconclusive"), (25, "violated")):
+        j = judge_scalar(base + off * se, np.zeros(3), 0.01)
+        assert j.verdict == verdict, off
+        assert j.q == pytest.approx(19.2067, abs=1e-3) and j.df == 2
+    assert "single_replicate" not in j.flags
+
+
+def test_one_replicate_uses_z_and_is_flagged():
+    j = J.judge_interval(0.0, 0.001, 0.01, 3.0, replicates=1, se_within=0.001)
+    assert j.q == 3.0 and j.df is None and "single_replicate" in j.flags
+    assert j.verdict == "holds" and j.se_within == 0.001 and j.row()["quantile"] == 3.0
+    assert "single_replicate" not in J.judge_interval(0.0, 0.001, 0.01, 3.0, replicates=4).flags
+
+
+def test_replicates_needed_uses_the_quantile_of_the_proposed_count():
+    d, s, R, tol, z = 0.0, 0.05 / np.sqrt(4), 4, 0.02, 3.0
+    need = J.judge_interval(d, s, tol, z, replicates=R).replicates_needed
+    s1 = s * np.sqrt(R)
+    ok = lambda r: J.student_quantile(z, r - 1) * s1 / np.sqrt(r) < abs(tol - abs(d))
+    assert ok(need) and not ok(need - 1) and need > R
+    assert need > R * (z * s / tol) ** 2                           # more than the normal-z count
+
+
+def test_the_ensemble_degrees_of_freedom_can_be_passed():
+    a = J.judge_interval(0.0, 0.01, 0.1, 3.0, replicates=30, df=4)
+    assert a.df == 4 and a.q == pytest.approx(J.student_quantile(3.0, 4))
+    assert J.judge_interval(0.0, 0.01, 0.1, 3.0, replicates=30).df == 29
+
+
+def test_se_within_is_reported_beside_the_spread_never_substituted():
+    out = J.judge_indexed(np.array([[1.0, 2.0], [1.1, 2.1], [0.9, 1.9]]),
+                          np.array([[1.0, 2.0]] * 3), ["a", "b"], relation="=",
+                          tolerance={"abs": 0.5}, z=3.0, se_within=[0.01, 0.02])
+    assert out["se_within"] == [0.01, 0.02] and [r["se_within"] for r in out["rows"]] == [0.01, 0.02]
+    assert out["rows"][0]["se"] == pytest.approx(0.1 / np.sqrt(3)) and out["rows"][0]["df"] == 2
+    assert "single_replicate" not in out["flags"]
+    one = J.judge_indexed(np.array([1.0, 2.0]), np.array([1.0, 2.0]), ["a", "b"], relation="=",
+                          tolerance={"abs": 0.5}, z=3.0, within_se=[0.01, 0.02])
+    assert "single_replicate" in one["flags"] and one["rows"][1]["se"] == 0.02
+
+
 # -- rule 1 and 2: deviation and three zones ------------------------------------------------------
 
 def test_deviation_mean_and_replicate_se():
