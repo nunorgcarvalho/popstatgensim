@@ -44,6 +44,15 @@ Measurements
 ------------
 ``{id, quantity, on, args}``: the quantity is a request of the quantity API (text or dict form),
 ``on`` is ``{generation: each | <int> | [<int>, ...]}`` or ``{cohort: <name>}``.
+
+Records
+-------
+``records`` names the expensive intermediates that estimators share (integration design 3.7):
+``{kind: grm | sumstats | ld_scores | ld_blocks, on: {cohort: <name>}, args: {...}}``; the
+arguments of each kind are in `quantities.estimators`. An estimator measurement
+(``quantity: estimator.greml``, ...) must be ``on: {cohort: <name>}`` and its record arguments
+(``grms``, ``sumstats``, ``ld``, ...) name records of this section. Two records with the same
+kind, arguments and cohort are one record however they are named.
 """
 
 from __future__ import annotations
@@ -59,7 +68,8 @@ from ..traits.architecture import Architecture, Correlation, Trait
 from .genome import GenomeSpec
 
 __all__ = ["POPULATION_SCHEMA", "STUDY_SCHEMA", "PhaseSpec", "AddedTrait", "PopulationSpec",
-           "UnrelatedSpec", "CohortSpec", "MeasurementSpec", "ToolSpec", "StudySpec",
+           "UnrelatedSpec", "CohortSpec", "RecordSpec", "GrmRecord", "SumstatsRecord",
+           "LdScoresRecord", "LdBlocksRecord", "MeasurementSpec", "ToolSpec", "StudySpec",
            "effective_phases", "n_generations"]
 
 STUDY_SCHEMA = "psgs.study/1"
@@ -233,6 +243,37 @@ def _is_int(x) -> bool:
     return isinstance(x, int) and not isinstance(x, bool)
 
 
+class RecordSpec(Spec, abstract=True):
+    """One named record of a cohort; the kinds are `GrmRecord`, `SumstatsRecord`,
+    `LdScoresRecord` and `LdBlocksRecord` (``kind: grm`` and so on in dicts)."""
+
+    on: dict[str, Any]
+    args: dict[str, Any] = field(default_factory=dict)
+
+    def validate(self):
+        from ..quantities.estimators import _normalize
+
+        if set(self.on) != {"cohort"} or not isinstance(self.on["cohort"], str):
+            raise ValueError(f"on must be {{cohort: <name>}}, got {self.on!r}")
+        _normalize({"kind": type(self).kind, "on": self.on, "args": self.args}, "record")
+
+
+class GrmRecord(RecordSpec, kind="grm"):
+    """A relationship matrix (args: component, sites, alpha, label, depth)."""
+
+
+class SumstatsRecord(RecordSpec, kind="sumstats"):
+    """Per-site association statistics (args: trait, design, covariates, pcs, sites)."""
+
+
+class LdScoresRecord(RecordSpec, kind="ld_scores"):
+    """LD Scores of the cohort as a reference panel (args: window_cm, backend, sites)."""
+
+
+class LdBlocksRecord(RecordSpec, kind="ld_blocks"):
+    """Dense within-block LD of the cohort as a reference panel (args: block_cm, ...)."""
+
+
 class ToolSpec(Spec):
     """The tool and the behavior version of each node kind that produced a complete spec."""
 
@@ -246,6 +287,7 @@ class StudySpec(Spec):
     schema: Literal["psgs.study/1"] = STUDY_SCHEMA
     population: PopulationSpec
     cohorts: dict[str, CohortSpec] = field(default_factory=dict)
+    records: dict[str, RecordSpec] = field(default_factory=dict)
     measurements: tuple[MeasurementSpec, ...] = ()
     tool: ToolSpec | None = None
 
@@ -264,14 +306,45 @@ class StudySpec(Spec):
                                      f"{' -> '.join(seen + [cur])}")
                 seen.append(cur)
                 cur = self.cohorts[cur].source
+        for name, r in self.records.items():
+            if not name:
+                raise ValueError("a record name must be non-empty")
+            if r.on["cohort"] not in self.cohorts:
+                raise ValueError(f"records[{name!r}].on.cohort names {r.on['cohort']!r}, which is "
+                                 f"not a cohort; cohorts: {sorted(self.cohorts)}")
         ids = [m.id for m in self.measurements]
         for i, m in enumerate(self.measurements):
+            _check_estimator(i, m, self.records)
             if ids.index(m.id) != i:
                 raise ValueError(f"measurements[{i}]: the id {m.id!r} is used twice")
             c = m.on.get("cohort")
             if c is not None and c not in self.cohorts:
                 raise ValueError(f"measurements[{i}].on.cohort names {c!r}, which is not a "
                                  f"cohort; cohorts: {sorted(self.cohorts)}")
+
+
+def _check_estimator(i: int, m: "MeasurementSpec", records: Mapping) -> None:
+    """An estimator measurement is on a cohort and names records that exist."""
+    from ..quantities.grammar import parse
+    from ..quantities.registry import FUNCTIONS
+
+    try:
+        q = parse(m.quantity)
+    except ValueError:
+        return                                       # reported by `complete` with its location
+    f = FUNCTIONS.get(q["stat"])
+    if f is None or not f.rows:
+        return
+    if "cohort" not in m.on:
+        raise ValueError(f"measurements[{i}]: an estimator is requested on a cohort "
+                         "(on: {cohort: <name>})")
+    opts = {**{k: v for k, v in q.items() if k not in ("stat", "args")}, **m.args}
+    for arg in f.records:
+        v = opts.get(arg)
+        for ref in (v if isinstance(v, (list, tuple)) else [] if v is None else [v]):
+            if isinstance(ref, str) and ref not in records:
+                raise ValueError(f"measurements[{i}].{arg} names the record {ref!r}; records: "
+                                 f"{sorted(records)}")
 
 
 def n_generations(population: Mapping) -> int:

@@ -17,11 +17,12 @@ variable reads the simulator's state (trait values, pedigree), never an estimate
 Modules: `grammar` (text and dict forms: `parse`, `format`, `canonical`), `variables` (the
 variable registry, `variable`), `units` (index sets and relations), `statistics` (values and
 standard errors), `registry` (registered functions, `quantity`), `context`
-(`QuantityContext`), `evaluate` (`evaluate`, `measure`, `values`, `needs`), `bundles` (the named
+(`QuantityContext`), `estimators` (estimators as heavy quantities and the records they share),
+`evaluate` (`evaluate`, `measure`, `values`, `needs`), `bundles` (the named
 bundles that replace ``cohort.measure``'s measuring functions).
 """
 
-from . import bundles, transmission
+from . import bundles, estimators, transmission
 from .context import QuantityContext
 from .evaluate import evaluate, measure, needs, values
 from .grammar import STATISTICS, canonical, format, parse
@@ -30,4 +31,4 @@ from .variables import VARIABLES, variable, variable_names
 
 __all__ = ["QuantityContext", "evaluate", "measure", "needs", "values", "parse", "format",
            "canonical", "STATISTICS", "FUNCTIONS", "VARIABLES", "quantity", "variable", "variable_names",
-           "bundles", "transmission"]
+           "bundles", "estimators", "transmission"]

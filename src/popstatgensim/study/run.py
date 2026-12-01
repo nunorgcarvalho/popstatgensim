@@ -9,7 +9,9 @@ The call made on the quantity API is ``evaluate(pop, cohort, requests)`` with on
 time: the named cohort of ``on: {cohort: name}``, or the census cohort (every individual) for
 ``on: {generation: ...}``, whose generations the quantity engine selects itself; ``requests`` is
 a list of the measurements' dicts (``id``, ``quantity``, ``on``, ``args``). It returns a list of
-measurement records, which `StudyResult.measurements` keeps in that order.
+measurement records, which `StudyResult.measurements` keeps in that order. An estimator
+measurement gives several records (one per estimate); the study's ``records:`` are shared
+between them through one `quantities.estimators.RecordStore`, and `StudyResult.records` keeps it.
 """
 
 from __future__ import annotations
@@ -43,17 +45,21 @@ class StudyResult:
         In the order of ``spec["cohorts"]``.
     measurements : list
         The measurement records, grouped by cohort in order of first use.
+    records : RecordStore, optional
+        The records the estimators built (``save`` writes them as ``.npz`` files).
     """
 
     spec: dict
     population: object
     cohorts: dict = field(default_factory=dict)
     measurements: list = field(default_factory=list)
+    records: object = None
 
     def write(self, out, *, population: bool = True, overwrite: bool = False) -> Path:
         """Write the run to the directory ``out``: ``spec.json`` (the complete spec, canonical
         JSON), ``cohorts.npz`` (each cohort's global member indices), ``measurements.jsonl`` (one
-        record per line) and, unless ``population=False``, ``population/`` (`Population.save`)."""
+        record per line), ``records/`` (the records the estimators built, as ``.npz``) and,
+        unless ``population=False``, ``population/`` (`Population.save`)."""
         out = Path(out)
         if out.exists() and any(out.iterdir()) and not overwrite:
             raise FileExistsError(f"{out} is not empty; pass overwrite=True to replace the run")
@@ -64,6 +70,8 @@ class StudyResult:
             for m in self.measurements:
                 rec = m.to_dict() if hasattr(m, "to_dict") else m
                 fh.write(canonical_json(rec) + "\n")
+        if self.records is not None and self.records.n_built:
+            self.records.save(out / "records")
         if population:
             self.population.save(out / "population", overwrite=overwrite)
         return out
@@ -115,10 +123,12 @@ def _build(pop, name: str, spec: CohortSpec, parent):
     return c
 
 
-def _measure(pop, cohorts: Mapping, measurements) -> list:
+def _measure(pop, cohorts: Mapping, measurements, store) -> list:
     if not measurements:
         return []
     from .. import quantities
+    from ..quantities.context import QuantityContext
+    from ..quantities.estimators import attach_records
 
     census = pop.cohort(idx=np.arange(pop.individuals.n))
     groups: dict = {}
@@ -127,7 +137,9 @@ def _measure(pop, cohorts: Mapping, measurements) -> list:
     out: list = []
     for cohort_name, requests in groups.items():
         cohort = census if cohort_name is None else cohorts[cohort_name]
-        out.extend(quantities.evaluate(pop, cohort, requests))
+        ctx = QuantityContext(pop, cohort)
+        attach_records(ctx, store)
+        out.extend(quantities.evaluate(pop, cohort, requests, context=ctx))
     return out
 
 
@@ -141,5 +153,9 @@ def run_study(study: Mapping | StudySpec, *, measure: bool = True) -> StudyResul
     parsed = StudySpec.from_dict(spec)
     pop = Population.from_spec(parsed.population)
     cohorts = build_cohorts(pop, parsed.cohorts)
-    records = _measure(pop, cohorts, parsed.measurements) if measure else []
-    return StudyResult(spec=spec, population=pop, cohorts=cohorts, measurements=records)
+    from ..quantities.estimators import RecordStore
+
+    store = RecordStore(pop, cohorts, {k: v.to_dict() for k, v in parsed.records.items()})
+    rows = _measure(pop, cohorts, parsed.measurements, store) if measure else []
+    return StudyResult(spec=spec, population=pop, cohorts=cohorts, measurements=rows,
+                       records=store)

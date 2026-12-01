@@ -306,6 +306,11 @@ def evaluate(pop, cohort=None, requests: Sequence = (), *,
     out = []
     for req in requests:
         id_, q, on = _normalize(req)
+        if q["stat"] in FUNCTIONS and FUNCTIONS[q["stat"]].rows:      # an estimator: one row per estimate
+            from .estimators import measurements
+
+            out.extend(measurements(ctx, id_ if id_ is not None else format(q), q, on))
+            continue
         gens, level = _generations(ctx, on.get("generation"))
         if gens is None:
             results = [(None, _evaluate_one(ctx, q))]

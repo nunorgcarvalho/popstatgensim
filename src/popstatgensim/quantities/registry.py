@@ -8,7 +8,7 @@ A registered function is requested by name like a statistic, with options as key
 
 It is ``fn(ctx, args, **options)`` returning an `Estimate`, or a dict ``label -> Estimate``
 (the measurement is then indexed by ``index``). ``cost="heavy"`` marks estimators (section 3.7;
-they join this registry later).
+`quantities.estimators` registers them, as ``estimator.<name>``, with ``rows=True``).
 
 The functions below are those the assortative-mating bundle (`quantities.bundles.am_quantities`)
 needs and that are site-level sums over the effects of ``g``; they are expected to become
@@ -37,6 +37,8 @@ class Function:
     cost: str = "light"
     index: str = "component"
     doc: str = ""
+    rows: bool = False
+    records: tuple[str, ...] = ()
 
 
 #: Every registered function, by name.
@@ -44,8 +46,12 @@ FUNCTIONS: dict[str, Function] = {}
 
 
 def quantity(name: str, *, units: str = "cohort", needs: tuple[str, ...] = (),
-             cost: str = "light", index: str = "component"):
-    """Register a function quantity (see the module notes)."""
+             cost: str = "light", index: str = "component", rows: bool = False,
+             records: tuple[str, ...] = ()):
+    """Register a function quantity (see the module notes). ``rows=True`` marks an estimator:
+    ``fn(ctx, args, **options)`` returns an `EstimateResult`, which becomes one measurement row
+    per estimate (`quantities.estimators`); ``records`` names the arguments that hold record
+    names."""
     if cost not in ("light", "heavy"):
         raise ValueError("cost is 'light' or 'heavy'")
 
@@ -53,7 +59,7 @@ def quantity(name: str, *, units: str = "cohort", needs: tuple[str, ...] = (),
         if name in FUNCTIONS:
             raise ValueError(f"quantity {name!r} is already registered")
         FUNCTIONS[name] = Function(name, fn, units, tuple(needs), cost, index,
-                                   (fn.__doc__ or "").strip())
+                                   (fn.__doc__ or "").strip(), rows, tuple(records))
         return fn
 
     return deco

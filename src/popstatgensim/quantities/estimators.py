@@ -1,0 +1,478 @@
+"""Estimators and records in the quantity registry (integration design, section 3.7).
+
+**Estimators are heavy quantities.** ``estimator.greml``, ``estimator.he``, ``estimator.ldsc_h2``,
+``estimator.ldsc_rg`` and ``estimator.prscs`` are registered functions with ``cost="heavy"``
+(`quantities.registry`). Requested like any quantity, with the options as ``args``::
+
+    {"id": "greml", "quantity": "estimator.greml", "on": {"cohort": "sample"},
+     "args": {"trait": "y", "grms": ["grm_snp"]}}
+
+An estimator runs the wrapper of `popstatgensim.estimators` and returns **one measurement row
+per estimate** of its `EstimateResult`: ``id`` is ``<request id>:<display name>`` (for example
+``greml:h2[snp]``), ``value`` and ``se`` are the estimate, and the simulator's true value of
+the same parameter sits beside it in ``provenance["truth"]`` (with the z-score of the
+estimate against it in ``provenance["z"]``; ``null`` where the truth is not unambiguous).
+``provenance`` also names the estimator, the parts of the estimate (``param``, ``label``,
+``traits``), the records it consumed (``records``: argument -> list of ``{name, digest}``) and
+the versions. Rows are plain `Measurement` records, so ``json.dumps(row.to_dict())`` is one
+line of a ``.jsonl`` file and `Measurement.from_dict` reads it back.
+
+**Records** are the expensive intermediates that several estimators share: a GRM, summary
+statistics, LD Scores or LD blocks (`RECORD_KINDS`). A record is described by a *spec*
+``{kind, on: {cohort: name}, args: {...}}``, built by a `RecordStore` and **content addressed**:
+two specs with the same kind, arguments and individuals are one record, whatever they are
+named, and the store builds it once. An estimator names its records (the ``grms``,
+``sumstats``, ``ld``, ... arguments hold record names) or gives a spec inline. A study's
+``records:`` section is the table of named specs (`study.spec`); simmgr makes each record and
+each heavy measurement its own node, which is what lets several estimators run on one stored
+sample in parallel.
+
+=============  =====================================================================
+kind           args (all optional unless marked)
+=============  =====================================================================
+``grm``        ``component`` (``snp`` default, ``ibd``, ``pedigree``, ``rdr``),
+               ``sites`` (``all`` or global site indices; ``snp`` only), ``alpha``,
+               ``label`` (default the component; ``rdr`` gives ``o``, ``p``, ``op``),
+               ``depth`` (``pedigree``)
+``sumstats``   ``trait`` (required), ``design``, ``covariates``, ``pcs``, ``sites``
+``ld_scores``  ``window_cm``, ``backend``, ``sites``
+``ld_blocks``  ``sites``, ``block_cm``, ``boundaries``, ``max_sites``
+=============  =====================================================================
+
+Truth. For ``greml`` and ``he`` the truth is that of `estimators._cohort.cohort_truth`; for
+``ldsc_h2`` it is the heritability ``Var(g) / Var(y)`` of the summary statistics' trait among the
+individuals the request is on (so put the request on the cohort the GWAS used). ``truth: false``
+in the arguments leaves it out.
+"""
+
+from __future__ import annotations
+
+import hashlib
+import json
+import math
+from collections import Counter
+from collections.abc import Mapping, Sequence
+from typing import Any
+
+import numpy as np
+
+from ..checks.core.records import Measurement
+from ..core.errors import MissingDataError
+from .registry import quantity
+
+__all__ = ["RECORD_KINDS", "RecordStore", "attach_records", "record_store", "measurements",
+           "estimate_rows"]
+
+RECORD_KINDS = ("grm", "sumstats", "ld_scores", "ld_blocks")
+
+_ARGS = {
+    "grm": {"component", "sites", "alpha", "label", "depth", "block_size"},
+    "sumstats": {"trait", "design", "covariates", "pcs", "sites", "block_size"},
+    "ld_scores": {"window_cm", "backend", "sites", "block_size"},
+    "ld_blocks": {"sites", "block_cm", "boundaries", "max_sites"},
+}
+_GRM_COMPONENTS = ("snp", "ibd", "pedigree", "rdr")
+
+
+# -- record specs ------------------------------------------------------------------------------
+
+def _json(x: Any) -> str:
+    return json.dumps(x, sort_keys=True, separators=(",", ":"), default=_default)
+
+
+def _default(x):
+    if isinstance(x, np.ndarray):
+        return x.tolist()
+    if isinstance(x, np.generic):
+        return x.item()
+    raise TypeError(f"not JSON serializable: {type(x).__name__}")
+
+
+def _normalize(spec: Mapping, where: str) -> dict:
+    """``{kind, on, args}`` with the arguments checked against the kind."""
+    unknown = set(spec) - {"kind", "on", "args"}
+    if unknown:
+        raise ValueError(f"{where}: a record has kind, on and args; got {sorted(unknown)}")
+    kind = spec.get("kind")
+    if kind not in RECORD_KINDS:
+        raise ValueError(f"{where}: kind is one of {RECORD_KINDS}, got {kind!r}")
+    args = dict(spec.get("args") or {})
+    bad = set(args) - _ARGS[kind]
+    if bad:
+        raise ValueError(f"{where}: a {kind} record takes {sorted(_ARGS[kind])}; got {sorted(bad)}")
+    if kind == "sumstats" and "trait" not in args:
+        raise ValueError(f"{where}: a sumstats record needs args.trait")
+    if kind == "grm" and args.get("component", "snp") not in _GRM_COMPONENTS:
+        raise ValueError(f"{where}: component is one of {_GRM_COMPONENTS}, got {args['component']!r}")
+    on = dict(spec.get("on") or {})
+    if set(on) - {"cohort"}:
+        raise ValueError(f"{where}: on is {{cohort: <name>}}, got {sorted(on)}")
+    return {"kind": kind, "on": on, "args": args}
+
+
+def _sites(value):
+    if value is None or (isinstance(value, str) and value == "all"):
+        return None
+    if isinstance(value, str):
+        raise ValueError(f"sites is 'all' or a list of global site indices, got {value!r}")
+    return np.asarray(value, dtype=np.int64)
+
+
+class RecordStore:
+    """Named record specs, built on demand and kept, so estimators share them.
+
+    Parameters
+    ----------
+    pop : Population
+    cohorts : mapping of str to Cohort, optional
+        The cohorts a record's ``on.cohort`` names.
+    specs : mapping of str to record spec, optional
+        ``name -> {kind, on, args}``.
+
+    Attributes
+    ----------
+    n_built : collections.Counter
+        Records built so far, by kind (a record shared by several estimators counts once).
+    """
+
+    def __init__(self, pop, cohorts: Mapping | None = None, specs: Mapping | None = None) -> None:
+        self.pop = pop
+        self.cohorts = dict(cohorts or {})
+        self.specs = {k: _normalize(v, f"records[{k!r}]") for k, v in (specs or {}).items()}
+        for k, s in self.specs.items():
+            c = s["on"].get("cohort")
+            if c is not None and c not in self.cohorts:
+                raise ValueError(f"records[{k!r}].on.cohort names {c!r}, which is not a cohort; "
+                                 f"cohorts: {sorted(self.cohorts)}")
+        self._built: dict[str, Any] = {}
+        self.n_built: Counter = Counter()
+
+    def spec(self, ref) -> tuple[str | None, dict]:
+        """``(name or None, normalized spec)`` of a record name or an inline spec."""
+        if isinstance(ref, str):
+            if ref not in self.specs:
+                raise KeyError(f"no record named {ref!r}; records: {sorted(self.specs)}")
+            return ref, self.specs[ref]
+        if isinstance(ref, Mapping):
+            return None, _normalize(ref, "inline record")
+        raise TypeError(f"a record is a name or a spec dict, got {type(ref).__name__}")
+
+    def _individuals(self, spec: dict, default: np.ndarray) -> np.ndarray:
+        c = spec["on"].get("cohort")
+        return default if c is None else np.asarray(self.cohorts[c].idx, dtype=np.int64)
+
+    def digest(self, ref, default_ids) -> str:
+        """The content address of a record: its kind, arguments and individuals."""
+        _, spec = self.spec(ref)
+        ids = self._individuals(spec, np.asarray(default_ids, dtype=np.int64))
+        h = hashlib.sha256(_json({"kind": spec["kind"], "args": spec["args"]}).encode())
+        h.update(ids.tobytes())
+        return h.hexdigest()[:16]
+
+    def get(self, ref, default_ids):
+        """The record (a `GRM`, or a list of three for ``rdr``; `SumStats`; `LDScores`;
+        `LDBlocks`), built the first time it is asked for."""
+        key = self.digest(ref, default_ids)
+        if key not in self._built:
+            _, spec = self.spec(ref)
+            ids = self._individuals(spec, np.asarray(default_ids, dtype=np.int64))
+            self._built[key] = _BUILDERS[spec["kind"]](self.pop.cohort(idx=ids), dict(spec["args"]))
+            self.n_built[spec["kind"]] += 1
+        return self._built[key]
+
+    def save(self, out) -> list:
+        """Write every record built so far to ``out/<digest>.npz`` (`records.save`); the
+        paths written. A multi-matrix record (``rdr``) is written as ``<digest>_<label>.npz``."""
+        import os
+
+        os.makedirs(out, exist_ok=True)
+        paths = []
+        for key, rec in self._built.items():
+            for r in (rec if isinstance(rec, list) else [rec]):
+                suffix = f"_{r.label}" if isinstance(rec, list) else ""
+                path = os.path.join(os.fspath(out), f"{key}{suffix}.npz")
+                r.save(path)
+                paths.append(path)
+        return paths
+
+
+# -- builders ----------------------------------------------------------------------------------
+
+def _build_grm(cohort, a: dict):
+    from ..cohort.grm import grm
+    from ..cohort.records import GRM
+
+    comp = a.get("component", "snp")
+    label = a.get("label", comp)
+    if comp != "snp" and set(a) - {"component", "label", "depth"}:
+        raise ValueError(f"a {comp} GRM takes component, label and depth only")
+    if comp == "snp":
+        opts = {k: a[k] for k in ("alpha", "block_size") if k in a}
+        return grm(cohort.view(_sites(a.get("sites"))), label=label, **opts)
+    if comp == "ibd":
+        return GRM(2.0 * cohort.ibd_kinship().toarray(), 0, cohort.idx, label)
+    if comp == "pedigree":
+        from ..estimators._cohort import DEFAULT_DEPTH, pedigree_base
+
+        base = pedigree_base(cohort, a.get("depth", DEFAULT_DEPTH))
+        return GRM(2.0 * cohort.pedigree_kinship(base_generation=base).toarray(), 0, cohort.idx,
+                   label)
+    _, mats = cohort.rdr_grms()
+    return mats
+
+
+def _build_sumstats(cohort, a: dict):
+    t, _, c = a["trait"].partition(".")
+    return cohort.gwas(t, component=c or None, design=a.get("design", "population"),
+                       covariates=a.get("covariates"), pcs=int(a.get("pcs", 0)),
+                       sites=_sites(a.get("sites")), block_size=a.get("block_size"))
+
+
+def _build_ld_scores(cohort, a: dict):
+    return cohort.ld_scores(window_cm=float(a.get("window_cm", 1.0)),
+                            backend=a.get("backend", "auto"), sites=_sites(a.get("sites")),
+                            block_size=a.get("block_size"))
+
+
+def _build_ld_blocks(cohort, a: dict):
+    sites = _sites(a.pop("sites", None))
+    return cohort.ld_blocks(sites=sites, **a)
+
+
+_BUILDERS = {"grm": _build_grm, "sumstats": _build_sumstats, "ld_scores": _build_ld_scores,
+             "ld_blocks": _build_ld_blocks}
+
+
+# -- the store of a context --------------------------------------------------------------------
+
+def attach_records(ctx, store: RecordStore) -> RecordStore:
+    """Make ``store`` the records of ``ctx`` (and of the contexts restricted from it)."""
+    ctx._shared["record_store"] = store
+    return store
+
+
+def record_store(ctx) -> RecordStore:
+    """The records of a context: the one attached, else an empty store (inline specs only)."""
+    if "record_store" not in ctx._shared:
+        if ctx.pop is None:
+            raise MissingDataError("estimators need a Population, not a bare Pedigree")
+        ctx._shared["record_store"] = RecordStore(ctx.pop)
+    return ctx._shared["record_store"]
+
+
+class _Used:
+    """Which records an estimator read, for provenance."""
+
+    def __init__(self, ctx) -> None:
+        self.ctx, self.store, self.used = ctx, record_store(ctx), {}
+
+    def get(self, arg: str, ref):
+        name, _ = self.store.spec(ref)
+        rec = self.store.get(ref, self.ctx.ids)
+        self.used.setdefault(arg, []).append(
+            {"name": name, "digest": self.store.digest(ref, self.ctx.ids)})
+        return rec
+
+    def grms(self, refs) -> list:
+        if isinstance(refs, (str, Mapping)):
+            refs = [refs]
+        out, comps = [], []
+        for ref in refs:
+            _, spec = self.store.spec(ref)
+            if spec["kind"] != "grm":
+                raise ValueError(f"grms takes grm records; {ref!r} is a {spec['kind']} record")
+            rec = self.get("grms", ref)
+            comps.append(spec["args"].get("component", "snp"))
+            out.extend(rec if isinstance(rec, list) else [rec])
+        return out, comps
+
+    def one(self, arg: str, ref, kind: str):
+        _, spec = self.store.spec(ref)
+        if spec["kind"] != kind:
+            raise ValueError(f"{arg} takes a {kind} record; {ref!r} is a {spec['kind']} record")
+        return self.get(arg, ref)
+
+
+# -- estimators --------------------------------------------------------------------------------
+
+def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth):
+    from ..estimators._cohort import cohort_truth
+
+    if trait is None:
+        raise ValueError("an estimator needs trait=<name>")
+    mats, comps = used.grms(grms)
+    ind = mats[0].individuals
+    for g in mats:
+        if not np.array_equal(g.individuals, ind):
+            raise ValueError("the GRMs are on different individuals; they must come from one cohort")
+    if not np.isin(ind, ctx.ids).all():
+        raise ValueError("a GRM holds individuals outside the cohort the request is on")
+    coh = ctx.pop.cohort(idx=ind)
+    t, _, c = trait.partition(".")
+    y = coh.phenotype(t, c or None)
+    if np.isnan(y).any():
+        raise MissingDataError(f"{trait!r} is undefined for {int(np.isnan(y).sum())} members")
+    X = coh.design(covariates, pcs=int(pcs))
+    labels = [g.label for g in mats]
+    if truth is None:
+        truth = cohort_truth(coh, trait, tuple(dict.fromkeys(comps)), labels)
+    elif truth is False:
+        truth = None
+    return coh, y, mats, X, truth, comps
+
+
+def _finish(res, used: _Used, **diag):
+    res.diagnostics.update(diag)
+    res.diagnostics["records"] = used.used
+    return res
+
+
+@quantity("estimator.greml", needs=("values", "genotypes"), cost="heavy", rows=True,
+          records=("grms",))
+def greml(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, **options):
+    """REML variance components of the GRM records ``grms`` for ``trait`` (`estimators.greml`);
+    other options go to it (``solver``, ``max_iter``, ...)."""
+    from ..estimators import greml as fit
+
+    used = _Used(ctx)
+    coh, y, mats, X, truth, _ = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs, truth)
+    res = fit(y, mats, covariates=X, truth=truth, **options)
+    return _finish(res, used, trait=trait, n_cohort=int(coh.n))
+
+
+@quantity("estimator.he", needs=("values", "genotypes"), cost="heavy", rows=True,
+          records=("grms",))
+def he(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, **options):
+    """Haseman-Elston regression on the GRM records ``grms`` for ``trait`` (`estimators.he`)."""
+    from ..estimators import he as fit
+
+    used = _Used(ctx)
+    coh, y, mats, X, truth, _ = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs, truth)
+    res = fit(y, mats, covariates=X, truth=truth, **options)
+    return _finish(res, used, trait=trait, n_cohort=int(coh.n))
+
+
+def _h2_truth(ctx, trait, truth):
+    from ..estimators._cohort import cohort_truth
+
+    if truth is False:
+        return None
+    if truth is not None:
+        return truth
+    if trait is None:
+        return None
+    out = cohort_truth(ctx.pop.cohort(idx=ctx.ids), trait, ("snp",), ["snp"])
+    return None if out is None else {"h2": out["h2"]}
+
+
+@quantity("estimator.ldsc_h2", needs=("values", "genotypes"), cost="heavy", rows=True,
+          records=("sumstats", "ld", "weights"))
+def ldsc_h2(ctx, args, *, sumstats=None, ld=None, weights=None, truth=None, **options):
+    """SNP heritability by LD Score regression of the ``sumstats`` record against the ``ld``
+    (LD Scores) record (`estimators.ldsc_h2`)."""
+    from ..estimators import ldsc_h2 as fit
+
+    used = _Used(ctx)
+    ss = used.one("sumstats", sumstats, "sumstats")
+    ref = used.one("ld", ld, "ld_scores")
+    w = None if weights is None else used.one("weights", weights, "ld_scores")
+    res = fit(ss, ref, weights=w, truth=_h2_truth(ctx, ss.trait, truth), **options)
+    return _finish(res, used, trait=ss.trait)
+
+
+@quantity("estimator.ldsc_rg", needs=("values", "genotypes"), cost="heavy", rows=True,
+          records=("sumstats_1", "sumstats_2", "ld", "weights"))
+def ldsc_rg(ctx, args, *, sumstats_1=None, sumstats_2=None, ld=None, weights=None, truth=None,
+            **options):
+    """Genetic correlation by cross-trait LD Score regression (`estimators.ldsc_rg`)."""
+    from ..estimators import ldsc_rg as fit
+
+    used = _Used(ctx)
+    s1 = used.one("sumstats_1", sumstats_1, "sumstats")
+    s2 = used.one("sumstats_2", sumstats_2, "sumstats")
+    ref = used.one("ld", ld, "ld_scores")
+    w = None if weights is None else used.one("weights", weights, "ld_scores")
+    res = fit(s1, s2, ref, weights=w, truth=None if truth in (None, False) else truth, **options)
+    return _finish(res, used, traits=[s1.trait, s2.trait])
+
+
+@quantity("estimator.prscs", needs=("values", "genotypes"), cost="heavy", rows=True,
+          records=("sumstats", "ld_blocks"))
+def prscs(ctx, args, *, sumstats=None, ld_blocks=None, seed=None, truth=None, **options):
+    """PRS-CS shrinkage fit of the ``sumstats`` record on the ``ld_blocks`` record
+    (`estimators.prscs`); the rows are its global shrinkage ``phi`` and residual variance
+    ``sigma``. ``seed`` defaults to a draw from the population's ``estimator.prscs`` stream."""
+    from ..estimators import prscs as fit
+
+    used = _Used(ctx)
+    ss = used.one("sumstats", sumstats, "sumstats")
+    ld = used.one("ld_blocks", ld_blocks, "ld_blocks")
+    if seed is None:
+        seed = int(ctx.stream("estimator.prscs", int(ctx.ids.size)).integers(2 ** 31 - 1))
+    score = fit(ss, ld, seed=int(seed), truth=None if truth in (None, False) else truth, **options)
+    if isinstance(score, list):
+        raise ValueError("phi must be one value or None for a measurement row set")
+    res = score.result
+    if res is None:
+        raise ValueError("PRS-CS returned no parameter estimates")
+    return _finish(res, used, trait=ss.trait, seed=int(seed))
+
+
+# -- results -> rows ---------------------------------------------------------------------------
+
+def _num(x):
+    x = float(x)
+    return x if math.isfinite(x) else None
+
+
+def estimate_rows(result, *, id: str, quantity: Mapping, on: Mapping | None = None,
+                  tool: str | None = None) -> list[Measurement]:
+    """One `Measurement` per estimate of an `EstimateResult`, with the truth beside it.
+
+    ``id`` is ``<id>:<display name>``; ``quantity`` is the request (canonical dict form) that
+    produced the result. ``se_method`` is the method's own (``diagnostics["se"]`` when it
+    reports one, else ``"model"``); a missing standard error is ``None``. Everything a reader
+    needs to tell the rows apart is in ``provenance`` (module docstring).
+    """
+    diag = result.diagnostics
+    se_method = diag.get("se") if isinstance(diag.get("se"), str) else "model"
+    n_used = diag.get("n_used")
+    truth = result.truth or {}
+    out = []
+    for row in result.table():
+        t = truth.get(row.name)
+        z = None
+        if t is not None and math.isfinite(row.se) and row.se > 0 and math.isfinite(row.estimate):
+            z = (row.estimate - t) / row.se
+        prov = {"tool": tool or _tool(), "estimator": result.method, "param": row.param,
+                "label": row.label, "traits": list(row.traits), "name": row.name,
+                "truth": None if t is None else _num(t) if math.isfinite(t) else None,
+                "z": None if z is None else _num(z),
+                "records": diag.get("records", {}), "versions": dict(result.versions)}
+        if diag.get("converged") is not None:
+            prov["converged"] = bool(diag["converged"])
+        out.append(Measurement(
+            id=f"{id}:{row.name}", quantity=dict(quantity), value=_num(row.estimate),
+            on=dict(on or {}), se=_num(row.se), se_method=se_method,
+            n_units=None if n_used is None else int(n_used), provenance=prov))
+    return out
+
+
+def _tool() -> str:
+    from .. import __version__
+
+    return f"popstatgensim {__version__}"
+
+
+def measurements(ctx, id: str, q: dict, on: Mapping) -> list[Measurement]:
+    """Run the estimator named by the request ``q`` on ``ctx`` and return its rows (the
+    ``rows=True`` path of `quantities.evaluate`)."""
+    from .registry import FUNCTIONS
+
+    if on.get("generation") is not None:
+        raise ValueError("an estimator is requested on a cohort (on: {cohort: <name>}), not on "
+                         "generations")
+    f = FUNCTIONS[q["stat"]]
+    opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
+    result = f.fn(ctx, list(q["args"]), **opts)
+    return estimate_rows(result, id=id, quantity=q, on=on)
