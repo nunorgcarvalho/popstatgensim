@@ -116,7 +116,8 @@ def _check_tolerance(tol: Mapping[str, Any], where: str) -> dict[str, Any]:
     if "abs" not in tol and "rel" not in tol:
         raise JudgeError(f"{where}: a tolerance needs abs or rel")
     if "of" in tol and "rel" not in tol:
-        raise JudgeError(f"{where}: 'of' needs 'rel'")
+        raise JudgeError(f"{where}: 'of' needs 'rel' (write {{rel: r, of: expr}}); the compiler writes "
+                         f"{{of: expr}} alone as {{rel: zero.abs, of: expr}}")
     for k in ("abs", "rel"):
         if k in tol and not (isinstance(tol[k], (int, float)) and tol[k] >= 0):
             raise JudgeError(f"{where}: {k} must be a number >= 0, got {tol[k]!r}")

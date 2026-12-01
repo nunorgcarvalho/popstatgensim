@@ -757,6 +757,38 @@ def test_zero_abs_applies_directly_only_to_a_dimensionless_left_side():
         compile_plan(translation_with(zero_claim("var(g)")), tex(), **EVAL)
 
 
+def test_tolerance_of_alone_is_written_with_the_policy_zero_width():
+    def of_alone(t):
+        d = compile_plan(t, tex(), **EVAL)
+        row = items(d)
+        return row["zero-claim"]["tolerance"], row["Large-N"]["checks"]["derived"][0]["tolerance"]
+
+    t = translation()
+    t.claims.append(zero_claim("cov(x_m, x_p; by=site)", tolerance={"of": "p*q"}))
+    entry(t, "Large-N")["checks"]["derived"][0]["tolerance"] = {"of": "p*q"}
+    assert of_alone(t) == ({"of": "p*q", "rel": 0.01},) * 2
+    t.document["tolerance"] = {"zero": {"abs": 0.03}}
+    assert of_alone(t) == ({"of": "p*q", "rel": 0.03},) * 2
+
+
+def test_abs_with_of_is_a_compile_error():
+    t = translation()
+    t.claims.append(zero_claim("cov(x_m, x_p; by=site)", tolerance={"abs": 0.02, "of": "p*q"}))
+    assert "write {rel: 0.02, of: p*q}" in zero_messages(t)
+    with pytest.raises(CompileError, match=r"write \{rel: 0.02, of: p\*q\}"):
+        compile_plan(t, tex(), **EVAL)
+
+
+def test_of_alone_on_a_non_zero_check_is_refused_and_rel_of_is_kept():
+    t = translation()
+    c = zero_claim("var(g)", tolerance={"of": "p*q"})
+    c["rhs"] = {"expr": "1"}
+    t.claims.append(c)
+    assert "allowed only on a predicted-zero check" in zero_messages(t)
+    c["tolerance"] = {"rel": 0.02, "of": "p*q"}
+    assert zero_messages(t) == ""
+
+
 def translation_with(c):
     t = translation()
     t.claims.append(c)
