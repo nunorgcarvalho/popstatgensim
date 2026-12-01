@@ -789,7 +789,19 @@ demes), `aggregate` says how to judge them:
 Regression is the powerful form for per-site claims, where each site is noisy and the claim is
 that thousands of them fall on a line (result R52 of the psgw inventory is stated that way).
 The regressor is a realized quantity, so ordinary least squares is right and no
-errors-in-variables correction applies (D-0025).
+errors-in-variables correction applies (D-0025), **provided the left side is built from the
+same realization**: the right side made of parameters (`beta`, `p`, the spec), or of the very
+statistics the left side contains. When the two sides are different measured statistics with
+independent sampling noise (a quantity pooled over both alleles against the same quantity from
+the maternal allele alone), the slope is pulled below 1 by the share of noise in the regressor,
+and since that share depends on the ratio of sites to individuals it does not shrink when both
+grow together. The judge therefore protects itself: when both sides of a regression contain
+statistics over the labels that are not the same requests, it also fits the reverse regression
+and reports the product of the two slopes (the squared correlation); two slopes below 1 whose
+product is below 1 are the signature of noise on both sides, and the result carries the flag
+`attenuation_risk` and is `inconclusive`, never `violated`, on the strength of the slope
+alone. An entry for such a claim says in its note which side is exact, or is rewritten so
+that one is.
 
 **Conditional claims** (`E[y_i y_j | Theta_ij] ≈ V_A pi_ij`) are judged by a regression that
 runs inside the quantity engine, because unit-level values never leave it (section 8). The
