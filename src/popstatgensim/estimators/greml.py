@@ -37,7 +37,7 @@ absent.
 from __future__ import annotations
 
 import time
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
@@ -45,6 +45,9 @@ from ..cohort.records import GRM
 from ._falconer import falconer
 from ._inputs import check_name, grm_inputs
 from .result import EstimateResult
+
+if TYPE_CHECKING:
+    from ..cohort import Cohort
 
 __all__ = ["greml", "GremlSession", "GREML_DEFAULTS"]
 
@@ -92,7 +95,7 @@ def _partition_set(fg, grms, mats, labels, snp_counts, n_threads):
 # greml
 # --------------------------------------------------------------------------------------------
 def greml(
-    y: np.ndarray,
+    y: np.ndarray | Cohort,
     grms: Any,
     *,
     covariates: np.ndarray | None = None,

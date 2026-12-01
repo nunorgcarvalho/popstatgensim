@@ -40,13 +40,16 @@ from __future__ import annotations
 
 import math
 import time
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
 from ..cohort.records import LDScores, SumStats, intersect
 from ._falconer import falconer
 from .result import EstimateResult
+
+if TYPE_CHECKING:
+    from ..cohort import Cohort
 
 __all__ = ["ld_scores", "ldsc_h2", "ldsc_rg"]
 
@@ -264,8 +267,8 @@ def _diag_common(ref, M, convention, raw) -> dict:
 
 
 def ldsc_h2(
-    sumstats: SumStats,
-    ld: LDScores,
+    sumstats: SumStats | Cohort,
+    ld: LDScores | str,
     *,
     reference: Any = None,
     window_cm: float = 1.0,
@@ -357,9 +360,9 @@ def ldsc_h2(
 
 
 def ldsc_rg(
-    sumstats_1: SumStats,
-    sumstats_2: SumStats,
-    ld: LDScores,
+    sumstats_1: SumStats | Cohort,
+    sumstats_2: SumStats | str,
+    ld: LDScores | str,
     *,
     reference: Any = None,
     window_cm: float = 1.0,

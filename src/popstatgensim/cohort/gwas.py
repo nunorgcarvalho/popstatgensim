@@ -30,6 +30,7 @@ regressor has no variation left after reduction get NaN.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from typing import Any
 
 import numpy as np
 
@@ -228,7 +229,7 @@ def gwas_arrays(view, y, *, covariates=None, design: str = "population", family=
 
 
 def gwas(view, y, *, covariates=None, design: str = "population", family=None, mother=None,
-         father=None, trait=None, block_size: int | None = None):
+         father=None, trait=None, block_size: int | None = None) -> Any:
     """Per-site association statistics, one streaming pass over the genotypes.
 
     Parameters

@@ -27,7 +27,7 @@ of all variance components) and ``h2`` (sum over the GRMs).
 
 from __future__ import annotations
 
-from typing import Any, Mapping, Sequence
+from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
@@ -35,11 +35,14 @@ from ._falconer import falconer
 from ._inputs import grm_inputs
 from .result import EstimateResult
 
+if TYPE_CHECKING:
+    from ..cohort import Cohort
+
 __all__ = ["he"]
 
 
 def he(
-    y: np.ndarray,
+    y: np.ndarray | Cohort,
     grms: Any,
     *,
     covariates: np.ndarray | None = None,
