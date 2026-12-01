@@ -284,7 +284,13 @@ an override to a completed spec would leave resolved values stale (a causal coun
 from a fraction, after the number of sites changed).
 
 **Draws below the population.** The study has one top-level field
-`draws: {traits: 0, cohort: 0}`, so that each kind has a single path for its replicate index.
+`draws: {founders: 0, traits: 0, cohort: 0}`, so that each kind has a single path for its
+replicate index. `draws.founders = r` keys the founders' random stream: the population is
+simulated again with the `r`-th draw of founder alleles. Because psgs's streams are
+independent by name, the pedigree and every transmission record are then identical to those of
+draw 0 whenever nothing genetic drives mating or fertility (a tested invariant), which is what
+"redrawing the founder alleles with the transmissions held fixed" means; a study that asks for
+a founder draw while a trait drives mating is refused.
 `draws.traits = r` gives every trait of the `traits` node its `r`-th effect draw on the same
 genomes (0 is the draw the trait would have had if declared at construction);
 `draws.cohort = r` gives every sampled cohort its `r`-th sample. The index is combined with
@@ -382,6 +388,10 @@ A variable is a named value per unit. The unit decides which index sets it can b
   stated order (section 3.3). On an individual, `v[mother]` and `v[father]` read the parents'
   value: `var(g - 0.5*g[mother] - 0.5*g[father])` is the segregation variance, and
   `slope(x_m ~ x_m[mother] + x_p[mother]; by=site)` is the regression of result R8.
+  Accessors nest (`g[mother(father)]` is the paternal grandmother's value) and, in a pair
+  statistic, apply to a member (`f_hat[mother(i)]`). A pair variable can be read for a named
+  pair of relatives of the unit: `Theta_hat[mother, father]` is the kinship of an individual's
+  parents, `Theta_hat[mother(i), father(i)]` that of the parents of member `i`.
 - **Traits.** A request names its trait (`trait: y`); in a multi-trait expression a variable is
   qualified (`edu.g`).
 - **Each variable declares what it needs**: trait values, genotypes, haplotypes, founder origin,
@@ -1182,9 +1192,9 @@ A claim quotes the document's LaTeX:
    the moment operators `\E[...]`, `\Var[...]`, `\Cov[...,...]`, `\Corr[...,...]`, with
    `\mid` for conditioning.
 3. **Moment operators become statistics.** `\Var[\,g_i\,]` is `var(g)`; `\Cov[g_i, e_j]` with
-   `for: {(i, j): full_siblings}` is `cov(g[i], e[j]; pairs=full_siblings)`; the roles `m` and
-   `p` on two individuals mean `pairs=mates`. `\E[a \mid b] = c` becomes a conditional claim
-   (section 4.3).
+   `for: {(i, j): full_siblings}` is `cov(g[i], e[j]; pairs=full_siblings)`. No letter
+   implies a relation: a pair of mates is `for: {'(m, p)': mates}` (section 5.8).
+   `\E[a \mid b] = c` becomes a conditional claim (section 4.3).
 4. **The result is an expression tree** (`checks/core/expr.py`): numbers, symbols with their
    indices, operations, sums, statistics. It is stored in the compiled plan as JSON. psgs
    evaluates it on labeled arrays from the measurement records; pathMgr converts it to sympy.
@@ -1471,6 +1481,67 @@ are applied. The types come from `for`: **sampled units** are individuals and pa
 - An identity over units is how the `self` method runs, and how exact pedigree claims run on
   the pairs of a relation. Its requests reduce inside the quantity engine, so no value of an
   individual or a pair is exported.
+
+**Letters are bound, never implied.** An individual letter in a claim is one of: a unit letter
+bound by `for` (`i: individuals`, or the two letters of a pair, whatever they are:
+`'(m, p)': mates`, `'(m, o)': mother_offspring`); a relative of the unit declared in the
+claim's `individuals` map (`individuals: {m: 'm(i)', p: 'p(i)'}` for the parents of a pair of
+siblings); or an accessor written in the equation itself (`m(i)`, `u(i)`). A symbol with two
+individual slots filled by two relatives is the pair variable of that pair
+(`\widehat\Theta_{mp}` with the map above is `Theta_hat[mother(i), father(i)]`). An individual
+letter that is none of these is a compile error; no letter means "mates" or anything else by
+itself.
+
+**Sites as units.** Sites are labels unless a moment operator reduces over them, which it does
+when its argument involves no individual and no pair. They are then the claim's units, and
+the forms apply unchanged: `\E[\beta_k^2 \mid p_k] = \sigma_\beta^2 [2 p_k q_k]^{-1}` with
+`for: {k: sites}` is a conditional claim over sites, `slope(beta**2 ~ (2*p*q)**(-1);
+over=sites)` with scale `\sigma_\beta^2`. The claim option `sites:` (`all`, `causal`, a named
+mask) says which sites.
+
+**Moments over an ensemble.** Some of the document's moments average neither over people nor
+over sites but over redraws: over effect sizes with the genotypes held fixed
+(`\E[V_A]`, `\Var[V_A \mid \bX]`, `\E[g_i g_j \mid \bX]`), or over founder alleles with the
+transmissions held fixed (`\Cov[\cdot \mid \Tinfo]`). A claim says so with
+`replicate_level: traits | founders | population` (default `population`, the ordinary
+replicates):
+
+- The claim's **outermost** moment operators are then moments over the draws of that level;
+  operators inside them reduce over units as usual. The scenario supplies the draws through its
+  replicate counts per level (`replicates: {population: 3, traits: 100}`), which the engine
+  turns into studies that differ only in `draws.traits` or `draws.founders` (section 2.3).
+- **A population-level argument** (`V_A`, itself a variance over individuals): each draw gives
+  one number; the ensemble mean or variance is computed by the judge over the draws of one
+  population, and populations are the replicates. With a single population the standard error
+  of an ensemble mean is the spread over its draws; an ensemble variance from one population
+  has no standard error and is `inconclusive` unless the scenario has several populations.
+- **A unit-level argument** (`\E[g_i g_j \mid \bX]`, one value per pair): the mean over draws
+  for each pair cannot be formed, because unit-level values never leave a draw. It is not
+  needed: the other side is fixed across the draws, a regression coefficient is linear in the
+  response, so the claim is judged as a conditional claim **within each draw**, and the
+  coefficients are averaged over the draws. The side carrying the operator supplies the
+  response, the other side the regressor. The compiler checks that the regressor does not
+  depend on what is redrawn (no effect size at level `traits`, no allele at level `founders`).
+- An ensemble covariance or variance of unit-level arguments is taken as the ensemble mean of
+  their product, which is right when the arguments are centered; symbols say so with
+  `centered: true` in the symbol table (the document defines `x`, `g`, `e`, `y` centered), and
+  the compiler refuses the form otherwise. So
+  `\Theta^{(uv)}_{ijk} = \Cov[\mathring{x}^{(u)}_{ik}, \mathring{x}^{(v)}_{jk} \mid \Tinfo] / (p_k q_k)`
+  regresses, within each founder draw, `x_u[i]*x_v[j]` on `p*q*Theta_uv` (slope 1).
+- A line of a derivation whose only content is that an expectation is linear (a double sum
+  over sites of `\E[\beta_k \beta_{k'} \mid \cdot]` that does not separate) is not given a
+  quantity: its entry is `status: skip`, naming the lines before and after it that carry the
+  checkable content.
+
+**Where each leaf is measured.** In order of precedence: the claim's `on_symbol` map
+(`on_symbol: {V_A: {generation: t}}`), the symbol's own `on` in the symbol table, the claim's
+`on`. Operators and other leaves without an `on` of their own take the claim's, and
+individual-level symbols inside an operator are measured on the operator's units. A generation
+in any `on` may be an expression in the claim's generation letter (`t`, `t+1`, `t-1`), in
+document time. So for a covariance between mother and offspring in terms of the parents'
+variances: `for: {'(m, o)': mother_offspring, t: generations}`, `on: {generation: 't+1'}` for
+the pair (a pair is dated by its younger member), while `V_A`, `V_Y` and `rho_y` keep the
+symbol table's `on: {generation: t}`.
 
 ## 6. simmgr's job graph **[contract]**
 
