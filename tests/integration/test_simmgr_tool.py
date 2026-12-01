@@ -508,3 +508,46 @@ def test_a_written_sheet_of_founder_redraw_studies_expands_from_the_file(simmgr,
     assert r.returncode == 0, r.stdout + r.stderr
     for s in studies:
         assert s["digest"] in r.stdout
+
+
+# -- the tool's version (recorded by simmgr in each completion marker) ----------------------------
+
+def test_the_tool_has_a_version_of_the_package_and_the_source_commit():
+    import popstatgensim
+    from popstatgensim.integration.simmgr import source_version
+
+    assert tool.version == source_version() and tool.version.startswith(popstatgensim.__version__)
+    here = Path(__file__).resolve()
+    if (here.parents[2] / ".git").exists():       # a checkout (a worktree has a .git file)
+        assert "+g" in tool.version
+    # the protocol reads it as an attribute: simmgr's noderun.tool_version
+    assert isinstance(tool.version, str)
+
+
+def test_source_version_follows_the_commit_and_marks_edits(tmp_path):
+    import subprocess
+
+    import popstatgensim
+    from popstatgensim.integration.simmgr import source_version
+
+    repo = tmp_path / "r"
+    (repo / "src" / "popstatgensim").mkdir(parents=True)
+    (repo / "src" / "popstatgensim" / "m.py").write_text("x = 1\n")
+
+    def git(*a):
+        subprocess.run(["git", "-C", str(repo), "-c", "user.name=t", "-c", "user.email=t@t", *a],
+                       check=True, capture_output=True)
+
+    git("init", "-q")
+    git("add", "-A")
+    git("commit", "-qm", "one")
+    head = subprocess.run(["git", "-C", str(repo), "rev-parse", "--short=10", "HEAD"],
+                          capture_output=True, text=True, check=True).stdout.strip()
+    v = source_version(repo / "src" / "popstatgensim")
+    assert v == f"{popstatgensim.__version__}+g{head}"
+    (repo / "src" / "popstatgensim" / "m.py").write_text("x = 2\n")
+    assert source_version(repo / "src" / "popstatgensim") == f"{v}.dirty"
+    git("commit", "-qam", "two")
+    assert source_version(repo / "src" / "popstatgensim") not in (v, f"{v}.dirty")
+    # not a checkout of this package: the package version alone
+    assert source_version(tmp_path) == popstatgensim.__version__

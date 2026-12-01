@@ -44,6 +44,9 @@ The study's optional ``exports`` section (a list of ``{cohort, traits, options}`
 `plan` into ``export`` nodes; the retention counts what they read, and the complete spec of a
 study without it is unchanged.
 
+The tool has a ``version`` (`source_version`): the package version and the git commit of the imported
+source. simmgr records it in every completion marker and reports done nodes built by another one.
+
 Artifacts never store absolute paths (simmgr builds them in a different directory from where
 they end up). ``run`` returns a small summary that simmgr keeps in the completion marker.
 """
@@ -87,6 +90,38 @@ def _tool_name() -> str:
     from .. import __version__
 
     return f"popstatgensim {__version__}"
+
+
+_SOURCE_VERSION: str | None = None
+
+
+def source_version(source: str | Path | None = None) -> str:
+    """The version of the code that builds artifacts: the package version, and when the imported
+    source is a git checkout, ``+g<short commit>`` (``.dirty`` when tracked files differ from it).
+
+    simmgr stores it in each completion marker (``tool_version``) and tells you about done nodes
+    that another version built; an installed copy without git gives the package version alone.
+    ``source`` is a directory inside the checkout (default: this package)."""
+    import subprocess
+
+    from .. import __version__
+
+    here = Path(source) if source is not None else Path(__file__).resolve().parent
+
+    def git(*args: str) -> str | None:
+        try:
+            out = subprocess.run(["git", "-C", str(here), *args], capture_output=True, text=True,
+                                 timeout=20, check=False)
+        except (OSError, subprocess.SubprocessError):
+            return None
+        return out.stdout.strip() if out.returncode == 0 else None
+
+    top = git("rev-parse", "--show-toplevel")
+    commit = git("rev-parse", "--short=10", "HEAD")
+    if not top or not commit or not (Path(top) / "src" / "popstatgensim").is_dir():
+        return str(__version__)  # not a checkout of this package (or git is missing)
+    dirty = git("status", "--porcelain", "--untracked-files=no", "--", ":/src")
+    return f"{__version__}+g{commit}" + (".dirty" if dirty else "")
 
 
 # -- artifact helpers ---------------------------------------------------------------------------
@@ -296,6 +331,14 @@ class PsgsTool:
     """The simmgr tool protocol for popstatgensim (see the module notes)."""
 
     name = "popstatgensim"
+
+    @property
+    def version(self) -> str:
+        """Package version and git commit of the imported source (`source_version`), computed once."""
+        global _SOURCE_VERSION
+        if _SOURCE_VERSION is None:
+            _SOURCE_VERSION = source_version()
+        return _SOURCE_VERSION
 
     # -- protocol: kinds, complete, plan -----------------------------------------------------
 
