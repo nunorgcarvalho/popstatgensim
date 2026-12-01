@@ -3,16 +3,21 @@
 Integration design sections 4.1 to 4.6. A check never simulates: the engine turns a compiled plan
 (``psgs.plan/1``, see `checks.core.plan`) into **requirements** (one study spec per simulation
 scenario and replicate, holding every quantity any check there needs, plus one per sweep value
-and replicate), hands them to an **executor** (`checks.executors`), and **judges** the
-measurement records with the pure rules of `checks.core.judge`.
+and replicate; a study that serves several of these is listed once, with its **roles**), hands
+them to an **executor** (`checks.executors`), and **judges** the measurement records with the
+pure rules of `checks.core.judge`. The requirements file (``psgs.requirements/1``) names the
+plan's digest and, per study, its digest (the full sha256 of its canonical complete spec, which is
+``provenance["study"]`` of its records), its spec and its roles ``{scenario, replicate, sweep:
+{check, value} | null}``. A measurement's id is a short digest of its canonical request and its
+``on``, not of the check that asked, so checks and tools share measurements.
 
 ::
 
     from popstatgensim.checks import engine
     run = engine.Engine(plan_dict, profile="toy")
     studies = run.requirements()                     # what to simulate (check plan)
-    records = LocalExecutor().run([s.spec for s in studies])
-    results = run.judge(records)                     # result records (check judge)
+    out = LocalExecutor().run([s.spec for s in studies])     # .records and .errors
+    results = run.judge(out, studies)                # result records (check judge)
     results = engine.Engine(plan_dict).run()         # all three, with the local executor
 
 What is judged, per simulation scenario ``S`` of the plan
@@ -49,13 +54,26 @@ requests (`quantities`):
   (``N_e``) when one is registered, and a variable of individuals or pairs otherwise.
 - a ``stat`` or ``call`` (the plain text route, ``{expr: 'mean(Theta_hat; pairs=mates)'}``) is
   sent as written, measured ``on`` the check's ``on`` option (default `DEFAULT_ON`, the latest
-  generation; a study's measurement must name a generation or a cohort). Its
+  generation; a study's measurement must name a generation or a cohort). The generation of a
+  pair statistic is its members' (of ``j``, the younger, when they differ), which is the
+  quantity API's rule.
+- a symbol bound to both ``psgs`` and ``spec`` uses ``psgs``; the spec's value is reported as
+  ``nominal`` in the rows. Its
   option ``select=<label>`` is the engine's: it keeps one label of a record indexed by a
   function's components (``hw_departure``'s ``mean_a_kk``) and is not sent.
 
-Leaves are evaluated per replicate on labeled arrays (`expr.evaluate`); labels a record has as
-NaN (a generation with no mate pairs) are dropped, and the two sides are judged on the labels
-they share in every replicate. With one replicate the within-run standard errors of the leaves
+**Document time.** Everything on the translation side (a symbol's ``on: {generation: 0}``, index
+bindings ``t = 0`` and ``t+1``, the ``generations`` option, the labels of a table) is document
+time ``t``. A scenario's ``generation_origin`` gives ``t0`` (`Engine.origin`: ``{generation: g}`` is
+``g``, ``{phase: k}`` is the number of generations of the phases before ``k``), the engine asks
+the executor for generation ``t + t0``, and converts the labels of a record back (``t = g - t0``).
+Records keep the absolute labels; a table row shows ``t`` and keeps ``generation`` (absolute).
+
+Leaves are evaluated per replicate on labeled arrays (`expr.evaluate`). Labels a record gives
+no units (value null, or ``n_units`` 0: a generation with no mate pairs) are dropped from the
+judging with one message listing them; a check all of whose labels have no units is an ``error``
+naming the request and the generation. The two sides are judged on the labels they share in
+every replicate. With one replicate the within-run standard errors of the leaves
 are propagated to first order (independent leaves, no index sums); otherwise the judge uses the
 spread across replicates (D-0015).
 
@@ -64,8 +82,8 @@ Options of a check (claims: ``options``; assumption derived checks: the entry's 
 measurement's ``on``, for statistic leaves), ``min`` (sign and inequality claims),
 ``error_scale`` (an expression measured and reported beside the deviation), ``replicates``
 (raises the scenario's count), ``generations`` (a list, or ``{from, to}``: the generation
-labels a claim over ``for: {t: generations}`` is judged at; labels are the population's
-absolute generations), ``mode: conditional`` with ``also`` and the index set options
+labels a claim over ``for: {t: generations}`` is judged at; labels are document time),
+``mode: conditional`` with ``also`` and the index set options
 (``pairs`` and so on) for conditional claims.
 
 Conditional claims (``mode: conditional``, or a left side ``E[a | b]``): the left side ``a`` is a
@@ -91,16 +109,23 @@ claim's ``except_pairs`` leaves in force. The structural verdict used for a clai
 
 Records
 -------
-Every result is a `CheckResult` (section 4.6). Its ``tolerance`` is the tolerance used plus
-``band``, the half-width it came to (a list over labels when indexed); ``table`` holds one row
-per label (or coefficient, or sweep point) with the deviation, its standard error, interval,
-verdict and, for claims indexed by relation, the row's ``rests_on`` and ``diagnosis``; an
-inconclusive result says in ``messages`` and in each row's ``replicates_needed`` roughly how many
-replicates would resolve it. A sensitivity record's ``figure`` (``kind: sweep``) holds, per
-target, the curve and ``trips_between``, ``trips_at``, ``margin``, ``own`` and ``own_verdict``.
+Every result is a `CheckResult` (section 4.6). Its ``tolerance`` is only the rule applied
+(`judge.resolve_tolerance`); ``band`` is the half-width it came to (a list over labels when
+indexed); ``error_scale`` the measured expected error of an approximation; ``table`` holds one
+row per label (or coefficient, or sweep point) with the deviation, its standard error, interval,
+band, verdict, ``replicates_needed`` and, for claims indexed by relation, the row's ``rests_on``
+and ``diagnosis`` (a row of a generation-indexed claim also has ``generation``, and ``nominal``
+when a symbol is bound to the spec too); an inconclusive result gives ``replicates_needed``, the
+largest of its rows'. A structural result lists its reasons in ``because``. A sensitivity record's
+``sweep`` holds the parameter, driver, own value and, per target, ``own_verdict``,
+``trips_between``, ``trips_at``, ``trips_at_driver``, ``margin`` and the ``curve``; its
+``figure`` (``kind: sweep``) holds only the points to draw. An executor's missing answer is
+``error`` (an error line for the request) or ``not_run`` (neither a record nor an error line).
 ``provenance.studies`` lists the digests of the studies judged.
 
-Statuses (`judge.assumption_status`) and diagnoses (`judge.diagnose`) are the judge's rules.
+Statuses (`judge.assumption_status`) and diagnoses (`judge.diagnose`) are the judge's rules. When
+the spec guarantees an assumption and a measured check of it is violated, the records carry the
+flag ``structural_measured_conflict`` (the report lists it with the discrepancies).
 `exit_status` is the exit code of ``check run`` and ``check judge`` (section 4.6).
 """
 

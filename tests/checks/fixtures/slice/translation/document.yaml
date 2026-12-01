@@ -1,0 +1,3 @@
+# The vertical slice as a translation: the plan of fixtures/slice_plan.json, compiled from slice.tex.
+tex: ../slice.tex
+conventions: {breaks: revokes, well_behaved_scope: document}
