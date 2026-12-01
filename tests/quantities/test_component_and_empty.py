@@ -121,7 +121,7 @@ def test_nan_with_units_stays_a_nan_string(pop):
 
 def test_registered_functions_declare_whether_their_outputs_are_unitless():
     assert Q.FUNCTIONS["N_e"].dimensionless is False                     # the default
-    unitless = {"T_mismatch", "x_perp_corr", "estimator.ldsc_h2", "estimator.ldsc_rg"}
+    unitless = {"T_mismatch", "x_perp_corr", "kappa", "estimator.ldsc_h2", "estimator.ldsc_rg"}
     assert {n for n, f in Q.FUNCTIONS.items() if f.dimensionless} == unitless
     from popstatgensim.quantities.registry import quantity
 

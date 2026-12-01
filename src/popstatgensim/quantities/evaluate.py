@@ -37,7 +37,9 @@ import numpy as np
 from ..checks.core.records import Estimate, Measurement
 from . import site
 from .context import QuantityContext
-from .grammar import PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format, parse
+from . import origins
+from .grammar import (ORIGIN_ROLES, PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format,
+                      parse, role_paths)
 from .registry import FUNCTIONS
 from .statistics import check_arity, compute, output_labels
 from .units import individual_units, pair_units
@@ -62,6 +64,7 @@ class _Result:
     def __init__(self, levels: list[str]) -> None:
         self.levels = levels
         self.rows: list[tuple[tuple, Estimate]] = []
+        self.pairs_by_relation: dict | None = None     # pool=true: pairs per relation
 
 
 def _no_units(e: Estimate) -> Estimate:
@@ -97,35 +100,67 @@ class _Frame:
         ctx, u, opts = self.ctx, self.units, self.options
         trait = ref.trait if ref.trait is not None else opts.get("trait")
         v = VARIABLES.get(ref.name)
+        paths = role_paths(ref.role)
+        if any(c in ORIGIN_ROLES for p in paths for c in p):
+            raise ValueError(f"{ref.text()}: the origin letter needs a request that "
+                             "enumerates it (a variable named with it, such as x_u)")
         if u.kind == "pair":
             if ref.role is None:
                 if v is None or v.unit != "pair":
                     raise ValueError(f"in a pair statistic an individual variable needs a role: "
                                      f"{ref.text()}[i] or {ref.text()}[j]")
                 return np.asarray(v.fn(ctx, self.A, self.B, u.relation, opts), dtype=np.float64)
-            if ref.role in PARENT_ROLES:
-                raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j")
+            if ref.role not in PAIR_ROLES:
+                raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j (paths "
+                                 "such as mother.mother and v[a, b] are for individual statistics)")
             return resolve_individual(ctx, ref.name, trait, self.A if ref.role == "i" else self.B, opts)
-        if ref.role in PAIR_ROLES:
+        if any(p[0] in PAIR_ROLES for p in paths):
             raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
+        if len(paths) == 2:                    # a pair variable of two named relatives
+            if v is None or v.unit != "pair" or is_data_name(ctx, ref.name, trait):
+                raise ValueError(f"{ref.text()}: two roles are for a pair variable "
+                                 "(Theta_hat[mother, father])")
+            a, b = (self.roles[".".join(p)] for p in paths)
+            return np.asarray(v.fn(ctx, a, b, None, opts), dtype=np.float64)
         if v is not None and v.unit == "pair" and not is_data_name(ctx, ref.name, trait):
-            raise ValueError(f"{ref.name!r} is a pair variable: it needs pairs=<relation>")
-        ids = self.roles[ref.role]
+            raise ValueError(f"{ref.name!r} is a pair variable: it needs pairs=<relation>, or "
+                             "two roles for relatives (Theta_hat[mother, father])")
+        ids = self.roles[".".join(paths[0]) if paths else None]
         return resolve_individual(ctx, ref.name, trait, ids, opts)
+
+    def _ancestor(self, ids, path):
+        """The relative at ``path`` (``("mother", "father")``: the mother's father) of each id,
+        -1 where a link is not recorded."""
+        ped = self.ctx.pedigree
+        cur = np.asarray(ids, dtype=np.int64)
+        for step in path:
+            col = ped.mother if step == "mother" else ped.father
+            nxt = np.full(cur.shape, -1, dtype=np.int64)
+            ok = cur >= 0
+            nxt[ok] = col[cur[ok]]
+            cur = nxt
+        return cur
+
+    def reduce_sites(self, kind: str, inner) -> np.ndarray:
+        """``sum_sites`` / ``mean_sites`` of ``inner`` for the rows (see `site.reduce_sites`)."""
+        key = ("__reduce__", kind, inner.text)
+        if key not in self.cache:
+            self.cache[key] = site.reduce_sites(self.ctx, self, kind, inner, self.options)
+        return self.cache[key]
 
     def build(self, refs, symmetrize: bool) -> None:
         ctx, u = self.ctx, self.units
         if u.kind == "individual":
             ids = u.ids
-            used = {r.role for r in refs} & set(PARENT_ROLES)
-            par = ctx.parents(ids)
-            if used:
-                ok = np.ones(ids.size, dtype=bool)
-                for k, role in enumerate(PARENT_ROLES):
-                    if role in used:
-                        ok &= par[:, k] >= 0
-                ids, par = ids[ok], par[ok]
-            self.roles = {None: ids, "mother": par[:, 0], "father": par[:, 1]}
+            paths = {p for r in refs for p in role_paths(r.role) if p[0] in PARENT_ROLES}
+            if any(VARIABLES.get(r.name) is not None and VARIABLES[r.name].parents for r in refs):
+                paths |= {("mother",), ("father",)}
+            anc = {p: self._ancestor(ids, p) for p in paths}
+            ok = np.ones(ids.size, dtype=bool)
+            for a in anc.values():
+                ok &= a >= 0
+            ids = ids[ok]
+            self.roles = {None: ids, **{".".join(p): a[ok] for p, a in anc.items()}}
             self.unit_id = np.arange(ids.size)
             self.groups = ctx.birth_group(ids)
             self.n_rows = ids.size
@@ -149,7 +184,7 @@ def _exact(refs, units) -> bool:
     return all(VARIABLES.get(r.name) is not None and VARIABLES[r.name].exact for r in refs)
 
 
-def _algebra(ctx, q: dict) -> _Result:
+def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
     stat = q["stat"]
     if "component" in q:
         raise ValueError(f"component= selects one output of a function with several; {stat} is "
@@ -157,6 +192,13 @@ def _algebra(ctx, q: dict) -> _Result:
     args = [Expr(a) for a in q["args"]]
     check_arity(stat, len(args))
     opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
+    if origin:
+        opts["_origin"] = origin                      # read by Theta_uv and IBS_uv (origins)
+    if stat == "each" and "over" not in opts:
+        raise ValueError("each returns one value per unit and is allowed only where the units are "
+                         "not people: each(expr; over=sites). It is refused over individuals and "
+                         "pairs, so that no unit-level value of a person or a pair leaves the "
+                         "engine")
     where = Expr(opts["where"]) if "where" in opts else None
     by = Expr(opts["by"]) if "by" in opts else None
     by_site = by is not None and by.text == "site"
@@ -172,7 +214,7 @@ def _algebra(ctx, q: dict) -> _Result:
     if "pairs" in opts:
         unit_sets, rel_level = pair_units(ctx, opts["pairs"], opts)
     else:
-        for k in ("members", "symmetrize", "n_pairs", "depth", "seed_key"):
+        for k in ("pool", "members", "symmetrize", "n_pairs", "depth", "seed_key"):
             if k in opts:
                 raise ValueError(f"option {k!r} applies to pair statistics (pairs=...)")
         unit_sets, rel_level = [individual_units(ctx)], False
@@ -182,12 +224,15 @@ def _algebra(ctx, q: dict) -> _Result:
     levels = (["relation"] if rel_level else []) + ([by.text] if by else []) \
         + (["coefficient"] if out_labels else [])
     res = _Result(levels)
-    bad = next((r for r in refs if VARIABLES.get(r.name) is not None
+    outer = [r for e in exprs for r in e.outer_refs]
+    bad = next((r for r in outer if VARIABLES.get(r.name) is not None
                 and VARIABLES[r.name].unit in SITE_UNITS), None)
     if bad is not None and not by_site:
         raise ValueError(f"{bad.text()} is a {VARIABLES[bad.name].unit}-level variable: ask for one "
                          "value per site with by=site, or use over=sites")
     for units in unit_sets:
+        if units.counts is not None:
+            res.pairs_by_relation = units.counts
         frame = _Frame(ctx, units, opts)
         frame.build(refs, bool(opts.get("symmetrize", True)))
         n = frame.n_rows
@@ -202,12 +247,13 @@ def _algebra(ctx, q: dict) -> _Result:
                 ctx, frame, stat, args, where, refs, opts, method, p, out_labels,
                 ((units.label,) if rel_level else ())))
             continue
-        Z = (np.column_stack([np.broadcast_to(a.evaluate(frame.resolve), (n,)) for a in args])
+        red = frame.reduce_sites
+        Z = (np.column_stack([np.broadcast_to(a.evaluate(frame.resolve, red), (n,)) for a in args])
              if args else np.zeros((n, 0)))
         keep = np.ones(n, dtype=bool)
         if where is not None:
-            keep = np.broadcast_to(where.evaluate(frame.resolve), (n,)) != 0
-        by_vals = (np.broadcast_to(by.evaluate(frame.resolve), (n,)) if by is not None else None)
+            keep = np.broadcast_to(where.evaluate(frame.resolve, red), (n,)) != 0
+        by_vals = (np.broadcast_to(by.evaluate(frame.resolve, red), (n,)) if by is not None else None)
         if by_vals is not None:
             if np.isnan(by_vals[keep]).any():
                 raise ValueError(f"by={by.text} is undefined for some units")
@@ -249,9 +295,24 @@ def _function(ctx, q: dict) -> _Result:
     return res
 
 
+def _enumerated(ctx, q: dict, letters: tuple[str, ...]) -> _Result:
+    """An algebra request with origin letters: one evaluation per assignment of the letters over
+    ``m`` and ``p``, the rows joined under the index levels ``origin`` (one letter) or
+    ``origin_u`` and ``origin_v`` (`quantities.origins`)."""
+    res = None
+    for labels, assign, q2 in origins.expand(q, letters):
+        part = _algebra(ctx, q2, assign)
+        if res is None:
+            res = _Result(origins.origin_levels(letters) + part.levels)
+            res.pairs_by_relation = part.pairs_by_relation
+        res.rows.extend((labels + lab, e) for lab, e in part.rows)
+    return res
+
+
 def _evaluate_one(ctx, q: dict) -> _Result:
     if q["stat"] in STATISTICS:
-        return _algebra(ctx, q)
+        letters = origins.request_letters(q)
+        return _enumerated(ctx, q, letters) if letters else _algebra(ctx, q)
     if q["stat"] in FUNCTIONS:
         return _function(ctx, q)
     raise ValueError(f"unknown statistic or function {q['stat']!r}; statistics are "
@@ -307,18 +368,22 @@ def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool) -> 
     levels = (["generation"] if gen_level else []) + (results[0][1].levels if results else [])
     rows = [((g,) if gen_level else ()) + lab for g, r in results for lab, _ in r.rows]
     ests = [e for _, r in results for _, e in r.rows]
+    pooled = [r.pairs_by_relation for _, r in results if r.pairs_by_relation is not None]
+    prov = {"tool": _tool()}
+    if pooled:
+        prov["pairs_by_relation"] = pooled[0] if len(pooled) == 1 else pooled
     methods = [e.se_method for e in ests]
     method = methods[0] if len(set(methods)) == 1 else methods
     if not levels and len(ests) == 1:
         e = ests[0]
         return Measurement(id=id_, quantity=q, value=e.value, on=on, se=e.se, se_method=method,
-                           n_units=e.n_units, n_groups=e.n_groups, provenance={"tool": _tool()})
+                           n_units=e.n_units, n_groups=e.n_groups, provenance=prov)
     labels = [r[0] for r in rows] if len(levels) == 1 else [list(r) for r in rows]
     index = {"name": levels[0] if len(levels) == 1 else levels, "labels": labels}
     return Measurement(id=id_, quantity=q, value=[e.value for e in ests], on=on, index=index,
                        se=[e.se for e in ests], se_method=method,
                        n_units=[e.n_units for e in ests], n_groups=[e.n_groups for e in ests],
-                       provenance={"tool": _tool()})
+                       provenance=prov)
 
 
 def evaluate(pop, cohort=None, requests: Sequence = (), *,
@@ -382,13 +447,12 @@ def values(source, expr: str, ids=None, *, trait: str | None = None) -> np.ndarr
     ctx = QuantityContext(source, ids)
     e = Expr(expr)
     frame = _Frame(ctx, individual_units(ctx), {"trait": trait} if trait is not None else {})
-    frame.build([], True)
-    par = ctx.parents(ctx.ids)
-    for k, role in enumerate(PARENT_ROLES):
-        if any(r.role == role for r in e.refs):
-            if (par[:, k] < 0).any():
-                raise ValueError(f"{expr!r} reads the {role} of individuals without one recorded")
-    return np.broadcast_to(e.evaluate(frame.resolve), (ctx.ids.size,)).copy()
+    for path in {p for r in e.refs for p in role_paths(r.role) if p[0] in PARENT_ROLES}:
+        if (frame._ancestor(ctx.ids, path) < 0).any():
+            raise ValueError(f"{expr!r} reads the {'.'.join(path)} of individuals without one "
+                             "recorded")
+    frame.build(e.refs, True)
+    return np.broadcast_to(e.evaluate(frame.resolve, frame.reduce_sites), (ctx.ids.size,)).copy()
 
 
 def needs(request) -> set[str]:
@@ -401,9 +465,9 @@ def needs(request) -> set[str]:
     exprs = [Expr(a) for a in q["args"]] + [Expr(q[k]) for k in ("where", "by") if k in q]
     for e in exprs:
         for r in e.refs:
-            v = VARIABLES.get(r.name)
+            v = origins.lookup(r.name)
             out |= set(v.needs) if v is not None else {"values"}
-            if r.role in PARENT_ROLES:
+            if any(c in PARENT_ROLES or c in ORIGIN_ROLES for p in role_paths(r.role) for c in p):
                 out.add("pedigree")
     if "pairs" in q:
         out.add("pedigree")

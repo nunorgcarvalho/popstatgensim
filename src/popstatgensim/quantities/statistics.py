@@ -16,6 +16,13 @@ Standard errors
               overlapping pairs do not understate the error), for every statistic but
               ``quantile``: ``(G-1)/G sum_g (theta_(g) - mean theta)^2``. The leave-one-out
               values come from group sums of centered moments, so the cost is one pass.
+``rms``       ``sqrt(mean(z^2))``: the delta method on ``mean(z^2)`` (analytic) and the same
+              moment form under the jackknife.
+``max``/``min`` no standard error (``none``): an extreme is not a smooth statistic. They are
+              what the identity claims of the design use (``max(abs(lhs - rhs))``), judged
+              against floating-point tolerance, not a standard error.
+``each``      is not computed here: it returns the expression's value per unit (section 3.4)
+              and is served by `quantities.site` (``over=sites`` only).
 ``exact``     no sampling (``count``, and statistics of exact pedigree variables over an
               enumerated index set): ``se = 0``.
 ``none``      not available (``quantile`` under the jackknife).
@@ -30,9 +37,9 @@ import numpy as np
 __all__ = ["STATISTICS", "ARITY", "compute", "output_labels"]
 
 #: name -> (min args, max args); None = unbounded.
-ARITY = {"mean": (1, 1), "var": (1, 1), "sd": (1, 1), "cov": (2, 2), "corr": (2, 2),
-         "sum": (1, 1), "count": (0, 1), "fraction": (1, 1), "quantile": (1, 1),
-         "slope": (2, None)}
+ARITY = {"mean": (1, 1), "var": (1, 1), "sd": (1, 1), "rms": (1, 1), "max": (1, 1),
+         "min": (1, 1), "cov": (2, 2), "corr": (2, 2), "sum": (1, 1), "count": (0, 1),
+         "fraction": (1, 1), "quantile": (1, 1), "slope": (2, None), "each": (1, 1)}
 STATISTICS = tuple(ARITY)
 
 
@@ -66,6 +73,8 @@ def _from_moments(stat: str, n, m, C):
             return C[..., 0, :1]
         if stat == "sd":
             return np.sqrt(C[..., 0, :1])
+        if stat == "rms":
+            return np.sqrt(C[..., 0, :1] + m[..., :1] ** 2)
         if stat == "cov":
             return C[..., 0, 1:2]
         if stat == "corr":
@@ -96,6 +105,10 @@ def _value(stat: str, Z: np.ndarray, p: float) -> np.ndarray:
         return np.array([float(np.quantile(Z[:, 0], p))])
     if stat == "sum":
         return np.array([float(Z[:, 0].sum())])
+    if stat in ("max", "min"):
+        return np.array([float(Z[:, 0].max() if stat == "max" else Z[:, 0].min())])
+    if stat == "rms":
+        return np.array([math.sqrt(float(Z[:, 0] @ Z[:, 0]) / n)])
     mu = Z.mean(axis=0)
     if stat in ("mean", "fraction"):
         return mu[:1].astype(float)
@@ -137,6 +150,12 @@ def _analytic(stat: str, Z: np.ndarray, value: np.ndarray, p: float) -> np.ndarr
             return np.array([math.sqrt(max(f * (1 - f), 0.0) / n)])
         if stat == "sum":
             return np.array([math.sqrt(n * float(Zc[:, 0] @ Zc[:, 0]) / n)])
+        if stat == "rms":
+            sq = Z[:, 0] ** 2
+            r = value[0]
+            if r <= 0:
+                return np.array([np.nan])
+            return np.array([math.sqrt(float(np.var(sq)) / n) / (2.0 * r)])
         if stat in ("var", "sd"):
             v = float(Zc[:, 0] @ Zc[:, 0]) / n
             m4 = float(np.mean(Zc[:, 0] ** 4))
@@ -214,6 +233,9 @@ def compute(stat: str, Z: np.ndarray, *, se_method: str, groups: np.ndarray | No
         Z = (Z != 0).astype(np.float64)
     if stat == "quantile" and not 0.0 <= p <= 1.0:
         raise ValueError(f"quantile p must lie in [0, 1], got {p}")
+    if stat == "each":
+        raise ValueError("each returns a value per unit; it is served by over=sites, not computed "
+                         "as a statistic")
     value = _value(stat, Z, p)
     if stat == "count":
         se_method = "exact"
@@ -222,12 +244,14 @@ def compute(stat: str, Z: np.ndarray, *, se_method: str, groups: np.ndarray | No
     if se_method == "none":
         return value, np.full(value.shape, np.nan), "none", None
     if se_method == "jackknife":
-        if stat == "quantile":
+        if stat in ("quantile", "max", "min"):
             return value, np.full(value.shape, np.nan), "none", None
         if groups is None:
             raise ValueError("the jackknife needs groups")
         se, G = _jackknife(stat, Z, np.asarray(groups))
         return value, se, "jackknife", G
     if se_method == "analytic":
+        if stat in ("max", "min"):
+            return value, np.full(value.shape, np.nan), "none", None
         return value, _analytic(stat, Z, value, p), "analytic", None
     raise ValueError(f"se is one of analytic, jackknife, exact, none; got {se_method!r}")

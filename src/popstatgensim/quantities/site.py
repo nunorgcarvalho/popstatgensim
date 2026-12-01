@@ -18,7 +18,19 @@ Two new units of variable join the individual and pair ones (`variables.UNITS`):
     reduced forms ``D_gametic_beta`` and ``D_nongametic_beta`` (``sum_l beta_l D_kl`` and
     ``sum_l beta_l D_k/l``) and ``ld_score`` (``sum_k' r^2_kk'`` over every site).
 
-Two further variables are not site-level: the individuals' ``h_m`` and ``h_p`` (the genetic value
+``pair_site`` (pair and site)
+    ``Theta_uv`` and ``IBS_uv`` (per pair and site; the letters ``u`` and ``v`` are enumerated over
+    ``m`` and ``p`` by the request, `quantities.origins`). Used with ``by=site`` or inside
+    ``sum_sites`` / ``mean_sites``, and only with ``pairs=``.
+
+Site parameters also include ``delta`` (the sign of ``beta``). Site reductions: inside an
+expression ``sum_sites(e)`` and ``mean_sites(e)`` reduce an individual-and-site expression over
+the request's ``sites`` to a value per individual (or pair), streaming blocks (`reduce_sites`);
+``x_m[mother]`` reads the parent's allele at the same site. ``each(expr; over=sites)`` returns
+the value at every site. The function ``kappa`` is the kurtosis of the standardized effects.
+
+Further variables are not site-level: ``g_perp`` (the segregation residual ``sum_k beta_k
+x_perp_k``), the pair variable ``IBS`` (the IBS proportion), the individuals' ``h_m`` and ``h_p`` (the genetic value
 carried by the maternal and the paternal haplotype, ``g = h_m + h_p``) and the pair variable ``A``
 (genotypic similarity at the reference frequency over the chosen ``sites``).
 
@@ -304,6 +316,36 @@ def _var_h_p(ctx, trait, ids, options):
     return carried_values(ctx, trait, ids)[:, 1]
 
 
+@variable("g_perp", needs=("transmission", "effects"), per_trait=True, parents=True)
+def _var_g_perp(ctx, trait, ids, options):
+    """The genetic segregation residual ``g^perp_i = sum_k beta_k x^perp_ik`` (design 3.2): what
+    the individual's additive genetic value has beyond the parents' average,
+    ``g_add - g_add[mother]/2 - g_add[father]/2``. Individuals without both parents recorded are
+    left out of a statistic that reads it, as with ``v[mother]``."""
+    from .transmission import SITE_ACCESSORS
+
+    ids = np.asarray(ids, dtype=np.int64)
+    t = ctx.trait(trait)
+    pop = _pop(ctx, "g_perp")
+    store = pop.genome
+    sites, b = effects(ctx, t)
+    out = np.full(ids.size, np.nan)
+    ok = store.generation_of(ids) > 0
+    if ok.any() and sites.size:
+        sel = ids[ok]
+        mo, fa = store.parents(sel)
+        pop.require_genotypes(np.concatenate([sel, mo, fa]), "g_perp (the parents' genotypes)")
+        acc = np.zeros(sel.size)
+        w = _width(2 * sel.size)
+        for a0 in range(0, sites.size, w):
+            sb = sites[a0:a0 + w]
+            acc += np.asarray(SITE_ACCESSORS["x_perp"](store, sel, sb), dtype=np.float64) @ b[a0:a0 + w]
+        out[ok] = acc
+    elif ok.any():
+        out[ok] = 0.0
+    return out
+
+
 # -- the pair variable A -----------------------------------------------------------------------
 
 @variable("A", unit="pair", needs=("genotypes",))
@@ -330,6 +372,67 @@ def _var_A(ctx, a, b, relation, options):
         return out / sites.size
 
     return ctx.cached(("A", a.tobytes(), b.tobytes(), sites.tobytes()), build)
+
+
+def _origin_letters(options, name: str) -> tuple[int, int]:
+    o = options.get("_origin") or {}
+    if "u" not in o or "v" not in o:
+        raise ValueError(f"{name} carries the origin letters u and v: use it in a request, which "
+                         "enumerates them over m and p (quantities.origins)")
+    return ("m", "p").index(o["u"]), ("m", "p").index(o["v"])
+
+
+@variable("Theta_uv", unit="pair_site", needs=("origin",), origin=("u", "v"))
+def _pair_site_theta(ctx, a, b, sites, options):
+    """``Theta^{(uv)}_{ijk}``: 1 where the ``u``-side allele of ``i`` and the ``v``-side allele of
+    ``j`` are IBD at the site (since the founders, or since ``base_generation``), else 0. The
+    letters ``u`` and ``v`` are enumerated over ``m`` and ``p`` by the request (labels
+    ``origin_u`` and ``origin_v``); its site average is ``Theta_mm`` ... ``Theta_pp``."""
+    from .transmission import allele_origin
+
+    u, v = _origin_letters(options, "Theta_uv")
+    pop = _pop(ctx, "Theta_uv")
+    pop.require_genotypes(np.concatenate([a, b]), "kinship from genomes")
+    uid, inv = np.unique(np.concatenate([a, b]), return_inverse=True)
+    inv = inv.reshape(-1)
+    o = allele_origin(pop.genome, uid, sites, int(options.get("base_generation") or 0))
+    return (o[inv[:a.size], u] == o[inv[a.size:], v]).astype(np.float64)
+
+
+@variable("IBS_uv", unit="pair_site", needs=("haplotypes",), origin=("u", "v"))
+def _pair_site_ibs(ctx, a, b, sites, options):
+    """Identity by state of the ``u``-side allele of ``i`` and the ``v``-side allele of ``j`` at
+    the site: 1 where the two alleles are equal, else 0 (psgw ``IBS(G^(u)_ik, G^(v)_jk)``). The
+    letters ``u`` and ``v`` are enumerated over ``m`` and ``p`` by the request."""
+    u, v = _origin_letters(options, "IBS_uv")
+    ha = _decode(ctx, a, sites, "haplotypes")
+    hb = _decode(ctx, b, sites, "haplotypes")
+    return (ha[:, u, :] == hb[:, v, :]).astype(np.float64)
+
+
+@variable("IBS", unit="pair", needs=("genotypes",))
+def _var_IBS(ctx, a, b, relation, options):
+    """The IBS proportion ``(1/4M) sum_k sum_{u,v} IBS(G^(u)_ik, G^(v)_jk)``: the fraction of the
+    four allele pairs per site that are identical in state, averaged over the ``sites`` option
+    (default all, ``M`` of them; monomorphic sites included). Computed from dosages in blocks of
+    sites: the matches at a site number ``G_i G_j + (2 - G_i)(2 - G_j)``."""
+    trait = options.get("trait")
+    sites = resolve_sites(ctx, trait, options.get("sites"), options)
+    if sites.size == 0:
+        raise ValueError("IBS: no sites")
+
+    def build():
+        u = np.unique(np.concatenate([a, b]))
+        ia, ib = np.searchsorted(u, a), np.searchsorted(u, b)
+        out = np.zeros(a.size)
+        w = max(1, min(_width(u.size), MAX_BLOCK_CELLS // max(1, a.size)))
+        for s0 in range(0, sites.size, w):
+            G = _decode(ctx, u, sites[s0:s0 + w], "genotypes")
+            Ga, Gb = G[ia], G[ib]
+            out += (Ga * Gb + (2.0 - Ga) * (2.0 - Gb)).sum(axis=1)
+        return out / (4.0 * sites.size)
+
+    return ctx.cached(("IBS", a.tobytes(), b.tobytes(), sites.tobytes()), build)
 
 
 # -- site variables ------------------------------------------------------------------------------
@@ -369,6 +472,12 @@ def _site_beta_std(ctx, trait, sites, options):
 def _site_is_causal(ctx, trait, sites, options):
     """1 where ``beta`` is not 0, else 0."""
     return (_beta_full(ctx, trait)[sites] != 0).astype(np.float64)
+
+
+@variable("delta", unit="site", needs=("effects",), exact=True, per_trait=True)
+def _site_delta(ctx, trait, sites, options):
+    """The sign of ``beta``: 1, -1, or 0 at a non-causal site (psgw ``\\delta_k``)."""
+    return np.sign(_beta_full(ctx, trait)[sites])
 
 
 def _cohort_site(name, *, needs, per_trait=False, doc):
@@ -506,6 +615,22 @@ def effective_n_variants(ctx, args, *, trait=None):
     return Estimate(float(value), 0.0, "exact", s2.n_units)
 
 
+@quantity("kappa", needs=("effects",), dimensionless=True)
+def effect_kurtosis(ctx, args, *, sites="causal", seed_key=0, trait=None):
+    """The kurtosis of the standardized effect sizes (psgw ``\\kappa``):
+    ``E[beta_std^4] / E[beta_std^2]^2`` over the chosen ``sites`` (default the causal sites of
+    ``g``), standardized at the reference frequencies, the moments taken about 0 as in the
+    definition ``kappa = E[beta~^4] / sigma_beta^4``. It is 3 for normal effects, and
+    ``kappa = M / M_e`` over the same sites."""
+    s = resolve_sites(ctx, trait, sites, {"seed_key": seed_key})
+    p = p0(ctx)[s]
+    bs = _beta_full(ctx, trait)[s] * np.sqrt(2.0 * p * (1.0 - p))
+    m2 = float(np.mean(bs ** 2)) if bs.size else 0.0
+    value = float(np.mean(bs ** 4)) / m2 ** 2 if m2 > 0 else math.nan
+    return Estimate(value, None if is_sample(sites) else 0.0,
+                    "none" if is_sample(sites) else "exact", int(s.size))
+
+
 @quantity("mean_ld_score", needs=("genotypes",), cost="heavy")
 def mean_ld_score(ctx, args, *, sites=None, seed_key=0, trait=None):
     """The mean LD score ``(1/M) sum_k sum_k' Corr[x_k, x_k']^2`` over all pairs of sites
@@ -578,6 +703,9 @@ def over_sites(ctx, stat, args, where, by, opts, out_labels, p):
     def res(ref):
         return _site_refs_value(ctx, ref, sites, opts, cache)
 
+    if stat == "each":
+        return _each_over_sites(ctx, args[0], where, by, opts, sites, res)
+
     Z = (np.column_stack([np.broadcast_to(a.evaluate(res), (m,)) for a in args])
          if args else np.zeros((m, 0)))
     keep = np.ones(m, dtype=bool) if where is None else np.broadcast_to(where.evaluate(res), (m,)) != 0
@@ -604,8 +732,105 @@ def over_sites(ctx, stat, args, where, by, opts, out_labels, p):
     return ([by.text] if by is not None else []) + (["coefficient"] if out_labels else []), rows
 
 
+def _each_over_sites(ctx, arg, where, by, opts, sites, res):
+    """``each(expr; over=sites)``: the expression's value at every chosen site, one row per
+    site labeled by its global index (level ``site``); ``se`` is 0 for parameters, absent for
+    cohort values. ``where`` drops sites; ``by`` is refused (a value per site is not grouped)."""
+    if by is not None:
+        raise ValueError("each returns one value per unit: by= does not apply")
+    m = sites.size
+    vals = np.broadcast_to(arg.evaluate(res), (m,))
+    keep = np.ones(m, dtype=bool) if where is None else np.broadcast_to(where.evaluate(res), (m,)) != 0
+    refs = arg.refs
+    exact = "se" not in opts and bool(refs) and all(VARIABLES[r.name].exact for r in refs)
+    if "se" in opts and opts["se"] not in ("exact", "none"):
+        raise ValueError("each is a value per site: se is exact or none")
+    method = opts["se"] if "se" in opts else ("exact" if exact else "none")
+    se = 0.0 if method == "exact" else math.nan
+    rows = [((int(sites[k]),), Estimate(float(vals[k]), se, method, 1, None))
+            for k in np.flatnonzero(keep)]
+    return ["site"], rows
+
+
 def _label(x):
     return int(x) if float(x).is_integer() else float(x)
+
+
+def _ids_of(frame, ref):
+    """The individuals a role of a reference reads, for the rows of ``frame``."""
+    if frame.units.kind == "pair":
+        if ref.role not in ("i", "j"):
+            raise ValueError(f"in a pair statistic {ref.text()} needs a role: [i] or [j]")
+        return frame.A if ref.role == "i" else frame.B
+    if ref.role in ("i", "j"):
+        raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
+    if ref.role is not None and ("," in ref.role or ref.role in ("u", "v")):
+        raise ValueError(f"{ref.text()}: an individual-and-site variable is read at one role "
+                         "(x_m[mother], x[mother.mother]); u and v need a request that "
+                         "enumerates the origins (x_u)")
+    return frame.roles[ref.role]
+
+
+def _block_resolver(ctx, frame, sites, a0, w, opts, full):
+    """A resolver of variable references over the block ``sites[a0:a0 + w]`` for the rows of
+    ``frame``: arrays that broadcast to ``(n_rows, w)``. Individual-and-site variables are read
+    at the reference's role (``x_m[mother]`` is the mother's allele at the same site), site
+    variables are ``(1, w)`` and individual variables ``(n_rows, 1)``. ``full`` caches the site
+    variables over every site of the request."""
+    sb = sites[a0:a0 + w]
+    trait_opt = opts.get("trait")
+    blk: dict = {}
+
+    def res(ref):
+        if ref in blk:
+            return blk[ref]
+        v = VARIABLES.get(ref.name)
+        tr = ref.trait if ref.trait is not None else trait_opt
+        if v is not None and v.unit == "genotype":
+            t = ctx.trait(tr) if v.per_trait else None
+            out = np.asarray(v.fn(ctx, t, _ids_of(frame, ref), sb, opts), dtype=np.float64)
+        elif v is not None and v.unit == "pair_site":
+            if frame.units.kind != "pair":
+                raise ValueError(f"{ref.text()} is a pair-and-site variable: it needs "
+                                 "pairs=<relation>")
+            if ref.role is not None:
+                raise ValueError(f"{ref.text()}: a pair-and-site variable takes no role")
+            out = np.asarray(v.fn(ctx, frame.A, frame.B, sb, opts), dtype=np.float64)
+        elif v is not None and v.unit == "site":
+            if ref.role is not None:
+                raise ValueError(f"{ref.text()}: site variables have no role")
+            out = _site_refs_value(ctx, ref, sites, opts, full)[a0:a0 + w][None, :]
+        else:
+            out = np.asarray(frame.resolve(ref), dtype=np.float64)[:, None]
+        blk[ref] = out
+        return out
+
+    return res
+
+
+def reduce_sites(ctx, frame, kind, inner, opts):
+    """``sum_sites(inner)`` / ``mean_sites(inner)`` (``kind`` ``"sum"`` or ``"mean"``) for the
+    rows of ``frame``: the expression ``inner`` evaluated over blocks of the request's ``sites``
+    and summed over them, so that no more than one block of ``n_rows x sites`` cells exists at a
+    time (`MAX_BLOCK_CELLS`). Returns ``(n_rows,)``."""
+    n = frame.n_rows
+    sites = resolve_sites(ctx, opts.get("trait"), opts.get("sites"), opts)
+    if sites.size == 0:
+        raise ValueError(f"{kind}_sites over no sites")
+    full = frame.cache.setdefault("__site_values__", {})
+    W = _width(n * (2 if frame.units.kind == "pair" else 1))
+    acc = np.zeros(n)
+    for a0 in range(0, sites.size, W):
+        w = min(W, sites.size - a0)
+        res = _block_resolver(ctx, frame, sites, a0, w, opts, full)
+        acc += np.broadcast_to(inner.evaluate(res), (n, w)).sum(axis=1)
+    if kind == "mean":
+        acc /= sites.size
+    if np.isnan(acc).any():
+        raise MissingDataError(f"{kind}_sites({inner.text}) is undefined for "
+                               f"{int(np.isnan(acc).sum())} of the units (individuals without "
+                               "recorded parents?)")
+    return acc
 
 
 def by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p, out_labels, prefix):
@@ -614,45 +839,20 @@ def by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p, out_label
     ``frame`` is the evaluator's built frame (rows, roles, jackknife groups); returns the
     ``(labels, Estimate)`` rows, the site's global index being the label at the ``site`` level."""
     n = frame.n_rows
-    trait_opt = opts.get("trait")
-    sites = resolve_sites(ctx, trait_opt, opts.get("sites"), opts)
+    sites = resolve_sites(ctx, opts.get("trait"), opts.get("sites"), opts)
     full: dict = {}
 
-    def ids_of(ref):
-        if frame.units.kind == "pair":
-            if ref.role not in ("i", "j"):
-                raise ValueError(f"in a pair statistic {ref.text()} needs a role: [i] or [j]")
-            return frame.A if ref.role == "i" else frame.B
-        if ref.role in ("i", "j"):
-            raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
-        return frame.roles[ref.role]
+    def reduce(kind, inner):
+        return reduce_sites(ctx, frame, kind, inner, opts)[:, None]
 
     rows = []
     for a0 in range(0, sites.size, _width(n)):
         sb = sites[a0:a0 + _width(n)]
         w = sb.size
-        blk: dict = {}
-
-        def res(ref):
-            if ref in blk:
-                return blk[ref]
-            v = VARIABLES.get(ref.name)
-            tr = ref.trait if ref.trait is not None else trait_opt
-            if v is not None and v.unit == "genotype":
-                t = ctx.trait(tr) if v.per_trait else None
-                out = np.asarray(v.fn(ctx, t, ids_of(ref), sb, opts), dtype=np.float64)
-            elif v is not None and v.unit == "site":
-                if ref.role is not None:
-                    raise ValueError(f"{ref.text()}: site variables have no role")
-                out = _site_refs_value(ctx, ref, sites, opts, full)[a0:a0 + w][None, :]
-            else:
-                out = np.asarray(frame.resolve(ref), dtype=np.float64)[:, None]
-            blk[ref] = out
-            return out
-
-        Zs = [np.broadcast_to(a.evaluate(res), (n, w)) for a in args]
+        res = _block_resolver(ctx, frame, sites, a0, w, opts, full)
+        Zs = [np.broadcast_to(a.evaluate(res, reduce), (n, w)) for a in args]
         keep = (np.ones((n, w), dtype=bool) if where is None
-                else np.broadcast_to(where.evaluate(res), (n, w)) != 0)
+                else np.broadcast_to(where.evaluate(res, reduce), (n, w)) != 0)
         for j in range(w):
             sel = keep[:, j]
             Zj = np.column_stack([z[sel, j] for z in Zs]) if Zs else np.zeros((int(sel.sum()), 0))
