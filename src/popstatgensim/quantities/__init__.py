@@ -18,10 +18,11 @@ Modules: `grammar` (text and dict forms: `parse`, `format`, `canonical`), `varia
 variable registry, `variable`), `units` (index sets and relations), `statistics` (values and
 standard errors), `registry` (registered functions, `quantity`), `context`
 (`QuantityContext`), `evaluate` (`evaluate`, `measure`, `values`, `needs`), `bundles` (the named
-bundles that replace ``cohort.measure``'s measuring functions).
+bundles that replace ``cohort.measure``'s measuring functions), `pedigree_vars` (pedigree
+distances, MRCAs and coalescence paths).
 """
 
-from . import bundles
+from . import bundles, pedigree_vars
 from .context import QuantityContext
 from .evaluate import evaluate, measure, needs, values
 from .grammar import STATISTICS, canonical, format, parse
