@@ -776,8 +776,9 @@ class SymbolTable:
 
         Accepted: a placeholder letter of the same type (primes allowed: ``k'``); for a
         generation, that letter with an integer offset (``t+1``); a literal declared for the
-        type (``literals={"origin": ["m", "p"]}``); for an individual, any single letter that is not
-        a placeholder letter of another type (whether it is bound is the compiler's check); digits for
+        type (``literals={"origin": ["m", "p"]}``); for a site, any single letter (slot-typed: its
+        meaning is the slot's type); for an individual, any single letter that is not a placeholder
+        letter of another type (whether it is bound is the compiler's check); digits for
         sites, generations and individuals; and, for an individual, a parent of one (``m(i)``, ``u(i)``: an origin
         letter or literal applied to an individual letter).
         """
@@ -791,6 +792,12 @@ class SymbolTable:
             if sign and kind != "generation":
                 return False
             if letter in self.letters_by_type.get(kind, ()):
+                return True
+            if kind == "site" and not sign:
+                # A letter in a site slot is a site, whatever it means elsewhere (design 5.8: a
+                # letter's meaning is the type of the slot it fills; `\sum_j 2 p_j q_j` with `j` an
+                # individual letter of other templates): the compiler checks that it is bound and that
+                # its binding is a site.
                 return True
             if kind == "individual" and not sign:
                 # Any other single letter may name an individual (a relative the claim declares in
@@ -842,8 +849,10 @@ class SymbolTable:
                 yield binds, None
                 return
             ta, a = t.atoms[k], atoms[pos + k]
-            if ta.kind != a.kind or ta.key != a.key or (ta.kind == "cmd"):
+            if ta.kind != a.kind or ta.key != a.key:
                 return
+            if ta.kind == "cmd" and (ta.key != "\\sum" or ta.args or a.args):
+                return                    # a command matches only as a sum of a whole-term template
             last = k == len(t.atoms) - 1
             for b1 in _match_items(script_items(ta.sub) if ta.sub is not None else None,
                                    script_items(a.sub) if a.sub is not None else None, ph, binds,

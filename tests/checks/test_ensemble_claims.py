@@ -269,6 +269,16 @@ def test_the_counts_of_a_scenario_are_validated():
             compile_plan(level_translation(None, bad), tex_with(COV), **EVAL)
 
 
+def test_replicates_per_profile_compile_and_a_level_must_be_counted_in_every_profile():
+    per = {"toy": {"population": 2, "traits": 10, "founders": 2},
+           "full": {"population": 6, "traits": 100, "founders": 5}}
+    d = compile_plan(level_translation("traits", per), tex_with(COV), **EVAL)
+    assert d["scenarios"]["rm"]["replicates"] == per
+    t = level_translation("traits", {"toy": {"population": 2, "traits": 10}, "full": {"population": 6}})
+    with pytest.raises(CompileError, match="no replicate count for that level"):
+        compile_plan(t, tex_with(COV), **EVAL)
+
+
 def test_replicates_expand_into_studies_that_differ_only_in_the_draw():
     sc = Scenario("s", "simulation", {"toy": {}, "full": {}}, {"population": 2, "traits": 3, "founders": 2})
     assert sc.studies() == [{"replicate": 0, "draws": {}}, {"replicate": 1, "draws": {}}]

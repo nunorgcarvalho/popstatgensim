@@ -90,14 +90,16 @@ def load_tex(translation: Translation, directory, tex_path=None) -> TexDoc:
 
 
 def evaluators() -> dict[str, Any]:
-    """The functions ``compile_plan`` takes: ``complete``, ``structural`` and ``path_model``."""
+    """The functions ``compile_plan`` takes: ``complete``, ``structural``, ``path_model`` and
+    ``lower`` (the engine's claim lowering, which the compile step calls to validate a claim)."""
     from ..study import complete
-    from . import predicates
+    from . import lowering, predicates
 
     return {
         "complete": complete,
         "structural": lambda pred, spec: predicates.evaluate(pred, spec).to_dict(),
         "path_model": lambda pred, spec: predicates.evaluate_plain(pred, spec).to_dict(),
+        "lower": lowering.lower_claim,
     }
 
 

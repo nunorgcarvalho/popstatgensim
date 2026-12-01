@@ -358,39 +358,89 @@ def test_an_identity_holds_to_floating_point_and_the_worst_replicate_decides():
     assert rec.verdict.value == "violated" and rec.deviation == pytest.approx(1e-3 / 0.7)
 
 
-def test_a_conditional_fit_per_site_label_is_judged_label_by_label():
+def r8_claim():
     lhs = stat("mean", S("x_allele", u="u", i="i", k="k"),
                given=[S("x_allele", u="m", i="u(i)", k="k"), S("x_allele", u="p", i="u(i)", k="k")])
     rhs = mul(num(0.5), add(S("x_allele", u="m", i="u(i)", k="k"), S("x_allele", u="p", i="u(i)", k="k")))
-    c = claim("r8", 1, lhs, rhs, for_={"u": "origins", "i": "individuals", "k": "sites"})
-    sites = [0, 1, 2]
+    return claim("r8", 1, lhs, rhs, for_={"u": "origins", "i": "individuals", "k": "sites"})
 
-    def world(off_site=None):
-        def fn(text, on, spec, rng):
-            labels, values = [], []
-            if text.startswith("slope("):
-                for o in "mp":
-                    for s in sites:
-                        b = 0.5 * (1.3 if s == off_site else 1.0)
-                        labels += [[o, s, "intercept"], [o, s, "x_m[u] + x_p[u]"]]
-                        values += [rng.normal(0, 1e-4), b + rng.normal(0, 1e-4)]
-                return {"value": values, "se": [1e-3] * len(values), "se_method": "analytic",
-                        "index": {"name": ["origin", "site", "coefficient"], "labels": labels}}
+
+def r8_world(slopes, sds, units, flat_site=None):
+    """Per site: its slope, the regressor's spread and the number of units (``flat_site`` has no
+    spread: its slope is NaN, as a singular solve gives)."""
+    def fn(text, on, spec, rng):
+        labels, values, ns = [], [], []
+        if text.startswith("slope("):
             for o in "mp":
-                for s in sites:
-                    labels.append([o, s])
-                    values.append(0.4)
-            return {"value": values, "se": [0.01] * len(values), "se_method": "analytic",
-                    "index": {"name": ["origin", "site"], "labels": labels}}
-        return fn
+                for s, b in enumerate(slopes):
+                    b = float("nan") if s == flat_site else b + rng.normal(0, 1e-4)
+                    # the quantity API labels a coefficient by its regressor at the origin
+                    role = "mother" if o == "m" else "father"
+                    labels += [[o, s, "intercept"], [o, s, f"x_m[{role}] + x_p[{role}]"]]
+                    values += [rng.normal(0, 1e-4), b]
+                    ns += [units[s]] * 2
+            return {"value": values, "se": [1e-3] * len(values), "se_method": "analytic",
+                    "n_units": ns, "index": {"name": ["origin", "site", "coefficient"], "labels": labels}}
+        for o in "mp":
+            for s, sd in enumerate(sds):
+                labels.append([o, s])
+                values.append(0.0 if s == flat_site else sd)
+        return {"value": values, "se": [0.01] * len(values), "se_method": "analytic",
+                "index": {"name": ["origin", "site"], "labels": labels}}
+    return fn
 
-    eng, res, fake = run(plan([c], replicates=5), world())
+
+def test_a_conditional_fit_per_site_is_combined_within_each_replicate_and_judged_once():
+    c = r8_claim()
+    eng, res, fake = run(plan([c], replicates=5), r8_world([0.5, 0.5, 0.5], [0.4] * 3, [100] * 3))
     rec = result(res, "r8")
     assert any(t == "slope(x_u ~ (x_m[u] + x_p[u]); by=site)" for t, _, _ in fake.seen)
-    assert rec.verdict.value == "holds" and len(rec.table) == 12
-    assert {tuple(r["label"]) for r in rec.table} == {(o, s) for o in "mp" for s in sites}
-    _, res, _ = run(plan([c], replicates=5), world(off_site=1))
+    # the sites are combined: the labels left are the origins (two coefficients each)
+    assert rec.verdict.value == "holds" and len(rec.table) == 4
+    assert {r["label"] for r in rec.table} == {"m", "p"}
+    # one site off by 30% of three equal ones moves the combined slope by 10%: violated
+    _, res, _ = run(plan([c], replicates=5), r8_world([0.5, 0.65, 0.5], [0.4] * 3, [100] * 3))
     assert result(res, "r8").verdict.value == "violated"
+
+
+def test_sites_are_weighted_by_their_units_times_the_regressors_variance():
+    c = r8_claim()
+    # the off site has a tiny spread and few units: its weight is 10 * 0.01**2 against 1000 * 0.4**2
+    _, res, _ = run(plan([c], replicates=5), r8_world([0.5, 0.9, 0.5], [0.4, 0.01, 0.4], [1000, 10, 1000]))
+    rec = result(res, "r8")
+    assert rec.verdict.value == "holds", rec.messages
+    # a site whose regressor has no spread carries no weight (its slope is NaN)
+    _, res, _ = run(plan([c], replicates=5), r8_world([0.5, 0.5, 0.5], [0.4] * 3, [100] * 3, flat_site=1))
+    assert result(res, "r8").verdict.value == "holds"
+
+
+def test_a_regressor_with_no_spread_in_any_site_is_an_error_naming_the_request():
+    c = r8_claim()
+    world = r8_world([0.5], [0.0], [100], flat_site=0)
+    _, res, _ = run(plan([c], replicates=3), world)
+    rec = result(res, "r8")
+    assert rec.verdict.value == "error"
+    assert "slope(x_u ~ (x_m[u] + x_p[u]); by=site)" in rec.messages[0]
+    assert "no spread within any site" in rec.messages[0]
+
+
+def test_a_regressor_with_no_spread_is_an_error_naming_the_request_whatever_compile_thought():
+    lhs = stat("mean", mul(S("y", i="i"), S("y", i="j")), given=[S("pi", i="i", j="j")])
+    c = claim("ck", 1, lhs, mul(S("V_A"), S("pi", i="i", j="j")), for_={"(i, j)": "close_family"})
+
+    def fn(text, on, spec, rng):
+        if text.startswith("slope("):
+            return {"value": [0.0, None], "se": [1e-3, None], "se_method": "jackknife",
+                    "index": {"name": "coefficient", "labels": ["intercept", "pi_hat"]}}
+        if text.startswith("sd("):
+            return {"value": 0.0, "se": 0.0, "se_method": "jackknife"}
+        return {"value": 0.5, "se": 0.01, "se_method": "analytic"}
+
+    _, res, _ = run(plan([c], replicates=3), fn)
+    rec = result(res, "ck")
+    assert rec.verdict.value == "error"
+    assert "slope(y[i] * y[j] ~ pi_hat; pairs=close_family, pool=true)" in rec.messages[0]
+    assert "no spread in the fitted index set" in rec.messages[0]
 
 
 def test_a_pooled_fit_reports_its_pairs_per_relation():
@@ -439,7 +489,7 @@ def test_ensemble_draws_are_planned_only_for_the_claims_that_need_them():
 
 
 def test_an_ensemble_mean_averages_the_draws_and_populations_are_the_replicates():
-    p = ensemble_plan(stat("mean", S("V_A")), S("VA0"), {"population": 4, "traits": 5})
+    p = ensemble_plan(stat("mean", S("V_A")), num(0.5), {"population": 4, "traits": 5})
 
     def world(bias):
         def fn(text, on, spec, rng):
@@ -459,7 +509,7 @@ def test_an_ensemble_mean_averages_the_draws_and_populations_are_the_replicates(
 
 
 def test_an_ensemble_variance_from_one_population_is_inconclusive():
-    p = ensemble_plan(stat("var", S("V_A")), S("VA0"), {"population": 1, "traits": 3})
+    p = ensemble_plan(stat("var", S("V_A")), num(0.5), {"population": 1, "traits": 3})
     _, res, _ = run(p, lambda text, on, spec, rng: {"value": 0.5, "se": 0.01, "se_method": "analytic"})
     rec = result(res, "en")
     assert rec.verdict.value == "inconclusive" and "several populations" in rec.messages[0]
@@ -484,3 +534,210 @@ def test_an_ensemble_regression_is_averaged_over_the_draws_of_each_population():
     rec = result(res, "en")
     assert rec.verdict.value == "holds", rec.messages
     assert {d.get("traits", 0) for t, _, d in fake.seen if t.startswith("slope(")} == {0, 1, 2, 3}
+
+
+def test_a_quantity_against_its_expectation_is_judged_by_its_coefficient_of_variation():
+    """``V_A ≈ E[V_A]`` at level traits: V_A changes with the effect draw, so it is read in every
+    draw; its mean deviation from the ensemble mean is zero by construction. The judged number is
+    the root mean square of the relative deviation over the draws (the coefficient of variation)."""
+    p = ensemble_plan(S("V_A"), stat("mean", S("V_A")), {"population": 2, "traits": 40})
+
+    def world(cv):
+        def fn(text, on, spec, rng):
+            assert text == "var(g)"
+            d = (spec.get("draws") or {}).get("traits", 0)
+            r = np.random.default_rng([spec["population"]["seed"]["value"] % (2 ** 32), d])
+            return {"value": 0.5 * (1 + cv * r.standard_normal()), "se": 0.01, "se_method": "analytic"}
+        return fn
+
+    eng, res, fake = run(p, world(0.005))
+    chk = next(c for c, _ in eng.claim_runs)
+    assert chk.per_draw and all(t == "var(g)" for t, _, _ in fake.seen)
+    assert {d.get("traits", 0) for _, _, d in fake.seen} == set(range(40))     # read in every draw
+    rec = result(res, "en")
+    assert rec.verdict.value == "holds", rec.messages
+    assert rec.deviation == pytest.approx(0.005, rel=0.35) and rec.df == 2 * 39
+    assert rec.se == pytest.approx(rec.deviation / np.sqrt(2 * 78))
+    _, res, _ = run(p, world(0.2))
+    rec = result(res, "en")
+    assert rec.verdict.value == "violated" and rec.deviation == pytest.approx(0.2, rel=0.35)
+    assert "coefficient of variation" in rec.messages[0]
+
+
+def test_a_leaf_that_does_not_change_with_the_draw_is_read_once_per_population():
+    """A genotype quantity beside an ensemble mean at level traits is not redrawn: the draw studies
+    do not measure it, and the claim is judged on the ensemble mean as before."""
+    p = ensemble_plan(stat("mean", S("V_A")), S("H"), {"population": 3, "traits": 4})
+    p["symbols"].append({"id": "H", "tex": "H", "bindings": {"psgs": "mean_ld_score"}})
+    eng = E.Engine(p, "toy")
+    chk = next(c for c, _ in eng.claim_runs)
+    assert chk.problem is None and chk.per_draw == ()
+    for st in eng.requirements():
+        texts_ = {qformat(m["quantity"]) for m in st.spec["measurements"]}
+        if st.roles[0].draws:
+            assert texts_ == {"var(g)"}
+        else:
+            assert texts_ == {"var(g)", "mean_ld_score"}
+
+
+# -- review corrections (design 5.8, df87e9c) --------------------------------------------------------
+
+ALPHA = "population.traits.traits[name=y].components[kind=additive].alpha"
+
+
+def test_a_spec_scalar_comes_from_each_studys_own_spec_so_a_sweep_changes_the_request():
+    """alpha inlined into a unit-level regressor: the sweep's studies ask for (2pq)^alpha at each
+    value of the sweep, and each value is judged on its own requests."""
+    U = ssum("k", mul(ex.Op("pow", (mul(num(2), S("p", k="k"), S("q", k="k")), S("alpha"))),
+                      S("x", i="i", k="k"), S("x", i="j", k="k")))
+    lhs = stat("mean", mul(S("g", i="i"), S("g", i="j")), given=[S("pi", i="i", j="j")])
+    c = claim("cg", 2, lhs, mul(S("V_A"), U), relation="≈", for_={"(i, j)": "close_family"})
+    blk = {"parameter": {ALPHA: [-1.0, 0.0]}, "replicates": 3, "targets": ["cg"]}
+    a = {"position": 1, "section": None, "kind": "assumption", "label": "Alpha",
+         "anchor": {"kind": "box", "value": "Alpha"}, "quote": None, "status": "active", "reason": None,
+         "scope_as_of": None, "assumption_kind": "assumption", "statement": "", "start": 1,
+         "ends": {"kind": "never"}, "conditional_ends": [], "checks": {"sensitivity": blk},
+         "justifies": [], "expect": {"sc": "holds"}, "structural": {}, "excluded": False,
+         "decided_by": None}
+    p = plan([a, c])
+    p["symbols"] = [dict(d, bindings={"spec": ALPHA}) if d["id"] == "alpha" else d for d in p["symbols"]]
+    eng = E.Engine(p, "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.spec_paths == (ALPHA,)
+    by_alpha = {}
+    for st in eng.requirements():
+        slope = [qformat(m["quantity"]) for m in st.spec["measurements"] if m["quantity"]["stat"] == "slope"]
+        for role in st.roles:
+            if role.sweep is not None:
+                by_alpha.setdefault(role.sweep["value"], set()).update(slope)
+    assert by_alpha[-1.0] == {"slope(g[i] * g[j] ~ sum_sites((2 * p * q) ** (-1) * x[i] * x[j]); "
+                              "pairs=close_family, pool=true)"}
+    assert by_alpha[0.0] == {"slope(g[i] * g[j] ~ sum_sites((2 * p * q) ** 0 * x[i] * x[j]); "
+                             "pairs=close_family, pool=true)"}
+
+    def fn(text, on, spec, rng):            # right only for the alpha of the study's own spec
+        if text.startswith("slope("):
+            a_ = get_alpha(spec)
+            ok = ("** (-1)" in text) == (a_ == -1.0)
+            return {"value": [0.0, 0.5 if ok else 0.9], "se": [1e-3, 1e-3], "se_method": "jackknife",
+                    "index": {"name": "coefficient", "labels": ["intercept", text.split("~ ")[1].split(";")[0]]}}
+        if text.startswith("sd("):
+            return {"value": 0.2, "se": 0.01, "se_method": "jackknife"}
+        return {"value": 0.5, "se": 0.01, "se_method": "analytic"}
+
+    _, res, _ = run(p, fn)
+    sens = next(r for r in res if r.check.value == "sensitivity")
+    assert [pt["verdict"] for pt in sens.sweep["targets"][0]["curve"]] == ["holds", "holds"]
+
+
+def get_alpha(spec):
+    return E.get_path(spec, ALPHA)
+
+
+def test_a_conditional_variance_of_a_centered_symbol_is_the_conditional_mean_of_its_square():
+    lw = low(stat("var", S("x_allele", u="u", i="i", k="k"), given=[S("f_hat", i="u(i)")]),
+             mul(num(0.5), S("p", k="k"), S("q", k="k"), add(num(1), ex.Op("neg", (S("f_hat", i="u(i)"),)))),
+             {"u": "origins", "i": "individuals", "k": "sites"})
+    assert lw.form == "conditional"
+    assert qformat(lw.slope.request).startswith("slope(x_u ** 2 ~ ")
+    with pytest.raises(LW.Refusal, match="needs a centered argument.*x\\[i"):
+        low(stat("var", S("x", i="i", k="k"), given=[S("p", k="k")]), mul(S("p", k="k"), S("q", k="k")),
+            {"i": "individuals", "k": "sites"})
+
+
+def test_a_unit_level_side_against_a_number_is_an_identity_over_units():
+    lw = low(S("Th", i="i", j="j"), num(0.1875), {"(i, j)": "maternal_half_siblings"})
+    assert lw.form == "identity"
+    assert qformat(lw.identity["diff"].request) == "max(abs(Theta_hat - 0.1875); pairs=maternal_half_siblings)"
+    lw = low(S("g", i="i"), S("alpha"), {"i": "individuals"}, spec={"population.alpha": 0.0})
+    assert lw.form == "identity" and lw.spec_paths == ("population.alpha",)
+    with pytest.raises(LW.Refusal, match="other is a population quantity"):
+        low(S("g", i="i"), S("V_A"), {"i": "individuals"})
+
+
+def test_the_pedigree_constants_come_from_the_variable_registry():
+    assert all(LW.pedigree_only(n) for n in ("pi_hat", "Theta_hat", "Theta_hat_mp", "d_deg", "n_cpaths"))
+    assert not any(LW.pedigree_only(n) for n in ("A", "Theta_uv", "IBS", "y", "p"))
+    lhs = stat("mean", mul(S("y", i="i"), S("y", i="j")), given=[S("Th", i="i", j="j")])
+    with pytest.raises(LW.Refusal, match="constant over"):
+        low(lhs, mul(S("V_A"), S("Th", i="i", j="j")), {"(i, j)": "full_siblings"})
+
+
+def test_an_entrys_own_regressor_is_honored():
+    lhs = stat("mean", mul(S("y", i="i"), S("y", i="j")), given=[S("pi", i="i", j="j")])
+    reg = ex.to_json(add(S("pi", i="i", j="j"), S("Th", i="i", j="j")))
+    lw = low(lhs, mul(S("V_A"), S("pi", i="i", j="j")), {"(i, j)": "close_family"}, regressor=reg)
+    assert qformat(lw.slope.request) == ("slope(y[i] * y[j] ~ (pi_hat + Theta_hat); pairs=close_family, "
+                                        "pool=true)")
+    assert ex.to_text(lw.scale) == "V_A"
+
+
+def test_a_regressor_that_varies_only_across_sites_is_one_fit_over_units_and_sites():
+    """E[x_ik^2 | p_k] = 2 p_k q_k: the regressor has no spread within a site, so the request is the
+    pooled one (no site label), not a fit per site."""
+    lw = low(stat("mean", ex.Op("pow", (S("x", i="i", k="k"), num(2))), given=[S("p", k="k")]),
+             mul(num(2), S("p", k="k"), S("q", k="k")), {"i": "individuals", "k": "sites"})
+    assert lw.pooled_sites and lw.site_combine is None
+    assert qformat(lw.slope.request) == "slope(x ** 2 ~ p * q; over=units_and_sites)"
+    assert "site" not in lw.slope.dims
+    lw = low(stat("mean", S("x_allele", u="u", i="i", k="k"),
+                  given=[S("x_allele", u="m", i="u(i)", k="k")]),
+             S("x_allele", u="m", i="u(i)", k="k"), {"u": "origins", "i": "individuals", "k": "sites"})
+    assert lw.site_combine == "k" and lw.slope.request["by"] == "site"
+
+
+def test_the_generations_option_asks_only_for_the_generations_judged():
+    c = claim("gx", 1, stat("var", S("x_perp", t="t+1", i="i", k="k")), mul(S("p", k="k"), S("q", k="k")),
+              for_={"t": "generations", "i": "individuals", "k": "sites"},
+              options={"generations": [0, 1]})
+    eng = E.Engine(plan([c]), "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    ons = {qformat(q): on for _, q, on in chk.requests()}
+    assert ons["var(x_perp; by=site)"] == {"generation": [1, 2]}         # t + 1 for t in 0, 1
+    assert ons["each(p * q; over=sites)"] == {"generation": [0, 1]}
+    c["options"] = {"generations": {"from": 2}}                        # the schedule has 4 generations
+    eng = E.Engine(plan([c]), "toy")
+    ons = {qformat(q): on for _, q, on in next(ck for ck, _ in eng.claim_runs).requests()}
+    assert ons["var(x_perp; by=site)"] == {"generation": [3]}
+    assert ons["each(p * q; over=sites)"] == {"generation": [2, 3]}
+
+
+def test_the_text_route_leaves_site_slots_unnamed_inside_a_site_sum_and_beside_named_indices():
+    # sum_over(k, beta**2; over=site): a bare site symbol inside the sum is at the sum's index
+    lw = low(S("V_A"), ssum("k", ex.Op("pow", (S("beta"), num(2)))), {})
+    assert texts(lw) == ["sum(beta ** 2; over=sites)"]
+    # D[t=t+1] with `for: {t, k}`: the site slot it does not name is the claim's site letter
+    lw = low(S("D", t="t+1"), mul(S("p", k="k"), S("q", k="k")), {"t": "generations", "k": "sites"})
+    leaves = list(lw.leaves.values())
+    assert qformat(leaves[0].request) == "each(D_nongametic; over=sites)"
+    assert leaves[0].dims == {"generation": "t", "site": "k"} and leaves[0].shift == {"t": 1}
+
+
+def test_replicates_may_be_given_per_profile():
+    from popstatgensim.checks.core.plan import Scenario
+
+    p = ensemble_plan(stat("mean", S("V_A")), num(0.5), {})
+    sc = p["scenarios"]["sc"]
+    sc["profiles"]["full"] = copy.deepcopy(sc["profiles"]["toy"])
+    sc["replicates"] = {"toy": {"population": 2, "traits": 3}, "full": {"population": 4, "traits": 5}}
+    assert len(E.Engine(p, "toy").requirements()) == 2 * 3
+    assert len(E.Engine(p, "full").requirements()) == 4 * 5
+    s = Scenario.from_dict("sc", sc)
+    assert s.counts("toy") == {"population": 2, "traits": 3} and s.counts() == {"population": 2, "traits": 3}
+    assert s.studies(("traits",), "full")[-1] == {"replicate": 3, "draws": {"traits": 4}}
+    with pytest.raises(ValueError, match="must name every profile"):
+        Scenario.from_dict("sc", {**sc, "replicates": {"toy": 2}})
+    with pytest.raises(ValueError, match="of profile full"):
+        Scenario.from_dict("sc", {**sc, "replicates": {"toy": 2, "full": {"population": 0}}})
+
+
+def test_a_statistic_as_written_in_a_lowered_claim_reads_the_generation_letter_of_on():
+    """R90's form: `var(g_perp)` written as text, `on: {generation: t+1}`, against a site sum per t."""
+    c = claim("r90", 1, ex.Stat("var", (ex.Sym("g_perp"),), (), ()),
+              ssum("k", mul(ex.Op("pow", (S("beta"), num(2))), S("D", t="t"))),
+              for_={"t": "generations"}, options={"on": {"generation": "t+1"}})
+    eng = E.Engine(plan([c]), "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None
+    lf = chk.leaves["var(g_perp)"]
+    assert lf.on == {"generation": "each"} and lf.dims == {"generation": "t"} and lf.shift == {"t": 1}

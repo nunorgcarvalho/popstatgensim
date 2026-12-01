@@ -44,11 +44,21 @@ Forms (`Lowered.form`)
     both sides depend on a sampled unit and there is no moment operator: ``max(abs(lhs - rhs))``
     and ``rms(rhs)`` over the units (and ``rms(lhs - rhs)`` for ``≈``), per label.
 ``conditional``
-    the left side is ``E[a | b]``: ``slope(a ~ U + also...)`` and ``sd`` of each regressor, over
-    the index set, with ``U`` the product of the right side's factors that vary over the units and
-    the scale ``C`` the product of the others. A relation set is pooled (``pool=true``) unless the
-    claim says ``pool: false``. A regressor made only of pedigree relatedness, which is constant
-    within one relation, is refused for a single relation.
+    the left side is ``E[a | b]`` (or ``Var[a | b]`` of a centered ``a``, read as ``E[a^2 | b]``):
+    ``slope(a ~ U + also...)`` and ``sd`` of each regressor, over the index set, with ``U`` the
+    product of the right side's factors that vary over the units (or the entry's own
+    ``regressor``) and the scale ``C`` the product of the others. A relation set is pooled
+    (``pool=true``) unless the claim says ``pool: false``. A regressor made only of pair variables
+    that need only the pedigree (`pedigree_only`, from the variable registry), which are constant
+    within one relation, is refused for a single relation. Units at sites are fitted per site
+    (``by=site``, combined by the engine) when ``U`` varies within a site, and once over units and
+    sites (``over=units_and_sites``) when it does not.
+
+A unit-level side against a plain number (numbers and spec scalars) is an identity over units.
+Spec values inlined into unit-level expressions are listed in ``Lowered.spec_paths``. In the plain
+text route a site symbol that leaves its site slot unnamed is at the enclosing site sum's index, or,
+beside other named indices, at the claim's site letter (`fill_site_slots`). `lowered_route` says
+which claims this module lowers, and `lower_claim` lowers a claim of a plan for the compile step.
 
 ``replicate_level`` (``traits`` or ``founders``): the claim's outermost operators are moments over
 the draws of that level. One whose argument is a population quantity is an *ensemble leaf* (its
@@ -70,16 +80,22 @@ from typing import Any, Callable, Mapping, Sequence
 
 from .core import expr as ex
 
-__all__ = ["Refusal", "Request", "Lowered", "Context", "lower", "MOMENTS", "PEDIGREE_CONSTANT"]
+__all__ = ["Refusal", "Request", "Lowered", "Context", "lower", "MOMENTS", "pedigree_only",
+           "lowered_route", "lower_claim"]
 
 #: The moment operators of the LaTeX route (the expectation is ``mean``).
 MOMENTS = ("mean", "var", "cov", "corr", "sd")
-#: Pair variables of the pedigree whose value is the same for every pair of one relation in an
-#: outbred pedigree: a conditional claim whose regressor is built only from them needs a relation
-#: set (design 5.8).
-PEDIGREE_CONSTANT = ("pi_hat", "Theta_hat", "Theta_hat_uv", "Theta_hat_mm", "Theta_hat_mp",
-                     "Theta_hat_pm", "Theta_hat_pp", "d_deg", "d_mu", "d_lin", "n_cpaths",
-                     "cpath_length", "n_mrca", "t_hat", "Theta_hat_cpaths")
+
+
+def pedigree_only(name: str) -> bool:
+    """Whether a quantity variable is a pair variable that needs only the pedigree (from the
+    variable registry, not a list of names): its value is the same for every pair of one relation
+    in an outbred pedigree, so a conditional claim whose regressor is built only from such
+    variables needs a relation set (design 5.8)."""
+    from ..quantities.origins import lookup
+
+    v = lookup(str(name).split(".")[-1])
+    return v is not None and v.unit == "pair" and set(v.needs) <= {"pedigree"}
 _PAIR_KEY = re.compile(r"^\(\s*([A-Za-z][A-Za-z0-9]*'*)\s*,\s*([A-Za-z][A-Za-z0-9]*'*)\s*\)$")
 _ACCESSOR = re.compile(r"^([A-Za-z][A-Za-z0-9]*'*)\s*\(\s*(.+)\s*\)$")
 _LETTER = re.compile(r"^[A-Za-z][A-Za-z0-9]*'*$")
@@ -129,7 +145,10 @@ class Lowered:
     for ``≈``, ``approx`` (rms of the difference); ``conditional``: ``slope``, ``sds``,
     ``regressors`` (texts) and ``scale`` (a tree of population leaves). ``level`` is the replicate
     level; ``ensemble`` maps placeholder keys of population-level ensemble leaves to
-    ``(stat, argument tree)``."""
+    ``(stat, argument tree)``. ``spec_paths`` are the spec paths whose values were inlined into
+    unit-level expressions (the requests change with them, design 5.8). A conditional claim fitted
+    per site has ``site_combine``, the site letter whose per-site coefficients the engine combines
+    within each replicate; one fitted over units and sites at once has ``pooled_sites``."""
 
     form: str
     lhs: Any = None
@@ -145,6 +164,9 @@ class Lowered:
     ensemble: dict = field(default_factory=dict)
     relations: tuple = ()
     notes: list = field(default_factory=list)
+    spec_paths: tuple = ()
+    site_combine: str | None = None
+    pooled_sites: bool = False
 
 
 # ------------------------------------------------------------------------------------------
@@ -165,6 +187,7 @@ class Context:
         self.options = dict(options or {})
         self.relation_sets = relation_sets
         self.spec_value = spec_value
+        self.spec_paths: set[str] = set()              # spec values inlined (design 5.8)
         self.types: dict[str, str] = {}
         self.pair: tuple[str, str] | None = None
         self.relation: str | None = None
@@ -730,6 +753,7 @@ class _Lowerer:
                            "expression; write it as 1/M times a sum over sites (mean_sites)")
             if self.ctx.spec_value is None:
                 raise _err(f"{node.name} is a spec parameter inside a unit-level expression")
+            self.ctx.spec_paths.add(str(sym.bindings["spec"]))
             try:
                 value = float(self.ctx.spec_value(str(sym.bindings["spec"])))
             except (KeyError, TypeError, ValueError) as e:
@@ -965,26 +989,47 @@ class _Lowerer:
             return True
         return any(self.ctx.type_of(t) == "site" for t in letters)
 
-    def conditional(self, response: ex.Node, rhs: ex.Node, also: Sequence[str]) -> dict:
+    def conditional(self, response: ex.Node, rhs: ex.Node, also: Sequence[str],
+                    regressor: ex.Node | None = None) -> dict:
+        """``slope(response ~ U + also...)`` over the claim's units, with ``U`` the product of the
+        right side's factors that vary over the units (or the entry's own ``regressor``) and the
+        scale the product of the others. Units at sites are fitted per site (``by=site``, the
+        engine combines the sites within each replicate) when ``U`` varies within a site, and as
+        one regression over units and sites (``over=units_and_sites``) when it varies only across
+        sites (design 5.8)."""
         response = separate_sums(write_out_origins(response))
         rhs = separate_sums(write_out_origins(rhs))
         fs = factors(rhs)
-        unit_fs = [f for f in fs if self.varies(f)]
-        const = [f for f in fs if not self.varies(f)]
-        if not unit_fs:
-            raise _err("the right side has no factor that varies over the claim's units, so there "
-                       "is no regressor")
-        U = product(unit_fs)
+        if regressor is not None:                 # the entry's own `regressor:` is honored
+            U = separate_sums(write_out_origins(regressor))
+            const = [f for f in fs if not self.varies(f)]
+        else:
+            unit_fs = [f for f in fs if self.varies(f)]
+            const = [f for f in fs if not self.varies(f)]
+            if not unit_fs:
+                raise _err("the right side has no factor that varies over the claim's units, so "
+                           "there is no regressor")
+            U = product(unit_fs)
         pool = self.ctx.options.get("pool", True)
         opts, dims, site = self.index_options([response, U], pool=bool(pool))
         if self.ctx.pair is not None and (not self._is_set(self.ctx.relation) or not pool):
             used = {n.name for n in ex.walk(self.unit(U, site)) if isinstance(n, ex.Sym)}
-            if used and used <= set(PEDIGREE_CONSTANT):
+            if used and all(pedigree_only(n) for n in used):
                 what = (f"the relation {self.ctx.relation}" if not self._is_set(self.ctx.relation)
                         else f"each relation of {self.ctx.relation} (pool: false)")
                 raise _err(f"the regressor {ex.to_text(U)} is the pedigree relatedness, constant over "
                            f"the pairs of {what}, so the slope is undefined; give a relation set in "
                            "`for` (pooled, design 5.8)")
+        site_combine = None
+        pooled_sites = False
+        if opts.get("by") == "site":
+            if self._within_site(U):
+                site_combine = site               # fitted per site, combined by the engine
+            else:                                 # no spread within a site: one fit over all
+                del opts["by"]
+                dims.pop(_SITE_LEVEL, None)
+                opts["over"] = "units_and_sites"
+                pooled_sites = True
         y = self.text(self.unit(response, site))
         u = self.text(self.unit(U, site))
         regs = [u, *[str(a) for a in also]]
@@ -994,7 +1039,24 @@ class _Lowerer:
         sds = [Request({"stat": "sd", "args": [r], **opts}, on, dims, shift) for r in regs]
         scale = self._pop(product(const)) if const else ex.Num(1)
         return {"slope": slope, "sds": sds, "regressors": regs, "scale": scale,
-                "pooled": bool(opts.get("pool"))}
+                "pooled": bool(opts.get("pool")), "site_combine": site_combine,
+                "pooled_sites": pooled_sites}
+
+    def _within_site(self, U: ex.Node) -> bool:
+        """Whether a regressor can vary among the units of one site: it reads an individual or a
+        pair, or a variable of the claim's units."""
+        if self._individual_letters(U):
+            return True
+        for n in ex.walk(U):
+            if not isinstance(n, ex.Sym) or n.name.startswith("__q"):
+                continue
+            if self.syms.entry(n) is None:        # a registered variable written as text
+                v = self.syms.variable(n.name)
+                if v is not None and v.unit != "site":
+                    return True
+            elif self.syms.kind(n) == "unit" and not self.syms.site_values(n):
+                return True
+        return False
 
 
 # ------------------------------------------------------------------------------------------
@@ -1041,8 +1103,8 @@ def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
     level = options.get("replicate_level") or "population"
     if options.get("over") == "sites":
         lw.sites_are_units = True
-    lhs = write_out_origins(lhs)
-    rhs = write_out_origins(rhs)
+    lhs = fill_site_slots(write_out_origins(lhs), lw)
+    rhs = fill_site_slots(write_out_origins(rhs), lw)
     lw._individual_letters(lhs)                 # every individual letter is bound (refused first)
     lw._individual_letters(rhs)
     # sites are the units when an operator's argument involves no individual
@@ -1059,27 +1121,169 @@ def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
         return _lower_ensemble(lw, lhs, rhs, level, relation, options, relations)
 
     if (isinstance(lhs, ex.Stat) and lhs.given) or options.get("mode") == "conditional":
-        if not isinstance(lhs, ex.Stat) or lhs.stat != "mean":
-            what = f"\\{lhs.stat.capitalize()}[a | b]" if isinstance(lhs, ex.Stat) else "its left side"
-            raise _err(f"a conditional claim's left side is E[a | b]; {what} is not lowered (a "
-                       "conditional variance or covariance needs the moment bound to a quantity)")
-        c = lw.conditional(lhs.args[0], rhs, options.get("also") or [])
-        return Lowered("conditional", slope=c["slope"], sds=c["sds"], regressors=c["regressors"],
-                       scale=c["scale"], pooled=c["pooled"], leaves=lw.leaves, relations=relations)
+        response = _conditional_response(lw, lhs)
+        c = lw.conditional(response, rhs, options.get("also") or [], _regressor(options))
+        return _conditional_lowered(lw, c, level, relations)
 
     dl, dr = lw.unit_dependent(lhs), lw.unit_dependent(rhs)
-    if dl != dr:
+    if dl != dr and not _constant(lw, rhs if dl else lhs):
         side = "left" if dl else "right"
-        raise _err(f"the {side} side depends on a sampled unit and the other does not; wrap the "
-                   f"unit-level side in a moment operator (\\E, \\Var, ...), or state an identity "
-                   "with both sides per unit")
-    if dl and dr:
+        raise _err(f"the {side} side depends on a sampled unit and the other is a population "
+                   "quantity; wrap the unit-level side in a moment operator (\\E, \\Var, ...), or "
+                   "state an identity with both sides per unit")
+    if dl or dr:                                # per unit, against a unit-level side or a number
         if lw.operators(lhs) or lw.operators(rhs):
             raise _err("an identity over units (both sides per unit) with a moment operator inside")
-        return Lowered("identity", identity=lw.identity(lhs, rhs), relations=relations)
+        return Lowered("identity", identity=lw.identity(lhs, rhs), relations=relations,
+                       spec_paths=tuple(sorted(ctx.spec_paths)))
     L = lw.population(lhs)
     R = lw.population(rhs)
-    return Lowered("population", lhs=L, rhs=R, leaves=lw.leaves, relations=relations)
+    return Lowered("population", lhs=L, rhs=R, leaves=lw.leaves, relations=relations,
+                   spec_paths=tuple(sorted(ctx.spec_paths)))
+
+
+def _constant(lw: "_Lowerer", node: ex.Node) -> bool:
+    """Whether a side is a plain number (numbers and spec scalars only): a unit-level side against
+    it is an identity over units, not mixed sides (design 5.8)."""
+    for n in ex.walk(node):
+        if isinstance(n, (ex.Stat, ex.Call, ex.Sum)):
+            return False
+        if isinstance(n, ex.Sym):
+            sym = lw.syms.entry(n)
+            if sym is None or sym.bindings.get("psgs") is not None or sym.bindings.get("spec") is None \
+                    or sym.size_of is not None:
+                return False
+    return True
+
+
+def _centered(lw: "_Lowerer", node: ex.Node) -> bool:
+    """Whether an expression has mean zero by the symbol table: a symbol declared ``centered``,
+    a number times one, a negation, or a sum of such."""
+    if isinstance(node, ex.Sym):
+        sym = lw.syms.entry(node)
+        return bool(sym is not None and getattr(sym, "centered", False))
+    if isinstance(node, ex.Op):
+        if node.op in ("add", "neg"):
+            return all(_centered(lw, a) for a in node.args)
+        if node.op == "mul":
+            rest = [a for a in node.args if not isinstance(a, ex.Num)]
+            return len(rest) == 1 and _centered(lw, rest[0])
+        if node.op == "div":
+            return isinstance(node.args[1], ex.Num) and _centered(lw, node.args[0])
+    return False
+
+
+def _conditional_response(lw: "_Lowerer", lhs: ex.Node) -> ex.Node:
+    """The response of a conditional claim's left side: ``a`` of ``E[a | b]``, and ``a^2`` of
+    ``Var[a | b]`` when ``a`` is centered (its conditional variance is then the conditional mean
+    of its square, design 5.8)."""
+    if isinstance(lhs, ex.Stat) and lhs.stat == "mean":
+        return lhs.args[0]
+    if isinstance(lhs, ex.Stat) and lhs.stat == "var" and len(lhs.args) == 1:
+        a = lhs.args[0]
+        if not _centered(lw, a):
+            raise _err(f"\\Var[{ex.to_text(a)} | ...] is lowered as the conditional mean of the square, "
+                       f"which needs a centered argument, but {ex.to_text(a)} is not declared "
+                       "`centered: true` in the symbol table")
+        return ex.Op("pow", (a, ex.Num(2)))
+    what = f"\\{lhs.stat.capitalize()}[a | b]" if isinstance(lhs, ex.Stat) else "its left side"
+    raise _err(f"a conditional claim's left side is E[a | b] (or Var[a | b] of a centered a); {what} "
+               "is not lowered (bind the moment to a quantity)")
+
+
+def _regressor(options: Mapping[str, Any]) -> ex.Node | None:
+    """The entry's own ``regressor:`` (a tree, as the compile step writes it), if any."""
+    r = options.get("regressor")
+    if r is None:
+        return None
+    return r if isinstance(r, ex.Node) else ex.from_json(r)
+
+
+def _conditional_lowered(lw: "_Lowerer", c: dict, level: str, relations: tuple) -> Lowered:
+    return Lowered("conditional", slope=c["slope"], sds=c["sds"], regressors=c["regressors"],
+                   scale=c["scale"], pooled=c["pooled"], leaves=lw.leaves, level=level,
+                   relations=relations, spec_paths=tuple(sorted(lw.ctx.spec_paths)),
+                   site_combine=c["site_combine"], pooled_sites=c["pooled_sites"])
+
+
+_UNIT_FOR = ("individuals", "sites", "site", "origins", "origin")
+
+
+def lowered_route(lhs: ex.Node, rhs: ex.Node, for_: Mapping[str, Any], options: Mapping[str, Any],
+                  symbols: Mapping[str, Any]) -> bool:
+    """Whether a claim is lowered by this module (design 5.8): its trees index a symbol by letters,
+    its ``for`` names units, sites or origins, or it has a replicate level. A claim in the plain
+    text route (statistics as written, ``mode: conditional`` with ``pairs``) keeps the engine's own
+    reading."""
+    if (options.get("replicate_level") or "population") != "population":
+        return True
+    if any(str(k).startswith("(") or str(v) in _UNIT_FOR for k, v in (for_ or {}).items()):
+        return True
+    if any(isinstance(n, ex.Sym) and n.indices for side in (lhs, rhs) for n in ex.walk(side)):
+        return True
+    conditional = options.get("mode") == "conditional" or (isinstance(lhs, ex.Stat) and bool(lhs.given))
+    return not conditional and any(has_bare_site_symbol(side, symbols) for side in (lhs, rhs))
+
+
+def lower_claim(plan: Any, claim: Any, spec: Mapping[str, Any] | None = None) -> Lowered | None:
+    """Lower one claim of a `plan.Plan` as the engine does, for the compile step to validate it
+    (design 5.8: one implementation). ``spec`` is a complete spec the claim runs on, for the spec
+    values inlined into unit-level expressions. Returns None for a claim in the plain text route;
+    raises `Refusal`."""
+    from ..population.relations import RELATION_SETS
+
+    def tree(side: Any) -> ex.Node:
+        t = side if isinstance(side, ex.Node) else ex.from_json(side)
+        return plan.substitute_for("psgs", t)
+
+    lhs, rhs = tree(claim.lhs), tree(claim.rhs)
+    symbols = {s.id: s for s in plan.symbols}
+    options = dict(claim.options or {})
+    if not lowered_route(lhs, rhs, claim.for_, options, symbols):
+        return None
+    sets = {k: tuple(v) for k, v in RELATION_SETS.items()}
+    sets.update({k: tuple(v) for k, v in (plan.relation_sets or {}).items()})
+
+    def spec_value(path: str) -> Any:
+        if spec is None:
+            raise KeyError(path)
+        from .engine import get_path, EngineError
+
+        try:
+            return get_path(spec, path)
+        except EngineError as e:
+            raise KeyError(str(e)) from None
+
+    return lower(lhs, rhs, relation=claim.relation, for_=claim.for_, options=options,
+                 symbols=symbols, relation_sets=sets, spec_value=spec_value)
+
+
+def fill_site_slots(node: ex.Node, lw: "_Lowerer", sums: tuple[str, ...] = ()) -> ex.Node:
+    """The site slots a symbol of the plain text route leaves unnamed, filled: inside a sum over
+    sites a bare site symbol is its value at the sum's index (``sum_over(k, beta**2 * D; over=site)``),
+    and a symbol that names some of its indices but not its site (``gamma[t=t-1]``) is at the
+    claim's site letter when ``for`` has exactly one."""
+    if isinstance(node, ex.Sum):
+        inner = (*sums, node.index) if node.over in ("site", None) else sums
+        return ex.Sum(node.index, fill_site_slots(node.body, lw, inner), node.lower, node.upper,
+                      node.excluding, node.over)
+    if isinstance(node, ex.Sym):
+        sym = lw.syms.entry(node)
+        if sym is None or node.name.startswith("__q"):
+            return node
+        given = dict(node.indices)
+        missing = [k for k, t in (sym.indices or {}).items() if t == "site" and k not in given]
+        if not missing or len(missing) > 1:
+            return node
+        site_for = [k for k, t in lw.ctx.types.items() if t == "site"]
+        if sums:
+            letter = sums[-1]
+        elif given and len(site_for) == 1:
+            letter = site_for[0]
+        else:
+            return node
+        return ex.Sym(node.name, (*node.indices, (missing[0], letter)), node.role, node.trait)
+    return _map(node, lambda n: fill_site_slots(n, lw, sums))
 
 
 def _lower_ensemble(lw: _Lowerer, lhs: ex.Node, rhs: ex.Node, level: str, relation: str,
@@ -1108,7 +1312,8 @@ def _lower_ensemble(lw: _Lowerer, lhs: ex.Node, rhs: ex.Node, level: str, relati
 
         L, R = rewrite(lhs), rewrite(rhs)
         return Lowered("population", lhs=L, rhs=R, leaves=lw.leaves, level=level,
-                       ensemble=dict(lw.ensemble), relations=relations)
+                       ensemble=dict(lw.ensemble), relations=relations,
+                       spec_paths=tuple(sorted(lw.ctx.spec_paths)))
     if len(unit_ops) != 1 or len(ops) != 1:
         raise _err("an ensemble claim of unit-level arguments has one moment operator (the side "
                    "with it gives the response, the other side the regressor)")
@@ -1120,7 +1325,5 @@ def _lower_ensemble(lw: _Lowerer, lhs: ex.Node, rhs: ex.Node, level: str, relati
         raise _err("the moment operator of an ensemble claim must be a factor of its side")
     response = _ensemble_response(op)
     regressor_side = product([*(_inverse(f) for f in rest), *factors(other)])
-    c = lw.conditional(response, regressor_side, options.get("also") or [])
-    return Lowered("conditional", slope=c["slope"], sds=c["sds"], regressors=c["regressors"],
-                   scale=c["scale"], pooled=c["pooled"], leaves=lw.leaves, level=level,
-                   relations=relations)
+    c = lw.conditional(response, regressor_side, options.get("also") or [], _regressor(options))
+    return _conditional_lowered(lw, c, level, relations)
