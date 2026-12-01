@@ -7,15 +7,20 @@ calls these. Standard library and numpy only, like the rest of `checks.core`.
 
 Tolerance policy (plan ``tolerance``; decision D-0032)
 ------------------------------------------------------
-``{"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05}, "correlation": {"abs": 0.01}}`` are
-the defaults (the compiler writes them into the plan); a plan overrides them key by key and an
-entry's own ``tolerance`` overrides the policy. Which policy key applies
-(:func:`default_tolerance`): ``correlation`` (the design's name for the band of quantities
-predicted to be zero, correlations or not) when the right side is predicted to be zero (the
-tree is the number 0), else ``approx`` for ``≈`` and ``exact`` for
-``=``. A tolerance is ``{"abs": a}``, ``{"rel": r}`` (relative to ``|rhs|``) or ``{"rel": r,
-"of": <expr>}`` (relative to a measured scale); with both ``abs`` and ``rel`` the band is the
-wider of the two. Its half-width is :func:`band`. An unknown key in either is an error.
+``{"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05}, "zero": {"abs": 0.01}}`` are the
+defaults (`checks.core.plan.DEFAULT_TOLERANCE`, which the compiler writes into the plan); a plan
+overrides them key by key and an entry's own ``tolerance`` overrides the policy. Which policy key
+applies (:func:`resolve_tolerance`): ``zero`` when the right side is predicted to be zero (the
+tree is the number 0), else ``approx`` for ``≈`` and ``exact`` for ``=``. ``zero.abs`` is a band
+in the units of the left side, so it applies directly only when the left side is dimensionless
+(its top-level statistic is ``corr`` or ``fraction``, or a registered function declared
+dimensionless); for any other left side the entry gives a scale, ``tolerance: {of: <expr>}``, and
+the band is ``zero.abs`` times that scale (without a scale the check is an ``error`` that says
+so). Likewise ``tolerance: {of: <expr>}`` alone on a check not predicted to be zero takes the
+policy's ``rel`` of that scale. A tolerance is ``{"abs": a}``, ``{"rel": r}`` (relative to
+``|rhs|``) or ``{"rel": r, "of": <expr>}`` (relative to a measured scale); with both ``abs`` and
+``rel`` the band is the wider of the two. Its half-width is :func:`band`. An unknown key in either
+is an error.
 
 Rules, as implemented (each has a test that flips its verdict with a wrong right side, D-0022)
 ------------------------------------------------------------------------------------------------
@@ -45,14 +50,18 @@ Rules, as implemented (each has a test that flips its verdict with a wrong right
 6. **Sweeps** (:func:`tripping_point`). Values are sorted and walked from one end;
    ``trips_between`` is the last value at which the target
    holds and the first after it at which it does not; ``trips_at`` interpolates where
-   ``|d| - tol`` crosses zero (in ``log`` of the parameter when every value is positive);
-   ``margin`` is the own value over ``trips_at``. The walk starts at the end that holds (at
-   the end nearest the own value, in log scale, when both or neither do).
-7. **Assumption status** (:func:`assumption_status`): a conclusive derived or sensitivity
-   verdict (``holds`` or ``violated``; the worst if several) takes precedence over the
-   structural verdict, because a structural ``violated`` only says the spec does not guarantee
-   the assumption; else the structural verdict; else ``inconclusive`` if a derived check was
-   inconclusive; else ``not_evaluated``.
+   ``|d| - band`` crosses zero (in ``log`` of the parameter when every value is positive) and
+   ``trips_at_driver`` is the measured driver interpolated at that crossing; ``margin`` is the
+   own value over ``trips_at``. The walk starts at the end that holds (at the end nearest the own
+   value, in log scale, when both or neither do).
+7. **Assumption status** (:func:`assumption_status`). With no measured check (a derived or
+   sensitivity check with a verdict of ``holds``, ``violated`` or ``inconclusive``) the status is
+   the structural verdict (``by_construction`` and ``assumed`` count as ``holds``;
+   ``not_evaluated`` without one). Otherwise a conclusive measured verdict wins (``violated`` if
+   any is); else a structural ``holds`` gives ``holds``; else ``inconclusive``. So a structural
+   ``violated`` with an inconclusive measurement is ``inconclusive``. When the structural verdict
+   holds and a measured check is violated, :func:`structural_measured_conflict` is true and the
+   engine flags it: the spec and the simulation disagree.
 8. **Diagnosis** (:func:`diagnose`, design section 4.5, as pathMgr's): over the assumptions the
    claim rests on that apply to it, ``holds`` with none violated is ``confirmed``, ``holds`` with
    some violated ``holds_despite``, ``violated`` with some violated ``explained`` (flag
@@ -70,15 +79,18 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from .plan import DEFAULT_TOLERANCE
+
 __all__ = [
-    "DEFAULT_POLICY", "JudgeError", "Judgement", "tolerance_policy", "default_tolerance", "band",
+    "DEFAULT_POLICY", "JudgeError", "Judgement", "tolerance_policy", "default_tolerance",
+    "resolve_tolerance", "band",
     "bonferroni_z", "deviation", "judge_interval", "judge_indexed", "judge_coefficients",
-    "regression_coefficients", "tripping_point", "assumption_status", "diagnose", "worst",
+    "regression_coefficients", "tripping_point", "assumption_status", "structural_measured_conflict",
+    "diagnose", "worst",
     "SEVERITY",
 ]
 
-DEFAULT_POLICY: dict[str, Any] = {"z": 3.0, "exact": {"rel": 0.02}, "approx": {"rel": 0.05},
-                                  "correlation": {"abs": 0.01}}
+DEFAULT_POLICY: dict[str, Any] = {**DEFAULT_TOLERANCE, "z": float(DEFAULT_TOLERANCE["z"])}
 _TOL_KEYS = ("abs", "rel", "of")
 _SELF_TOLERANCE = {"rel": 1e-8, "abs": 1e-10}
 
@@ -129,8 +141,33 @@ def default_tolerance(policy: Mapping[str, Any], relation: str, predicted_zero: 
     if method == "self":
         return dict(_SELF_TOLERANCE)
     if predicted_zero:
-        return dict(policy["correlation"])
+        return dict(policy["zero"])
     return dict(policy["approx"] if relation == "≈" else policy["exact"])
+
+
+def resolve_tolerance(policy: Mapping[str, Any], entry: Mapping[str, Any] | None, relation: str,
+                      predicted_zero: bool, dimensionless: bool = True,
+                      method: str = "simulation") -> dict[str, Any]:
+    """The tolerance a check is judged with (see the module notes).
+
+    An entry's own tolerance is used as written, except ``{"of": scale}`` alone, which takes the
+    width of the policy entry that would apply (``zero.abs`` or ``rel``) times the scale. With no
+    entry the policy applies; a predicted-zero check whose left side is not dimensionless then
+    has no band (``zero.abs`` is in units of the left side) and raises `JudgeError`."""
+    if method == "self":
+        return _check_tolerance(entry, "tolerance") if entry else dict(_SELF_TOLERANCE)
+    base = default_tolerance(policy, relation, predicted_zero)
+    if entry:
+        if set(entry) != {"of"}:
+            return _check_tolerance(entry, "tolerance")
+        width = base["rel"] if "rel" in base else base["abs"]
+        return {"rel": float(width), "of": entry["of"]}
+    if predicted_zero and not dimensionless:
+        raise JudgeError(
+            f"the right side is predicted to be zero and the left side is not dimensionless (a corr "
+            f"or a fraction), so the policy's zero band of {policy['zero']} has no units to apply "
+            f"to; give a scale, tolerance: {{of: <expression>}}, or a tolerance of its own")
+    return base
 
 
 def band(tol: Mapping[str, Any], rhs: Any, scale: Any = None) -> np.ndarray:
@@ -170,7 +207,7 @@ class Judgement:
     verdict: str
     deviation: float | None
     se: float | None
-    tolerance: float | None
+    band: float | None                         # the tolerance's half-width
     z: float                                   # the confidence z used
     flags: list[str] = field(default_factory=list)
     replicates_needed: int | None = None
@@ -191,7 +228,7 @@ class Judgement:
     def row(self) -> dict[str, Any]:
         iv = self.interval
         return {"verdict": self.verdict, "deviation": self.deviation, "se": self.se,
-                "z_score": self.z_score, "tolerance": self.tolerance, "confidence_z": self.z,
+                "z_score": self.z_score, "band": self.band, "confidence_z": self.z,
                 "interval": list(iv) if iv else None, "flags": list(self.flags),
                 "replicates_needed": self.replicates_needed}
 
@@ -327,8 +364,9 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
     ``excluded`` marks labels judged for information only (relations for which the assumption
     is not in force): they get a row but do not enter the overall verdict.
 
-    Returns ``{"verdict", "flags", "rows", "deviation", "se", "lhs", "rhs", "tolerance",
-    "z", "replicates_needed", "messages", "summary"}``.
+    Returns ``{"verdict", "flags", "rows", "deviation", "se", "lhs", "rhs", "band",
+    "z", "replicates_needed", "messages", "summary"}`` (``band``: the half-width of the tolerance,
+    one per label for ``each``).
     """
     L_ = np.asarray(lhs, dtype=float)
     R_ = np.asarray(rhs, dtype=float)
@@ -369,7 +407,7 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
         out.update(verdict=verdict, rows=rows, z=zz,
                    lhs=[r["lhs"] for r in rows], rhs=[r["rhs"] for r in rows],
                    deviation=[r["deviation"] for r in rows], se=[r["se"] for r in rows],
-                   tolerance=[r["tolerance"] for r in rows])
+                   band=[r["band"] for r in rows])
         if verdict == "holds" and any("nonzero_deviation" in r["flags"] for r in rows
                                       if "not_in_force" not in r["flags"]):
             out["flags"].append("nonzero_deviation")
@@ -401,7 +439,7 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
         j = judge_interval(d, s, tol, z, relation if aggregate == "mean" else "=",
                            minimum=minimum, replicates=R)
         out.update(verdict=j.verdict, flags=j.flags, messages=j.messages,
-                   replicates_needed=j.replicates_needed, z=z, deviation=d, se=s, tolerance=tol,
+                   replicates_needed=j.replicates_needed, z=z, deviation=d, se=s, band=tol,
                    lhs=float(l_r.mean()), rhs=float(r_r.mean()),
                    rows=[{"label": lab, "lhs": float(L_[:, k].mean()), "rhs": float(R_[:, k].mean()),
                           "flags": ["not_in_force"] if excluded[k] else []}
@@ -424,7 +462,7 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
             "nonzero_deviation" in r["flags"] for r in rows) else []
         needs = [r["replicates_needed"] for r in rows if r["replicates_needed"]]
         out.update(verdict=verdict, flags=flags, rows=rows, z=bonferroni_z(z, 2),
-                   deviation=rows[0]["deviation"], se=rows[0]["se"], tolerance=tol_slope,
+                   deviation=rows[0]["deviation"], se=rows[0]["se"], band=tol_slope,
                    lhs=float(np.mean(slopes)), rhs=1.0,
                    replicates_needed=max(needs) if verdict == "inconclusive" and needs else None,
                    summary={"aggregate": "regression", "slope": rows[0], "intercept": rows[1]})
@@ -459,8 +497,9 @@ def tripping_point(values: Sequence[Any], points: Sequence[Mapping[str, Any]],
                    own: Any = None) -> dict[str, Any]:
     """Where a target's tolerance trips along a sweep (rule 6).
 
-    ``points[k]`` has ``verdict``, ``deviation`` and ``tolerance`` at ``values[k]``. Returns
-    ``{"trips_between", "trips_at", "margin", "range", "tripped", "message"}``."""
+    ``points[k]`` has ``verdict``, ``deviation`` and ``band`` at ``values[k]``, and ``driver``
+    (the measured quantity on the horizontal axis, or None). Returns ``{"trips_between",
+    "trips_at", "trips_at_driver", "margin", "range", "tripped", "message"}``."""
     if len(values) != len(points) or not values:
         raise JudgeError("a sweep needs one point per value")
     numeric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values)
@@ -476,7 +515,7 @@ def tripping_point(values: Sequence[Any], points: Sequence[Mapping[str, Any]],
         if abs(f(own) - f(vals[-1])) < abs(f(own) - f(vals[0])):
             vals, pts = vals[::-1], pts[::-1]
     out: dict[str, Any] = {"range": [vals[0], vals[-1]], "trips_between": None, "trips_at": None,
-                           "margin": None, "tripped": False}
+                           "trips_at_driver": None, "margin": None, "tripped": False}
     last_hold = None
     for k, p in enumerate(pts):
         if p["verdict"] == "holds":
@@ -493,7 +532,10 @@ def tripping_point(values: Sequence[Any], points: Sequence[Mapping[str, Any]],
         a, b = vals[last_hold], vals[k]
         out["trips_between"] = [a, b]
         if numeric:
-            out["trips_at"] = _interpolate(a, b, pts[last_hold], p)
+            t = _crossing(pts[last_hold], p)
+            if t is not None:
+                out["trips_at"] = _along(a, b, t)
+                out["trips_at_driver"] = _along(pts[last_hold].get("driver"), p.get("driver"), t)
             if own is not None and out["trips_at"]:
                 out["margin"] = float(own) / out["trips_at"]
         out["message"] = (f"holds at {a} and is {p['verdict']} at {b}"
@@ -506,15 +548,28 @@ def tripping_point(values: Sequence[Any], points: Sequence[Mapping[str, Any]],
     return out
 
 
-def _interpolate(a: float, b: float, pa: Mapping, pb: Mapping) -> float | None:
+def _crossing(pa: Mapping, pb: Mapping) -> float | None:
+    """The fraction of the way from point ``a`` to point ``b`` at which ``|deviation| - band``
+    crosses zero (linear in between)."""
     try:
-        ea = abs(float(pa["deviation"])) - float(pa["tolerance"])
-        eb = abs(float(pb["deviation"])) - float(pb["tolerance"])
+        ea = abs(float(pa["deviation"])) - float(pa["band"])
+        eb = abs(float(pb["deviation"])) - float(pb["band"])
     except (TypeError, KeyError):
         return None
     if not (math.isfinite(ea) and math.isfinite(eb)) or ea == eb:
         return None
-    t = min(max(-ea / (eb - ea), 0.0), 1.0)
+    return min(max(-ea / (eb - ea), 0.0), 1.0)
+
+
+def _along(a: Any, b: Any, t: float) -> float | None:
+    """The value a fraction ``t`` of the way from ``a`` to ``b``: in ``log`` when both are
+    positive (a size or a rate), else linearly. None when an end is missing."""
+    try:
+        a, b = float(a), float(b)
+    except (TypeError, ValueError):
+        return None
+    if not (math.isfinite(a) and math.isfinite(b)):
+        return None
     if a > 0 and b > 0:
         return float(math.exp(math.log(a) + t * (math.log(b) - math.log(a))))
     return float(a + t * (b - a))
@@ -525,24 +580,36 @@ def _interpolate(a: float, b: float, pa: Mapping, pb: Mapping) -> float | None:
 # ------------------------------------------------------------------------------------------
 
 _HOLDING = ("holds", "by_construction", "assumed")
+_MEASURED = ("holds", "violated", "inconclusive")
 
 
-def assumption_status(structural: str | None = None, derived: Sequence[str] = (),
+def _measured(derived: Sequence[str | None], sensitivity: str | None) -> list[str]:
+    """The measured verdicts that say something (not ``error``, ``not_run``, ``not_applicable``)."""
+    return [v for v in [*derived, sensitivity] if v in _MEASURED]
+
+
+def assumption_status(structural: str | None = None, derived: Sequence[str | None] = (),
                       sensitivity: str | None = None) -> str:
-    """The status of an assumption in a scenario (rule 7)."""
-    measured = [v for v in [*derived, sensitivity] if v is not None]
-    conclusive = [v for v in measured if v in ("holds", "violated")]
+    """The status of an assumption in a scenario (rule 7): ``holds``, ``violated``,
+    ``inconclusive`` or ``not_evaluated``."""
+    measured = _measured(derived, sensitivity)
+    if not measured:
+        if structural in _HOLDING:
+            return "holds"
+        return "violated" if structural == "violated" else "not_evaluated"
+    conclusive = [v for v in measured if v != "inconclusive"]
     if conclusive:
         return "violated" if "violated" in conclusive else "holds"
     if structural in _HOLDING:
         return "holds"
-    if structural == "violated":
-        return "violated"
-    if any(v == "inconclusive" for v in measured):
-        return "inconclusive"
-    if any(v == "error" for v in measured):
-        return "error"
-    return "not_evaluated"
+    return "inconclusive"
+
+
+def structural_measured_conflict(structural: str | None, derived: Sequence[str | None] = (),
+                                 sensitivity: str | None = None) -> bool:
+    """True when the spec guarantees an assumption (the structural verdict holds) and a measured
+    check of it is violated: the spec and the simulation disagree (rule 7)."""
+    return structural in _HOLDING and "violated" in _measured(derived, sensitivity)
 
 
 def diagnose(verdict: str, statuses: Mapping[str, str],

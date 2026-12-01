@@ -19,9 +19,10 @@ def reps(center, sd, n=20, seed=0):
 def test_policy_defaults_and_overrides():
     p = J.tolerance_policy({"z": 2, "approx": {"rel": 0.1}})
     assert p["z"] == 2.0 and p["approx"] == {"rel": 0.1}
-    assert p["exact"] == {"rel": 0.02} and p["correlation"] == {"abs": 0.01}
+    assert p["exact"] == {"rel": 0.02} and p["zero"] == {"abs": 0.01}
+    assert J.tolerance_policy({"zero": {"abs": 0.02}})["zero"] == {"abs": 0.02}
     with pytest.raises(J.JudgeError, match="unknown key"):
-        J.tolerance_policy({"zero": {"abs": 0.01}})
+        J.tolerance_policy({"correlation": {"abs": 0.01}})          # the old name of `zero`
     with pytest.raises(J.JudgeError, match="unknown tolerance key"):
         J.tolerance_policy({"exact": {"relative": 0.02}})
 
@@ -32,6 +33,24 @@ def test_default_tolerance_by_relation_and_prediction():
     assert J.default_tolerance(p, "≈", False) == {"rel": 0.05}
     assert J.default_tolerance(p, "=", True) == {"abs": 0.01}
     assert J.default_tolerance(p, "=", False, "self")["rel"] < 1e-6
+
+
+def test_zero_band_applies_directly_to_a_dimensionless_left_side_only():
+    p = J.tolerance_policy(None)
+    assert J.resolve_tolerance(p, None, "=", True, dimensionless=True) == {"abs": 0.01}
+    with pytest.raises(J.JudgeError, match="not dimensionless.*tolerance: \\{of"):
+        J.resolve_tolerance(p, None, "=", True, dimensionless=False)
+    # a scale: the band is zero.abs times the scale
+    tol = J.resolve_tolerance(p, {"of": "var(y)"}, "=", True, dimensionless=False)
+    assert tol == {"rel": 0.01, "of": "var(y)"}
+    assert float(J.band(tol, 0.0, 3.0)) == pytest.approx(0.03)
+    p2 = J.tolerance_policy({"zero": {"abs": 0.1}})                   # the plan's own zero
+    tol = J.resolve_tolerance(p2, {"of": "var(y)"}, "=", True, dimensionless=False)
+    assert float(J.band(tol, 0.0, 3.0)) == pytest.approx(0.3)
+    # an entry's own tolerance is used as written; a lone scale on a nonzero target takes the policy rel
+    assert J.resolve_tolerance(p, {"abs": 0.5}, "=", True, dimensionless=False) == {"abs": 0.5}
+    assert J.resolve_tolerance(p, {"of": "x"}, "≈", False) == {"rel": 0.05, "of": "x"}
+    assert J.resolve_tolerance(p, None, "=", False, dimensionless=False) == {"rel": 0.02}
 
 
 def test_band_forms():
@@ -223,7 +242,7 @@ def test_coefficients_flip():
 # -- rule 6: sweeps -------------------------------------------------------------------------------
 
 def pt(v, d, tol=0.01):
-    return {"verdict": v, "deviation": d, "tolerance": tol}
+    return {"verdict": v, "deviation": d, "band": tol}
 
 
 def test_tripping_point_interpolates_and_gives_margin():
@@ -234,6 +253,20 @@ def test_tripping_point_interpolates_and_gives_margin():
     assert t["trips_between"] == [200, 100] and t["tripped"]
     assert 100 < t["trips_at"] < 200
     assert t["margin"] == pytest.approx(400 / t["trips_at"])
+
+
+def test_tripping_point_interpolates_the_driver_at_the_crossing():
+    values = [25, 50, 100, 200, 400]
+    drivers = [1 / (2 * v) for v in values]
+    pts = [{**pt(v, d), "driver": x} for (v, d), x in zip(
+        [("violated", 0.04), ("violated", 0.02), ("violated", 0.012), ("holds", 0.005),
+         ("holds", 0.0025)], drivers)]
+    t = J.tripping_point(values, pts, own=400)
+    assert 1 / 400 < t["trips_at_driver"] < 1 / 200 and 1 / 400 < t["trips_at_driver"] < 1 / 100
+    assert t["trips_at_driver"] == pytest.approx(1 / (2 * t["trips_at"]))   # driver = 1/(2 N) is log-linear
+    no_driver = J.tripping_point(values, [pt(p["verdict"], p["deviation"]) for p in pts], own=400)
+    assert no_driver["trips_at"] == pytest.approx(t["trips_at"]) and no_driver["trips_at_driver"] is None
+    assert J.tripping_point([1, 2], [pt("holds", 0.0)] * 2)["trips_at_driver"] is None
 
 
 def test_tripping_point_order_does_not_matter():
@@ -256,14 +289,38 @@ def test_tripping_point_flips_when_the_target_is_wrong():
 
 # -- rules 7 and 8: status and diagnosis ----------------------------------------------------------
 
-def test_assumption_status_precedence():
-    assert J.assumption_status("violated", ["holds"]) == "holds"        # measured beats spec
-    assert J.assumption_status("holds", ["violated"]) == "violated"
-    assert J.assumption_status("violated", ["inconclusive"]) == "violated"
-    assert J.assumption_status("by_construction") == "holds"
-    assert J.assumption_status(None, ["inconclusive"]) == "inconclusive"
+def test_assumption_status_without_a_measured_check_is_the_structural_verdict():
+    for s in ("holds", "by_construction", "assumed"):
+        assert J.assumption_status(s) == "holds"
+    assert J.assumption_status("violated") == "violated"
     assert J.assumption_status(None) == "not_evaluated"
-    assert J.assumption_status("holds", [], "violated") == "violated"   # sensitivity
+    assert J.assumption_status("not_evaluated") == "not_evaluated"
+    assert J.assumption_status("violated", ["not_run", "error"]) == "violated"   # nothing measured
+
+
+def test_assumption_status_a_conclusive_measured_verdict_wins():
+    assert J.assumption_status("violated", ["holds"]) == "holds"
+    assert J.assumption_status("holds", ["violated"]) == "violated"
+    assert J.assumption_status("by_construction", [], "violated") == "violated"   # sensitivity
+    assert J.assumption_status(None, ["holds", "violated", "inconclusive"]) == "violated"
+    assert J.assumption_status("violated", ["inconclusive", "holds"]) == "holds"
+
+
+def test_assumption_status_otherwise_structural_holds_then_inconclusive():
+    assert J.assumption_status("holds", ["inconclusive"]) == "holds"
+    assert J.assumption_status("assumed", ["inconclusive"]) == "holds"
+    assert J.assumption_status("violated", ["inconclusive"]) == "inconclusive"
+    assert J.assumption_status(None, ["inconclusive"]) == "inconclusive"
+    assert J.assumption_status("not_evaluated", ["inconclusive"]) == "inconclusive"
+    assert J.assumption_status("violated", [], "inconclusive") == "inconclusive"
+
+
+def test_structural_measured_conflict():
+    assert J.structural_measured_conflict("holds", ["violated"])
+    assert J.structural_measured_conflict("by_construction", [], "violated")
+    assert not J.structural_measured_conflict("violated", ["violated"])    # they agree
+    assert not J.structural_measured_conflict("holds", ["holds", "inconclusive"])
+    assert not J.structural_measured_conflict(None, ["violated"])
 
 
 @pytest.mark.parametrize("verdict,statuses,expected,out", [
