@@ -279,11 +279,14 @@ def _transmission_variable(name: str, acc, needs: tuple[str, ...]):
                 mo, fa = store.parents(ids[ok])
                 pop.require_genotypes(np.concatenate([mo, fa]), f"{name} (the parents' genotypes)")
             out[ok] = np.asarray(acc(store, ids[ok], sites, base), dtype=np.float64)
-        return out                                     # NaN rows (founders) must be dropped by where=
+        return out                                     # NaN rows (founders) never reach a statistic
 
-    fn.__doc__ = (f"Per-site ``{name}`` in psgw's coding (see `quantities.transmission`); NaN for "
-                  "individuals without recorded parents (use ``where=generation > 0``).")
-    variable(name, unit="genotype", needs=needs)(fn)
+    reads_parents = name != "f_site"
+    fn.__doc__ = (f"Per-site ``{name}`` in psgw's coding (see `quantities.transmission`)."
+                  + (" It reads the parents: individuals without recorded parents (the founders) "
+                     "are left out of a statistic that reads it, as with ``v[mother]``."
+                     if reads_parents else ""))
+    variable(name, unit="genotype", needs=needs, parents=reads_parents)(fn)
 
 
 def _register_transmission() -> None:

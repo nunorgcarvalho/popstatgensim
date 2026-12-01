@@ -137,7 +137,7 @@ def test_A_matches_the_dense_grm_at_the_reference_frequency(pop, cohort, dense):
     for rel, c in (("full_siblings", cohort), ("parent_offspring", two)):
         pairs = enumerate_relation(pop.pedigree, rel, np.asarray(c.idx))
         assert len(pairs) > 50
-        m = Q.measure(pop, f"mean(A; pairs={rel}, symmetrize=false)", c)
+        m = Q.measure(pop, f"mean(A; pairs={rel}, symmetrize=false, members=both)", c)
         assert m.value == pytest.approx(A[pairs[:, 0], pairs[:, 1]].mean(), abs=1e-12)
     m = Q.measure(pop, "mean(A; pairs=self)", cohort)
     assert m.value == pytest.approx(np.diag(A)[ids].mean(), abs=1e-12)

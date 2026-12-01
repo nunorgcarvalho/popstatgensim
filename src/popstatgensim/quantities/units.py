@@ -11,10 +11,14 @@ option                 meaning
                        one index set, a pair present in two relations counted once, and the
                        statistic is computed once (``Units.counts`` and the record's
                        ``provenance["pairs_by_relation"]`` give the pairs per relation)
-``members=``           which pairs count: ``both`` members in the cohort (default), ``anchored``
+``members=``           which pairs count: ``both`` members in the cohort, ``anchored``
                        (``j`` in the cohort; for a symmetric relation at least one member, placed
                        as ``j``), or ``parents`` (the two members are the parents of a cohort
-                       member: for ``mates``, the matings that produced the cohort)
+                       member: for ``mates``, the matings that produced the cohort). The default
+                       is ``anchored`` for a relation whose members are in different generations
+                       (``parent_offspring``, ``avuncular``, ...: a pair belongs to the generation
+                       of its younger member, the other member wherever it is) and ``both`` for
+                       the others
 ``symmetrize=``        for a symmetric relation, use both orders of every pair (double entry,
                        the default) or the pairs as listed (``false``)
 ``by=<expr>``          one value per distinct value of the expression (``by=round``,
@@ -36,7 +40,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..population.relations import RELATION_SETS, enumerate_relation, get_relation
+from ..population.relations import (RELATION_SETS, enumerate_relation, get_relation,
+                                    spans_generations)
 from ..theory.relatives import PathSignature, signature_name
 from .grammar import parse_pairs
 
@@ -108,8 +113,15 @@ def _enumerate(ctx, item, restrict, options) -> np.ndarray:
     return enumerate_relation(ped, item, restrict, **kw)
 
 
-def _pairs(ctx, item, members: str, options, symmetric: bool) -> np.ndarray:
+def default_members(item) -> str:
+    """The membership of a relation when the request gives none (``anchored`` if it spans
+    generations, else ``both``)."""
+    return "anchored" if spans_generations(item) else "both"
+
+
+def _pairs(ctx, item, members: str | None, options, symmetric: bool) -> np.ndarray:
     ids = ctx.ids
+    members = members or default_members(item)
     if members == "both":
         return _enumerate(ctx, item, ids, options)
     n = ctx.n_population
@@ -163,8 +175,8 @@ def _pooled(ctx, items, members, options) -> Units:
 
 def pair_units(ctx, value, options) -> tuple[list[Units], bool]:
     """The pair index sets of a ``pairs=`` value, and whether they form a relation index."""
-    members = options.get("members", "both")
-    if members not in MEMBERS:
+    members = options.get("members")
+    if members is not None and members not in MEMBERS:
         raise ValueError(f"members is one of {MEMBERS}, got {members!r}")
     items, level = _items(value)
     if options.get("pool"):

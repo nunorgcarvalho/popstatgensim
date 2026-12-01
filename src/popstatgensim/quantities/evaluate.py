@@ -78,6 +78,15 @@ def _no_units(e: Estimate) -> Estimate:
     return e
 
 
+def _undefined_slope(e: Estimate) -> Estimate:
+    """A coefficient of a ``slope`` that is undefined with units present (a regressor without
+    variance, collinear regressors, a response with no finite value) is value null, with the unit
+    count kept: it is a statement that the units cannot determine it, not a missing label."""
+    if isinstance(e.value, float) and math.isnan(e.value):
+        return Estimate(None, None, e.se_method, e.n_units, e.n_groups)
+    return e
+
+
 def _label(x: float):
     if isinstance(x, (float, np.floating)) and float(x).is_integer():
         return int(x)
@@ -413,6 +422,8 @@ def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool) -> 
     levels = (["generation"] if gen_level else []) + (results[0][1].levels if results else [])
     rows = [((g,) if gen_level else ()) + lab for g, r in results for lab, _ in r.rows]
     ests = [e for _, r in results for _, e in r.rows]
+    if q.get("stat") == "slope":
+        ests = [_undefined_slope(e) for e in ests]
     pooled = [r.pairs_by_relation for _, r in results if r.pairs_by_relation is not None]
     prov = {"tool": _tool()}
     if pooled:
@@ -524,7 +535,8 @@ def needs(request) -> set[str]:
 def reads(request) -> dict[str, Any]:
     """What a request reads, for the retention of a dense store (integration design, section 2.3).
 
-    Returns ``{"needs": set, "genomes": bool, "parents": bool, "traits": bool}``:
+    Returns ``{"needs": set, "genomes": bool, "parents": bool, "back": int, "since": int | None,
+    "traits": bool}``:
 
     * ``needs`` is `needs` (the variables' and functions' declarations);
     * ``genomes``: it reads the alleles (``genotypes``, ``haplotypes``), the transmission records
@@ -532,6 +544,13 @@ def reads(request) -> dict[str, Any]:
     * ``parents``: it also reads the same of their parents' generation, because a variable
       declares ``parents=True``, a function declares ``parents=True`` or a variable is read at a
       parent or origin role (``x[mother]``);
+    * ``back``: how many generations before each evaluated generation it reads the genomes of
+      (0 when it reads none): 1 for ``parents``, and for pairs whose other member is older than
+      the anchor (``members=anchored``: the longest lag of the relations, such as 2 for
+      ``grandparent_grandchild``; ``members=parents``: 1);
+    * ``since``: the earliest generation whose records it follows, ``None`` if none: an IBD
+      variable (``pi``, ``Theta``) follows the transmission records back to its ``base_generation``
+      (default 0), so every generation from there to the evaluated one is needed;
     * ``traits``: it reads trait values or effects.
     """
     _, q, _ = _normalize(request)
@@ -548,8 +567,20 @@ def reads(request) -> dict[str, Any]:
                 if any(c in PARENT_ROLES or c in ORIGIN_ROLES for p in role_paths(r.role) for c in p):
                     parents = True
     genomes = bool(need & {"genotypes", "haplotypes", "transmission", "origin"})
+    back = int(parents)
+    if "pairs" in q:
+        from ..population.relations import relation_lag
+        from .units import _items, default_members
+        members = q.get("members")
+        for item in _items(q["pairs"])[0]:
+            m = members or default_members(item)
+            if m == "parents":
+                back = max(back, 1)
+            elif m == "anchored":
+                back = max(back, relation_lag(item))
+    since = int(q.get("base_generation") or 0) if "origin" in need else None
     return {"needs": need, "genomes": genomes, "parents": parents and genomes,
-            "traits": bool(need & {"values", "effects"})}
+            "back": back if genomes else 0, "since": since, "traits": bool(need & {"values", "effects"})}
 
 
 def trait_reads(request, trait_names: Sequence[str]) -> set[str]:

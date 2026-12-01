@@ -14,8 +14,10 @@ variable            meaning (psgw symbol)
                     0 for ``i = j``, ``inf`` across trees of the mating graph
 ``d_lin``           lineal distance ``\\dlin_{ij}``: ``|t_i - t_j|`` for lineal relatives, else
                     ``inf``
-``d_deg``           genetic degree ``\\ddeg_{ij} = -log2(pi_hat)`` (``eq:degree-kinship``; not an
-                    integer outside a well-behaved pedigree); ``inf`` when unrelated
+``d_deg``           genetic degree ``\\ddeg_{ij}`` (``eq:genetic-degree``): the coalescence-path
+                    length, minus one for full relatives; ``inf`` when unrelated
+``d_deg_kinship``   ``-log2(pi_hat)`` (``eq:degree-kinship``; not an integer outside a
+                    well-behaved pedigree); ``inf`` when unrelated
 ``n_mrca``          number of most recent common ancestors ``|\\widehat{\\mathcal{A}}_{ij}|``
 ``t_hat``           generation of the MRCAs, ``\\hat t_{ij}``; ``-inf`` when unrelated
 ``cpath_length``    ``(t_i - t_hat) + (t_j - t_hat)`` (``eq:cpath-length``); ``inf`` when unrelated
@@ -107,8 +109,22 @@ def _var_d_lin(ctx, a, b, relation, options):
 
 @variable("d_deg", unit="pair", needs=("pedigree",), exact=True)
 def _var_d_deg(ctx, a, b, relation, options):
-    """Genetic degree (psgw ``\\ddeg_{ij}``, ``eq:degree-kinship``): ``-log2(pi_hat)``; ``inf``
-    for a pair with zero pedigree kinship."""
+    """Genetic degree (psgw ``\\ddeg_{ij}``, ``eq:genetic-degree``, the primary definition): the
+    length of the pair's possible coalescence paths, ``|\\Cpath(i,j)|`` (``cpath_length``), minus
+    one for full relatives (two MRCAs); ``inf`` for an unrelated pair. It is computed from the
+    pedigree's MRCAs, not from the kinship, so ``eq:kinship-degree`` and ``eq:degree-kinship``
+    are claims about it (see ``d_deg_kinship`` for the kinship form)."""
+    n_mrca = _mrca_fields(ctx, a, b, options)[:, 0]
+    length = _var_cpath_length(ctx, a, b, relation, options)
+    out = np.where(n_mrca == 2, length - 1.0, length)
+    return np.where(n_mrca == 0, np.inf, out)
+
+
+@variable("d_deg_kinship", unit="pair", needs=("pedigree",), exact=True)
+def _var_d_deg_kinship(ctx, a, b, relation, options):
+    """Genetic degree defined from the pedigree kinship (``eq:degree-kinship``):
+    ``-log2(pi_hat)``; ``inf`` for a pair with zero pedigree kinship. It equals ``d_deg`` in a
+    well-behaved pedigree and is not an integer outside one."""
     pi = 2.0 * ctx.kinship(a, b, options.get("base_generation"))
     with np.errstate(divide="ignore"):
         return -np.log2(pi)

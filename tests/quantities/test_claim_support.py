@@ -383,9 +383,10 @@ def test_pool_makes_one_index_set_and_reports_pairs_per_relation():
     assert set(counts) == {"parent_offspring", "grandparent_grandchild", "full_siblings"}
     assert pooled.n_units == [sum(counts.values())] * 2
     assert sep.n_units[::2] == [counts[k] for k in counts]
-    # the degree is (nearly) constant inside a relation, so a per-relation slope on it is
-    # ill-determined, while pooling spreads it across relations: the pooled fit is far tighter
-    assert max(sep.se) > 20 * max(pooled.se)
+    # the degree (the coalescence-path length) is constant inside a relation, so a per-relation
+    # slope on it is undetermined (null, units kept), while pooling spreads it across relations
+    assert sep.value[1::2] == [None] * 3 and sep.n_units[1::2] == [counts[k] for k in counts]
+    assert all(v is not None for v in pooled.value) and all(e is not None for e in pooled.se)
     sd = Q.measure(pop, f"sd(d_deg; pairs={rels}, pool=true)", c).value
     within = Q.measure(pop, "sd(d_deg; pairs=grandparent_grandchild)", c).value
     assert sd > 5 * within

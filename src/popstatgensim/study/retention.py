@@ -5,8 +5,8 @@ resolves ``population.keep_genotypes`` from the study: no request may meet a gen
 genotypes were dropped, and a ``redraw`` the study declares must be possible. The needs are
 
 * **the measurements**: a request that reads genomes (`quantities.reads`: genotypes, haplotypes,
-  transmission records, origins) needs the generations it is evaluated at, and their parents'
-  generation when it reads the parents too; a record (GRM, summary statistics, ...) or a bundle export needs the
+  transmission records, origins) needs the generations it is evaluated at, and the earlier ones it reads too (their parents'
+  generation, or the older members of anchored pairs: `quantities.reads` ``back``); a record (GRM, summary statistics, ...) or a bundle export needs the
   generations of its cohort;
 * **``redraw: [traits]``**: the traits that leave the population node are computed afterwards
   from the stored alleles, at the generations where they are measured (a request that reads trait
@@ -107,7 +107,9 @@ def needed_generations(study: Mapping, redrawn: Iterable[Trait] = ()) -> dict[st
             continue                       # `complete` reports an invalid request elsewhere
         gens = _measured(m, cohorts, n_gen)
         if r["genomes"]:
-            need |= gens | ({g - 1 for g in gens if g > 0} if r["parents"] else set())
+            need |= gens | {g - k for g in gens for k in range(1, r["back"] + 1) if g - k >= 0}
+            if r["since"] is not None and gens:
+                need |= set(range(r["since"], max(gens) + 1))
         if r["traits"]:
             measured |= gens
     for rec in (study.get("records") or {}).values():
