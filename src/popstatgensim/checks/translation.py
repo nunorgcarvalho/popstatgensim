@@ -1,0 +1,111 @@
+"""Reading a translation directory and running the sync and compile steps on it.
+
+The thin layer between the files of design section 5.1 and ``checks.core.compile``, which takes
+plain data and imports nothing from the rest of psgs. This module reads the YAML files (PyYAML,
+imported when first used), reads the ``.tex`` and the ``.sty`` it names, and passes the three
+functions compile needs (``study.complete`` and the two predicate evaluators).
+
+::
+
+    translation/
+      document.yaml     tex, macros, conventions, tolerance, relation_sets
+      symbols.yaml      symbols (and literals)
+      assumptions.yaml  claims.yaml   scenarios.yaml
+
+``document.yaml``'s ``tex`` and ``macros`` are paths relative to the directory.
+"""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+from .core.compile import Translation, compile_plan, sync
+from .core.texdoc import SyncReport, TexDoc
+
+__all__ = ["load_translation", "load_tex", "sync_directory", "compile_directory", "evaluators"]
+
+_FILES = ("document", "symbols", "assumptions", "claims", "scenarios")
+
+
+def _loader():
+    """A safe YAML loader in which only ``true`` and ``false`` are booleans.
+
+    PyYAML implements YAML 1.1, where ``on``, ``off``, ``yes`` and ``no`` are booleans too: a
+    sheet's ``assortment: {on: y}`` would read as ``{True: y}`` and a symbol's ``on:`` key would
+    be lost. The translation files are read as YAML 1.2 would read them.
+    """
+    import re
+
+    import yaml
+
+    class Loader(yaml.SafeLoader):
+        pass
+
+    tag = "tag:yaml.org,2002:bool"
+    Loader.yaml_implicit_resolvers = {
+        ch: [(t, rx) for t, rx in resolvers if t != tag]
+        for ch, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()}
+    Loader.add_implicit_resolver(tag, re.compile(r"^(?:true|false)$"), list("tf"))
+    return Loader
+
+
+def _read_yaml(path: Path) -> Any:
+    try:
+        import yaml
+    except ImportError:
+        raise RuntimeError("reading a translation needs PyYAML, which is not installed") from None
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=_loader())  # noqa: S506 (safe loader)
+
+
+def load_translation(directory) -> Translation:
+    """Read ``document.yaml``, ``symbols.yaml``, ``assumptions.yaml``, ``claims.yaml`` and
+    ``scenarios.yaml`` of a directory, and the macros file ``document.yaml`` names. A missing
+    file is an empty section (a new translation may start with a symbol table alone)."""
+    directory = Path(directory)
+    data: dict[str, Any] = {}
+    for name in _FILES:
+        path = directory / f"{name}.yaml"
+        if path.exists():
+            data[name] = _read_yaml(path)
+    doc = data.get("document") or {}
+    macros = doc.get("macros")
+    if macros:
+        data["macros"] = _read_macros(directory, macros)
+    return Translation.from_dict(data)
+
+
+def _read_macros(directory: Path, macros: Any) -> list[str]:
+    paths = [macros] if isinstance(macros, str) else list(macros)
+    return [(directory / p).read_text(encoding="utf-8") for p in paths]
+
+
+def load_tex(translation: Translation, directory, tex_path=None) -> TexDoc:
+    """The document a translation describes: ``tex_path`` if given (the user's working copy, say),
+    else the ``tex`` of ``document.yaml`` relative to the directory."""
+    path = Path(tex_path) if tex_path else Path(directory) / translation.document["tex"]
+    return TexDoc.from_file(path)
+
+
+def evaluators() -> dict[str, Any]:
+    """The functions ``compile_plan`` takes: ``complete``, ``structural`` and ``path_model``."""
+    from ..study import complete
+    from . import predicates
+
+    return {
+        "complete": complete,
+        "structural": lambda pred, spec: predicates.evaluate(pred, spec).to_dict(),
+        "path_model": lambda pred, spec: predicates.evaluate_plain(pred, spec).to_dict(),
+    }
+
+
+def sync_directory(directory, tex_path=None) -> SyncReport:
+    """The sync report of a translation directory against its document."""
+    t = load_translation(directory)
+    return sync(t, load_tex(t, directory, tex_path))
+
+
+def compile_directory(directory, tex_path=None, commit: str | None = None) -> dict[str, Any]:
+    """Compile a translation directory into the plan JSON (a dict); see ``checks.core.compile``."""
+    t = load_translation(directory)
+    return compile_plan(t, load_tex(t, directory, tex_path), commit=commit, **evaluators())

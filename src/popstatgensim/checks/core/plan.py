@@ -21,7 +21,7 @@ Compiled plan JSON (`schema: psgs.plan/1`, binding for pathMgr and the report)
     {"schema": "psgs.plan/1",
      "document": {...}, "conventions": {...}, "tolerance": {...}, "relation_sets": {...},
      "symbols": [{"id", "tex", "indices": {}, "bindings": {"psgs": ..., "pathmgr": {...},
-                  "spec": ...}, "on": {}}],
+                  "spec": ...}, "on": {}, "size_of"?: <index type>}],
      "scenarios": {name: <scenario>},
      "items": [...]}        # in document order
 
@@ -431,15 +431,19 @@ class Symbol:
     indices: dict[str, str] = field(default_factory=dict)
     bindings: dict[str, Any] = field(default_factory=dict)
     on: dict[str, Any] = field(default_factory=dict)
+    size_of: str | None = None       # an index type, for a symbol that is the size of that index set
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "tex": self.tex, "indices": dict(self.indices),
-                "bindings": jsonable(self.bindings), "on": jsonable(self.on)}
+        d = {"id": self.id, "tex": self.tex, "indices": dict(self.indices),
+             "bindings": jsonable(self.bindings), "on": jsonable(self.on)}
+        if self.size_of is not None:
+            d["size_of"] = self.size_of
+        return d
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "Symbol":
         return cls(_req(d, "id", "symbol"), _req(d, "tex", "symbol"), dict(d.get("indices") or {}),
-                   dict(d.get("bindings") or {}), dict(d.get("on") or {}))
+                   dict(d.get("bindings") or {}), dict(d.get("on") or {}), d.get("size_of"))
 
 
 @dataclass

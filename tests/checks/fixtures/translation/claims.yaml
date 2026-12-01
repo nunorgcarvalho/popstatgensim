@@ -1,0 +1,170 @@
+# Fixture claims: results of relative_covariance.tex written in the document's own LaTeX, the
+# escape hatch (an {expr: ...} side), a qualitative claim, a claim with a relation template, and
+# the labeled displays that only define things, listed under `definitions` so the sync counts them.
+claims:
+  - label: eq:genetic-value
+    lhs: 'g_i'
+    rhs: '\sum_{k=1}^{M} \beta_k\, x_{ik}'
+    for: {i: individuals}
+    scenarios: [rm]
+    rests_on: [Additive-phenotype, Linearity]
+    methods: [simulation, self]
+  - label: eq:lineal-dist
+    lhs: '\dlin_{ij}'
+    rhs: '\big|\, t_i - t_j \,\big|'
+    for: {"(i, j)": all_pairs}
+    scenarios: [rm, fig_step_sib]
+    rests_on: [Discrete-generations]
+    methods: [simulation, pedigree]
+  - label: eq:allele-transmit-T
+    lhs: 'x^{\perp(u)}_{ik}'
+    rhs: '\big(T^{(u)}_{ik} - \tfrac12\big)\big(x^{(m)}_{u(i),k} - x^{(p)}_{u(i),k}\big)'
+    for: {u: origins, i: individuals, k: sites}
+    scenarios: [rm]
+    methods: [simulation, self]
+  - label: eq:g-transmit
+    lhs: 'g_i'
+    rhs: '\tfrac12 g_{m(i)} + \tfrac12 g_{p(i)} + g^{\perp}_i'
+    for: {i: individuals}
+    scenarios: [rm]
+    methods: [simulation, self]
+  - label: eq:inbreeding
+    lhs: 'f_i'
+    rhs: '\frac{1}{M} \sum_{k=1}^{M} \Theta^{(mp)}_{iik}'
+    for: {i: individuals}
+    scenarios: [rm]
+    methods: [simulation]
+  - label: eq:var-x
+    relation: '≈'
+    lhs: '\Var[x_{ik}]'
+    rhs: '2 p_k q_k'
+    for: {i: individuals, k: sites}
+    scenarios: [rm]
+    rests_on: [Random-mates-unrelated, Large-Ne]
+    methods: [simulation]
+    tolerance: {rel: 0.05}
+  - label: eq:D-gametic
+    latex: 'D^{(t)}_{kk} = p_k q_k \qquad \text{for all } t'
+    for: {t: generations, k: sites}
+    scenarios: [am_from_rm]
+    rests_on: [Primary-AM]
+    methods: [simulation, symbolic]
+  - label: eq:gamma-from-D
+    lhs: '\gamma^{(t)}_k'
+    rhs: '\beta_k + \frac{1}{p_k q_k}\Big(\sum_{l \neq k} \beta_l\, D^{(t)}_{kl} + \sum_{l=1}^{M} \beta_l\, D^{(t)}_{k/l}\Big)'
+    for: {t: generations, k: sites}
+    scenarios: [am_from_rm]
+    rests_on: [Primary-AM, GE-joint-indep-within]
+    methods: [simulation]
+  - label: eq:hsq-t
+    lhs: '\hsqt'
+    rhs: '\frac{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k}{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k + V_E}'
+    for: {t: generations}
+    scenarios: [am_from_rm]
+    rests_on: [Primary-AM, GE-indep-within]
+    methods: [simulation]
+  - label: eq:rhog-t
+    lhs: '\rhogt'
+    rhs: '\rho_y\,\frac{\VAt}{\VYt}'
+    for: {t: generations}
+    scenarios: [am_from_rm]
+    rests_on: [GE-indep-within, Constant-fitness, Primary-AM]
+    methods: [simulation, symbolic]
+  - label: eq:kinship-degree
+    lhs: '\widehat\Theta_{ij}'
+    rhs: '\tfrac12\, 2^{-\ddeg_{ij}}'
+    for: {"(i, j)": relatives, R: close_family}
+    scenarios: [rm, relation_motif]
+    methods: [simulation, symbolic]
+  - id: var-std-allele
+    quote: 'Standardized alleles always have a variance of $\Var[\tilde{x}_{ik}^{(u)}] = \tfrac12$.'
+    lhs: {expr: 'var(x_m / sqrt(2*p*q); by=site)'}
+    rhs: {expr: '0.5'}
+    scenarios: [rm]
+    methods: [simulation]
+    aggregate: mean
+  - section: Hierarchy of information
+    id: hierarchy-of-information
+    kind: qualitative
+    reason: no operational form yet
+  - label: eq:ibs
+    status: todo
+    reason: the cases lines between the two sides are not yet translated
+  - label: eq:pedigree-coefs
+    status: skip
+    reason: a table of definitions in disguise
+definitions: 
+  - eq:pheno-function
+  - eq:genotype
+  - eq:allele-freq
+  - eq:centered
+  - eq:centered-allele
+  - eq:centered-genotype
+  - eq:standardized
+  - eq:standardized-effect
+  - eq:effect-size-function
+  - eq:additive-variance
+  - eq:environmental-variance
+  - eq:phenotypic-variance
+  - eq:heritability
+  - eq:mating-dist
+  - fig:step-sib
+  - fig:path-example
+  - eq:allele-transmit
+  - eq:allele-transmit-resid
+  - eq:genotype-transmit
+  - eq:ibs-proportion
+  - eq:grm
+  - eq:grm-alleles
+  - eq:grm-hat
+  - eq:kinship-all
+  - eq:allele-kinship-def
+  - eq:kinship
+  - eq:relatedness
+  - eq:founder-transmit
+  - eq:ibd-founder
+  - eq:allele-kinship
+  - eq:kinship-hat
+  - eq:inbreeding-hat
+  - fig:ibd-one-gen
+  - eq:founder-resid-var
+  - tab:ibd-one-gen
+  - eq:possible-tchains
+  - eq:possible-cpaths
+  - eq:possible-cpaths-ind
+  - eq:ibd-cpaths
+  - eq:kinship-cpaths
+  - eq:well-behaved-cpaths
+  - fig:ibd-cousins
+  - eq:cpath-length
+  - eq:kinship-well-behaved
+  - eq:genetic-degree
+  - eq:degree-kinship
+  - tab:info-categories
+  - tab:info-flow
+  - eq:cov-geno-effects
+  - eq:cov-geno-sum
+  - eq:cov-geno-diag
+  - eq:additive-variance-effects
+  - eq:cov-geno-va
+  - eq:cov-grm
+  - eq:allele-cross-ibd
+  - eq:grm-kinship
+  - eq:cov-kinship
+  - eq:cov-degree
+  - fig:am-pair
+  - tab:am-pair-within
+  - eq:leg-rule
+  - tab:am-pair-between
+  - eq:D-nongametic
+  - eq:x-from-D
+  - eq:gamma-def
+  - eq:VA-from-gamma
+  - eq:seg-var-allele
+  - eq:seg-var-x
+  - fig:path-diagram-example
+  - eq:copath-mu
+  - eq:ram
+  - eq:ram-trace
+  - fig:double-half-cousins
+  - fig:fractional-degree

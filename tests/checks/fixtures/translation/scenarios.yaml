@@ -1,0 +1,91 @@
+# Scenarios of the fixture translation (design section 4.5 and 9): a random-mating and an
+# assortative-mating simulation, a linked-map violation study, a figure pedigree, and path models
+# (one concrete, one template over a relation).
+rm:
+  kind: simulation
+  description: random mating, unlinked genome, y = A + E with alpha = -1, four generations
+  replicates: 4
+  profiles:
+    toy:
+      schema: psgs.study/1
+      population: &rm_toy
+        genome: {kind: unlinked_sites, n_sites: 100}
+        founders: {kind: independent, n: 200}
+        traits:
+          traits: [{name: y, components: [{kind: additive, var: 0.5, alpha: -1.0}, {kind: noise, var: 0.5}]}]
+        schedule: [{generations: 4}]
+    full:
+      schema: psgs.study/1
+      population:
+        <<: *rm_toy
+        genome: {kind: unlinked_sites, n_sites: 2000}
+        founders: {kind: independent, n: 20000}
+am_from_rm:
+  kind: simulation
+  description: two random-mating generations, then primary assortative mating on y
+  replicates: 4
+  profiles:
+    toy:
+      schema: psgs.study/1
+      population: &am_toy
+        genome: {kind: unlinked_sites, n_sites: 100}
+        founders: {kind: independent, n: 200}
+        traits:
+          traits: [{name: y, components: [{kind: additive, var: 0.5, alpha: -1.0}, {kind: noise, var: 0.5}]}]
+        schedule:
+          - {generations: 2}
+          - {generations: 6, mating: {assortment: {on: y, r: 0.4}}}
+    full:
+      schema: psgs.study/1
+      population:
+        <<: *am_toy
+        genome: {kind: unlinked_sites, n_sites: 2000}
+        founders: {kind: independent, n: 20000}
+rm_linked:
+  kind: simulation
+  description: a linked map; a violation study for Independent-assortment
+  replicates: 2
+  profiles:
+    toy:
+      schema: psgs.study/1
+      population: &lk_toy
+        genome: {kind: uniform, n_sites: 100, n_chrom: 2, morgans: 2.0}
+        founders: {kind: independent, n: 200}
+        traits:
+          traits: [{name: y, components: [{kind: additive, var: 0.5, alpha: -1.0}, {kind: noise, var: 0.5}]}]
+        schedule: [{generations: 4}]
+    full:
+      schema: psgs.study/1
+      population:
+        <<: *lk_toy
+        genome: {kind: uniform, n_sites: 2000, n_chrom: 10, morgans: 10.0}
+        founders: {kind: independent, n: 20000}
+fig_step_sib:
+  kind: pedigree
+  description: step-siblings (the pedigree of fig:step-sib; abstract people)
+  spec:
+    schema: psgs.pedigree/1
+    individuals:
+      - {id: A, generation: 0}
+      - {id: B, generation: 0}
+      - {id: C, generation: 0}
+      - {id: E, generation: 1, mother: A, father: B}
+      - {id: F, generation: 1, mother: C, father: B}
+mates_t0:
+  kind: path_model
+  description: a mating pair at t = 0 under primary assortative mating
+  spec:
+    schema: pathmgr.path_model/1
+    family: g_level
+    stage: unrolled
+    individuals: [m, p]
+    mating: {copath: {on: y, correlation: 0.4, hold: pair}}
+relation_motif:
+  kind: path_model
+  description: template over a relation; one concrete scenario per relation of the claim's `for`
+  spec:
+    schema: pathmgr.path_model/1
+    family: allele_motif
+    stage: equilibrium
+    pedigree: {relation: $R}
+    mating: {copath: null}

@@ -1,0 +1,1084 @@
+"""Translation files plus the ``.tex`` in, a sync report and the compiled plan out.
+
+Integration design sections 5.3 to 5.7. This module reads no files and imports only the standard
+library and its siblings (:mod:`.texdoc`, :mod:`.latex`, :mod:`.expr`, :mod:`.plan`): the
+translation arrives as already-loaded plain data (:class:`Translation`), and the three things
+that need the rest of psgs arrive as **functions passed in**:
+
+``complete(sheet) -> complete spec``
+    completes a simulation scenario's study sheet (``popstatgensim.study.complete``);
+``structural(predicate, spec) -> {"verdict", "because"}``
+    evaluates a structural predicate on a complete spec (``popstatgensim.checks.predicates``);
+``path_model(predicate, spec) -> {"verdict", "because"}``
+    the same for a path-model spec.
+
+The thin layer that reads the YAML files and wires those three is
+:mod:`popstatgensim.checks.translation`; nothing under ``checks/core`` imports it.
+
+The translation (:class:`Translation`)
+--------------------------------------
+Plain data, one key per file of section 5.1::
+
+    document:    {tex, macros?, conventions?, tolerance?, relation_sets?}
+    symbols:     [entry, ...]  or  {symbols: [...], literals: {origin: [m, p], individual: [m, p, o]}}
+    assumptions: [entry, ...]
+    claims:      [entry, ...]  or  {claims: [...], definitions: [label | {label, reason}, ...]}
+    scenarios:   {name: scenario}
+
+*Symbol entries* (section 5.2) have ``tex`` (a template, or a list of alternatives), ``id``,
+``indices`` (letter to index type) and the bindings ``psgs``, ``pathmgr`` and ``spec``, ``on``,
+and ``size_of: <index type>`` for a symbol that is the size of an index set (``M: size_of
+site``, so ``\\sum_{k=1}^{M}`` is the whole set of sites). The ``literals`` block names the
+letters that stand for a fixed value of an index type (origins ``m`` and ``p``; individuals
+``m``, ``p``, ``o``) and is passed to ``SymbolTable(literals=...)``.
+
+*Assumption entries* (section 5.5) are anchored by ``box: <id>`` (kind, id and statement come
+from the document), or by ``implicit: <id>`` with an anchor of ``quote``/``label``/``section``
+(optionally ``near``), or by ``id`` with such an anchor. Fields: ``kind``, ``statement``,
+``status`` (``active``, ``todo``, ``skip``) with ``reason``, ``ends`` (one of ``revoked_at``,
+``until`` with an anchor, ``replaced_by`` with an id), ``conditional_ends`` (``when`` on the
+conventions, ``ends``), ``scope_as_of``, ``justifies``, ``expect``, and ``checks`` with
+``structural`` (a predicate over a simulation spec), ``path_model`` (a predicate over a path
+model, or ``assumed``), ``derived`` and ``sensitivity`` (passed through; the ``{expr: ...}`` sides
+of a derived check are parsed to trees).
+
+*Claim entries* (section 5.4) are anchored by ``label`` (the display), ``quote`` (a fragment,
+optionally ``near`` a label), ``box`` or ``section``. ``lhs`` and ``rhs`` are the document's LaTeX
+(a string) or ``{expr: <quantity text>}``; ``latex`` instead gives a whole chain ``a = b`` (with
+``sides: [i, j]`` choosing two sides of a longer chain); ``relation``, ``for`` (index letters to
+what they range over: ``generations``, ``sites``, ``individuals``, ``origins``, a relation set
+of ``relation_sets`` for a single letter, a relation for a pair ``(i, j)``), ``scenarios``,
+``rests_on``, ``methods``, ``kind`` (``quantitative`` or ``qualitative``), ``tolerance``,
+``options`` (and the shortcuts ``aggregate``, ``mode``, ``where``, ``also``, ``given``,
+``replicates``, ``replicate_level``), ``status``, ``reason``, ``scope_as_of``, ``id``.
+
+*Scenarios* are as in section 4.5. A path-model scenario may be a template over a relation:
+``pedigree: {relation: $R}`` with a claim's ``for: {R: <relation set>}`` becomes one concrete
+scenario per relation, named ``<template>@<relation>``.
+
+The sync report (:func:`sync`)
+------------------------------
+Seven findings of section 5.3, as ``Finding.kind``:
+
+1. ``stale_anchor``: an anchor that is missing or ambiguous in the document (error);
+2. ``untranslated_box``: a box with no entry (warning);
+3. ``unclassified_display``: a labeled display or float that is neither a claim, nor a
+   definition, nor skipped, nor inside a box that has an entry, nor in a do-not-edit block
+   (warning);
+4. ``changed_equation``: a claim's quoted LaTeX no longer occurs in its anchored display, after
+   removing whitespace, spacing commands, alignment marks and sizing commands (error);
+5. ``unknown_symbol``: a symbol of a claim that the table does not have (error);
+6. ``missing_rests_on``: an ``\\assumptionid`` cited in the text leading into a claim, after the
+   previous display, heading or box, and absent from its ``rests_on`` (a suggestion);
+7. ``do_not_edit``: an entry anchored inside a do-not-edit block, treated as not in force (a note).
+
+Two further errors are reported because the plan could not be compiled with them:
+``unparsable_equation`` (a side outside the LaTeX subset, or an index that breaks the binding
+rules of section 5.7) and ``bad_entry`` (a malformed entry: an unknown key, a missing field, a
+reference to an unknown assumption or scenario, a failing ``complete``).
+
+The compiled plan (:func:`compile_plan`)
+----------------------------------------
+Compilation refuses to proceed while the report has an error. Then: simulation scenarios are
+completed profile by profile; relation templates are expanded; every claim side becomes an
+expression tree with the sum nodes checked against the binding rules of section 5.7 and their
+``over`` filled in; and every assumption item gets ``"structural": {scenario: {"verdict",
+"because"}}`` for every scenario of every kind: ``structural`` predicates on simulation
+scenarios, ``path_model`` predicates (or ``assumed``) on path models, ``not_evaluated`` where the
+assumption has no predicate for that kind. The result is :meth:`Plan.to_dict` (the JSON reference
+is in :mod:`.plan`) with these additions to ``document``: ``tex``, ``digest``, ``commit``,
+``coverage`` (how much of the document is translated), ``sync`` (counts of findings) and
+``scenario_templates`` (template to expanded names); and, among ``items``, one
+``{"kind": "definition", ...}`` item per listed definition (readers of the plan ignore them).
+"""
+
+from __future__ import annotations
+
+import copy
+import itertools
+import re
+from dataclasses import dataclass, field, replace
+from typing import Any, Callable, Iterable, Mapping, Sequence
+
+from . import expr as ex
+from .expr import ExprError, Node
+from .latex import LatexError, MacroTable, SymbolTable, parse_sides
+from .plan import (CLAIM_METHODS, RELATIONS, STATUSES, STRUCTURAL_VERDICTS, Anchor, Assumption,
+                   Claim, ConditionalEnd, End, Plan, Scenario, Symbol)
+from .records import jsonable
+from .texdoc import (ANCHOR_KINDS, AnchorError, Finding, Located, SyncReport, TexDoc, TexError,
+                     normalize_space, parse_anchor, squash_contains)
+
+__all__ = [
+    "CompileError", "Translation", "Analysis", "analyze", "sync", "compile_plan", "bind_tree",
+    "expand_templates", "RELATION_SETS_TYPES",
+]
+
+#: What a single letter of a claim's ``for`` may range over, besides a named relation set.
+RELATION_SETS_TYPES = {"generations": "generation", "sites": "site", "individuals": "individual",
+                       "origins": "origin"}
+
+_ASSUMPTION_KEYS = {"box", "implicit", "id", "label", "quote", "near", "section", "kind", "statement",
+                    "status", "reason", "ends", "conditional_ends", "scope_as_of", "justifies",
+                    "checks", "expect", "note"}
+_OPTION_KEYS = ("aggregate", "mode", "where", "also", "given", "replicates", "replicate_level")
+_CLAIM_KEYS = {"label", "quote", "near", "box", "section", "id", "relation", "lhs", "rhs", "latex",
+               "sides", "for", "scenarios", "rests_on", "methods", "kind", "tolerance", "options",
+               "status", "reason", "scope_as_of", "note", "statement"} | set(_OPTION_KEYS)
+_SYMBOL_KEYS = {"tex", "id", "indices", "psgs", "pathmgr", "spec", "on", "size_of", "note", "comment"}
+_END_KEYS = ("revoked_at", "until", "replaced_by")
+_PLAIN_ANCHOR_KEYS = ("label", "quote", "section", "box")
+_TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_]*'*")
+
+
+class CompileError(ValueError):
+    """The translation cannot be compiled; ``report`` lists every problem found."""
+
+    def __init__(self, message: str, report: SyncReport | None = None):
+        super().__init__(message)
+        self.report = report
+
+
+# ------------------------------------------------------------------------------------------
+# The translation as data
+# ------------------------------------------------------------------------------------------
+
+@dataclass
+class Translation:
+    """The translation files as plain data (see the module docstring)."""
+
+    document: dict[str, Any] = field(default_factory=dict)
+    symbols: list[dict[str, Any]] = field(default_factory=list)
+    literals: dict[str, list[str]] = field(default_factory=dict)
+    assumptions: list[dict[str, Any]] = field(default_factory=list)
+    claims: list[dict[str, Any]] = field(default_factory=list)
+    definitions: list[dict[str, Any]] = field(default_factory=list)
+    scenarios: dict[str, dict[str, Any]] = field(default_factory=dict)
+    macros: str = ""
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> "Translation":
+        """Accept the file contents under the keys ``document``, ``symbols``, ``assumptions``,
+        ``claims``, ``scenarios`` and an optional ``macros`` (the text of the ``.sty``)."""
+        extra = set(d) - {"document", "symbols", "assumptions", "claims", "scenarios", "macros"}
+        if extra:
+            raise CompileError(f"unknown translation section(s) {sorted(extra)}")
+        doc = dict(d.get("document") or {})
+        syms = d.get("symbols") or []
+        literals: dict[str, list[str]] = {}
+        if isinstance(syms, Mapping):
+            literals = {k: list(v) for k, v in (syms.get("literals") or {}).items()}
+            syms = syms.get("symbols") or []
+        entries = []
+        for e in syms:                       # a bare list may carry the literals as an entry
+            if isinstance(e, Mapping) and set(e) == {"literals"}:
+                literals.update({k: list(v) for k, v in e["literals"].items()})
+            else:
+                entries.append(dict(e))
+        claims = d.get("claims") or []
+        definitions: list[Any] = []
+        if isinstance(claims, Mapping):
+            definitions = list(claims.get("definitions") or [])
+            claims = claims.get("claims") or []
+        defs = [dict(x) if isinstance(x, Mapping) else {"label": str(x)} for x in definitions]
+        macros = d.get("macros") or ""
+        if isinstance(macros, (list, tuple)):
+            macros = "\n".join(macros)
+        return cls(doc, entries, literals, [dict(a) for a in d.get("assumptions") or []],
+                   [dict(c) for c in claims], defs, {k: dict(v) for k, v in (d.get("scenarios") or {}).items()},
+                   macros)
+
+    @property
+    def conventions(self) -> dict[str, Any]:
+        return dict(self.document.get("conventions") or {})
+
+    @property
+    def relation_sets(self) -> dict[str, Any]:
+        return {k: list(v) for k, v in (self.document.get("relation_sets") or {}).items()}
+
+
+# ------------------------------------------------------------------------------------------
+# Index binding (design 5.7, rules 1 to 7)
+# ------------------------------------------------------------------------------------------
+
+def bind_tree(tree: Node, free: Mapping[str, str | None], literals: Iterable[str],
+              slot_types: Mapping[str, Mapping[str, str]]) -> tuple[Node, list[str]]:
+    """Check an expression tree against the index-binding rules and fill in every sum's ``over``.
+
+    ``free`` maps the letters of the claim's ``for`` to their index type (or ``None`` when it is
+    not known); ``literals`` are the letters that stand for fixed values; ``slot_types`` maps a
+    symbol id to ``{placeholder: index type}`` (``SymbolTable.slot_types``). Returns the tree
+    with ``over`` written on every sum, and the list of rule violations (empty when the tree is
+    well formed). The rules, in the order of section 5.7: an index value equal to a sum's index
+    is bound by the nearest enclosing sum (1); a value is a variable only if bound or a key of
+    ``for``, a literal otherwise, and a single letter that is none of these is an error (2);
+    no shadowing (3); ``excluding`` is free in the sum with the same type (4); a bound letter in
+    an index expression is an identifier token, with only a generation offset allowed for a sum
+    index (5); ``over`` is the type of the slot the letter fills (6); bounds are null together
+    except on generation sums, which have both or neither (7).
+    """
+    errors: list[str] = []
+    out = _bind(tree, {}, dict(free), set(literals), slot_types, errors)
+    return out, errors
+
+
+def _value_tokens(value: str) -> list[str]:
+    return _TOKEN.findall(value)
+
+
+def _bind(node: Node, bound: dict[str, str | None], free: dict[str, str | None],
+          literals: set[str], slots: Mapping[str, Mapping[str, str]], errors: list[str]) -> Node:
+    def rec(n: Node, b: dict[str, str | None] = bound) -> Node:
+        return _bind(n, b, free, literals, slots, errors)
+
+    if isinstance(node, ex.Sym):
+        _check_sym(node, bound, free, literals, slots, errors)
+        return node
+    if isinstance(node, ex.Op):
+        return replace(node, args=tuple(rec(a) for a in node.args))
+    if isinstance(node, ex.Stat):
+        return replace(node, args=tuple(rec(a) for a in node.args),
+                       given=tuple(rec(a) for a in node.given))
+    if isinstance(node, ex.Call):
+        return replace(node, args=tuple(rec(a) for a in node.args))
+    if isinstance(node, ex.Sum):
+        idx = node.index
+        if idx in bound:
+            errors.append(f"the sum over {idx} is nested in another sum over {idx} (shadowing)")
+        if idx in free:
+            errors.append(f"the sum index {idx} is also a letter of `for`")
+        over = _infer_over(node.body, idx, slots, errors)
+        if node.over is not None and over is not None and node.over != over:
+            errors.append(f"the sum over {idx} is declared a {node.over} sum, but {idx} fills "
+                          f"{over} slots")
+        over = node.over or over
+        if over is None:
+            errors.append(f"the index type of the sum over {idx} cannot be determined")
+        if node.excluding is not None:
+            ex_letter = node.excluding
+            if ex_letter not in bound and ex_letter not in free:
+                errors.append(f"the sum over {idx} excludes {ex_letter}, which is neither bound "
+                              "outside the sum nor a letter of `for`")
+            else:
+                other = bound[ex_letter] if ex_letter in bound else free[ex_letter]
+                if other is not None and over is not None and other != over:
+                    errors.append(f"the sum over {idx} ({over}) excludes {ex_letter}, a {other} "
+                                  "index")
+        if over not in (None, "generation") and (node.lower is not None or node.upper is not None):
+            errors.append(f"the sum over {idx} is a {over} sum and has bounds; only generation sums "
+                          "have bounds (null bounds mean the whole set)")
+        if over == "generation" and (node.lower is None) != (node.upper is None):
+            errors.append(f"the sum over the generation index {idx} has one bound; give both or none")
+        inner = {**bound, idx: over}
+        return replace(node, over=over, body=rec(node.body, inner),
+                       lower=None if node.lower is None else rec(node.lower),
+                       upper=None if node.upper is None else rec(node.upper))
+    return node
+
+
+def _check_sym(node: ex.Sym, bound, free, literals, slots, errors) -> None:
+    slot = slots.get(node.name, {})
+    for placeholder, value in node.indices:
+        for tok in _value_tokens(value):
+            if tok in bound:
+                if value != tok and not (bound[tok] == "generation"
+                                         and re.fullmatch(re.escape(tok) + r"[+-]\d+", value)):
+                    errors.append(f"{node.name}: the summed index {tok} appears in the index "
+                                  f"expression {value!r}; only a generation offset (t+1) is allowed")
+            elif tok in free:
+                pass
+            elif tok in literals or len(tok.rstrip("'")) > 1:
+                continue                                  # a fixed value or a role
+            else:
+                errors.append(f"{node.name}: the index letter {tok!r} (in {placeholder}={value!r}) is "
+                              "neither bound by a sum nor a key of `for`")
+                continue
+            if tok == value:
+                want = slot.get(placeholder)
+                have = bound[tok] if tok in bound else free.get(tok)
+                if want is not None and have is not None and want != have:
+                    errors.append(f"{node.name}: {tok} is a {have} index but fills the {want} slot "
+                                  f"{placeholder}")
+
+
+def _infer_over(body: Node, letter: str, slots, errors: list[str]) -> str | None:
+    types: set[str] = set()
+    for sym in _free_syms(body, letter):
+        s = slots.get(sym.name, {})
+        for placeholder, value in sym.indices:
+            if letter in _value_tokens(value) and placeholder in s:
+                types.add(s[placeholder])
+    if len(types) > 1:
+        errors.append(f"the index {letter} fills slots of different types ({', '.join(sorted(types))})")
+        return None
+    return types.pop() if types else None
+
+
+def _free_syms(node: Node, letter: str) -> Iterable[ex.Sym]:
+    if isinstance(node, ex.Sym):
+        yield node
+        return
+    if isinstance(node, ex.Sum) and node.index == letter:
+        return
+    for c in ex.children(node):
+        yield from _free_syms(c, letter)
+
+
+# ------------------------------------------------------------------------------------------
+# Scenario templates
+# ------------------------------------------------------------------------------------------
+
+def _placeholders(value: Any) -> list[str]:
+    """The ``$X`` placeholders of a spec, in order of first appearance."""
+    found: list[str] = []
+
+    def walk(v: Any) -> None:
+        if isinstance(v, str):
+            for m in re.finditer(r"\$([A-Za-z][A-Za-z0-9_]*)", v):
+                if m.group(1) not in found:
+                    found.append(m.group(1))
+        elif isinstance(v, Mapping):
+            for x in v.values():
+                walk(x)
+        elif isinstance(v, (list, tuple)):
+            for x in v:
+                walk(x)
+
+    walk(value)
+    return found
+
+
+def _substitute(value: Any, binding: Mapping[str, str]) -> Any:
+    if isinstance(value, str):
+        return re.sub(r"\$([A-Za-z][A-Za-z0-9_]*)", lambda m: binding.get(m.group(1), m.group(0)), value)
+    if isinstance(value, Mapping):
+        return {k: _substitute(v, binding) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_substitute(v, binding) for v in value]
+    return value
+
+
+def expand_templates(scenarios: Mapping[str, Mapping[str, Any]],
+                     claims: Sequence[tuple[str, Mapping[str, Any], Sequence[str]]],
+                     relation_sets: Mapping[str, Sequence[str]]
+                     ) -> tuple[dict[str, dict[str, Any]], dict[str, list[str]], dict[str, list[str]], list[str]]:
+    """Expand relation templates.
+
+    ``claims`` is a list of ``(claim id, for, scenario names)``. A scenario whose spec holds a
+    placeholder ``$R`` is a template over the relation set that each using claim names under
+    ``for: {R: <set>}``. Returns ``(scenarios, expansions, claim_scenarios, errors)``: the
+    scenarios with every used template replaced by one concrete scenario per relation
+    (``<template>@<relation>``; unused templates are dropped), ``{template: [names]}``, the new
+    scenario list of each claim (by id) and the problems found.
+    """
+    errors: list[str] = []
+    templates = {n: _placeholders(s.get("spec", s)) for n, s in scenarios.items()}
+    templates = {n: ph for n, ph in templates.items() if ph}
+    out = {n: dict(s) for n, s in scenarios.items() if n not in templates}
+    expansions: dict[str, list[str]] = {}
+    new_lists: dict[str, list[str]] = {}
+    for cid, for_, names in claims:
+        resolved: list[str] = []
+        for name in names:
+            if name not in templates:
+                resolved.append(name)
+                continue
+            letters = templates[name]
+            sets = []
+            for letter in letters:
+                key = next((k for k in for_ if k.strip() == letter), None)
+                value = for_.get(key) if key is not None else None
+                if value is None:
+                    errors.append(f"claim {cid}: scenario template {name} needs `for: {{{letter}: "
+                                  "<relation set>}}")
+                    break
+                if value not in relation_sets:
+                    errors.append(f"claim {cid}: `for: {{{letter}: {value}}}` is not one of the "
+                                  f"relation sets {sorted(relation_sets)}")
+                    break
+                sets.append(list(relation_sets[value]))
+            else:
+                for combo in itertools.product(*sets):
+                    cname = name + "".join("@" + r for r in combo)
+                    if cname not in out:
+                        spec = _substitute(scenarios[name], dict(zip(letters, combo)))
+                        out[cname] = spec
+                    expansions.setdefault(name, [])
+                    if cname not in expansions[name]:
+                        expansions[name].append(cname)
+                    resolved.append(cname)
+        new_lists[cid] = resolved
+    return out, expansions, new_lists, errors
+
+
+# ------------------------------------------------------------------------------------------
+# Analysis: anchors, parsing, findings
+# ------------------------------------------------------------------------------------------
+
+@dataclass
+class Analysis:
+    """Everything read from the translation against the document, before scenarios are built."""
+
+    translation: Translation
+    tex: TexDoc
+    findings: list[Finding]
+    table: SymbolTable | None
+    assumptions: list[Assumption]
+    claims: list[Claim]
+    definitions: list[dict[str, Any]]
+    coverage: dict[str, Any]
+    claim_for: dict[str, dict[str, str]]
+
+    def report(self) -> SyncReport:
+        return SyncReport(list(self.findings), dict(self.coverage))
+
+
+class _Collector:
+    def __init__(self, tex: TexDoc):
+        self.tex = tex
+        self.findings: list[Finding] = []
+
+    def add(self, kind: str, subject: str, message: str, pos: int | None = None) -> None:
+        line = self.tex.line_of(pos) if pos is not None else None
+        self.findings.append(Finding(kind, subject, message, pos, line))
+
+    def bad(self, subject: str, message: str) -> None:
+        self.add("bad_entry", subject, message)
+
+
+def _make_anchor(spec: Mapping[str, Any]) -> Anchor:
+    d = parse_anchor(spec)
+    return Anchor(d["kind"], d["value"], d.get("near"))
+
+
+def _locate(tex: TexDoc, anchor: Anchor, subject: str, c: _Collector) -> Located | None:
+    try:
+        loc = tex.locate(anchor)
+    except AnchorError as e:
+        c.add("stale_anchor", subject, f"{anchor.kind} anchor {anchor.value!r}: {e}")
+        return None
+    anchor.pos = loc.pos
+    return loc
+
+
+def _entry_anchor(entry: Mapping[str, Any], subject: str, c: _Collector) -> Anchor | None:
+    keys = [k for k in _PLAIN_ANCHOR_KEYS if k in entry]
+    if len(keys) != 1:
+        c.bad(subject, f"needs exactly one anchor key of {list(_PLAIN_ANCHOR_KEYS)}, found {keys}")
+        return None
+    spec = {keys[0]: entry[keys[0]]}
+    if "near" in entry:
+        spec["near"] = entry["near"]
+    try:
+        return _make_anchor(spec)
+    except TexError as e:
+        c.bad(subject, str(e))
+        return None
+
+
+def _make_end(spec: Any, subject: str, tex: TexDoc, c: _Collector) -> End:
+    if spec in (None, "never"):
+        return End()
+    if not isinstance(spec, Mapping) or len([k for k in spec if k in _END_KEYS]) != 1 \
+            or set(spec) - set(_END_KEYS):
+        c.bad(subject, f"`ends` takes exactly one of {list(_END_KEYS)}, got {spec!r}")
+        return End()
+    kind = next(iter(spec))
+    if kind == "replaced_by":
+        return End("replaced_by", None, str(spec[kind]))
+    try:
+        anchor = _make_anchor(spec[kind])
+    except (TexError, TypeError, AttributeError) as e:
+        c.bad(subject, f"ends.{kind}: {e}")
+        return End()
+    _locate(tex, anchor, f"{subject} ends.{kind}", c)
+    return End(kind, anchor)
+
+
+def _parse_for(for_: Any, relation_sets: Mapping[str, Any], subject: str, c: _Collector) -> tuple[dict, dict]:
+    """``(for as written with string keys, letter -> index type or None)``."""
+    if for_ in (None, {}):
+        return {}, {}
+    if not isinstance(for_, Mapping):
+        c.bad(subject, f"`for` is a mapping from index letters to what they range over, got {for_!r}")
+        return {}, {}
+    out: dict[str, str] = {}
+    types: dict[str, str | None] = {}
+    for key, value in for_.items():
+        key, value = str(key), str(value)
+        letters = [t for t in re.split(r"[\s,()]+", key) if t]
+        if not letters or any(not re.fullmatch(r"[A-Za-z]'*", t) for t in letters):
+            c.bad(subject, f"`for` key {key!r} is not an index letter or a pair of them")
+            continue
+        out[key] = value
+        if len(letters) == 1:
+            if value in RELATION_SETS_TYPES:
+                types[letters[0]] = RELATION_SETS_TYPES[value]
+            elif value in relation_sets:
+                types[letters[0]] = "relation"
+            else:
+                c.bad(subject, f"`for` {key}: {value!r} is not an index set "
+                      f"({sorted(RELATION_SETS_TYPES)}) or a relation set ({sorted(relation_sets)})")
+        else:
+            for t in letters:
+                types[t] = "individual"
+    return out, types
+
+
+def _convert_expr_sides(checks: Any, subject: str, c: _Collector) -> Any:
+    """Parse ``{expr: text}`` sides of derived checks into trees; leave the rest as written."""
+    if not isinstance(checks, Mapping):
+        return checks
+    out = dict(checks)
+    derived = out.get("derived")
+    if isinstance(derived, Mapping):
+        derived = [derived]
+    if isinstance(derived, list):
+        new = []
+        for k, item in enumerate(derived):
+            item = dict(item) if isinstance(item, Mapping) else item
+            if isinstance(item, dict):
+                for side in ("lhs", "rhs"):
+                    v = item.get(side)
+                    if isinstance(v, Mapping) and set(v) == {"expr"}:
+                        try:
+                            item[side] = ex.to_json(ex.parse(str(v["expr"])))
+                        except ExprError as e:
+                            c.bad(subject, f"checks.derived[{k}].{side}: {e}")
+            new.append(item)
+        out["derived"] = new
+    return out
+
+
+def analyze(translation: Translation | Mapping[str, Any], tex: TexDoc | str) -> Analysis:
+    """Read the translation against the document: locate every anchor, parse every claim, and
+    collect the findings of the sync report (no scenarios are built here)."""
+    if not isinstance(translation, Translation):
+        translation = Translation.from_dict(translation)
+    if not isinstance(tex, TexDoc):
+        tex = TexDoc.from_text(tex)
+    c = _Collector(tex)
+    macros = MacroTable.from_sty(translation.macros) if translation.macros else MacroTable()
+    table = _build_table(translation, macros, c)
+    relation_sets = translation.relation_sets
+
+    assumptions, entry_locs = _analyze_assumptions(translation, tex, c)
+    claims, claim_locs, claim_for = _analyze_claims(translation, tex, table, relation_sets, c)
+    definitions = _analyze_definitions(translation, tex, c)
+    coverage = _coverage(tex, translation, entry_locs, claim_locs, claims, definitions, c)
+
+    for a in assumptions:
+        if a.excluded:
+            c.add("do_not_edit", a.id, "anchored inside a do-not-edit block: treated as not in force",
+                  a.anchor.pos)
+    for cl in claims:
+        if cl.reason and cl.reason.startswith("inside a do-not-edit block"):
+            c.add("do_not_edit", cl.id, "anchored inside a do-not-edit block: not checked",
+                  cl.anchor.pos)
+    return Analysis(translation, tex, c.findings, table, assumptions, claims, definitions, coverage,
+                    claim_for)
+
+
+def _build_table(t: Translation, macros: MacroTable, c: _Collector) -> SymbolTable | None:
+    entries = []
+    for k, e in enumerate(t.symbols):
+        subject = f"symbol {e.get('id', k)}"
+        extra = set(e) - _SYMBOL_KEYS
+        if extra:
+            c.bad(subject, f"unknown key(s) {sorted(extra)}")
+        if "tex" not in e or "id" not in e:
+            c.bad(subject, "needs `tex` and `id`")
+            continue
+        entries.append(e)
+    try:
+        return SymbolTable(entries, macros, t.literals)
+    except (LatexError, ExprError) as e:
+        c.bad("symbols", str(e))
+        return None
+
+
+def _analyze_assumptions(t: Translation, tex: TexDoc, c: _Collector):
+    out: list[Assumption] = []
+    locs: dict[str, Located] = {}
+    seen: set[str] = set()
+    for k, e in enumerate(t.assumptions):
+        ident = e.get("box") or e.get("implicit") or e.get("id") or f"#{k}"
+        subject = f"assumption {ident}"
+        extra = set(e) - _ASSUMPTION_KEYS
+        if extra:
+            c.bad(subject, f"unknown key(s) {sorted(extra)}")
+        if ident in seen:
+            c.bad(subject, "listed twice")
+        seen.add(ident)
+        box = None
+        if "box" in e:
+            anchor = Anchor("box", str(e["box"]))
+        else:
+            if not (e.get("implicit") or e.get("id")):
+                c.bad(subject, "needs `box`, or `implicit`/`id` with an anchor")
+                continue
+            anchor = _entry_anchor({kk: v for kk, v in e.items() if kk in (*_PLAIN_ANCHOR_KEYS, "near")},
+                                   subject, c)
+            if anchor is None:
+                continue
+        loc = _locate(tex, anchor, subject, c)
+        status = e.get("status", "active")
+        if status not in STATUSES:
+            c.bad(subject, f"status {status!r} is not one of {STATUSES}")
+            status = "active"
+        if loc is not None:
+            locs[str(ident)] = loc
+            box = tex.box_by_id.get(str(ident)) if anchor.kind == "box" else None
+        kind = e.get("kind") or ("implicit" if "implicit" in e else box.kind if box else "assumption")
+        if box is not None and kind != box.kind:
+            c.bad(subject, f"kind {kind!r} disagrees with the document, which has an {box.kind}")
+            kind = box.kind
+        statement = e.get("statement") or (loc.text if loc is not None else "")
+        ends = _make_end(e.get("ends"), subject, tex, c)
+        conds = []
+        for cond in e.get("conditional_ends") or []:
+            try:
+                conds.append(ConditionalEnd(dict(cond["when"]), _make_end(cond["ends"], subject, tex, c)))
+            except (KeyError, ValueError, TypeError) as err:
+                c.bad(subject, f"conditional_ends: {err}")
+        scope_as_of = None
+        if e.get("scope_as_of") is not None:
+            try:
+                scope_as_of = _make_anchor(e["scope_as_of"])
+                _locate(tex, scope_as_of, f"{subject} scope_as_of", c)
+            except (TexError, TypeError, AttributeError) as err:
+                c.bad(subject, f"scope_as_of: {err}")
+        checks = _convert_expr_sides(copy.deepcopy(e.get("checks") or {}), subject, c)
+        excluded = loc is not None and tex.in_do_not_edit(loc.pos)
+        try:
+            a = Assumption(
+                id=str(ident), anchor=anchor, kind=kind, statement=statement, ends=ends,
+                conditional_ends=conds, checks=checks, justifies=list(e.get("justifies") or []),
+                expect=dict(e.get("expect") or {}), scope_as_of=scope_as_of,
+                section=tex.section_name(loc.pos) if loc is not None else None,
+                quote=loc.text if loc is not None else None, status=status, reason=e.get("reason"),
+                excluded=excluded)
+        except ValueError as err:
+            c.bad(subject, str(err))
+            continue
+        out.append(a)
+    return out, locs
+
+
+def _analyze_claims(t: Translation, tex: TexDoc, table: SymbolTable | None, relation_sets, c: _Collector):
+    out: list[Claim] = []
+    locs: dict[str, Located] = {}
+    claim_for: dict[str, dict[str, str]] = {}
+    literals = {v for vs in t.literals.values() for v in vs}
+    seen: set[str] = set()
+    for k, e in enumerate(t.claims):
+        ident = str(e.get("id") or e.get("label") or e.get("box") or f"#{k}")
+        subject = f"claim {ident}"
+        extra = set(e) - _CLAIM_KEYS
+        if extra:
+            c.bad(subject, f"unknown key(s) {sorted(extra)}")
+        if ident in seen:
+            c.bad(subject, "listed twice (give distinct `id`s)")
+        seen.add(ident)
+        anchor = _entry_anchor({kk: v for kk, v in e.items() if kk in (*_PLAIN_ANCHOR_KEYS, "near")},
+                               subject, c)
+        if anchor is None:
+            continue
+        loc = _locate(tex, anchor, subject, c)
+        status, reason = e.get("status", "active"), e.get("reason")
+        if status not in STATUSES:
+            c.bad(subject, f"status {status!r} is not one of {STATUSES}")
+            status = "active"
+        if loc is not None:
+            locs[ident] = loc
+            if tex.in_do_not_edit(loc.pos):
+                status, reason = "skip", "inside a do-not-edit block (not necessarily accurate)"
+        for_, types = _parse_for(e.get("for"), relation_sets, subject, c)
+        claim_for[ident] = for_
+        kind = e.get("kind", "quantitative")
+        lhs = rhs = None
+        relation = e.get("relation", "=")
+        options = dict(e.get("options") or {})
+        options.update({k2: e[k2] for k2 in _OPTION_KEYS if k2 in e})
+        if status == "active" and kind == "quantitative" and loc is not None:
+            lhs, rhs, relation, qualifier = _claim_sides(e, subject, loc, tex, table, types, literals, c)
+            if qualifier:
+                options["qualifier"] = qualifier
+        scope_as_of = None
+        if e.get("scope_as_of") is not None:
+            try:
+                scope_as_of = _make_anchor(e["scope_as_of"])
+                _locate(tex, scope_as_of, f"{subject} scope_as_of", c)
+            except (TexError, TypeError, AttributeError) as err:
+                c.bad(subject, f"scope_as_of: {err}")
+        if status == "active" and loc is not None:
+            cited = [ci.id for ci in tex.lead_in_citations(loc.pos)]
+            for cid in dict.fromkeys(cited):
+                if cid not in (e.get("rests_on") or []):
+                    c.add("missing_rests_on", ident, f"{cid} is cited just before this claim but is "
+                          "not in its rests_on", loc.pos)
+        try:
+            cl = Claim(id=ident, anchor=anchor, relation=relation, lhs=lhs, rhs=rhs, for_=for_,
+                       scenarios=list(e.get("scenarios") or []), rests_on=list(e.get("rests_on") or []),
+                       methods=list(e.get("methods") or []), kind=kind,
+                       tolerance=dict(e.get("tolerance") or {}), options=options,
+                       scope_as_of=scope_as_of,
+                       section=tex.section_name(loc.pos) if loc is not None else None,
+                       quote=loc.text if loc is not None else None, status=status, reason=reason)
+        except ValueError as err:
+            c.bad(subject, str(err))
+            continue
+        out.append(cl)
+    return out, locs, claim_for
+
+
+def _claim_sides(e, subject, loc, tex, table, types, literals, c):
+    """Parse the sides of an active quantitative claim: ``(lhs, rhs, relation, qualifier)``."""
+    relation = e.get("relation", "=")
+    qualifier = None
+    sides: list[tuple[str, Any]] = []               # (kind, str | SideResult | tree)
+    if "latex" in e:
+        src = str(e["latex"])
+        if not squash_contains(loc.text, src):
+            c.add("changed_equation", subject, f"the quoted LaTeX {_short(src)!r} no longer occurs "
+                  "in its anchored display", loc.pos)
+        if table is None:
+            return None, None, relation, None
+        try:
+            results, relations, qualifier = parse_sides(src, table)
+        except LatexError as err:
+            _latex_finding(c, subject, loc.pos, err)
+            return None, None, relation, None
+        pick = e.get("sides")
+        if pick is None:
+            if len(results) != 2:
+                c.bad(subject, f"`latex` has {len(results)} sides; give `sides: [i, j]`")
+                return None, None, relation, None
+            pick = [0, 1]
+        try:
+            a, b = results[pick[0]], results[pick[1]]
+            rel = relations[min(pick[0], pick[1])] if "relation" not in e else relation
+        except (IndexError, TypeError):
+            c.bad(subject, f"`sides` {pick!r} does not select two of the {len(results)} sides")
+            return None, None, relation, None
+        relation = rel
+        trees = []
+        for r in (a, b):
+            if r.error is not None:
+                _latex_finding(c, subject, loc.pos, r.error)
+                trees.append(None)
+            else:
+                trees.append(r.tree)
+    else:
+        trees = []
+        for side in ("lhs", "rhs"):
+            if side not in e:
+                c.bad(subject, f"an active quantitative claim needs `{side}` (or `latex`)")
+                trees.append(None)
+                continue
+            v = e[side]
+            if isinstance(v, Mapping) and set(v) == {"expr"}:
+                try:
+                    trees.append(ex.parse(str(v["expr"])))
+                except ExprError as err:
+                    c.add("unparsable_equation", subject, f"{side}: {err}", loc.pos)
+                    trees.append(None)
+            elif isinstance(v, str):
+                if not squash_contains(loc.text, v):
+                    c.add("changed_equation", subject, f"the quoted LaTeX of {side} {_short(v)!r} "
+                          "no longer occurs in its anchored display", loc.pos)
+                if table is None:
+                    trees.append(None)
+                    continue
+                try:
+                    results, relations, qual = parse_sides(v, table)
+                except LatexError as err:
+                    _latex_finding(c, subject, loc.pos, err)
+                    trees.append(None)
+                    continue
+                if relations or len(results) != 1:
+                    c.bad(subject, f"{side} contains a relation; give each side separately")
+                    trees.append(None)
+                    continue
+                qualifier = qualifier or qual
+                if results[0].error is not None:
+                    _latex_finding(c, subject, loc.pos, results[0].error)
+                    trees.append(None)
+                else:
+                    trees.append(results[0].tree)
+            else:
+                c.bad(subject, f"{side} is the document's LaTeX or {{expr: ...}}, got {v!r}")
+                trees.append(None)
+    if relation not in RELATIONS:
+        c.bad(subject, f"relation {relation!r} is not one of {RELATIONS}")
+        relation = "="
+    if any(tr is None for tr in trees):
+        return None, None, relation, qualifier
+    slots = table.slot_types if table is not None else {}
+    free = dict(types)
+    bound_trees = []
+    for name, tr in zip(("lhs", "rhs"), trees):
+        new, errs = bind_tree(tr, free, literals, slots)
+        for msg in errs:
+            c.add("unparsable_equation", subject, f"{name}: {msg}", loc.pos)
+        bound_trees.append(new)
+    if table is None:
+        return None, None, relation, qualifier
+    return (ex.to_json(bound_trees[0]), ex.to_json(bound_trees[1]), relation, qualifier)
+
+
+def _short(s: str, n: int = 70) -> str:
+    s = normalize_space(s)
+    return s if len(s) <= n else s[:n - 3] + "..."
+
+
+def _latex_finding(c: _Collector, subject: str, pos: int, err: LatexError) -> None:
+    if err.reason == "undeclared-symbol":
+        c.add("unknown_symbol", subject, err.detail, pos)
+    else:
+        c.add("unparsable_equation", subject, str(err), pos)
+
+
+def _analyze_definitions(t: Translation, tex: TexDoc, c: _Collector) -> list[dict[str, Any]]:
+    out = []
+    for d in t.definitions:
+        label = d.get("label")
+        if not label:
+            c.bad("definitions", f"an entry needs a label, got {d!r}")
+            continue
+        anchor = Anchor("label", str(label))
+        loc = _locate(tex, anchor, f"definition {label}", c)
+        if loc is None:
+            continue
+        out.append({"label": str(label), "position": loc.pos, "section": tex.section_name(loc.pos),
+                    "anchor": anchor.to_dict(), "quote": loc.text, "reason": d.get("reason")})
+    return out
+
+
+def _coverage(tex: TexDoc, t: Translation, assumption_locs, claim_locs, claims: list[Claim],
+              definitions, c: _Collector) -> dict[str, Any]:
+    entry_ids = {a.get("box") for a in t.assumptions if "box" in a}
+    status_of = {a.get("box"): a.get("status", "active") for a in t.assumptions if "box" in a}
+    boxes = tex.boxes
+    for b in boxes:
+        if b.id not in entry_ids and not tex.in_do_not_edit(b.pos):
+            c.add("untranslated_box", b.id, "a box of the document with no entry in the translation",
+                  b.pos)
+    translated_boxes = {b.id for b in boxes if b.id in entry_ids}
+    cov: dict[str, Any] = {
+        "boxes": len(boxes),
+        "boxes_translated": sum(1 for b in boxes if status_of.get(b.id) == "active"),
+        "boxes_todo": sum(1 for b in boxes if status_of.get(b.id) == "todo"),
+        "boxes_skip": sum(1 for b in boxes if status_of.get(b.id) == "skip"),
+        "boxes_untranslated": sum(1 for b in boxes if b.id not in entry_ids and not tex.in_do_not_edit(b.pos)),
+    }
+    claim_status = {cl.id: cl.status for cl in claims}
+    by_label = {cl.anchor.value: cl for cl in claims if cl.anchor.kind == "label"}
+    quote_spans = [(claim_locs[cl.id].pos, claim_locs[cl.id].end) for cl in claims
+                   if cl.anchor.kind == "quote" and cl.id in claim_locs]
+    def_labels = {d["label"] for d in definitions}
+    counts = dict.fromkeys(("displays", "displays_claims", "displays_definitions", "displays_skipped",
+                            "displays_in_boxes", "displays_unclassified"), 0)
+    for lab in tex.label_displays():
+        if tex.in_do_not_edit(lab.pos):
+            continue
+        counts["displays"] += 1
+        d = lab.display
+        covered_by_claim = lab.name in by_label or any(d.pos <= a < d.end for a, _ in quote_spans)
+        if lab.name in by_label and by_label[lab.name].status == "skip":
+            counts["displays_skipped"] += 1
+        elif covered_by_claim:
+            counts["displays_claims"] += 1
+        elif lab.name in def_labels:
+            counts["displays_definitions"] += 1
+        else:
+            box = tex.box_containing(lab.pos)
+            if box is not None and box.id in translated_boxes:
+                counts["displays_in_boxes"] += 1
+            else:
+                counts["displays_unclassified"] += 1
+                c.add("unclassified_display", lab.name,
+                      "a labeled display that is not a claim, a definition, or skipped", lab.pos)
+    cov.update(counts)
+    cov["claims"] = len(claims)
+    cov["claims_active"] = sum(1 for cl in claims if cl.status == "active")
+    return cov
+
+
+def sync(translation: Translation | Mapping[str, Any], tex: TexDoc | str) -> SyncReport:
+    """The sync report of a translation against a document (section 5.3)."""
+    return analyze(translation, tex).report()
+
+
+# ------------------------------------------------------------------------------------------
+# Scenarios and structural verdicts
+# ------------------------------------------------------------------------------------------
+
+Evaluator = Callable[[Any, Any], Any]
+_ORDER = {"violated": 0, "holds": 1, "by_construction": 2, "assumed": 3, "not_evaluated": 4}
+
+
+def _normalize_outcome(res: Any, where: str) -> dict[str, Any]:
+    d = res if isinstance(res, Mapping) else res.to_dict()
+    verdict = d["verdict"]
+    verdict = getattr(verdict, "value", verdict)
+    if verdict == "not_applicable":
+        verdict = "not_evaluated"
+    if verdict not in STRUCTURAL_VERDICTS:
+        raise CompileError(f"{where}: an evaluator returned the verdict {verdict!r}; expected one of "
+                           f"{STRUCTURAL_VERDICTS}")
+    return {"verdict": verdict, "because": jsonable(list(d.get("because") or []))}
+
+
+def _merge_profiles(results: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
+    """One verdict from the profiles of a simulation scenario: the worst, with the profile named
+    in each reason when they differ."""
+    verdicts = {r["verdict"] for r in results.values()}
+    if len(verdicts) == 1:
+        return next(iter(results.values()))
+    worst = min(verdicts, key=_ORDER.__getitem__)
+    because = [{**b, "profile": p} for p, r in results.items() if r["verdict"] == worst
+               for b in r["because"]]
+    return {"verdict": worst, "because": because}
+
+
+def _structural_verdicts(a: Assumption, scenarios: Mapping[str, Scenario], structural: Evaluator | None,
+                         path_model: Evaluator | None) -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    active = a.status == "active"
+    for name, sc in scenarios.items():
+        where = f"assumption {a.id}, scenario {name}"
+        verdict: dict[str, Any] = {"verdict": "not_evaluated", "because": []}
+        if active:
+            if sc.kind == "simulation" and a.checks.get("structural") is not None:
+                if structural is None:
+                    raise CompileError(f"{where}: no `structural` evaluator was passed")
+                res = {p: _normalize_outcome(structural(a.checks["structural"], spec), where)
+                       for p, spec in sc.profiles.items()}
+                verdict = _merge_profiles(res)
+            elif sc.kind == "path_model" and a.checks.get("path_model") is not None:
+                chk = a.checks["path_model"]
+                if chk == "assumed":
+                    verdict = {"verdict": "assumed", "because": []}
+                else:
+                    if path_model is None:
+                        raise CompileError(f"{where}: no `path_model` evaluator was passed")
+                    verdict = _normalize_outcome(path_model(chk, sc.spec), where)
+        out[name] = verdict
+    return out
+
+
+# ------------------------------------------------------------------------------------------
+# The compiled plan
+# ------------------------------------------------------------------------------------------
+
+def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str, *,
+                 complete: Callable[[dict], dict] | None = None,
+                 structural: Evaluator | None = None, path_model: Evaluator | None = None,
+                 commit: str | None = None) -> dict[str, Any]:
+    """Compile a translation and its document into the plan JSON (``psgs.plan/1``).
+
+    ``complete``, ``structural`` and ``path_model`` are the functions of the module docstring;
+    ``commit`` is the document's commit, recorded in ``document``. Raises :class:`CompileError`
+    (with the sync report in ``.report``) when the report has an error.
+    """
+    an = analyze(translation, tex)
+    translation, tex = an.translation, an.tex
+    c = _Collector(tex)
+    c.findings = an.findings
+    if complete is None:
+        raise CompileError("compile_plan needs `complete` (popstatgensim.study.complete)")
+
+    relation_sets = translation.relation_sets
+    scenarios_raw = copy.deepcopy(translation.scenarios)
+    for name, s in scenarios_raw.items():
+        if "@" in name:
+            c.bad(f"scenario {name}", "'@' is reserved for expanded relation templates")
+    uses = [(cl.id, an.claim_for.get(cl.id, {}), cl.scenarios) for cl in an.claims if cl.status == "active"]
+    expanded, expansions, new_lists, errs = expand_templates(scenarios_raw, uses, relation_sets)
+    for msg in errs:
+        c.bad("scenarios", msg)
+    for cl in an.claims:
+        if cl.id in new_lists:
+            cl.scenarios = new_lists[cl.id]
+
+    scenarios: dict[str, Scenario] = {}
+    for name, s in expanded.items():
+        built = _build_scenario(name, s, complete, c)
+        if built is not None:
+            scenarios[name] = built
+
+    plan = Plan(assumptions=an.assumptions, claims=an.claims, scenarios=scenarios,
+                symbols=_plan_symbols(translation), conventions=translation.conventions,
+                tolerance=dict(translation.document.get("tolerance") or {}),
+                relation_sets=relation_sets)
+    report = SyncReport(c.findings, an.coverage)
+    if report.errors:
+        raise CompileError("the translation has errors:\n" + report.format(), report)
+    positions_ok = all(a.anchor.pos is not None for a in plan.assumptions) and \
+        all(cl.anchor.pos is not None for cl in plan.claims)
+    problems = plan.validate() if positions_ok else ["unresolved anchors"]
+    if problems:
+        for p in problems:
+            c.bad("plan", p)
+        raise CompileError("the translation is inconsistent:\n" + SyncReport(c.findings, an.coverage).format(),
+                           SyncReport(c.findings, an.coverage))
+    for a in plan.assumptions:
+        a.structural = _structural_verdicts(a, scenarios, structural, path_model)
+
+    d = plan.to_dict()
+    d["document"] = {
+        **jsonable(translation.document.get("meta") or {}),
+        "tex": translation.document.get("tex"), "digest": tex.digest, "commit": commit,
+        "coverage": jsonable(an.coverage),
+        "sync": {"errors": len(report.errors), "warnings": len(report.warnings),
+                 "notes": len(report.findings) - len(report.errors) - len(report.warnings)},
+        "scenario_templates": jsonable(expansions),
+    }
+    d["items"].extend({
+        "position": df["position"], "section": df["section"], "kind": "definition", "label": df["label"],
+        "anchor": df["anchor"], "quote": df["quote"], "status": "active", "reason": df["reason"],
+        "scope_as_of": None, "in_force": []} for df in an.definitions)
+    d["items"].sort(key=lambda it: it["position"])
+    return d
+
+
+def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], dict],
+                    c: _Collector) -> Scenario | None:
+    subject = f"scenario {name}"
+    kind = s.get("kind", "simulation")
+    extra = set(s) - {"kind", "profiles", "replicates", "spec", "description"}
+    if extra:
+        c.bad(subject, f"unknown key(s) {sorted(extra)}")
+    try:
+        if kind == "simulation":
+            profiles = s.get("profiles") or {}
+            missing = [p for p in ("toy", "full") if p not in profiles]
+            if missing:
+                c.bad(subject, f"every simulation scenario has a toy and a full profile; missing {missing}")
+                return None
+            done = {}
+            for p, sheet in profiles.items():
+                try:
+                    done[p] = complete(copy.deepcopy(dict(sheet)))
+                except Exception as err:                      # the callable's own error types
+                    c.bad(subject, f"profile {p}: complete failed: {type(err).__name__}: {err}")
+                    return None
+            return Scenario(name, kind, done, s.get("replicates", 1), s.get("description", ""))
+        return Scenario.from_dict(name, {**s, "kind": kind})
+    except ValueError as err:
+        c.bad(subject, str(err))
+        return None
+
+
+def _plan_symbols(t: Translation) -> list[Symbol]:
+    out = []
+    for e in t.symbols:
+        if "tex" not in e or "id" not in e:
+            continue
+        texs = e["tex"] if isinstance(e["tex"], (list, tuple)) else [e["tex"]]
+        bindings = {k: e[k] for k in ("psgs", "pathmgr", "spec") if k in e}
+        for tx in texs:
+            out.append(Symbol(e["id"], tx, dict(e.get("indices") or {}), dict(bindings),
+                              dict(e.get("on") or {}), e.get("size_of")))
+    return out
