@@ -434,3 +434,23 @@ def test_dropped_genotypes_are_refused():
     with pytest.raises(psg.core.errors.MissingDataError, match="no longer kept"):
         Q.measure(p, "mean(G; by=site)", p.cohort(generation=0))
     assert Q.measure(p, "mean(G; by=site)", p.cohort(generation=-1)).value is not None
+
+
+def test_transmission_accessors_are_genotype_variables(pop, cohort):
+    from popstatgensim.quantities.transmission import SITE_ACCESSORS
+
+    ids = np.asarray(cohort.idx)
+    sites = np.array([3, 20, 77])
+    store = pop.genome
+    for name in ("T_m", "T_p", "x_perp_m", "x_perp", "x_untr_p", "f_site"):
+        m = Q.measure(pop, f"mean({name}; by=site, sites=[3, 20, 77], where=generation > 0)", cohort)
+        want = np.asarray(SITE_ACCESSORS[name](store, ids, sites, 0), dtype=float).mean(0)
+        np.testing.assert_allclose(m.value, want, atol=1e-12, err_msg=name)
+    # Mendel's first law: the mean transmission indicator is one half
+    m = Q.measure(pop, "mean(T_m; by=site, where=generation > 0)", cohort)
+    assert abs(np.mean(m.value) - 0.5) < 0.02
+    # the allele is the transmitted parental allele: x_m = T x_m[mother] + (1 - T) x_p[mother]
+    m = Q.measure(pop, "mean(abs(x_m - T_m*x_m[mother] - (1 - T_m)*x_p[mother]); by=site, "
+                       "sites=[3, 20, 77])", cohort)
+    assert np.allclose(m.value, 0)
+    assert Q.needs("mean(T_m; by=site)") == {"transmission"}

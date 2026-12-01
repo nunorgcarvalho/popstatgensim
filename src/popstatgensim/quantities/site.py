@@ -241,6 +241,39 @@ _genotype("x_m_std", "haplotypes", "``x_m / sqrt(2 p q)``.", centered=1, standar
 _genotype("x_p_std", "haplotypes", "``x_p / sqrt(2 p q)``.", centered=1, standardized=True, parent=1)
 
 
+# -- transmission accessors as genotype variables (quantities.transmission) -------------------------
+
+def _transmission_variable(name: str, acc, needs: tuple[str, ...]):
+    def fn(ctx, trait, ids, sites, options):
+        pop = _pop(ctx, name)
+        store = pop.genome
+        base = int(options.get("base_generation") or 0)
+        ids = np.asarray(ids, dtype=np.int64)
+        out = np.full((ids.size, sites.size), np.nan)
+        ok = store.generation_of(ids) > 0 if name != "f_site" else np.ones(ids.size, dtype=bool)
+        if ok.any():
+            pop.require_genotypes(ids[ok], name)
+            if name != "f_site":
+                mo, fa = store.parents(ids[ok])
+                pop.require_genotypes(np.concatenate([mo, fa]), f"{name} (the parents' genotypes)")
+            out[ok] = np.asarray(acc(store, ids[ok], sites, base), dtype=np.float64)
+        return out                                     # NaN rows (founders) must be dropped by where=
+
+    fn.__doc__ = (f"Per-site ``{name}`` in psgw's coding (see `quantities.transmission`); NaN for "
+                  "individuals without recorded parents (use ``where=generation > 0``).")
+    variable(name, unit="genotype", needs=needs)(fn)
+
+
+def _register_transmission() -> None:
+    from .transmission import SITE_ACCESSORS
+
+    for name, acc in SITE_ACCESSORS.items():
+        _transmission_variable(name, acc, ("origin",) if name == "f_site" else ("transmission",))
+
+
+_register_transmission()
+
+
 # -- individual variables: the value carried by each haplotype -----------------------------------
 
 def carried_values(ctx, trait, ids) -> np.ndarray:

@@ -22,7 +22,7 @@ variables, ``by=site``, ``over=sites``, ``sites=``), `bundles` (the named bundle
 ``cohort.measure``'s measuring functions).
 """
 
-from . import bundles, site
+from . import bundles, site, transmission
 from .context import QuantityContext
 from .evaluate import evaluate, measure, needs, values
 from .grammar import STATISTICS, canonical, format, parse
@@ -31,4 +31,4 @@ from .variables import VARIABLES, variable, variable_names
 
 __all__ = ["QuantityContext", "evaluate", "measure", "needs", "values", "parse", "format",
            "canonical", "STATISTICS", "FUNCTIONS", "VARIABLES", "quantity", "variable", "variable_names",
-           "bundles", "site"]
+           "bundles", "site", "transmission"]
