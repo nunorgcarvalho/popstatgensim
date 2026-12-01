@@ -256,3 +256,48 @@ def test_psgs_imports_nothing_from_simmgrs_dashboard():
     assert not re.search(r"^\s*(import|from)\s+simmgr", text, re.M)
     cli_text = (Path(__file__).parents[2] / "src" / "popstatgensim" / "cli.py").read_text()
     assert not re.search(r"^\s*(import|from)\s+simmgr", cli_text, re.M)
+
+
+# -- readable names -------------------------------------------------------------------------------
+
+def titled(plan):
+    """The slice plan with a title on two scenarios and on the Large-Ne sweep (ids unchanged)."""
+    p = json.loads(json.dumps(plan))
+    p["scenarios"]["rm"]["title"] = "Random mating"
+    p["scenarios"]["am_from_rm"]["title"] = "Assortative mating from random mating"
+    for it in p["items"]:
+        if it.get("label") == "Large-Ne":
+            it["checks"]["sensitivity"]["title"] = "Founder count"
+    return p
+
+
+def test_labels_carry_the_titles_beside_the_ids(plan, tmp_path):
+    p = titled(plan)
+    req = requirements(study("a" * 64, role("rm", 0, {"check": "Large-Ne.sensitivity", "value": 25})),
+                       study("b" * 64, role("rm", 1), role("am_from_rm", 1)),
+                       study("c" * 64, role("relatives_rm")))
+    rows = label_rows(req, p)
+    a, b, c = (r["labels"] for r in rows)
+    assert a["scenario"] == "rm" and a["scenario_title"] == "Random mating" and a["sweep_title"] == "Founder count"
+    assert b["scenario_title"] == ["Random mating", "Assortative mating from random mating"]
+    assert "sweep_title" not in b and "scenario_title" not in c      # no title in the plan: no label
+    assert all(validate(r, LABELS_SCHEMA_DOC) == [] for r in rows)
+    assert label_rows(req) == label_rows(req, plan)                   # a plan without titles changes nothing
+    # the command line: from a plan, and from requirements plus the plan
+    (tmp_path / "plan.json").write_text(json.dumps(p))
+    req_file, a_out, b_out = tmp_path / "req.json", tmp_path / "a.jsonl", tmp_path / "b.jsonl"
+    assert cli.main(["check", "plan", str(tmp_path / "plan.json"), "-o", str(req_file), "--labels", str(a_out)]) == 0
+    assert cli.main(["check", "labels", str(req_file), "--plan", str(tmp_path / "plan.json"), "-o", str(b_out)]) == 0
+    assert a_out.read_bytes() == b_out.read_bytes()
+    labs = [json.loads(x)["labels"] for x in a_out.read_text().splitlines()]
+    assert {x["scenario_title"] for x in labs if x["scenario"] == "rm"} == {"Random mating"}
+    assert {x["sweep_title"] for x in labs if x["sweep"]} == {"Founder count"}
+
+
+def test_the_panel_names_scenarios_by_title_and_id(plan):
+    panel = build_panel(titled(plan), [rec("R1", verdict="violated", scenario="rm")], updated_at="t")
+    assert validate(panel, PANEL_SCHEMA_DOC) == []
+    names = [(r[0]["text"] if isinstance(r[0], dict) else r[0]) for r in panel["tables"][0]["rows"]]
+    assert "Random mating (rm)" in names and "Assortative mating from random mating (am_from_rm)" in names
+    plain = build_panel(plan, [rec("R1", verdict="violated", scenario="rm")], updated_at="t")
+    assert "rm" in [(r[0]["text"] if isinstance(r[0], dict) else r[0]) for r in plain["tables"][0]["rows"]]

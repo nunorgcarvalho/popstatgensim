@@ -234,3 +234,20 @@ def test_tick_labels_are_cut_before_escaping():
     assert shown[1] == "it&#x27;s a lo…"                         # ten characters, the last an ellipsis
     assert "&#<" not in svg and "&#x2<" not in svg and "['" not in svg  # no half-cut entity or list repr
     assert "<title>it&#x27;s a long label, x</title>" in ticks[1]      # the full label is the tooltip
+
+
+def test_the_report_names_scenarios_by_title_with_the_id_beside(slice_run, tmp_path):
+    out, plan, results = slice_run
+    p = json.loads(json.dumps(plan))
+    p["scenarios"]["rm"]["title"] = "Random mating"
+    for it in p["items"]:
+        if it.get("label") == "Large-Ne":
+            it["checks"]["sensitivity"]["title"] = "Founder count"
+    (tmp_path / "plan.json").write_text(json.dumps(p))
+    assert cli.main(["check", "report", str(tmp_path / "plan.json"), str(results), "-o", str(tmp_path / "r")]) == 0
+    html = (tmp_path / "r" / "index.html").read_text()
+    assert '<strong class="stitle">Random mating</strong> <code>rm</code>' in html
+    assert "<code>am_from_rm</code>" in html and 'class="stitle">Assortative' not in html   # untitled: the id alone
+    assert "sweep: <strong>Founder count</strong>" in html
+    md = (tmp_path / "r" / "report.md").read_text()
+    assert "| Random mating (rm) |" in md and "| am_from_rm |" in md

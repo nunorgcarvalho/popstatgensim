@@ -27,6 +27,13 @@ the digest simmgr stores for its spec (checked on the pilot: all 126 digests are
 | `sweep_value` | the sweep's first parameter value (only for sweep studies) |
 | `draw` | `base`, or the level that is redrawn (`traits`, `founders`) |
 | `profile` | the requirements' profile (`toy`, `full`), so a toy run is not mistaken for a full one |
+| `scenario_title` | the scenario's `title:` in `scenarios.yaml` (only with the plan, and only where it has one) |
+| `sweep_title` | the `title:` of the sweep's `sensitivity` block (same conditions) |
+
+The titles are for reading: the ids (`scenario`, `sweep`) are what a filter such as
+`label.scenario=rm` matches, and they do not change. Pass the plan (`check plan` has it already;
+`check labels requirements.json --plan plan.json`) to get the two title labels. The panel's tables
+name a scenario with a title as "Title (id)".
 
 A study that serves several roles gets a list for each label whose roles differ (the dashboard
 shows it under each value); nulls are left out of such a list. A structured sweep value is written

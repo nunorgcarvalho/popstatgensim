@@ -41,9 +41,9 @@ def render_markdown(model: Model, title: str = "Verification report") -> str:
             "|---|---|---|---|---|---|"]
     for x in model.scenario_sizes():
         if x["profile"] is None:
-            out.append(f"| {x['scenario']} | {x['kind']} | - | - | - | - |")
+            out.append(f"| {model.scenario_text(x['scenario'])} | {x['kind']} | - | - | - | - |")
             continue
-        out.append(f"| {x['scenario']} | {x['profile']} | {_v(x['individuals'])} | {_v(x['sites'])} | "
+        out.append(f"| {model.scenario_text(x['scenario'])} | {x['profile']} | {_v(x['individuals'])} | {_v(x['sites'])} | "
                    f"{_v(x['generations'])} | {replicates_text(x['replicates'])} |")
     out += ["", "## Coverage", ""]
     out += [f"- {k.replace('_', ' ')}: {_v(v)}" for k, v in cov["counts"].items()]
@@ -68,7 +68,7 @@ def render_markdown(model: Model, title: str = "Verification report") -> str:
             out.append("none")
         for x in lst:
             rel = f", {x['relation']}" if x.get("relation") else ""
-            line = f"- `{x['id']}` [{x['check']}, {x['method']}{rel}, {x['scenario'] or '-'}]: {x['verdict']}"
+            line = f"- `{x['id']}` [{x['check']}, {x['method']}{rel}, {model.scenario_text(x['scenario'])}]: {x['verdict']}"
             if key == "inconclusive":
                 line += (f", needs {_v(x['replicates_needed'])} replicates" if x["replicates_needed"] is not None
                          else ", replicates needed not stated")

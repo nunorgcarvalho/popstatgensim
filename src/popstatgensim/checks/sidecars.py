@@ -24,6 +24,10 @@ Decisions made where the design is silent:
   labels are written: ``sweep_value`` (the value of the sweep's first parameter, only for sweep
   studies), ``draw`` (``base``, or the level that is redrawn: ``traits``, ``founders``) and
   ``profile`` (the requirements' profile, so a toy run is not mistaken for a full one).
+  Given the plan, two more carry readable names beside the ids, which stay what a filter such as
+  ``label.scenario=rm`` matches: ``scenario_title`` (the scenario's ``title`` in ``scenarios.yaml``)
+  and ``sweep_title`` (the ``title`` of the sweep's sensitivity block); each is left out when the
+  plan names none.
 * **Panel status.** A tile's or cell's ``status`` only selects a color. A confirmed claim is
   ``done``; one that is partly or not yet confirmed is ``pending``; a discrepancy, an error or an
   unexpected violation is ``attention``; nothing is given for what is simply not run.
@@ -76,8 +80,31 @@ def _scalar(v: Any) -> Any:
     return v if isinstance(v, (str, int, float, bool)) or v is None else json.dumps(v, sort_keys=True)
 
 
-def study_labels(study: Mapping, profile: str | None = None) -> dict[str, Any]:
-    """The labels of one requirements study, from its roles (see the module docstring)."""
+def plan_titles(plan: Mapping | None) -> tuple[dict[str, str], dict[str, str]]:
+    """``(scenario titles, sweep titles)`` of a compiled plan: scenario name -> title, and a sweep's
+    name (as a requirements role gives it, ``<assumption>.sensitivity``) -> title. Only titles the
+    translation states are included."""
+    scen, sweeps = {}, {}
+    if not plan:
+        return scen, sweeps
+    for name, sc in (plan.get("scenarios") or {}).items():
+        t = sc.get("title") if isinstance(sc, Mapping) else None
+        if isinstance(t, str) and t.strip():
+            scen[name] = t.strip()
+    for it in plan.get("items") or []:
+        blocks = (it.get("checks") or {}).get("sensitivity")
+        blocks = blocks if isinstance(blocks, list) else [blocks]
+        for n, b in enumerate(blocks):
+            t = b.get("title") if isinstance(b, Mapping) else None
+            if isinstance(t, str) and t.strip():
+                sweeps[f"{it['label']}.sensitivity" + (f"[{n}]" if len(blocks) > 1 else "")] = t.strip()
+    return scen, sweeps
+
+
+def study_labels(study: Mapping, profile: str | None = None,
+                 titles: tuple[Mapping, Mapping] | None = None) -> dict[str, Any]:
+    """The labels of one requirements study, from its roles (see the module docstring). ``titles``
+    is `plan_titles` of the plan."""
     roles = list(study.get("roles") or [])
     sweeps = [r.get("sweep") or {} for r in roles]
     draws = [("+".join(sorted(r["draws"])) if r.get("draws") else "base") for r in roles]
@@ -92,16 +119,25 @@ def study_labels(study: Mapping, profile: str | None = None) -> dict[str, Any]:
     labels["draw"] = _one_or_list(draws)
     if profile is not None:
         labels["profile"] = profile
+    if titles:
+        scen, sweep = titles
+        for key, src, names in (("scenario_title", scen, [r["scenario"] for r in roles]),
+                                ("sweep_title", sweep, [s.get("check") for s in sweeps])):
+            v = _one_or_list([src.get(n) for n in names if n is not None])
+            if v is not None:
+                labels[key] = v
     return labels
 
 
-def label_rows(requirements: Mapping) -> list[dict]:
-    """One ``simmgr.labels/1`` row per study of a requirements file (``psgs.requirements/1``)."""
+def label_rows(requirements: Mapping, plan: Mapping | None = None) -> list[dict]:
+    """One ``simmgr.labels/1`` row per study of a requirements file (``psgs.requirements/1``);
+    with the compiled ``plan``, the rows also carry the scenario and sweep titles."""
     profile = requirements.get("profile")
+    titles = plan_titles(plan) if plan else None
     rows = []
     for s in requirements.get("studies", []):
         rows.append({"schema": LABELS_SCHEMA, "match": {"spec_digest": s["digest"]},
-                     "labels": study_labels(s, profile)})
+                     "labels": study_labels(s, profile, titles)})
     return rows
 
 
@@ -167,7 +203,7 @@ def _verdict_table(model: Model) -> dict:
     rows = []
     for s in names:
         d = by.get(s, {})
-        cell: dict | str = "(no scenario)" if s is None else s
+        cell: dict | str = "(no scenario)" if s is None else model.scenario_text(s)
         if s in flagged:
             cell = {"text": cell, "status": "attention"}
         rows.append([cell] + [d.get(v, 0) for v in VERDICT_COLUMNS] + [sum(d.values())])
@@ -214,7 +250,8 @@ def _attention_table(model: Model, report_href: str | None) -> dict | None:
             cell = {"text": item, "href": _join(report_href, "index.html") + "#" + e["anchor"], "status": "attention"}
         else:
             cell = {"text": item, "status": "attention"}
-        rows.append([cell, str(e["check"]), str(e["method"]), e["scenario"] or "", str(e["verdict"]),
+        rows.append([cell, str(e["check"]), str(e["method"]), model.scenario_text(e["scenario"]) if e["scenario"] else "",
+                     str(e["verdict"]),
                      ", ".join(m["why"]) + (": " + _short(e["message"]) if e.get("message") else "")])
     if not rows:
         return None
@@ -237,7 +274,8 @@ def _need_table(model: Model, report_href: str | None) -> dict | None:
         if report_href and e.get("anchor"):
             cell = {"text": item, "href": _join(report_href, "index.html") + "#" + e["anchor"]}
         have = e.get("replicates")
-        rows.append([cell, e["scenario"] or "", have if isinstance(have, (int, float)) else str(have or ""),
+        rows.append([cell, model.scenario_text(e["scenario"]) if e["scenario"] else "",
+                     have if isinstance(have, (int, float)) else str(have or ""),
                      e["replicates_needed"]])
     return {"title": f"Inconclusive results needing the most replicates ({len(cand)} in all)",
             "columns": ["item", "scenario", "replicates", "needed"], "rows": rows}
