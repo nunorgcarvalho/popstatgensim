@@ -32,7 +32,9 @@ at the item (computed; readers need not recompute it).
 
 Claim items add "claim_kind" (quantitative | qualitative), "relation", "lhs", "rhs" (expression
 trees in the JSON form of `expr.py`, stored opaque), "for", "scenarios", "rests_on", "methods",
-"tolerance", "options" (aggregate, mode, ... as the translation gives them).
+"tolerance", "options" (aggregate, mode, ... as the translation gives them, and the keys of design
+5.8: `replicate_level` (`population` when absent), `individuals` ({letter: accessor expression of a unit
+letter}), `on` and `on_symbol`; see `resolve_on`). A symbol entry also carries "centered" when true.
 
 Assumption items add "assumption_kind" (assumption | approximation | implicit), "statement",
 "start" (position), "ends" ({"kind": never | revoked_at | replaced_by | until, "anchor"?, "id"?,
@@ -40,13 +42,18 @@ Assumption items add "assumption_kind" (assumption | approximation | implicit), 
 "checks", "justifies", "expect" ({scenario: holds | violated}), "excluded".
 
 Scenarios have one of three kinds (`SCENARIO_KINDS`):
-    simulation   {"kind": "simulation", "profiles": {"toy": spec, "full": spec}, "replicates": n,
+    simulation   {"kind": "simulation", "profiles": {"toy": spec, "full": spec}, "replicates": n | {level: n},
                   "generation_origin": {"phase": k} | {"generation": g}, "description"?}
                                                         # sized: a spec per profile. The document's
                                                         # t = 0 is the generation that first mates under
                                                         # schedule phase k (0-based), or generation g;
                                                         # default {"generation": 0}. A profile may
                                                         # change sizes, never structure.
+                                                        # `replicates` is a count of populations or a
+                                                        # map per level ({population: 3, traits: 100};
+                                                        # levels `population`, `traits`, `founders`;
+                                                        # population defaults to 1): see
+                                                        # `Scenario.studies`.
     pedigree     {"kind": "pedigree", "spec": {...}, "description"?}
     path_model   {"kind": "path_model", "spec": {...}, "description"?}
 The two exact kinds have no sizes: validation rejects "profiles" and "replicates" on them.
@@ -93,6 +100,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
@@ -108,6 +116,9 @@ STATUSES = ("active", "todo", "skip")
 SCENARIO_KINDS = ("simulation", "pedigree", "path_model")
 EXACT_SCENARIO_KINDS = ("pedigree", "path_model")      # no sizes: one `spec`, no profiles or replicates
 STRUCTURAL_VERDICTS = ("holds", "violated", "by_construction", "assumed", "not_evaluated")
+#: What a claim's moments may average over (design 5.8): the ordinary replicates (populations), the
+#: effect-size draws on fixed genomes (`traits`), or the founder-allele draws on fixed transmissions.
+REPLICATE_LEVELS = ("population", "traits", "founders")
 
 # Section 5.6. A plan's `conventions` override these key by key. The user's rulings of 2026-11-30
 # (D-0032 to D-0036): "breaks" is a revocation, and Unrelated-mates and Max-MRCAs apply to the
@@ -233,6 +244,44 @@ class ConditionalEnd:
         if not when:
             raise ValueError("conditional_ends: `when` must name at least one convention")
         return cls(dict(when), End.from_dict(_req(d, "ends", "conditional_ends")))
+
+
+_GENERATION = re.compile(r"^\s*(?:(\d+)|([A-Za-z]'*)\s*(?:([+-])\s*(\d+))?)\s*$")
+
+
+def parse_generation(value: Any) -> tuple[str | None, int]:
+    """A generation of an `on`: an integer (document time) or the claim's generation letter with an
+    offset (`t`, `t+1`, `t-1`). Returns ``(letter or None, number)``: ``(None, 3)`` for the generation 3,
+    ``("t", 1)`` for `t+1`. Anything else (a word such as `eq`, a float) is a ``ValueError``."""
+    if isinstance(value, bool):
+        raise ValueError(f"not a generation: {value!r}")
+    if isinstance(value, int):
+        if value < 0:
+            raise ValueError(f"a generation is not negative, got {value}")
+        return None, value
+    m = _GENERATION.match(str(value)) if isinstance(value, str) else None
+    if not m:
+        raise ValueError(f"a generation is an integer, or a generation letter with an offset (t, t+1, "
+                         f"t-1), got {value!r}")
+    num, letter, sign, off = m.groups()
+    if num is not None:
+        return None, int(num)
+    return letter, (-int(off) if sign == "-" else int(off or 0))
+
+
+def resolve_on(options: Mapping[str, Any], symbol_id: str | None, symbol_on: Mapping[str, Any] | None
+               ) -> dict[str, Any]:
+    """Where a leaf is measured (design 5.8), in order of precedence: the claim's `on_symbol` entry
+    for the symbol, the symbol's own `on`, the claim's `on`. ``options`` is the claim's options and
+    ``symbol_on`` the symbol table entry's `on` (empty or None when it has none). An operator or a leaf
+    with no symbol takes the claim's `on`. Generations may still be expressions in the claim's
+    generation letter (see :func:`parse_generation`)."""
+    own = (options.get("on_symbol") or {}).get(symbol_id) if symbol_id is not None else None
+    if own:
+        return dict(own)
+    if symbol_on:
+        return dict(symbol_on)
+    return dict(options.get("on") or {})
 
 
 def _common_to_dict(item: Any, kind: str, label: str, anchor: Anchor) -> dict[str, Any]:
@@ -394,6 +443,11 @@ class Claim:
         if self.status not in STATUSES:
             raise ValueError(f"claim {self.id}: status {self.status!r} not in {STATUSES}")
 
+    @property
+    def replicate_level(self) -> str:
+        """What the claim's outermost moments average over (`population` unless it says otherwise)."""
+        return self.options.get("replicate_level") or "population"
+
     def _item_dict(self, plan: "Plan") -> dict[str, Any]:
         d = _common_to_dict(self, "claim", self.id, self.anchor)
         d.update({
@@ -440,7 +494,8 @@ class Scenario:
     name: str
     kind: str = "simulation"
     profiles: dict[str, Any] = field(default_factory=dict)   # simulation only: {"toy": spec, "full": spec}
-    replicates: int | None = None                            # simulation only (defaults to 1)
+    replicates: int | dict[str, int] | None = None           # simulation only (defaults to 1): populations,
+                                                             # or a count per replicate level
     description: str = ""
     spec: dict[str, Any] | None = None                       # pedigree and path_model only
     generation_origin: dict[str, int] | None = None          # simulation only (defaults to generation 0)
@@ -459,6 +514,7 @@ class Scenario:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} takes profiles, not a spec")
             if self.replicates is None:
                 self.replicates = 1
+            self._check_replicates()
             go = self.generation_origin if self.generation_origin is not None else {"generation": 0}
             if not isinstance(go, Mapping) or len(go) != 1 or next(iter(go)) not in ("phase", "generation") \
                     or isinstance(next(iter(go.values())), bool) \
@@ -466,6 +522,60 @@ class Scenario:
                 raise ValueError(f"scenario {self.name}: generation_origin is {{phase: k}} or "
                                  f"{{generation: g}} with a non-negative integer, got {go!r}")
             self.generation_origin = dict(go)
+
+    def _check_replicates(self) -> None:
+        r = self.replicates
+        if isinstance(r, Mapping):
+            bad = [k for k in r if k not in REPLICATE_LEVELS]
+            if bad:
+                raise ValueError(f"scenario {self.name}: replicates has the level(s) {bad}; the levels "
+                                 f"are {list(REPLICATE_LEVELS)}")
+            r = dict(r)
+            self.replicates = r
+        counts = list(r.values()) if isinstance(r, Mapping) else [r]
+        if any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in counts):
+            raise ValueError(f"scenario {self.name}: replicates is a positive integer, or a map from "
+                             f"level to a positive integer, got {self.replicates!r}")
+
+    @property
+    def replicate_counts(self) -> dict[str, int]:
+        """The count at each level that has one (`population` is 1 when the scenario does not say);
+        exact scenarios have none."""
+        if self.exact:
+            return {}
+        if isinstance(self.replicates, Mapping):
+            return {"population": 1, **{k: int(v) for k, v in self.replicates.items()}}
+        return {"population": int(self.replicates or 1)}
+
+    @property
+    def population_replicates(self) -> int:
+        """The number of populations: the replicates of the ordinary kind."""
+        return self.replicate_counts.get("population", 1)
+
+    def studies(self, levels: Sequence[str] = ("population",)) -> list[dict[str, Any]]:
+        """The studies a scenario's replicates expand into, for claims at the given replicate levels.
+
+        Each is ``{"replicate": r, "draws": {...}}``: ``r`` the population replicate, and ``draws``
+        the study spec's ``draws`` entries that differ from the default 0 (``{"traits": d}`` or
+        ``{"founders": d}``). A level other than ``population`` multiplies the populations by that
+        level's count; a claim at level ``population`` needs only the populations. Studies of different
+        levels are the union (the draw 0 of every level is the same study). A level with no count
+        in the scenario is a ``ValueError`` (the plan validation reports it before this is reached).
+        """
+        counts = self.replicate_counts
+        out: list[dict[str, Any]] = []
+        for level in (*dict.fromkeys(levels), "population"):
+            if level not in REPLICATE_LEVELS:
+                raise ValueError(f"unknown replicate level {level!r}")
+            if level != "population" and level not in counts:
+                raise ValueError(f"scenario {self.name} has no replicate count for level {level!r}")
+            n = 1 if level == "population" else counts[level]
+            for r in range(counts.get("population", 1)):
+                for d in range(n):
+                    study = {"replicate": r, "draws": {} if level == "population" or d == 0 else {level: d}}
+                    if study not in out:
+                        out.append(study)
+        return sorted(out, key=lambda st: (st["replicate"], sorted(st["draws"].items())))
 
     @property
     def exact(self) -> bool:
@@ -519,6 +629,7 @@ class Symbol:
     status: str = "active"           # "active" | "todo" (cannot be evaluated yet; see reason)
     reason: str | None = None        # why a todo symbol waits
     define: Any = None               # documentary: the definition as written (already substituted)
+    centered: bool = False           # the document's definitions make it mean zero (design 5.8)
 
     def to_dict(self) -> dict[str, Any]:
         d = {"id": self.id, "tex": self.tex, "indices": dict(self.indices),
@@ -535,6 +646,8 @@ class Symbol:
             d["reason"] = self.reason
         if self.define is not None:
             d["define"] = jsonable(self.define)
+        if self.centered:
+            d["centered"] = True
         return d
 
     @classmethod
@@ -542,7 +655,7 @@ class Symbol:
         return cls(_req(d, "id", "symbol"), _req(d, "tex", "symbol"), dict(d.get("indices") or {}),
                    dict(d.get("bindings") or {}), dict(d.get("on") or {}), d.get("size_of"),
                    d.get("kind"), list(d.get("ref") or []), d.get("status", "active"), d.get("reason"),
-                   d.get("define"))
+                   d.get("define"), bool(d.get("centered", False)))
 
 
 @dataclass
@@ -576,6 +689,11 @@ class Plan:
         return self.conventions.get(name, DEFAULT_CONVENTIONS.get(name))
 
     # ---- positions ----------------------------------------------------------------------
+
+    def on_for(self, claim: "Claim", symbol_id: str | None) -> dict[str, Any]:
+        """Where the claim measures the leaf ``symbol_id`` (see :func:`resolve_on`)."""
+        sym = next((x for x in self.symbols if x.id == symbol_id), None) if symbol_id else None
+        return resolve_on(claim.options, symbol_id, sym.on if sym is not None else None)
 
     def _anchors(self):
         for it in [*self.assumptions, *self.claims]:
@@ -718,6 +836,12 @@ class Plan:
             for sc in c.scenarios:
                 if sc not in self.scenarios:
                     errs.append(f"{c.id}: unknown scenario {sc!r}")
+            if c.status == "active" and c.replicate_level != "population":
+                for sc in c.scenarios:
+                    if sc in self.scenarios and c.replicate_level not in self.scenarios[sc].replicate_counts:
+                        errs.append(f"{c.id}: replicate_level {c.replicate_level!r}, but scenario {sc!r} "
+                                    f"has no replicate count for that level (`replicates: "
+                                    f"{{{c.replicate_level}: n}}`)")
         if not errs:
             try:
                 for a in self.assumptions:

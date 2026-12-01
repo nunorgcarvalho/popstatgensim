@@ -29,8 +29,12 @@ Plain data, one key per file of section 5.1::
 ``indices`` (letter to index type) and the bindings ``psgs``, ``pathmgr`` and ``spec``, ``on``,
 and ``size_of: <index type>`` for a symbol that is the size of an index set (``M: size_of
 site``, so ``\\sum_{k=1}^{M}`` is the whole set of sites). The ``literals`` block names the
-letters that stand for a fixed value of an index type (origins ``m`` and ``p``; individuals
-``m``, ``p``, ``o``) and is passed to ``SymbolTable(literals=...)``. Documentary keys: ``kind``
+letters that stand for a fixed value of an index type (the origins ``m`` and ``p``) and is
+passed to ``SymbolTable(literals=...)``; an ``individual`` list there no longer licenses a letter
+(design 5.8: an individual letter is bound by ``for``, declared in the claim's ``individuals`` or
+an accessor). ``centered: true`` says the document's definitions make the symbol mean zero (``x``,
+``g``, ``e``, ``y``); ``on: {generation: t}`` (an integer, or the claim's generation letter with
+an offset ``t``, ``t+1``, ``t-1``) says where it is measured. Documentary keys: ``kind``
 (free text) and ``ref`` (inventory ids), copied into the plan for the report's table of notation.
 ``status: todo`` with a ``reason`` marks a symbol that cannot be evaluated yet (the engine reports
 a claim using it ``not_run``; the coverage counts it). ``define`` is the document's LaTeX
@@ -67,7 +71,23 @@ what they range over: ``generations``, ``sites``, ``individuals``, ``origins``, 
 of ``relation_sets`` for a single letter, a relation for a pair ``(i, j)``), ``scenarios``,
 ``rests_on``, ``methods``, ``kind`` (``quantitative`` or ``qualitative``), ``tolerance``,
 ``options`` (and the shortcuts ``aggregate``, ``mode``, ``where``, ``also``, ``given``,
-``replicates``, ``replicate_level``), ``regressor``, ``status``, ``reason``, ``scope_as_of``, ``id``.
+``replicates``, ``replicate_level``, ``individuals``, ``on``, ``on_symbol``), ``regressor``, ``status``,
+``reason``, ``scope_as_of``, ``id``. The keys of design 5.8, all kept in the plan's ``options``:
+``replicate_level`` (``traits``, ``founders`` or ``population``, the default) says the outermost
+moments average over effect or founder redraws: the compiler then refuses an ensemble ``\Var`` or
+``\Cov`` of unit-level arguments that are not ``centered``, and a regressor (the unit-level factors of
+the side without the operator, or a conditional claim's ``regressor``) that a symbol with a ``psgs``
+binding makes depend on what is redrawn (effect sizes and what is built on them at level ``traits``,
+the alleles and what is built on them at ``founders``); the scenarios the claim runs in must give a
+``replicates`` count for the level (``replicates: {population: 3, traits: 100}``). ``individuals:
+{m: 'm(i)', p: 'p(i)'}`` declares relatives of the unit (an accessor, an origin letter or the
+literals ``m``, ``p``, applied to a ``for`` letter of an individual or an earlier relative).
+``on: {generation: 't+1'}`` and ``on_symbol: {V_A: {generation: t}}`` (symbol ids) say where leaves
+are measured; the generation letter is one ``for`` binds to generations. The precedence, ``on_symbol``,
+the symbol's ``on``, the claim's ``on``, is :func:`.plan.resolve_on`. A claim with ``status: skip``
+and a ``reason`` is kept in the plan with no sides and is not parsed: it is the form for a
+derivation line whose only content is the linearity of an expectation (name, in the reason, the
+lines before and after that carry the checkable content).
 A conditional claim (a left side ``E[a | b]``) is judged by regressing ``a`` on the unit-level
 factor of its right side: the right side must factor into scalar quantities times one unit-level
 expression (a sum, a statistic or a symbol is one factor; a symbol is unit-level when it fills an
@@ -130,7 +150,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from . import expr as ex
 from .expr import ExprError, Node
 from .latex import LatexError, MacroTable, SymbolTable, parse_sides
-from .plan import (CLAIM_METHODS, DEFAULT_TOLERANCE, RELATIONS, STATUSES, STRUCTURAL_VERDICTS, Anchor, Assumption,
+from .plan import (CLAIM_METHODS, REPLICATE_LEVELS, parse_generation, DEFAULT_TOLERANCE, RELATIONS, STATUSES, STRUCTURAL_VERDICTS, Anchor, Assumption,
                    Claim, ConditionalEnd, End, Plan, Scenario, Symbol)
 from .records import jsonable
 from .texdoc import (ANCHOR_KINDS, AnchorError, Finding, Located, SyncReport, TexDoc, TexError,
@@ -148,12 +168,13 @@ RELATION_SETS_TYPES = {"generations": "generation", "sites": "site", "individual
 _ASSUMPTION_KEYS = {"box", "implicit", "id", "label", "quote", "near", "section", "kind", "statement",
                     "status", "reason", "ends", "conditional_ends", "scope_as_of", "justifies",
                     "checks", "expect", "note", "provisional", "partial_ends", "decided_by"}
-_OPTION_KEYS = ("aggregate", "mode", "where", "also", "given", "replicates", "replicate_level")
+_OPTION_KEYS = ("aggregate", "mode", "where", "also", "given", "replicates", "replicate_level",
+                "individuals", "on", "on_symbol")
 _CLAIM_KEYS = {"regressor", "label", "quote", "near", "box", "section", "id", "relation", "lhs", "rhs", "latex",
                "sides", "for", "scenarios", "rests_on", "methods", "kind", "tolerance", "options",
                "status", "reason", "scope_as_of", "note", "statement"} | set(_OPTION_KEYS)
 _SYMBOL_KEYS = {"tex", "id", "indices", "psgs", "pathmgr", "spec", "on", "size_of", "note", "comment",
-                "kind", "ref", "status", "reason", "define"}
+                "kind", "ref", "status", "reason", "define", "centered"}
 _SYMBOL_STATUSES = ("active", "todo")
 _BINDING_KEYS = ("psgs", "pathmgr", "spec")
 _END_KEYS = ("revoked_at", "until", "replaced_by")
@@ -232,12 +253,14 @@ class Translation:
 # Index binding (design 5.7, rules 1 to 7)
 # ------------------------------------------------------------------------------------------
 
-def bind_tree(tree: Node, free: Mapping[str, str | None], literals: Iterable[str],
+def bind_tree(tree: Node, free: Mapping[str, str | None], literals: Iterable[str] | Mapping[str, Iterable[str]],
               slot_types: Mapping[str, Mapping[str, str]]) -> tuple[Node, list[str]]:
     """Check an expression tree against the index-binding rules and fill in every sum's ``over``.
 
     ``free`` maps the letters of the claim's ``for`` to their index type (or ``None`` when it is
-    not known); ``literals`` are the letters that stand for fixed values; ``slot_types`` maps a
+    not known); ``literals`` are the letters that stand for fixed values, either a map from index type to
+    letters (a letter is then a fixed value only in a slot of that type: the origin literals ``m`` and
+    ``p`` are not individuals) or a flat collection (a fixed value in any slot); ``slot_types`` maps a
     symbol id to ``{placeholder: index type}`` (``SymbolTable.slot_types``). Returns the tree
     with ``over`` written on every sum, and the list of rule violations (empty when the tree is
     well formed). The rules, in the order of section 5.7: an index value equal to a sum's index
@@ -249,12 +272,18 @@ def bind_tree(tree: Node, free: Mapping[str, str | None], literals: Iterable[str
     except on generation sums, which have both or neither (7).
     """
     errors: list[str] = []
-    out = _bind(tree, {}, dict(free), set(literals), slot_types, errors)
+    lits: Any = {k: set(v) for k, v in literals.items()} if isinstance(literals, Mapping) else set(literals)
+    out = _bind(tree, {}, dict(free), lits, slot_types, errors)
     return out, errors
 
 
+_TOKEN_OR_ACCESSOR = re.compile(r"([A-Za-z][A-Za-z0-9_]*'*)(\()?")
+
+
 def _value_tokens(value: str) -> list[str]:
-    return _TOKEN.findall(value)
+    """The index letters (and role words) of an index value; an accessor's name (``m`` in ``m(i)``)
+    is not one."""
+    return [tok for tok, call in _TOKEN_OR_ACCESSOR.findall(value) if not call]
 
 
 def _bind(node: Node, bound: dict[str, str | None], free: dict[str, str | None],
@@ -307,6 +336,12 @@ def _bind(node: Node, bound: dict[str, str | None], free: dict[str, str | None],
     return node
 
 
+def _is_literal(tok: str, slot_type: str | None, literals) -> bool:
+    if isinstance(literals, Mapping):
+        return tok in literals.get(slot_type, ())
+    return tok in literals
+
+
 def _check_sym(node: ex.Sym, bound, free, literals, slots, errors) -> None:
     slot = slots.get(node.name, {})
     for placeholder, value in node.indices:
@@ -318,11 +353,14 @@ def _check_sym(node: ex.Sym, bound, free, literals, slots, errors) -> None:
                                   f"expression {value!r}; only a generation offset (t+1) is allowed")
             elif tok in free:
                 pass
-            elif tok in literals or len(tok.rstrip("'")) > 1:
+            elif _is_literal(tok, slot.get(placeholder), literals) or len(tok.rstrip("'")) > 1:
                 continue                                  # a fixed value or a role
             else:
+                hint = ("; an individual letter is a key of `for`, a relative declared in the claim's "
+                        "`individuals`, or an accessor such as m(i)" if slot.get(placeholder) == "individual"
+                        else "")
                 errors.append(f"{node.name}: the index letter {tok!r} (in {placeholder}={value!r}) is "
-                              "neither bound by a sum nor a key of `for`")
+                              f"neither bound by a sum nor a key of `for`{hint}")
                 continue
             if tok == value:
                 want = slot.get(placeholder)
@@ -788,6 +826,19 @@ def _build_table(t: Translation, macros: MacroTable, c: _Collector) -> SymbolTab
         return None
 
 
+def _check_symbol_on(on: Any, subject: str, c: "_Collector") -> None:
+    """A symbol's own `on`: ``{generation: <integer | letter | letter+1 | letter-1>}``, the letter
+    standing for the generation letter of the claim that uses it."""
+    if not isinstance(on, Mapping) or set(on) - {"generation"}:
+        c.bad(subject, f"`on` is {{generation: ...}}, got {on!r}")
+        return
+    if "generation" in on:
+        try:
+            parse_generation(on["generation"])
+        except ValueError as err:
+            c.bad(subject, f"on: {err}")
+
+
 def _check_symbol_documentary(e: Mapping[str, Any], subject: str, c: _Collector) -> None:
     """The keys of a symbol entry that are not bindings: ``kind``, ``ref``, ``status``, ``reason``
     and the exclusivity of ``define`` and the tool bindings."""
@@ -796,6 +847,10 @@ def _check_symbol_documentary(e: Mapping[str, Any], subject: str, c: _Collector)
         c.bad(subject, f"status {status!r} is not one of {_SYMBOL_STATUSES}")
     if status == "todo" and not e.get("reason"):
         c.bad(subject, "a `status: todo` symbol needs a `reason`")
+    if "centered" in e and not isinstance(e["centered"], bool):
+        c.bad(subject, f"`centered` is true or false, got {e['centered']!r}")
+    if "on" in e:
+        _check_symbol_on(e["on"], subject, c)
     if "kind" in e and not isinstance(e["kind"], str):
         c.bad(subject, f"`kind` is free text, got {e['kind']!r}")
     ref = e.get("ref")
@@ -1032,7 +1087,9 @@ def _analyze_claims(t: Translation, tex: TexDoc, table: SymbolTable | None, rela
     out: list[Claim] = []
     locs: dict[str, Located] = {}
     claim_for: dict[str, dict[str, str]] = {}
-    literals = {v for vs in t.literals.values() for v in vs}
+    # An individual letter is bound by `for`, declared in `individuals` or an accessor, never a
+    # literal (design 5.8): the `individual` literals of a table no longer license a letter.
+    literals = {kind: set(vs) for kind, vs in t.literals.items() if kind != "individual"}
     seen: set[str] = set()
     for k, e in enumerate(t.claims):
         ident = str(e.get("id") or e.get("label") or e.get("box") or f"#{k}")
@@ -1063,9 +1120,12 @@ def _analyze_claims(t: Translation, tex: TexDoc, table: SymbolTable | None, rela
         relation = e.get("relation", "=")
         options = dict(e.get("options") or {})
         options.update({k2: e[k2] for k2 in _OPTION_KEYS if k2 in e})
+        _check_claim_options(options, types, literals, table, subject, c)
         if status == "active" and kind == "quantitative" and loc is not None:
-            lhs, rhs, relation, qualifier = _claim_sides(e, subject, loc, tex, table, types, literals, c,
-                                                         options)
+            relatives = {k2: "individual" for k2 in (options.get("individuals") or {})
+                         if isinstance(options.get("individuals"), Mapping)}
+            lhs, rhs, relation, qualifier = _claim_sides(e, subject, loc, tex, table, {**types, **relatives},
+                                                         literals, c, options)
             if qualifier:
                 options["qualifier"] = qualifier
         scope_as_of = None
@@ -1206,7 +1266,200 @@ def _claim_sides(e, subject, loc, tex, table, types, literals, c, options):
     lhs_t = bound_trees[0]
     if isinstance(lhs_t, ex.Stat) and lhs_t.stat == "mean" and lhs_t.given:
         _conditional_options(e, subject, loc, bound_trees[1], free, literals, slots, table, c, options)
+    _ensemble_checks(subject, bound_trees, options, slots, table, c)
     return lhs_j, rhs_j, relation, qualifier
+
+
+_ACCESSOR_CALL = re.compile(r"^([A-Za-z])\(\s*(.+?)\s*\)$")
+_MOMENTS = ("var", "cov", "corr", "sd")             # the operators that need centered arguments
+#: What a replicate level redraws, as the variables (by the stem of their psgs name) that depend on it.
+_REDRAWN = {
+    "traits": ("effect sizes", ("beta", "g", "e", "y", "h")),
+    "founders": ("founder alleles", ("G", "x", "h", "g", "e", "y", "f_hat", "Theta_hat", "pi_hat", "A",
+                                     "IBS", "p_now")),
+}
+
+
+def _check_claim_options(options: dict, types: Mapping[str, str | None], literals, table, subject: str,
+                         c: "_Collector") -> None:
+    """Validate the keys of design 5.8 that a claim carries in its options: ``replicate_level``,
+    ``individuals``, ``on`` and ``on_symbol``."""
+    level = options.get("replicate_level")
+    if level is not None and level not in REPLICATE_LEVELS:
+        c.bad(subject, f"replicate_level {level!r} is not one of {list(REPLICATE_LEVELS)}")
+    individuals = options.get("individuals")
+    if individuals is not None:
+        _check_individuals(individuals, types, literals, subject, c)
+    generation_letters = {k for k, v in types.items() if v == "generation"}
+    for key in ("on", "on_symbol"):
+        if key in options and not isinstance(options[key], Mapping):
+            c.bad(subject, f"`{key}` is a mapping, got {options[key]!r}")
+            return
+    if "on" in options:
+        _check_on(options["on"], generation_letters, f"{subject}: on", c)
+    if "on_symbol" in options:
+        ids = set(table.entries) if table is not None else None
+        for sid, on in options["on_symbol"].items():
+            if ids is not None and sid not in ids:
+                c.bad(subject, f"on_symbol names {sid!r}, which is not a symbol of the table")
+            if not isinstance(on, Mapping):
+                c.bad(subject, f"on_symbol {sid}: a mapping like {{generation: t}}, got {on!r}")
+            else:
+                _check_on(on, generation_letters, f"{subject}: on_symbol {sid}", c)
+
+
+def _check_on(on: Any, generation_letters: set[str], where: str, c: "_Collector") -> None:
+    """``{generation: <integer | letter | letter+1 | letter-1>}``; the letter is one `for` binds to
+    generations."""
+    if not isinstance(on, Mapping):
+        c.bad(where, f"`on` is a mapping like {{generation: t}}, got {on!r}")
+        return
+    extra = set(on) - {"generation"}
+    if extra:
+        c.bad(where, f"unknown key(s) {sorted(extra)} of `on` (only `generation`)")
+    if "generation" in on:
+        try:
+            letter, _ = parse_generation(on["generation"])
+        except ValueError as err:
+            c.bad(where, str(err))
+            return
+        if letter is not None and letter not in generation_letters:
+            c.bad(where, f"the generation letter {letter!r} is not bound by `for` to generations "
+                  f"(it binds {sorted(generation_letters) or 'none'})")
+
+
+def _check_individuals(individuals: Any, types: Mapping[str, str | None], literals, subject: str,
+                       c: "_Collector") -> None:
+    """``individuals: {m: 'm(i)', p: 'p(i)'}``: each letter is a relative of a unit, written as an
+    accessor (an origin letter or literal) applied to a unit letter bound by `for` or to a relative
+    declared before it."""
+    if not isinstance(individuals, Mapping):
+        c.bad(subject, f"`individuals` maps a letter to a relative of the unit, like {{m: 'm(i)'}}, "
+              f"got {individuals!r}")
+        return
+    origins = set(literals.get("origin", ())) | {k for k, v in types.items() if v == "origin"}
+    known = {k for k, v in types.items() if v == "individual"}
+    for letter, expr in individuals.items():
+        where = f"`individuals` {letter}"
+        if not re.fullmatch(r"[A-Za-z]'*", str(letter)):
+            c.bad(subject, f"{where}: the key is one index letter")
+            continue
+        if letter in types:
+            c.bad(subject, f"{where}: the letter is already bound by `for`")
+            continue
+        node = str(expr).strip()
+        depth = []
+        while True:
+            m = _ACCESSOR_CALL.match(node)
+            if not m:
+                break
+            depth.append(m.group(1))
+            node = m.group(2)
+        if not depth or not re.fullmatch(r"[A-Za-z]'*", node):
+            c.bad(subject, f"{where}: {expr!r} is not a relative of a unit letter (an accessor applied "
+                  "to a letter, like 'm(i)' or 'p(m(i))')")
+            continue
+        if node not in known:
+            c.bad(subject, f"{where}: {expr!r} applies an accessor to {node!r}, which is neither an "
+                  f"individual letter of `for` nor a relative declared before it (letters: "
+                  f"{sorted(known) or 'none'})")
+            continue
+        bad = [a for a in depth if a not in origins]
+        if bad:
+            c.bad(subject, f"{where}: {bad[0]!r} is not an accessor (an origin letter of `for` or the "
+                  "literals m, p)")
+            continue
+        known.add(letter)
+
+
+def _outer_stats(node: Node) -> Iterable[ex.Stat]:
+    """The moment operators of an expression that no other operator contains."""
+    if isinstance(node, ex.Stat):
+        yield node
+        return
+    for ch in ex.children(node):
+        yield from _outer_stats(ch)
+
+
+def _leaf_symbols(node: Node) -> Iterable[ex.Sym]:
+    """The symbols of an expression outside any moment operator (an operator is a scalar)."""
+    if isinstance(node, ex.Sym):
+        yield node
+        return
+    if isinstance(node, ex.Stat):
+        return
+    for ch in ex.children(node):
+        yield from _leaf_symbols(ch)
+
+
+def _centered(node: Node, entries: Mapping[str, Mapping[str, Any]], slots) -> bool:
+    """Whether an expression has mean zero by the symbol table's word: a symbol declared
+    ``centered: true``; a sum, a negation or a sum of such; a product of one with factors that are
+    not unit-level (scalars, site-level quantities); a quotient of one by a scalar."""
+    def unit(n: Node) -> bool:
+        return _unit_level(n, frozenset(), set(), slots)
+
+    if isinstance(node, ex.Sym):
+        return bool(entries.get(node.name, {}).get("centered"))
+    if isinstance(node, ex.Sum):
+        return _centered(node.body, entries, slots)
+    if isinstance(node, ex.Op):
+        if node.op == "neg":
+            return _centered(node.args[0], entries, slots)
+        if node.op == "add":
+            return all(_centered(a, entries, slots) for a in node.args)
+        if node.op == "mul":
+            cen = [a for a in node.args if _centered(a, entries, slots)]
+            return len(cen) >= 1 and all(not unit(a) for a in node.args if a not in cen[:1])
+        if node.op == "div":
+            return _centered(node.args[0], entries, slots) and not unit(node.args[1])
+    return False
+
+
+def _redrawn_by(sym_id: str, level: str, entries: Mapping[str, Mapping[str, Any]]) -> bool:
+    """Whether a symbol's value changes with the draws of a replicate level (by its psgs binding)."""
+    binding = entries.get(sym_id, {}).get("psgs")
+    if not isinstance(binding, str):
+        return False
+    stems = _REDRAWN[level][1]
+    cleaned = re.sub(r"_?\{[^}]*\}", "", binding)
+    return any(ident == st or ident.startswith(st + "_")
+               for ident in re.findall(r"[A-Za-z_][A-Za-z0-9_]*", cleaned) for st in stems)
+
+
+def _ensemble_checks(subject: str, trees: Sequence[Node], options: dict, slots, table, c: "_Collector"
+                     ) -> None:
+    """A claim at a replicate level other than ``population`` (design 5.8): an ensemble variance or
+    covariance of unit-level arguments needs centered arguments, and the regressor of the within-draw
+    fit does not depend on what is redrawn."""
+    level = options.get("replicate_level") or "population"
+    if level == "population" or level not in _REDRAWN or table is None:
+        return
+    entries = table.entries
+    what = _REDRAWN[level][0]
+    regressors: list[Node] = []
+    for k, tree in enumerate(trees):
+        unit_ops = [st for st in _outer_stats(tree)
+                    if any(_unit_level(a, frozenset(), set(), slots) for a in st.args)]
+        for st in unit_ops:
+            if st.stat in _MOMENTS:
+                bad = [a for a in st.args if _unit_level(a, frozenset(), set(), slots)
+                       and not _centered(a, entries, slots)]
+                if bad:
+                    c.bad(subject, f"an ensemble {st.stat} (replicate_level {level}) of unit-level "
+                          f"arguments is the ensemble mean of their product, which needs centered "
+                          f"arguments, but {', '.join(ex.to_text(a) for a in bad)} is not declared "
+                          "`centered: true` in the symbol table")
+        if unit_ops:                          # the other side's unit-level factors are the regressor
+            regressors += [f for f in _factors(trees[1 - k])
+                           if _unit_level(f, frozenset(), set(), slots)]
+    if options.get("regressor") is not None:
+        regressors = [ex.from_json(options["regressor"])]
+    names = sorted({sym.name for r in regressors for sym in _leaf_symbols(r)
+                    if _redrawn_by(sym.name, level, entries)})
+    if names:
+        c.bad(subject, f"replicate_level {level} redraws the {what}, but the regressor depends on them "
+              f"({', '.join(names)}); a conditional claim's regressor must be fixed across the draws")
 
 
 def _unit_level(node: Node, bound: frozenset[str], literals: set[str], slots) -> bool:
@@ -1267,7 +1520,7 @@ def _conditional_options(e, subject, loc, rhs: Node, free, literals, slots, tabl
             options["regressor"] = ex.to_json(tree)
         return
     scalars, units = [], []
-    lits = set(literals)
+    lits: set[str] = set()                  # no letter is a fixed individual (design 5.8)
     for f in _factors(rhs):                                   # rhs is already substituted
         (units if _unit_level(f, frozenset(), lits, slots) else scalars).append(f)
     if len(units) > 1:
@@ -1616,5 +1869,5 @@ def _plan_symbols(t: Translation) -> list[Symbol]:
             out.append(Symbol(e["id"], tx, dict(e.get("indices") or {}), dict(bindings),
                               dict(e.get("on") or {}), e.get("size_of"), e.get("kind"),
                               list(e.get("ref") or []), e.get("status", "active"), e.get("reason"),
-                              e.get("define")))
+                              e.get("define"), bool(e.get("centered", False))))
     return out
