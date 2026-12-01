@@ -531,3 +531,21 @@ def test_the_study_spec_form_of_the_study_package():
     out = evaluate(BOXES["Additive-phenotype"], sp)
     assert out.verdict is Verdict.VIOLATED and ".z." in out.because[0]["path"]
     assert holds(BOXES["Primary-AM"], sp)
+
+
+# --- effects drawn without rescaling (toy-run triage, item 11) -----------------------------------
+
+def test_effects_rescaled_by_their_draw_violate_the_no_rescaling_clause():
+    """Many-variants and Effects-second-moment-var-constant speak of the spread of effect draws:
+    `calibrate: genic` rescales every draw to the target variance, so they cannot hold there."""
+    pred = {"named": "effects.not_rescaled"}
+    for cal in ("genic", "realized"):
+        out = evaluate(pred, study([Additive(var=.5, calibrate=cal), Noise(var=.5)]))
+        assert out.verdict is Verdict.VIOLATED
+        assert out.because[0]["path"].endswith("components[0].calibrate")
+        assert f"calibrate: {cal}" in out.because[0]["reason"]
+    assert evaluate(pred, study([Additive(var=.5, calibrate="none"), Noise(var=.5)])).verdict is Verdict.HOLDS
+    # as the box's second clause beside the frequency form
+    box = {"all": [{"named": "effects.frequency_form"}, pred]}
+    assert evaluate(box, study([Additive(var=.5, calibrate="genic"), Noise(var=.5)])).verdict is Verdict.VIOLATED
+    assert evaluate(box, study([Additive(var=.5, calibrate="none"), Noise(var=.5)])).verdict is Verdict.HOLDS

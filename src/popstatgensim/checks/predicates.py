@@ -781,6 +781,26 @@ def _frequency_form(study, trait=None, alpha=None):
     return _bad(items)
 
 
+@named("effects.not_rescaled")
+def _not_rescaled(study, trait=None):
+    """Effects are drawn without rescaling by the draw: ``calibrate: none`` (or no target ``var``).
+
+    ``calibrate: genic`` (and ``realized``) multiplies each draw of effects by a factor computed
+    from that draw, so that the genic (or realized) variance equals ``var`` in every draw. Then
+    ``V_A`` does not vary over effect draws, ``E[b^2 | p]`` is that of the rescaled effects, and a
+    statement about the spread of the draws (``Many-variants``, ``Effects-second-moment-var-constant``
+    over draws) is false by construction. ``calibrate: none`` scales by a constant fixed before the
+    draw, which keeps the drawn distribution's form.
+    """
+    def test(comp):
+        if comp.effects is not None:
+            return None                       # explicit effects are not drawn (other predicates)
+        if comp.var is not None and comp.var != 0 and comp.calibrate in ("genic", "realized"):
+            return (f"calibrate: {comp.calibrate} rescales each draw of the effects to var="
+                    f"{comp.var}; effects drawn without rescaling need calibrate: none")
+    return _effects_rule(study, trait, test, lambda c: "calibrate")
+
+
 # --------------------------------------------------------------------------------------------
 # Mating, structure, founders, genome
 # --------------------------------------------------------------------------------------------
