@@ -10,32 +10,40 @@
     structural: {named: trait.env_independent_of_genetics}
 - box: GE-indep-across
   expect: {am_from_rm: violated}
-  conditional_ends:
-  - when: {breaks: revokes}
-    ends:
-      revoked_at: {quote: 'which breaks \assumptionid{GE-indep-across} and \assumptionid{GE-joint-indep-across}'}
+  partial_ends:
+  - revoked_at: {quote: 'which breaks \assumptionid{GE-indep-across} and \assumptionid{GE-joint-indep-across}'}
+    pairs: [mates]
+    when: {breaks: revokes}
   checks:
     structural:
-      all:
-      - {named: trait.env_independent_of_genetics}
-      - named: mating.no_assortment
+    - pairs: all
+      predicate: {named: trait.env_independent_of_genetics}
+    - pairs: [mates]
+      predicate:
+        named: mating.no_assortment
         args: {phase: all}
     derived:
-    - lhs: {expr: 'corr(g[i], e[j]; pairs=close_family+unrelated)'}
+    - lhs: {expr: 'corr(g[i], e[j]; pairs=mates+close_family+unrelated)'}
       rhs: {expr: '0'}
       tolerance: {abs: 0.01}
 - box: Env-indep
   expect: {am_from_rm: violated}
-  conditional_ends:
-  - when: {breaks: revokes}
-    ends:
-      revoked_at: {quote: 'breaking \assumptionid{Env-indep}'}
+  partial_ends:
+  - revoked_at: {quote: 'breaking \assumptionid{Env-indep}'}
+    pairs: [mates]
+    when: {breaks: revokes}
   checks:
     structural:
-      all:
-      - {named: trait.environment_independent}
-      - named: mating.no_assortment
+    - pairs: all
+      predicate: {named: trait.environment_independent}
+    - pairs: [mates]
+      predicate:
+        named: mating.no_assortment
         args: {phase: all}
+    derived:
+    - lhs: {expr: 'corr(e[i], e[j]; pairs=mates+close_family+unrelated)'}
+      rhs: {expr: '0'}
+      tolerance: {abs: 0.01}
 - box: Biallelic
   checks:
     structural: {capability: multiallelic}
@@ -95,6 +103,11 @@
   - when: {well_behaved_scope: section}
     ends:
       until: {section_end: 'sec:base-model'}
+  checks:
+    derived:
+    - lhs: {expr: fraction(Theta > 0; pairs=mates)}
+      rhs: {expr: '0'}
+      tolerance: {abs: 0.01}
 - box: Max-MRCAs
   conditional_ends:
   - when: {well_behaved_scope: section}
@@ -104,6 +117,7 @@
   checks:
     structural: {phase: all, path: mating.offspring.fertility, is_null: true}
 - box: Random-mating
+  justifies: [Random-mates-unrelated]
   expect: {am_from_rm: violated}
   ends:
     revoked_at: {quote: 'We now explicitly revoke the \assumptionid{Random-mating} assumption.'}
@@ -134,16 +148,22 @@
     structural: {named: trait.env_independent_of_genetics}
 - box: GE-joint-indep-across
   expect: {am_from_rm: violated}
-  conditional_ends:
-  - when: {breaks: revokes}
-    ends:
-      revoked_at: {quote: 'which breaks \assumptionid{GE-indep-across} and \assumptionid{GE-joint-indep-across}'}
+  partial_ends:
+  - revoked_at: {quote: 'which breaks \assumptionid{GE-indep-across} and \assumptionid{GE-joint-indep-across}'}
+    pairs: [mates]
+    when: {breaks: revokes}
   checks:
     structural:
-      all:
-      - {named: trait.env_independent_of_genetics}
-      - named: mating.no_assortment
+    - pairs: all
+      predicate: {named: trait.env_independent_of_genetics}
+    - pairs: [mates]
+      predicate:
+        named: mating.no_assortment
         args: {phase: all}
+    derived:
+    - lhs: {expr: 'corr(g[i], e[j]; pairs=mates+close_family+unrelated)'}
+      rhs: {expr: '0'}
+      tolerance: {abs: 0.01}
 - box: Effects-second-moment-var-constant
   checks:
     structural: {named: effects.frequency_form}
@@ -151,6 +171,10 @@
   checks:
     structural: {named: effects.independent_across_sites}
 - box: Effects-genotype-independence
+  ends:
+    revoked_at: {quote: 'We now explicitly revoke the \assumptionid{Random-mating} assumption.'}
+  provisional: its related text says no assortative mating, so it is revoked with Random-mating until section
+    3 states what holds under assortative mating
   checks:
     structural:
       all:

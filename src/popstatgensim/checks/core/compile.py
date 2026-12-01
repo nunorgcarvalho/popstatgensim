@@ -37,10 +37,18 @@ from the document), or by ``implicit: <id>`` with an anchor of ``quote``/``label
 (optionally ``near``), or by ``id`` with such an anchor. Fields: ``kind``, ``statement``,
 ``status`` (``active``, ``todo``, ``skip``) with ``reason``, ``ends`` (one of ``revoked_at``,
 ``until`` with an anchor, ``replaced_by`` with an id), ``conditional_ends`` (``when`` on the
-conventions, ``ends``), ``scope_as_of``, ``justifies``, ``expect``, and ``checks`` with
-``structural`` (a predicate over a simulation spec), ``path_model`` (a predicate over a path
-model, or ``assumed``), ``derived`` and ``sensitivity`` (passed through; the ``{expr: ...}`` sides
-of a derived check are parsed to trees).
+conventions, ``ends``, which may be ``never``), ``partial_ends`` (a list of ``{revoked_at |
+until: <anchor>, pairs: [relation or relation-set, ...], when?: {convention: value}}``: the
+assumption stays in force but no longer for pairs of those relations; see :mod:`.plan`),
+``provisional`` (a reason: the entry stands only until the user rules or writes more),
+``scope_as_of``, ``justifies``, ``expect``, and ``checks`` with ``structural`` (a predicate over
+a simulation spec, or a list of clauses ``{pairs: all | [relations], predicate: ...}``),
+``path_model`` (the same over a path model; a predicate may be the string ``assumed``),
+``derived`` and ``sensitivity`` (passed through; the ``{expr: ...}`` sides of a derived check are
+parsed to trees). A partial end is refused unless a derived check is indexed by relation
+(``pairs=<set>`` in an expression, or a ``pairs`` key on the check) and the checks together cover
+every relation the partial ends name. A clause is dropped at a position when its pairs lie
+entirely inside that position's ``except_pairs``.
 
 *Claim entries* (section 5.4) are anchored by ``label`` (the display), ``quote`` (a fragment,
 optionally ``near`` a label), ``box`` or ``section``. ``lhs`` and ``rhs`` are the document's LaTeX
@@ -87,7 +95,8 @@ expression tree with the sum nodes checked against the binding rules of section 
 scenarios, ``path_model`` predicates (or ``assumed``) on path models, ``not_evaluated`` where the
 assumption has no predicate for that kind. The result is :meth:`Plan.to_dict` (the JSON reference
 is in :mod:`.plan`) with these additions to ``document``: ``tex``, ``digest``, ``commit``,
-``coverage`` (how much of the document is translated), ``sync`` (counts of findings) and
+``coverage`` (how much of the document is translated), ``sync`` (counts of findings), ``notes`` (what
+``document.yaml`` says about items, for the report to print: ``{item id: text}``) and
 ``scenario_templates`` (template to expanded names); and, among ``items``, one
 ``{"kind": "definition", ...}`` item per listed definition (readers of the plan ignore them).
 """
@@ -120,13 +129,14 @@ RELATION_SETS_TYPES = {"generations": "generation", "sites": "site", "individual
 
 _ASSUMPTION_KEYS = {"box", "implicit", "id", "label", "quote", "near", "section", "kind", "statement",
                     "status", "reason", "ends", "conditional_ends", "scope_as_of", "justifies",
-                    "checks", "expect", "note"}
+                    "checks", "expect", "note", "provisional", "partial_ends"}
 _OPTION_KEYS = ("aggregate", "mode", "where", "also", "given", "replicates", "replicate_level")
 _CLAIM_KEYS = {"label", "quote", "near", "box", "section", "id", "relation", "lhs", "rhs", "latex",
                "sides", "for", "scenarios", "rests_on", "methods", "kind", "tolerance", "options",
                "status", "reason", "scope_as_of", "note", "statement"} | set(_OPTION_KEYS)
 _SYMBOL_KEYS = {"tex", "id", "indices", "psgs", "pathmgr", "spec", "on", "size_of", "note", "comment"}
 _END_KEYS = ("revoked_at", "until", "replaced_by")
+_PARTIAL_KEYS = ("revoked_at", "until")
 _PLAIN_ANCHOR_KEYS = ("label", "quote", "section", "box")
 _TOKEN = re.compile(r"[A-Za-z][A-Za-z0-9_]*'*")
 
@@ -430,7 +440,14 @@ class Analysis:
     claim_for: dict[str, dict[str, str]]
 
     def report(self) -> SyncReport:
-        return SyncReport(list(self.findings), dict(self.coverage))
+        return SyncReport(_in_document_order(self.findings), dict(self.coverage))
+
+
+def _in_document_order(findings: Iterable[Finding]) -> list[Finding]:
+    """Findings grouped as in section 5.3 (by kind), each group in the order of the document."""
+    from .texdoc import ALL_KINDS
+
+    return sorted(findings, key=lambda f: (ALL_KINDS.index(f.kind), f.pos is None, f.pos or 0))
 
 
 class _Collector:
@@ -479,8 +496,7 @@ def _entry_anchor(entry: Mapping[str, Any], subject: str, c: _Collector) -> Anch
 def _make_end(spec: Any, subject: str, tex: TexDoc, c: _Collector) -> End:
     if spec in (None, "never"):
         return End()
-    if not isinstance(spec, Mapping) or len([k for k in spec if k in _END_KEYS]) != 1 \
-            or set(spec) - set(_END_KEYS):
+    if not isinstance(spec, Mapping) or len(spec) != 1 or next(iter(spec)) not in _END_KEYS:
         c.bad(subject, f"`ends` takes exactly one of {list(_END_KEYS)}, got {spec!r}")
         return End()
     kind = next(iter(spec))
@@ -493,6 +509,85 @@ def _make_end(spec: Any, subject: str, tex: TexDoc, c: _Collector) -> End:
         return End()
     _locate(tex, anchor, f"{subject} ends.{kind}", c)
     return End(kind, anchor)
+
+
+def _make_partial_end(spec: Any, subject: str, tex: TexDoc, c: _Collector) -> End | None:
+    """``{revoked_at | until: <anchor>, pairs: [...], when?: {...}}`` as a partial :class:`End`."""
+    kinds = [k for k in _PARTIAL_KEYS if isinstance(spec, Mapping) and k in spec]
+    if len(kinds) != 1 or set(spec) - {kinds[0], "pairs", "when"}:
+        c.bad(subject, f"a partial end is one of {list(_PARTIAL_KEYS)} with `pairs` (and optionally "
+              f"`when`), got {spec!r}")
+        return None
+    pairs = spec.get("pairs")
+    if isinstance(pairs, str) or not pairs:
+        c.bad(subject, "`pairs` of a partial end is a non-empty list of relation or relation-set names")
+        return None
+    when = spec.get("when")
+    if when is not None and (not isinstance(when, Mapping) or not when):
+        c.bad(subject, "`when` of a partial end is a non-empty mapping on the conventions")
+        return None
+    try:
+        anchor = _make_anchor(spec[kinds[0]])
+    except (TexError, TypeError, AttributeError) as e:
+        c.bad(subject, f"partial_ends.{kinds[0]}: {e}")
+        return None
+    _locate(tex, anchor, f"{subject} partial_ends.{kinds[0]}", c)
+    return End(kinds[0], anchor, None, [str(x) for x in pairs], dict(when) if when else None)
+
+
+def _expand_names(names: Iterable[str], relation_sets: Mapping[str, Sequence[str]]) -> list[str]:
+    out: list[str] = []
+    for n in names:
+        for r in relation_sets.get(n, [n]):
+            if r not in out:
+                out.append(r)
+    return out
+
+
+def _pairs_in_tree(x: Any) -> list[str]:
+    """Relation names in the ``pairs=`` options of statistics in a JSON expression tree."""
+    found: list[str] = []
+    if isinstance(x, Mapping):
+        opts = x.get("options")
+        if x.get("type") in ("stat", "call") and isinstance(opts, Mapping) and isinstance(opts.get("pairs"), str):
+            found.extend(t.strip() for t in opts["pairs"].split("+") if t.strip())
+        for v in x.values():
+            found.extend(_pairs_in_tree(v))
+    elif isinstance(x, (list, tuple)):
+        for v in x:
+            found.extend(_pairs_in_tree(v))
+    return found
+
+
+def _check_partial_coverage(a: Assumption, relation_sets: Mapping[str, Sequence[str]], c: _Collector) -> None:
+    """A partial end needs a derived check indexed by relation that covers the relations named."""
+    if not a.partial_ends:
+        return
+    subject = f"assumption {a.id}"
+    covered: set[str] = set()
+    indexed = wildcard = False
+    derived = a.checks.get("derived") or []
+    if isinstance(derived, Mapping):
+        derived = [derived]
+    for d in derived:
+        if not isinstance(d, Mapping):
+            continue
+        names = _pairs_in_tree([d.get("lhs"), d.get("rhs")])
+        own = d.get("pairs")
+        if own is not None:
+            names.extend([own] if isinstance(own, str) else [str(x) for x in own])
+        if names:
+            indexed = True
+        if "all" in names:
+            wildcard = True
+        covered.update(_expand_names(names, relation_sets))
+    need = _expand_names([p for e in a.partial_ends for p in e.pairs], relation_sets)
+    if not indexed:
+        c.bad(subject, "a partial end needs a derived check indexed by relation (`pairs=<set>` in an "
+              "expression, or a `pairs` key on the check), and none is")
+    elif not wildcard and set(need) - covered:
+        c.bad(subject, f"no derived check covers the relations {sorted(set(need) - covered)} named by "
+              f"its partial ends (covered: {sorted(covered)})")
 
 
 def _parse_for(for_: Any, relation_sets: Mapping[str, Any], subject: str, c: _Collector) -> tuple[dict, dict]:
@@ -641,6 +736,8 @@ def _analyze_assumptions(t: Translation, tex: TexDoc, c: _Collector):
                 conds.append(ConditionalEnd(dict(cond["when"]), _make_end(cond["ends"], subject, tex, c)))
             except (KeyError, ValueError, TypeError) as err:
                 c.bad(subject, f"conditional_ends: {err}")
+        partial = [pe for pe in (_make_partial_end(x, subject, tex, c)
+                                 for x in e.get("partial_ends") or []) if pe is not None]
         scope_as_of = None
         if e.get("scope_as_of") is not None:
             try:
@@ -649,19 +746,26 @@ def _analyze_assumptions(t: Translation, tex: TexDoc, c: _Collector):
             except (TexError, TypeError, AttributeError) as err:
                 c.bad(subject, f"scope_as_of: {err}")
         checks = _convert_expr_sides(copy.deepcopy(e.get("checks") or {}), subject, c)
+        for key in ("structural", "path_model"):
+            try:
+                _clauses(checks.get(key))
+            except ValueError as err:
+                c.bad(subject, f"checks.{key}: {err}")
         excluded = loc is not None and tex.in_do_not_edit(loc.pos)
         try:
             a = Assumption(
                 id=str(ident), anchor=anchor, kind=kind, statement=statement, ends=ends,
-                conditional_ends=conds, checks=checks, justifies=list(e.get("justifies") or []),
+                conditional_ends=conds, partial_ends=partial, checks=checks, justifies=list(e.get("justifies") or []),
                 expect=dict(e.get("expect") or {}), scope_as_of=scope_as_of,
                 section=tex.section_name(loc.pos) if loc is not None else None,
                 quote=loc.text if loc is not None else None, status=status, reason=e.get("reason"),
-                excluded=excluded)
+                excluded=excluded, provisional=e.get("provisional"))
         except ValueError as err:
             c.bad(subject, str(err))
             continue
         out.append(a)
+        if status == "active":
+            _check_partial_coverage(a, t.relation_sets, c)
     return out, locs
 
 
@@ -924,6 +1028,17 @@ Evaluator = Callable[[Any, Any], Any]
 _ORDER = {"violated": 0, "holds": 1, "by_construction": 2, "assumed": 3, "not_evaluated": 4}
 
 
+def _evaluate(fn: Evaluator, predicate: Any, spec: Any, where: str) -> dict[str, Any]:
+    try:
+        res = fn(predicate, spec)
+    except CompileError:
+        raise
+    except Exception as err:                                  # the evaluator's own error types
+        raise CompileError(f"{where}: the predicate could not be evaluated: "
+                           f"{type(err).__name__}: {err}") from err
+    return _normalize_outcome(res, where)
+
+
 def _normalize_outcome(res: Any, where: str) -> dict[str, Any]:
     d = res if isinstance(res, Mapping) else res.to_dict()
     verdict = d["verdict"]
@@ -934,6 +1049,35 @@ def _normalize_outcome(res: Any, where: str) -> dict[str, Any]:
         raise CompileError(f"{where}: an evaluator returned the verdict {verdict!r}; expected one of "
                            f"{STRUCTURAL_VERDICTS}")
     return {"verdict": verdict, "because": jsonable(list(d.get("because") or []))}
+
+
+def _clauses(check: Any) -> list[tuple[Any, Any]]:
+    """``(pairs, predicate)`` clauses of a structural or path-model check. A list of ``{pairs:
+    all | [relations], predicate}`` is the clauses; anything else is one clause with ``pairs:
+    all``."""
+    if check is None:
+        return []
+    if isinstance(check, Mapping) and "predicate" in check:
+        check = [check]
+    if not isinstance(check, list):
+        return [("all", check)]
+    out = []
+    for cl in check:
+        if not isinstance(cl, Mapping) or "predicate" not in cl or set(cl) - {"pairs", "predicate"}:
+            raise ValueError(f"a clause is {{pairs: all | [relations], predicate: ...}}, got {cl!r}")
+        pairs = cl.get("pairs", "all")
+        if pairs != "all" and (isinstance(pairs, str) or not pairs):
+            raise ValueError(f"clause pairs is 'all' or a non-empty list of relations, got {pairs!r}")
+        out.append((pairs if pairs == "all" else [str(x) for x in pairs], cl["predicate"]))
+    return out
+
+
+def _combine(verdicts: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """One verdict from several: the worst, with the reasons of the clauses that gave it."""
+    if len(verdicts) == 1:
+        return verdicts[0]
+    worst = min((v["verdict"] for v in verdicts), key=_ORDER.__getitem__)
+    return {"verdict": worst, "because": [b for v in verdicts if v["verdict"] == worst for b in v["because"]]}
 
 
 def _merge_profiles(results: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
@@ -948,30 +1092,52 @@ def _merge_profiles(results: Mapping[str, dict[str, Any]]) -> dict[str, Any]:
     return {"verdict": worst, "because": because}
 
 
-def _structural_verdicts(a: Assumption, scenarios: Mapping[str, Scenario], structural: Evaluator | None,
-                         path_model: Evaluator | None) -> dict[str, dict[str, Any]]:
-    out: dict[str, dict[str, Any]] = {}
-    active = a.status == "active"
+_NOT_EVALUATED = {"verdict": "not_evaluated", "because": []}
+
+
+def _structural_tables(a: Assumption, scenarios: Mapping[str, Scenario], plan: Plan,
+                       structural: Evaluator | None, path_model: Evaluator | None):
+    """``(full, clauses)`` for an assumption: its verdict over the full domain per scenario, and
+    per scenario the evaluated clauses ``[(pairs, verdict)]`` (pairs expanded to relation names,
+    or ``"all"``) from which the verdict at a position is rebuilt."""
+    full: dict[str, dict[str, Any]] = {}
+    tables: dict[str, list[tuple[Any, dict[str, Any]]]] = {}
     for name, sc in scenarios.items():
         where = f"assumption {a.id}, scenario {name}"
-        verdict: dict[str, Any] = {"verdict": "not_evaluated", "because": []}
-        if active:
-            if sc.kind == "simulation" and a.checks.get("structural") is not None:
+        key = {"simulation": "structural", "path_model": "path_model"}.get(sc.kind)
+        clauses = _clauses(a.checks.get(key)) if key and a.status == "active" else []
+        evaluated = []
+        for pairs, pred in clauses:
+            if sc.kind == "path_model" and pred == "assumed":
+                v = {"verdict": "assumed", "because": []}
+            elif sc.kind == "simulation":
                 if structural is None:
                     raise CompileError(f"{where}: no `structural` evaluator was passed")
-                res = {p: _normalize_outcome(structural(a.checks["structural"], spec), where)
-                       for p, spec in sc.profiles.items()}
-                verdict = _merge_profiles(res)
-            elif sc.kind == "path_model" and a.checks.get("path_model") is not None:
-                chk = a.checks["path_model"]
-                if chk == "assumed":
-                    verdict = {"verdict": "assumed", "because": []}
-                else:
-                    if path_model is None:
-                        raise CompileError(f"{where}: no `path_model` evaluator was passed")
-                    verdict = _normalize_outcome(path_model(chk, sc.spec), where)
-        out[name] = verdict
-    return out
+                v = _merge_profiles({p: _evaluate(structural, pred, spec, where)
+                                     for p, spec in sc.profiles.items()})
+            else:
+                if path_model is None:
+                    raise CompileError(f"{where}: no `path_model` evaluator was passed")
+                v = _evaluate(path_model, pred, sc.spec, where)
+            if pairs != "all":
+                v = {**v, "because": [{**b, "pairs": list(pairs)} for b in v["because"]]}
+            evaluated.append((pairs if pairs == "all" else plan.expand_pairs(pairs), v))
+        tables[name] = evaluated
+        full[name] = _combine([v for _, v in evaluated]) if evaluated else dict(_NOT_EVALUATED)
+    return full, tables
+
+
+def _verdict_at(evaluated: Sequence[tuple[Any, dict[str, Any]]], except_pairs: Sequence[str],
+                full: dict[str, Any]) -> dict[str, Any]:
+    """The verdict of an assumption at a position: clauses whose pairs lie entirely inside
+    ``except_pairs`` are dropped."""
+    keep = [v for pairs, v in evaluated if pairs == "all" or not set(pairs) <= set(except_pairs)]
+    if len(keep) == len(evaluated):
+        return full
+    if not keep:
+        return {"verdict": "not_evaluated", "because": [
+            {"reason": "every clause of the check is revoked for these pairs", "pairs": list(except_pairs)}]}
+    return _combine(keep)
 
 
 # ------------------------------------------------------------------------------------------
@@ -1018,7 +1184,7 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
                 symbols=_plan_symbols(translation), conventions=translation.conventions,
                 tolerance=dict(translation.document.get("tolerance") or {}),
                 relation_sets=relation_sets)
-    report = SyncReport(c.findings, an.coverage)
+    report = SyncReport(_in_document_order(c.findings), an.coverage)
     if report.errors:
         raise CompileError("the translation has errors:\n" + report.format(), report)
     positions_ok = all(a.anchor.pos is not None for a in plan.assumptions) and \
@@ -1027,14 +1193,22 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
     if problems:
         for p in problems:
             c.bad("plan", p)
-        raise CompileError("the translation is inconsistent:\n" + SyncReport(c.findings, an.coverage).format(),
-                           SyncReport(c.findings, an.coverage))
+        inconsistent = SyncReport(_in_document_order(c.findings), an.coverage)
+        raise CompileError("the translation is inconsistent:\n" + inconsistent.format(), inconsistent)
+    tables = {}
     for a in plan.assumptions:
-        a.structural = _structural_verdicts(a, scenarios, structural, path_model)
+        a.structural, tables[a.id] = _structural_tables(a, scenarios, plan, structural, path_model)
 
     d = plan.to_dict()
+    for it in d["items"]:
+        if it["kind"] != "claim":
+            continue
+        for entry in it["in_force"]:
+            a = plan.assumption(entry["id"])
+            entry["structural"] = {sc: _verdict_at(tables[a.id][sc], entry["except_pairs"], a.structural[sc])
+                                   for sc in it["scenarios"] if sc in scenarios}
     d["document"] = {
-        **jsonable(translation.document.get("meta") or {}),
+        "notes": jsonable(translation.document.get("notes") or {}),
         "tex": translation.document.get("tex"), "digest": tex.digest, "commit": commit,
         "coverage": jsonable(an.coverage),
         "sync": {"errors": len(report.errors), "warnings": len(report.warnings),

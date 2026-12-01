@@ -126,8 +126,10 @@ src/popstatgensim/
       plan.py         Plan, Assumption, Claim, Scenario, Symbol, scope    (sections 4, 5)
       judge.py        deviations, three-zone verdicts, regressions, sweeps (section 4)
       texdoc.py       reading a .tex for boxes, labels and quotes; sync   (section 5.3)
-      compile.py      translation files + .tex -> compiled plan           (section 5.5)
+      compile.py      translation (as data) + .tex -> sync report, plan   (sections 5.3, 5.7)
     predicates.py   structural predicates over a complete spec            (section 4.2)
+    translation.py  the thin layer outside core: reads the YAML files, passes compile the
+                    functions it needs (study.complete and the predicate evaluators)
     engine.py       plan -> requirements -> executor -> judge             (section 4.1)
     executors.py    LocalExecutor; SimmgrExecutor (writes sheets, reads results)
     report/         compiled plan + result records -> HTML                (section 8)
@@ -773,16 +775,20 @@ By the user's ruling (D-0031) the files live inside popstatgenwriteups, beside t
 writeups/statistical_genetics/relative_covariance/
   relative_covariance.tex          the document (read only)
   verification/
-    document.yaml      the .tex it describes, conventions, tolerance policy, relation sets
-    symbols.yaml       the symbol table: psgw symbol -> quantity, per tool
+    document.yaml      the .tex and the macros file it names, conventions, tolerance policy,
+                       relation sets
+    symbols.yaml       the symbol table: psgw symbol -> quantity, per tool; the index literals
     assumptions.yaml   one entry per box, plus the assumptions the text relies on without a box
-    claims.yaml        one entry per checkable result
-    scenarios.yaml     the spec sheets and the figure pedigrees
+    claims.yaml        `claims:` (one entry per checkable result) and `definitions:` (labels)
+    scenarios.yaml     the spec sheets, the figure pedigrees and the path models
     Makefile           sync, compile, toy, full, report (calls the psgs and pathMgr command lines)
     README.md
 ```
 
-Generated files (compiled plan, measurement and result records, the report) go to an output
+The files are read as YAML 1.2 would read them: only `true` and `false` are booleans. (PyYAML's
+default, YAML 1.1, also reads `on`, `off`, `yes` and `no` as booleans, which silently turns a
+sheet's `assortment: {on: y}` and a symbol's `on:` key into `True`; `checks/translation.py` reads
+with a loader that does not.) Generated files (compiled plan, measurement and result records, the report) go to an output
 directory outside the repository, by default under scratch, as that folder's current README
 already requires of heavy artifacts. Another writeup gets its own `verification/` folder; the
 format is not specific to this document.
@@ -826,9 +832,19 @@ One entry per symbol of the document, in psgw's own LaTeX with macros unexpanded
   psgs: 'N_e'
 ```
 
-- `tex` is a template: the letters named in `indices` are placeholders, so `\beta_{k}` also
-  matches `\beta_l` and `\beta_{k'}`. Index types are `individual`, `site`, `origin`,
-  `generation`, `relation`.
+- `tex` is a template (or a list of alternative templates for one symbol): the letters named
+  in `indices` are placeholders, so `\beta_{k}` also matches `\beta_l` and `\beta_{k'}`. Index
+  types are `individual`, `site`, `origin`, `generation`, `relation`.
+- `size_of: <index type>` marks a symbol that is the size of an index set (`- {tex: 'M', id: M,
+  size_of: site}`), so that `\sum_{k=1}^{M}` is normalized to the whole set of sites (null bounds
+  in the compiled tree, section 5.7) and no evaluator interprets numeric bounds over sites. A
+  sum from 1 to any other symbol, over a site index, is an error.
+- A `literals` block, beside the list of symbols, names the letters that stand for a fixed value
+  of an index type rather than a placeholder: `literals: {origin: [m, p], individual: [m, p, o]}`
+  (the parents of origin `m` and `p`, and the members of a mating triple). It is passed to
+  `SymbolTable(literals=...)`, which then accepts `m` for an origin slot (`x^{(m)}_{ik}`) and
+  `m(i)`, the mother of `i`, for an individual slot. The file is a mapping with the two keys
+  `literals` and `symbols`; a bare list whose one entry is `{literals: {...}}` is read the same.
 - Bindings are per tool. `psgs` is a quantity or a variable (section 3). `pathmgr` is a symbol
   or a node of its model. `spec` is a path in the complete spec, for symbols that are
   parameters of the simulation. A symbol with no binding for a tool cannot be evaluated by
@@ -847,11 +863,16 @@ Every entry is tied to a place in the `.tex` by an **anchor**, never by a line n
 |---|---|
 | `box: Large-Ne` | the `\begin{assumption}{Large-Ne}` or `\begin{approximation}{...}` with that id |
 | `label: eq:rhog-t` | the display carrying `\label{eq:rhog-t}` |
-| `quote: '...'` | a fragment of the source that occurs exactly once (whitespace normalized), optionally `near:` a label |
-| `section: sec:am` | a section heading |
+| `quote: '...'` | a fragment of the source that occurs exactly once (whitespace normalized), optionally `near:` a label: among several occurrences, the one closest to that label's display |
+| `section: sec:am` | a section heading, by label or by title |
+| `section_end: sec:base-model` | the end of that section: the start of the next heading of its level or higher (for `until:`, a temporary assumption scoped to a section) |
 
 The **order of the document is derived**: `checks/core/texdoc.py` locates every anchor and
-sorts by position. The translation files may be kept in any order; the report and the scope
+sorts by position (an offset into the source; lines are used only in messages). Comments and the
+notes `\toagent`, `\toself`, `\todo` and `\question` are blanked before anything is searched.
+A label anchor resolves to the innermost display around the label (an `equation`, `align`, a
+`subequations` block, `$$ ... $$`, or a `figure` or `table` with its caption), a box anchor to its
+`\begin`. The translation files may be kept in any order; the report and the scope
 computation use the located order. Ends of scope are anchored the same way:
 
 ```yaml
@@ -861,7 +882,9 @@ computation use the located order. Ends of scope are anchored the same way:
   ends: {replaced_by: No-recent-mutation}
 ```
 
-`python -m popstatgensim check sync verification/ --tex relative_covariance.tex` reports:
+`python -m popstatgensim check sync verification/ --tex relative_covariance.tex` (add `--strict`
+for coverage warnings to fail, `--json` for a machine-readable report) reports, each group in the
+order of the document:
 
 1. anchors that are missing or ambiguous (an entry gone stale);
 2. boxes in the `.tex` with no entry (a new assumption not yet translated);
@@ -874,7 +897,28 @@ computation use the located order. Ends of scope are anchored the same way:
 7. entries anchored inside a do-not-edit block, which the document marks as not necessarily
    accurate: they are treated as not in force.
 
-Items 1, 4 and 5 fail the command; 2 and 3 are coverage warnings (failures with `--strict`).
+As implemented (`checks/core/compile.py`), the kinds are `stale_anchor`, `untranslated_box`,
+`unclassified_display`, `changed_equation`, `unknown_symbol`, `missing_rests_on`, `do_not_edit`,
+and two more errors for what stops a compile: `unparsable_equation` (a side outside the LaTeX
+subset, or an index that breaks the binding rules of section 5.7) and `bad_entry` (a malformed
+entry: an unknown key, a missing field, a reference to an unknown assumption or scenario, a kind
+that disagrees with the box). The pieces, precisely:
+
+- *Labeled displays* (item 3) are the labels of math environments and floats, not of headings
+  or list items. One is covered by a claim (any status, anchored by that label or by a quote
+  inside it), by `definitions:` in `claims.yaml`, by a `status: skip` claim, or by being inside
+  a box that has an entry. A label in a do-not-edit block is not counted.
+- *Quoted LaTeX* (item 4) is compared after removing whitespace, spacing commands (`\,`, `\;`,
+  `\quad`), alignment marks (`&`, `\\`), `\label`, `\nonumber` and sizing commands (`\big`,
+  `\left`, ...); any other difference is a change. A claim anchored by a label is compared with
+  the label's display, by a quote with the quoted fragment, by a box with its statement.
+- *Item 6* looks at the `\assumptionid` and `\approximationid` citations after the previous
+  display, heading or box and before the claim's display.
+- The report also gives coverage counts (boxes translated, todo, skipped, untranslated; labeled
+  displays by how they are covered).
+
+Items 1, 4 and 5 (and the two additions) fail the command; 2 and 3 are coverage warnings
+(failures with `--strict`); 6 and 7 are notes.
 The tool ignores comments and `\toagent`, `\toself`, `\todo`, `\question` notes. Because it
 takes the `.tex` path as an argument, it can be pointed at the user's working copy without
 touching it.
@@ -915,6 +959,14 @@ A claim quotes the document's LaTeX:
 4. **The result is an expression tree** (`checks/core/expr.py`): numbers, symbols with their
    indices, operations, sums, statistics. It is stored in the compiled plan as JSON. psgs
    evaluates it on labeled arrays from the measurement records; pathMgr converts it to sympy.
+
+A claim may also give the whole chain, `latex: 'D^{(t)}_{kk} = p_k q_k \qquad \text{for all } t'`,
+with `sides: [i, j]` choosing two sides of a chain of more than two; text after a top-level
+`\quad` or `\qquad` is kept as `options.qualifier`. `for` maps each index letter to what it
+ranges over: `generations`, `sites`, `individuals`, `origins`, or the name of a relation set of
+`document.yaml` for a single letter; a pair `"(i, j)"` takes a relation name (its individuals are
+the two letters). Every index letter an expression uses must be bound by a sum or be a key of
+`for` (section 5.7).
 
 **The escape hatch.** Where the LaTeX is not worth parsing (a table cell, a caption, a claim
 spread over prose), the side is given as a quantity expression and the LaTeX is kept only as
@@ -971,8 +1023,29 @@ The compiled plan does not distinguish the two routes: both are trees.
         rhs: {expr: '1'}
 ```
 
-A box's id and statement come from the `.tex` through its anchor; the entry adds only what the
-document does not contain: the kind of check, the predicate, the quantities, the tolerance.
+A box's id, kind and statement come from the `.tex` through its anchor (an entry whose `kind`
+disagrees with the box is an error); the entry adds only what the document does not contain: the
+kind of check, the predicate, the quantities, the tolerance. An implicit assumption is anchored
+by `implicit: <id>` with one of `quote` (optionally `near`), `label` or `section`. `status` is
+`active`, `todo` or `skip` (with `reason`); a `todo` or `skip` entry keeps its anchor, so the sync
+still finds it, but its checks are not compiled or evaluated. `ends` takes one of `revoked_at`
+and `until` (each an anchor, so `{until: {section_end: sec:base-model}}`) or `replaced_by: <id>`,
+and `conditional_ends` lists `{when: {<convention>: <value>}, ends: ...}` for the user's open
+rulings (`ends` may be `never`). Where the text says what breaks an assumption and for which
+pairs, `partial_ends` lists `{revoked_at | until: <anchor>, pairs: [<relation or relation set>],
+when: {...}}`: the assumption stays in force, and from that anchor on it no longer holds for pairs
+of those relations (`breaks: revokes` is exactly this, for `GE-indep-across`,
+`GE-joint-indep-across` and `Env-indep` and the mates; `when: {breaks: revokes}` makes it follow the
+convention). An assumption that "goes with" another is a plain `revoked_at` on the same anchor.
+`provisional: <reason>` marks an entry that stands only until the user rules or writes more.
+A partial end is refused unless a derived check of the entry is indexed by relation (`pairs=<set>`
+in an expression, or a `pairs` key on the check) and the checks together cover every relation
+named. `checks.structural` and `checks.path_model` may be a list of clauses `{pairs: all |
+[relations], predicate: ...}`; a bare predicate is one clause over all pairs. A clause is dropped
+at a position when its pairs lie entirely inside that position's `except_pairs`, so the verdict
+that applies depends on where a claim stands (section 5.7). The `{expr: ...}` sides of a derived check are parsed to expression trees at compile.
+`checks.structural` is a predicate over a simulation scenario's complete spec (section 4.2),
+`checks.path_model` a predicate over a path-model spec or the string `assumed` (section 5.7).
 
 ### 5.6 Conventions: the user's rulings as data
 
@@ -986,8 +1059,8 @@ conventions:
   V_A0: genic                     # V3, D-0018
   expectation: within_population  # V5
   M: all_sites                    # V6
-  breaks: in_force                # V11: in_force | revokes
-  well_behaved_scope: document    # V10: document | section
+  breaks: revokes                 # V11 (D-0033): revokes | in_force
+  well_behaved_scope: document    # V10 (D-0033): document | section
   independence: first_moments     # V12
   rho_y: measured                 # V13, D-0009
 tolerance: {z: 3, exact: {rel: 0.02}, approx: {rel: 0.05}, correlation: {abs: 0.01}}
@@ -1016,13 +1089,43 @@ self-contained JSON file (`schema: psgs.plan/1`):
   here, one concrete scenario per relation of the claim's `for`, named `<template>@<relation>`,
   so no reader derives a scenario.
 
+How it is built (`checks/core/compile.py`, `compile_plan(translation, tex, *, complete,
+structural, path_model, commit)`): the translation arrives as plain data and the three things
+that need the rest of psgs are **functions passed in** (`complete`: `study.complete`;
+`structural` and `path_model`: predicate evaluators returning `{"verdict", "because"}`), so
+`checks/core` stays standard library and numpy; `checks/translation.py` reads the YAML and
+wires them. Compilation refuses to proceed while the sync report (section 5.3) has an error, and
+the error says which entries. A template that no claim uses is dropped, one that a claim uses
+without naming a relation set in `for` is an error, and a scenario name may not contain `@`.
+A simulation scenario needs both profiles. Besides the fields above the plan has, under
+`document`, the `.tex` path, its digest, the commit, the sync counts and the coverage counts
+(how much of the document is translated), and `scenario_templates` (each template with the
+names it expanded to); and, among the items, one `{"kind": "definition", "label", "position",
+"section", "quote", ...}` per label listed under `definitions:` (readers of the plan ignore
+them; the report lists them). Item positions are offsets into the `.tex`.
+
 Two parts of the compiled plan are stated exactly because other tools read them.
 
 **Structural verdicts.** Every assumption item has
 `"structural": {<scenario name>: {"verdict": ..., "because": [...]}}` for every scenario of
 every kind, with `verdict` one of `holds`, `violated`, `by_construction`, `assumed` (path models
 only, section 7) and `not_evaluated` (the assumption has no predicate for that kind of
-scenario). A reader that finds no entry treats it as `not_evaluated`.
+scenario). A reader that finds no entry treats it as `not_evaluated`. Which predicate applies
+depends on the scenario's kind: a simulation scenario gets `checks.structural` evaluated on each
+profile's complete spec (when the profiles differ, the worst verdict is kept, with the profile
+named in each reason); a path-model scenario gets `checks.path_model`, a predicate over its spec
+or the string `assumed`; a pedigree scenario has no predicate kind and is always
+`not_evaluated`. An entry with `status: todo` or `skip`, or no predicate of the right kind, is
+`not_evaluated` everywhere; a predicate that cannot be evaluated is a compile error naming the
+assumption and the scenario. The verdict above, in the assumption item, is over the full domain
+(every clause, the worst verdict, with the clause's `pairs` named in its reasons). Because a
+partial end shrinks the domain, each `in_force` entry of a claim item also carries
+`"structural": {scenario: {"verdict", "because"}}` for the scenarios the claim lists: the verdict
+with the clauses dropped whose pairs lie entirely inside the entry's `except_pairs` (and
+`not_evaluated` when none is left). Each `in_force` entry is `{"id", "status", "except_pairs"}`;
+`except_pairs` is the union, set names expanded to relation names, of the partial ends located
+before the item, empty meaning in force for all pairs, and a claim about pairs of a listed
+relation does not rest on that assumption.
 
 **Index sums.** An expression tree's sum node is
 `{"type": "sum", "index", "over", "lower", "upper", "excluding", "body"}`. Binding is by name;

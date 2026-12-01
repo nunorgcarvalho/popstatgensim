@@ -22,7 +22,7 @@ def A(pos, kind="box", value="x"):
 
 def build(conventions=None, with_conditionals=True):
     """The 34 boxes (plus the temporary two-variant assumption) at their line numbers."""
-    plan = Plan(conventions=dict(conventions or {}))
+    plan = Plan(conventions={"breaks": "in_force", **(conventions or {})})
     for r in FIX:
         ends = End()
         if "ends" in r:
@@ -212,7 +212,7 @@ def test_plan_json_shape():
     assert {it["kind"] for it in d["items"]} == {"claim", "assumption"}
     claim = next(i for i in d["items"] if i["label"] == "eq:var")
     assert claim["lhs"]["type"] == "stat" and claim["for"] == {"t": "generations"}
-    assert claim["in_force"][0] == {"id": "Additive-phenotype", "status": "active"}
+    assert claim["in_force"][0] == {"id": "Additive-phenotype", "status": "active", "except_pairs": []}
     late = next(i for i in d["items"] if i["label"] == "eq:late")
     assert late["position"] == 1600 and late["scope_as_of"] == 1300
     assert "Random-mating" in [x["id"] for x in late["in_force"]]
@@ -293,3 +293,85 @@ def test_structural_round_trip_and_validation():
         Assumption("b", A(1), structural={"fig": {"verdict": "maybe"}})
     bad = Plan(assumptions=[Assumption("a", A(1), structural=st)])
     assert any("structural names unknown scenario" in e for e in bad.validate())
+
+
+# -- the user's rulings (D-0032 to D-0036): defaults and partial revocation ---------------------------
+
+def test_defaults_follow_the_rulings():
+    from popstatgensim.checks.core.plan import DEFAULT_CONVENTIONS, DEFAULT_TOLERANCE
+
+    assert DEFAULT_CONVENTIONS["breaks"] == "revokes" and DEFAULT_CONVENTIONS["well_behaved_scope"] == "document"
+    assert Plan().convention("breaks") == "revokes"
+    assert DEFAULT_TOLERANCE == {"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05},
+                                 "correlation": {"abs": 0.01}}
+    p = build()
+    p.tolerance = {"z": 2}
+    assert p.to_dict()["tolerance"] == {**DEFAULT_TOLERANCE, "z": 2}
+
+
+def partial_plan(conventions=None):
+    p = build({"breaks": "revokes", **(conventions or {})}, with_conditionals=False)
+    p.relation_sets = {"close": ["full_siblings", "parent_offspring"]}
+    env = p.assumption("Env-indep")
+    env.partial_ends = [End("revoked_at", A(1586, "quote", "x"), pairs=["mates"], when={"breaks": "revokes"}),
+                        End("revoked_at", A(1650, "quote", "y"), pairs=["close", "mates"])]
+    return p
+
+
+def test_partial_ends_shrink_the_domain_by_position():
+    p = partial_plan({"breaks": "revokes"})
+    env = p.assumption("Env-indep")
+    assert p.except_pairs(env, 1500) == [] and p.except_pairs(env, 1586) == []
+    assert p.except_pairs(env, 1600) == ["mates"]
+    assert p.except_pairs(env, 1700) == ["mates", "full_siblings", "parent_offspring"]   # a union, sets expanded
+    # the assumption is still in force everywhere after its partial ends
+    assert "Env-indep" in ids(p.in_force_at(1700))
+    assert p.interval(env)[1] == math.inf
+
+
+def test_a_partial_end_with_when_follows_the_conventions():
+    p = partial_plan({"breaks": "in_force"})
+    env = p.assumption("Env-indep")
+    assert [e.pairs for e in p.active_partial_ends(env)] == [["close", "mates"]]
+    assert p.except_pairs(env, 1600) == []
+
+
+def test_partial_ends_in_the_plan_json():
+    p = partial_plan()
+    p.claims.append(Claim("late", A(1700, "label", "late")))
+    d = p.to_dict()
+    late = next(i for i in d["items"] if i["label"] == "late")
+    entry = next(x for x in late["in_force"] if x["id"] == "Env-indep")
+    assert entry == {"id": "Env-indep", "status": "active",
+                     "except_pairs": ["mates", "full_siblings", "parent_offspring"]}
+    item = next(i for i in d["items"] if i["label"] == "Env-indep")
+    assert [e["pairs"] for e in item["partial_ends"]] == [["mates"], ["close", "mates"]]
+    assert item["partial_ends"][0]["position"] == 1586 and item["partial_ends"][0]["when"] == {"breaks": "revokes"}
+    assert item["ends"] == {"kind": "never"}
+    again = Plan.from_json(p.to_json())
+    assert again.to_dict() == d
+    assert again.except_pairs(again.assumption("Env-indep"), 1700) == entry["except_pairs"]
+    assert next(r for r in p.timeline() if r["id"] == "Env-indep")["partial_ends"][1] == {
+        "pairs": ["full_siblings", "parent_offspring", "mates"], "from": 1650}
+
+
+def test_partial_end_validation():
+    with pytest.raises(ValueError, match="pairs only goes with"):
+        End("replaced_by", id="x", pairs=["mates"])
+    with pytest.raises(ValueError, match="non-empty list"):
+        End("revoked_at", A(5), pairs=[])
+    with pytest.raises(ValueError, match="`when` on an end"):
+        End("revoked_at", A(5), when={"breaks": "revokes"})
+    with pytest.raises(ValueError, match="use partial_ends"):
+        Assumption("x", A(1), ends=End("revoked_at", A(5), pairs=["mates"]))
+    with pytest.raises(ValueError, match="partial end is revoked_at or until"):
+        Assumption("x", A(1), partial_ends=[End("revoked_at", A(5))])
+    p = build()
+    p.assumption("Env-indep").partial_ends = [End("revoked_at", A(100), pairs=["mates"])]   # before its start
+    assert any("partial end is at 100" in e for e in p.validate())
+
+
+def test_an_item_shows_the_end_that_applies_under_the_conventions():
+    d = full_plan({"breaks": "revokes"}).to_dict()
+    env = next(i for i in d["items"] if i["label"] == "Env-indep")
+    assert env["ends"]["kind"] == "revoked_at" and env["ends"]["position"] == 1586
