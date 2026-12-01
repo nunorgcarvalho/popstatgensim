@@ -905,6 +905,45 @@ the same.
 Each of these is optional for the reader in the sense that it degrades to plain text or to
 "unknown" without it; none blocks the first critique build except `reader.json` itself.
 
+### 8.5 As implemented (task T4)
+
+`reader.json` is built by `checks/report/bundle.py` from the report's `Model`; the schema is
+`docs/schemas/psgs.reader_bundle.1.schema.json` (tests validate with a small in-repo validator,
+`tests/helpers/json_schema.py`, since `jsonschema` is not installed). Choices made where this design
+was silent, each stated in the module's docstring:
+
+- **Item digest.** SHA-256 of the item's canonical JSON without every offset into the `.tex`
+  (`position`, `pos`, `start`, `scope_as_of`), so an edit elsewhere does not stale a statement it did
+  not touch. `provenance.plan_digest` is written beside `item_digest` so that a record of the same
+  plan is known to be current even when it predates item digests.
+- **Evidence.** A record is evidence if the run is evidential (every profile `full`; a run with no
+  profiled record counts as evidential), or it has no profile (symbolic, exact), or its method is
+  `spec` or `self` (true by construction: a test of the simulator, not of sampling), or its verdict
+  is `by_construction`. Everything else in a toy run is only in `preview_state`.
+- **Current and stale.** A record is stale if its `item_digest` differs from the item's; it is then
+  left out of `state`, `counts` and `by_scenario`, and the item's `stale` is `true`. A record with no
+  digest and no matching plan digest counts and makes `stale` `"unknown"`.
+- **Vacuous records** cannot fail and are no evidence (4.5): a claim with only vacuous records is
+  `not_run`; a vacuous record does not confirm and is not consistent, so it leaves a claim `partly`.
+- **Assumptions** with plan status `todo` or `skip` are `not_checkable` or `skipped`. An active
+  assumption is `not_run` when no measured check ran (and one is expected, or nothing at all ran),
+  so a bundle from a plan alone has every active item `not_run`.
+- **`expected`** comes from the psgs engine's own enumeration of what it would judge (claims on
+  simulation scenarios, derived and sensitivity checks of assumptions, structural verdicts, the
+  no-trend checks of equilibrium claims) plus, from the plan alone, the pedigree and symbolic checks
+  of each claim (a method meets the scenarios of its kind). `run.expected_from` says `engine` or, for
+  a plan the engine cannot read, `plan` (claims only). Entries carry `key`, the record's
+  `provenance.check`, when the plan fixes it.
+- **Figures.** The report now also draws `scatter` figures (measured against predicted, line of
+  equality, fitted line, slope); scatter, series and forest figures are cut to 400 evenly spaced
+  points, and the record's `svg_points` says how many were drawn of how many. Tables are cut to 60
+  rows (`rows_total`).
+- **Scope anchors** (`scope.ends.at`, `partial_ends[].at`) are anchors like an item's, and may also be
+  `section` (a heading) or `section_end` (where a section ends, for an assumption scoped by `until`).
+- **Extras beyond 8.2**: `summary` (counts by state and by verdict), `outside` (records whose subject
+  is not an item), `run.expected_from`, `run.records`, `scenarios[].sizes.profile`, `rollup.checks`
+  (`expected` and `consistent` counts, for "Confirmed in 1 of 3 checks").
+
 ---
 
 ## 9. Keeping the reader in step with the document

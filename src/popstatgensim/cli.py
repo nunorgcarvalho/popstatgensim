@@ -320,12 +320,12 @@ def _add_check_engine_commands(cs) -> None:
     ju.add_argument("-o", "--output", help="results file (JSON lines; default: standard output)")
     ju.add_argument("--strict", action="store_true", help="an inconclusive result fails too")
     ju.set_defaults(func=_check_judge)
-    rp = cs.add_parser("report", help="write the verification report (HTML, report.md, results.json)")
+    rp = cs.add_parser("report", help="write the verification report (HTML, report.md, results.json, reader.json)")
     rp.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
     rp.add_argument("results", nargs="+",
                     help="result records (psgs.check_result/1 JSON lines), from any tool; a directory "
                          "contributes its .jsonl and .json files")
-    rp.add_argument("-o", "--output", required=True, help="output directory (index.html, report.md, results.json)")
+    rp.add_argument("-o", "--output", required=True, help="output directory (index.html, report.md, results.json, reader.json)")
     rp.add_argument("--macros", action="append", help="a macros .sty or .tex for the math (repeatable); "
                                                       "the plan's own macros are used too")
     rp.add_argument("--title", default="Verification report", help="page title")

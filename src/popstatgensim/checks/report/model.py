@@ -4,9 +4,9 @@ lay this out; nothing here is prose."""
 
 from __future__ import annotations
 
-import hashlib
 from typing import Any
 
+from ..core.digest import plan_digest  # noqa: F401  (re-exported)
 from .loading import canonical
 
 VERDICTS = ("holds", "by_construction", "violated", "inconclusive", "error", "not_run", "not_applicable")
@@ -19,10 +19,6 @@ def rank(value: Any, order: tuple[str, ...]) -> tuple[int, str]:
     """A sort key that puts known vocabulary in its stated order and anything else after it."""
     s = str(value)
     return (order.index(s) if s in order else len(order), s)
-
-
-def plan_digest(plan: dict) -> str:
-    return hashlib.sha256(canonical(plan).encode("utf-8")).hexdigest()
 
 
 def slug(label: str) -> str:

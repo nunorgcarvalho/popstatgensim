@@ -1,0 +1,203 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "psgs.reader_bundle/1",
+  "title": "psgs.reader_bundle/1",
+  "description": "The file `check report` writes for the psgw web reader (reader design, section 8; see src/popstatgensim/checks/report/bundle.py). Items are in document order. Records are psgs.check_result/1 records with `in_force` dropped, `figure` replaced by `svg`, and `table` cut to 60 rows.",
+  "type": "object",
+  "required": ["schema", "document", "run", "conventions", "tolerance", "notes", "scenarios", "symbols", "items", "attention", "summary", "outside"],
+  "properties": {
+    "schema": {"const": "psgs.reader_bundle/1"},
+    "document": {
+      "type": "object",
+      "required": ["tex", "digest", "commit", "coverage", "sync"],
+      "properties": {
+        "tex": {"type": ["string", "null"]},
+        "digest": {"type": ["string", "null"], "description": "SHA-256 of the .tex the plan was compiled against"},
+        "commit": {"type": ["string", "null"]},
+        "coverage": {"type": "object"},
+        "sync": {"type": "object"}
+      }
+    },
+    "run": {
+      "type": "object",
+      "required": ["profiles", "evidential", "tools", "plan_digest", "record_schemas", "replicates", "seeds", "expected_from", "records"],
+      "properties": {
+        "profiles": {"type": "array", "items": {"type": "string"}},
+        "evidential": {"type": "boolean", "description": "false when any record comes from a profile other than `full` (a toy run): simulation results then do not count as verification"},
+        "tools": {"type": "array", "items": {"type": "string"}},
+        "plan_digest": {"type": "string"},
+        "record_schemas": {"type": "array", "items": {"type": "string"}},
+        "replicates": {"type": "object"},
+        "seeds": {"type": "array", "items": {"type": "object"}},
+        "expected_from": {"enum": ["engine", "plan"], "description": "where `expected` came from: the psgs engine, or the plan's claims alone when the engine could not be built from the plan"},
+        "records": {"type": "integer", "minimum": 0}
+      }
+    },
+    "conventions": {"type": "object"},
+    "tolerance": {"type": "object"},
+    "notes": {"type": "object", "additionalProperties": {"type": "string"}},
+    "scenarios": {"type": "object", "additionalProperties": {"$ref": "#/$defs/scenario"}},
+    "symbols": {"type": "array", "items": {"$ref": "#/$defs/symbol"}},
+    "items": {"type": "array", "items": {"$ref": "#/$defs/item"}},
+    "attention": {
+      "type": "object",
+      "description": "The report's lists, by name; each entry names its item by `id` (`<kind>:<label>`).",
+      "additionalProperties": {"type": "array", "items": {"type": "object", "required": ["id"], "properties": {"id": {"type": "string"}}}}
+    },
+    "summary": {
+      "type": "object",
+      "required": ["states", "records"],
+      "properties": {
+        "states": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 0}},
+        "records": {"type": "object"}
+      }
+    },
+    "outside": {
+      "type": "array",
+      "description": "Records whose subject is not an item of the plan (never shown at a position).",
+      "items": {"type": "object", "required": ["type", "id", "records"], "properties": {"type": {"type": "string"}, "id": {"type": "string"}, "records": {"type": "integer"}}}
+    }
+  },
+  "$defs": {
+    "anchor": {
+      "type": ["object", "null"],
+      "required": ["kind", "value", "near"],
+      "properties": {
+        "kind": {"enum": ["box", "label", "quote", "section", "section_end"], "description": "an item is anchored by box, label or quote; the anchors of a scope (where an assumption ends) may also be a section or the end of one"},
+        "value": {"type": "string"},
+        "near": {"type": ["string", "null"], "description": "for a quote that occurs more than once: the label it is nearest to"}
+      }
+    },
+    "scenario": {
+      "type": "object",
+      "required": ["kind", "description", "sizes", "digest", "diagram"],
+      "properties": {
+        "kind": {"enum": ["simulation", "pedigree", "path_model"]},
+        "description": {"type": ["string", "null"]},
+        "sizes": {
+          "type": ["object", "null"],
+          "properties": {"profile": {"type": "string"}, "individuals": {}, "sites": {}, "generations": {}, "replicates": {}}
+        },
+        "digest": {"type": "string"},
+        "diagram": {"type": ["object", "null"], "description": "{\"tikz\": ...} when the scenario carries a path diagram"}
+      }
+    },
+    "symbol": {
+      "type": "object",
+      "required": ["id", "tex", "indices", "bindings", "kind", "status"],
+      "properties": {
+        "id": {"type": "string"},
+        "tex": {"type": "array", "items": {"type": "string"}},
+        "indices": {"type": "object"},
+        "bindings": {"type": "object"},
+        "kind": {"type": ["string", "null"]},
+        "status": {"type": "string"},
+        "reason": {"type": "string"}
+      }
+    },
+    "expectedCheck": {
+      "type": "object",
+      "required": ["scenario", "method", "check", "key"],
+      "properties": {
+        "scenario": {"type": "string"},
+        "method": {"enum": ["spec", "simulation", "pedigree", "self", "symbolic"]},
+        "check": {"enum": ["structural", "derived", "sensitivity"]},
+        "key": {"type": ["string", "null"], "description": "the record's provenance.check, when the plan fixes it"}
+      }
+    },
+    "inForce": {
+      "type": "object",
+      "required": ["id", "status", "except_pairs"],
+      "properties": {"id": {"type": "string"}, "status": {"type": "string"}, "except_pairs": {"type": "array", "items": {"type": "string"}}}
+    },
+    "ends": {
+      "type": "object",
+      "required": ["kind", "at", "by"],
+      "properties": {"kind": {"type": ["string", "null"]}, "at": {"$ref": "#/$defs/anchor"}, "by": {"type": ["string", "null"]}}
+    },
+    "scope": {
+      "type": "object",
+      "required": ["start", "ends", "partial_ends", "conditional_ends"],
+      "properties": {
+        "start": {"$ref": "#/$defs/anchor"},
+        "ends": {"$ref": "#/$defs/ends"},
+        "partial_ends": {"type": "array", "items": {"type": "object", "required": ["at", "pairs"], "properties": {"kind": {"type": ["string", "null"]}, "at": {"$ref": "#/$defs/anchor"}, "pairs": {"type": "array", "items": {"type": "string"}}, "when": {}}}},
+        "conditional_ends": {"type": "array", "items": {"type": "object", "required": ["ends"], "properties": {"ends": {"$ref": "#/$defs/ends"}, "when": {}}}}
+      }
+    },
+    "rollup": {
+      "type": "object",
+      "required": ["state", "preview_state", "evidence", "counts", "flags", "stale", "by_scenario", "checks"],
+      "properties": {
+        "state": {"enum": ["skipped", "not_checkable", "discrepancy", "error", "not_run", "inconclusive", "partly", "confirmed", "attention", "as_expected", "definition"]},
+        "preview_state": {"enum": ["skipped", "not_checkable", "discrepancy", "error", "not_run", "inconclusive", "partly", "confirmed", "attention", "as_expected", "definition", null], "description": "the same rule over every current record; null when the run is evidential"},
+        "evidence": {"type": "array", "items": {"type": "string"}, "description": "the methods of the records that confirm"},
+        "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}, "description": "verdicts of the current records that count toward `state`"},
+        "flags": {"type": "array", "items": {"type": "string"}},
+        "stale": {"enum": [true, false, "unknown"], "description": "true: a record judged an older version of the item (left out of state and counts); unknown: a record carries no item digest and no equal plan digest"},
+        "by_scenario": {"type": "object", "additionalProperties": {"type": "string"}},
+        "checks": {"type": "object", "required": ["expected", "consistent"], "properties": {"expected": {"type": "integer", "minimum": 0}, "consistent": {"type": "integer", "minimum": 0}}}
+      }
+    },
+    "record": {
+      "type": "object",
+      "required": ["schema", "subject", "check", "method", "verdict"],
+      "properties": {
+        "schema": {"type": "string", "pattern": "^psgs\\.check_result/"},
+        "subject": {"type": "object", "required": ["type", "id"]},
+        "check": {"type": "string"},
+        "method": {"type": "string"},
+        "verdict": {"type": "string"},
+        "scenario": {"type": ["string", "null"]},
+        "svg": {"type": "string", "description": "the record's figure as the report draws it"},
+        "svg_points": {"type": ["object", "null"], "required": ["shown", "total"], "properties": {"shown": {"type": "integer"}, "total": {"type": "integer"}}, "description": "present when the figure shows fewer points than the record has"},
+        "table": {"type": "array"},
+        "rows_total": {"type": "integer", "description": "present when `table` was cut"},
+        "provenance": {"type": "object", "properties": {"item_digest": {"type": "string"}, "plan_digest": {"type": "string"}}}
+      },
+      "not": {"anyOf": [{"required": ["figure"]}, {"required": ["in_force"]}]}
+    },
+    "item": {
+      "type": "object",
+      "required": ["id", "kind", "label", "slug", "anchor", "section", "order", "status", "reason", "statement", "note", "provisional", "digest", "expected", "rollup", "records"],
+      "properties": {
+        "id": {"type": "string", "pattern": "^(claim|assumption|definition):"},
+        "kind": {"enum": ["claim", "assumption", "definition"]},
+        "label": {"type": "string"},
+        "slug": {"type": "string"},
+        "anchor": {"$ref": "#/$defs/anchor"},
+        "section": {"type": ["string", "null"]},
+        "order": {"type": "integer", "minimum": 0},
+        "status": {"enum": ["active", "todo", "skip"]},
+        "reason": {"type": ["string", "null"]},
+        "statement": {"type": ["string", "null"]},
+        "note": {"type": ["string", "null"]},
+        "provisional": {"type": ["string", "null"]},
+        "digest": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "expected": {"type": "array", "items": {"$ref": "#/$defs/expectedCheck"}},
+        "rollup": {"$ref": "#/$defs/rollup"},
+        "records": {"type": "array", "items": {"$ref": "#/$defs/record"}},
+        "claim_kind": {"type": ["string", "null"]},
+        "relation": {"type": ["string", "null"]},
+        "for": {"type": ["object", "null"]},
+        "scenarios": {"type": "array", "items": {"type": "string"}},
+        "methods": {"type": "array", "items": {"type": "string"}},
+        "rests_on": {"type": "array", "items": {"type": "string"}},
+        "tolerance": {"type": ["object", "null"]},
+        "options": {"type": ["object", "null"]},
+        "in_force": {"type": "array", "items": {"$ref": "#/$defs/inForce"}},
+        "measured_as": {"type": ["object", "null"], "properties": {"lhs": {"type": "string"}, "rhs": {"type": "string"}}},
+        "assumption_kind": {"type": ["string", "null"]},
+        "scope": {"$ref": "#/$defs/scope"},
+        "justifies": {"type": "array", "items": {"type": "string"}},
+        "expect": {"type": "object"},
+        "structural": {"type": "object"},
+        "excluded": {"type": "boolean"}
+      },
+      "allOf": [
+        {"if": {"properties": {"kind": {"const": "claim"}}}, "then": {"required": ["claim_kind", "relation", "for", "scenarios", "methods", "rests_on", "tolerance", "options", "in_force", "measured_as"]}},
+        {"if": {"properties": {"kind": {"const": "assumption"}}}, "then": {"required": ["assumption_kind", "scope", "justifies", "expect", "structural", "excluded", "in_force"]}}
+      ]
+    }
+  }
+}
