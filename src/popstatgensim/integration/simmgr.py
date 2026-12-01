@@ -155,6 +155,7 @@ def graft(pop, data: TraitsData):
         at = AddedTrait.from_dict(a)
         new.architecture.add_trait(at.trait, tuple(at.correlations), map=new.map,
                                    founders=new.founders, streams=new.streams,
+                                   prior_keys=new._prior_draw_keys(),
                                    draw_key=combine_draw(at.draw_key, data.draw))
         for lab in [lab for lab in new.architecture.genetic_labels
                     if lab.partition(".")[0] == at.trait.name]:
@@ -168,7 +169,7 @@ def graft(pop, data: TraitsData):
                 raise RuntimeError("the traits artifact does not belong to this population: "
                                    "its values have another length")
             new.values.set_generation(at.trait.name, comp, slice(0, n), col)
-        new.added_traits.append(at.to_dict())
+        new.added_traits.append({**at.to_dict(), "draw_key": combine_draw(at.draw_key, data.draw)})
     return new
 
 
@@ -339,7 +340,21 @@ class PsgsTool:
             reqs.append({"local_name": local, "kind": kind, "spec": spec,
                          "inputs": {k: v for k, v in inputs.items() if v is not None}})
 
-        add("pop", "population", split.population)
+        pop_spec = split.population
+        f = study["draws"]["founders"]
+        if f:
+            from ..study.run import _founder_key
+            from .split import keeps_all_genotypes
+
+            pop_spec = {**pop_spec, "founder_draw": _founder_key(study["population"], f)}
+            if keeps_all_genotypes(pop_spec):
+                # the redraw keeps the pedigree and every transmission of the base population
+                add("pop:base", "population", split.population)
+                add("pop", "population", pop_spec, base="pop:base")
+            else:
+                add("pop", "population", pop_spec)      # nothing to redraw from: simulate again
+        else:
+            add("pop", "population", pop_spec)
         traits = None
         if split.added:
             traits = "traits"
@@ -406,7 +421,19 @@ class PsgsTool:
     def run(self, kind: str, spec: dict, inputs: Mapping, out: Path, ctx) -> dict[str, Any]:
         out = Path(out)
         out.mkdir(parents=True, exist_ok=True)
-        return getattr(self, f"_run_{kind}")(spec, inputs, out, ctx)
+        obj, summary = self.build(kind, spec, inputs, ctx, out=out)
+        getattr(self, f"_write_{kind}")(obj, spec, out)
+        return summary
+
+    def build(self, kind: str, spec: dict, inputs: Mapping, ctx,
+              out: Path | None = None) -> tuple[Any, dict[str, Any]]:
+        """The node's result in memory and its summary, without writing an artifact: what `load`
+        would give for the artifact. ``inputs`` are whatever ``ctx.load`` takes. The local
+        executor (`integration.local`) runs the graph through this. An ``export`` node writes its
+        bundle into ``out`` (it has no in-memory form), so it needs one."""
+        if kind == "export":
+            return self._build_export(spec, inputs, ctx, out)
+        return getattr(self, f"_build_{kind}")(spec, inputs, ctx)
 
     def load(self, kind: str, artifact) -> Any:
         """The artifact in memory: a `Population`, `TraitsData`, the member indices of a cohort,
@@ -453,20 +480,35 @@ class PsgsTool:
     # -- the node kinds ------------------------------------------------------------------------
 
     def _population(self, inputs, ctx):
-        """The population of a node, with the traits node's traits added when it has one."""
+        """The population of a node, with the traits node's traits added when it has one. A
+        context with a ``memo`` dictionary (the local executor's) keeps the grafted population
+        for the nodes that share the same two parents."""
         pop = ctx.load(inputs["population"])
-        return graft(pop, ctx.load(inputs["traits"])) if "traits" in inputs else pop
+        if "traits" not in inputs:
+            return pop
+        memo = getattr(ctx, "memo", None)
+        if memo is None:
+            return graft(pop, ctx.load(inputs["traits"]))
+        key = (inputs["population"], inputs["traits"])
+        if key not in memo:
+            memo[key] = graft(pop, ctx.load(inputs["traits"]))
+        return memo[key]
 
-    def _run_population(self, spec, inputs, out, ctx):
+    def _build_population(self, spec, inputs, ctx):
         from ..simulation.population import Population
 
-        pop = Population.from_spec(spec)
-        pop.save(out / "population")
+        if "base" in inputs:      # a founder draw: new alleles on the base population's transmissions
+            pop = ctx.load(inputs["base"]).redraw_founders(int(spec["founder_draw"]))
+        else:
+            pop = Population.from_spec(spec)
         ctx.event("population_built", n_individuals=int(pop.individuals.n))
-        return {"n_individuals": int(pop.individuals.n), "n_generations": int(pop.n_generations),
-                "storage": pop.storage, "traits": list(pop.architecture.spec.trait_names)}
+        return pop, {"n_individuals": int(pop.individuals.n), "n_generations": int(pop.n_generations),
+                     "storage": pop.storage, "traits": list(pop.architecture.spec.trait_names)}
 
-    def _run_traits(self, spec, inputs, out, ctx):
+    def _write_population(self, pop, spec, out):
+        pop.save(out / "population")
+
+    def _build_traits(self, spec, inputs, ctx):
         from ..study.spec import AddedTrait
 
         pop = _fork(ctx.load(inputs["population"]))
@@ -481,32 +523,40 @@ class PsgsTool:
                           correlate=[(c.a, c.b, c.r) for c in at.correlations],
                           draw_key=combine_draw(at.draw_key, draw))
             names.append(at.trait.name)
-        values: dict[str, np.ndarray] = {}
-        columns: dict[str, list] = {}
-        for t in names:
-            cols = pop.values._cols[t]
-            columns[t] = []
-            for comp, col in cols.items():
-                key = f"v{len(values)}"
-                values[key] = np.asarray(col[: pop.individuals.n])
-                columns[t].append({"component": comp, "key": key})
-        effects: dict[str, np.ndarray] = {}
-        manifest_effects: dict[str, dict] = {}
+        n = pop.individuals.n
+        columns = {t: {comp: np.array(col[:n]) for comp, col in pop.values._cols[t].items()}
+                   for t in names}
+        effects = {}
         for lab in pop.architecture.genetic_labels:
             if lab.partition(".")[0] in names:
                 sites, b = pop.architecture.effects(lab)
-                manifest_effects[lab] = {"sites": f"s{len(manifest_effects)}",
-                                         "effects": f"b{len(manifest_effects)}"}
-                effects[manifest_effects[lab]["sites"]] = np.asarray(sites)
-                effects[manifest_effects[lab]["effects"]] = np.asarray(b)
+                effects[lab] = (np.array(sites), np.array(b))
+        ctx.event("traits_added", traits=names)
+        return (TraitsData(spec["added_traits"], columns, effects, draw),
+                {"traits": names, "n_individuals": int(n)})
+
+    def _write_traits(self, data, spec, out):
+        values: dict[str, np.ndarray] = {}
+        columns: dict[str, list] = {}
+        for t, cols in data.columns.items():
+            columns[t] = []
+            for comp, col in cols.items():
+                key = f"v{len(values)}"
+                values[key] = col
+                columns[t].append({"component": comp, "key": key})
+        effects: dict[str, np.ndarray] = {}
+        manifest_effects: dict[str, dict] = {}
+        for lab, (sites, b) in data.effects.items():
+            manifest_effects[lab] = {"sites": f"s{len(manifest_effects)}",
+                                     "effects": f"b{len(manifest_effects)}"}
+            effects[manifest_effects[lab]["sites"]] = sites
+            effects[manifest_effects[lab]["effects"]] = b
         np.savez(out / "values.npz", **values)
         np.savez(out / "architecture.npz", **effects)
-        _write_json(out / "manifest.json", {"added_traits": spec["added_traits"], "draw": draw,
+        _write_json(out / "manifest.json", {"added_traits": spec["added_traits"], "draw": data.draw,
                                             "columns": columns, "effects": manifest_effects})
-        ctx.event("traits_added", traits=names)
-        return {"traits": names, "n_individuals": int(pop.individuals.n)}
 
-    def _run_cohort(self, spec, inputs, out, ctx):
+    def _build_cohort(self, spec, inputs, ctx):
         from ..study.run import _build
         from ..study.spec import CohortSpec
 
@@ -515,10 +565,12 @@ class PsgsTool:
         spec = dict(spec)
         draw = int(spec.pop("draw", 0))
         cohort = _build(pop, "cohort", CohortSpec.from_dict(spec), parent, draw)
-        np.save(out / "idx.npy", np.asarray(cohort.idx, dtype=np.int64))
-        return {"n": int(cohort.n)}
+        return np.asarray(cohort.idx, dtype=np.int64), {"n": int(cohort.n)}
 
-    def _run_records(self, spec, inputs, out, ctx):
+    def _write_cohort(self, idx, spec, out):
+        np.save(out / "idx.npy", idx)
+
+    def _build_records(self, spec, inputs, ctx):
         from ..quantities.estimators import RecordStore
 
         pop = self._population(inputs, ctx)
@@ -526,19 +578,22 @@ class PsgsTool:
         store = RecordStore(pop, {"c": cohort}, {"r": {"kind": spec["kind"], "on": {"cohort": "c"},
                                                        "args": spec["args"]}})
         rec = store.get("r", cohort.idx)
-        man = _save_record(rec, out, spec["kind"])
-        _write_json(out / "manifest.json", man)
-        return {"kind": spec["kind"], "files": len(man["files"]), "n": int(cohort.n)}
+        return rec, {"kind": spec["kind"], "n": int(cohort.n)}
 
-    def _run_measure(self, spec, inputs, out, ctx):
+    def _write_records(self, rec, spec, out):
+        _write_json(out / "manifest.json", _save_record(rec, out, spec["kind"]))
+
+    def _build_measure(self, spec, inputs, ctx):
         pop = self._population(inputs, ctx)
         cohort = (pop.cohort(idx=ctx.load(inputs["cohort"])) if "cohort" in inputs
                   else pop.cohort(idx=np.arange(pop.individuals.n)))
         records, errors = evaluate_requests(pop, cohort, spec["measurements"], node=ctx.node_id)
-        _write_records(out / "records.jsonl", records, errors)
-        return {"n_records": len(records), "n_errors": len(errors)}
+        return [*records, *errors], {"n_records": len(records), "n_errors": len(errors)}
 
-    def _run_estimate(self, spec, inputs, out, ctx):
+    def _write_measure(self, rows, spec, out):
+        _write_records(out / "records.jsonl", rows, [])
+
+    def _build_estimate(self, spec, inputs, ctx):
         from ..quantities.estimators import RecordStore
 
         pop = self._population(inputs, ctx)
@@ -550,17 +605,24 @@ class PsgsTool:
         for n in spec["records"]:
             store.put(n, cohort.idx, ctx.load(inputs[f"record:{n}"]))
         records, errors = evaluate_requests(pop, cohort, [m], store, node=ctx.node_id)
-        _write_records(out / "records.jsonl", records, errors)
-        return {"n_records": len(records), "n_errors": len(errors),
-                "records_built_here": sum(store.n_built.values())}
+        return ([*records, *errors], {"n_records": len(records), "n_errors": len(errors),
+                                      "records_built_here": sum(store.n_built.values())})
 
-    def _run_export(self, spec, inputs, out, ctx):
+    _write_estimate = _write_measure
+
+    def _build_export(self, spec, inputs, ctx, out):
         from ..io.bundle import export_bundle
+
+        if out is None:
+            raise ValueError("an export node writes a bundle: it needs a directory")
 
         pop = self._population(inputs, ctx)
         cohort = pop.cohort(idx=ctx.load(inputs["cohort"]))
-        man = export_bundle(cohort, out / "bundle", spec["traits"], **spec["options"])
-        return {"n": int(cohort.n), "files": len(man.get("files", ()))}
+        man = export_bundle(cohort, Path(out) / "bundle", spec["traits"], **spec["options"])
+        return man, {"n": int(cohort.n), "files": len(man.get("files", ()))}
+
+    def _write_export(self, man, spec, out):
+        pass
 
 
 tool = PsgsTool()
