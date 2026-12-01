@@ -19,7 +19,7 @@ option                 meaning
 ``n_pairs``, ``depth``, ``seed_key``  of the sampled relations ``unrelated`` and ``random``
 =====================  ===========================================================================
 
-``over=`` and ``sites=`` (site-level index sets) are not available yet.
+``over=sites``, ``by=site`` and ``sites=`` (site-level index sets) are served by `quantities.site`.
 
 Groups for the jackknife: a pair belongs to the family its ``j`` member was born to (the couple
 that are its parents; itself when unknown), so the pairs of one sibship, or of a parent with

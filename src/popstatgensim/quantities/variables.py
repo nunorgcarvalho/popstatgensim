@@ -21,6 +21,10 @@ individual table (``x``, ``ancestry_<deme>``, ...). A variable can be qualified 
 ``edu.g[i]``; otherwise the request's ``trait=`` option, or the population's only trait, is
 used.
 
+Site-level variables (``genotype`` and ``site`` units) are registered by `quantities.site`; a
+name registered there shadows a same-named attribute column (``x``, ``p``, ``q``), while a trait
+component named like a *pair* variable (``A``) still wins in an individual statistic.
+
 Value variables (psgw section 1.1)
 ----------------------------------
 ``y``         the observed value (after any link)
@@ -38,7 +42,7 @@ import numpy as np
 
 from ..core.errors import MissingDataError
 
-__all__ = ["Variable", "VARIABLES", "variable", "variable_names"]
+__all__ = ["Variable", "VARIABLES", "variable", "variable_names", "UNITS", "SITE_UNITS"]
 
 
 @dataclass(frozen=True)
@@ -54,6 +58,12 @@ class Variable:
     doc: str = ""
 
 
+#: Units of variables. ``genotype`` (individual and site) and ``site`` variables are served by
+#: `quantities.site`: ``fn(ctx, trait, ids, sites, options) -> (len(ids), len(sites))`` and
+#: ``fn(ctx, trait, sites, options) -> (len(sites),)``.
+UNITS = ("individual", "pair", "genotype", "site")
+SITE_UNITS = ("genotype", "site")
+
 #: Every registered variable, by name.
 VARIABLES: dict[str, Variable] = {}
 
@@ -67,8 +77,8 @@ def variable(name: str, *, unit: str = "individual", needs: tuple[str, ...] = ()
     ``relation`` the relation name the pairs come from (None for a path signature).
     ``per_trait`` variables receive the resolved trait name; others receive None.
     """
-    if unit not in ("individual", "pair"):
-        raise ValueError("unit is 'individual' or 'pair'")
+    if unit not in UNITS:
+        raise ValueError(f"unit is one of {UNITS}")
 
     def deco(fn: Callable) -> Callable:
         if name in VARIABLES:
@@ -209,10 +219,22 @@ def _var_round(ctx, a, b, relation, options):
 
 # -- fallback lookup ---------------------------------------------------------------------------
 
+def is_data_name(ctx, name: str, trait: str | None) -> bool:
+    """Whether ``name`` is a trait, a component of the request's trait or an attribute column."""
+    return bool((ctx.has_values and name in ctx.architecture.trait_names)
+                or (ctx.has_values and ctx.trait_has_component(ctx.trait(trait, required=False), name))
+                or name in ctx.attribute_names())
+
+
 def resolve_individual(ctx, name: str, trait: str | None, ids: np.ndarray, options) -> np.ndarray:
     """Values of individual variable ``name`` at global indices ``ids`` (see module notes)."""
     v = VARIABLES.get(name)
+    if v is not None and v.unit == "pair" and is_data_name(ctx, name, trait):
+        v = None                                      # a component named like a pair variable (``A``)
     if v is not None:
+        if v.unit in SITE_UNITS:
+            raise ValueError(f"{name!r} is a {v.unit}-level variable: ask for one value per site "
+                             "with by=site, or use over=sites")
         if v.unit != "individual":
             raise ValueError(f"{name!r} is a pair variable: use it bare in a pair statistic")
         t = ctx.trait(trait) if v.per_trait else None

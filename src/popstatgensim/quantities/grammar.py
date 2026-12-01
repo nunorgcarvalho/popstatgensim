@@ -25,7 +25,7 @@ Grammar
 
 A ``term`` of ``slope`` is one regressor: ``slope(y ~ a + b)`` has two, ``slope(y ~ (a + b))``
 one. Option values are a number, ``true`` / ``false``, a name, a quoted string, a list
-``[a, b]``, or an expression for ``where`` and ``by``. ``pairs`` takes relation names and
+``[a, b]``, ``sample(n)`` (for ``sites``), or an expression for ``where`` and ``by``. ``pairs`` takes relation names and
 relation sets joined by ``+`` and ``path(sum_N_lin, sum_N_o, [[N_mu, N_o], ...], case_i,
 case_j)`` for any path signature.
 
@@ -72,6 +72,7 @@ OPTIONS = {
 _OPTION_ORDER = list(OPTIONS)
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*(\.[A-Za-z_][A-Za-z0-9_]*)*$")
+_SAMPLE = re.compile(r"^sample\([0-9]+\)$")
 
 
 # -- splitting at the top level ----------------------------------------------------------------
@@ -269,6 +270,10 @@ def _literal(node: ast.AST, text: str) -> Any:
         return {"true": True, "false": False, "True": True, "False": False}.get(node.id, node.id)
     if isinstance(node, (ast.List, ast.Tuple)):
         return [_literal(x, text) for x in node.elts]
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and node.func.id == "sample"
+            and len(node.args) == 1 and not node.keywords and isinstance(node.args[0], ast.Constant)
+            and isinstance(node.args[0].value, int) and node.args[0].value > 0):
+        return f"sample({node.args[0].value})"            # sites=sample(n): kept as its text
     raise ValueError(f"bad option value {ast.unparse(node)!r} in {text!r}")
 
 
@@ -452,7 +457,7 @@ def _format_value(key: str, v: Any) -> str:
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(_format_value(key, x) for x in v) + "]"
     if isinstance(v, str):
-        if OPTIONS.get(key) in ("expr", "pairs") or _NAME.match(v):
+        if OPTIONS.get(key) in ("expr", "pairs") or _NAME.match(v) or _SAMPLE.match(v):
             return v
         return repr(v)
     raise ValueError(f"option {key!r}: cannot write {v!r} in the text form")

@@ -1,0 +1,666 @@
+"""Site-level variables, index sets and statistics (integration design, section 3).
+
+Two new units of variable join the individual and pair ones (`variables.UNITS`):
+
+``genotype`` (individual and site)
+    ``G``, ``x``, ``x_std`` (genotype, centered and standardized at the *reference* frequency
+    ``p``), ``G_m``, ``G_p`` (the alleles by parent of origin), ``x_m``, ``x_p``, ``x_m_std``,
+    ``x_p_std``. They are read with a role like any individual variable (``x_m[mother]``) and
+    always with ``by=site``: ``var(x_m_std; by=site)``, ``slope(x_m ~ x_m[mother] + x_p[mother];
+    by=site)``.
+``site``
+    Parameters: ``site`` (the index), ``p`` (the reference frequency, psgs's ``pop.p0``), ``q``,
+    ``beta`` (the effect of ``g`` per centered genotype, psgw's ``beta_k``: psgs's per-allele
+    ``b``), ``beta_std`` (``beta * sqrt(2 p q)``), ``is_causal`` (``beta != 0``). Cohort values:
+    ``p_now`` (realized allele frequency), ``gamma``, ``gamma_m``, ``gamma_p`` (the allelic
+    marginal effect size ``Cov[x_u, y] / Var[x_u]``, pooled over the two parents of origin or for
+    one), ``D_gametic`` and ``D_nongametic`` (the diagonals ``D_kk`` and ``D_k/k``), their
+    reduced forms ``D_gametic_beta`` and ``D_nongametic_beta`` (``sum_l beta_l D_kl`` and
+    ``sum_l beta_l D_k/l``) and ``ld_score`` (``sum_k' r^2_kk'`` over every site).
+
+Two further variables are not site-level: the individuals' ``h_m`` and ``h_p`` (the genetic value
+carried by the maternal and the paternal haplotype, ``g = h_m + h_p``) and the pair variable ``A``
+(genotypic similarity at the reference frequency over the chosen ``sites``).
+
+Index sets
+----------
+``by=site``
+    one value per site of ``sites`` for a statistic of individuals (or of pairs).
+``over=sites``
+    the units are the sites: ``sum(2*p*q*beta**2; over=sites, sites=causal)``. Only ``site``
+    variables may appear. The standard error is ``exact`` when every variable is a parameter,
+    ``none`` for cohort values, ``analytic`` when ``sites=sample(n)``.
+``sites=all | causal | noncausal | polymorphic | sample(n) | [k, ...]``
+    which sites; ``causal`` is the sites where the trait's ``g`` has an effect, ``sample(n)`` is
+    a draw of sites keyed by ``seed_key``. Add a named mask with `site_mask`.
+
+Conventions (integration design, section 1.3, decision V1)
+----------------------------------------------------------
+psgw standardizes with the reference frequency ``p_k`` over variants with ``p_k`` in ``(0, 1)``.
+Here ``p`` is ``pop.p0``; ``G``-based variables are defined at every site, but ``x_std`` and
+``A`` use only the sites with ``0 < p < 1`` (``x_std`` is 0 at the others; ``A`` averages over
+the ``M`` that remain). `GenotypeView` instead standardizes with the in-sample frequency and
+drops sites monomorphic in the sample; nothing here uses it. Covariances and variances over
+individuals are population moments (denominator ``n``) around the cohort's own mean, so
+``gamma`` is the slope of ordinary regression of ``y`` on an allele (centering does not change
+it); ``p`` centering enters only ``x``, ``x_std`` and ``h``.
+
+Materialization
+---------------
+Genotypes are decoded in blocks of at most `MAX_BLOCK_CELLS` cells. Site-by-site matrices are
+never built by the algebra: they come as reduced forms (``D_*_beta``, ``ld_score``) or from the
+function ``D_matrix`` on at most `MAX_MATRIX_ENTRIES` entries (use ``sites=sample(n)``).
+"""
+
+from __future__ import annotations
+
+import math
+from collections.abc import Callable
+
+import numpy as np
+
+from ..checks.core.records import Estimate
+from ..core.errors import MissingDataError
+from .registry import quantity
+from .statistics import compute
+from .variables import VARIABLES, resolve_individual, variable
+
+__all__ = ["MAX_BLOCK_CELLS", "MAX_MATRIX_ENTRIES", "SITE_MASKS", "site_mask", "resolve_sites",
+           "effects", "carried_values"]
+
+#: Largest number of cells (individuals x sites) of one decoded block.
+MAX_BLOCK_CELLS = 2 ** 22
+#: Largest site-by-site matrix a function will build (``D_matrix``).
+MAX_MATRIX_ENTRIES = 40_000
+
+
+# -- the source's genomes ----------------------------------------------------------------------
+
+def _pop(ctx, what: str):
+    if ctx.pop is None:
+        raise MissingDataError(f"{what} needs genotypes: a bare Pedigree has none")
+    return ctx.pop
+
+
+def p0(ctx) -> np.ndarray:
+    """The reference allele frequencies of every site (``pop.p0``)."""
+    return np.asarray(_pop(ctx, "the reference frequency").p0, dtype=np.float64)
+
+
+def effects(ctx, trait) -> tuple[np.ndarray, np.ndarray]:
+    """``(sites, b)``: the per-allele effects of ``g`` of ``trait`` (sorted sites)."""
+    from ..traits.truth import additive_effects
+
+    t = ctx.trait(trait)
+    return ctx.cached(("effects_g", t), lambda: additive_effects(_pop(ctx, "effects").architecture, t))
+
+
+def _beta_full(ctx, trait) -> np.ndarray:
+    t = ctx.trait(trait)
+
+    def build():
+        sites, b = effects(ctx, t)
+        out = np.zeros(p0(ctx).size)
+        out[sites] = b
+        return out
+
+    return ctx.population_column(("beta_full", t), build)
+
+
+def _decode(ctx, ids: np.ndarray, sites: np.ndarray, what: str) -> np.ndarray:
+    """``(n, w)`` dosages or ``(n, 2, w)`` alleles, as float64, of ``ids`` at ``sites``."""
+    ids = np.asarray(ids, dtype=np.int64)
+    pop = _pop(ctx, what)
+    if ids.size == 0 or sites.size == 0:
+        return np.zeros((ids.size, sites.size) if what == "genotypes" else (ids.size, 2, sites.size))
+    pop.require_genotypes(ids, what)
+    rd = ctx.cached(("reader", ids.tobytes()), lambda: pop.genome.reader(ids))
+    out = rd.genotypes(sites) if what == "genotypes" else rd.haplotypes(sites)
+    return out.astype(np.float64)
+
+
+def _width(n_rows: int) -> int:
+    return int(max(1, min(4096, MAX_BLOCK_CELLS // max(1, n_rows))))
+
+
+def _stream(ctx, ids: np.ndarray, sites: np.ndarray, what: str):
+    """Yield ``(slice into sites, block)`` over ``sites`` in blocks sized by `MAX_BLOCK_CELLS`."""
+    w = _width(ids.size * (2 if what == "haplotypes" else 1))
+    for a in range(0, sites.size, w):
+        yield slice(a, a + w), _decode(ctx, ids, sites[a:a + w], what)
+
+
+# -- site sets ---------------------------------------------------------------------------------
+
+#: Named site masks: ``name -> fn(ctx, trait, options) -> (M,) bool``.
+SITE_MASKS: dict[str, Callable] = {}
+
+
+def site_mask(name: str):
+    """Register a named mask of sites for ``sites=<name>`` (``fn(ctx, trait, options) -> bool (M,)``)."""
+    def deco(fn):
+        if name in SITE_MASKS:
+            raise ValueError(f"site mask {name!r} is already registered")
+        SITE_MASKS[name] = fn
+        return fn
+    return deco
+
+
+@site_mask("all")
+def _mask_all(ctx, trait, options):
+    return np.ones(p0(ctx).size, dtype=bool)
+
+
+@site_mask("causal")
+def _mask_causal(ctx, trait, options):
+    return _beta_full(ctx, trait) != 0
+
+
+@site_mask("noncausal")
+def _mask_noncausal(ctx, trait, options):
+    return _beta_full(ctx, trait) == 0
+
+
+@site_mask("polymorphic")
+def _mask_polymorphic(ctx, trait, options):
+    p = p0(ctx)
+    return (p > 0) & (p < 1)
+
+
+def is_sample(spec) -> bool:
+    return isinstance(spec, str) and spec.startswith("sample(")
+
+
+def resolve_sites(ctx, trait, spec, options) -> np.ndarray:
+    """The sorted global site indices a ``sites`` option names (default every site)."""
+    spec = "all" if spec is None else spec
+    key = ("sites", repr(spec), trait, int(options.get("seed_key", 0)))
+
+    def build():
+        M = p0(ctx).size
+        if isinstance(spec, (list, tuple, np.ndarray)):
+            idx = np.unique(np.asarray(spec, dtype=np.int64))
+            if idx.size and (idx[0] < 0 or idx[-1] >= M):
+                raise IndexError(f"site index out of range [0, {M})")
+            return idx
+        if is_sample(spec):
+            n = int(spec[len("sample("):-1])
+            if n > M:
+                raise ValueError(f"sites={spec} asks for more sites than the {M} there are")
+            rng = ctx.stream("quantities:sites", int(options.get("seed_key", 0)))
+            return np.sort(rng.choice(M, size=n, replace=False)).astype(np.int64)
+        if spec not in SITE_MASKS:
+            raise ValueError(f"unknown sites {spec!r}: all, causal, noncausal, polymorphic, "
+                             f"sample(n), a list of sites or a registered mask ({sorted(SITE_MASKS)})")
+        t = trait if spec in ("causal", "noncausal") else None
+        return np.flatnonzero(SITE_MASKS[spec](ctx, t, options)).astype(np.int64)
+
+    return ctx.cached(key, build)
+
+
+# -- genotype variables (individual and site) --------------------------------------------------
+
+def _std(ctx, sites) -> tuple[np.ndarray, np.ndarray]:
+    """``(p, 1/sqrt(2 p q))`` at ``sites``; the scale is 0 where ``p`` is not in (0, 1)."""
+    p = p0(ctx)[sites]
+    het = 2.0 * p * (1.0 - p)
+    scale = np.divide(1.0, np.sqrt(het), out=np.zeros_like(het), where=het > 0)
+    return p, scale
+
+
+def _genotype(name, what, doc, centered=0, standardized=False, parent=None):
+    """Register one genotype-level variable. ``centered`` is the number of reference
+    frequencies subtracted (``G`` 0, an allele 1, a genotype 2 in ``x``)."""
+    def fn(ctx, trait, ids, sites, options):
+        raw = _decode(ctx, ids, sites, what)
+        if what == "haplotypes":
+            raw = raw[:, parent, :]
+        out = raw
+        p, scale = _std(ctx, sites)
+        if centered:
+            out = out - centered * p
+        if standardized:
+            out = out * scale
+        return out
+
+    fn.__doc__ = doc
+    variable(name, unit="genotype", needs=("haplotypes" if what == "haplotypes" else "genotypes",))(fn)
+
+
+_genotype("G", "genotypes", "The genotype: the alternate-allele count (0, 1, 2).")
+_genotype("x", "genotypes", "The genotype centered at the reference frequency, ``G - 2 p``.", centered=2)
+_genotype("x_std", "genotypes", "``x / sqrt(2 p q)`` at the reference frequency (0 where p is not in "
+          "(0, 1)); psgw's standardized genotype.", centered=2, standardized=True)
+_genotype("G_m", "haplotypes", "The maternal allele (0 or 1).", parent=0)
+_genotype("G_p", "haplotypes", "The paternal allele (0 or 1).", parent=1)
+_genotype("x_m", "haplotypes", "The maternal allele centered at the reference frequency, ``G_m - p``.",
+          centered=1, parent=0)
+_genotype("x_p", "haplotypes", "The paternal allele centered at the reference frequency, ``G_p - p``.",
+          centered=1, parent=1)
+_genotype("x_m_std", "haplotypes", "``x_m / sqrt(2 p q)``.", centered=1, standardized=True, parent=0)
+_genotype("x_p_std", "haplotypes", "``x_p / sqrt(2 p q)``.", centered=1, standardized=True, parent=1)
+
+
+# -- transmission accessors as genotype variables (quantities.transmission) -------------------------
+
+def _transmission_variable(name: str, acc, needs: tuple[str, ...]):
+    def fn(ctx, trait, ids, sites, options):
+        pop = _pop(ctx, name)
+        store = pop.genome
+        base = int(options.get("base_generation") or 0)
+        ids = np.asarray(ids, dtype=np.int64)
+        out = np.full((ids.size, sites.size), np.nan)
+        ok = store.generation_of(ids) > 0 if name != "f_site" else np.ones(ids.size, dtype=bool)
+        if ok.any():
+            pop.require_genotypes(ids[ok], name)
+            if name != "f_site":
+                mo, fa = store.parents(ids[ok])
+                pop.require_genotypes(np.concatenate([mo, fa]), f"{name} (the parents' genotypes)")
+            out[ok] = np.asarray(acc(store, ids[ok], sites, base), dtype=np.float64)
+        return out                                     # NaN rows (founders) must be dropped by where=
+
+    fn.__doc__ = (f"Per-site ``{name}`` in psgw's coding (see `quantities.transmission`); NaN for "
+                  "individuals without recorded parents (use ``where=generation > 0``).")
+    variable(name, unit="genotype", needs=needs)(fn)
+
+
+def _register_transmission() -> None:
+    from .transmission import SITE_ACCESSORS
+
+    for name, acc in SITE_ACCESSORS.items():
+        _transmission_variable(name, acc, ("origin",) if name == "f_site" else ("transmission",))
+
+
+_register_transmission()
+
+
+# -- individual variables: the value carried by each haplotype -----------------------------------
+
+def carried_values(ctx, trait, ids) -> np.ndarray:
+    """``(n, 2)``: ``h_m`` and ``h_p``, ``sum_k beta_k (G_k^(u) - p_k)`` over the sites of ``g``."""
+    ids = np.asarray(ids, dtype=np.int64)
+    t = ctx.trait(trait)
+
+    def build():
+        sites, b = effects(ctx, t)
+        p = p0(ctx)[sites]
+        h = np.zeros((ids.size, 2))
+        for sl, hap in _stream(ctx, ids, sites, "haplotypes"):
+            h += np.einsum("nuw,w->nu", hap - p[sl], b[sl])
+        return h
+
+    return ctx.cached(("h", t, ids.tobytes()), build)
+
+
+@variable("h_m", needs=("haplotypes", "effects"), per_trait=True)
+def _var_h_m(ctx, trait, ids, options):
+    """The genetic value carried by the maternal haplotype: ``g = h_m + h_p``."""
+    return carried_values(ctx, trait, ids)[:, 0]
+
+
+@variable("h_p", needs=("haplotypes", "effects"), per_trait=True)
+def _var_h_p(ctx, trait, ids, options):
+    """The genetic value carried by the paternal haplotype: ``g = h_m + h_p``."""
+    return carried_values(ctx, trait, ids)[:, 1]
+
+
+# -- the pair variable A -----------------------------------------------------------------------
+
+@variable("A", unit="pair", needs=("genotypes",))
+def _var_A(ctx, a, b, relation, options):
+    """Genotypic similarity ``A_ij = (1/M) sum_k x_std_ik x_std_jk`` at the reference frequency,
+    over the ``sites`` option (default all) that have ``p`` in (0, 1) (``M`` of them)."""
+    trait = options.get("trait")
+    sites = resolve_sites(ctx, trait, options.get("sites"), options)
+    p = p0(ctx)[sites]
+    sites = sites[(p > 0) & (p < 1)]
+    if sites.size == 0:
+        raise ValueError("A: no site with a reference frequency in (0, 1) among the chosen sites")
+
+    def build():
+        u = np.unique(np.concatenate([a, b]))
+        ia, ib = np.searchsorted(u, a), np.searchsorted(u, b)
+        out = np.zeros(a.size)
+        w = max(1, min(_width(u.size), MAX_BLOCK_CELLS // max(1, a.size)))
+        for s0 in range(0, sites.size, w):
+            sb = sites[s0:s0 + w]
+            pb, scale = _std(ctx, sb)
+            X = (_decode(ctx, u, sb, "genotypes") - 2.0 * pb) * scale
+            out += np.einsum("ij,ij->i", X[ia], X[ib])
+        return out / sites.size
+
+    return ctx.cached(("A", a.tobytes(), b.tobytes(), sites.tobytes()), build)
+
+
+# -- site variables ------------------------------------------------------------------------------
+
+@variable("site", unit="site", exact=True)
+def _site_index(ctx, trait, sites, options):
+    """The global index of the site."""
+    return sites.astype(np.float64)
+
+
+@variable("p", unit="site", exact=True)
+def _site_p(ctx, trait, sites, options):
+    """The reference allele frequency ``p_k`` (the realized founder frequency, ``pop.p0``)."""
+    return p0(ctx)[sites]
+
+
+@variable("q", unit="site", exact=True)
+def _site_q(ctx, trait, sites, options):
+    """``1 - p``."""
+    return 1.0 - p0(ctx)[sites]
+
+
+@variable("beta", unit="site", needs=("effects",), exact=True, per_trait=True)
+def _site_beta(ctx, trait, sites, options):
+    """The effect of ``g`` per centered genotype, psgw's ``beta_k`` (0 at non-causal sites)."""
+    return _beta_full(ctx, trait)[sites]
+
+
+@variable("beta_std", unit="site", needs=("effects",), exact=True, per_trait=True)
+def _site_beta_std(ctx, trait, sites, options):
+    """``beta sqrt(2 p q)`` at the reference frequency, psgw's standardized effect."""
+    p = p0(ctx)[sites]
+    return _beta_full(ctx, trait)[sites] * np.sqrt(2.0 * p * (1.0 - p))
+
+
+@variable("is_causal", unit="site", needs=("effects",), exact=True, per_trait=True)
+def _site_is_causal(ctx, trait, sites, options):
+    """1 where ``beta`` is not 0, else 0."""
+    return (_beta_full(ctx, trait)[sites] != 0).astype(np.float64)
+
+
+def _cohort_site(name, *, needs, per_trait=False, doc):
+    """Register a cohort-level site variable, cached per (trait, sites) on the context."""
+    def deco(fn):
+        def wrapped(ctx, trait, sites, options):
+            return ctx.cached(("site_var", name, trait, sites.tobytes()),
+                              lambda: fn(ctx, trait, sites, options))
+
+        wrapped.__doc__ = doc
+        variable(name, unit="site", needs=needs, per_trait=per_trait)(wrapped)
+        return fn
+    return deco
+
+
+@_cohort_site("p_now", needs=("genotypes",), doc="The allele frequency realized in the cohort.")
+def _p_now(ctx, trait, sites, options):
+    ids = ctx.ids
+    if ids.size == 0:
+        raise ValueError("p_now needs a non-empty cohort")
+    out = np.empty(sites.size)
+    for sl, g in _stream(ctx, ids, sites, "genotypes"):
+        out[sl] = g.sum(axis=0) / (2.0 * ids.size)
+    return out
+
+
+def _centered(x: np.ndarray) -> np.ndarray:
+    return x - x.mean(axis=0)
+
+
+def _alleles_pass(ctx, trait, sites, kind: str, options) -> np.ndarray:
+    """One pass over the cohort's haplotypes at ``sites`` computing ``kind`` (see below)."""
+    ids = ctx.ids
+    n = ids.size
+    if n == 0:
+        raise ValueError("this variable needs a non-empty cohort")
+    h = hc = None
+    if kind in ("D_gametic_beta", "D_nongametic_beta"):
+        h = carried_values(ctx, trait, ids)
+        hc = h - h.mean(axis=0)
+    y = None
+    if kind.startswith("gamma"):
+        y = resolve_individual(ctx, "y", ctx.trait(trait), ids, options)
+        y = y - y.mean()
+    out = np.empty(sites.size)
+    for sl, hap in _stream(ctx, ids, sites, "haplotypes"):
+        mc, pc = _centered(hap[:, 0, :]), _centered(hap[:, 1, :])
+        if kind == "D_gametic":
+            out[sl] = 0.5 * ((mc * mc).mean(0) + (pc * pc).mean(0))
+        elif kind == "D_nongametic":
+            out[sl] = (mc * pc).mean(0)
+        elif kind == "D_gametic_beta":
+            out[sl] = 0.5 * ((mc * hc[:, :1]).mean(0) + (pc * hc[:, 1:]).mean(0))
+        elif kind == "D_nongametic_beta":
+            out[sl] = 0.5 * ((mc * hc[:, 1:]).mean(0) + (pc * hc[:, :1]).mean(0))
+        else:
+            cov_m, cov_p = (mc * y[:, None]).mean(0), (pc * y[:, None]).mean(0)
+            var_m, var_p = (mc * mc).mean(0), (pc * pc).mean(0)
+            num, den = {"gamma": (cov_m + cov_p, var_m + var_p), "gamma_m": (cov_m, var_m),
+                        "gamma_p": (cov_p, var_p)}[kind]
+            out[sl] = np.divide(num, den, out=np.full(num.shape, np.nan), where=den > 0)
+    return out
+
+
+for _name, _needs, _traited, _doc in (
+        ("D_gametic", ("haplotypes",), False,
+         "Gametic disequilibrium on the diagonal, ``D_kk = Var[x^(u)_k]`` (averaged over u)."),
+        ("D_nongametic", ("haplotypes",), False,
+         "Hardy-Weinberg (non-gametic) disequilibrium on the diagonal, ``D_k/k = Cov[x^(m)_k, x^(p)_k]``."),
+        ("D_gametic_beta", ("haplotypes", "effects"), True,
+         "Reduced gametic form ``sum_l beta_l D_kl = Cov[x^(u)_k, h_u]`` (averaged over u)."),
+        ("D_nongametic_beta", ("haplotypes", "effects"), True,
+         "Reduced non-gametic form ``sum_l beta_l D_k/l``: ``Cov[x_m_k, h_p]`` and ``Cov[x_p_k, h_m]`` "
+         "averaged (the two are equal under exchangeability of m and p)."),
+        ("gamma", ("haplotypes", "values"), True,
+         "Allelic marginal effect size, ``Cov[x^(u)_k, y] / Var[x^(u)_k]`` pooled over u: "
+         "``(Cov_m + Cov_p) / (Var_m + Var_p)`` (NaN where the allele does not vary)."),
+        ("gamma_m", ("haplotypes", "values"), True, "``gamma`` of the maternal allele alone."),
+        ("gamma_p", ("haplotypes", "values"), True, "``gamma`` of the paternal allele alone.")):
+    def _make(kind):
+        def fn(ctx, trait, sites, options):
+            return _alleles_pass(ctx, trait, sites, kind, options)
+        return fn
+    _cohort_site(_name, needs=_needs, per_trait=_traited, doc=_doc)(_make(_name))
+
+
+def _ld_rows(ctx, rows: np.ndarray) -> np.ndarray:
+    """``sum_k' r^2_kk'`` for each site ``k`` in ``rows`` over every site ``k'``, with ``r`` the
+    correlation of dosages over the cohort (sites that do not vary contribute 0)."""
+    ids = ctx.ids
+    n = ids.size
+    if n < 2:
+        raise ValueError("ld_score needs at least two individuals")
+    M = p0(ctx).size
+    allsites = np.arange(M, dtype=np.int64)
+    mean, sd = np.empty(M), np.empty(M)
+    for sl, g in _stream(ctx, ids, allsites, "genotypes"):
+        mean[sl], sd[sl] = g.mean(axis=0), g.std(axis=0)
+
+    def z(block, sl):
+        c = block - mean[sl]
+        return np.divide(c, sd[sl], out=np.zeros_like(c), where=sd[sl] > 0)
+
+    out = np.zeros(rows.size)
+    wr = max(1, min(rows.size, MAX_BLOCK_CELLS // max(1, n)))
+    for r0 in range(0, rows.size, wr):
+        rb = rows[r0:r0 + wr]
+        Zr = z(_decode(ctx, ids, rb, "genotypes"), rb)
+        for sl, g in _stream(ctx, ids, allsites, "genotypes"):
+            R = Zr.T @ z(g, sl) / n
+            out[r0:r0 + wr] += (R * R).sum(axis=1)
+    return out
+
+
+@_cohort_site("ld_score", needs=("genotypes",),
+              doc="The LD score ``sum_k' Corr[x_k, x_k']^2`` over every site (the site itself "
+                  "included), from the cohort's dosages; the rows are the chosen ``sites``.")
+def _ld_score(ctx, trait, sites, options):
+    return _ld_rows(ctx, sites)
+
+
+# -- registered functions ----------------------------------------------------------------------
+
+@quantity("M_e", needs=("effects",))
+def effective_n_variants(ctx, args, *, trait=None):
+    """``(sum beta_std^2)^2 / sum beta_std^4`` over the causal sites of ``g`` (psgw ``eq:Me-def``),
+    standardized at the reference frequencies: a ratio of two sums, so not one statistic."""
+    from .evaluate import evaluate
+
+    extra = {} if trait is None else {"trait": trait}
+    reqs = [{"stat": "sum", "args": [f"beta_std**{k}"], "over": "sites", "sites": "causal", **extra}
+            for k in (2, 4)]
+    s2, s4 = evaluate(ctx.pop, None, reqs, context=ctx)
+    value = s2.value ** 2 / s4.value if s4.value else math.nan
+    return Estimate(float(value), 0.0, "exact", s2.n_units)
+
+
+@quantity("mean_ld_score", needs=("genotypes",), cost="heavy")
+def mean_ld_score(ctx, args, *, sites=None, seed_key=0, trait=None):
+    """The mean LD score ``(1/M) sum_k sum_k' Corr[x_k, x_k']^2`` over all pairs of sites
+    (psgw ``\\bar\\ell``, inventory G12), where ``k`` runs over ``sites`` (default all; with
+    ``sites=sample(n)`` an unbiased estimate of the genome-wide value) and ``k'`` over every
+    site. Realized correlations: each ``r^2`` carries the usual 1/n bias."""
+    s = resolve_sites(ctx, trait, sites, {"seed_key": seed_key})
+    ell = ctx.cached(("site_var", "ld_score", None, s.tobytes()), lambda: _ld_rows(ctx, s))
+    return Estimate(float(ell.mean()), None, "none", int(ctx.ids.size))
+
+
+@quantity("D_matrix", needs=("haplotypes",), index="site_pair")
+def d_matrix(ctx, args, *, kind="gametic", sites=None, seed_key=0, trait=None):
+    """The disequilibrium matrix on ``sites``: ``kind=gametic`` is ``D_kl = Cov[x^(u)_k, x^(u)_l]``
+    (averaged over u), ``kind=nongametic`` is ``D_k/l`` (``Cov[x_m_k, x_p_l]`` and
+    ``Cov[x_p_k, x_m_l]`` averaged; their equality is exchangeability of m and p). One entry per
+    pair ``k <= l`` labeled ``"k,l"`` (global site indices). Refuses to build more than
+    `MAX_MATRIX_ENTRIES` entries: use ``sites=sample(n)`` or the reduced forms ``D_*_beta``."""
+    if kind not in ("gametic", "nongametic"):
+        raise ValueError(f"kind is gametic or nongametic, got {kind!r}")
+    s = resolve_sites(ctx, trait, sites, {"seed_key": seed_key})
+    if s.size * s.size > MAX_MATRIX_ENTRIES:
+        raise ValueError(f"D_matrix on {s.size} sites would build {s.size * s.size} entries, over the "
+                         f"limit of {MAX_MATRIX_ENTRIES}: use sites=sample(n) or a reduced form "
+                         "(D_gametic_beta, D_nongametic_beta)")
+    ids = ctx.ids
+    n = ids.size
+    hap = _decode(ctx, ids, s, "haplotypes")
+    mc, pc = _centered(hap[:, 0, :]), _centered(hap[:, 1, :])
+    if kind == "gametic":
+        D = 0.5 * (mc.T @ mc + pc.T @ pc) / n
+    else:
+        C = mc.T @ pc / n
+        D = 0.5 * (C + C.T)
+    return {f"{s[k]},{s[l]}": Estimate(float(D[k, l]), None, "none", int(n))
+            for k in range(s.size) for l in range(k, s.size)}
+
+
+# -- statistics over sites -----------------------------------------------------------------------
+
+def _site_refs_value(ctx, ref, sites, opts, cache):
+    """Values of the site variable ``ref`` at ``sites`` (computed once per request)."""
+    v = VARIABLES.get(ref.name)
+    if v is None or v.unit != "site":
+        raise ValueError(f"{ref.text()}: over=sites takes site variables only "
+                         f"({', '.join(n for n, x in VARIABLES.items() if x.unit == 'site')})")
+    if ref.role is not None:
+        raise ValueError(f"{ref.text()}: site variables have no role")
+    trait = ref.trait if ref.trait is not None else opts.get("trait")
+    t = ctx.trait(trait) if v.per_trait else None
+    key = (ref.name, t)
+    if key not in cache:
+        cache[key] = np.asarray(v.fn(ctx, t, sites, opts), dtype=np.float64)
+    return cache[key]
+
+
+def over_sites(ctx, stat, args, where, by, opts, out_labels, p):
+    """Statistic ``stat`` of site-level expressions with the sites as units (``over=sites``).
+
+    Returns ``(levels, rows)``: the index levels and ``(labels, Estimate)`` rows."""
+    if opts["over"] != "sites":
+        raise ValueError(f"over is 'sites', got {opts['over']!r}")
+    for k in ("pairs", "members", "symmetrize", "n_pairs", "depth"):
+        if k in opts:
+            raise ValueError(f"option {k!r} does not apply to over=sites")
+    sites = resolve_sites(ctx, opts.get("trait"), opts.get("sites"), opts)
+    m = sites.size
+    cache: dict = {}
+
+    def res(ref):
+        return _site_refs_value(ctx, ref, sites, opts, cache)
+
+    Z = (np.column_stack([np.broadcast_to(a.evaluate(res), (m,)) for a in args])
+         if args else np.zeros((m, 0)))
+    keep = np.ones(m, dtype=bool) if where is None else np.broadcast_to(where.evaluate(res), (m,)) != 0
+    refs = [r for e in (*args, *[x for x in (where, by) if x is not None]) for r in e.refs]
+    if "se" in opts:
+        method = opts["se"]
+    elif is_sample(opts.get("sites")):
+        method = "analytic"
+    elif refs and all(VARIABLES[r.name].exact for r in refs):
+        method = "exact"
+    else:
+        method = "none"
+    if by is not None:
+        by_vals = np.broadcast_to(by.evaluate(res), (m,))
+        groups = [(_label(v), keep & (by_vals == v)) for v in np.unique(by_vals[keep])]
+    else:
+        groups = [(None, keep)]
+    rows = []
+    for label, sel in groups:
+        vals, ses, meth, G = compute(stat, Z[sel], se_method=method, p=p)
+        for k in range(vals.size):
+            lab = ((label,) if by is not None else ()) + ((out_labels[k],) if out_labels else ())
+            rows.append((lab, Estimate(float(vals[k]), float(ses[k]), meth, int(sel.sum()), G)))
+    return ([by.text] if by is not None else []) + (["coefficient"] if out_labels else []), rows
+
+
+def _label(x):
+    return int(x) if float(x).is_integer() else float(x)
+
+
+def by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p, out_labels, prefix):
+    """Statistic ``stat`` of a frame's rows (individuals or pairs) once per site of ``sites``.
+
+    ``frame`` is the evaluator's built frame (rows, roles, jackknife groups); returns the
+    ``(labels, Estimate)`` rows, the site's global index being the label at the ``site`` level."""
+    n = frame.n_rows
+    trait_opt = opts.get("trait")
+    sites = resolve_sites(ctx, trait_opt, opts.get("sites"), opts)
+    full: dict = {}
+
+    def ids_of(ref):
+        if frame.units.kind == "pair":
+            if ref.role not in ("i", "j"):
+                raise ValueError(f"in a pair statistic {ref.text()} needs a role: [i] or [j]")
+            return frame.A if ref.role == "i" else frame.B
+        if ref.role in ("i", "j"):
+            raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
+        return frame.roles[ref.role]
+
+    rows = []
+    for a0 in range(0, sites.size, _width(n)):
+        sb = sites[a0:a0 + _width(n)]
+        w = sb.size
+        blk: dict = {}
+
+        def res(ref):
+            if ref in blk:
+                return blk[ref]
+            v = VARIABLES.get(ref.name)
+            tr = ref.trait if ref.trait is not None else trait_opt
+            if v is not None and v.unit == "genotype":
+                t = ctx.trait(tr) if v.per_trait else None
+                out = np.asarray(v.fn(ctx, t, ids_of(ref), sb, opts), dtype=np.float64)
+            elif v is not None and v.unit == "site":
+                if ref.role is not None:
+                    raise ValueError(f"{ref.text()}: site variables have no role")
+                out = _site_refs_value(ctx, ref, sites, opts, full)[a0:a0 + w][None, :]
+            else:
+                out = np.asarray(frame.resolve(ref), dtype=np.float64)[:, None]
+            blk[ref] = out
+            return out
+
+        Zs = [np.broadcast_to(a.evaluate(res), (n, w)) for a in args]
+        keep = (np.ones((n, w), dtype=bool) if where is None
+                else np.broadcast_to(where.evaluate(res), (n, w)) != 0)
+        for j in range(w):
+            sel = keep[:, j]
+            Zj = np.column_stack([z[sel, j] for z in Zs]) if Zs else np.zeros((int(sel.sum()), 0))
+            vals, ses, meth, G = compute(stat, Zj, se_method=method, groups=frame.groups[sel], p=p)
+            if frame.doubled and stat in ("count", "sum"):
+                vals, ses = vals / 2.0, ses / 2.0
+            n_units = int(np.unique(frame.unit_id[sel]).size)
+            for k in range(vals.size):
+                lab = prefix + (int(sb[j]),) + ((out_labels[k],) if out_labels else ())
+                rows.append((lab, Estimate(float(vals[k]), float(ses[k]), meth, n_units, G)))
+    return rows

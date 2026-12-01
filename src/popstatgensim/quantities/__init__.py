@@ -18,11 +18,12 @@ Modules: `grammar` (text and dict forms: `parse`, `format`, `canonical`), `varia
 variable registry, `variable`), `units` (index sets and relations), `statistics` (values and
 standard errors), `registry` (registered functions, `quantity`), `context`
 (`QuantityContext`), `estimators` (estimators as heavy quantities and the records they share),
-`evaluate` (`evaluate`, `measure`, `values`, `needs`), `bundles` (the named
-bundles that replace ``cohort.measure``'s measuring functions).
+`evaluate` (`evaluate`, `measure`, `values`, `needs`), `site` (site-level variables,
+``by=site``, ``over=sites``, ``sites=``), `bundles` (the named bundles that replace
+``cohort.measure``'s measuring functions).
 """
 
-from . import bundles, estimators, transmission
+from . import bundles, estimators, site, transmission
 from .context import QuantityContext
 from .evaluate import evaluate, measure, needs, values
 from .grammar import STATISTICS, canonical, format, parse
@@ -31,4 +32,4 @@ from .variables import VARIABLES, variable, variable_names
 
 __all__ = ["QuantityContext", "evaluate", "measure", "needs", "values", "parse", "format",
            "canonical", "STATISTICS", "FUNCTIONS", "VARIABLES", "quantity", "variable", "variable_names",
-           "bundles", "estimators", "transmission"]
+           "bundles", "estimators", "site", "transmission"]
