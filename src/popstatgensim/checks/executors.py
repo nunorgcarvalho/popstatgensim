@@ -187,7 +187,14 @@ class LocalExecutor:
 # -- simmgr: sheets out, result rows in ------------------------------------------------------------
 
 RESULT_SCHEMA = "simmgr.result/1"
-_STUDY_KEYS = ("population", "draws", "redraw", "cohorts", "records", "measurements")
+# in the order a set overrides them: simmgr completes the partial study after each override, so the
+# redraw is set before the draws that need it (``draws.founders`` without ``redraw: [founders]``
+# is refused) and the cohorts before the records on them
+_STUDY_KEYS = ("population", "redraw", "draws", "cohorts", "records", "measurements")
+# ``exports`` is optional in a complete spec (absent when empty). ``redraw_traits`` is derived by
+# `complete` from ``redraw`` and the traits, so a set need not carry it: completing the set's
+# overrides gives it back.
+_OPTIONAL_KEYS = ("exports",)
 
 
 class SimmgrExecutorError(ValueError):
@@ -267,12 +274,20 @@ class SimmgrExecutor:
             if s.get("digest") not in (None, digest(spec)):
                 raise SimmgrExecutorError(f"study {s['digest']}: its spec completes to another "
                                           "digest; make the requirements again")
-            if set(spec) - {"schema", "tool", *_STUDY_KEYS}:
+            if set(spec) - {"schema", "tool", "redraw_traits", *_STUDY_KEYS, *_OPTIONAL_KEYS}:
                 raise SimmgrExecutorError("a study with fields beyond population, draws, redraw, "
-                                          "cohorts, records and measurements cannot be a set of a sheet")
+                                          "cohorts, records, measurements and exports cannot be a "
+                                          "set of a sheet")
             sets.append({"name": digest(spec), "description": _roles_text(s.get("roles")),
                          "override": {k: spec[k] for k in _STUDY_KEYS}, "_spec": spec})
-        base = sets[0]["_spec"]
+        # simmgr overrides only paths the completed base has, so when any study has an optional
+        # section the base is such a study and the other sets override it to empty
+        base = next((st["_spec"] for st in sets if any(k in st["_spec"] for k in _OPTIONAL_KEYS)),
+                    sets[0]["_spec"])
+        for st in sets:
+            for k in _OPTIONAL_KEYS:
+                if k in base:
+                    st["override"][k] = st["_spec"].get(k, [])
         for st in sets:
             del st["_spec"]
         plan = (requirements.get("plan") or "")[:12]
