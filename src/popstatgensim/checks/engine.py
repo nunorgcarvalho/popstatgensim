@@ -677,6 +677,9 @@ class Engine:
         try:
             chk.lhs = _tree(lhs, f"{chk.key}.lhs")
             chk.rhs = _tree(rhs, f"{chk.key}.rhs")
+            # a symbol that defines itself for psgs only (`psgs: {define: ...}`) is read as its definition
+            chk.lhs = self.plan.substitute_for("psgs", chk.lhs)
+            chk.rhs = self.plan.substitute_for("psgs", chk.rhs)
         except (ex.ExprError, EngineError) as e:
             chk.problem = _Verdict("error", f"cannot read the sides: {e}")
             return

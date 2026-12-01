@@ -156,13 +156,13 @@ def test_claims_are_trees_and_sums_over_sites_have_null_bounds(plan_dict):
 
 
 def test_symbols_carry_bindings_and_size_of(plan_dict):
-    syms = {(s["id"], s["tex"]): s for s in plan_dict["symbols"]}
-    m = syms[("M", "M")]
-    assert m["size_of"] == "site"
-    va = syms[("V_A", "\\VAt")]
+    syms = {s["id"]: s for s in plan_dict["symbols"]}
+    assert len(syms) == len(plan_dict["symbols"])               # one entry per id
+    assert syms["M"]["size_of"] == "site" and syms["M"]["tex"] == ["M"]
+    va = syms["V_A"]
     assert va["bindings"] == {"psgs": "var(g)", "pathmgr": {"symbol": "V_A", "generation": "t"}}
-    assert syms[("rho_y", "\\rho_y")]["bindings"]["spec"].startswith("population.schedule")
-    assert sum(1 for s in plan_dict["symbols"] if s["id"] == "V_A") == 2
+    assert "\\VAt" in va["tex"] and len(va["tex"]) == 2           # both templates of the id
+    assert syms["rho_y"]["bindings"]["spec"].startswith("population.schedule")
 
 
 def test_structural_verdicts_of_the_fixture_scenarios(plan_dict):

@@ -1022,3 +1022,130 @@ def test_decided_by_defaults_and_is_carried_into_the_plan():
     with_pred["decided_by"] = "both"
     with pytest.raises(CompileError):
         compile_plan(t, tex(), **EVAL)
+
+
+# -- one symbol entry per id, per-tool define, pair-indexed relation templates, slot-typed letters ----
+
+def test_the_plan_has_one_symbol_entry_per_id_with_a_list_of_templates():
+    t = _with_symbols(translation(),
+                      {"tex": ['W_{k}', 'W_{k}^{\\prime}'], "id": "W", "indices": {"k": "site"}, "psgs": "beta"},
+                      {"tex": 'W^{\\circ}_{l}', "id": "W", "indices": {"l": "site"}, "psgs": "beta"})
+    d = compile_plan(t, tex(), **EVAL)
+    entries = [s for s in d["symbols"] if s["id"] == "W"]
+    assert len(entries) == 1
+    assert entries[0]["tex"] == ['W_{k}', 'W_{k}^{\\prime}', 'W^{\\circ}_{l}']
+    assert entries[0]["indices"] == {"k": "site", "l": "site"}
+    assert len({s["id"] for s in d["symbols"]}) == len(d["symbols"])
+    assert Plan.from_dict(d).to_dict()["symbols"] == d["symbols"]
+
+
+def test_a_letter_has_one_type_per_symbol_and_entries_of_an_id_agree_on_bindings():
+    t = _with_symbols(translation(),
+                      {"tex": 'W_{k}', "id": "W", "indices": {"k": "site"}},
+                      {"tex": 'W^{\\circ}_{k}', "id": "W", "indices": {"k": "individual"}})
+    assert any("index letter k" in f.message or "placeholder k" in f.message for f in sync(t, tex()).errors)
+    with pytest.raises(CompileError, match="k"):
+        compile_plan(t, tex(), **EVAL)
+    t = _with_symbols(translation(), {"tex": 'W', "id": "W", "psgs": "beta"},
+                      {"tex": 'W^{\\circ}', "id": "W", "psgs": "p"})
+    with pytest.raises(CompileError, match="disagree on `psgs`"):
+        compile_plan(t, tex(), **EVAL)
+
+
+def test_an_older_plan_with_one_entry_per_template_is_merged_when_read():
+    d = compile_plan(translation(), tex(), **EVAL)
+    d = copy.deepcopy(d)
+    va = next(s for s in d["symbols"] if s["id"] == "V_A")
+    d["symbols"].append({**va, "tex": "V_A^{\\star}"})
+    va["tex"] = "V_A^{(t)}"
+    p = Plan.from_dict(d)
+    assert [s.tex for s in p.symbols if s.id == "V_A"] == [["V_A^{(t)}", "V_A^{\\star}"]]
+
+
+def test_a_tool_binding_may_define_a_symbol_for_that_tool_only():
+    t = _with_symbols(translation(), _h_symbol(psgs="var(g)", pathmgr={"define": r'\frac{V_A^{(t)}}{V_Y^{(t)}}'}))
+    c = claim(t, "eq:vy")
+    c["lhs"], c["rhs"] = r'H^{(t+1)}', r'\frac{V_A^{(t+1)}}{V_Y^{(t+1)}}'
+    d = compile_plan(t, _h_tex(), **EVAL)
+    lhs = items(d)["eq:vy"]["lhs"]
+    assert lhs["type"] == "sym" and lhs["name"] == "H"               # the shared tree keeps the symbol
+    h = next(s for s in d["symbols"] if s["id"] == "H")
+    assert h["bindings"]["psgs"] == "var(g)"                          # psgs keeps its own binding
+    pm = h["bindings"]["pathmgr"]["define"]
+    assert pm["source"] == r'\frac{V_A^{(t)}}{V_Y^{(t)}}' and ex.from_json(pm["tree"]).op == "div"
+    plan = Plan.from_dict(d)
+    sub = plan.substitute_for("pathmgr", ex.from_json(lhs))
+    assert sub.op == "div"
+    assert [(a.name, dict(a.indices)) for a in sub.args] == [("V_A", {"t": "t+1"}), ("V_Y", {"t": "t+1"})]
+    assert plan.substitute_for("psgs", ex.from_json(lhs)).name == "H"       # not defined for psgs
+
+
+def test_tool_defines_chain_through_other_definitions_and_cycles_are_errors():
+    t = _with_symbols(translation(),
+                      {"tex": 'R', "id": "R", "define": {"expr": "V_E / V_Y"}},
+                      {"tex": 'S', "id": "S", "psgs": "var(g)", "pathmgr": {"define": {"expr": "R + 1"}}})
+    d = compile_plan(t, tex(), **EVAL)
+    s = next(x for x in d["symbols"] if x["id"] == "S")
+    assert ex.to_text(ex.from_json(s["bindings"]["pathmgr"]["define"]["tree"])) == "V_E/V_Y + 1"
+    t = _with_symbols(translation(),
+                      {"tex": 'R', "id": "R", "pathmgr": {"define": {"expr": "S * 2"}}},
+                      {"tex": 'S', "id": "S", "pathmgr": {"define": {"expr": "R + 1"}}})
+    with pytest.raises(CompileError, match="cycle: R -> S -> R"):
+        compile_plan(t, tex(), **EVAL)
+    t = _with_symbols(translation(), {"tex": 'R', "id": "R", "define": {"expr": "V_E"},
+                                      "pathmgr": {"define": {"expr": "V_Y"}}})
+    assert any("bindings or `define`, not both" in f.message for f in sync(t, tex()).errors)
+    t = _with_symbols(translation(), {"tex": 'R', "id": "R", "spec": {"define": {"expr": "V_Y"}}})
+    assert any("takes no `define`" in f.message for f in sync(t, tex()).errors)
+
+
+def test_a_relation_template_expands_for_a_pair_indexed_claim():
+    sc = {"t": {"kind": "path_model", "spec": {"pedigree": {"relation": "$R"}}}}
+    sets = {"close_family": ["a", "b"]}
+    out, exp, lists, errs = expand_templates(sc, [("c", {"(i, j)": "close_family"}, ["t"])], sets)
+    assert exp == {"t": ["t@a", "t@b"]} and lists == {"c": ["t@a", "t@b"]} and errs == []
+    assert out["t@b"]["spec"]["pedigree"] == {"relation": "b"}
+    out, exp, lists, errs = expand_templates(sc, [("c", {"(i,j)": "full_siblings", "t": "generations"}, ["t"])],
+                                             sets)                  # one relation, no set
+    assert lists == {"c": ["t@full_siblings"]} and errs == []
+    # the plain form still wins when a claim has both
+    _, _, lists, _ = expand_templates(sc, [("c", {"R": "close_family", "(i, j)": "mates"}, ["t"])], sets)
+    assert lists == {"c": ["t@a", "t@b"]}
+    _, _, _, errs = expand_templates(sc, [("c", {"i": "individuals"}, ["t"])], sets)
+    assert "pair" in errs[0]
+
+
+def test_a_pair_claim_compiles_against_a_relation_template():
+    t = translation()
+    c = claim(t, "g-by-relation")
+    c["for"] = {"(i, j)": "close_family"}
+    c["lhs"], c["rhs"] = {"expr": "var(g)"}, {"expr": "V_A"}
+    d = compile_plan(t, tex(), **EVAL)
+    names = [n for n in d["scenarios"] if n.startswith("relation_motif@")]
+    assert items(d)["g-by-relation"]["scenarios"] == ["rm"] + names and len(names) == 3
+    for n in names:
+        assert d["scenarios"][n]["spec"]["pedigree"] == {"relation": n.split("@")[1]}
+
+
+def test_a_letter_means_what_the_slot_it_fills_says():
+    # `m` is the maternal origin in the origin slot and the mother (a declared relative) in the
+    # individual slot, so one letter serves both without a clash
+    t = _with_symbols(translation(), {"tex": 'x^{(u)}_{ik}', "id": "x_allele",
+                                      "indices": {"u": "origin", "i": "individual", "k": "site"}})
+    c = claim(t, "var-x")
+    c["lhs"], c["rhs"] = r'x^{(m)}_{ik}', r'x_{mk}'
+    c["for"], c["individuals"], c["scenarios"] = {"i": "individuals", "k": "sites"}, {"m": "m(i)"}, ["rm"]
+    c["methods"] = ["simulation"]
+    c["quote"] = r'Standardized alleles always have a variance of $x^{(m)}_{ik} = x_{mk}$.'
+    doc = tex(r'\Var[x_{ik}] = 1$', r'x^{(m)}_{ik} = x_{mk}$')
+    d = compile_plan(t, doc, **EVAL)
+    lhs = ex.from_json(items(d)["var-x"]["lhs"])
+    assert dict(lhs.indices) == {"u": "m", "i": "i", "k": "k"}
+    # an origin *placeholder* letter that `for` binds as an individual is still a clash
+    tree = ex.Sym("x_allele", (("u", "i"), ("i", "i"), ("k", "k")))
+    slots = {"x_allele": {"u": "origin", "i": "individual", "k": "site"}}
+    _, errs = bind_tree(tree, {"i": "individual", "k": "site"}, {"origin": {"m", "p"}}, slots)
+    assert any("individual index but fills the origin slot u" in e for e in errs)
+    tree = ex.Sym("x_allele", (("u", "m"), ("i", "i"), ("k", "k")))
+    _, errs = bind_tree(tree, {"i": "individual", "k": "site", "m": "individual"}, {"origin": {"m", "p"}}, slots)
+    assert errs == []
