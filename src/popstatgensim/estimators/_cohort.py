@@ -211,7 +211,7 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
         return out
     P = [f"{t}.{x.name}" for x in pg]
     var_p = float(sum(T.covariance(a, b) for a in P for b in P))
-    var_op = float(2.0 * sum(T.covariance(f"{t}.g", a) for a in P))
+    var_op = float(2.0 * sum(T.covariance(f"{t}.g_add", a) for a in P))
     for label, v in (("p", var_p), ("op", var_op)):
         out[estimate_name("var", label)] = v
         out[estimate_name("h2", label)] = v / var_y

@@ -269,6 +269,7 @@ class Dominance(GeneticComponent, kind="dominance"):
 
     term = "het"
     linear_in_genotype = False
+    in_g = True                    # a function of the own genotype (D-0038): part of g, not of g_add
 
     def default_name(self) -> str:
         return "D"

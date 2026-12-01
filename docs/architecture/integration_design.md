@@ -351,6 +351,9 @@ A variable is a named value per unit. The unit decides which index sets it can b
   an interaction between a genetic and an environmental component breaks `Additive-phenotype`;
   gene-by-gene interaction breaks `Additivity`; dominance breaks `Linearity`; indirect genetic
   effects break none of these and bear on the gene-environment independence boxes.
+  The additive part of `g` is the variable `g_add` (the per-allele effects `beta`, the genic
+  variances and `rg` describe it); `Truth.h2` is `Var(g_add)/Var(latent)` and `Truth.H2` is
+  `Var(g)/Var(latent)`.
 - **Roles.** In a pair statistic `v[i]` and `v[j]` are the two members, in the relation's
   stated order (section 3.3). On an individual, `v[mother]` and `v[father]` read the parents'
   value: `var(g - 0.5*g[mother] - 0.5*g[father])` is the segregation variance, and

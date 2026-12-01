@@ -548,10 +548,12 @@ and derived ratios (each variance share, `Var(A)/Var(y)`, the correlation betwee
 any class of relatives). Returned as a plain `Truth` record with `to_dict()`.
 
 As implemented, the common questions are one attribute away (pair keys in either order):
-`t.h2[trait]` = Var(g)/Var(latent), where g is the additive value of the individual's
-own genotype (the trait's `Additive` components plus `coef` × the additive value of every `Causal`
-source, recursively; parental genetic and transmission components are indirect and excluded);
-`t.h2_direct`, `t.H2` (adds dominance); `t.var_A_direct`; `t.genic["trait.A"]` at `p0` (and at
+`g` is the genetic value of the individual's own genotype (D-0038): the components that are
+functions of the own genotype only (`Additive`, `Dominance`, and a gene-by-gene `Interaction`),
+plus `coef` × the same of every `Causal` source, recursively; parental genetic and transmission
+components act through relatives, so they sit in `e = latent - g`. `g_add` is its additive part.
+`t.h2[trait]` = Var(g_add)/Var(latent) (narrow sense), `t.H2` = Var(g)/Var(latent) (broad
+sense), `t.var_A`, `t.var_g`, `t.var_D`; `t.h2_direct`; `t.var_A_direct`; `t.genic["trait.A"]` at `p0` (and at
 current frequencies with `current_freq=True`); `t.rg[a, b]` realized and `t.rg_genic`;
 `t.share[...]` and `t.cov_share[..., ...]` as fractions of Var(latent), summing to 1 per trait;
 `t.relatives[class][label]` given a pedigree; `t.pinned`. Variances use ddof 0.

@@ -33,14 +33,14 @@ if TYPE_CHECKING:  # pragma: no cover
     from ..engine import Evaluation
 
 __all__ = ["Component", "VarComponent", "Tags", "parse_ref", "check_name", "RESERVED_NAMES",
-           "LIABILITY", "READS", "ROLES"]
+           "LIABILITY", "READS", "ROLES", "g_components"]
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]*$")
 
 #: Name under which a linked trait's latent value (the sum of its components) is stored.
 LIABILITY = "liability"
 #: Component names the engine and the truth report use themselves.
-RESERVED_NAMES = (LIABILITY, "g", "e", "D_total", "y")
+RESERVED_NAMES = (LIABILITY, "g", "g_add", "e", "D_total", "y")
 
 
 def check_name(name: str, what: str) -> str:
@@ -93,8 +93,11 @@ class Tags:
     is_interaction : bool
         The component is a product of two inputs.
     in_g : bool
-        The component is summed into the value label ``g`` (the additive value of the
-        individual's own genotype); the label ``e`` is the rest, ``e = y - g``.
+        The component is a function of the individual's own genotype only, so it is summed into
+        the value label ``g`` (D-0038: additive, dominance and, resolved from its inputs, a
+        gene-by-gene interaction); the label ``e`` is the rest, ``e = y - g``. This is the static
+        declaration: a relational component (``Interaction``, ``Causal``) declares False here and
+        is resolved from what it reads by :func:`g_components`.
     attributes : tuple of str
         Individual attribute columns the component reads (``"sex"``, ...); ``deme`` is not one.
     """
@@ -111,6 +114,49 @@ class Tags:
             raise ValueError(f"role must be one of {ROLES}, got {self.role!r}")
         if not self.reads <= READS:
             raise ValueError(f"unknown reads {sorted(self.reads - READS)}")
+
+
+def g_components(traits, links=None) -> set[tuple[str, str]]:
+    """The ``(trait, component)`` pairs that are functions of the own genotype only (``in_g``).
+
+    ``traits`` maps a trait name to its list of components; ``links`` (optional) maps a trait
+    name to its link or None. A component is in ``g`` when its
+    tags say ``in_g`` (``Additive``, ``Dominance``), or when it is relational and every value it
+    reads is one of this individual's own (not a parent's) in ``g``: a ``Causal`` on such a value
+    or an ``Interaction`` of two of them (gene-by-gene interaction). A reference to a whole trait
+    counts only when the trait has no link and all its components are in ``g``. Everything
+    environmental or reading a relative (``ParentalGenetic``, ``Transmission``, ``Group``,
+    ``Field``, ``Covariate``, ``Noise``) stays out, as does a gene-by-environment interaction.
+    """
+    comps = {(t, c.name): c for t, cs in traits.items() for c in cs}
+    out = {k for k, c in comps.items() if c.tags().in_g}
+    changed = True
+    while changed:
+        changed = False
+        for k, c in comps.items():
+            if k in out or c.tags().role != "relational":
+                continue
+            refs = c.references()
+            if not refs or any(when != "now" for _, when in refs):
+                continue
+            ok = True
+            for ref, _ in refs:
+                t, cn = parse_ref(ref)
+                if t not in traits:
+                    ok = False
+                elif cn is None:
+                    ok = (not (links or {}).get(t) and bool(traits[t])
+                          and all((t, x.name) in out for x in traits[t]))
+                elif cn == LIABILITY:
+                    ok = all((t, x.name) in out for x in traits[t])
+                else:
+                    ok = (t, cn) in out
+                if not ok:
+                    break
+            if ok:
+                out.add(k)
+                changed = True
+    return out
 
 
 def _flat(ref: str) -> str:

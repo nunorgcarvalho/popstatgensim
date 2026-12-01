@@ -28,7 +28,9 @@ component named like a *pair* variable (``A``) still wins in an individual stati
 Value variables (psgw section 1.1)
 ----------------------------------
 ``y``         the observed value (after any link)
-``g``         the additive genetic value of the individual's own genotype (`traits.Truth`)
+``g``         the genetic value of the individual's own genotype, whatever its form: additive,
+              dominance, gene-by-gene interaction (D-0038; `traits.Truth`)
+``g_add``     the additive part of ``g``
 ``e``         ``latent - g``: everything else, before any link, so ``latent = g + e`` exactly
 ``liability`` the latent value (the sum of the components; ``y`` for a trait without a link)
 """
@@ -107,18 +109,29 @@ def _latent(ctx, trait: str) -> np.ndarray:
     return ctx.population_column(("latent", trait), build)
 
 
-def _g(ctx, trait: str) -> np.ndarray:
+def _weighted(ctx, trait: str, key: str, parts) -> np.ndarray:
     from ..traits.components.base import parse_ref
-    from ..traits.truth import additive_parts
 
     def build():
         out = np.zeros(ctx.n_population)
-        for ref, w in additive_parts(ctx.architecture, trait).items():
+        for ref, w in parts(ctx.architecture, trait).items():
             t, c = parse_ref(ref)
             out += w * ctx.values.get(t, c)
         return out
 
-    return ctx.population_column(("g", trait), build)
+    return ctx.population_column((key, trait), build)
+
+
+def _g(ctx, trait: str) -> np.ndarray:
+    from ..traits.truth import g_parts
+
+    return _weighted(ctx, trait, "g", g_parts)
+
+
+def _g_add(ctx, trait: str) -> np.ndarray:
+    from ..traits.truth import additive_parts
+
+    return _weighted(ctx, trait, "g_add", additive_parts)
 
 
 @variable("y", needs=("values",), per_trait=True)
@@ -129,8 +142,15 @@ def _var_y(ctx, trait, ids, options):
 
 @variable("g", needs=("values",), per_trait=True)
 def _var_g(ctx, trait, ids, options):
-    """Additive genetic value of the own genotype (``Truth``'s ``g``)."""
+    """Genetic value of the own genotype: additive, dominance and gene-by-gene interaction
+    (``Truth``'s ``g``, D-0038)."""
     return _g(ctx, trait)[ids]
+
+
+@variable("g_add", needs=("values",), per_trait=True)
+def _var_g_add(ctx, trait, ids, options):
+    """The additive part of ``g`` (``Truth``'s ``g_add``): its ``Additive`` components."""
+    return _g_add(ctx, trait)[ids]
 
 
 @variable("e", needs=("values",), per_trait=True)

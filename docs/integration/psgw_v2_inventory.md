@@ -87,10 +87,10 @@ IDs `S<n>` are referenced from Parts 3 and 5.
 | S3 | `f_y` | | "Phenotype $y$ is a function $f_y$ of genetic information $\Ginfo$ and non-genetic (i.e., environmental) information $\Einfo$"; `y_i \;:=\; f_y(\Ginfo_i, \Einfo_i) - \E\big[f_y(\Ginfo_i, \Einfo_i)\big]` | function | L208, `eq:pheno-function` L209-L211 | the trait's component list (`Architecture.trait`) is `f_y` |
 | S4 | `\Ginfo`, `\Ginfo_i` genetic information | `\Ginfo` = `\mathcal{G}` | genetic information of the population (`\Ginfo_i`: of individual `i`); style guide L150: "true genotypes of the study's individuals, not ancestors" | info category | L208 | genome store + founders |
 | S5 | `\Einfo`, `\Einfo_i` environmental information | `\Einfo` = `\mathcal{E}` | "non-genetic (i.e., environmental) information"; table L1069: "All non-genetic information" | info category | L208 | non-genetic components' values and their random streams |
-| S6 | `g_i`, genetic value | | `g_i \;:=\; f_g(\Ginfo_i) - \E\big[f_g(\Ginfo_i)\big]`, "a centered function of genetic information only" | individual RV | `eq:additive-pheno-g` L221-L223 | yes: value label `A_total` (`truth.py`: the trait's `Additive` components plus `Causal` sources' additive values); a single `Additive` component's value is its name (`"A"`) |
+| S6 | `g_i`, genetic value | | `g_i \;:=\; f_g(\Ginfo_i) - \E\big[f_g(\Ginfo_i)\big]`, "a centered function of genetic information only" | individual RV | `eq:additive-pheno-g` L221-L223 | yes: value label `g` (`truth.py`, D-0038: the trait's components that are functions of the own genotype only, `Additive`, `Dominance` and gene-by-gene `Interaction`, plus `Causal` sources' such values); `g_add` is its additive part; a single `Additive` component's value is its name (`"A"`) |
 | S7 | `e_i`, environmental value | | `e_i \;:=\; f_e(\Einfo_i) - \E\big[f_e(\Einfo_i)\big]`, "a centered function of environmental information only" | individual RV | `eq:additive-pheno-e` L225-L227 | derivable: `y - A_total` (what `am_quantities` uses for `V_E`); no named aggregate label |
 | S8 | `f_g`, `f_e` | | the genetic and environmental functions inside S6, S7 | function | L222, L226 | components of the trait spec |
-| S9 | `y_i = g_i + e_i` | | `y_i \;:=\; g_i + e_i` | identity (assumption) | `eq:additive-pheno-y` L217-L219 | holds by construction when every non-additive component is environmental and there is no link (Part 2, A1) |
+| S9 | `y_i = g_i + e_i` | | `y_i \;:=\; g_i + e_i` | identity (assumption) | `eq:additive-pheno-y` L217-L219 | holds by construction when there is no link and no gene-by-environment interaction (D-0038; Part 2, A1) |
 | S10 | variants | | "we focus solely on biallelic genetic variants, called just \textbf{variants} from now on" | term | L250 | sites `0..M-1` of the `GenomeMap` |
 | S11 | `u`, `v` parent-of-origin | | "each inherited from a different parent $u \in \{m,p\}$ (maternal or paternal, respectively)"; "we also use the index $v \in \{m,p\}$" | index | L251-L252 | haplotype 0 = maternal, 1 = paternal |
 | S12 | `G_{ik}^{(m)}, G_{ik}^{(p)}`, haploid alternate allele counts | | "Each allele is either the reference allele (coded as a $0$) or the alternate allele ($1$)." `\in \{0,1\}` | allele RV | L253-L254 | yes: `genome.haplotypes(individuals, sites)` |
@@ -319,13 +319,16 @@ do-not-edit draft (M1-M5), 10 notation clashes.
   `e_i \;:=\; f_e(\Einfo_i) - \E\big[f_e(\Einfo_i)\big]`
 - **Related**: "no gene--environment interaction (GxE)."
 - **Introduced** `sec:pheno-form` L214. **Revoked**: never.
-- **Type**: S. True of a trait whose components split into genetic ones reading only the
-  individual's own genotype (`Additive`, `Dominance`) and environmental ones reading no
-  genotype (`Noise`, `Group`, `Field`, `Covariate` on a non-genetic attribute), with no
-  `Interaction` between the two groups, no `Causal` from an environmental source into a
-  genetic one or vice versa, no `link` (a `Threshold` link makes `y` non-additive), and no
-  `ParentalGenetic` or `Transmission` (these read other individuals' genomes or phenotypes,
-  so the "environmental" part would contain genetic information of relatives). Centering: psgs
+- **Type**: S. By D-0038, `g` is the genetic value of the individual's own genotype whatever its
+  form (`Additive`, `Dominance`, gene-by-gene `Interaction`, `Causal` on such values) and
+  `e = y - g` is everything else, including indirect genetic effects (`ParentalGenetic`,
+  `Transmission`). So the box is true of a trait with no `link` and no `Interaction` between a
+  genetic and an environmental value (GxE); dominance, gene-by-gene interaction and indirect
+  genetic effects do not break it (the last bears on the GE-independence boxes, where `e`
+  must carry no genetic information, and dominance and gene-by-gene interaction on Linearity and
+  Additivity). Reading the box strictly ("`e` a function of environmental information only"),
+  `e` is environmental exactly when no component outside `g` carries genetic information.
+  Centering: psgs
   centers genetic values on `p0`, not on `\E[f_g]`; the expectation-level centering is exact
   only at `p_k = p0` (Part 5, V1).
 - **psgs check**: spec inspection of `Architecture` components (no function yet); `Truth.share`

@@ -9,7 +9,7 @@ equilibrium; the cohort is the last three generations.
 
 Theory: the path-product formula with proband corrections (writeup ``eq:path-product``,
 ``eq:proband-correction``) at the measured ``V_A``, ``V_Y``, pooled ``rho_y`` and ``rho_g``
-(`cohort.relative_covariance` defaults), for the phenotype ``y`` and the additive value
+(`cohort.relative_covariance` defaults), for the phenotype ``y`` and the genetic value
 ``g``. Under random mating the mate row's prediction ``V_A rho_y^2 / rho_g`` is a
 ratio of two sampling noises, so there the mate prediction is set to its random-mating value
 0.

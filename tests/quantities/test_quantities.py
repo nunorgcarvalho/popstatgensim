@@ -337,6 +337,23 @@ def test_errors(pop, cohort):
 
 # -- variables, registry, needs ----------------------------------------------------------------
 
+def test_g_holds_dominance_and_gene_by_gene_interaction_and_g_add_the_additive_part():
+    """D-0038: g is the value of the own genotype in any form; the parental effect is in e."""
+    arch = psg.Architecture()
+    arch.trait("y", psg.Additive(var=0.3, n_causal=60, name="A1"), psg.Additive(var=0.1, n_causal=60, name="A2"),
+               psg.Dominance(var=0.1, n_causal=60), psg.ParentalGenetic(var=0.05),
+               psg.Interaction(a="y.A1", b="y.A2", coef=0.2, name="GG"), psg.Noise(var=0.4))
+    p = psg.Population(genome=psg.GenomeMap.uniform(300, n_chrom=4, morgans=4.0),
+                       founders=psg.founders.Independent(n=300), traits=arch, seed=5).run(3)
+    ids = p.cohort(generations=[-1]).idx
+    v = lambda c: p.values.get("y", c, individuals=ids)
+    np.testing.assert_allclose(Q.values(p, "g_add", ids), v("A1") + v("A2"), atol=1e-12)
+    np.testing.assert_allclose(Q.values(p, "g", ids),
+                               v("A1") + v("A2") + v("D") + v("GG"), atol=1e-12)
+    np.testing.assert_allclose(Q.values(p, "g + e", ids), v(None), atol=1e-12)
+    np.testing.assert_allclose(Q.values(p, "e", ids), v("A_par") + v("E"), atol=1e-12)
+
+
 def test_e_is_latent_minus_g_and_components_resolve(pop, cohort):
     ids = cohort.idx
     np.testing.assert_allclose(Q.values(pop, "e", ids), e_of(pop, ids))
