@@ -31,7 +31,10 @@ class QuantityContext:
     ----------
     source : Population or Pedigree
     cohort : Cohort, array of global indices, or None
-        The individuals requests are evaluated on (default: every individual).
+        The individuals requests are evaluated on. ``None`` is every individual, marked
+        ``explicit = False``: `evaluate` then measures a request that names no generation at the
+        latest one (integration design, section 3.5). A cohort given, even every individual, is
+        measured as it is.
     """
 
     def __init__(self, source, cohort=None, *, _shared: dict | None = None) -> None:
@@ -41,6 +44,8 @@ class QuantityContext:
             self.pop, self.ped = None, source
         else:
             raise TypeError("a quantity source is a Population or a Pedigree")
+        #: whether the caller named the cohort (`evaluate` leaves a named cohort as it is)
+        self.explicit = cohort is not None
         if cohort is None:
             ids = np.arange(self.n_population, dtype=np.int64)
         else:
@@ -165,6 +170,20 @@ class QuantityContext:
     def restrict(self, ids) -> "QuantityContext":
         """A context on other individuals of the same source, sharing population-wide caches."""
         return QuantityContext(self.source, ids, _shared=self._shared)
+
+    def latest(self) -> "QuantityContext":
+        """The context of the individuals of the latest generation: where a request that names
+        no generation is measured (design 3.5). A source with no generation column (a bare
+        pedigree that has none) is one generation, so this is the context itself."""
+        def build():
+            try:
+                gen = np.asarray(self.individual_column("generation"))
+            except MissingDataError:
+                return self
+            if gen.size == 0:
+                return self
+            return self.restrict(self.ids[gen[self.ids] == gen[self.ids].max()]) if self.ids.size else self
+        return self.cached("latest", build)
 
     def __repr__(self) -> str:
         kind = "Population" if self.pop is not None else "Pedigree"

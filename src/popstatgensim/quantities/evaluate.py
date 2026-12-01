@@ -18,6 +18,10 @@ Index levels of a record, outermost first: ``generation`` (from ``on``), ``relat
 (``slope``). One level gives ``index = {"name": <level>, "labels": [...]}``; several give
 ``name`` as a list and each label as a list. A scalar has no ``index``.
 
+Where a request is measured (design 3.5): with a cohort given, on that cohort; with none
+(``cohort=None``), at the latest generation unless ``on.generation`` names one, a list or
+``"each"``.
+
 Double entry: a statistic over a symmetric relation uses both orders of every pair, each pair
 counting once (``count`` and ``sum`` average the two orders; ``n_units`` counts pairs).
 
@@ -451,7 +455,9 @@ def evaluate(pop, cohort=None, requests: Sequence = (), *,
     pop : Population or Pedigree
         A bare pedigree serves pedigree variables only (exact pedigree mode).
     cohort : Cohort, array of global indices, or None
-        Default: every individual.
+        The individuals measured, as given. ``None`` (the default) names no cohort: a request
+        with no ``on.generation`` is then measured at the latest generation (design 3.5), and one
+        with ``on.generation`` is looked up among every individual.
     requests : sequence
         Text, request dicts or measurement dicts (module notes). A single request may be
         passed without a list.
@@ -472,14 +478,19 @@ def evaluate(pop, cohort=None, requests: Sequence = (), *,
         if q["stat"] in FUNCTIONS and FUNCTIONS[q["stat"]].rows:      # an estimator: one row per estimate
             from .estimators import measurements
 
-            out.extend(measurements(ctx, id_ if id_ is not None else format(q), q, on))
+            out.extend(measurements(ctx.latest() if not ctx.explicit and on.get("generation") is None else ctx,
+                                    id_ if id_ is not None else format(q), q, on))
             continue
-        gens, level = _generations(ctx, on.get("generation"))
-        if gens is None:
-            results = [(None, _evaluate_one(ctx, q))]
+        if not ctx.explicit and on.get("generation") is None:
+            ctx_one = ctx.latest()         # no cohort and no generation: the latest generation (3.5)
         else:
-            col = np.asarray(ctx.individual_column("generation"))[ctx.ids]
-            results = [(g, _evaluate_one(ctx.restrict(ctx.ids[col == g]), q)) for g in gens]
+            ctx_one = ctx
+        gens, level = _generations(ctx_one, on.get("generation"))
+        if gens is None:
+            results = [(None, _evaluate_one(ctx_one, q))]
+        else:
+            col = np.asarray(ctx_one.individual_column("generation"))[ctx_one.ids]
+            results = [(g, _evaluate_one(ctx_one.restrict(ctx_one.ids[col == g]), q)) for g in gens]
         out.append(_record(id_ if id_ is not None else format(q), q, on, results, level))
     return out
 

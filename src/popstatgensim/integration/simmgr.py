@@ -223,7 +223,8 @@ def _read_records(path: Path) -> list[dict]:
 
 
 def evaluate_requests(pop, cohort, requests, store=None, *, node: str | None = None):
-    """Evaluate measurement requests one at a time on one cohort (one failing request does not
+    """Evaluate measurement requests one at a time on one cohort, or on none (``cohort=None``: a
+    request with no ``on.generation`` is measured at the latest generation; one failing request does not
     cost the others, as in `checks.executors.run_one`). Returns ``(records, errors)`` as dicts;
     a record's provenance names ``node`` and the tool, an error is a ``psgs.measurement_error/1``
     line without a study (the reader of the results knows the study)."""
@@ -564,8 +565,9 @@ class PsgsTool:
 
     def _build_measure(self, spec, inputs, ctx):
         pop = self._population(inputs, ctx)
-        cohort = (pop.cohort(idx=ctx.load(inputs["cohort"])) if "cohort" in inputs
-                  else pop.cohort(idx=np.arange(pop.individuals.n)))
+        # no cohort input: no cohort, so a request with no `on.generation` is measured at the
+        # latest generation (design 3.5)
+        cohort = pop.cohort(idx=ctx.load(inputs["cohort"])) if "cohort" in inputs else None
         records, errors = evaluate_requests(pop, cohort, spec["measurements"], node=ctx.node_id)
         return [*records, *errors], {"n_records": len(records), "n_errors": len(errors)}
 

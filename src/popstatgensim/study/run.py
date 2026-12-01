@@ -6,8 +6,10 @@ the quantity API (`popstatgensim.quantities.evaluate`). The same complete spec g
 arrays: every random draw is a named stream of the population's seed.
 
 The call made on the quantity API is ``evaluate(pop, cohort, requests)`` with one cohort at a
-time: the named cohort of ``on: {cohort: name}``, or the census cohort (every individual) for
-``on: {generation: ...}``, whose generations the quantity engine selects itself; ``requests`` is
+time: the named cohort of ``on: {cohort: name}``, or no cohort (``None``) when ``on`` names none.
+With no cohort a request is measured at the latest generation (integration design, section
+3.5), or at the generations of ``on: {generation: ...}``, which the quantity engine selects
+among every individual itself; ``requests`` is
 a list of the measurements' dicts (``id``, ``quantity``, ``on``, ``args``). It returns a list of
 measurement records, which `StudyResult.measurements` keeps in that order. An estimator
 measurement gives several records (one per estimate); the study's ``records:`` are shared
@@ -132,13 +134,12 @@ def _measure(pop, cohorts: Mapping, measurements, store) -> list:
     from ..quantities.context import QuantityContext
     from ..quantities.estimators import attach_records
 
-    census = pop.cohort(idx=np.arange(pop.individuals.n))
     groups: dict = {}
     for m in measurements:
         groups.setdefault(m.on.get("cohort"), []).append(m.to_dict())
     out: list = []
     for cohort_name, requests in groups.items():
-        cohort = census if cohort_name is None else cohorts[cohort_name]
+        cohort = None if cohort_name is None else cohorts[cohort_name]
         ctx = QuantityContext(pop, cohort)
         attach_records(ctx, store)
         out.extend(quantities.evaluate(pop, cohort, requests, context=ctx))

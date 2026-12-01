@@ -74,7 +74,6 @@ def run_one(study: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[s
     """Run one study and evaluate its measurements: ``(records as dicts, errors)``.
 
     Plain data in and out, so it can run in a worker process."""
-    import numpy as np
 
     from .. import quantities
     from ..quantities.estimators import attach_records
@@ -89,14 +88,15 @@ def run_one(study: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[s
         msg = f"the study could not be run: {type(e).__name__}: {e}"
         return [], [{"study": sid, "id": r.get("id"), "error": msg} for r in requests]
     pop = result.population
-    census = pop.cohort(idx=np.arange(pop.individuals.n))
     records: list[dict[str, Any]] = []
     errors: list[dict[str, Any]] = []
     contexts: dict[Any, Any] = {}
     for req in requests:
         cohort_name = (req.get("on") or {}).get("cohort")
         try:
-            cohort = census if cohort_name is None else result.cohorts[cohort_name]
+            # no named cohort: no cohort at all, so a request with no `on.generation` is measured
+            # at the latest generation (design 3.5)
+            cohort = None if cohort_name is None else result.cohorts[cohort_name]
             if cohort_name not in contexts:
                 contexts[cohort_name] = quantities.QuantityContext(pop, cohort)
                 attach_records(contexts[cohort_name], result.records)   # the study's `records:`

@@ -544,6 +544,12 @@ def test_sum_sites_takes_both_roles_of_a_pair(deep):
 
 # -- relatives of a pair member in a pair statistic: f_hat[i.mother], Theta_hat[i.mother, i.father] ----
 
+def measure_all(ped, request):
+    """A request on every individual of a bare pedigree (with no cohort a request is measured at
+    the latest generation, design 3.5)."""
+    return Q.measure(ped, request, np.arange(ped.n))
+
+
 @pytest.fixture(scope="module")
 def hand_ped():
     """Founders 0-3; gen 1: 4,5 (full sibs of 0 x 1) and 6,7 (full sibs of 2 x 3); gen 2: 8,9 from
@@ -558,22 +564,22 @@ def hand_ped():
 def test_relatives_of_a_pair_member_match_hand_values(hand_ped):
     # full-sibling pairs (4,5) (6,7) (8,9) (10,11) (12,13); inbreeding f(8) = f(10) = 1/4, all else 0
     # f_hat[i.mother]: mothers 0, 2, 4, 6, 8 -> 0, 0, 0, 0, 1/4: mean 1/20
-    assert Q.measure(hand_ped, "mean(f_hat[i.mother]; pairs=full_siblings)").value == pytest.approx(0.05)
+    assert measure_all(hand_ped, "mean(f_hat[i.mother]; pairs=full_siblings)").value == pytest.approx(0.05)
     # the same for the father (1, 3, 5, 7, 10) and, as the pairs are full sibs, for j
-    assert Q.measure(hand_ped, "mean(f_hat[i.father]; pairs=full_siblings)").value == pytest.approx(0.05)
-    assert Q.measure(hand_ped, "mean(f_hat[j.mother]; pairs=full_siblings)").value == pytest.approx(0.05)
+    assert measure_all(hand_ped, "mean(f_hat[i.father]; pairs=full_siblings)").value == pytest.approx(0.05)
+    assert measure_all(hand_ped, "mean(f_hat[j.mother]; pairs=full_siblings)").value == pytest.approx(0.05)
     # Theta of the parents: 0 (0,1), 0 (2,3), 1/4 (4,5 sibs), 1/4 (6,7 sibs), 0 (8,10): mean 1/10
-    m = Q.measure(hand_ped, "mean(Theta_hat[i.mother, i.father]; pairs=full_siblings)")
+    m = measure_all(hand_ped, "mean(Theta_hat[i.mother, i.father]; pairs=full_siblings)")
     assert m.value == pytest.approx(0.1) and m.n_units == 5
     # the kinship of the pair itself: 1/4 + 1/8 (f_mo + f_fa) + 1/2 Theta(mo, fa) = 1/4, 1/4, 3/8, 3/8, 5/16
-    th = Q.measure(hand_ped, "mean(Theta_hat; pairs=full_siblings)")
+    th = measure_all(hand_ped, "mean(Theta_hat; pairs=full_siblings)")
     assert th.value == pytest.approx((1 / 4 + 1 / 4 + 3 / 8 + 3 / 8 + 5 / 16) / 5)
     # the lowered claim of tab:ibd-one-gen holds exactly
     q = ("max(abs(Theta_hat - (1/4 + 1/8*(f_hat[i.mother] + f_hat[i.father]) "
          "+ 1/2*Theta_hat[i.mother, i.father])); pairs=full_siblings)")
-    assert Q.measure(hand_ped, q).value == pytest.approx(0.0, abs=1e-12)
+    assert measure_all(hand_ped, q).value == pytest.approx(0.0, abs=1e-12)
     # a path of two steps, and the member role j
-    assert Q.measure(hand_ped, "max(f_hat[i.mother.mother]; pairs=full_siblings)").n_units == 3
+    assert measure_all(hand_ped, "max(f_hat[i.mother.mother]; pairs=full_siblings)").n_units == 3
     assert Q.parse(Q.format(Q.parse(q))) == Q.parse(q)
 
 
@@ -586,11 +592,11 @@ def test_pairs_without_a_recorded_relative_are_dropped_everywhere(hand_ped):
         keep = ped.mother[pairs[:, col]] >= 0
         if 0 < keep.sum() < len(pairs):
             q = f"mean(f_hat[{role}.mother]; pairs=parent_offspring, symmetrize=false)"
-            m = Q.measure(hand_ped, q)
+            m = measure_all(hand_ped, q)
             assert m.n_units == keep.sum()
             exp = ped.inbreeding(ped.mother[pairs[keep, col]], None).mean()
             assert m.value == pytest.approx(exp)
-            pooled = Q.measure(hand_ped, f"mean(f_hat[{role}.mother]; pairs=parent_offspring+full_siblings, "
+            pooled = measure_all(hand_ped, f"mean(f_hat[{role}.mother]; pairs=parent_offspring+full_siblings, "
                                          "pool=true, symmetrize=false)")
             assert pooled.provenance["pairs_by_relation"]["parent_offspring"] == keep.sum()
             assert pooled.provenance["pairs_by_relation"]["full_siblings"] == 5
@@ -602,16 +608,16 @@ def test_pairs_without_a_recorded_relative_are_dropped_everywhere(hand_ped):
 def test_symmetric_pair_keeps_both_orders_or_neither(hand_ped):
     # half-sibling-like asymmetry is absent here, so compare doubled and single entry: with both
     # members' mothers recorded the two agree
-    a = Q.measure(hand_ped, "mean(f_hat[i.mother]; pairs=full_siblings)")
-    b = Q.measure(hand_ped, "mean(f_hat[i.mother]; pairs=full_siblings, symmetrize=false)")
+    a = measure_all(hand_ped, "mean(f_hat[i.mother]; pairs=full_siblings)")
+    b = measure_all(hand_ped, "mean(f_hat[i.mother]; pairs=full_siblings, symmetrize=false)")
     assert a.value == pytest.approx(b.value) and a.n_units == b.n_units == 5
     # a path from i or j that is not recorded on a symmetric relation drops the pair as a whole
-    r = Q.measure(hand_ped, "mean(f_hat[i.mother.mother]; pairs=full_siblings)")
+    r = measure_all(hand_ped, "mean(f_hat[i.mother.mother]; pairs=full_siblings)")
     assert r.n_units == 3 and r.value == pytest.approx(0.0)
 
 
 def test_pair_frame_role_errors(hand_ped):
     with pytest.raises(ValueError, match="roles of a pair statistic"):
-        Q.measure(hand_ped, "mean(f_hat[mother]; pairs=full_siblings)")
+        measure_all(hand_ped, "mean(f_hat[mother]; pairs=full_siblings)")
     with pytest.raises(ValueError, match="two roles"):
-        Q.measure(hand_ped, "mean(f_hat[i.mother, i.father]; pairs=full_siblings)")
+        measure_all(hand_ped, "mean(f_hat[i.mother, i.father]; pairs=full_siblings)")
