@@ -43,6 +43,7 @@ SYMBOLS = [
                                                              "j": "individual", "k": "site"},
      "bindings": {"psgs": "Theta_uv"}},
     {"id": "V_A", "tex": "V_A", "bindings": {"psgs": "var(g)"}},
+    {"id": "kappa", "tex": "k_k", "bindings": {"psgs": "kappa"}},
     {"id": "VA0", "tex": "V_0", "bindings": {"psgs": "sum(2*p*q*beta**2; over=sites)"}},
     {"id": "M", "tex": "M", "bindings": {"spec": "population.genome.n_sites"}, "size_of": "site"},
     {"id": "alpha", "tex": "a", "bindings": {"spec": "population.alpha"}},
@@ -762,3 +763,70 @@ def test_a_statistic_as_written_in_a_lowered_claim_reads_the_generation_letter_o
     assert chk.problem is None
     lf = chk.leaves["var(g_perp)"]
     assert lf.on == {"generation": "each"} and lf.dims == {"generation": "t"} and lf.shift == {"t": 1}
+
+
+# -- review corrections (design 5.8, ef9036c) --------------------------------------------------------
+
+def draw_world(kappa_cycle=(3.0, 4.0)):
+    """var(g) steps by 0.05 per draw about 0.5; kappa alternates; no noise."""
+    def fn(text, on, spec, rng):
+        d = (spec.get("draws") or {}).get("traits", 0)
+        if text == "var(g)":
+            return {"value": 0.5 + 0.05 * (d - 2), "se": 0.01, "se_method": "analytic"}
+        assert text == "kappa", text
+        return {"value": kappa_cycle[d % len(kappa_cycle)], "se": 0.0, "se_method": "analytic"}
+    return fn
+
+
+def test_a_ratio_of_ensemble_moments_against_a_formula_in_a_redrawn_leaf_is_a_population_claim():
+    """R40/cv's shape: a per-draw kappa is not a moment of the quantity on the other side, so it is
+    replaced by its mean over the draws and the claim is judged per population, not as a quantity
+    against its expectation (design 5.8)."""
+    # Var over the 5 draws of var(g) is 0.00625; the mean of kappa over them is 3.4
+    c = 0.00625 / 3.4
+    p = ensemble_plan(stat("var", S("V_A")), mul(S("kappa"), num(c)), {"population": 2, "traits": 5},
+                      )
+    p["items"][0]["tolerance"] = {"rel": 0.05}
+    eng, res, fake = run(p, draw_world())
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None and chk.per_draw == ()
+    assert chk.leaves["kappa"].kind == "ensemble" and chk.leaves["kappa"].stat == "mean"
+    assert {t for t, _, d in fake.seen if d} == {"var(g)", "kappa"}       # both read in every draw
+    rec = result(res, "en")
+    assert rec.verdict.value == "holds", rec.messages
+    assert rec.deviation == pytest.approx(0.0, abs=1e-9)
+    assert any("replaced by its mean over the draws" in m for m in rec.messages)
+    assert not any("coefficient of variation" in m for m in rec.messages)
+    _, res, _ = run(p, draw_world((3.0, 8.0)))                           # mean 5.0: off by 32%
+    assert result(res, "en").verdict.value == "violated"
+
+
+def test_a_quantity_against_its_own_moment_stays_the_expectation_form():
+    """V_A against E[V_A], with kappa beside it read as a moment of the same draws: only the
+    quantity compared with a moment of itself is judged by its coefficient of variation."""
+    p = ensemble_plan(mul(S("V_A"), S("kappa")), mul(stat("mean", S("V_A")), S("kappa")),
+                      {"population": 2, "traits": 5})
+    eng = E.Engine(p, "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None and chk.per_draw == ("V_A",)
+    assert chk.leaves["kappa"].kind == "ensemble" and chk.leaves["V_A"].kind != "ensemble"
+
+
+def test_v_a_against_its_expectation_at_a_cv_of_0_109_is_judged_against_the_approx_band_of_0_05():
+    """The 200-site toy's coefficient of variation (0.109) is outside the policy's `approx` band
+    (0.05): violated with enough draws to say so, inconclusive with a few, never holds. (An earlier
+    end-to-end run reported `holds` only because its claim carried an explicit `rel: 0.5`.)"""
+    def world(text, on, spec, rng):
+        d = (spec.get("draws") or {}).get("traits", 0)
+        r = np.random.default_rng([spec["population"]["seed"]["value"] % (2 ** 32), d])
+        return {"value": 0.5 * (1 + 0.109 * r.standard_normal()), "se": 0.01, "se_method": "analytic"}
+
+    p = ensemble_plan(S("V_A"), stat("mean", S("V_A")), {"population": 2, "traits": 40})
+    assert E.Engine(p, "toy").claim_runs[0][0].tolerance == {"rel": 0.05}
+    rec = result(run(p, world)[1], "en")
+    assert rec.verdict.value == "violated", rec.messages
+    assert rec.band == pytest.approx(0.05) and rec.deviation == pytest.approx(0.109, rel=0.3)
+    p = ensemble_plan(S("V_A"), stat("mean", S("V_A")), {"population": 2, "traits": 4})
+    assert result(run(p, world)[1], "en").verdict.value == "inconclusive"
+    p["items"][0]["tolerance"] = {"rel": 0.5}
+    assert result(run(p, world)[1], "en").verdict.value == "holds"

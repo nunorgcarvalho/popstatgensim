@@ -880,8 +880,38 @@ class Engine:
                     chk.leaves[key] = self._leaf(node, chk)
             chk.extra["of"] = t
         if low.ensemble:                           # leaves outside the moments that change per draw
-            chk.per_draw = tuple(k for k, lf in chk.leaves.items()
-                                 if lf.kind != "ensemble" and self._redrawn(lf, chk.level))
+            self._classify_draw_leaves(chk)
+
+    def _classify_draw_leaves(self, chk: Check) -> None:
+        """What a leaf outside the ensemble moments that changes with the draw becomes (design 5.8).
+        The quantity-against-its-expectation form applies only to a leaf compared with a moment of
+        that same quantity (``V_A`` against ``E[V_A]``): it stays read in every draw (`per_draw`).
+        Any other such leaf (the ratio of two ensemble moments against a formula in a per-draw
+        ``kappa``) is replaced by its mean over the draws, an ensemble ``mean`` leaf, with a
+        message, and the claim is an ordinary population claim."""
+        moments = {ex.to_text(lf.tree) for lf in chk.leaves.values() if lf.kind == "ensemble"}
+        nodes = {ex.to_text(n): n for n in [*_stat_leaves(chk.lhs), *_stat_leaves(chk.rhs)]}
+        keep, averaged = [], []
+        for k, lf in list(chk.leaves.items()):
+            if lf.kind == "ensemble" or not self._redrawn(lf, chk.level):
+                continue
+            if k in moments:
+                keep.append(k)
+                continue
+            node = nodes.get(k)
+            if node is None:
+                keep.append(k)                     # not a leaf of the sides (a scale): keep as is
+                continue
+            chk.leaves[k] = Leaf("ensemble", tree=node, parts={k: lf}, stat="mean",
+                                 shown=f"mean over the {chk.level} draws of {lf.shown or k}",
+                                 relations=lf.relations)
+            averaged.append(k)
+        chk.per_draw = tuple(keep)
+        if averaged:
+            chk.extra["draw_means"] = (
+                f"{', '.join(averaged)} changes with the {chk.level} draw but is not compared with "
+                f"a moment of itself, so it is replaced by its mean over the draws (design 5.8); "
+                "the claim is judged as an ordinary population claim")
 
     #: What a draw of each level changes, as the needs a request declares (`quantities.needs`):
     #: an effect draw changes the trait values and the effects; a founder draw the alleles and all
@@ -2223,6 +2253,8 @@ class Engine:
                                + (f"one population, its {len(envs)} draws are the replicates"
                                   if n_pop == 1 else f"{n_pop} populations are the replicates")
                                + "; leaves outside the moments are read on each population's own study")
+        if chk.extra.get("draw_means"):
+            res["messages"].append(chk.extra["draw_means"])
         return res
 
     def _ensemble_reads(self, chk: Check, runs: Sequence[_Run], ens: Mapping[str, Leaf]
