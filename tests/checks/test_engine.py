@@ -247,7 +247,12 @@ def test_claim_with_a_wrong_rhs_is_a_discrepancy():
 
 def test_violated_rests_on_explains_and_expected_flag():
     pred = {"named": "mating.is_random", "args": {"phase": "all"}}
-    for expect, flag in (({}, False), ({"sc": "violated"}, True)):
+    # design 4.5: with no expectation, the only claim bringing A in runs as a violation study (A
+    # itself breaks it), so A's violation is part of the study; an entry that says A must hold in
+    # the scenario makes it unexpected
+    for expect, flag, rec_flag, code in (({}, False, "violation_study", 0),
+                                         ({"sc": "holds"}, False, "unexpected_violation", 1),
+                                         ({"sc": "violated"}, True, "expected_violation", 0)):
         a = assumption("A", 0.5, checks={"structural": pred}, expect=expect)
         p = plan([a, claim("c", 1, sym("rho_g"), sym("rho_y"), for_={"t": "generations"},
                            rests_on=["A"], tolerance={"abs": 0.01})],
@@ -258,8 +263,8 @@ def test_violated_rests_on_explains_and_expected_flag():
         assert "violation_study" in r.flags
         s = by(res, "A", "structural")
         assert s.verdict.value == "violated"
-        assert ("expected_violation" if flag else "unexpected_violation") in s.flags
-        assert E.exit_status(res) == (0 if flag else 1)
+        assert rec_flag in s.flags
+        assert E.exit_status(res) == code
 
 
 def test_structural_measured_conflict_fails_the_exit_status():

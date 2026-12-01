@@ -411,3 +411,59 @@ def test_a_variable_in_the_scale_of_a_plain_check_is_an_error_at_once():
     rec = result(res, "v")
     assert rec.verdict.value == "error"
     assert "tolerance.of: y is a variable" in rec.messages[0]
+
+
+# -- where an assumption is judged (item 10) ---------------------------------------------------------
+
+RANDOM = {"named": "mating.is_random", "args": {"phase": "all"}}
+
+
+def relevance_plan(with_breaker):
+    """A (a measured check that fails) is in force at claim c; B, structurally violated by the
+    assortative scenario, makes c a violation study there when it is in force too."""
+    a = assumption("A", 1, checks={"derived": {"lhs": J(S("V_A")), "rhs": J(ex.Num(1.0))}})
+    items = [a]
+    if with_breaker:
+        items.append(assumption("B", 2, checks={"structural": RANDOM}))
+    items.append(claim("c", 3, S("V_A"), ex.Num(0.5), tolerance={"rel": 0.1}))
+    sc = {"kind": "simulation", "profiles": {"toy": sheet(assort=0.5)}, "replicates": 4}
+    return plan(items, scenarios={"sc": sc})
+
+
+def test_a_violation_brought_in_only_by_violation_studies_is_part_of_the_study():
+    _, res, _ = run(relevance_plan(with_breaker=False), scalar_world({"var(g)": 0.5}))
+    rec = result(res, "A")
+    assert rec.verdict.value == "violated" and "unexpected_violation" in rec.flags
+    assert E.exit_status(res) == 1
+    _, res, _ = run(relevance_plan(with_breaker=True), scalar_world({"var(g)": 0.5}))
+    assert "violation_study" in result(res, "c").flags
+    rec = result(res, "A")
+    assert rec.verdict.value == "violated"
+    assert "violation_study" in rec.flags and "unexpected_violation" not in rec.flags
+    assert "violation_study" in result(res, "B", "structural").flags
+    assert E.exit_status(res) == 0
+
+
+def test_rests_on_alone_does_not_bring_an_assumption_into_a_scenario():
+    """Primary-AM had a status in a random-mating scenario: an assumption is judged only for the
+    claims at whose position it is in force."""
+    later = assumption("Later", 5, checks={"structural": RANDOM})
+    c = claim("early", 1, S("V_A"), ex.Num(0.5), tolerance={"rel": 0.1}, rests_on=["Later"])
+    sc = {"kind": "simulation", "profiles": {"toy": sheet(assort=0.5)}, "replicates": 4}
+    eng, res, _ = run(plan([later, c], scenarios={"sc": sc}), scalar_world({"var(g)": 0.5}))
+    assert eng.relevant["Later"] == set()
+    assert not [r for r in res if r.subject["id"] == "Later"]
+
+
+def test_a_derived_check_that_names_its_scenarios_runs_only_there():
+    """Kinship-screened's conditional check names screening_rm_uk; it was also run (and flagged) in
+    am_from_rm, where claims in force brought the assumption in."""
+    a = assumption("Screened", 1, checks={"derived": {"lhs": J(S("V_A")), "rhs": J(ex.Num(1.0)),
+                                                      "scenarios": ["other"]}})
+    c = claim("c", 3, S("V_A"), ex.Num(0.5), tolerance={"rel": 0.1})
+    scen = {"sc": {"kind": "simulation", "profiles": {"toy": sheet()}, "replicates": 4},
+            "other": {"kind": "simulation", "profiles": {"toy": sheet()}, "replicates": 4}}
+    eng, res, _ = run(plan([a, c], scenarios=scen), scalar_world({"var(g)": 0.5}))
+    assert eng.relevant["Screened"] == {"sc", "other"}
+    assert [s for _, s in eng.assumption_runs] == ["other"]
+    assert [r.scenario for r in res if r.subject["id"] == "Screened"] == ["other"]

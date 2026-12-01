@@ -34,9 +34,12 @@ What is judged, per simulation scenario ``S`` of the plan
 - **Sensitivity** (``check: sensitivity``): every sensitivity block of a relevant assumption
   (or of the scenarios the block names).
 
-An assumption is *relevant* in ``S`` when ``S`` is in its ``expect``, or when it is in force at
-(or rested on by) a claim judged in ``S``, or when its check block names ``S`` in
-``scenarios``.
+An assumption is *relevant* in ``S`` (design 4.5, "where an assumption is judged") when it is in
+force at the position of a claim judged in ``S``, or when its entry names ``S`` (``expect``, or a
+check block's ``scenarios``); a claim's ``rests_on`` alone does not bring it in. A violation is
+``expected_violation`` where ``expect`` says so, ``unexpected_violation`` where the plan needs the
+assumption to hold (its entry names ``S``, or an admissible claim brings it in), and
+``violation_study`` where the only claims that bring it in run in ``S`` as violation studies.
 
 Expressions and quantities
 --------------------------
@@ -601,6 +604,10 @@ class Engine:
         self.claim_runs: list[tuple[Check, str]] = []        # (check, scenario)
         self.records_fixed: list[CheckResult] = []           # verdicts known without running
         self.relevant: dict[str, set[str]] = {a.id: set() for a in self.plan.assumptions}
+        # (assumption, scenario) -> the claims run there at whose position it is in force; and the
+        # pairs its own entry names (expect, a check block's scenarios)
+        self.brought_in: dict[tuple[str, str], list[str]] = {}
+        self.named: set[tuple[str, str]] = set()
         for c in self.plan.claims:
             if c.status != "active":
                 continue
@@ -619,12 +626,13 @@ class Engine:
                 for s in sims:
                     chk = self._claim_check(c, "self" if "self" in methods else "simulation", s)
                     self.claim_runs.append((chk, s))
+                    # design 4.5: an assumption is judged in a scenario for the claims at whose
+                    # position it is in force and that run there (not for a claim that only
+                    # cites it in rests_on from outside its scope)
                     for e in self.in_force(c.id):
-                        if e["id"] in self.relevant:
+                        if e["id"] in self.relevant and e["status"] == "active":
                             self.relevant[e["id"]].add(s)
-                    for r in c.rests_on:
-                        if r in self.relevant:
-                            self.relevant[r].add(s)
+                            self.brought_in.setdefault((e["id"], s), []).append(c.id)
             if "pedigree" in c.methods:
                 for s in c.scenarios:
                     if self.plan.scenarios.get(s) is not None and self.plan.scenarios[s].kind == "pedigree":
@@ -638,12 +646,15 @@ class Engine:
             for s in a.expect:
                 if s in self.sim:
                     self.relevant[a.id].add(s)
+                    self.named.add((a.id, s))
             for kind in ("structural", "derived", "sensitivity"):
                 block = a.checks.get(kind)
                 blocks = block if isinstance(block, list) else [block]
                 for b in blocks:
                     if isinstance(b, Mapping):
-                        self.relevant[a.id] |= {s for s in b.get("scenarios", []) if s in self.sim}
+                        named = {s for s in b.get("scenarios", []) if s in self.sim}
+                        self.relevant[a.id] |= named
+                        self.named |= {(a.id, s) for s in named}
         # derived checks of assumptions, per relevant scenario
         self.assumption_runs: list[tuple[Check, str]] = []
         self.sweeps: list[Sweep] = []
@@ -665,8 +676,14 @@ class Engine:
                 continue
             scen = set(self.relevant[a.id])
             scen |= {s for s, ts in targets_needed.items() if any(self._target_assumption(t) == a.id for t in ts)}
+            targets = {s for s, ts in targets_needed.items()
+                       if f"{a.id}.derived" in ts or any(self._target_assumption(t) == a.id for t in ts)}
             for k, entry in enumerate(self._derived_entries(a)):
-                for s in sorted(scen):
+                # an entry that names its scenarios (a screening check that needs relatives of
+                # unrelated founders) runs there, and where a sweep targets it, only
+                own = entry.get("scenarios")
+                where = scen if not own else ({s for s in own if s in self.sim} | targets)
+                for s in sorted(where):
                     self.assumption_runs.append((self._assumption_check(a, k, entry, s), s))
         self.target_claims = {(t, s) for s, ts in targets_needed.items() for t in ts
                               if self._target_assumption(t) is None}
@@ -1548,14 +1565,21 @@ class Engine:
                     if (rec.subject["id"], rec.scenario) == (a.id, s) and (
                             rec.check.value == "structural" or rec.verdict.value == "violated"):
                         rec.flags.append("structural_measured_conflict")
-        # assumption expectations on derived and sensitivity records
-        for rec in [*derived_records, *sens_records]:
-            self._expectation_flags(rec)
         # claims
         claim_records = []
         for chk, s in self.claim_runs:
             res = self._judge_check(chk, s, main.get(s, []))
             claim_records.append(self._claim_record(chk, s, res))
+        # assumption expectations, once it is known which claims run as violation studies
+        studies_of = {}
+        for rec in claim_records:
+            studies_of.setdefault((rec.subject["id"], rec.scenario), []).append(
+                "violation_study" in rec.flags)
+        self._needed = {}
+        for (aid, s), claims in self.brought_in.items():
+            self._needed[(aid, s)] = any(not all(studies_of.get((c, s), [True])) for c in claims)
+        for rec in [*struct_records, *derived_records, *sens_records]:
+            self._expectation_flags(rec)
         return results + struct_records + derived_records + sens_records + claim_records
 
     def _expectation_flags(self, rec: CheckResult) -> None:
@@ -1565,12 +1589,26 @@ class Engine:
             a = self.plan.assumption(rec.subject["id"])
         except KeyError:
             return
-        exp = a.expect.get(rec.scenario, "holds")
+        exp = a.expect.get(rec.scenario)
         v = rec.verdict.value
         if v == "violated":
-            rec.flags.append("expected_violation" if exp == "violated" else "unexpected_violation")
+            if exp == "violated":
+                rec.flags.append("expected_violation")
+            elif self._needs(a.id, rec.scenario):
+                rec.flags.append("unexpected_violation")
+            else:
+                rec.flags.append("violation_study")
         elif v in ("holds", "by_construction") and exp == "violated":
             rec.flags.append("expected_violation_not_seen")
+
+    def _needs(self, aid: str, scenario: str) -> bool:
+        """Whether the plan needs an assumption to hold in a scenario (design 4.5): its entry
+        names the scenario (``expect``, a check block's ``scenarios``), or a claim at whose position
+        it is in force runs there and is admissible (not a violation study). When the only claims
+        that bring it in run there as violation studies, its violation is part of the study."""
+        if (aid, scenario) in self.named:
+            return True
+        return bool(getattr(self, "_needed", {}).get((aid, scenario), False))
 
     # -- structural --------------------------------------------------------------------------
 
@@ -1633,7 +1671,6 @@ class Engine:
                           messages=[f"{b.get('path', '')}: {b.get('reason', '')}".strip(": ")
                                     for b in sv["because"] if isinstance(b, Mapping)],
                           figure=None)
-        self._expectation_flags(rec)
         return rec
 
     # -- relations ---------------------------------------------------------------------------
