@@ -2645,7 +2645,7 @@ class Engine:
             table=rows, figure=figure,
             messages=msgs, reason=reason,
             provenance={"studies": list(res.get("studies") or []), "tool": _tool(),
-                        "check": chk.key})
+                        "code": _code(), "check": chk.key})
 
     def _status(self, aid: str, scenario: str, entry: Mapping | None, except_pairs: set[str]) -> str:
         sv = self.structural_verdict(aid, scenario, entry)
@@ -2839,6 +2839,12 @@ def _tool() -> str:
     from .. import __version__
 
     return f"popstatgensim {__version__}"
+
+
+def _code() -> str:
+    from .codeversion import code_version
+
+    return code_version()
 
 
 def _rename(val: ex.Labeled, old: str, new: str) -> ex.Labeled:

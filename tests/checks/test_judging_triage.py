@@ -503,3 +503,36 @@ def test_the_report_states_each_scenarios_sizes_at_the_top():
     assert "| drawn | toy | 100 | 8 | 4 | 2 populations x 10 traits draws |" in md
     assert "| fig | pedigree | - | - | - | - |" in md
     assert "<h3>Scenarios</h3>" in files["index.html"]
+
+
+# -- one run, one version of the code -------------------------------------------------------------------
+
+def test_records_name_the_code_and_a_run_whose_source_changed_is_refused(tmp_path, monkeypatch):
+    from popstatgensim.checks import codeversion as CV
+
+    c = claim("eq", 1, S("V_A"), ex.Num(0.5))
+    _, res, _ = run(plan([c]), scalar_world({"var(g)": 0.5}))
+    code = CV.code_version()
+    assert code.split("+src.")[1] and result(res, "eq").provenance["code"] == code
+    # the digest follows the files
+    (tmp_path / "a.py").write_text("x = 1\n")
+    d1 = CV.source_digest(tmp_path)
+    (tmp_path / "a.py").write_text("x = 2\n")
+    assert CV.source_digest(tmp_path) != d1
+    # unchanged: no error; a record from another tree, or a tree changed by the end: refused
+    CV.check_unchanged(code, [{"provenance": {"code": code}}])
+    with pytest.raises(CV.CodeChanged, match="in records"):
+        CV.check_unchanged(code, [{"provenance": {"code": "0.0+src.000000000000"}}])
+    monkeypatch.setattr(CV, "source_digest", lambda root=None: "f" * 64)
+    with pytest.raises(CV.CodeChanged, match="at the end"):
+        CV.check_unchanged(code, [])
+
+
+def test_the_local_executor_stamps_the_code_on_its_measurements():
+    from popstatgensim.checks.codeversion import code_version
+    from popstatgensim.checks.executors import LocalExecutor
+
+    spec = {**sheet(), "measurements": [{"id": "v", "quantity": {"stat": "var", "args": ["g"]},
+                                         "on": {"generation": -1}}]}
+    out = LocalExecutor().run([spec])
+    assert out.records and all(m.provenance["code"] == code_version() for m in out.records)
