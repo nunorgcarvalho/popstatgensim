@@ -7,7 +7,7 @@ import copy
 
 from popstatgensim.checks import engine as E
 from popstatgensim.checks.core import expr as ex
-from popstatgensim.integration.local import _plan, _refuse_inert_draws
+from popstatgensim.integration.local import plan_nodes, _refuse_inert_draws
 from popstatgensim.integration.simmgr import tool
 from popstatgensim.study import complete
 
@@ -55,7 +55,7 @@ def test_every_study_of_a_scenario_has_the_same_redraw_and_retention_and_no_draw
     pops = {}
     for s in studies:
         spec = complete(s.spec)
-        nodes = _plan(tool, spec)
+        nodes = plan_nodes(tool, spec)
         _refuse_inert_draws(tool, spec, nodes)                     # raises if a draw changes nothing
         pop = next(n for n in nodes if n.kind == "population")
         pops.setdefault(s.spec["population"]["seed"]["value"], set()).add(pop.id)

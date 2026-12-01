@@ -24,6 +24,11 @@ Components
                 ``o`` (offspring), ``p`` (parental) and ``op`` (cross); uses the members whose
                 parents have genotypes, and every other matrix is then built on them too
 
+``ldsc_h2``, ``ldsc_rg`` and ``prscs`` take a cohort the same way (``ldsc_h2(cohort, trait,
+reference=...)``, see `records_on_cohort`): the cohort is the GWAS sample, and the LD Scores or LD
+blocks come from ``reference`` (a cohort, default the GWAS cohort itself; a separate panel is the
+usual choice), the records being built internally.
+
 Truth
 -----
 Filled from the cohort's `Truth` (variances with ``ddof=0`` over the individuals used), only for
@@ -59,7 +64,7 @@ from ..core.errors import MissingDataError
 from .result import estimate_name
 
 __all__ = ["COMPONENTS", "DEFAULT_DEPTH", "is_cohort", "cohort_inputs", "cohort_truth",
-           "on_cohort", "pedigree_base"]
+           "on_cohort", "pedigree_base", "ldsc_on_cohort", "prscs_on_cohort"]
 
 COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
 
@@ -245,3 +250,55 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
     if "pedigree" in comps:
         res.diagnostics["pedigree_depth"] = int(depth)
     return res
+
+
+# -- LDSC and PRS-CS on cohorts: the records are built here ---------------------------------------
+
+def _gwas(cohort, trait: str, design: str, covariates, pcs: int):
+    t, c = _split(trait)
+    return cohort.gwas(t, component=c, design=design, covariates=covariates, pcs=pcs)
+
+
+def _h2_truth(cohort, trait: str) -> dict | None:
+    """``{"h2": Var(g_add)/Var(y)}`` of the GWAS cohort for a trait without a link and without a
+    component, else None (on a liability scale the observed-scale target is ambiguous)."""
+    t, c = _split(trait)
+    if c is not None or cohort.pop.architecture.spec[t].link is not None:
+        return None
+    return {"h2": float(cohort.truth(t).h2[t])}
+
+
+def ldsc_on_cohort(fn, cohort, traits, *, reference=None, window_cm: float = 1.0,
+                   design: str = "population", covariates=None, pcs: int = 0, truth=None, **kwargs):
+    """``fn(sumstats, ld, ...)`` (``ldsc_h2``) or ``fn(sumstats_1, sumstats_2, ld, ...)``
+    (``ldsc_rg``) on a cohort: the GWAS of each trait in ``traits`` (one name, or two) is run on
+    the cohort (``design``, ``covariates``, ``pcs`` as `Cohort.gwas`), and the LD Scores are those
+    of ``reference`` (`Cohort.ld_scores`, ``window_cm``; default the cohort itself), or the
+    `LDScores` record ``reference`` is. ``truth=None`` fills ``h2`` for ``ldsc_h2`` (see
+    `_h2_truth`), ``False`` leaves the truth out, a dict is used as given."""
+    from ..cohort.records import LDScores
+
+    names = (traits,) if isinstance(traits, str) else tuple(traits)
+    ld = reference if isinstance(reference, LDScores) else \
+        (cohort if reference is None else reference).ld_scores(window_cm=window_cm)
+    ss = [_gwas(cohort, n, design, covariates, pcs) for n in names]
+    if truth is None and len(names) == 1:
+        truth = _h2_truth(cohort, names[0])
+    elif truth is False:
+        truth = None
+    res = fn(*ss, ld, truth=truth, **kwargs)
+    res.diagnostics.update(trait=names[0] if len(names) == 1 else list(names), n_cohort=cohort.n,
+                           design=design, n_reference=getattr(ld, "n_ref", None))
+    return res
+
+
+def prscs_on_cohort(fn, cohort, trait: str, *, reference=None, block_cm: float = 1.0,
+                    design: str = "population", covariates=None, pcs: int = 0, **kwargs):
+    """``fn(sumstats, ld_blocks, ...)`` (``prscs``) on a cohort: the GWAS of ``trait`` on the
+    cohort, the LD blocks (``block_cm``) of ``reference`` (default the cohort itself), or the
+    `LDBlocks` record ``reference`` is."""
+    from ..cohort.records import LDBlocks
+
+    blocks = reference if isinstance(reference, LDBlocks) else \
+        (cohort if reference is None else reference).ld_blocks(block_cm=block_cm)
+    return fn(_gwas(cohort, trait, design, covariates, pcs), blocks, **kwargs)

@@ -691,7 +691,7 @@ As implemented (`simulation/population.py`):
   `added_traits` with the number of phases run before each; `Population.from_spec` replays it
   exactly. Founders given as
   arrays cannot be described (`SpecError`; use `founders.FromArrays`).
-- Other state: `pop.seed`, `pop.n`, `pop.generation`, `pop.n_generations`, `pop.p0`,
+- Other state: `pop.seed`, `pop.n` (individuals over every generation) and `pop.n_latest` (the latest generation), `pop.generation`, `pop.n_generations`, `pop.p0`,
   `pop.coords(g)`, `pop.schedule`, `pop.added_traits`, `pop.founder_spec`; `pop.truth(individuals=None, trait=None,
   relatives=(), current_freq=False)`; `pop.cohort(generation=-1 | generations=[...] | idx=...)`.
 - **Genotype retention is visible** (ruling): `keep_genotypes=None` is the store's default (mosaic:

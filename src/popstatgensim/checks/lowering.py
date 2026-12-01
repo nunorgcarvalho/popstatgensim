@@ -13,7 +13,7 @@ members of the pairs of relation or relation set ``R``; ``a`` is the role ``i``,
 ``j``), ``sites``, ``origins``, ``generations``, and a relation set for a single letter. A claim's
 ``individuals`` map declares relatives of a unit (``{m: 'm(i)'}``), and accessors in the equation
 (``m(i)``, ``p(i)``, ``u(i)`` with ``u`` an origin) name relatives too: they become role paths
-(``[mother]``, ``[i.mother]``, ``[u]``). A letter that is none of these is refused. Origin letters of
+(``[mother]``, ``[mother(i)]``, ``[u]``). A letter that is none of these is refused. Origin letters of
 ``for`` are the quantity API's ``u`` and ``v`` (in the order ``for`` gives them), so a binding
 template ``x_{u}`` becomes ``x_u`` and the quantity engine enumerates it under the index levels
 ``origin`` (one letter) or ``origin_u`` / ``origin_v``; the literals ``m`` and ``p`` give ``x_m``
@@ -827,7 +827,7 @@ class _Lowerer:
         if node.role is not None and role is None:
             if self.ctx.pair is not None and node.role.split(".")[0].strip() not in ("i", "j"):
                 raise _err(f"{ex.to_text(node)}: in a claim over pairs, name whose relative it is "
-                           "(an accessor m(i) in the LaTeX, or the role [i.mother])")
+                           "(an accessor m(i) in the LaTeX, or the role [mother(i)])")
             role = node.role
         return ex.Sym(name, (), role, node.trait)
 

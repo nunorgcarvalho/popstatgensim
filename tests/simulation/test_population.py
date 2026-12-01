@@ -17,7 +17,7 @@ from popstatgensim.core.errors import MissingDataError, SpecError
 
 def test_construction_makes_generation_zero_with_traits():
     pop = small_population(traits=rich_arch())
-    assert pop.n_generations == 1 and pop.generation == 0 and pop.n == 400
+    assert pop.n_generations == 1 and pop.generation == 0 and pop.n_latest == 400 and pop.n == 400
     ind = pop.individuals
     assert ind.n == 400 and (ind.mother == -1).all() and (ind.union == -1).all()
     np.testing.assert_array_equal(ind.deme, pop.founders.deme)
@@ -109,7 +109,7 @@ def test_log_records_each_generation():
 
     pop = small_population(traits=simple_arch(), structure=psg.Structure.islands(2, n=200, m=0.1))
     pop.run(2, recorders=mean_y)
-    pop.run(1, recorders={"n": lambda p, g: p.n})
+    pop.run(1, recorders={"n": lambda p, g: p.n_latest})
     assert seen == [1, 2]
     assert len(pop.log) == 4 and [e["generation"] for e in pop.log] == [0, 1, 2, 3]
     e = pop.log[1]
@@ -280,7 +280,7 @@ def test_structure_change_merge_split_and_rules():
     assert pop.n_generations == n_gen
     # everyone into one deme, then panmixia
     pop.run(1, structure=psg.Structure.panmictic(300), deme_map=0)
-    assert pop.n == 300 and (ind.deme[ind.generation_slice(-1)] == 0).all()
+    assert pop.n_latest == 300 and (ind.deme[ind.generation_slice(-1)] == 0).all()
 
 
 def test_deme_map_for_a_zero_generation_run_waits():

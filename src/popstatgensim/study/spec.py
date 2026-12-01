@@ -97,7 +97,8 @@ Exports
 -------
 ``exports`` (optional) lists bundle exports of cohorts, ``{cohort: <name>, traits: <names> | null,
 options: {...}}`` (`ExportSpec`); each becomes an ``export`` node in simmgr, and the retention counts
-the generations of the cohort. A study without it completes to a spec without the key.
+the generations of the cohort. Locally `run_study(spec, exports_to=dir)` (or `StudyResult.write`) runs
+them as bundles in ``dir/export_<i>/``. A study without it completes to a spec without the key.
 
 Records
 -------

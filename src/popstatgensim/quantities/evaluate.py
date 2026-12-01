@@ -18,6 +18,10 @@ Index levels of a record, outermost first: ``generation`` (from ``on``), ``relat
 (``slope``). One level gives ``index = {"name": <level>, "labels": [...]}``; several give
 ``name`` as a list and each label as a list. A scalar has no ``index``.
 
+Where a request is measured (design 3.5): with a cohort given, on that cohort; with none
+(``cohort=None``), at the latest generation unless ``on.generation`` names one, a list or
+``"each"``.
+
 Double entry: a statistic over a symmetric relation uses both orders of every pair, each pair
 counting once (``count`` and ``sum`` average the two orders; ``n_units`` counts pairs).
 
@@ -39,7 +43,7 @@ from . import site
 from .context import QuantityContext
 from . import origins
 from .grammar import (ORIGIN_ROLES, PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format,
-                      parse, role_paths)
+                      parse, role_paths, role_text)
 from .registry import FUNCTIONS
 from .statistics import check_arity, compute, output_labels
 from .units import individual_units, pair_units
@@ -78,6 +82,10 @@ def _no_units(e: Estimate) -> Estimate:
     return e
 
 
+def _is_nan(x) -> bool:
+    return isinstance(x, float) and math.isnan(x)
+
+
 def _undefined_slope(e: Estimate) -> Estimate:
     """A coefficient of a ``slope`` that is undefined with units present (a regressor without
     variance, collinear regressors, a response with no finite value) is value null, with the unit
@@ -114,6 +122,12 @@ class _Frame:
             raise ValueError(f"{ref.text()}: the origin letter needs a request that "
                              "enumerates it (a variable named with it, such as x_u)")
         if u.kind == "pair":
+            if ref.role is None and ref.name == "generation" and ref.trait is None \
+                    and not is_data_name(ctx, "generation", trait):
+                # the pair's date is the generation of its younger member (design 3.5), so
+                # by=generation groups a pair statistic as on: {generation: each} selects it
+                col = ctx.individual_column("generation").astype(np.float64)
+                return np.maximum(col[self.A], col[self.B])
             if ref.role is None:
                 if v is None or v.unit != "pair":
                     raise ValueError(f"in a pair statistic an individual variable needs a role: "
@@ -121,12 +135,12 @@ class _Frame:
                 return np.asarray(v.fn(ctx, self.A, self.B, u.relation, opts), dtype=np.float64)
             if not all(p[0] in PAIR_ROLES for p in paths):
                 raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j, with paths "
-                                 "from them (i.mother, Theta_hat[i.mother, i.father]); paths "
-                                 "such as mother.mother and v[a, b] are for individual statistics")
+                                 "from them (mother(i), Theta_hat[mother(i), father(i)]); paths "
+                                 "such as mother(mother) and v[a, b] are for individual statistics")
             if len(paths) == 2:                # a pair variable of two relatives of the members
                 if v is None or v.unit != "pair" or is_data_name(ctx, ref.name, trait):
                     raise ValueError(f"{ref.text()}: two roles are for a pair variable "
-                                     "(Theta_hat[i.mother, i.father])")
+                                     "(Theta_hat[mother(i), father(i)])")
                 a, b = (self.roles[".".join(p)] for p in paths)
                 return np.asarray(v.fn(ctx, a, b, None, opts), dtype=np.float64)
             return resolve_individual(ctx, ref.name, trait, self.roles[".".join(paths[0])], opts)
@@ -422,6 +436,9 @@ def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool) -> 
     levels = (["generation"] if gen_level else []) + (results[0][1].levels if results else [])
     rows = [((g,) if gen_level else ()) + lab for g, r in results for lab, _ in r.rows]
     ests = [e for _, r in results for _, e in r.rows]
+    # no standard error is null, not NaN: a NaN se would read as a computed but undefined one
+    ests = [Estimate(e.value, None, e.se_method, e.n_units, e.n_groups)
+            if e.se_method == "none" and e.se is not None and _is_nan(e.se) else e for e in ests]
     if q.get("stat") == "slope":
         ests = [_undefined_slope(e) for e in ests]
     pooled = [r.pairs_by_relation for _, r in results if r.pairs_by_relation is not None]
@@ -451,7 +468,9 @@ def evaluate(pop, cohort=None, requests: Sequence = (), *,
     pop : Population or Pedigree
         A bare pedigree serves pedigree variables only (exact pedigree mode).
     cohort : Cohort, array of global indices, or None
-        Default: every individual.
+        The individuals measured, as given. ``None`` (the default) names no cohort: a request
+        with no ``on.generation`` is then measured at the latest generation (design 3.5), and one
+        with ``on.generation`` is looked up among every individual.
     requests : sequence
         Text, request dicts or measurement dicts (module notes). A single request may be
         passed without a list.
@@ -472,14 +491,19 @@ def evaluate(pop, cohort=None, requests: Sequence = (), *,
         if q["stat"] in FUNCTIONS and FUNCTIONS[q["stat"]].rows:      # an estimator: one row per estimate
             from .estimators import measurements
 
-            out.extend(measurements(ctx, id_ if id_ is not None else format(q), q, on))
+            out.extend(measurements(ctx.latest() if not ctx.explicit and on.get("generation") is None else ctx,
+                                    id_ if id_ is not None else format(q), q, on))
             continue
-        gens, level = _generations(ctx, on.get("generation"))
-        if gens is None:
-            results = [(None, _evaluate_one(ctx, q))]
+        if not ctx.explicit and on.get("generation") is None:
+            ctx_one = ctx.latest()         # no cohort and no generation: the latest generation (3.5)
         else:
-            col = np.asarray(ctx.individual_column("generation"))[ctx.ids]
-            results = [(g, _evaluate_one(ctx.restrict(ctx.ids[col == g]), q)) for g in gens]
+            ctx_one = ctx
+        gens, level = _generations(ctx_one, on.get("generation"))
+        if gens is None:
+            results = [(None, _evaluate_one(ctx_one, q))]
+        else:
+            col = np.asarray(ctx_one.individual_column("generation"))[ctx_one.ids]
+            results = [(g, _evaluate_one(ctx_one.restrict(ctx_one.ids[col == g]), q)) for g in gens]
         out.append(_record(id_ if id_ is not None else format(q), q, on, results, level))
     return out
 
@@ -505,7 +529,7 @@ def values(source, expr: str, ids=None, *, trait: str | None = None) -> np.ndarr
     frame = _Frame(ctx, individual_units(ctx), {"trait": trait} if trait is not None else {})
     for path in {p for r in e.refs for p in role_paths(r.role) if p[0] in PARENT_ROLES}:
         if (frame._ancestor(ctx.ids, path) < 0).any():
-            raise ValueError(f"{expr!r} reads the {'.'.join(path)} of individuals without one "
+            raise ValueError(f"{expr!r} reads the {role_text('.'.join(path))} of individuals without one "
                              "recorded")
     frame.build(e.refs, True)
     return np.broadcast_to(e.evaluate(frame.resolve, frame.reduce_sites), (ctx.ids.size,)).copy()

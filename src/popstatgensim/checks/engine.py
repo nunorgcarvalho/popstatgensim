@@ -655,6 +655,35 @@ class Engine:
                         "structural": dict(e.get("structural") or {})})
         return out
 
+    def lowered(self, claim_id: str | None = None) -> list[dict]:
+        """How claims lower to quantity requests: for the simulation checks of ``claim_id`` (every
+        claim when None), one entry per scenario it runs in,
+
+        ``{"claim", "scenario", "method", "form", "relation", "problem", "requests"}``
+
+        where ``form`` is how the claim was lowered (``population``, ``identity``,
+        ``conditional``, or None for a claim read as written), ``problem`` the reason it cannot
+        be run (or None), and ``requests`` the quantity requests its checks measure, each
+        ``{"id", "text", "request", "on"}`` (``text`` the canonical request, ``request`` its dict
+        form, ``on`` where it is measured). Read-only: nothing is run."""
+        from ..quantities import format as qformat
+
+        out = []
+        for chk, scenario in self.claim_runs:
+            if claim_id is not None and chk.subject["id"] != claim_id:
+                continue
+            reqs = [{"id": rid, "text": qformat(q), "request": q, "on": dict(on)}
+                    for rid, q, on in chk.requests()]
+            out.append({"claim": chk.subject["id"], "scenario": scenario, "method": chk.method,
+                        "form": chk.form, "relation": chk.relation,
+                        "problem": None if chk.problem is None else str(chk.problem),
+                        "requests": reqs})
+        if claim_id is not None and not out:
+            known = sorted({c.subject["id"] for c, _ in self.claim_runs})
+            raise EngineError(f"no simulation claim {claim_id!r} in this plan at profile "
+                              f"{self.profile!r}" + (f" (claims: {', '.join(known[:8])}...)" if known else ""))
+        return out
+
     # -- building the checks -----------------------------------------------------------------
 
     def _build(self) -> None:

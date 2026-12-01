@@ -172,18 +172,18 @@ def main() -> None:
     pop = psg.Population(seed=args.seed, **cfg)
     total = time.perf_counter() - t
     timing = pop.log[0]["timing"]
-    _emit("construct", total, sampler, generation=0, n=pop.n, **{f"of_which_{k}": round(v, 4)
+    _emit("construct", total, sampler, generation=0, n=pop.n_latest, **{f"of_which_{k}": round(v, 4)
                                                                     for k, v in timing.items()})
 
     def hook(stage, g, seconds):
-        _emit(stage, seconds, sampler, generation=g, n=pop.n)
+        _emit(stage, seconds, sampler, generation=g, n=pop.n_latest)
 
     pop._stage_hook = hook
     for _ in range(args.generations):
         t = time.perf_counter()
         pop.run(1)
         g = pop.generation
-        _emit("generation", time.perf_counter() - t, sampler, generation=g, n=pop.n,
+        _emit("generation", time.perf_counter() - t, sampler, generation=g, n=pop.n_latest,
               n_unions=pop.log[g]["mating"]["n_unions"],
               cached_mosaics=getattr(pop.genome, "cached_generations", None))
     sampler.stop()

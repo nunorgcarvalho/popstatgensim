@@ -803,13 +803,13 @@ def _ids_of(frame, ref):
         paths = role_paths(ref.role)
         if len(paths) != 1 or paths[0][0] not in ("i", "j"):
             raise ValueError(f"in a pair statistic {ref.text()} needs a role: [i] or [j], or a "
-                             "relative of one (i.mother)")
+                             "relative of one (mother(i))")
         return frame.roles[".".join(paths[0])]
     if ref.role in ("i", "j"):
         raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
     if ref.role is not None and ("," in ref.role or ref.role in ("u", "v")):
         raise ValueError(f"{ref.text()}: an individual-and-site variable is read at one role "
-                         "(x_m[mother], x[mother.mother]); u and v need a request that "
+                         "(x_m[mother], x[mother(mother)]); u and v need a request that "
                          "enumerates the origins (x_u)")
     return frame.roles[ref.role]
 

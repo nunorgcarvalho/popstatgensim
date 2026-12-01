@@ -387,6 +387,11 @@ def test_statistics_by_role_and_where_role():
     # component of any trait here)
     only = Q.measure(pop, "count(1; where=role == E)", cohort)
     assert only.value == 5
+    # the id may be quoted, as the labels of by=role are strings: one canonical request text
+    quoted = Q.measure(pop, "count(1; where=role == 'E')", cohort)
+    assert quoted.value == 5 and quoted.quantity == only.quantity and quoted.id == only.id
+    assert Q.measure(pop, 'count(1; where=role != "E")', cohort).value == by.value[0] * (len(labels) - 1)
+    assert Q.measure(pop, "count(1; where=role == E)", cohort).n_units == 5
     # f_hat of the inbred person E is 1/4 in every copy; of the others 0
     f_e = Q.measure(pop, "mean(f_hat; where=role == E)", cohort)
     assert f_e.value == pytest.approx(0.25)

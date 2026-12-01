@@ -31,9 +31,9 @@ def add_designed_generations(pop, ped) -> None:
     """Append the generations 1.. of ``ped`` (a `DesignedPedigree`) to ``pop`` (generation 0 only)."""
     if pop.n_generations != 1:
         raise ValueError("a designed pedigree is added to a population that has only its founders")
-    if pop.n != ped.n_founders:
+    if pop.n_latest != ped.n_founders:
         raise SpecError(f"the pedigree has {ped.n_founders} founders but the population has "
-                        f"{pop.n}")
+                        f"{pop.n_latest}")
     ind = pop.individuals
     for g in range(1, ped.n_generations):
         rows = ped.rows(g)
@@ -72,15 +72,24 @@ def _reads_traits(pop) -> bool:
     return any(m.get("assortment") is not None for m in ms)
 
 
-def redraw_founders(old, key: int):
+def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
     """A population with ``old``'s pedigree, unions and transmissions and new founder alleles.
 
     See `Population.redraw_founders`."""
     from .population import Population
 
-    if isinstance(key, bool) or int(key) != key or key < 0:
+    if (key is None) == (draw is None):
+        raise ValueError("redraw_founders takes the founders' stream key or the study's draw "
+                         "index (draw=), one of the two")
+    if draw is not None:
+        from ..study.spec import combine_draw
+
+        if isinstance(draw, bool) or int(draw) != draw or draw < 0:
+            raise ValueError(f"draw must be an int >= 0, got {draw!r}")
+        key = combine_draw(old._initial.get("founder_draw"), int(draw))
+    elif isinstance(key, bool) or int(key) != key or key < 0:
         raise ValueError(f"key must be an int >= 0, got {key!r}")
-    key = int(key)
+    key = None if key is None else int(key)
     if old.founder_spec is None:
         raise SpecError("redraw_founders: the founders were given as arrays, not as a "
                         "FounderSpec, so there is no generator to draw again")

@@ -29,7 +29,7 @@ import json
 from dataclasses import dataclass, field
 from typing import Any, Mapping, Sequence
 
-__all__ = ["NodeRunner", "components", "node_id"]
+__all__ = ["Node", "NodeRunner", "components", "node_id", "plan_nodes"]
 
 _STRUCTURAL = ("population", "traits", "cohort")
 _ERROR_SCHEMA = "psgs.measurement_error/1"
@@ -46,7 +46,10 @@ def node_id(kind: str, schema: str, behavior: int, spec: Mapping, inputs: Mappin
 
 
 @dataclass
-class _Node:
+class Node:
+    """One node of a study's graph: its identity (``id``), the tool's local name, kind and spec,
+    and the identities of its inputs by input name."""
+
     id: str
     local: str
     kind: str
@@ -65,12 +68,14 @@ class _Ctx:
         self.events.append((name, fields))
 
 
-def _plan(tool, spec) -> list[_Node]:
-    """The study's nodes, parents first, with their identities."""
+def plan_nodes(tool, spec) -> list[Node]:
+    """The node graph of a complete study spec under ``tool`` (default:
+    `integration.simmgr.tool`), parents first: a `Node` for each distinct node with the identity
+    simmgr gives it, so two studies share a node exactly when they share its ``id``."""
     kinds = tool.kinds()
     requests = {r["local_name"]: r for r in tool.plan(spec)}
     ids: dict[str, str] = {}
-    out: list[_Node] = []
+    out: list[Node] = []
 
     def visit(name):
         if name in ids:
@@ -81,7 +86,7 @@ def _plan(tool, spec) -> list[_Node]:
         nid = node_id(r["kind"], info["schema"], info["behavior"], r["spec"], parents)
         ids[name] = nid
         if all(n.id != nid for n in out):
-            out.append(_Node(nid, name, r["kind"], r["spec"], parents))
+            out.append(Node(nid, name, r["kind"], r["spec"], parents))
         return nid
 
     for name in requests:
@@ -98,7 +103,7 @@ def _refuse_inert_draws(tool, spec, nodes) -> None:
     for level, r in spec["draws"].items():
         if not r:
             continue
-        base = _plan(tool, {**spec, "draws": {**spec["draws"], level: 0}})
+        base = plan_nodes(tool, {**spec, "draws": {**spec["draws"], level: 0}})
         if {n.id for n in base} == {n.id for n in nodes}:
             raise SpecError(f"draws.{level} = {r} has no effect: the study has the same nodes as "
                             f"with draws.{level} = 0 (nothing in it is drawn again at that level; "
@@ -123,15 +128,15 @@ class NodeRunner:
 
         specs = [complete(s) for s in studies]
         sids = [digest(s) for s in specs]
-        plans: list[list[_Node] | str] = []
+        plans: list[list[Node] | str] = []
         for spec in specs:
             try:
-                nodes_of = _plan(self.tool, spec)
+                nodes_of = plan_nodes(self.tool, spec)
                 _refuse_inert_draws(self.tool, spec, nodes_of)
                 plans.append(nodes_of)
             except Exception as e:  # noqa: BLE001 - reported per request
                 plans.append(f"the study could not be run: {type(e).__name__}: {e}")
-        nodes: dict[str, _Node] = {}
+        nodes: dict[str, Node] = {}
         asked: dict[str, int] = {}
         for p in plans:
             if isinstance(p, str):
@@ -171,7 +176,7 @@ class NodeRunner:
 
     # -- building -------------------------------------------------------------------------------
 
-    def _ensure(self, n: _Node) -> None:
+    def _ensure(self, n: Node) -> None:
         if n.id in self._done:
             return
         self._done.add(n.id)
@@ -255,7 +260,7 @@ def components(studies: Sequence[Mapping[str, Any]], tool=None) -> list[list[int
     for i, s in enumerate(studies):
         find(("study", i))
         try:
-            ids = [n.id for n in _plan(tool, complete(s))]
+            ids = [n.id for n in plan_nodes(tool, complete(s))]
         except Exception:  # noqa: BLE001 - the runner reports it
             continue
         for nid in ids:

@@ -425,7 +425,9 @@ A variable is a named value per unit. The unit decides which index sets it can b
   value: `var(g - 0.5*g[mother] - 0.5*g[father])` is the segregation variance, and
   `slope(x_m ~ x_m[mother] + x_p[mother]; by=site)` is the regression of result R8.
   Accessors nest (`g[mother(father)]` is the paternal grandmother's value) and, in a pair
-  statistic, apply to a member (`f_hat[mother(i)]`). A pair variable can be read for a named
+  statistic, apply to a member (`f_hat[mother(i)]`). This is the only form `quantities.format`
+  writes; the dotted walk of the first implementation (`g[father.mother]`, the father, then his
+  mother) is still read and means the same. A pair variable can be read for a named
   pair of relatives of the unit: `Theta_hat[mother, father]` is the kinship of an individual's
   parents, `Theta_hat[mother(i), father(i)]` that of the parents of member `i`. A variable
   that reads a parent has no units among individuals without that parent (the founders): they
@@ -529,7 +531,9 @@ the record holds its path and digest. Records are what executors return, what si
 exports, and the only thing the judge reads.
 
 - **Where a request is measured.** A request names a generation or a cohort in `on`; without
-  one it is measured at the latest generation. The generation of a pair statistic is the
+  one it is measured at the latest generation (`quantities.evaluate(pop, None, ...)`; a cohort
+  passed to `evaluate` is measured as it is). In a pair statistic a bare `generation` (in `by=`,
+  `where=` or an expression) is the pair's date, the younger member's. The generation of a pair statistic is the
   generation of the pair's members (of `j`, the younger, for relations across generations), so
   mates of the latest generation do not exist and a statistic over mates states its `on`.
 - **No units is not a number.** A label with no units keeps its place with `value: null` and

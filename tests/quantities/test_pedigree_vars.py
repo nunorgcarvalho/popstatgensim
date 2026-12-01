@@ -89,8 +89,8 @@ def test_double_half_cousins_caption():
     """R28, fig:double-half-cousins: mates unrelated, two common ancestors (who are the MRCAs),
     and the pair violates Max-MRCAs (no ancestor of i or j is a child of both)."""
     ped = Pedigree.from_spec(DOUBLE_HALF_COUSINS)
-    assert Q.measure(ped, "sum(Theta_hat; pairs=mates)").value == 0
-    assert Q.measure(ped, "count(; pairs=mates)").value == 7
+    assert Q.measure(ped, "sum(Theta_hat; pairs=mates)", np.arange(ped.n)).value == 0
+    assert Q.measure(ped, "count(; pairs=mates)", np.arange(ped.n)).value == 7
     assert _pair_value(ped, "n_mrca", "i", "j") == 2
     assert _pair_value(ped, "max_mrcas_violated", "i", "j") == 1
     out = Q.measure(ped, "max_mrcas_violations", ped.index(["i", "j"]))
@@ -113,7 +113,7 @@ def test_fractional_degree_caption():
     assert _pair_value(ped, "d_deg", "i", "j") == 2
     assert _pair_value(ped, "n_mrca", "i", "j") == 1
     assert _pair_value(ped, "max_mrcas_violated", "i", "j") == 1
-    assert Q.measure(ped, "sum(Theta_hat; pairs=mates)").value == 0      # unrelated mates
+    assert Q.measure(ped, "sum(Theta_hat; pairs=mates)", np.arange(ped.n)).value == 0      # unrelated mates
     out = Q.measure(ped, "max_mrcas_violations", ped.index(["i", "j"]))
     assert dict(zip(out.index["labels"], out.value))["stray_ancestor"] == 1
 
@@ -133,9 +133,9 @@ def test_base_generation_option():
 def test_cpath_sum_equals_kinship_on_figures(name):
     """eq:kinship-cpaths on every pair of every figure pedigree."""
     ped = Pedigree.from_spec(FIGURES[name])
-    m = Q.measure(ped, "mean(abs(Theta_hat_cpaths - Theta_hat); pairs=all_pairs)")
+    m = Q.measure(ped, "mean(abs(Theta_hat_cpaths - Theta_hat); pairs=all_pairs)", np.arange(ped.n))
     assert m.value == pytest.approx(0, abs=1e-15)
-    s = Q.measure(ped, "mean(abs(Theta_hat_cpaths - Theta_hat); pairs=self)")
+    s = Q.measure(ped, "mean(abs(Theta_hat_cpaths - Theta_hat); pairs=self)", np.arange(ped.n))
     assert s.value == pytest.approx(0, abs=1e-15)
 
 
@@ -186,5 +186,5 @@ def test_all_pairs_relation():
 def test_max_mrcas_violations_takes_one_relation():
     ped = Pedigree.from_spec(STEP_SIB)
     with pytest.raises(ValueError, match="one relation"):
-        Q.measure(ped, "max_mrcas_violations(; pairs=nuclear_family)")
+        Q.measure(ped, "max_mrcas_violations(; pairs=nuclear_family)", np.arange(ped.n))
 

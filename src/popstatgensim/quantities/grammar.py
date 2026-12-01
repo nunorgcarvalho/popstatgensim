@@ -5,7 +5,7 @@ A request is ``statistic(arguments; options)`` (integration design, section 3.1)
     corr(y[i], y[j]; pairs=mates)
     var(g - 0.5*g[mother] - 0.5*g[father])
     slope(g[j] ~ g[i] + e[i]; pairs=parent_offspring)
-    cov(g[i], e[j]; pairs=nuclear_family+unrelated, by=generation[j])
+    cov(g[i], e[j]; pairs=nuclear_family+unrelated, by=generation)
     mean(Theta_hat; pairs=path(4, 2, [[1, 2]], sink, sink))
     M_e(; trait=y)
 
@@ -25,14 +25,19 @@ Grammar
                 | mother | father                         (individual statistics)
                 | u | v                                   (the parent on an origin side)
                 | path | path "," path                    (see below)
-    path       := role ("." (mother | father))*          mother.mother, i.mother, u.father
+    path       := role | (mother | father) "(" path ")"  mother(father), mother(i), father(u)
 
-Nested accessors are dotted paths: ``y[mother.mother]`` is the mother's mother's value (an
-individual statistic keeps the individuals with every ancestor on the path recorded). A pair
-variable read for two named relatives of each individual takes two paths:
-``Theta_hat[mother, father]`` is, per individual, the kinship of its mother and its father.
-``f_hat[mother]`` reads an individual variable at one path. Paths need individual units (not
-``pairs=``).
+Nested accessors are function applications, as in the design (section 3.2): ``y[mother(mother)]``
+is the mother's mother's value and ``g[mother(father)]`` the father's mother's (the paternal
+grandmother): ``mother(father)`` is the mother *of* the father. An individual statistic keeps
+the individuals with every ancestor on the path recorded. The dotted spelling is accepted and
+means the same walk read from the individual outward: ``y[father.mother]`` is ``y[mother(father)]``
+(first the father, then his mother), so ``mother.father`` is ``father(mother)``. `parse` and
+`format` write only the function form. A pair variable read for two named relatives of each
+individual takes two paths: ``Theta_hat[mother, father]`` is, per individual, the kinship of its
+mother and its father. ``f_hat[mother]`` reads an individual variable at one path. In a pair
+statistic a path starts at a member: ``f_hat[mother(i)]``, ``Theta_hat[mother(i), father(i)]``.
+Paths from ``mother`` and ``father`` need individual units (not ``pairs=``).
 
 ``sum_sites(e)`` and ``mean_sites(e)`` reduce an individual-and-site expression ``e`` over the
 ``sites`` of the request to one value per individual (or pair); they are evaluated by streaming
@@ -159,7 +164,7 @@ class VarRef:
 
     def text(self) -> str:
         base = self.name if self.trait is None else f"{self.trait}.{self.name}"
-        return base if self.role is None else f"{base}[{self.role}]"
+        return base if self.role is None else f"{base}[{role_text(self.role)}]"
 
 
 _BINOPS = {ast.Add: np.add, ast.Sub: np.subtract, ast.Mult: np.multiply,
@@ -168,23 +173,55 @@ _CMPOPS = {ast.Eq: np.equal, ast.NotEq: np.not_equal, ast.Lt: np.less, ast.LtE: 
            ast.Gt: np.greater, ast.GtE: np.greater_equal}
 
 
+_ROLE_HEADS = PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES
+
+
+def _role_steps(node: ast.AST, text: str) -> list[str]:
+    """The walk of one role path, from the unit outward: ``mother(father)`` and ``father.mother``
+    are both ``["father", "mother"]`` (the father, then his mother); ``i`` is ``["i"]``."""
+    steps: list[str] = []
+    while True:
+        if isinstance(node, ast.Attribute):          # dotted: the walk, left to right
+            if node.attr not in PARENT_ROLES:
+                break
+            steps.append(node.attr)
+            node = node.value
+        elif (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+              and node.func.id in PARENT_ROLES and len(node.args) == 1 and not node.keywords):
+            steps.append(node.func.id)               # mother(x): the mother of x
+            node = node.args[0]
+        else:
+            break
+    if isinstance(node, ast.Name) and node.id in _ROLE_HEADS:
+        # attribute steps were collected outermost first; so were call steps, and both read the
+        # same way once reversed (the innermost accessor is applied first)
+        return [node.id, *reversed(steps)]
+    raise ValueError(f"a role is one of {_ROLE_HEADS}, or an accessor of one: mother(i), "
+                     f"father(mother), mother(u) (mother(father) is the father's mother); in {text!r}")
+
+
 def _one_role(node: ast.AST, text: str) -> str:
-    """One role path: ``mother``, ``i``, ``mother.mother`` (the mother's mother)."""
-    attrs: list[str] = []
-    while isinstance(node, ast.Attribute):
-        attrs.append(node.attr)
-        node = node.value
-    ok = isinstance(node, ast.Name) and node.id in PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES \
-        and all(a in PARENT_ROLES for a in attrs)
-    if not ok:
-        raise ValueError(f"a role is one of {PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES}, followed by "
-                         f"any number of .mother or .father (mother.mother); in {text!r}")
-    return ".".join([node.id, *reversed(attrs)])
+    """One role path as its internal dotted walk: ``mother(mother)`` and ``mother.mother`` give
+    ``"mother.mother"``, ``mother(father)`` gives ``"father.mother"``."""
+    return ".".join(_role_steps(node, text))
+
+
+def role_text(role: str) -> str:
+    """The canonical text of a role (one path, or two joined by ``", "``): accessors as
+    function applications, ``"father.mother"`` -> ``"mother(father)"``."""
+    out = []
+    for path in role_paths(role):
+        t = path[0]
+        for step in path[1:]:
+            t = f"{step}({t})"
+        out.append(t)
+    return ", ".join(out)
 
 
 def role_paths(role: str | None) -> list[tuple[str, ...]]:
-    """The role paths of a reference's role text: ``None`` gives ``[]``, ``"mother.father"``
-    ``[("mother", "father")]``, ``"mother, father"`` two paths."""
+    """The role paths of a reference's role text, each as the walk from the unit outward: ``None``
+    gives ``[]``, ``"mother.father"`` (the mother, then her father) ``[("mother", "father")]``,
+    ``"mother, father"`` two paths. The text is the internal dotted form of `VarRef.role`."""
     if role is None:
         return []
     return [tuple(p.strip().split(".")) for p in role.split(",")]
@@ -249,6 +286,32 @@ def _check(node: ast.AST, text: str, refs: list[VarRef], outer: list[VarRef] | N
     raise ValueError(f"not allowed in an expression: {ast.unparse(node)!r} (in {text!r})")
 
 
+class _Canon(ast.NodeTransformer):
+    """Writes an expression in its canonical text before it is checked: roles as function
+    applications (``y[mother.mother]`` -> ``y[mother(mother)]``), and a design person given as a
+    string next to ``role`` as the bare name (``role == 'E'`` -> ``role == E``)."""
+
+    def visit_Subscript(self, node):
+        sl = node.slice
+        elts = sl.elts if isinstance(sl, ast.Tuple) else [sl]
+        if isinstance(sl, ast.Tuple) and len(elts) != 2:
+            return node                                  # refused by `_varref` with its message
+        text = ast.unparse(node)
+        roles = ", ".join(role_text(_one_role(x, text)) for x in elts)
+        node.slice = ast.parse(roles, mode="eval").body
+        return node
+
+    def visit_Compare(self, node):
+        self.generic_visit(node)
+        operands = [node.left, *node.comparators]
+        if any(isinstance(x, ast.Name) and x.id == "role" for x in operands):
+            operands = [ast.copy_location(ast.Name(id=x.value, ctx=ast.Load()), x)
+                        if isinstance(x, ast.Constant) and isinstance(x.value, str)
+                        and x.value.isidentifier() else x for x in operands]
+            node.left, node.comparators = operands[0], operands[1:]
+        return node
+
+
 class _RoleNames(ast.NodeTransformer):
     """``role == E`` compares the ``role`` attribute with the design's person ``E``: a bare name
     next to ``role`` in a comparison is rewritten to ``role.E`` (the role namespace), so that it
@@ -282,6 +345,7 @@ class Expr:
             tree = ast.parse(src, mode="eval")
         except SyntaxError as e:
             raise ValueError(f"cannot parse expression {src!r}: {e.msg}") from None
+        tree = _Canon().visit(tree)
         self.text = ast.unparse(tree)
         tree = _RoleNames().visit(tree)
         refs: list[VarRef] = []
