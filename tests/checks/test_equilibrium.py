@@ -221,3 +221,16 @@ def test_an_absolute_tolerance_serves_a_quantity_whose_equilibrium_value_is_zero
     _, res, _ = run(p, world([0.0, 0.0, 0.0, 0.0], noise=0.001, se=0.001))
     (t,) = trend(res)
     assert t.tolerance == {"abs": 0.01} and t.band == pytest.approx(0.01) and t.verdict.value == "holds"
+
+
+def test_from_may_be_given_per_profile():
+    sc = Scenario("s", profiles={"toy": {}, "full": {}}, equilibrium={"from": {"toy": 2, "full": 12}})
+    assert sc.equilibrium_from("toy") == 2 and sc.equilibrium_from("full") == 12
+    assert Scenario.from_dict("s", sc.to_dict()).equilibrium == sc.equilibrium
+    for bad in ({"toy": 2}, {"toy": 2, "full": 1, "huge": 3}, {"toy": 2, "full": 1.5}, {}):
+        with pytest.raises(ValueError, match="equilibrium"):
+            Scenario("s", profiles={"toy": {}, "full": {}}, equilibrium={"from": bad})
+    p = plan([claim("c", 1, sym("V_Aeq"), num(0.55), tolerance={"abs": 0.01})],
+             {"sc": eq_scenario(start={"toy": 2})}, EQ_SYMBOLS)
+    _, res, fake = run(p, world([0.5, 0.9, 0.55, 0.55], noise=0.0))
+    assert ("var(g)", {"generation": [2, 3]}) in fake.seen and own(res, "c").lhs == pytest.approx(0.55)

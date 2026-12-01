@@ -923,7 +923,8 @@ literal indices such as the superscript `(0)`. The engine converts with `g = t +
 keep absolute generations; result tables show `t` and keep the absolute generation in the row.
 A negative `t` is a generation before the origin.
 
-**Equilibrium.** A simulation scenario may carry `equilibrium: {from: t}` (document time; optionally
+**Equilibrium.** A simulation scenario may carry `equilibrium: {from: t}` (document time; `from` may be `{toy: t1, full: t2}`, one start per profile,
+for a toy profile that runs fewer generations; optionally
 `tolerance: {rel: r}` and/or `{abs: a}`, see below). A symbol written with the document's `(eq)`
 superscript is bound like its `(t)` version with `on: {generation: eq}` (a symbol's own `on`, a
 claim's `on` or an `on_symbol` entry; `eq` takes no offset). The window is `t >= from` up to the last

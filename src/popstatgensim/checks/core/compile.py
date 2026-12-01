@@ -2214,9 +2214,10 @@ def _check_equilibrium_window(sc: Scenario, profiles: Mapping[str, Mapping[str, 
         go = sc.generation_origin or {"generation": 0}
         t0 = int(go["generation"]) if "generation" in go else \
             sum(int(ph.get("generations", 0)) for ph in schedule[:int(go["phase"])])
-        n = (last - t0) - sc.equilibrium["from"] + 1
+        first = sc.equilibrium_from(p)
+        n = (last - t0) - first + 1
         if n < 2:
-            c.bad(subject, f"equilibrium from {sc.equilibrium['from']}: the window holds {max(n, 0)} "
+            c.bad(subject, f"equilibrium from {first}: the window holds {max(n, 0)} "
                   f"generation(s) in profile {p} (the last generation is t = {last - t0}); a no-trend "
                   "check needs at least two")
 

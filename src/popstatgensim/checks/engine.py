@@ -1146,7 +1146,8 @@ class Engine:
 
         spec = chk.spec if chk.spec is not None else self.scenario_spec(chk.scenario)
         t0 = self.origin(chk.scenario)
-        first, last = int(eq["from"]), n_generations(spec["population"]) - 1 - t0
+        first = self.plan.scenarios[chk.scenario].equilibrium_from(self.profile)
+        last = n_generations(spec["population"]) - 1 - t0
         if first + t0 < 0 or last < first:
             raise _Verdict("error", f"scenario {chk.scenario!r}: the equilibrium window t >= {first} is "
                            f"empty (the run's generations are t = {-t0} to {last})")

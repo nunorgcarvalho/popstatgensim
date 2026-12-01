@@ -471,3 +471,11 @@ def test_the_equilibrium_field_is_validated_in_the_compiler():
     ok = eq_translation({"rm": {"equilibrium": {"from": 3}, "generation_origin": {"generation": 1}}})
     with pytest.raises(CompileError, match="holds 1 generation"):
         compile_plan(ok, doc, **EVAL)
+
+
+def test_a_per_profile_window_is_checked_against_each_profile():
+    doc = tex_with(EQ_TEX)
+    ok = eq_translation({"rm": {"equilibrium": {"from": {"toy": 2, "full": 2}}}})
+    assert compile_plan(ok, doc, **EVAL)["scenarios"]["rm"]["equilibrium"] == {"from": {"toy": 2, "full": 2}}
+    with pytest.raises(CompileError, match="window holds 1 generation"):
+        compile_plan(eq_translation({"rm": {"equilibrium": {"from": {"toy": 2, "full": 4}}}}), doc, **EVAL)

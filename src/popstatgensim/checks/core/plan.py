@@ -49,7 +49,7 @@ Scenarios have one of three kinds (`SCENARIO_KINDS`):
                                                         # schedule phase k (0-based), or generation g;
                                                         # default {"generation": 0}. A profile may
                                                         # change sizes, never structure.
-                  "equilibrium"?: {"from": t, "tolerance"?: {"rel": r, "abs": a}}
+                  "equilibrium"?: {"from": t | {profile: t}, "tolerance"?: {"rel": r, "abs": a}}
                                                         # the equilibrium window, t >= from in document
                                                         # time (design 4.5): a symbol bound with
                                                         # `on: {generation: eq}` is averaged over it,
@@ -545,15 +545,24 @@ class Scenario:
                 self.equilibrium = self._checked_equilibrium(self.equilibrium)
 
     def _checked_equilibrium(self, eq: Any) -> dict[str, Any]:
-        """``{from: t}`` (document time, an integer) with an optional ``tolerance: {rel: r}``."""
+        """``{from: t}`` (document time, an integer, or one per profile) with an optional ``tolerance``."""
         if not isinstance(eq, Mapping) or "from" not in eq or set(eq) - {"from", "tolerance"}:
             raise ValueError(f"scenario {self.name}: equilibrium is {{from: t}} (with an optional "
                              f"tolerance: {{rel: r}}), got {eq!r}")
         t = eq["from"]
-        if isinstance(t, bool) or not isinstance(t, int):
+        if isinstance(t, Mapping):                  # one start per profile, naming every profile
+            missing = [p for p in self.profiles if p not in t]
+            extra = [p for p in t if self.profiles and p not in self.profiles]
+            if not t or missing or extra:
+                raise ValueError(f"scenario {self.name}: equilibrium.from per profile must name every "
+                                 f"profile and no other (missing {missing}, unknown {extra})")
+            bad = [v for v in t.values() if isinstance(v, bool) or not isinstance(v, int)]
+        else:
+            bad = [t] if isinstance(t, bool) or not isinstance(t, int) else []
+        if bad:
             raise ValueError(f"scenario {self.name}: equilibrium.from is an integer generation in "
-                             f"document time, got {t!r}")
-        out: dict[str, Any] = {"from": int(t)}
+                             f"document time (or one per profile), got {t!r}")
+        out: dict[str, Any] = {"from": {p: int(v) for p, v in t.items()} if isinstance(t, Mapping) else int(t)}
         if eq.get("tolerance") is not None:
             tol = eq["tolerance"]
             if not isinstance(tol, Mapping) or not tol or set(tol) - {"rel", "abs"} or any(
@@ -563,6 +572,11 @@ class Scenario:
                                  f"fraction of the quantity, or in its units), got {tol!r}")
             out["tolerance"] = {k: float(v) for k, v in tol.items()}
         return out
+
+    def equilibrium_from(self, profile: str) -> int:
+        """The first generation (document time) of the equilibrium window at a profile."""
+        t = self.equilibrium["from"]
+        return int(t[profile] if isinstance(t, Mapping) else t)
 
     @property
     def per_profile(self) -> bool:
