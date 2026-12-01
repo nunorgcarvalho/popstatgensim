@@ -407,3 +407,90 @@ def test_pool_counts_a_pair_in_two_relations_once_and_needs_pairs():
     # origin letters and pooling together keep the provenance
     m = Q.measure(pop, "mean(mean_sites(x_u[i]); pairs=full_siblings+parent_offspring, pool=true)", c)
     assert m.index["name"] == "origin" and "pairs_by_relation" in m.provenance
+
+
+# -- named relatives: Theta_hat[mother, father], y[mother.mother], two-role sum_sites ----------
+
+@pytest.fixture(scope="module")
+def deep():
+    return _pop(n=100, sites=80, generations=4, seed=3)
+
+
+def test_pair_variable_of_two_named_relatives(deep):
+    c = deep.cohort()
+    ids = np.asarray(c.idx)
+    ped = deep.pedigree
+    mo, fa = ped.mother[ids], ped.father[ids]
+    ref = ped.kinship(mo, fa, None)
+    m = Q.measure(deep, "mean(Theta_hat[mother, father])", c)
+    assert m.value == pytest.approx(ref.mean()) and m.se_method == "exact" and m.se == 0.0
+    assert Q.measure(deep, "max(Theta_hat[mother, father])", c).value == pytest.approx(ref.max())
+    np.testing.assert_allclose(Q.values(deep, "Theta_hat[mother, father]", ids), ref)
+    # the two slots may be any paths; one-slot reads of individual variables still work
+    np.testing.assert_allclose(Q.values(deep, "Theta_hat[mother, mother]", ids), ped.kinship(mo, mo, None))
+    f = Q.measure(deep, "mean(f_hat[mother])", c)
+    assert f.value == pytest.approx(ped.inbreeding(mo, None).mean())
+    assert Q.needs("mean(Theta_hat[mother, father])") == {"pedigree"}
+    with pytest.raises(ValueError, match="pair variable"):
+        Q.measure(deep, "mean(Theta_hat[mother])", c)
+    with pytest.raises(ValueError, match="two roles"):
+        Q.measure(deep, "mean(y[mother, father])", c)
+    with pytest.raises(ValueError, match="individual statistics"):
+        Q.measure(deep, "mean(y[i.mother]; pairs=full_siblings)", c)
+
+
+def test_nested_accessors_are_dotted_paths(deep):
+    c = deep.cohort()
+    ids = np.asarray(c.idx)
+    ped = deep.pedigree
+    gm = ped.mother[ped.mother[ids]]
+    assert (gm >= 0).all()
+    y = Q.values(deep, "y", np.arange(ped.n))
+    m = Q.measure(deep, "mean(y[mother.mother])", c)
+    assert m.value == pytest.approx(y[gm].mean()) and m.n_units == ids.size
+    np.testing.assert_allclose(Q.values(deep, "y[mother.father] - y[father.mother]", ids),
+                               y[ped.father[ped.mother[ids]]] - y[ped.mother[ped.father[ids]]])
+    # an ancestor not recorded drops the individual, as for v[mother]
+    assert Q.measure(deep, "mean(y[mother.mother])", deep.cohort(1)).n_units == 0
+    with pytest.raises(ValueError, match="without one recorded"):
+        Q.values(deep, "y[mother.mother]", np.asarray(deep.cohort(1).idx))
+    # the dotted path is canonical text and round-trips
+    d = Q.parse("mean(y[mother.mother] + Theta_hat[mother,father])")
+    assert d["args"] == ["y[mother.mother] + Theta_hat[mother, father]"]
+    assert Q.parse(Q.format(d)) == d
+    # on individual-and-site variables, and inside sum_sites
+    s = Q.measure(deep, "max(abs(sum_sites(beta*x[mother.mother]) - g[mother.mother]))", c)
+    assert s.value < 1e-10
+    # an origin letter in a path: x_m[u.mother] is the mother's mother (u = m), the father's mother (p)
+    o = Q.measure(deep, "mean(x_m[u.mother]; by=site, sites=[3])", c)
+    assert o.index["labels"] == [["m", 3], ["p", 3]]
+    mm = Q.measure(deep, "mean(x_m[mother.mother]; by=site, sites=[3])", c)
+    assert o.value[0] == pytest.approx(mm.value[0])
+
+
+def test_sum_sites_takes_both_roles_of_a_pair(deep):
+    c = deep.cohort()
+    m = Q.measure(deep, "mean(sum_sites((2*p*q)**0.5 * x[i]*x[j]); pairs=close_family, "
+                        "sites=[0, 1, 2, 3, 4, 5])", c)
+    assert m.index["name"] == "relation" and len(m.value) > 1
+    ref = Q.measure(deep, "mean(sum_sites((2*p*q)**0.5 * x[i]*x[j]); pairs=full_siblings, "
+                          "sites=[0, 1, 2, 3, 4, 5])", c)
+    k = m.index["labels"].index("full_siblings")
+    assert m.value[k] == pytest.approx(ref.value)
+    # against a dense computation for one relation, undoubled
+    from popstatgensim.population.relations import enumerate_relation
+
+    pairs = enumerate_relation(deep.pedigree, "full_siblings", np.asarray(c.idx))
+    ids = np.asarray(c.idx)
+    pos = {int(i): k for k, i in enumerate(ids)}
+    G = deep.genome.haplotypes(ids).astype(float).sum(1)
+    p = np.asarray(deep.p0)
+    X = (G - 2 * p) * np.sqrt(2 * p * (1 - p))
+    ia = np.array([pos[int(i)] for i in pairs[:, 0]])
+    ib = np.array([pos[int(j)] for j in pairs[:, 1]])
+    w = Q.measure(deep, "mean(sum_sites((2*p*q)**0.5 * x[i]*x[j]); pairs=full_siblings, "
+                        "symmetrize=false, sites=[0, 1, 2, 3, 4, 5])", c)
+    assert w.value == pytest.approx((X[ia, :6] * (G[ib, :6] - 2 * p[:6])).sum(1).mean(), rel=1e-9)
+    # pooled, with pairs_by_relation
+    pl = Q.measure(deep, "mean(sum_sites(x[i]*x[j]); pairs=close_family, pool=true, sites=[0, 1])", c)
+    assert pl.index is None and "pairs_by_relation" in pl.provenance

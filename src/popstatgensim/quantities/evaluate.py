@@ -38,7 +38,8 @@ from ..checks.core.records import Estimate, Measurement
 from . import site
 from .context import QuantityContext
 from . import origins
-from .grammar import ORIGIN_ROLES, PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format, parse
+from .grammar import (ORIGIN_ROLES, PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format,
+                      parse, role_paths)
 from .registry import FUNCTIONS
 from .statistics import check_arity, compute, output_labels
 from .units import individual_units, pair_units
@@ -99,8 +100,9 @@ class _Frame:
         ctx, u, opts = self.ctx, self.units, self.options
         trait = ref.trait if ref.trait is not None else opts.get("trait")
         v = VARIABLES.get(ref.name)
-        if ref.role in ORIGIN_ROLES:
-            raise ValueError(f"{ref.text()}: the origin letter {ref.role} needs a request that "
+        paths = role_paths(ref.role)
+        if any(c in ORIGIN_ROLES for p in paths for c in p):
+            raise ValueError(f"{ref.text()}: the origin letter needs a request that "
                              "enumerates it (a variable named with it, such as x_u)")
         if u.kind == "pair":
             if ref.role is None:
@@ -108,15 +110,36 @@ class _Frame:
                     raise ValueError(f"in a pair statistic an individual variable needs a role: "
                                      f"{ref.text()}[i] or {ref.text()}[j]")
                 return np.asarray(v.fn(ctx, self.A, self.B, u.relation, opts), dtype=np.float64)
-            if ref.role in PARENT_ROLES:
-                raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j")
+            if ref.role not in PAIR_ROLES:
+                raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j (paths "
+                                 "such as mother.mother and v[a, b] are for individual statistics)")
             return resolve_individual(ctx, ref.name, trait, self.A if ref.role == "i" else self.B, opts)
-        if ref.role in PAIR_ROLES:
+        if any(p[0] in PAIR_ROLES for p in paths):
             raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
+        if len(paths) == 2:                    # a pair variable of two named relatives
+            if v is None or v.unit != "pair" or is_data_name(ctx, ref.name, trait):
+                raise ValueError(f"{ref.text()}: two roles are for a pair variable "
+                                 "(Theta_hat[mother, father])")
+            a, b = (self.roles[".".join(p)] for p in paths)
+            return np.asarray(v.fn(ctx, a, b, None, opts), dtype=np.float64)
         if v is not None and v.unit == "pair" and not is_data_name(ctx, ref.name, trait):
-            raise ValueError(f"{ref.name!r} is a pair variable: it needs pairs=<relation>")
-        ids = self.roles[ref.role]
+            raise ValueError(f"{ref.name!r} is a pair variable: it needs pairs=<relation>, or "
+                             "two roles for relatives (Theta_hat[mother, father])")
+        ids = self.roles[".".join(paths[0]) if paths else None]
         return resolve_individual(ctx, ref.name, trait, ids, opts)
+
+    def _ancestor(self, ids, path):
+        """The relative at ``path`` (``("mother", "father")``: the mother's father) of each id,
+        -1 where a link is not recorded."""
+        ped = self.ctx.pedigree
+        cur = np.asarray(ids, dtype=np.int64)
+        for step in path:
+            col = ped.mother if step == "mother" else ped.father
+            nxt = np.full(cur.shape, -1, dtype=np.int64)
+            ok = cur >= 0
+            nxt[ok] = col[cur[ok]]
+            cur = nxt
+        return cur
 
     def reduce_sites(self, kind: str, inner) -> np.ndarray:
         """``sum_sites`` / ``mean_sites`` of ``inner`` for the rows (see `site.reduce_sites`)."""
@@ -129,17 +152,15 @@ class _Frame:
         ctx, u = self.ctx, self.units
         if u.kind == "individual":
             ids = u.ids
-            used = {r.role for r in refs} & set(PARENT_ROLES)
+            paths = {p for r in refs for p in role_paths(r.role) if p[0] in PARENT_ROLES}
             if any(VARIABLES.get(r.name) is not None and VARIABLES[r.name].parents for r in refs):
-                used |= set(PARENT_ROLES)
-            par = ctx.parents(ids)
-            if used:
-                ok = np.ones(ids.size, dtype=bool)
-                for k, role in enumerate(PARENT_ROLES):
-                    if role in used:
-                        ok &= par[:, k] >= 0
-                ids, par = ids[ok], par[ok]
-            self.roles = {None: ids, "mother": par[:, 0], "father": par[:, 1]}
+                paths |= {("mother",), ("father",)}
+            anc = {p: self._ancestor(ids, p) for p in paths}
+            ok = np.ones(ids.size, dtype=bool)
+            for a in anc.values():
+                ok &= a >= 0
+            ids = ids[ok]
+            self.roles = {None: ids, **{".".join(p): a[ok] for p, a in anc.items()}}
             self.unit_id = np.arange(ids.size)
             self.groups = ctx.birth_group(ids)
             self.n_rows = ids.size
@@ -426,12 +447,11 @@ def values(source, expr: str, ids=None, *, trait: str | None = None) -> np.ndarr
     ctx = QuantityContext(source, ids)
     e = Expr(expr)
     frame = _Frame(ctx, individual_units(ctx), {"trait": trait} if trait is not None else {})
-    frame.build([], True)
-    par = ctx.parents(ctx.ids)
-    for k, role in enumerate(PARENT_ROLES):
-        if any(r.role == role for r in e.refs):
-            if (par[:, k] < 0).any():
-                raise ValueError(f"{expr!r} reads the {role} of individuals without one recorded")
+    for path in {p for r in e.refs for p in role_paths(r.role) if p[0] in PARENT_ROLES}:
+        if (frame._ancestor(ctx.ids, path) < 0).any():
+            raise ValueError(f"{expr!r} reads the {'.'.join(path)} of individuals without one "
+                             "recorded")
+    frame.build(e.refs, True)
     return np.broadcast_to(e.evaluate(frame.resolve, frame.reduce_sites), (ctx.ids.size,)).copy()
 
 
@@ -447,7 +467,7 @@ def needs(request) -> set[str]:
         for r in e.refs:
             v = origins.lookup(r.name)
             out |= set(v.needs) if v is not None else {"values"}
-            if r.role in PARENT_ROLES or r.role in ORIGIN_ROLES:
+            if any(c in PARENT_ROLES or c in ORIGIN_ROLES for p in role_paths(r.role) for c in p):
                 out.add("pedigree")
     if "pairs" in q:
         out.add("pedigree")

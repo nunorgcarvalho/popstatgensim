@@ -764,9 +764,10 @@ def _ids_of(frame, ref):
         return frame.A if ref.role == "i" else frame.B
     if ref.role in ("i", "j"):
         raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
-    if ref.role in ("u", "v"):
-        raise ValueError(f"{ref.text()}: the origin letter {ref.role} needs a request that "
-                         "enumerates it (a variable named with it, such as x_u)")
+    if ref.role is not None and ("," in ref.role or ref.role in ("u", "v")):
+        raise ValueError(f"{ref.text()}: an individual-and-site variable is read at one role "
+                         "(x_m[mother], x[mother.mother]); u and v need a request that "
+                         "enumerates the origins (x_u)")
     return frame.roles[ref.role]
 
 

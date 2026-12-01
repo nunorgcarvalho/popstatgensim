@@ -27,8 +27,9 @@ from __future__ import annotations
 
 import ast
 import itertools
+import re
 
-from .grammar import ORIGIN_ROLES, Expr
+from .grammar import ORIGIN_ROLES, Expr, role_paths
 from .variables import VARIABLES, Variable
 
 __all__ = ["ORIGINS", "name_letters", "concrete_name", "lookup", "request_letters", "expand",
@@ -76,8 +77,8 @@ def _expr_letters(e: Expr) -> set[str]:
     out: set[str] = set()
     for r in e.refs:
         out.update(name_letters(r.name))
-        if r.role in ORIGIN_ROLES:
-            out.add(r.role)
+        for path in role_paths(r.role):
+            out.update(c for c in path if c in ORIGIN_ROLES)
     return out
 
 
@@ -111,8 +112,9 @@ class _Bind(ast.NodeTransformer):
     def visit_Subscript(self, node):
         value = self.visit(node.value)
         sl = node.slice
-        if isinstance(sl, ast.Name) and sl.id in ORIGIN_ROLES:
-            sl = ast.Name(id="mother" if self.assign[sl.id] == "m" else "father", ctx=ast.Load())
+        if any(isinstance(x, ast.Name) and x.id in ORIGIN_ROLES for x in ast.walk(sl)):
+            sl = ast.parse(re.sub(r"\b([uv])\b", lambda m: "mother" if self.assign[m.group(1)] == "m"
+                                  else "father", ast.unparse(sl)), mode="eval").body
         return ast.copy_location(ast.Subscript(value=value, slice=sl, ctx=node.ctx), node)
 
 

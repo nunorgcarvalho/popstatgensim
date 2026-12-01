@@ -24,6 +24,15 @@ Grammar
     role       := i | j                                  (pair statistics)
                 | mother | father                         (individual statistics)
                 | u | v                                   (the parent on an origin side)
+                | path | path "," path                    (see below)
+    path       := role ("." (mother | father))*          mother.mother, i.mother, u.father
+
+Nested accessors are dotted paths: ``y[mother.mother]`` is the mother's mother's value (an
+individual statistic keeps the individuals with every ancestor on the path recorded). A pair
+variable read for two named relatives of each individual takes two paths:
+``Theta_hat[mother, father]`` is, per individual, the kinship of its mother and its father.
+``f_hat[mother]`` reads an individual variable at one path. Paths need individual units (not
+``pairs=``).
 
 ``sum_sites(e)`` and ``mean_sites(e)`` reduce an individual-and-site expression ``e`` over the
 ``sites`` of the request to one value per individual (or pair); they are evaluated by streaming
@@ -159,14 +168,39 @@ _CMPOPS = {ast.Eq: np.equal, ast.NotEq: np.not_equal, ast.Lt: np.less, ast.LtE: 
            ast.Gt: np.greater, ast.GtE: np.greater_equal}
 
 
+def _one_role(node: ast.AST, text: str) -> str:
+    """One role path: ``mother``, ``i``, ``mother.mother`` (the mother's mother)."""
+    attrs: list[str] = []
+    while isinstance(node, ast.Attribute):
+        attrs.append(node.attr)
+        node = node.value
+    ok = isinstance(node, ast.Name) and node.id in PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES \
+        and all(a in PARENT_ROLES for a in attrs)
+    if not ok:
+        raise ValueError(f"a role is one of {PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES}, followed by "
+                         f"any number of .mother or .father (mother.mother); in {text!r}")
+    return ".".join([node.id, *reversed(attrs)])
+
+
+def role_paths(role: str | None) -> list[tuple[str, ...]]:
+    """The role paths of a reference's role text: ``None`` gives ``[]``, ``"mother.father"``
+    ``[("mother", "father")]``, ``"mother, father"`` two paths."""
+    if role is None:
+        return []
+    return [tuple(p.strip().split(".")) for p in role.split(",")]
+
+
 def _varref(node: ast.AST, text: str) -> VarRef:
     role = None
     if isinstance(node, ast.Subscript):
         sl = node.slice
-        if not isinstance(sl, ast.Name) or sl.id not in PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES:
-            raise ValueError(f"a role is one of {PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES}; "
-                             f"in {text!r}")
-        role, node = sl.id, node.value
+        if isinstance(sl, ast.Tuple):
+            if len(sl.elts) != 2:
+                raise ValueError(f"a pair variable of two named relatives is v[a, b]; in {text!r}")
+            role = ", ".join(_one_role(x, text) for x in sl.elts)
+        else:
+            role = _one_role(sl, text)
+        node = node.value
     if isinstance(node, ast.Name):
         return VarRef(node.id, None, role)
     if isinstance(node, ast.Attribute) and isinstance(node.value, ast.Name):
