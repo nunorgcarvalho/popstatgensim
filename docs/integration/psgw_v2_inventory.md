@@ -724,7 +724,7 @@ do-not-edit draft (M1-M5), 10 notation clashes.
 - **Introduced** L1343. **Revoked**: never (its justification assumes random mating, L1341).
 - **Type**: D + Sens. Derived: relative error `V_A / (M\sigma_\beta^2) - 1` per replicate, and
   its replicate variance against `(\kappa - 3 + 2\bar\ell)/M` (the justification is itself a
-  checkable prediction, Part 3 R60). With `calibrate="realized"` psgs forces `V_A` in the
+  checkable prediction, Part 3 R40). With `calibrate="realized"` psgs forces `V_A` in the
   founders to `var`, which makes the founder check an identity; use `"none"` or `"genic"`.
   Sensitivity: sweep `M` (`n_causal`), effect distribution (`\kappa`) and LD (`Copying`
   founders).
@@ -901,3 +901,129 @@ and last line (`eq:var-x`, A29); `eq:cov-geno-va` last line (A30); `eq:cov-grm` 
 
 Part 2 counts: 34 boxes (31 assumptions, 3 approximations), 2 explicit end-of-scope events,
 7 conflicts (C1-C7), 13 implicit assumptions (I1-I13), 8 unboxed `\approx` steps.
+
+---
+
+## Part 3. Checkable results
+
+### 3.0 How to read this part
+
+- One row per equation, table, figure caption or prose claim that a simulation (or an exact
+  pedigree computation) could confirm, in document order. Pure definitions are listed once in
+  3.1 and not repeated: they are what the derived-quantity API must *implement*, and the check
+  on them is that psgs's implementation follows the definition.
+- **Rests on**: the boxes and implicit assumptions the derivation cites or needs. The full
+  in-force set at the row's line follows mechanically from the timeline in 2.2 (everything
+  introduced earlier, minus A13 after L696 and A21 after L1470). **Regime** says which mating
+  regime the row is stated under: RM (A21 in force, rows up to L1465) or AM (A33, from L1470).
+- **Check kind**: **sim** (Monte Carlo estimate against the prediction with a standard error);
+  **ped** (exact computation on a pedigree, no sampling; a tolerance of floating-point size);
+  **self** (true by construction in psgs: a self-test of the simulator rather than of the
+  theory); **sym** (algebra only; pathMgr's domain, no simulation content); **qual**
+  (qualitative claim; needs a decision to become a check).
+- **psgs today**: **yes** (a public function returns the compared quantities), **derivable**
+  (public arrays hold them; a few lines), **partial** (a related quantity with a different
+  convention; the convention gap is named), **no**.
+
+### 3.1 Definitions the API must implement (no claim to test)
+
+`eq:pheno-function`, `eq:additive-pheno` (`-y`, `-g`, `-e`), `eq:additivity`, `eq:genotype`,
+`eq:linearity`, `eq:allele-freq`, `eq:centered` (`-allele`, `-genotype`), `eq:standardized`,
+`eq:standardized-effect`, `eq:effect-size-function`, `eq:additive-variance`,
+`eq:environmental-variance`, `eq:phenotypic-variance`, `eq:heritability`, `eq:mating-dist`,
+`eq:lineal-dist` (its first equality; the second is R5), `eq:segregation`,
+`eq:allele-transmit-resid`, `eq:ibs` (first line), `eq:ibs-proportion`, `eq:grm`,
+`eq:grm-hat`, `eq:allele-kinship-def`, `eq:kinship`, `eq:relatedness`, `eq:inbreeding` (first
+line), `eq:possible-tchains`, `eq:possible-cpaths`, `eq:possible-cpaths-ind`,
+`eq:cpath-length`, `eq:genetic-degree`, `eq:D-nongametic`, `eq:D-gametic` (first line),
+`eq:gamma-def`, `eq:hsq-t` (first equality), `eq:copath-mu`. That is 41 labels (counting
+sub-labels separately where they are separately labeled).
+
+### 3.2 Results
+
+| ID | Result (verbatim) | Where | Regime | Rests on | Symbols | Kind | psgs today |
+|---|---|---|---|---|---|---|---|
+| R1 | "$\E[G_{ik}] = 2 p_k$"; `\Var[G_{ik}^{(u)}] = p_k q_k`; "$\E[x_{ik}^{(u)}] = \E[x_{ik}] = 0$ and an unchanged variance" | L298-L307 | any | A12 | S15, S18-S21 | sim, per site and generation | derivable (`allele_freq`, haplotypes; against `p0`) |
+| R2 | "Standardized alleles always have a variance of $\Var[\tilde{x}_{ik}^{(u)}] = \tfrac12$." | L315 | any | A12 | S22 | sim | derivable (with `p0`, not the in-sample `p` of `GenotypeView`) |
+| R3 | `g_i = \sum_{k=1}^{M} \beta_k\, x_{ik} = \sum_{k=1}^{M} \tilde{\beta}_k\, \tilde{x}_{ik}` | `eq:genetic-value` L322-L329 | any | A6, A7 | S6, S16, S21-S24 | self | derivable (recompute `A` from dosages, `effects`, `p0`) |
+| R4 | "Under \assumptionid{Discrete-generations} ... the meiosis graph is guaranteed to be a \emph{directed acyclic graph}." | L478-L479 | any | A10 | S38 | self | yes by construction |
+| R5 | `\dlin_{ij} = \big\|\, t_i - t_j \,\big\|` for lineal relatives | `eq:lineal-dist` L489 | any | A10 | S43, S47 | self | derivable |
+| R6 | `fig:step-sib` caption: "Each parent is $\dmu = 1$ to their own mate ... $\dmu = 2$ to their mate's other mate ... $\dmu = 3$ across the whole chain ... every pair is $\dmu = \infty$" | L458-L470 | any | A11 | S41, S42 | ped (on the figure's pedigree, or on step-sibling configurations found in a simulation) | partial (`Pedigree.paths` reports `N_mu` for paths with one mating chain; no pairwise `\dmu`) |
+| R7 | `fig:path-example`: `\PedPath(i,j) =\big(\Lin(i,D),\ \Mu(D,F),\ \Lin(Q,F),\ \Mu(Q,L),\ \Lin(L,j)\big)` and its chain digraph with `N_o` per chain | L509-L529 | any | A10, A11 | S46-S49 | ped | no: `Pedigree.paths` stops at one mating chain; this path has two |
+| R8 | `\E[x^{(u)}_{ik} \mid x^{(m)}_{u(i),k}, x^{(p)}_{u(i),k}] = \tfrac12 x_{u(i),k}` | L576-L579 | any | A14, A15 | S53, S54 | sim (regress child allele on parent's two alleles; slopes 1/2 each) | derivable |
+| R9 | `x^{\perp(u)}_{ik} = \big(T^{(u)}_{ik} - \tfrac12\big)\big(x^{(m)}_{u(i),k} - x^{(p)}_{u(i),k}\big)`; "while the residual is uncorrelated with the parental genotype, it is not independent of it" | `eq:allele-transmit-T` L587-L589, L585 | any | A14, A15 | S53, S55 | self (first) and sim (second: `\Corr(x^\perp, x_{u(i)}) = 0`, while `\Var(x^\perp)` is 0 given a homozygous parent) | derivable (strand records give `T`; note `T = 1 - strand`) |
+| R10 | `x_{ik} = \tfrac12 x_{m(i),k} + \tfrac12 x_{p(i),k} + x^{\perp}_{ik}`; `\E\big[x_{ik} \mid x_{m(i),k},\, x_{p(i),k}\big] = \tfrac12 x_{m(i),k} + \tfrac12 x_{p(i),k}` | `eq:genotype-transmit` L594-L603 | any | A14, A15 | S56 | sim | derivable |
+| R11 | `g_i = \tfrac12 g_{m(i)} + \tfrac12 g_{p(i)} + g^{\perp}_i`; `\E\big[g_i \mid g_{m(i)},\, g_{p(i)}\big] = \tfrac12 g_{m(i)} + \tfrac12 g_{p(i)}` | `eq:g-transmit` L607-L616 | any | A6, A7, A14, A15 | S57 | sim (regress `g_o` on `g_m`, `g_f`) | partial: `segregation_variance` gives `\Var(g^\perp)`; the regression is derivable |
+| R12 | `\IBS = 1 - \big(G^{(u)}_{ik} - G^{(v)}_{jk}\big)^2`; `eq:grm-alleles` expansion | L628, L644-L650 | any | none | S58, S60 | self (algebraic identities) | derivable |
+| R13 | "Non-IBS allele pairs are guaranteed to be non-IBD, and, equivalently, IBD pairs are necessarily IBS." | L705 | any | A16 | S58, S70 | self (equal `origin` implies equal allele) | derivable |
+| R14 | `f_i = 2\Theta_{ii} - 1 = \frac{1}{M} \sum_{k=1}^{M} \Theta^{(mp)}_{iik}`; `f_i = \frac{1}{M} \sum_{k=1}^{M} f_{ik}` | `eq:inbreeding` L740-L748 | any | definitions | S72, S75 | self | derivable |
+| R15 | `\Theta^{(uv)}_{ijk} = \IBD(...) = \frac{\Cov\big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\big\|\; \Tinfo\big]}{p_k q_k} = \Corr[\cdots \mid \Tinfo]` | `eq:ibd-founder` L776-L787 | any | A16, A17, I3 | S72, S78 | sim, only by redrawing founder alleles with the transmissions held fixed (or indirectly through R41) | no (no API to redraw founders under fixed transmission records; the store's design allows it: same records, new `FounderHaplotypes`) |
+| R16 | `\widehat\Theta^{(uv)}_{ij} := \E\big[\Theta^{(uv)}_{ijk} \;\big\|\; \Pinfo\big] = \Corr\big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\big\|\; \Pinfo\big]` | `eq:allele-kinship` L796-L807 | any | A15, A17, I3 | S79 | sim (mean realized `\Theta^{(uv)}` over sites and over pairs sharing a pedigree configuration, against the pedigree value) | partial: realized derivable from `origin`; expected not split by parent of origin |
+| R17 | `\widehat\Theta_{ij} = \E[\Theta_{ij} \mid \Pinfo] = \frac14 \sum_{u,v} \widehat\Theta^{(uv)}_{ij}` | `eq:kinship-hat` L815 | any | A15, A17 | S72, S80 | sim (realized kinship vs pedigree kinship, per relative class: mean, and spread from linkage) | yes: `ibd_sharing(...).kinship` (cM-weighted) and `Pedigree.kinship` |
+| R18 | `\widehat{f}_i = \E[f_i \mid \Pinfo] = \widehat\Theta^{(mp)}_{ii} = \widehat\Theta_{m(i)p(i)}` | `eq:inbreeding-hat` L816, L820 | any | A15, A17 | S75, S80 | ped (`inbreeding(i)` vs `kinship(m(i), p(i))`) and sim (realized `f_i`) | yes (ped); derivable (realized) |
+| R19 | `\Var\big[\mathring{x}^{\perp(u)}_{ik} \;\big\|\; \Pinfo\big] = \tfrac12 p_k q_k \big(1 - \widehat{f}_{u(i)}\big)`; "Inbreeding leads to less variance attributable to random transmission of alleles." | `eq:founder-resid-var` L839-L847 | any | A15, A17, I3 | S78, S80 | sim (needs inbred parents: small populations or designed pedigrees) | derivable |
+| R20 | `tab:ibd-one-gen`: six allele-pair rows by four parental columns (General; outbred parents; unrelated parents; outbred pedigree), e.g. "Random alleles of the two siblings: $\widehat\Theta_{ij}$" `\tfrac14 + \tfrac18(\widehat{f}_m+\widehat{f}_p) + \tfrac12\widehat\Theta_{mp}` | L852-L888 | any | A15, A17 | S79, S80 | ped (24 entries) and sim (realized means in nuclear families grouped by parental `\widehat f`, `\widehat\Theta_{mp}`) | partial: kinship and inbreeding yes; the `(uv)`-specific rows no |
+| R21 | "There are $2^{t_i - t}$ possible transmission chains ... the probability of a possible transmission chain being realized is $2^{-(t_i - t)}$." | L906-L908 | any | A10, A15 | S65, S83 | sim (frequency with which a given ancestor-to-descendant route is realized at a site) | derivable (strand records) |
+| R22 | `\widehat\Theta^{(uv)}_{ij} = \sum_{\Cpath \in \Cset(\mathring{x}_i^{(u)}, \mathring{x}_j^{(v)})} 2^{-\|\Cpath\|}`; `\widehat\Theta_{ij} = \frac14 \sum_{\Cpath \in \Cset(i,j)} 2^{-\|\Cpath\|}` | `eq:ibd-cpaths` L933-L939, `eq:kinship-cpaths` L941-L947 | any | A10, A15, A17 | S83, S84 | ped (path sum vs the classical recursion in `Pedigree.kinship`, on inbred pedigrees) | partial: `Pedigree.kinship` yes; the coalescence-path enumeration no (exists only in psgw `make_figures.py::_ibd_cpath_sum`) |
+| R23 | `\Cset(i,j)` of a well-behaved pedigree obeys constraints (1) and (2); "All other transmission states in the coalescence path ($t > \hat{t}_{ij} + 1$) are fixed by the pedigree" | `eq:well-behaved-cpaths` L984-L1002 | any | A17, A18, A19 | S84, S86, S87, S89 | ped | no |
+| R24 | `\|\Cset(i,j)\|` is 0, 2 or 4; `\widehat\Theta_{ij} = \frac14 \, \|\Cset(i,j)\| \; 2^{- \|\Cpath(i,j)\|}` | L1023, `eq:kinship-well-behaved` L1030-L1035 | any | A17, A18, A19 | S84, S90 | ped | no (MRCA machinery missing) |
+| R25 | `\widehat\Theta_{ij} = \tfrac12\, 2^{-\ddeg_{ij}}`; `\ddeg_{ij} = -\log_2\!\big(\widehat\Theta_{ij}\big) - 1 = -\log_2 (\widehat\pi_{ij})` | `eq:kinship-degree` L1047-L1049, `eq:degree-kinship` L1051-L1054 | any | A17, A18, A19 | S80, S91, S92 | ped (per named class: self 0, parent-offspring 1, full siblings 1, half siblings 2, grandparent 2, avuncular 2, first cousins 3, half first cousins 4, second cousins 5, as `make_figures.py::check_genetic_degree` asserts) and sim (realized kinship by class) | yes (class enumerators + `Pedigree.kinship`) |
+| R26 | `fig:ibd-cousins`: "Four such possible coalescence paths exist, each of length 4", so full first cousins have `\widehat\Theta_{ij} = 1/16` | L1004-L1019 | any | A17, A18, A19 | S84, S90 | ped and sim | yes for kinship (`first_cousins`), no for path counts |
+| R27 | `fig:fractional-degree`: "$\widehat\Theta_{ij} = \tfrac18 + \tfrac{1}{16} = \tfrac{3}{16}$, so Equation~\eqref{eq:degree-kinship} gives $\ddeg_{ij} = -\log_2 \tfrac38 \approx 1.42$" | L2031-L2037 | any | A17 (A19 violated on purpose) | S80, S91 | ped | yes (`Pedigree.from_individuals` on the figure's seven-person pedigree, then `kinship`) |
+| R28 | `fig:double-half-cousins`: "Every pair of mates is unrelated and $i$ and $j$ only share two common ancestors. Yet $i$ and $j$ are not full-relatives in the usual sense." | L1996-L2001 | any | A18 holds, A19 fails | S87, S88 | ped (count MRCAs; check the second clause of A19 fails) | no |
+| R29 | `\Cov[x^{(m)}_{ik},x^{(p)}_{ik}] = p_k q_k \E[ f_{ik}]` | L1175-L1181 | RM | A16, A17, I3, I4 | S20, S75 | sim per site | derivable (`am_quantities` gives `mean_a_kk`; realized `f_{ik}` from `origin`) |
+| R30 | `\Cov[x^{(m)}_{ik}, x^{(p)}_{ik}] = p_k q_k \E[ f_{ik}] = \frac{p_k q_k}{2 N_e} \approx 0` (A23); `\E\big[\IBD(x^{(u)}_{ik}, x^{(v)}_{jk})\big] = \frac{1}{2 N_e}` (A22) | L1187, L1194 | RM | A21, A22, A23 (and A18, C1) | S96 | sim + sens (sweep `N`) | partial: no `N_e` estimator (Part 5, G2) |
+| R31 | `\Var[x_{ik}] = 2 p_k q_k \Big(1 + \frac{1}{2 N_e}\Big) \approx 2 p_k q_k`; "standardized genotypes ... have approximately unit variance, $\Var[\tilde{x}_{ik}] \approx 1$" | `eq:var-x` L1202-L1211 | RM | A21-A23 | S21, S22, S96 | sim + sens | derivable |
+| R32 | "Under monogamy, this probability is $(\|\mathcal{M}\| - 1)^{-1}$." | L1164 | RM | A21 | S95 | sim (empirical pairing frequencies) | partial: psgs pairs opposite sexes only, so the rate is `1/n_{opposite sex}` (Part 5, V4) |
+| R33 | `\E\big[y_i y_j \mid \Iinfo_{ij}\big] = \Cov\big[y_i, y_j \mid \Iinfo_{ij}\big]`; `\E[y_i y_j] = \E[g_i g_j] \qquad (i \neq j)` "due to gene--environment independence and random mating" | L1218-L1222 | RM | A2-A4, A21 | S2, S6, S97 | sim per relative class (`Cov(y)` vs `Cov(g)`). The first equality needs `\E[y_i \mid \Iinfo_{ij}] = 0`, which the text does not state | yes: `relative_covariance(..., values=("y", "A_total"))` |
+| R34 | `\E\big[y_i y_j \mid \bX, \bbeta\big] = \E\big[g_i g_j \mid \bX, \bbeta\big] = \sum_{k}\sum_{k'} \beta_k \beta_{k'}\, x_{ik}\, x_{jk'}` | `eq:cov-geno-effects` L1246-L1254 | RM | A3, A4, A24, A25 (and the joint-over-all-individuals version, Part 5, Q2) | S6, S16, S98 | sim (regress `y_i y_j` on `g_i g_j` over pairs, slope 1 intercept 0; or redraw environments holding genotypes fixed) | derivable |
+| R35 | `\E\big[g_i g_j \mid \bX\big] = \sum_{k}\sum_{k'} \E\big[\beta_k \beta_{k'} \mid p_k, p_{k'}\big]\, x_{ik}\, x_{jk'}` | `eq:cov-geno-sum` L1294-L1301 | RM | A26-A28 | S100 | sim over replicate effect draws on fixed genotypes | partial: redrawing effects needs a new trait name (`add_trait`) per draw |
+| R36 | `\E\big[g_i g_j \mid \bX\big] = \sum_{k} \E\big[\beta_k^2 \mid p_k\big]\, x_{ik}\, x_{jk} = \sigma_\beta^2 \sum_{k} \big[2p_k q_k\big]^{\alpha}\, x_{ik}\, x_{jk}`; "all off-diagonal terms ($k\neq k'$) have an expected cross-product of 0, even if the genotypes themselves are correlated" | `eq:cov-geno-diag` L1302-L1307 | RM | A26, A27, A28 | S100 | sim over effect draws | partial, as R35 |
+| R37 | The `\beta_k^2`-on-`p_k` law of A26 and A29 (slope `\alpha = -1` of `\log\beta^2` on `\log 2pq`) | L1267, L1312 | any | A26, A29 | S16, S18, S100 | sim (across causal sites) | derivable (`effects`, `p0`) |
+| R38 | `\E[V_A] = \E\Big[\Var\big[g_i \mid \bX, \bbeta\big]\Big] = \Var[g_i] - \Var\Big[\E\big[g_i \mid \bX, \bbeta\big]\Big] \approx \cdots \approx M \sigma_\beta^2` | `eq:additive-variance-effects` L1323-L1337 | RM | A12, A22, A23, A26, A27, A29, I9 | S31, S100, S102 | sim over replicates (or effect draws) | yes: `Truth.var_A`, `Truth.genic`; `\sigma_\beta^2` from the spec |
+| R39 | "the realized $V_A$ is not itself equal to $M\sigma_\beta^2$ because covariance between genotypes (such as arising from random chance) prevents the off-diagonal terms from being dropped" | L1340 | RM | as R38 | S31 | sim (off-diagonal share of `V_A`) | derivable |
+| R40 | `V_A \approx \E[V_A] \approx M\sigma_\beta^2`; `\frac{\Var\big[V_A \mid \bX\big]}{\E\big[V_A \mid \bX\big]^2} \approx \frac{\kappa - 3 + 2\bar{\ell}}{M}` | A30, L1345-L1349 | RM | A30 and its prerequisites | S31, S100, S103 | sim over effect draws + sens (`M`, `\kappa`, LD) | partial: `V_A`, `sum_beta4`, `M_e` yes; `\bar\ell` as defined (all pairs, not windowed) no |
+| R41 | `\E\big[x^{(u)}_{ik}\, x^{(v)}_{jk} \;\big\|\; \Theta^{(uv)}_{ijk}\big] = p_k q_k\, \Theta^{(uv)}_{ijk}` | `eq:allele-cross-ibd` L1387-L1394 | RM | A16, A21, I4 | S20, S72 | sim (cross-products of IBD and non-IBD allele pairs, per relative class and for unrelated pairs) | derivable (`origin` + haplotypes) |
+| R42 | `\E\big[A_{ij} \mid \Theta_{ij}\big] = 2\, \Theta_{ij} = \pi_{ij}` | `eq:grm-kinship` L1398-L1407 | RM | R41's | S60, S72, S73 | sim (regress `A_{ij}` on realized `\pi_{ij}`: slope 1, intercept 0) | partial: `grm` uses in-sample `p`, realized kinship is cM-weighted |
+| R43 | `\E\big[y_i y_j \mid A_{ij}\big] \approx V_A\, A_{ij}` (via `eq:cov-geno-va`: `\approx V_A \cdot \frac{1}{M}\sum_{k} \frac{x_{ik}\, x_{jk}}{2p_k q_k}`) | `eq:cov-geno-va` L1358-L1368, `eq:cov-grm` L1371-L1373 | RM | A24-A30 | S31, S60 | sim (Haseman-Elston-type regression of `y_i y_j` on `A_{ij}`: slope `V_A`) | partial (`estimators.he`, `greml` estimate the slope; GRM convention as R42) |
+| R44 | `\E\big[y_i y_j \mid \Theta_{ij}\big] \approx V_A\, \pi_{ij}` | `eq:cov-kinship` L1419-L1428 | RM | A31 + R42, R43 | S31, S72, S73 | sim (per class, and by regression on realized `\Theta`) | yes per class: `relative_covariance` (theory at `rho_y = rho_g = 0` reduces to `V_A \pi`); regression on realized `\Theta` derivable |
+| R45 | `\E\big[y_i y_j \mid \ddeg_{ij}\big] \approx V_A\, 2^{-\ddeg_{ij}}` | `eq:cov-degree` L1447-L1455 | RM | A32 + R25, R44 | S31, S91 | sim per relative class | yes (`relative_covariance`) |
+| R46 | A31: `\E\big[y_i y_j \mid A_{ij}, \Theta_{ij}\big] = \E\big[y_i y_j \mid A_{ij}\big]`; A32: `\E\big[y_i y_j \mid \Theta_{ij}, \ddeg_{ij}\big] = \E\big[y_i y_j \mid \Theta_{ij}\big]` | L1413, L1441 | RM | A31, A32 | S60, S72, S91 | sim (joint regressions, Part 2) | derivable (both regressors available) |
+| R47 | "Hierarchy of information": degree, then kinship, then GRM, then effect sizes give increasing "granularity" in the expected cross-product | L1457-L1465 | RM | all of Section 2 | S60, S72, S91, S25 | qual (one reading: the variance of `y_i y_j` explained by each predictor increases down the list) | derivable |
+| R48 | A33 measured: `\Corr[\,y_m, y_p\,] = \rho_y`, constant over generations (I7) | L1475, L1500 | AM | A33 | S104 | sim | yes (`mate_correlations`, per round and pooled) |
+| R49 | `tab:am-pair-within`: within-mate covariances at `t=0` (`\Var[x_{ik}] = 2p_k q_k`, `\Cov[x_{i1}, x_{i2}] = 0`, `\Cov[x_{ik}, g_i] = 2p_kq_k\beta_k`, `\Var[g_i] = \VAo`, `\Cov[g_i, e_i] = 0`, `\Var[y_i] = \VYo`); "the covariance between two variables belonging to the same individual remains unchanged" | L1527-L1548 | AM (t=0) | A2, A15, A20, A21 (for the parents' generation), I2, I12 | S21, S31-S33, S108 | sim among generation-0 mates | partial: `g`, `e`, `y` blocks yes (`Truth`); the `x` rows derivable |
+| R50 | `\Cov[\,w_m,\, z_p\,] = \Cov[\,w_m,\, y_m\,] \cdot \frac{\rho_y}{\VYo} \cdot \Cov[\,y_p,\, z_p\,]` | `eq:leg-rule` L1549-L1552 | AM (t=0) | A33, I5 | S104, S108 | sim (rank-one test of the cross-mate covariance matrix) | derivable; no cross-value pair function (Part 5, G5) |
+| R51 | `tab:am-pair-between`: the 4 x 4 cross-mate block (`x_{mk}`, `g_m`, `e_m`, `y_m` against `x_{pl}`, `g_p`, `e_p`, `y_p`), each `\times \rho_y / \VYo` | L1554-L1575 | AM (t=0) | R50's | S104, S108 | sim | derivable |
+| R52 | Result 1: `\Cov[\,x_{mk},\, x_{pl}\,] = 4p_k q_k\,p_l q_l\,\beta_k\beta_l\,\rho_y/\VYo \neq 0` "for every pair of variants $k$ and $l$ where $\beta_k , \beta_l \neq 0$" | L1581-L1582 | AM (t=0) | R50's | S16, S21 | sim (regress the site-pair cross-mate covariance on `4p_kq_kp_lq_l\beta_k\beta_l`: slope `\rho_y/\VYo`) | derivable |
+| R53 | Result 2: `\Cov[\,e_m,\, g_p\,] = \VAo V_E \,\rho_y/\VYo \neq 0`; `\Cov[\,e_m,\, e_p\,] = V_E^2\,\rho_y/\VYo` | L1583-L1586 | AM (t=0) | R50's | S6, S7, S32 | sim | partial: `e` must be formed as `y - A_total`; cross-value mate covariance derivable |
+| R54 | Result 3: `\rhogo = \Corr[\,g_m,\, g_p\,] = \rho_y\,\frac{\VAo}{\VYo} = \rho_y\,\hsqo`, and the sum over `M^2` variant pairs giving `(\VAo)^2\rho_y/\VYo` | L1587-L1589 | AM (t=0) | R50's, I2 | S104, S105, S108 | sim | yes (`mate_correlations`, `am_quantities`) |
+| R55 | `\Cov[\,x_{ik},\, x_{il}\,] = 2\big(D^{(t)}_{kl} + D^{(t)}_{k/l}\big)` (for `k = l`, `\Var[x_{ik}] = 2(p_kq_k + D^{(t)}_{k/k})`) | `eq:x-from-D` L1615-L1623 | AM | I6 | S110, S111 | sim (tests I6: the two cross-gamete covariances agree) | derivable |
+| R56 | `D^{(t)}_{kk} = p_k q_k \qquad \text{for all } t` | `eq:D-gametic` L1609-L1612 | AM | A12 | S111 | sim per generation (realized allele variance vs `p_0q_0`) | derivable |
+| R57 | `\gamma^{(t)}_k = \beta_k + \frac{1}{p_k q_k}\Big(\sum_{l \neq k} \beta_l\, D^{(t)}_{kl} + \sum_{l=1}^{M} \beta_l\, D^{(t)}_{k/l}\Big)`; "A single allele can therefore covary with the phenotype through any variant the individual carries" | `eq:gamma-from-D` L1639-L1648 | AM | A24, I6 | S110, S111, S113 | sim (measured `\gamma` vs the right side with measured `D`s) | derivable (no `\gamma` or full `D` function) |
+| R58 | `\VAt = \Var[\,g_i\,] = \sum_{k} 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k` | `eq:VA-from-gamma` L1652-L1661 | AM | A24 | S107, S113 | sim per generation | partial (`V_A` yes, `\gamma` derivable) |
+| R59 | `\VYt = \VAt + V_E`; `\hsqt = \frac{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k}{\sum_k 2 p_k q_k\, \beta_k\, \gamma^{(t)}_k + V_E}` | L1664, `eq:hsq-t` L1666-L1671 | AM | A2, I8 | S114 | sim per generation | yes (`am_quantities`: `V_Y`, `V_E`, `h2`, `h2_cov_free`, `corr_g_e`) |
+| R60 | `\rhogt = \rho_y\,\frac{\VAt}{\VYt} = \rho_y\,\hsqt` for every `t` | `eq:rhog-t` L1674-L1684 | AM | A2, A20, A33, I5 | S105, S107, S114 | sim per generation (a test, not an identity: `\rho_g` and `h^2` are measured separately) | yes (`mate_correlations` + `am_quantities`; `compare_trajectory` compares with `am_trajectory`) |
+| R61 | `\Var\big[x^{\perp(u)\;(t+1)}_{ik}\big] = \tfrac12\big(p_k q_k - D^{(t)}_{k/k}\big)` | `eq:seg-var-allele` L1691-L1698 | AM | A15 | S110, S115 | sim per site (offspring generation `t+1` against parents' `D_{k/k}`) | derivable |
+| R62 | `\Var\big[x^{\perp\;(t+1)}_{ik}\big] = p_k q_k - D^{(t)}_{k/k}`, with `\Cov\big[x^{\perp(m)}_{ik},\, x^{\perp(p)}_{ik}\big] = 0` | `eq:seg-var-x` L1700-L1707 | AM | A15 | S110, S115 | sim | derivable (the genetic-value analog `segregation_variance` exists) |
+| R63 | `fig:path-diagram-example` caption: `\Cov[g_o, g_m] = \tfrac12 V_A + \tfrac12 \rho_y V_A^2 / V_Y` (first generation of AM) | L1897 | AM (t=0 to 1) | A33, I5, I2 | S104, S31 | sim (parent-offspring `Cov(g)` in the first AM offspring generation) and sym | partial: `relative_covariance` (`A_total`, parent-offspring) with the v1-based theory |
+| R64 | `\bSigma = \B{F}(\bI-\B{B})^{-1}\bS(\bI-\B{B})^{-\intercal}\B{F}^{\intercal}` and its tracing form | `eq:ram` L1936, `eq:ram-trace` L1949-L1955 | n/a | none | S119 | sym (pathMgr) | n/a |
+
+### 3.3 Part 3 counts
+
+- **64 results** (R1-R64) plus **41 definition labels** (3.1).
+- By kind (first listed in the row): **sim 44** (R1, R2, R8, R10, R11, R15-R17, R19, R21,
+  R29-R46, R48-R63), **ped 11** (R6, R7, R18, R20, R22-R28), **self 7** (R3, R4, R5, R9, R12,
+  R13, R14; R9 also has a sim half), **sym 1** (R64), **qual 1** (R47).
+- By psgs status: **yes 14** (R4, R17, R18, R25, R26, R27, R33, R38, R44, R45, R48, R54, R59,
+  R60), **derivable 28** (R1, R2, R3, R5, R8, R9, R10, R12, R13, R14, R19, R21, R29, R31, R34,
+  R37, R39, R41, R46, R47, R50, R51, R52, R55, R56, R57, R61, R62), **partial 16** (R6, R11,
+  R16, R20, R22, R30, R32, R35, R36, R40, R42, R43, R49, R53, R58, R63), **no 5** (R7, R15,
+  R23, R24, R28), **n/a 1** (R64).
+- By regime: rows valid under either regime (Section 1) R1-R28; RM-only R29-R47; AM-only
+  R48-R63.
+- **Not present in v2 at all**: v1's equilibrium and relative-class results that psgs already
+  implements (`theory.am`: `eq:rhog-eq`, `eq:VA-eq`, `eq:VA-eq-exact`, `eq:VA-eq-correction`,
+  `eq:hsq-eq`, `eq:g-seg-var`, `eq:Me-def`; `theory.relatives`: `eq:chain-weight`,
+  `eq:proband-correction`, `eq:path-product`, `tab:relationship-classes`). They will return
+  when Section 3's stub subsections are filled (L1712-L1750); until then a v2 report has no
+  rows for them.
