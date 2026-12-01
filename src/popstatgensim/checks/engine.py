@@ -187,6 +187,7 @@ DEFAULT_ON = {"generation": -1}
 _LETTER = re.compile(r"^[A-Za-z][A-Za-z0-9]*'*$")
 _OFFSET = re.compile(r"^([A-Za-z][A-Za-z0-9]*'*)\s*([+-])\s*(\d+)$")
 _GEN_TYPES = ("generation", "generations")
+_SITE_TYPES = ("site", "sites")
 
 
 class EngineError(ValueError):
@@ -1009,6 +1010,13 @@ class Engine:
         if on.get("generation") == "each":
             dims.setdefault("generation", self._for_letter(chk, _GEN_TYPES) or "generation")
             on["generation"] = self._judged_generations(chk, dims["generation"], shift or {})
+        if chk.form is not None and "site" not in dims:
+            # a lowered claim with one site letter: every request's sites are that letter, whether
+            # its symbol names the slot (gamma_k) or not (p, mean(f_site; by=site)); otherwise
+            # the two would be different dimensions and the sides a cross product of them
+            site = self._for_letter(chk, _SITE_TYPES)
+            if site is not None:
+                dims["site"] = site
         rid = _rid(q, on)
         shown = self._shown.setdefault(rid, _request_text(q, on))
         return Leaf("measured", rid, q, dict(on), dims, select, relations=rels, shown=shown,
@@ -2811,6 +2819,12 @@ def _stack(lhs: list, rhs: list, scale: list | None):
         R = np.array([[v.item()] for v in rhs])
         S = None if scale is None else np.array([[v.item()] for v in scale])
         return [], [None], L, R, S
+    dl = {d for v in lhs for d in v.dims}
+    dr = {d for v in rhs for d in v.dims}
+    if dl and dr and not dl & dr:
+        raise _Verdict("error", f"the left side is indexed by {sorted(dl)} and the right side by "
+                       f"{sorted(dr)}, with no index in common: the sides would be compared over "
+                       "every combination of the two, which no claim means")
     common = {}
     for d in dims:
         sets = [set(v.labels[d].tolist()) for v in allv if d in v.dims]

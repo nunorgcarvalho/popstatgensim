@@ -1,0 +1,165 @@
+"""Regression tests for the judging problems the first end-to-end toy run showed (fake executor, no
+simulation): one site dimension per lowered claim, the relation in the record, checks that cannot
+fail, degenerate values, where an assumption is judged, the scale of a tolerance in a lowered
+claim, and the in-force list with its pairs."""
+
+from __future__ import annotations
+
+import copy
+
+import numpy as np
+import pytest
+
+from popstatgensim.checks import engine as E
+from popstatgensim.checks.core import expr as ex
+from popstatgensim.checks.core.records import CheckResult, Measurement
+from popstatgensim.checks.executors import RunResult
+from popstatgensim.quantities import format as qformat
+from popstatgensim.study import digest
+
+SYMBOLS = [
+    {"id": "x_allele", "tex": "x^{(u)}_{ik}", "indices": {"u": "origin", "i": "individual", "k": "site"},
+     "bindings": {"psgs": "x_{u}"}, "centered": True},
+    {"id": "p", "tex": "p_k", "indices": {"k": "site"}, "bindings": {"psgs": "p"}},
+    {"id": "q", "tex": "q_k", "indices": {"k": "site"}, "bindings": {"psgs": "q"}},
+    {"id": "gamma", "tex": "g_{tk}", "indices": {"t": "generation", "k": "site"}, "bindings": {"psgs": "gamma"}},
+    {"id": "beta", "tex": "b_k", "indices": {"k": "site"}, "bindings": {"psgs": "beta"}},
+    {"id": "g", "tex": "g_i", "indices": {"i": "individual"}, "bindings": {"psgs": "g"}, "centered": True},
+    {"id": "y", "tex": "y_i", "indices": {"i": "individual"}, "bindings": {"psgs": "y"}, "centered": True},
+    {"id": "V_A", "tex": "V_A", "bindings": {"psgs": "var(g)"}},
+    {"id": "V_A2", "tex": "V_A'", "bindings": {"psgs": "var(g)"}},
+    {"id": "V_Y", "tex": "V_Y", "bindings": {"psgs": "var(y)"}},
+    {"id": "rho_y", "tex": "r_y", "bindings": {"psgs": "corr(y[i], y[j]; pairs=mates)"}},
+]
+
+N_SITES = 8
+
+
+def S(name, **idx):
+    return ex.Sym(name, tuple(idx.items()))
+
+
+def J(node):
+    return ex.to_json(node)
+
+
+def sheet(assort=None):
+    pop = {"genome": {"kind": "unlinked_sites", "n_sites": N_SITES},
+           "founders": {"kind": "independent", "n": 100},
+           "traits": {"traits": [{"name": "y", "components": [
+               {"kind": "additive", "var": 0.5}, {"kind": "noise", "var": 0.5}]}]},
+           "seed": {"project": 1}, "schedule": [{"generations": 3}]}
+    if assort is not None:
+        pop["schedule"] = [{"generations": 1}, {"generations": 2, "mating": {
+            "assortment": {"on": "y", "r": assort}}}]
+    return {"population": pop}
+
+
+def claim(label, pos, lhs, rhs, *, relation="=", for_=None, options=None, tolerance=None,
+          scenarios=("sc",), rests_on=(), methods=("simulation",), in_force=None):
+    d = {"position": pos, "section": None, "kind": "claim", "label": label,
+         "anchor": {"kind": "label", "value": label}, "quote": None, "status": "active",
+         "reason": None, "scope_as_of": None, "claim_kind": "quantitative", "relation": relation,
+         "lhs": lhs if isinstance(lhs, dict) else J(lhs), "rhs": rhs if isinstance(rhs, dict) else J(rhs),
+         "for": for_ or {}, "scenarios": list(scenarios), "rests_on": list(rests_on),
+         "methods": list(methods), "tolerance": tolerance or {}, "options": options or {}}
+    if in_force is not None:
+        d["in_force"] = in_force
+    return d
+
+
+def assumption(label, pos, checks=None, expect=None, **kw):
+    return {"position": pos, "section": None, "kind": "assumption", "label": label,
+            "anchor": {"kind": "box", "value": label}, "quote": None, "status": "active",
+            "reason": None, "scope_as_of": None, "assumption_kind": kw.get("kind", "assumption"),
+            "statement": "", "start": pos, "ends": kw.get("ends", {"kind": "never"}),
+            "conditional_ends": [], "partial_ends": kw.get("partial_ends", []), "checks": checks or {},
+            "justifies": [], "expect": expect or {}, "structural": kw.get("structural", {}),
+            "excluded": False, "decided_by": kw.get("decided_by")}
+
+
+def plan(items, scenarios=None, replicates=4):
+    return {"schema": "psgs.plan/1", "document": {}, "conventions": {}, "tolerance": {},
+            "relation_sets": {}, "symbols": copy.deepcopy(SYMBOLS),
+            "scenarios": scenarios or {"sc": {"kind": "simulation", "profiles": {"toy": sheet()},
+                                              "replicates": replicates}},
+            "items": items}
+
+
+class Fake:
+    """Answers each request with ``fn(text, on, spec, rng)`` (a dict of Measurement fields)."""
+
+    def __init__(self, fn):
+        self.fn = fn
+        self.seen = []
+
+    def run(self, studies):
+        out = []
+        for spec in studies:
+            sid = digest(spec)
+            rng = np.random.default_rng(spec["population"]["seed"]["value"] % (2 ** 32))
+            for m in spec["measurements"]:
+                text = qformat(m["quantity"])
+                self.seen.append((text, m["on"]))
+                rec = self.fn(text, m["on"], spec, rng)
+                out.append(Measurement(id=m["id"], quantity=m["quantity"], on=m["on"],
+                                       provenance={"study": sid}, **rec))
+        return RunResult(out, [])
+
+
+def run(p, fn, profile="toy"):
+    eng = E.Engine(p, profile)
+    fake = Fake(fn)
+    return eng, eng.run(fake), fake
+
+
+def result(res, sid, check="derived", scenario=None):
+    return next(r for r in res if r.subject["id"] == sid and r.check.value == check
+                and (scenario is None or r.scenario == scenario))
+
+
+def per_site(values, se=0.001, n_units=None):
+    rec = {"value": list(values), "se": [se] * len(values), "se_method": "analytic",
+           "index": {"name": "site", "labels": list(range(len(values)))}}
+    if n_units is not None:
+        rec["n_units"] = list(n_units)
+    return rec
+
+
+# -- one site dimension per lowered claim (items 2, 3 and 5) --------------------------------------
+
+def site_world(slope=1.0):
+    """Per site: gamma_k = slope * beta_k (plus a little noise); p, q, beta fixed per site."""
+    beta = np.linspace(0.1, 0.8, N_SITES)
+
+    def fn(text, on, spec, rng):
+        if text == "each(gamma; over=sites)":
+            return per_site(slope * beta + rng.normal(0, 1e-4, N_SITES))
+        if text == "each(beta; over=sites)":
+            return per_site(beta, se=0.0)
+        raise AssertionError(text)
+    return fn
+
+
+def test_a_site_symbol_that_names_its_slot_and_one_that_does_not_share_one_dimension():
+    """gamma_k against a bare beta (the text route) over `for: {k: sites}`: before, gamma's sites were
+    the letter k and beta's the record's `site`, so the sides were compared over every (k, site)
+    pair: the lhs varied only along k, the rhs only along site, and the slope came out exactly 0."""
+    c = claim("gk", 1, S("gamma", k="k"), S("beta"), for_={"k": "sites"},
+              options={"aggregate": "regression"})
+    _, res, _ = run(plan([c]), site_world(1.0))
+    rec = result(res, "gk")
+    assert rec.figure["data"]["dims"] == ["k"]
+    assert len(rec.figure["data"]["labels"]) == N_SITES
+    assert rec.verdict.value == "holds", rec.messages
+    # a wrong right side flips it (D-0022)
+    _, res, _ = run(plan([c]), site_world(1.3))
+    assert result(res, "gk").verdict.value == "violated"
+
+
+def test_sides_indexed_by_letters_with_nothing_in_common_are_an_error():
+    lhs = E.ex.Labeled(np.arange(3.0), ("k",), {"k": np.arange(3)})
+    rhs = E.ex.Labeled(np.arange(3.0), ("site",), {"site": np.arange(3)})
+    with pytest.raises(E._Verdict) as e:
+        E._stack([lhs], [rhs], None)
+    assert e.value.verdict == "error" and "no index in common" in e.value.reason
