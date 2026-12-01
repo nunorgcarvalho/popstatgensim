@@ -401,7 +401,7 @@ def T_mean(ctx, args, *, n_sites=None, seed_key=0):
     return {"m": _mean_se(tot[:, 0]), "p": _mean_se(tot[:, 1])}
 
 
-@quantity("T_mismatch", needs=("transmission", "haplotypes"))
+@quantity("T_mismatch", needs=("transmission", "haplotypes"), dimensionless=True)
 def T_mismatch(ctx, args, *, n_sites=None, seed_key=0):
     """Fraction of ``(i, u, k)`` for which ``x^{(u)}_{ik} != T x^{(m)}_{u(i),k} + (1 - T)
     x^{(p)}_{u(i),k}``: ``0`` exactly when ``T`` reproduces the offspring haplotypes from the
@@ -438,7 +438,7 @@ def x_perp_var(ctx, args, *, n_sites=None, seed_key=0):
     return {k: Estimate(float(v), None, "none", n) for k, v in zip(("m", "p", "total"), acc)}
 
 
-@quantity("x_perp_corr", needs=("haplotypes",), index="side")
+@quantity("x_perp_corr", needs=("haplotypes",), index="side", dimensionless=True)
 def x_perp_corr(ctx, args, *, n_sites=None, seed_key=0):
     """Correlation across individuals between ``x^{perp(u)}_{ik}`` and the genotype
     ``x_{u(i),k}`` of the parent on that side (zero: the residual is uncorrelated with the

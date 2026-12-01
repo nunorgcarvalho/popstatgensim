@@ -218,6 +218,21 @@ def test_wrong_kind_and_foreign_individuals_are_refused():
                              "args": {"trait": "y", "grms": [{"kind": "grm"}]}}])
 
 
+@needs_falconer
+def test_component_selects_one_estimate_row():
+    pop = run_study(sheet(), measure=False).population
+    c = pop.cohort(generations=[-1])
+    inline = {"kind": "grm", "args": {"component": "snp"}}
+    req = {"id": "all", "quantity": "estimator.greml", "args": {"trait": "y", "grms": [inline]}}
+    rows = Q.evaluate(pop, c, [req])
+    assert [r.quantity["component"] for r in rows] == [r.id.split(":", 1)[1] for r in rows]
+    (one,) = Q.evaluate(pop, c, [{**req, "id": "h", "args": {**req["args"], "component": "h2[snp]"}}])
+    assert one.id == "h" and one.quantity["component"] == "h2[snp]"
+    assert one.value == pytest.approx(next(r for r in rows if r.id.endswith(":h2[snp]")).value)
+    with pytest.raises(ValueError, match="no component"):
+        Q.evaluate(pop, c, [{**req, "args": {**req["args"], "component": "nope"}}])
+
+
 # -- partitioned GRM record ------------------------------------------------------------------------
 # (the study sheet's RecordSpec table, in study/spec.py, does not know this kind yet; the record
 # store and the estimators do)
@@ -235,5 +250,11 @@ def test_grm_partition_record_gives_enrichment_rows():
     enr = [r for r in rows if r.id.startswith("g:enrichment[")]
     assert len(enr) == 2 and all(r.provenance["truth"] is not None for r in enr)
     assert store.n_built["grm_partition"] == 1
+    name = enr[0].id.split(":", 1)[1]                        # enrichment[<class>]
+    (one,) = Q.evaluate(pop, c, [{"id": "e", "quantity": "estimator.greml", "args": {
+        "trait": "y", "grms": ["parts"], "component": name}}], context=ctx)
+    assert one.id == "e" and one.quantity["component"] == name
+    assert one.value == pytest.approx(enr[0].value) and one.provenance["truth"] is not None
+    assert Q.parse(f"estimator.greml(; component={name})")["component"] == name
     with pytest.raises(ValueError, match="needs args.partition"):
         RecordStore(None, specs={"p": {"kind": "grm_partition", "args": {}}})

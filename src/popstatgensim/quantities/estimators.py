@@ -9,8 +9,11 @@
 
 An estimator runs the wrapper of `popstatgensim.estimators` and returns **one measurement row
 per estimate** of its `EstimateResult`: ``id`` is ``<request id>:<display name>`` (for example
-``greml:h2[snp]``), ``value`` and ``se`` are the estimate, and the simulator's true value of
-the same parameter sits beside it in ``provenance["truth"]`` (with the z-score of the
+``greml:h2[snp]``) and ``quantity`` is the request with ``component=<display name>``. The
+``component`` option of the grammar selects one estimate: ``estimator.greml(; trait=y,
+grms=[...], component=h2[snp])`` returns that single row, with the request's own id (a derived
+check names the estimate by its quantity, not by an id). ``value`` and ``se`` are the estimate,
+and the simulator's true value of the same parameter sits beside it in ``provenance["truth"]`` (with the z-score of the
 estimate against it in ``provenance["z"]``; ``null`` where the truth is not unambiguous).
 ``provenance`` also names the estimator, the parts of the estimate (``param``, ``label``,
 ``traits``), the records it consumed (``records``: argument -> list of ``{name, digest}``) and
@@ -395,7 +398,7 @@ def _h2_truth(ctx, trait, truth):
 
 
 @quantity("estimator.ldsc_h2", needs=("values", "genotypes"), cost="heavy", rows=True,
-          records=("sumstats", "ld", "weights"))
+          records=("sumstats", "ld", "weights"), dimensionless=True)
 def ldsc_h2(ctx, args, *, sumstats=None, ld=None, weights=None, truth=None, **options):
     """SNP heritability by LD Score regression of the ``sumstats`` record against the ``ld``
     (LD Scores) record (`estimators.ldsc_h2`)."""
@@ -410,7 +413,7 @@ def ldsc_h2(ctx, args, *, sumstats=None, ld=None, weights=None, truth=None, **op
 
 
 @quantity("estimator.ldsc_rg", needs=("values", "genotypes"), cost="heavy", rows=True,
-          records=("sumstats_1", "sumstats_2", "ld", "weights"))
+          records=("sumstats_1", "sumstats_2", "ld", "weights"), dimensionless=True)
 def ldsc_rg(ctx, args, *, sumstats_1=None, sumstats_2=None, ld=None, weights=None, truth=None,
             **options):
     """Genetic correlation by cross-trait LD Score regression (`estimators.ldsc_rg`)."""
@@ -458,9 +461,12 @@ def estimate_rows(result, *, id: str, quantity: Mapping, on: Mapping | None = No
                   tool: str | None = None) -> list[Measurement]:
     """One `Measurement` per estimate of an `EstimateResult`, with the truth beside it.
 
-    ``id`` is ``<id>:<display name>``; ``quantity`` is the request (canonical dict form) that
-    produced the result. ``se_method`` is the method's own (``diagnostics["se"]`` when it
-    reports one, else ``"model"``); a missing standard error is ``None``. Everything a reader
+    The estimates are the *components* of the estimator (``h2[snp]``, ``var_e``, ...; the
+    ``component`` option of the grammar). With ``component`` in ``quantity`` only that one is
+    returned, and ``id`` is the request's id unchanged. Without it every estimate is returned,
+    with id ``<id>:<display name>`` and its own ``quantity``, the request plus
+    ``component=<display name>``, so each row names the request that gives exactly it.
+    ``se_method`` is the method's own (``diagnostics["se"]`` when it reports one, else ``"model"``); a missing standard error is ``None``. Everything a reader
     needs to tell the rows apart is in ``provenance`` (module docstring).
     """
     diag = result.diagnostics
@@ -468,7 +474,13 @@ def estimate_rows(result, *, id: str, quantity: Mapping, on: Mapping | None = No
     n_used = diag.get("n_used")
     truth = result.truth or {}
     out = []
+    component = quantity.get("component")
+    names = [row.name for row in result.table()]
+    if component is not None and component not in names:
+        raise ValueError(f"{quantity['stat']} has no component {component!r}; components: {names}")
     for row in result.table():
+        if component is not None and row.name != component:
+            continue
         t = truth.get(row.name)
         z = None
         if t is not None and math.isfinite(row.se) and row.se > 0 and math.isfinite(row.estimate):
@@ -481,7 +493,10 @@ def estimate_rows(result, *, id: str, quantity: Mapping, on: Mapping | None = No
         if diag.get("converged") is not None:
             prov["converged"] = bool(diag["converged"])
         out.append(Measurement(
-            id=f"{id}:{row.name}", quantity=dict(quantity), value=_num(row.estimate),
+            id=id if component is not None else f"{id}:{row.name}",
+            quantity=(dict(quantity) if component is not None
+                      else {**quantity, "component": row.name}),
+            value=_num(row.estimate),
             on=dict(on or {}), se=_num(row.se), se_method=se_method,
             n_units=None if n_used is None else int(n_used), provenance=prov))
     return out
@@ -502,6 +517,6 @@ def measurements(ctx, id: str, q: dict, on: Mapping) -> list[Measurement]:
         raise ValueError("an estimator is requested on a cohort (on: {cohort: <name>}), not on "
                          "generations")
     f = FUNCTIONS[q["stat"]]
-    opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
+    opts = {k: v for k, v in q.items() if k not in ("stat", "args", "component")}
     result = f.fn(ctx, list(q["args"]), **opts)
     return estimate_rows(result, id=id, quantity=q, on=on)
