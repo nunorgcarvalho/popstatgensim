@@ -682,12 +682,15 @@ As implemented (`simulation/population.py`):
   components); skipped generations stay NaN and are listed in `log[-1]["added_traits"]`. Values
   equal those of declaring the trait at construction when it does not drive mating. Correlations
   may only join the new trait's own components.
-- `pop.spec()` is plain JSON: the map (`GenomeMap.to_dict`), the founder spec, the initial
-  architecture, mating, structure and `deme_map`, the resolved seed, storage, and a `history` of
-  `run` and `add_trait` operations; `Population.from_spec` replays it exactly. Founders given as
+- `pop.spec()` is plain JSON, the complete population spec of `study.PopulationSpec` (schema
+  `psgs.population/1`, integration design section 2): the map, the founder spec, the initial
+  architecture, mating, structure and `deme_map`, the resolved seed, storage, a `schedule` of the
+  `run` calls (a phase's mating, structure or `deme_map` replaces the one in force) and the
+  `added_traits` with the number of phases run before each; `Population.from_spec` replays it
+  exactly. Founders given as
   arrays cannot be described (`SpecError`; use `founders.FromArrays`).
 - Other state: `pop.seed`, `pop.n`, `pop.generation`, `pop.n_generations`, `pop.p0`,
-  `pop.coords(g)`, `pop.history`, `pop.founder_spec`; `pop.truth(individuals=None, trait=None,
+  `pop.coords(g)`, `pop.schedule`, `pop.added_traits`, `pop.founder_spec`; `pop.truth(individuals=None, trait=None,
   relatives=(), current_freq=False)`; `pop.cohort(generation=-1 | generations=[...] | idx=...)`.
 - **Genotype retention is visible** (ruling): `keep_genotypes=None` is the store's default (mosaic:
   everything; dense: the latest 2 generations), an int keeps the latest that many, `"all"` keeps

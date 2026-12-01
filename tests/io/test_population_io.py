@@ -30,7 +30,7 @@ def _same(a, b, timing: bool = True) -> None:
     assert a.seed == b.seed and a.storage == b.storage and a.storage_options == b.storage_options
     assert a.keep_genotypes == b.keep_genotypes
     assert set(vars(a)) == set(vars(b))       # no orchestrator state left behind
-    assert a.history == b.history
+    assert a.schedule == b.schedule and a.added_traits == b.added_traits
     assert a.mating.to_dict() == b.mating.to_dict()
     assert (a.structure is None) == (b.structure is None)
     if a.structure is not None:

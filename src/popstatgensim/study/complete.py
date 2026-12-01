@@ -1,0 +1,123 @@
+"""`complete`: a study sheet in, the complete spec out (integration design section 2.3).
+
+The complete spec has every field written (defaults included), every seed an integer, and
+nothing that depends on anything but itself and the behavior versions it records. It is
+**idempotent** (``complete(complete(s)) == complete(s)``) and what simmgr hashes.
+
+What `complete` decides, beyond writing defaults:
+
+* **The seed.** A sheet gives ``seed: <int>`` (kept) or ``seed: {project: p, replicate: r}``
+  (``{project: 0, replicate: 0}`` when the sheet says nothing). The pair becomes
+  ``H(p, r, digest of the completed population spec without its seed)``: the first 53 bits of
+  the sha256 of the canonical JSON ``{"population": <digest>, "project": p, "replicate": r}``.
+  Two different populations never share a stream, and a replicate index means the same
+  everywhere. The digest is taken after defaults are written, so a sheet that spells a default
+  and one that relies on it get the same seed.
+* **Storage.** ``storage: auto`` becomes ``dense`` for an unlinked map and ``mosaic`` otherwise.
+* **Added traits.** ``after: null`` becomes the number of phases in the schedule.
+* **The tool block** ``tool: {name, behavior}`` with the behavior version of each node kind
+  (`BEHAVIOR`); a sheet that already carries a different block is refused.
+
+Seeds of cohorts (``seed_key``) default to 0 and are keys into the population's streams, not
+seeds. Quantity requests are stored as written.
+"""
+
+from __future__ import annotations
+
+import copy
+import hashlib
+from typing import Any, Mapping
+
+from ..core.errors import SpecError
+from ..core.spec import Spec
+from .canonical import canonical_json, digest
+from .spec import POPULATION_SCHEMA, STUDY_SCHEMA, PopulationSpec, StudySpec
+
+__all__ = ["BEHAVIOR", "complete", "complete_population", "derive_seed"]
+
+#: Behavior version per node kind: bump a kind's number by hand when the same complete spec
+#: would produce different output (a changed random stream, a fixed bug in a kernel).
+BEHAVIOR: dict[str, int] = {"population": 1, "traits": 1, "cohort": 1, "records": 1,
+                            "measure": 1, "estimate": 1, "export": 1}
+
+_SEED_BITS = 53
+
+
+def derive_seed(project: int, replicate: int, population_digest: str) -> int:
+    """``H(project, replicate, population digest)``, a 53-bit non-negative integer."""
+    text = canonical_json({"population": population_digest, "project": int(project),
+                           "replicate": int(replicate)})
+    h = hashlib.sha256(text.encode("ascii")).digest()
+    return int.from_bytes(h[:8], "big") >> (64 - _SEED_BITS)
+
+
+def _seed_parts(seed) -> tuple[int | None, tuple[int, int] | None]:
+    """``(integer seed, None)`` or ``(None, (project, replicate))``."""
+    if seed is None:
+        return None, (0, 0)
+    if isinstance(seed, bool):
+        raise SpecError(f"population.seed: expected an int or {{project, replicate}}, got {seed!r}")
+    if isinstance(seed, int) or (isinstance(seed, float) and float(seed).is_integer()):
+        if seed < 0:
+            raise SpecError(f"population.seed: must be >= 0, got {seed}")
+        return int(seed), None
+    if isinstance(seed, Mapping):
+        extra = set(seed) - {"project", "replicate"}
+        if extra:
+            raise SpecError(f"population.seed: unknown key {sorted(extra)[0]!r}; expected "
+                            "'project' and 'replicate'")
+        parts = []
+        for key in ("project", "replicate"):
+            v = seed.get(key, 0)
+            if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 \
+                    or not float(v).is_integer():
+                raise SpecError(f"population.seed.{key}: expected an int >= 0, got {v!r}")
+            parts.append(int(v))
+        return None, (parts[0], parts[1])
+    raise SpecError(f"population.seed: expected an int or {{project, replicate}}, got {seed!r}")
+
+
+def complete_population(population: Mapping | PopulationSpec) -> dict:
+    """The complete form of a population sheet (see the module docstring)."""
+    pop: dict[str, Any] = copy.deepcopy(population.to_dict() if isinstance(population, Spec)
+                                        else dict(population))
+    if pop.get("schema", POPULATION_SCHEMA) != POPULATION_SCHEMA:
+        raise SpecError(f"population.schema: {pop['schema']!r} is not {POPULATION_SCHEMA!r}; "
+                        "this version cannot read it")
+    seed, pair = _seed_parts(pop.get("seed"))
+    n_phases = len(pop.get("schedule") or ())
+    added = pop.get("added_traits")
+    if added is not None:
+        pop["added_traits"] = [({**a, "after": n_phases}
+                                if isinstance(a, Mapping) and a.get("after") is None else a)
+                               for a in added]
+    pop["seed"] = 0 if seed is None else seed
+    spec = PopulationSpec.from_dict(pop, _loc="population")
+    if spec.storage == "auto":
+        spec = spec.replace(storage="dense" if spec.genome.unlinked else "mosaic")
+    out = spec.to_dict()
+    if seed is None:
+        without = {k: v for k, v in out.items() if k != "seed"}
+        out["seed"] = derive_seed(*pair, digest(without))
+    return PopulationSpec.from_dict(out).to_dict()
+
+
+def complete(sheet: Mapping | StudySpec) -> dict:
+    """The complete spec of a study sheet: plain JSON, every default written, every seed an
+    integer, idempotent. Raises `SpecError` (with the location) for anything invalid."""
+    d: dict[str, Any] = copy.deepcopy(sheet.to_dict() if isinstance(sheet, Spec) else dict(sheet))
+    if d.get("schema", STUDY_SCHEMA) != STUDY_SCHEMA:
+        raise SpecError(f"schema: {d['schema']!r} is not {STUDY_SCHEMA!r}; this version cannot "
+                        "read it")
+    if "population" not in d:
+        raise SpecError("StudySpec: missing required field 'population'")
+    tool = d.get("tool")
+    if tool is not None:
+        got = dict(tool) if isinstance(tool, Mapping) else {}
+        if got.get("name") != "popstatgensim" or got.get("behavior") != BEHAVIOR:
+            raise SpecError(f"tool: the spec was completed by {tool!r}, but this version is "
+                            f"popstatgensim with behavior {BEHAVIOR}; complete it again from "
+                            "the sheet it came from")
+    d["population"] = complete_population(d["population"])
+    d["tool"] = {"name": "popstatgensim", "behavior": dict(BEHAVIOR)}
+    return StudySpec.from_dict(d).to_dict()

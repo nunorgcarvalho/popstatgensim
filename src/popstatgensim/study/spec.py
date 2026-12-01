@@ -1,0 +1,302 @@
+"""The study spec (integration design section 2.2).
+
+A study is a population (with its schedule of mating phases), cohorts sampled from it and
+measurements requested on them. All classes are `core.spec.Spec` subclasses: frozen, validated,
+with a JSON round trip. `study.complete` turns what a person writes into the *complete* form, in
+which every field is present and every seed is an integer.
+
+::
+
+    schema: psgs.study/1
+    population:
+      schema: psgs.population/1
+      genome:    {kind: unlinked_sites, n_sites: 2000}
+      founders:  {kind: independent, n: 20000}
+      traits:    {traits: [{name: y, components: [{kind: additive, var: 0.5},
+                                                  {kind: noise, var: 0.5}]}]}
+      seed:      {project: 1, replicate: 0}           # sheets only; an integer once complete
+      schedule:
+        - {generations: 2}
+        - {generations: 10, mating: {assortment: {on: y, r: 0.4}}}
+    cohorts:
+      latest: {generations: [-1]}
+      sample: {from: latest, n: 5000}
+    measurements:
+      - {id: va, quantity: "var(g)", on: {generation: each}}
+
+Phases
+------
+``schedule`` is the list of ``Population.run`` calls. A phase of ``g`` generations may carry a
+``mating``, ``structure`` or ``deme_map`` that **replaces** (never merges with) the one in force
+and stays in force for later phases; ``null`` means unchanged. `effective_phases` gives the mating
+and structure in force during each phase, for readers that need them.
+
+Cohorts
+-------
+A cohort is a set of individuals. ``from`` names the cohort it refines (none: the whole
+population); the steps then run in this fixed order: ``generations`` (negative values count from
+the latest), ``unrelated``, ``ascertain``, ``with_parents``, and ``n`` (a sample without
+replacement). Sampling and ascertainment draw from the population's streams
+``("study:sample", seed_key, size, n)`` and ``("study:ascertain", seed_key, size)``, never from a
+seed of their own, so a cohort is reproducible from the population's seed and its ``seed_key``.
+
+Measurements
+------------
+``{id, quantity, on, args}``: the quantity is a request of the quantity API (text or dict form),
+``on`` is ``{generation: each | <int> | [<int>, ...]}`` or ``{cohort: <name>}``.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Mapping
+
+from ..core.errors import SpecError
+from ..core.spec import Spec, field
+from ..founders.base import FounderSpec
+from ..mating.model import Mating
+from ..population.structure import Structure
+from ..traits.architecture import Architecture, Correlation, Trait
+from .genome import GenomeSpec
+
+__all__ = ["POPULATION_SCHEMA", "STUDY_SCHEMA", "PhaseSpec", "AddedTrait", "PopulationSpec",
+           "UnrelatedSpec", "CohortSpec", "MeasurementSpec", "ToolSpec", "StudySpec",
+           "effective_phases", "n_generations"]
+
+STUDY_SCHEMA = "psgs.study/1"
+POPULATION_SCHEMA = "psgs.population/1"
+
+
+class PhaseSpec(Spec):
+    """``generations`` more generations, optionally under a new mating model or structure."""
+
+    generations: int
+    mating: Mating | None = None
+    structure: Structure | None = None
+    deme_map: Any = None
+
+    def validate(self):
+        if self.generations < 0:
+            raise ValueError(f"generations must be >= 0, got {self.generations}")
+        _check_deme_map(self.deme_map)
+
+
+class AddedTrait(Spec):
+    """A trait added after ``after`` phases have run (`Population.add_trait`).
+
+    ``after`` is the number of phases already run, ``0`` to ``len(schedule)``; ``null`` (sheets
+    only) means after the last phase, which `complete` writes out.
+    """
+
+    trait: Trait
+    correlations: tuple[Correlation, ...] = ()
+    after: int | None = None
+
+    def validate(self):
+        if self.after is not None and self.after < 0:
+            raise ValueError(f"after must be >= 0, got {self.after}")
+
+
+def _check_deme_map(deme_map) -> None:
+    def ok(x):
+        return isinstance(x, (int, float)) and not isinstance(x, bool)
+
+    if deme_map is None or (isinstance(deme_map, int) and not isinstance(deme_map, bool)):
+        return
+    if isinstance(deme_map, (list, tuple)) and all(
+            ok(v) or (isinstance(v, (list, tuple)) and all(map(ok, v))) for v in deme_map):
+        return
+    raise ValueError("deme_map must be null, an int, a list of ints or a list of lists of "
+                     f"probabilities, got {deme_map!r}")
+
+
+class PopulationSpec(Spec):
+    """Everything that determines one simulated population (schema ``psgs.population/1``).
+
+    ``seed`` is an integer here; a sheet may give ``{project, replicate}`` instead, which
+    `study.complete` resolves. ``storage`` is ``"auto"`` only before completion.
+    """
+
+    schema: Literal["psgs.population/1"] = POPULATION_SCHEMA
+    genome: GenomeSpec
+    founders: FounderSpec
+    traits: Architecture = field(default_factory=Architecture)
+    mating: Mating = field(default_factory=Mating)
+    structure: Structure | None = None
+    deme_map: Any = None
+    seed: int
+    schedule: tuple[PhaseSpec, ...] = ()
+    added_traits: tuple[AddedTrait, ...] = ()
+    storage: Literal["auto", "mosaic", "dense"] = "auto"
+    storage_options: dict[str, Any] = field(default_factory=dict)
+    keep_genotypes: int | Literal["all"] | None = None
+
+    def validate(self):
+        _check_deme_map(self.deme_map)
+        if self.seed < 0:
+            raise ValueError(f"seed must be >= 0, got {self.seed}")
+        if self.keep_genotypes is not None and self.keep_genotypes != "all" \
+                and self.keep_genotypes < 1:
+            raise ValueError(f"keep_genotypes must be null, 'all' or an int >= 1, got "
+                             f"{self.keep_genotypes!r}")
+        names = list(self.traits.trait_names)
+        for i, a in enumerate(self.added_traits):
+            if a.after is not None and a.after > len(self.schedule):
+                raise ValueError(f"added_traits[{i}].after is {a.after} but the schedule has "
+                                 f"{len(self.schedule)} phases")
+            if a.trait.name in names:
+                raise ValueError(f"added_traits[{i}] repeats the trait name {a.trait.name!r}")
+            names.append(a.trait.name)
+
+    @property
+    def n_generations(self) -> int:
+        """Generations after the run, founders included."""
+        return 1 + sum(p.generations for p in self.schedule)
+
+
+class UnrelatedSpec(Spec):
+    """`Cohort.unrelated`: keep a subset with no pair above ``max_kinship``."""
+
+    max_kinship: float = 0.05
+    base_generation: Literal["auto"] | int | None = "auto"
+
+    def validate(self):
+        if not 0 <= self.max_kinship <= 1:
+            raise ValueError(f"max_kinship must be in [0, 1], got {self.max_kinship}")
+
+
+class CohortSpec(Spec):
+    """A named set of individuals; see the module docstring. In dicts the key ``source`` is
+    written ``from``."""
+
+    source: str | None = None
+    generations: tuple[int, ...] | None = None
+    unrelated: UnrelatedSpec | None = None
+    ascertain: float | None = None
+    with_parents: bool = False
+    n: int | None = None
+    seed_key: int = 0
+
+    def validate(self):
+        if self.n is not None and self.n < 0:
+            raise ValueError(f"n must be >= 0, got {self.n}")
+        if self.ascertain is not None and not 0 <= self.ascertain <= 1:
+            raise ValueError(f"ascertain must be a probability, got {self.ascertain}")
+        if self.seed_key < 0:
+            raise ValueError(f"seed_key must be >= 0, got {self.seed_key}")
+        if self.generations is not None and len(set(self.generations)) != len(self.generations):
+            raise ValueError(f"generations lists a generation twice: {list(self.generations)}")
+
+    @classmethod
+    def from_dict(cls, data: Mapping, *, _loc: str | None = None) -> "CohortSpec":
+        if isinstance(data, Mapping) and "from" in data:
+            if "source" in data:
+                raise SpecError(f"{_loc or cls.__name__}: give 'from', not 'source'")
+            data = {("source" if k == "from" else k): v for k, v in data.items()}
+        elif isinstance(data, Mapping) and "source" in data:
+            raise SpecError(f"{_loc or cls.__name__}: unknown key 'source'; the key is 'from'")
+        return super().from_dict(data, _loc=_loc)
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        return {("from" if k == "source" else k): v for k, v in out.items()}
+
+
+class MeasurementSpec(Spec):
+    """One requested measurement (``id``, ``quantity``, where it is taken and its arguments)."""
+
+    id: str
+    quantity: Any
+    on: dict[str, Any]
+    args: dict[str, Any] = field(default_factory=dict)
+
+    def validate(self):
+        if not self.id:
+            raise ValueError("id must be a non-empty string")
+        if not isinstance(self.quantity, (str, dict)) or not self.quantity:
+            raise ValueError(f"quantity must be a non-empty string or dict, got {self.quantity!r}")
+        keys = set(self.on)
+        if keys not in ({"generation"}, {"cohort"}):
+            raise ValueError("on must have exactly one key, 'generation' or 'cohort', got "
+                             f"{sorted(keys)}")
+        if "generation" in keys:
+            g = self.on["generation"]
+            ok = g == "each" or _is_int(g) or (isinstance(g, (list, tuple)) and g
+                                               and all(map(_is_int, g)))
+            if not ok:
+                raise ValueError("on.generation must be 'each', an int or a non-empty list of "
+                                 f"ints, got {g!r}")
+        elif not isinstance(self.on["cohort"], str):
+            raise ValueError(f"on.cohort must be a cohort name, got {self.on['cohort']!r}")
+
+
+def _is_int(x) -> bool:
+    return isinstance(x, int) and not isinstance(x, bool)
+
+
+class ToolSpec(Spec):
+    """The tool and the behavior version of each node kind that produced a complete spec."""
+
+    name: Literal["popstatgensim"] = "popstatgensim"
+    behavior: dict[str, int]
+
+
+class StudySpec(Spec):
+    """A population, cohorts sampled from it and measurements on them (``psgs.study/1``)."""
+
+    schema: Literal["psgs.study/1"] = STUDY_SCHEMA
+    population: PopulationSpec
+    cohorts: dict[str, CohortSpec] = field(default_factory=dict)
+    measurements: tuple[MeasurementSpec, ...] = ()
+    tool: ToolSpec | None = None
+
+    def validate(self):
+        for name, c in self.cohorts.items():
+            if not name:
+                raise ValueError("a cohort name must be non-empty")
+            if c.source is not None and c.source not in self.cohorts:
+                raise ValueError(f"cohorts[{name!r}].from names {c.source!r}, which is not a "
+                                 f"cohort; cohorts: {sorted(self.cohorts)}")
+        for name in self.cohorts:  # cycles
+            seen, cur = [name], self.cohorts[name].source
+            while cur is not None:
+                if cur in seen:
+                    raise ValueError(f"cohorts derive from each other in a cycle: "
+                                     f"{' -> '.join(seen + [cur])}")
+                seen.append(cur)
+                cur = self.cohorts[cur].source
+        ids = [m.id for m in self.measurements]
+        for i, m in enumerate(self.measurements):
+            if ids.index(m.id) != i:
+                raise ValueError(f"measurements[{i}]: the id {m.id!r} is used twice")
+            c = m.on.get("cohort")
+            if c is not None and c not in self.cohorts:
+                raise ValueError(f"measurements[{i}].on.cohort names {c!r}, which is not a "
+                                 f"cohort; cohorts: {sorted(self.cohorts)}")
+
+
+def n_generations(population: Mapping) -> int:
+    """Generations after the whole schedule has run, founders included, from a population dict."""
+    return 1 + sum(int(p["generations"]) for p in population.get("schedule") or ())
+
+
+def effective_phases(population: Mapping) -> list[dict]:
+    """The mating model and structure in force during each phase of ``schedule``.
+
+    Takes a population dict (complete or not) and returns, for each phase, ``{"generations",
+    "mating", "structure", "first_generation"}`` where ``mating`` and ``structure`` are the dicts
+    in force while the phase runs (a phase's override if it has one, else the latest earlier
+    one, else the population's own) and ``first_generation`` is the index of the first
+    generation the phase makes. A structure of ``None`` means none was given (the founders' demes
+    or one deme apply).
+    """
+    mating, structure = population.get("mating"), population.get("structure")
+    out, g = [], 1
+    for ph in population.get("schedule") or ():
+        if ph.get("mating") is not None:
+            mating = ph["mating"]
+        if ph.get("structure") is not None:
+            structure = ph["structure"]
+        out.append({"generations": int(ph["generations"]), "mating": mating,
+                    "structure": structure, "first_generation": g})
+        g += int(ph["generations"])
+    return out
