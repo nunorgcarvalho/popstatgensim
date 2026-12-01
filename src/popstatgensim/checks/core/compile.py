@@ -74,8 +74,8 @@ of ``relation_sets`` for a single letter, a relation for a pair ``(i, j)``), ``s
 ``replicates``, ``replicate_level``, ``individuals``, ``on``, ``on_symbol``), ``regressor``, ``status``,
 ``reason``, ``scope_as_of``, ``id``. The keys of design 5.8, all kept in the plan's ``options``:
 ``replicate_level`` (``traits``, ``founders`` or ``population``, the default) says the outermost
-moments average over effect or founder redraws: the compiler then refuses an ensemble ``\Var`` or
-``\Cov`` of unit-level arguments that are not ``centered``, and a regressor (the unit-level factors of
+moments average over effect or founder redraws: the compiler then refuses an ensemble ``\\Var`` or
+``\\Cov`` of unit-level arguments that are not ``centered``, and a regressor (the unit-level factors of
 the side without the operator, or a conditional claim's ``regressor``) that a symbol with a ``psgs``
 binding makes depend on what is redrawn (effect sizes and what is built on them at level ``traits``,
 the alleles and what is built on them at ``founders``); the scenarios the claim runs in must give a

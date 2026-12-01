@@ -18,7 +18,7 @@ which every field is present and every seed has its resolved integer ``value``.
       schedule:
         - {generations: 2}
         - {generations: 10, mating: {assortment: {on: y, r: 0.4}}}
-    draws:     {traits: 0, cohort: 0}               # replicate indices below the population
+    draws:     {founders: 0, traits: 0, cohort: 0}  # replicate indices below the population
     cohorts:
       latest: {generations: [-1]}
       sample: {from: latest, n: 5000}
@@ -40,7 +40,11 @@ every random stream of the population derives from. A sheet gives ``{project: p,
 integer (kept as ``{project: null, replicate: null, value: n}``). Completion never replaces a
 structure by a value, so every path a sheet may set exists in the completion.
 
-``draws`` holds the replicate index of the levels below the population: ``draws.traits = r`` gives
+``draws`` holds the replicate index of the levels below the population: ``draws.founders = r``
+keys the founders' stream (the population is simulated again with the r-th draw of founder alleles;
+with nothing genetic driving mating or fertility the pedigree and every transmission record equal
+those of draw 0, and a study that asks for ``r > 0`` while a trait drives mating is refused, since
+a different pedigree would result); ``draws.traits = r`` gives
 every trait that is simulated after the population (the ``traits`` node of simmgr) its r-th effect
 draw on the same genomes, and ``draws.cohort = r`` gives every sampled cohort its r-th sample. Index
 0 is the draw an entry has without ``draws`` (the unkeyed effect draw, equal to declaring the trait
@@ -165,11 +169,12 @@ class SeedSpec(Spec):
 class DrawsSpec(Spec):
     """Replicate indices of the levels below the population (see the module notes)."""
 
+    founders: int = 0
     traits: int = 0
     cohort: int = 0
 
     def validate(self):
-        for k in ("traits", "cohort"):
+        for k in ("founders", "traits", "cohort"):
             if getattr(self, k) < 0:
                 raise ValueError(f"{k} must be >= 0, got {getattr(self, k)}")
 

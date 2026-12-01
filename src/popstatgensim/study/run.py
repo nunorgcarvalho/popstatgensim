@@ -145,19 +145,40 @@ def _measure(pop, cohorts: Mapping, measurements, store) -> list:
     return out
 
 
+def _founder_key(population: Mapping, draw: int) -> int:
+    """The founders' stream key of ``draws.founders = draw`` (> 0), combined with the population's
+    own ``founder_draw``. Refused when a trait drives mating or fertility: the pedigree would then
+    change with the founders, and the draw is meant to hold it fixed."""
+    from ..integration.split import _driving
+
+    names = [t["name"] for t in (population.get("traits") or {}).get("traits") or ()]
+    names += [a["trait"]["name"] for a in population.get("added_traits") or ()]
+    driving = sorted(_driving(population, names))
+    if driving:
+        raise SpecError(f"draws.founders = {draw}: {', '.join(driving)} drives mating or fertility, so "
+                        "redrawing the founders would make a different pedigree; a founder draw holds "
+                        "the pedigree and the transmissions fixed")
+    return combine_draw(population.get("founder_draw"), draw)
+
+
 def _population(parsed: StudySpec):
     """The study's population. With ``draws.traits > 0`` the traits that do not drive mating are
     added after the run with the r-th draw (as the ``traits`` node of simmgr does); otherwise
     every trait is declared with the population."""
     from ..simulation.population import Population
 
-    r = parsed.draws.traits
-    if not r:
-        return Population.from_spec(parsed.population)
-    from ..integration.split import split_traits
     from .spec import AddedTrait, PopulationSpec
 
-    split = split_traits(parsed.population.to_dict())
+    population = parsed.population.to_dict()
+    f = parsed.draws.founders
+    if f:
+        population["founder_draw"] = _founder_key(population, f)
+    r = parsed.draws.traits
+    if not r:
+        return Population.from_spec(PopulationSpec.from_dict(population))
+    from ..integration.split import split_traits
+
+    split = split_traits(population)
     pop = Population.from_spec(PopulationSpec.from_dict(split.population))
     for a in split.added:
         at = AddedTrait.from_dict(a)

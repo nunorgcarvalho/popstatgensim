@@ -182,11 +182,11 @@ def test_a_replicate_on_a_plain_integer_seed_is_an_error():
 
 
 def test_draws_default_to_zero_and_are_validated():
-    assert complete(minimal())["draws"] == {"traits": 0, "cohort": 0}
+    assert complete(minimal())["draws"] == {"founders": 0, "traits": 0, "cohort": 0}
     s = minimal()
     s["draws"] = {"traits": 2}
     c = complete(s)
-    assert c["draws"] == {"traits": 2, "cohort": 0} and complete(c) == c
+    assert c["draws"] == {"founders": 0, "traits": 2, "cohort": 0} and complete(c) == c
     s["draws"] = {"cohort": -1}
     with pytest.raises(SpecError, match="cohort"):
         complete(s)
