@@ -552,6 +552,26 @@ class Engine:
                 out.add(n)
         return out
 
+    def _pairs_written_out(self, pairs: Any) -> Any:
+        """A ``pairs`` value with the plan's own relation sets replaced by their relations (joined
+        by ``+``, which the quantity API reads); the registry's sets and paths are left alone."""
+        from ..population.relations import RELATION_SETS
+        from ..quantities.grammar import parse_pairs
+
+        items = parse_pairs(pairs)
+        if not any(isinstance(i, str) and i in self.relation_sets and i not in RELATION_SETS
+                   for i in items):
+            return pairs
+        if not all(isinstance(i, str) for i in items):
+            return pairs                   # a path beside a plan set: left for the quantity API to say
+
+        def written(name: str) -> list[str]:
+            if name in RELATION_SETS or name not in self.relation_sets:
+                return [name]
+            return [r for n in self.relation_sets[name] for r in written(str(n).strip())]
+
+        return "+".join(dict.fromkeys(r for i in items for r in written(i)))
+
     def scenario_spec(self, name: str) -> dict:
         """The complete spec of a simulation scenario at this profile (cached)."""
         if name not in self._specs:
@@ -1053,6 +1073,8 @@ class Engine:
             if len(names) > 1 or any(n in self.relation_sets for n in names):
                 letter = self._relation_letter(chk)
                 dims.setdefault("relation", letter or "relation")
+        if "pairs" in q:
+            q["pairs"] = self._pairs_written_out(q["pairs"])
         on = dict(on) if on else dict(DEFAULT_ON)
         g = on.get("generation")
         if isinstance(g, int) and not isinstance(g, bool) and g >= 0 and chk.scenario:

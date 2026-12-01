@@ -90,6 +90,9 @@ the alleles and what is built on them at ``founders``); the scenarios the claim 
 ``replicates`` count for the level (``replicates: {population: 3, traits: 100}``). ``individuals:
 {m: 'm(i)', p: 'p(i)'}`` declares relatives of the unit (an accessor, an origin letter or the
 literals ``m``, ``p``, applied to a ``for`` letter of an individual or an earlier relative).
+A claim over pairs or individuals passes its ``where``, ``members`` and ``base_generation`` options (and ``symmetrize``,
+``n_pairs``, ``depth``, ``seed_key``) to every request of its lowering, as the quantity API's index options (text of
+the quantity API, e.g. ``where: 'max_mrcas_violated + unrelated_mates_violated == 0'``).
 ``on: {generation: 't+1'}`` and ``on_symbol: {V_A: {generation: t}}`` (symbol ids) say where leaves
 are measured; the generation letter is one ``for`` binds to generations. The precedence, ``on_symbol``,
 the symbol's ``on``, the claim's ``on``, is :func:`.plan.resolve_on`. A claim with ``status: skip``

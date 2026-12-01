@@ -106,6 +106,8 @@ _TEMPLATE = re.compile(r"\{([A-Za-z][A-Za-z0-9]*'*)\}")
 _FOR_TYPES = {"generations": "generation", "generation": "generation", "sites": "site",
               "site": "site", "individuals": "individual", "origins": "origin", "origin": "origin"}
 _SITE_LEVEL = "site"
+#: options of a claim that say which units its requests range over (the quantity API's index options)
+_CLAIM_INDEX_OPTIONS = ("where", "members", "base_generation", "symmetrize", "n_pairs", "depth", "seed_key")
 _ORIGIN_ROLES = ("u", "v")
 
 
@@ -856,6 +858,7 @@ class _Lowerer:
             if site is not None:
                 opts["by"] = "site"
                 dims[_SITE_LEVEL] = site
+            opts.update(self._claim_index_options())
         elif site is not None:
             opts["over"] = "sites"
             self.sites_are_units = True
@@ -866,6 +869,20 @@ class _Lowerer:
             if self.ctx.sites_option is not None:
                 opts["sites"] = self.ctx.sites_option
         return opts, dims, site
+
+    def _claim_index_options(self) -> dict:
+        """The claim's own options that restrict its units (``where``, ``members``,
+        ``base_generation``, ...), written onto every request over those units, as ``pairs`` is.
+        ``where`` is quantity text (or ``{expr: text}``), the form the quantity API reads."""
+        out: dict = {}
+        for k in _CLAIM_INDEX_OPTIONS:
+            v = self.ctx.options.get(k)
+            if v is None:
+                continue
+            if k == "where" and isinstance(v, Mapping):
+                v = v.get("expr", v)
+            out[k] = v
+        return out
 
     def _pairs_text(self, relation: str) -> str:
         """``pairs=`` for the quantity API: a relation set the plan defines (not the registry's) is
