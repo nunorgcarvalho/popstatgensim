@@ -1027,3 +1027,91 @@ sub-labels separately where they are separately labeled).
   `eq:proband-correction`, `eq:path-product`, `tab:relationship-classes`). They will return
   when Section 3's stub subsections are filled (L1712-L1750); until then a v2 report has no
   rows for them.
+
+---
+
+## Part 4. Existing verification code in psgw
+
+Two bodies of code check the document today, both inside
+`writeups/statistical_genetics/relative_covariance/`. Neither was run for this inventory (the
+task is read-only on psgw); what follows is from their source and docstrings.
+
+### 4.1 `simulation/` (the simulation leg; to be superseded)
+
+Last commit `e5c9bf6` (2026-09-16), so it was written against **v1**
+(`relative_covariance_v1.tex`) and the **alpha** psgs API. Its own README states the
+structure: three legs per result (closed form, pathMgr oracle, simulation), a generate stage
+writing pickled `Population`s to scratch, and verify notebooks that only load. It binds itself to
+thesisMgr decisions D-0007 to D-0009, D-0011, D-0015, D-0017 (measured rather than nominal
+parameters; pinned base-generation standardization; drift documented, not corrected;
+populations tuned per relationship class; quantify agreement; "A mismatch is a finding about
+the writeup").
+
+| Module | What it checks (v1 labels) | v2 counterpart |
+|---|---|---|
+| `theory.py` | numeric transcription of v1 equilibrium (`eq:rhog-eq`, `eq:VA-eq`, `eq:hsq-eq`, `eq:g-seg-var`, `eq:Me-def`, `eq:VA-eq-correction`, `eq:VA-eq-corrected`), pair (`tab:g-only-cov`) and relative-class formulas (`eq:chain-weight`, `eq:proband-correction`, `eq:path-product`, `tab:relationship-classes`); 71 self-checks | none yet (v2 stubs L1712-L1750); psgs `theory.am` and `theory.relatives` hold the same transcriptions |
+| `check_theory_vs_oracle.py` | `theory.py` vs the pathMgr oracle inside `figures/make_figures.py` (reaches into its private `_pedigree`, `PATH_CLS_CASES`) | none (sym leg) |
+| `three_way.py` | v1 `tab:relationship-classes`: `theory.py`, psgs `predicted_cov` and pathMgr `RelativeOracle` identical as sympy expressions, 11 classes | none yet |
+| `generate_populations.py` | builds and pickles populations per regime with a pinned `BaseStandardization` | replaced by the psgs/simmgr spec-sheet runner |
+| `pair_structure.py` | v1 `tab:pair-2v-between`, `eq:leg-rule`: rank-one cross-mate covariance at the base generation, and zero within-individual cross-site covariance | **R50, R51, R52, R53, R49** (v2 `eq:leg-rule`, `tab:am-pair-between`, `tab:am-pair-within`), and I2, I5 |
+| `equilibrium.py` | v1 equilibrium tier: `eq:rhog-eq`, `eq:VA-eq` (tested as an approximation with its `1/M_e` correction), `eq:hsq-eq`, `eq:g-seg-var`; labels identities as measurements (D-0011) | none yet; nearest are R59, R60 (`eq:hsq-t`, `eq:rhog-t`) and R62 at genetic-value level |
+| `relatives_pair.py` | v1 `tab:g-only-cov` at equilibrium: mates and parent-offspring, including the `\Cov[y_m, g_o] > \Cov[g_m, y_o]` asymmetry | none yet; R63 is its first-generation special case |
+| `classes_sim.py` | v1 `tab:relationship-classes`, Monte Carlo per class from `enumerate_class` | none yet; under random mating its machinery is R44, R45 |
+| `assumptions.py` | diagnostics for `Constant-freq` (frequency and SD drift) and `No-inbreeding` (mate relatedness with the assortment term subtracted analytically) | **A12** and **A18/A23** (v2 has no `No-inbreeding` box; its content is A18 and A23, see C1) |
+| `drift_grid_cell.py`, `drift_grid_fit.py` | pre-registered test that the `eq:VA-eq` residual equals the realized heterozygosity change (slope +1, intercept 0) | sensitivity check of **A12** and **A22** on a v1 result |
+| `channel_test.py` | separates two causes of the remaining `V_A` gap: inbreeding (diagonal `a_kk`) vs off-diagonal LD decay | sensitivity of **A18/A23** vs I2-type LD; v1 `eq:VA-eq-exact` |
+| `build_notebook.py`, `build_classes_notebook.py`, `verify_equilibrium.ipynb`, `verify_relationship_classes.ipynb` | generated notebooks presenting the above | none |
+
+**It cannot run against psgs `beta`.** It imports names that do not exist there:
+`popstatgensim.BaseStandardization`, `popstatgensim.GeneticEffect`,
+`popstatgensim.estimation.measure_am_quantities`, `predict_VA_eq_exact`,
+`predict_seg_var_exact`, `popstatgensim.traits.var_A_pinned`,
+`popstatgensim.traits.hardy_weinberg_departure`, `popstatgensim.traits.effective_n_variants`,
+and the `popstatgensim.pedigree` subpackage (`PathSignature`, `PedigreeGraph`,
+`enumerate_class`, `chain_weight`, `predicted_cov`). Their beta homes, where they exist:
+`cohort.measure.am_quantities`, `theory.am.predict_*` and `theory.am.effective_n_variants`,
+`population.pedigree.Pedigree`, `population.relatives.enumerate_class`,
+`theory.relatives.{PathSignature, chain_weight, predicted_cov}`; there is no
+`BaseStandardization` (beta centers on `p0` always), no `GeneticEffect` (`Architecture` /
+`Additive`), no `var_A_pinned` (`Truth.genic`), no `hardy_weinberg_departure`
+(`am_quantities(hw_departure=True)` returns `sum_beta2_a`, `mean_a_kk`, `max_abs_a_kk`).
+
+**Coverage of the v2 inventory by `simulation/`**: 4 results directly (R50-R53 through
+`pair_structure.py`), 1 partially (R49), and diagnostics for 3 boxes (A12, A18, A23) plus I2
+and I5. Nothing in Section 1 or Section 2 of v2 (R1-R47) has a simulation check there.
+
+### 4.2 `figures/make_figures.py` (the symbolic leg; stays)
+
+Generates the `.tikz` figures and asserts the hand-typed tables and key equations against
+pathMgr (`python figures/make_figures.py --check`; the style guide, L91, requires it before a
+commit and notes "Most checks still target v1's equations"). 28 check functions; the ones
+written for v2 objects:
+
+| Check | v2 items asserted | Inventory rows |
+|---|---|---|
+| `check_ibd_one_generation` | every cell of `tab:ibd-one-gen` (General column and the three constrained columns, by substitution into pathMgr's result), unit allele variances implied by `eq:founder-resid-var` | R19, R20 |
+| `check_ibd_cpaths` | `eq:ibd-cpaths`, `eq:kinship-cpaths` on three inbred pedigrees, three ways: exact enumeration of transmissions, the coalescence-path sum, pathMgr | R16, R22 |
+| `check_ibd_cousins` | `fig:ibd-cousins`: four paths of length 4, `\Theta_{ij} = 1/16`, parent-of-origin zeros | R26 |
+| `check_genetic_degree` | on one outbred pedigree holding the named classes: A18 and A19 hold, `\|\Cset(i,j)\| = 2\|\widehat{\mathcal{A}}_{ij}\|`, path length, `eq:kinship-well-behaved`, `eq:kinship-degree`, the textbook degrees | R23, R24, R25 |
+| `check_path_diagram_example` | `fig:path-diagram-example` caption covariances | R63 |
+| `check_am_pair` | `tab:am-pair-within`, `tab:am-pair-between` entry by entry, the traced chain of `fig:am-pair`, `eq:leg-rule`, the three highlighted results | R49-R54 |
+| `check_step_sib_figure`, `check_path_example`, `check_chain_digraph`, `check_pedigree_sets` | the step-sibling and path-example pedigrees' captions, mating distances, chain-digraph orientation and out-degrees (written for v1's figures, reused for v2's `fig:step-sib`, `fig:path-example`) | R6, R7 |
+
+The other checks (`check_mated_pair_2v`, `check_allele_level`, `check_segregation_variance`,
+`check_offspring`, `check_relative_table`, `check_dynamics`, `check_as_recursion`,
+`check_c_recursion`, `check_state_readouts`, `check_equilibrium`, `check_g_transmit`,
+`check_g_only_figure`, `check_reduced_figure`, `check_gen2_alleles`, `check_general_formulas`,
+`check_genomic_relatedness`, `check_chain_formulas`, `check_path_formula`,
+`check_one_step_rules`) target v1 labels. Of those, `check_g_transmit` covers the content of
+v2 R11 and `check_segregation_variance` the content of R61-R62 at `t = 0`, under v1 names.
+
+This script is pathMgr's domain (exact algebra, no sampling), not something psgs replaces; the
+psgs-side design only needs to know which rows already have a symbolic leg: **R6, R7, R11,
+R16, R19, R20, R22-R26, R49-R54, R61-R63** (20 rows). `fig:fractional-degree` (R27) and
+`fig:double-half-cousins` (R28) are hand-drawn TikZ in the `.tex` and are not checked.
+
+### 4.3 What the two together leave unchecked
+
+Of the 64 results in Part 3: 20 have a symbolic check, 4 a simulation check (overlapping
+on R50-R53), R64 is pathMgr's own internal identity, and **43 have neither**: R1-R5, R8-R10, R12-R15, R17,
+R18, R21, R27-R48, R55-R60. Every Section 2 result (R29-R47) is in that set.
