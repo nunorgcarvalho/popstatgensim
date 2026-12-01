@@ -21,7 +21,7 @@ standard errors), `registry` (registered functions, `quantity`), `context`
 bundles that replace ``cohort.measure``'s measuring functions).
 """
 
-from . import bundles
+from . import bundles, transmission
 from .context import QuantityContext
 from .evaluate import evaluate, measure, needs, values
 from .grammar import STATISTICS, canonical, format, parse
@@ -30,4 +30,4 @@ from .variables import VARIABLES, variable, variable_names
 
 __all__ = ["QuantityContext", "evaluate", "measure", "needs", "values", "parse", "format",
            "canonical", "STATISTICS", "FUNCTIONS", "VARIABLES", "quantity", "variable", "variable_names",
-           "bundles"]
+           "bundles", "transmission"]
