@@ -414,7 +414,7 @@ fails.
 | F3 | Every label's number equals the `.aux`. | Numbering rules diverged from LaTeX. |
 | F4 | Every `\ref`, `\eqref`, `\cite`, `\assumptionid` resolves. | A dangling reference (also a LaTeX warning). |
 | F5 | Every formula typesets in KaTeX with errors thrown, not rendered in red. | A macro or construct KaTeX lacks. |
-| F6 | With a bundle whose document digest equals this document's: every item is located, and at the position the plan recorded. | The two readers of the `.tex` disagree. |
+| F6 | With a bundle whose document digest equals this document's: every item is located by its own anchor; the section it is found in has the number the bundle gives in `section`; and the located positions never decrease along the bundle's `order` (items that share a place are equal). The bundle carries no source offsets, so agreement is checked through section and order. | The two readers of the `.tex` disagree. |
 | F7 | Wrapping symbols does not change layout: each formula's typeset width with and without wrappers agrees within half a pixel (headless browser). | A wrapper changed spacing. |
 | F8 | Contact sheets: for every labeled display, the crop from the PDF beside the crop from the reader, in one image per section, reviewed by an Opus worker and then by the user. | A formula that typesets but looks wrong. |
 
