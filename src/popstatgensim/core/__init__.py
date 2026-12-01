@@ -8,6 +8,7 @@ from .errors import (
     SpecError,
     require,
 )
+from .capability import capabilities
 from .rng import Streams
 from .spec import Spec, field
 
@@ -18,6 +19,7 @@ __all__ = [
     "PopStatGenError",
     "SpecError",
     "Spec",
+    "capabilities",
     "Streams",
     "field",
     "require",
