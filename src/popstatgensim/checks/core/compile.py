@@ -390,7 +390,7 @@ def expand_templates(scenarios: Mapping[str, Mapping[str, Any]],
                 value = for_.get(key) if key is not None else None
                 if value is None:
                     errors.append(f"claim {cid}: scenario template {name} needs `for: {{{letter}: "
-                                  "<relation set>}}")
+                                  "<relation set>}`")
                     break
                 if value not in relation_sets:
                     errors.append(f"claim {cid}: `for: {{{letter}: {value}}}` is not one of the "
@@ -817,14 +817,20 @@ def _claim_sides(e, subject, loc, tex, table, types, literals, c):
     slots = table.slot_types if table is not None else {}
     free = dict(types)
     bound_trees = []
+    failed = False
     for name, tr in zip(("lhs", "rhs"), trees):
         new, errs = bind_tree(tr, free, literals, slots)
         for msg in errs:
             c.add("unparsable_equation", subject, f"{name}: {msg}", loc.pos)
+        failed = failed or bool(errs)
         bound_trees.append(new)
-    if table is None:
+    if failed:
         return None, None, relation, qualifier
-    return (ex.to_json(bound_trees[0]), ex.to_json(bound_trees[1]), relation, qualifier)
+    try:
+        return ex.to_json(bound_trees[0]), ex.to_json(bound_trees[1]), relation, qualifier
+    except ExprError as err:
+        c.add("unparsable_equation", subject, str(err), loc.pos)
+        return None, None, relation, qualifier
 
 
 def _short(s: str, n: int = 70) -> str:
