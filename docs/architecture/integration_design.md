@@ -238,6 +238,9 @@ an entry of today's `history` (`generations`, `mating`, `structure`, `deme_map`)
   the whole of one generation is the cohort `{generations: [g]}`. This is what "computed from a
   population or a cohort" means throughout: a quantity is evaluated on a cohort, and the
   population-level value is the value on a census cohort.
+- **Exports are part of the spec** too: an optional `exports` section lists the bundles to
+  write (each on a cohort, section 6.1), so that `complete` counts the genotypes they read
+  when it resolves what the population keeps (section 2.3).
 - **Measurements are part of the spec**, so recorders are derived from the spec instead of
   being callables outside it. `on.generation: each` asks for one value per generation; the
   engine decides whether that needs a recorder during the run (section 3.6).
@@ -320,11 +323,17 @@ them out. The needs come from three places:
   for less than the needs.
 
 Two refusals protect the meaning of a draw. A draw index other than 0 for a level that is not
-in `redraw` is an error: a draw must never be silently without effect. And `redraw: [traits]`
-is refused when a trait to be redrawn cannot leave the population node (it drives mating or
-fertility, or its effects are correlated with those of a trait that does): the genomes then
-depend on the effects, there is no such thing as redrawing effects on fixed genomes, and the
-claim needs replicate populations instead.
+in `redraw` is an error: a draw must never be silently without effect. And a trait that
+cannot leave the population node (it drives mating or fertility, or its effects are correlated
+with those of a trait that does) is not redrawn: the genomes depend on its effects, there is no
+such thing as redrawing them on fixed genomes, and a claim about it needs replicate
+populations instead. `redraw: [traits]` therefore redraws the traits that can move and leaves
+the others as they are, which is what a study with one trait driving mating and another one
+riding on the same genomes wants; it is refused only when no trait can move at all. Three
+guards keep an ensemble from being degenerate: the compile step refuses a claim at level
+`traits` that reads a trait which stays in the population node in one of its scenarios,
+naming the trait; `complete` records in the complete spec which traits a redraw covers; and
+the judge reports an ensemble whose draws are identical as an error, whatever the cause.
 
 **Sheet-level layering** (shared by psgs's sweeps and simmgr's sheets; twenty lines of code in
 each, on purpose not shared):
