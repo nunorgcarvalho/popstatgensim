@@ -1,0 +1,47 @@
+{
+  "_comment": "Structural predicates (design 4.2) for the 27 boxes of the psgw v2 inventory (Part 2) whose primary type is structural, keyed by box tag. A predicate is a sufficient condition read from the complete spec: 'holds' means the spec guarantees the assumption, 'violated' means it does not. Derived parts of the boxes (second letter of the inventory's Type) are not here.",
+  "Additive-phenotype": {"named": "trait.is_additive_phenotype"},
+  "GE-indep-within": {"named": "trait.env_independent_of_genetics"},
+  "GE-indep-across": {"all": [
+    {"named": "trait.env_independent_of_genetics"},
+    {"named": "mating.no_assortment", "args": {"phase": "all"}}]},
+  "Env-indep": {"all": [
+    {"named": "trait.environment_independent"},
+    {"named": "mating.no_assortment", "args": {"phase": "all"}}]},
+  "Biallelic": {"capability": "multiallelic"},
+  "Additivity": {"named": "trait.genetic_value_additive"},
+  "Linearity": {"named": "trait.linear_in_genotype"},
+  "Effects-env-constant": {"named": "trait.no_gxe"},
+  "Effects-first-moment-zero": {"named": "effects.symmetric"},
+  "Discrete-generations": {"capability": "overlapping_generations"},
+  "No-mating-loops": {"named": "mating.no_cycles", "args": {"phase": "all"}},
+  "Constant-freq": {"all": [
+    {"capability": "mutation"},
+    {"named": "mating.no_selection", "args": {"phase": "all"}},
+    {"named": "structure.no_migration_between_differing_demes", "args": {"phase": "all"}}]},
+  "No-mutation": {"capability": "mutation"},
+  "Segregation": {"all": [
+    {"capability": "ploidy", "equals": 2},
+    {"capability": "meiotic_drive"},
+    {"capability": "mutation"}]},
+  "Independent-assortment": {"named": "genome.is_unlinked"},
+  "No-recent-mutation": {"capability": "mutation"},
+  "Outbred-founders": {"named": "founders.alleles_not_ibd", "args": {"t_B": 0}},
+  "Constant-fitness": {"phase": "all", "path": "mating.offspring.fertility", "is_null": true},
+  "Random-mating": {"named": "mating.is_random", "args": {"phase": "all"}},
+  "GE-joint-indep-within": {"named": "trait.env_independent_of_genetics"},
+  "GE-joint-indep-across": {"all": [
+    {"named": "trait.env_independent_of_genetics"},
+    {"named": "mating.no_assortment", "args": {"phase": "all"}}]},
+  "Effects-second-moment-var-constant": {"named": "effects.frequency_form"},
+  "Effects-second-moment-covar": {"named": "effects.independent_across_sites"},
+  "Effects-genotype-independence": {"all": [
+    {"named": "effects.from_reference_frequency"},
+    {"named": "mating.no_assortment", "args": {"phase": "all"}},
+    {"named": "mating.no_selection", "args": {"phase": "all"}}]},
+  "Effects-alpha-minus-one": {"named": "effects.frequency_form", "args": {"alpha": -1}},
+  "Primary-AM": {"all": [
+    {"named": "mating.is_primary_am", "args": {"phase": "last"}},
+    {"named": "mating.assortment_constant"}]},
+  "No-convergence": {"capability": "values_change_after_birth"}
+}

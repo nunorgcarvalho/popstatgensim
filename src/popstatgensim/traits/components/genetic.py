@@ -245,6 +245,8 @@ class GeneticComponent(VarComponent, abstract=True):
 class Additive(GeneticComponent, kind="additive"):
     """Direct additive genetic value: ``sum_j b_j (x_ij - 2 p0_j)``. Default name ``"A"``."""
 
+    in_g = True
+
     def default_name(self) -> str:
         return "A"
 

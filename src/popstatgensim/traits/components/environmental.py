@@ -112,7 +112,8 @@ class Group(VarComponent, kind="group"):
             reads.add("attribute")
         if self.corr_with is not None:
             reads.add("own_value")           # loads on the group mean of an earlier value
-        return Tags(role="environmental", reads=frozenset(reads))
+        attrs = () if self.by == "deme" or self.by in FAMILY_GROUPS else (self.by,)
+        return Tags(role="environmental", reads=frozenset(reads), attributes=attrs)
 
     @property
     def persistent(self) -> bool:
@@ -186,8 +187,9 @@ class Field(VarComponent, kind="field"):
             raise ValueError("on='deme' uses the deme coordinates and cannot be mixed with attributes")
 
     def tags(self) -> Tags:
-        return Tags(role="environmental",
-                    reads=frozenset({"deme"} if self.on == "deme" else {"attribute"}))
+        attrs = self.attributes
+        return Tags(role="environmental", reads=frozenset({"deme"} if attrs is None else {"attribute"}),
+                    attributes=attrs or ())
 
     @property
     def attributes(self) -> tuple[str, ...] | None:

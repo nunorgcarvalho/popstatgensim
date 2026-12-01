@@ -92,12 +92,19 @@ class Tags:
         relational one) of its inputs.
     is_interaction : bool
         The component is a product of two inputs.
+    in_g : bool
+        The component is summed into the value label ``g`` (the additive value of the
+        individual's own genotype); the label ``e`` is the rest, ``e = y - g``.
+    attributes : tuple of str
+        Individual attribute columns the component reads (``"sex"``, ...); ``deme`` is not one.
     """
 
     role: str
     reads: frozenset
     linear_in_genotype: bool = True
     is_interaction: bool = False
+    in_g: bool = False
+    attributes: tuple = ()
 
     def __post_init__(self):
         if self.role not in ROLES:
@@ -128,6 +135,7 @@ class Component(Spec, abstract=True):
     reads = frozenset()
     linear_in_genotype = True
     is_interaction = False
+    in_g = False
 
     def validate(self):
         if self.name is None:
@@ -146,7 +154,8 @@ class Component(Spec, abstract=True):
     def tags(self) -> Tags:
         """What this component is: role, what it reads, linearity, interaction (see :class:`Tags`)."""
         return Tags(role=self.role, reads=frozenset(self.reads),
-                    linear_in_genotype=self.linear_in_genotype, is_interaction=self.is_interaction)
+                    linear_in_genotype=self.linear_in_genotype,
+                    is_interaction=self.is_interaction, in_g=self.in_g)
 
     def references(self) -> list[tuple[str, str]]:
         """Values this component reads, as ``(reference, when)`` pairs.

@@ -148,8 +148,9 @@ class Covariate(Component, kind="covariate"):
     standardize: bool = False
 
     def tags(self) -> Tags:
-        return Tags(role="environmental",
-                    reads=frozenset({"deme"} if self.attr == "deme" else {"attribute"}))
+        if self.attr == "deme":
+            return Tags(role="environmental", reads=frozenset({"deme"}))
+        return Tags(role="environmental", reads=frozenset({"attribute"}), attributes=(self.attr,))
 
     def default_name(self) -> str:
         return f"cov_{self.attr}"
