@@ -19,19 +19,31 @@ does not cost the others: it is listed in ``errors`` and the engine reports the 
 needed it as ``error`` with that message. A study whose population cannot be built lists every
 one of its requests there.
 
-`SimmgrExecutor` (task C7) is two-phase and file based: ``check plan`` writes the studies,
-simmgr runs them, ``check judge`` reads the exported records back. It does not live here yet.
+`SimmgrExecutor` is two-phase and file based and does not import simmgr: `SimmgrExecutor.sheet`
+turns a requirements file (``psgs.requirements/1``) into a simmgr sheet with one set per study,
+named by the study's digest (so simmgr's ``collection_path`` of a result row is the digest, and
+the roles stay in the requirements file and in each set's description); simmgr runs the sheet
+(`integration.simmgr`); ``simmgr export-results`` writes ``results.jsonl``, which
+`SimmgrExecutor.read` turns into a `RunResult` of measurement records and
+``psgs.measurement_error/1`` lines, each carrying its study's digest. `result_row` writes a
+record as such a row (``simmgr.result/1``) and `unwrap_result_row` reads one, so the same file
+format serves a local run and a simmgr run, and ``check judge`` takes either.
 """
 
 from __future__ import annotations
 
+import json
+import os
 from concurrent.futures import ProcessPoolExecutor
 from dataclasses import dataclass, field
+from pathlib import Path
 from typing import Any, Mapping, Protocol, Sequence
 
-from .core.records import Measurement, MeasurementError
+from .core.records import (MEASUREMENT_ERROR_SCHEMA, MEASUREMENT_SCHEMA, Measurement,
+                           MeasurementError)
 
-__all__ = ["Executor", "LocalExecutor", "RunResult", "run_one"]
+__all__ = ["Executor", "LocalExecutor", "RunResult", "SimmgrExecutor", "SimmgrExecutorError",
+           "result_row", "run_one", "unwrap_result_row"]
 
 
 @dataclass(frozen=True)
@@ -61,6 +73,7 @@ def run_one(study: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[s
     import numpy as np
 
     from .. import quantities
+    from ..quantities.estimators import attach_records
     from ..study import complete, digest, run_study
 
     spec = complete(study)
@@ -82,12 +95,14 @@ def run_one(study: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[s
             cohort = census if cohort_name is None else result.cohorts[cohort_name]
             if cohort_name not in contexts:
                 contexts[cohort_name] = quantities.QuantityContext(pop, cohort)
-            m = quantities.evaluate(pop, cohort, [req], context=contexts[cohort_name])[0]
+                attach_records(contexts[cohort_name], result.records)   # the study's `records:`
+            ms = quantities.evaluate(pop, cohort, [req], context=contexts[cohort_name])
         except Exception as e:  # noqa: BLE001
             errors.append({"study": sid, "id": req.get("id"), "error": f"{type(e).__name__}: {e}"})
             continue
-        m.provenance = {**m.provenance, "study": sid, "tool": _tool()}
-        records.append(m.to_dict())
+        for m in ms:                       # an estimator gives one record per estimate
+            m.provenance = {**m.provenance, "study": sid, "tool": _tool()}
+            records.append(m.to_dict())
     return records, errors
 
 
@@ -112,3 +127,148 @@ class LocalExecutor:
             records.extend(Measurement.from_dict(r) for r in recs)
             errors.extend(MeasurementError(**e) for e in errs)
         return RunResult(records, errors)
+
+
+# -- simmgr: sheets out, result rows in ------------------------------------------------------------
+
+RESULT_SCHEMA = "simmgr.result/1"
+_STUDY_KEYS = ("population", "cohorts", "records", "measurements")
+
+
+class SimmgrExecutorError(ValueError):
+    """The requirements cannot become a sheet, or results cannot be read."""
+
+
+def result_row(record: Mapping[str, Any], *, study: str, node: str | None = None,
+               node_kind: str = "measure", collection_path: str | None = None,
+               sheet_id: str | None = None, axes: Mapping | None = None,
+               replicates: Mapping | None = None, study_nodes: Mapping | None = None,
+               parents: Mapping | None = None, artifact: str | None = None,
+               status: str = "succeeded") -> dict[str, Any]:
+    """A measurement record (or ``psgs.measurement_error/1`` line) as a row of simmgr's
+    ``results.jsonl`` (``simmgr.result/1``, simmgr ``docs/results.md``): the record untouched under
+    ``record``, joined with where it came from. ``study`` is the complete spec's digest, which is
+    the ``collection_path`` the sheet written by `SimmgrExecutor.sheet` gives the study."""
+    node_id = node if node is not None else (record.get("provenance") or {}).get("node")
+    return {"schema": RESULT_SCHEMA, "sheet_id": sheet_id, "study_id": study[:16],
+            "collection_path": study if collection_path is None else collection_path,
+            "axes": dict(axes or {}), "replicates": dict(replicates or {}), "node_id": node_id,
+            "node_kind": node_kind, "node_status": status,
+            "local_names": [], "study_nodes": dict(study_nodes or {}),
+            "parents": dict(parents or {}), "artifact": artifact, "record": dict(record)}
+
+
+def unwrap_result_row(row: Mapping[str, Any]) -> dict[str, Any]:
+    """The record of a ``simmgr.result/1`` row with its study digest filled in (a measurement's
+    ``provenance["study"]``, an error's ``study``); a line that is not a row is returned as is.
+    The study is the row's ``collection_path``."""
+    if row.get("schema") != RESULT_SCHEMA:
+        return dict(row)
+    rec = dict(row["record"])
+    study = row["collection_path"]
+    if rec.get("schema") == MEASUREMENT_ERROR_SCHEMA:
+        rec["study"] = study
+        rec.pop("node", None)
+    else:
+        rec["provenance"] = {**(rec.get("provenance") or {}), "study": study,
+                             **({"node": row["node_id"]} if row.get("node_id") else {})}
+    return rec
+
+
+def _roles_text(roles) -> str:
+    out = []
+    for r in roles or ():
+        text = f"{r['scenario']} replicate {r['replicate']}"
+        if r.get("sweep"):
+            text += f" sweep {r['sweep'].get('check')}={r['sweep'].get('value')}"
+        out.append(text)
+    return "; ".join(out)
+
+
+class SimmgrExecutor:
+    """Two-phase executor: write a sheet, let simmgr run it, read the exported results.
+
+    ``SimmgrExecutor(results)`` reads the file (or rows) simmgr exported;
+    ``run(studies)`` then returns the records of those studies. Without results it raises,
+    because simmgr has not run yet: use `sheet` or `write_sheet` first.
+    """
+
+    def __init__(self, results: Any = None) -> None:
+        self.results = results
+
+    # phase one: the sheet
+    @staticmethod
+    def sheet(requirements: Mapping[str, Any], *, name: str | None = None) -> dict[str, Any]:
+        """The simmgr sheet (``simmgr.sheet/1``) of a requirements file: one set per study, named
+        by its digest, overriding the study's four sections on the first study as base."""
+        from ..study import complete, digest
+
+        studies = list(requirements.get("studies") or ())
+        if not studies:
+            raise SimmgrExecutorError("the requirements have no studies")
+        sets = []
+        for s in studies:
+            spec = complete(s["spec"])
+            if s.get("digest") not in (None, digest(spec)):
+                raise SimmgrExecutorError(f"study {s['digest']}: its spec completes to another "
+                                          "digest; make the requirements again")
+            if set(spec) - {"schema", "tool", *_STUDY_KEYS}:
+                raise SimmgrExecutorError("a study with fields beyond population, cohorts, "
+                                          "records and measurements cannot be a set of a sheet")
+            sets.append({"name": digest(spec), "description": _roles_text(s.get("roles")),
+                         "override": {k: spec[k] for k in _STUDY_KEYS}, "_spec": spec})
+        base = sets[0]["_spec"]
+        for st in sets:
+            del st["_spec"]
+        plan = (requirements.get("plan") or "")[:12]
+        return {"schema": "simmgr.sheet/1", "tool": "popstatgensim.integration.simmgr:tool",
+                "name": name or f"psgs-check-{plan or 'plan'}-{requirements.get('profile', 'toy')}",
+                "description": "popstatgensim check studies, one set per study digest",
+                "base": base, "sets": sets}
+
+    @classmethod
+    def write_sheet(cls, requirements: Mapping[str, Any], path, **kw) -> Path:
+        """Write `sheet` to ``path`` as JSON (which simmgr reads as it does YAML)."""
+        from ..study import canonical_json
+
+        p = Path(path)
+        p.write_text(canonical_json(cls.sheet(requirements, **kw)) + "\n", encoding="utf-8")
+        return p
+
+    # phase two: the results
+    @staticmethod
+    def read(results: Any) -> RunResult:
+        """A `RunResult` from simmgr's exported rows (a path to ``results.jsonl``, or a list of
+        rows). A plain measurement or error line that already names its study is accepted too."""
+        if isinstance(results, (str, os.PathLike)):
+            rows = [json.loads(line) for line in Path(results).read_text(encoding="utf-8").splitlines()
+                    if line.strip()]
+        else:
+            rows = list(results)
+        records: list[Measurement] = []
+        errors: list[MeasurementError] = []
+        for row in rows:
+            rec = unwrap_result_row(row)
+            if rec.get("schema") == MEASUREMENT_ERROR_SCHEMA:
+                if not rec.get("study"):
+                    raise SimmgrExecutorError("an error line names no study")
+                errors.append(MeasurementError(rec["study"], rec.get("id"), rec["error"]))
+            elif rec.get("schema") == MEASUREMENT_SCHEMA:
+                if not (rec.get("provenance") or {}).get("study"):
+                    raise SimmgrExecutorError(f"record {rec.get('id')!r} names no study")
+                records.append(Measurement.from_dict(rec))
+            else:
+                raise SimmgrExecutorError(f"unknown record schema {rec.get('schema')!r}")
+        return RunResult(records, errors)
+
+    def run(self, studies: Sequence[Mapping[str, Any]]) -> RunResult:
+        if self.results is None:
+            raise SimmgrExecutorError("SimmgrExecutor is two-phase: write the sheet with "
+                                      "`SimmgrExecutor.write_sheet`, run it with simmgr, and give "
+                                      "the exported results to the executor")
+        from ..study import complete, digest
+
+        wanted = {digest(complete(s)) for s in studies}
+        got = self.read(self.results)
+        return RunResult([r for r in got.records if r.provenance["study"] in wanted],
+                         [e for e in got.errors if e.study in wanted])
