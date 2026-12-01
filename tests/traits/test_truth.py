@@ -67,8 +67,13 @@ def test_moments_and_shares(evaluated):
         if not lab.endswith((".g", ".e")):
             assert np.isclose(t.var[lab], np.var(cols[:, i]))
             assert np.isclose(t.mean[lab], cols[:, i].mean())
-    e_edu = sum(val(pop, f"edu.{c}", ind) for c in ("VT", "C_sibship", "E"))
+    # e := latent - g: everything but the own additive value, parental genetic and dominance
+    # components included
+    e_edu = sum(val(pop, f"edu.{c}", ind) for c in ("A_par", "VT", "C_sibship", "D", "E"))
     assert np.isclose(t.var["edu.e"], np.var(e_edu))
+    assert np.allclose(val(pop, "edu", ind), val(pop, "edu.A", ind) + e_edu)
+    e_dis = val(pop, "dis.liability", ind) - val(pop, "dis.A", ind)
+    assert np.isclose(t.var["dis.e"], np.var(e_dis))
     i, j = t.labels.index("edu.A"), t.labels.index("edu.VT")
     assert np.isclose(t.cov[i, j], np.cov(cols[:, i], cols[:, j], ddof=0)[0, 1])
     assert np.isclose(t.covariance("edu.A", "edu.VT"), t.cov[i, j])

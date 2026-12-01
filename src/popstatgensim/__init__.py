@@ -47,7 +47,7 @@ __version__ = "0.2.0b0"
 
 #: Subpackages reachable as attributes (``psg.founders``, ``psg.estimators``, ...).
 _SUBPACKAGES = ("core", "genome", "founders", "population", "mating", "traits", "simulation",
-                "cohort", "estimators", "theory", "io")
+                "cohort", "estimators", "theory", "io", "quantities")
 
 #: Public name -> subpackage that defines it.
 _NAMES = {
@@ -103,7 +103,8 @@ def __dir__() -> list[str]:
 
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
-    from . import cohort, core, estimators, founders, genome, mating, population, simulation, theory, traits
+    from . import (cohort, core, estimators, founders, genome, mating, population, quantities,
+                   simulation, theory, traits)
     from .cohort import Cohort
     from .core import (MissingDataError, OptionalDependencyError, PedigreeError, PopStatGenError,
                        SpecError, Streams, capabilities)

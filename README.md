@@ -25,6 +25,9 @@ family structure, mating, transmission and population structure bias what estima
   one `EstimateResult` type that carries the simulator's true value of each parameter.
   `theory/` holds the closed-form predictions (assortative-mating equilibrium, covariance between
   relatives by path tracing) and `cohort.measure` sets simulations against them.
+- **Derived quantities as requests.** `quantities` evaluates requests such as
+  `corr(y[i], y[j]; pairs=mates)` or `corr(g[i], e[j]; pairs=nuclear_family+unrelated)` on a
+  cohort and returns measurement records with standard errors (a family jackknife for pairs).
 
 This is the **beta** (version 0.2), a rewrite of the alpha that lived on `main`; the alpha's
 notebooks are kept in `notebooks/alpha/`.

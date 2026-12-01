@@ -468,34 +468,41 @@ class Cohort:
         founders or to ``base_generation`` (see `Pedigree.kinship_matrix`)."""
         return self.pop.pedigree.kinship_matrix(self.idx, base_generation)
 
-    # -- measurements and family tools (cohort/measure.py, cohort/impute.py) ----------------------
+    # -- quantities and family tools (popstatgensim.quantities, cohort/impute.py) ----------------
+
+    def quantity(self, request, *, on=None):
+        """One quantity request evaluated on the members (`quantities.measure`), e.g.
+        ``cohort.quantity("corr(g[i], e[j]; pairs=full_siblings)")``; returns a `Measurement`."""
+        from ..quantities import measure
+
+        return measure(self.pop, request, self, on=on)
 
     def relative_covariance(self, trait: str, kinds=None, *, values=("y", "g"),
                             theory=None):
         """Covariance and correlation between relatives of each class among the members, next to
-        the closed-form prediction (`cohort.measure.relative_covariance`); ``print`` the result
-        for the table."""
-        from .measure import relative_covariance
+        the closed-form prediction (`quantities.bundles.relative_covariance`); ``print`` the
+        result for the table."""
+        from ..quantities.bundles import relative_covariance
 
         return relative_covariance(self, trait, kinds, values=values, theory=theory)
 
     def mate_correlations(self, trait: str, *, values=("y", "g")):
         """Mate correlations, per matching round and pooled, of the unions that produced the
-        members (`cohort.measure.mate_correlations`)."""
-        from .measure import mate_correlations
+        members (`quantities.bundles.mate_correlations`)."""
+        from ..quantities.bundles import mate_correlations
 
         return mate_correlations(self.pop, trait, individuals=self.idx, values=values)
 
     def segregation_variance(self, trait: str, *, value: str = "g") -> float:
         """``Var(g_o - (g_m + g_f) / 2)`` over the members with both parents
-        (`cohort.measure.segregation_variance`)."""
-        from .measure import segregation_variance
+        (`quantities.bundles.segregation_variance`)."""
+        from ..quantities.bundles import segregation_variance
 
         return segregation_variance(self.pop, trait, value=value, individuals=self.idx)
 
     def am_quantities(self, trait: str, **options):
-        """The assortative-mating quantities of the members (`cohort.measure.am_quantities`)."""
-        from .measure import am_quantities
+        """The assortative-mating quantities of the members (`quantities.bundles.am_quantities`)."""
+        from ..quantities.bundles import am_quantities
 
         return am_quantities(self.pop, trait, individuals=self.idx, **options)
 

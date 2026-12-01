@@ -48,9 +48,14 @@ def _cov(a, b):
     return float(np.mean((a - a.mean()) * (b - b.mean())))
 
 
+def _gen(pop, g):
+    return np.asarray(pop.cohort(g).idx)
+
+
 def one_replicate(uk, size, seed):
     import popstatgensim as psg
-    from popstatgensim.cohort import measure as M
+    from popstatgensim import quantities as Q
+    from popstatgensim.quantities import bundles as B
 
     arch = psg.Architecture()
     arch.trait("y", psg.Additive(var=0.5), psg.Noise(var=0.5))
@@ -70,12 +75,14 @@ def one_replicate(uk, size, seed):
            "pooled_ratio": i["V_A"] * i["rho_y"] ** 2 / i["rho_g"] / row["cov"],
            "default_rho_y": i["rho_y"], "default_rho_g": i["rho_g"]}
     # the mates' own generation (G - 1) and the matings that produced G
-    vals = M._Values(pop, "y")
-    par = M._generation_idx(pop, G - 1)
-    A, y = vals.get("g", par), vals.get("y", par)
+    def val(label, ids):
+        return Q.values(pop, label, ids, trait="y")
+
+    par = _gen(pop, G - 1)
+    A, y = val("g", par), val("y", par)
     V_A, V_Y = float(np.var(A)), float(np.var(y))
     b = _cov(A, y) / V_Y
-    mc = M.mate_correlations(pop, "y", generation=G)
+    mc = B.mate_correlations(pop, "y", generation=G)
     rho_y, rho_g = mc.rho_y, mc.rho_g
     h2 = V_A / V_Y
     out.update(own_rho_y=rho_y, own_rho_g=rho_g, own_h2=h2, own_corr2=_cov(A, y) ** 2 / (V_A * V_Y))
@@ -86,18 +93,18 @@ def one_replicate(uk, size, seed):
     rows = np.flatnonzero(np.asarray(pop.unions.generation) == G)
     mo, fa = np.asarray(pop.unions.mother)[rows], np.asarray(pop.unions.father)[rows]
     mean_A, mean_y = A.mean(), y.mean()
-    Am, Af = vals.get("g", mo) - mean_A, vals.get("g", fa) - mean_A
-    ym, yf = vals.get("y", mo) - mean_y, vals.get("y", fa) - mean_y
+    Am, Af = val("g", mo) - mean_A, val("g", fa) - mean_A
+    ym, yf = val("y", mo) - mean_y, val("y", fa) - mean_y
     um, uf = Am - b * ym, Af - b * yf
     cov_g = _cov(Am, Af)
     out.update(cov_g=cov_g, term_b2=b * b * _cov(ym, yf), term_cross=b * (_cov(ym, uf) + _cov(um, yf)),
                term_uu=_cov(um, uf))
     # generations: how far V_A and h2 move between the mates and the cohort
-    coh = np.concatenate([par, M._generation_idx(pop, G)])
-    out.update(cohort_VA_over_own_VA=float(np.var(vals.get("g", coh))) / V_A,
-               cohort_h2_over_own_h2=(float(np.var(vals.get("g", coh)))
-                                      / float(np.var(vals.get("y", coh)))) / h2)
-    prev = M.mate_correlations(pop, "y", generation=G - 1)
+    coh = np.concatenate([par, _gen(pop, G)])
+    out.update(cohort_VA_over_own_VA=float(np.var(val("g", coh))) / V_A,
+               cohort_h2_over_own_h2=(float(np.var(val("g", coh)))
+                                      / float(np.var(val("y", coh)))) / h2)
+    prev = B.mate_correlations(pop, "y", generation=G - 1)
     out["prev_rho_g"] = prev.rho_g
     return out
 

@@ -9,11 +9,22 @@ Symmetric relations list each pair once as ``(lo, hi)``; a statistic of two diff
 a symmetric relation uses both orders (double entry). Ordered relations list ``(i, j)`` with the
 roles below (the ancestor is ``i`` for lineal relations, the aunt or uncle for avuncular ones).
 
-For ``mates`` the pair is ``(lo, hi)`` by index: the pedigree records no required sex for the
-members of a mating (same-sex matings are allowed), so a ``(female, male)`` order is not applied.
+``mates`` is symmetric with roles member/member (same-sex matings are allowed in a hand-built
+pedigree). Its pairs are *listed* ``(female, male)`` where the pedigree records both sexes and
+they differ, and ``(lo, hi)`` otherwise; the order carries no role and matters only to a
+statistic computed without double entry (``symmetrize=false`` in `popstatgensim.quantities`),
+which then pairs mothers with fathers as the union table does.
 
-:data:`RELATION_SETS` are shortcuts (``nuclear_family``, ``close_family``, ``named``).
-:func:`enumerate_relation` takes a name or a ``PathSignature``; any signature is a relation.
+Two relations are **sampled** rather than enumerated (``Relation.sampled``): ``unrelated``
+(random pairs of members of one generation whose pedigree kinship is zero when ancestors more
+than ``depth`` generations up are treated as unrelated founders) and ``random`` (random distinct
+pairs of members). Their enumerators take ``rng=`` (required), ``n_pairs=`` (default: as many
+pairs as members) and, for ``unrelated``, ``depth=`` (default 3). When a generation has no more
+possible pairs than are asked for, all of them are used (no sampling).
+
+:data:`RELATION_SETS` are shortcuts (``nuclear_family``, ``close_family``, ``named``; ``named``
+holds the enumerated relations, not ``self`` or the sampled ones). :func:`enumerate_relation`
+takes a name or a ``PathSignature``; any signature is a relation.
 """
 
 from __future__ import annotations
@@ -46,6 +57,9 @@ class Relation:
         ``(pedigree, individuals=None) -> (n_pairs, 2) int64``.
     signature : PathSignature or None
         The path signature of the relation in its pair order, where it has a single one.
+    sampled : bool
+        True for a relation whose pairs are drawn at random (``unrelated``, ``random``); its
+        enumerator takes ``rng=`` and ``n_pairs=``.
     """
 
     name: str
@@ -54,6 +68,7 @@ class Relation:
     role_j: str
     enumerate: Callable[..., np.ndarray]
     signature: PathSignature | None = None
+    sampled: bool = False
 
 
 def _self(ped: Pedigree, individuals=None) -> np.ndarray:
@@ -61,13 +76,113 @@ def _self(ped: Pedigree, individuals=None) -> np.ndarray:
     return np.column_stack([ind, ind])
 
 
-def _rel(name, fn, signature, *, symmetric=True, roles=("member", "member")) -> Relation:
-    return Relation(name, symmetric, roles[0], roles[1], fn, signature)
+def _mates(ped: Pedigree, individuals=None) -> np.ndarray:
+    """Mate pairs listed (female, male) where both sexes are known and differ, else (lo, hi)."""
+    pairs = R.mates(ped, individuals)
+    if ped.sex is None or pairs.shape[0] == 0:
+        return pairs
+    flip = (ped.sex[pairs[:, 0]] == 1) & (ped.sex[pairs[:, 1]] == 0)
+    if flip.any():
+        pairs = pairs.copy()
+        pairs[flip] = pairs[flip, ::-1]
+        pairs = pairs[np.lexsort((pairs[:, 1], pairs[:, 0]))]
+    return np.ascontiguousarray(pairs)
+
+
+def _all_pairs(members: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    a, b = np.triu_indices(members.size, k=1)
+    return members[a], members[b]
+
+
+def _draw_pairs(members: np.ndarray, k: int, rng: np.random.Generator, keep=None) -> np.ndarray:
+    """Up to ``k`` distinct random (lo, hi) pairs of ``members`` passing ``keep(a, b)``."""
+    s = members.size
+    if k <= 0 or s < 2:
+        return R._EMPTY.copy()
+    total = s * (s - 1) // 2
+    if total <= 2 * k:                                   # small: take every pair, then subsample
+        a, b = _all_pairs(members)
+        if keep is not None:
+            ok = keep(a, b)
+            a, b = a[ok], b[ok]
+        if a.size > k:
+            pick = np.sort(rng.choice(a.size, size=k, replace=False))
+            a, b = a[pick], b[pick]
+        return R._finish(a, b, symmetric=True)
+    found = np.zeros((0, 2), dtype=np.int64)
+    for _ in range(50):
+        need = k - found.shape[0]
+        if need <= 0:
+            break
+        m = 2 * need + 16
+        x = rng.integers(0, s, size=m)
+        y = rng.integers(0, s - 1, size=m)
+        y = y + (y >= x)                                   # distinct from x, uniform
+        a, b = members[np.minimum(x, y)], members[np.maximum(x, y)]
+        if keep is not None:
+            ok = keep(a, b)
+            a, b = a[ok], b[ok]
+        new = np.column_stack([a, b])
+        if found.size:
+            key_old = found[:, 0] * (members.max() + 1) + found[:, 1]
+            key_new = new[:, 0] * (members.max() + 1) + new[:, 1]
+            new = new[~np.isin(key_new, key_old)]
+        _, first = np.unique(new, axis=0, return_index=True)
+        new = new[np.sort(first)][:need]
+        found = np.concatenate([found, new])
+    return R._finish(found[:, 0], found[:, 1], symmetric=True)
+
+
+def _sampled_args(rng, n_pairs, n_members):
+    if rng is None:
+        raise ValueError("a sampled relation needs rng= (a numpy Generator)")
+    return n_members if n_pairs is None else int(n_pairs)
+
+
+def _random(ped: Pedigree, individuals=None, *, rng=None, n_pairs=None) -> np.ndarray:
+    """``n_pairs`` random distinct pairs of members (default: as many as members)."""
+    ind, _ = R._members(ped, individuals)
+    k = _sampled_args(rng, n_pairs, ind.size)
+    return _draw_pairs(ind, k, rng)
+
+
+def _unrelated(ped: Pedigree, individuals=None, *, rng=None, n_pairs=None,
+               depth: int = 3) -> np.ndarray:
+    """Random pairs of members of one generation with zero pedigree kinship within ``depth``
+    generations; pairs are spread over generations in proportion to their possible pairs."""
+    ind, _ = R._members(ped, individuals)
+    k = _sampled_args(rng, n_pairs, ind.size)
+    depth = int(depth)
+    if depth < 1:
+        raise ValueError("depth must be at least 1")
+    gens = ped.generation[ind]
+    levels = np.unique(gens)
+    sizes = np.array([(gens == g).sum() for g in levels], dtype=np.float64)
+    possible = sizes * (sizes - 1) / 2
+    if possible.sum() == 0:
+        return R._EMPTY.copy()
+    share = np.floor(k * possible / possible.sum()).astype(np.int64)
+    share[np.argmax(possible)] += k - share.sum()
+    blocks = []
+    for g, kg in zip(levels, share):
+        base = int(g) - depth
+
+        def keep(a, b, base=base):
+            return ped.kinship(a, b, base_generation=base if base >= 0 else None) == 0
+
+        blocks.append(_draw_pairs(ind[gens == g], int(kg), rng, keep))
+    pairs = np.concatenate(blocks)
+    return R._finish(pairs[:, 0], pairs[:, 1], symmetric=True) if pairs.size else R._EMPTY.copy()
+
+
+def _rel(name, fn, signature, *, symmetric=True, roles=("member", "member"),
+         sampled=False) -> Relation:
+    return Relation(name, symmetric, roles[0], roles[1], fn, signature, sampled)
 
 
 _PS = PathSignature
 RELATIONS: dict[str, Relation] = {r.name: r for r in (
-    _rel("mates", R.mates, _PS(0, 0, ((1, 0),), "terminal_mating", "terminal_mating")),
+    _rel("mates", _mates, _PS(0, 0, ((1, 0),), "terminal_mating", "terminal_mating")),
     _rel("parent_offspring", R.parent_offspring, _PS(1, 0, (), "source", "sink"),
          symmetric=False, roles=("parent", "offspring")),
     _rel("mother_offspring", R.mother_offspring, None,
@@ -92,6 +207,8 @@ RELATIONS: dict[str, Relation] = {r.name: r for r in (
     _rel("second_cousins", R.second_cousins, _PS(6, 2, ((1, 2),))),
     _rel("parents_of_mates", R.parents_of_mates, _PS(2, 0, ((1, 0),), "source", "source")),
     _rel("self", _self, _PS(0, 0, (), "sink", "sink")),
+    _rel("unrelated", _unrelated, None, sampled=True),
+    _rel("random", _random, None, sampled=True),
 )}
 
 #: Named shortcuts: a relation set is a tuple of relation names.
@@ -100,7 +217,7 @@ RELATION_SETS: dict[str, tuple[str, ...]] = {
 }
 RELATION_SETS["close_family"] = RELATION_SETS["nuclear_family"] + (
     "half_siblings", "grandparent_grandchild", "avuncular", "first_cousins")
-RELATION_SETS["named"] = tuple(n for n in RELATIONS if n != "self")
+RELATION_SETS["named"] = tuple(n for n, r in RELATIONS.items() if n != "self" and not r.sampled)
 
 _CASE_SIGN = {"sink": 1, "source": -1, "terminal_mating": 0}
 
@@ -119,7 +236,8 @@ def get_relation(name: str) -> Relation:
     return RELATIONS[key]
 
 
-def enumerate_relation(ped: Pedigree, spec: str | PathSignature, individuals=None) -> np.ndarray:
+def enumerate_relation(ped: Pedigree, spec: str | PathSignature, individuals=None,
+                       **options) -> np.ndarray:
     """All pairs of a relation among ``individuals``.
 
     Parameters
@@ -134,6 +252,8 @@ def enumerate_relation(ped: Pedigree, spec: str | PathSignature, individuals=Non
         predictor treats alike).
     individuals : (k,) int, optional
         Restrict both members to this set.
+    **options
+        For a sampled relation: ``rng`` (required), ``n_pairs``, ``depth``.
 
     Returns
     -------
@@ -142,8 +262,13 @@ def enumerate_relation(ped: Pedigree, spec: str | PathSignature, individuals=Non
         are ``(lo, hi)`` when the two cases are the same.
     """
     if isinstance(spec, PathSignature):
+        if options:
+            raise TypeError(f"options {sorted(options)} apply only to sampled relations")
         return _enumerate_signature(ped, spec, individuals)
-    return get_relation(spec).enumerate(ped, individuals)
+    rel = get_relation(spec)
+    if options and not rel.sampled:
+        raise TypeError(f"options {sorted(options)} apply only to sampled relations, not {rel.name!r}")
+    return rel.enumerate(ped, individuals, **options)
 
 
 def _enumerate_signature(ped: Pedigree, sig: PathSignature, individuals) -> np.ndarray:

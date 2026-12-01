@@ -65,7 +65,7 @@ def test_family_classes(family):
 
 
 def test_outputs_are_sorted_unique_int64(family):
-    for name in [n for n in RELATIONS if n != "self"]:
+    for name in [n for n, r in RELATIONS.items() if n != "self" and not r.sampled]:
         pairs = enumerate_relation(family, name)
         assert pairs.dtype == np.int64 and pairs.ndim == 2 and pairs.shape[1] == 2
         assert np.array_equal(pairs, np.unique(pairs, axis=0))
@@ -128,7 +128,9 @@ def test_collateral_general_and_validation(family):
 
 def test_enumerate_relation_dispatch(family):
     for name, rel in RELATIONS.items():
-        assert np.array_equal(enumerate_relation(family, name), rel.enumerate(family))
+        kw = {"rng": np.random.default_rng(0)} if rel.sampled else {}
+        kw2 = {"rng": np.random.default_rng(0)} if rel.sampled else {}
+        assert np.array_equal(enumerate_relation(family, name, **kw), rel.enumerate(family, **kw2))
     assert np.array_equal(enumerate_relation(family, "Mates"), enumerate_relation(family, "mates"))
     for old in ("spouses", "full_sibs", "parent_parent"):
         with pytest.raises(ValueError, match="unknown relation"):
@@ -236,7 +238,10 @@ def test_named_classes_agree_with_brute_force(brute_case, name):
     if sa > 0 and sb > 0 and sa != sb:
         lineal = {(a, b) for a, b, s in found if s[2] == 0 and s[0] != 0}
         expected -= lineal
-    assert as_set(enumerate_relation(ped, name, sample)) == expected
+    got = as_set(enumerate_relation(ped, name, sample))
+    if name == "mates":                    # listed female first: compare unordered pairs
+        got = {(min(a, b), max(a, b)) for a, b in got}
+    assert got == expected
 
 
 def test_signature_enumeration_agrees_with_brute_force(brute_case):
@@ -317,8 +322,10 @@ def test_registry_entries_and_sets(family):
     assert get_relation("parent_offspring").role_i == "parent"
     for name, rel in RELATIONS.items():
         assert rel.name == name
+        if rel.sampled:
+            continue
         pairs = rel.enumerate(family)
-        if rel.symmetric and name != "self":
+        if rel.symmetric and name != "self":       # the family has no sexes: mates are (lo, hi)
             assert np.all(pairs[:, 0] < pairs[:, 1])
         if rel.signature is not None and name != "self":
             assert rel.signature.proband_A_case == rel.signature.proband_B_case or not rel.symmetric \
@@ -326,6 +333,64 @@ def test_registry_entries_and_sets(family):
     for names in RELATION_SETS.values():
         assert all(n in RELATIONS for n in names)
     assert set(RELATION_SETS["nuclear_family"]) <= set(RELATION_SETS["close_family"])
+    assert not {"self", "unrelated", "random"} & set(RELATION_SETS["named"])
+
+
+def test_mates_are_listed_female_first_when_sexes_are_known():
+    # 2 (male) mated 3 (female), 0 (female) mated 1 (male); the relation stays symmetric
+    ped = build({4: (0, 1), 5: (3, 2)}, 6)
+    sexed = type(ped)(ped.mother, ped.father, ped.generation, sex=[0, 1, 1, 0, 0, 1])
+    assert as_set(enumerate_relation(ped, "mates")) == {(0, 1), (2, 3)}
+    assert as_set(enumerate_relation(sexed, "mates")) == {(0, 1), (3, 2)}
+    assert get_relation("mates").symmetric and get_relation("mates").role_i == "member"
+
+
+def _random_family_pedigree(seed=0, n0=40, generations=4):
+    rng = np.random.default_rng(seed)
+    parents, n, prev = {}, n0, np.arange(n0)
+    for _ in range(generations):
+        mo = rng.permutation(prev[prev % 2 == 0])
+        fa = rng.permutation(prev[prev % 2 == 1])
+        k = min(mo.size, fa.size)
+        kids = []
+        for m, f in zip(mo[:k], fa[:k]):
+            for _ in range(2):
+                parents[n] = (int(m), int(f))
+                kids.append(n)
+                n += 1
+        prev = np.array(kids)
+    return build(parents, n)
+
+
+def test_sampled_relations():
+    ped = _random_family_pedigree()
+    rel = get_relation("unrelated")
+    assert rel.sampled and rel.symmetric and rel.signature is None
+    with pytest.raises(ValueError, match="rng"):
+        enumerate_relation(ped, "unrelated")
+    with pytest.raises(TypeError, match="sampled"):
+        enumerate_relation(ped, "full_siblings", rng=np.random.default_rng(0))
+    last = np.flatnonzero(ped.generation == ped.generation.max())
+    pairs = enumerate_relation(ped, "unrelated", last, rng=np.random.default_rng(1), n_pairs=200,
+                               depth=2)
+    assert pairs.shape == (200, 2) and np.all(pairs[:, 0] < pairs[:, 1])
+    assert np.array_equal(pairs, np.unique(pairs, axis=0))
+    assert np.all(np.isin(pairs, last))
+    assert np.all(ped.kinship(pairs[:, 0], pairs[:, 1], ped.generation.max() - 2) == 0)
+    sibs = as_set(enumerate_relation(ped, "full_siblings", last))
+    assert not sibs & as_set(pairs)
+    again = enumerate_relation(ped, "unrelated", last, rng=np.random.default_rng(1), n_pairs=200,
+                               depth=2)
+    assert np.array_equal(pairs, again)                  # the stream decides the draw
+    # one generation's pairs only, spread over generations in proportion
+    both = np.flatnonzero(ped.generation >= ped.generation.max() - 1)
+    p2 = enumerate_relation(ped, "unrelated", both, rng=np.random.default_rng(2), n_pairs=100)
+    assert np.all(ped.generation[p2[:, 0]] == ped.generation[p2[:, 1]])
+    # random: any distinct pairs; a small set gives all of its pairs
+    r = enumerate_relation(ped, "random", np.arange(5), rng=np.random.default_rng(0), n_pairs=50)
+    assert as_set(r) == {(a, b) for a in range(5) for b in range(a + 1, 5)}
+    r = enumerate_relation(ped, "random", None, rng=np.random.default_rng(0))
+    assert r.shape == (ped.n, 2) and np.array_equal(r, np.unique(r, axis=0))
 
 
 def test_mother_and_father_offspring(family):
