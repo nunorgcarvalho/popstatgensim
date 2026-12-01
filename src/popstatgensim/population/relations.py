@@ -22,8 +22,11 @@ pairs of members). Their enumerators take ``rng=`` (required), ``n_pairs=`` (def
 pairs as members) and, for ``unrelated``, ``depth=`` (default 3). When a generation has no more
 possible pairs than are asked for, all of them are used (no sampling).
 
+``all_pairs`` lists every pair of distinct members (up to :data:`ALL_PAIRS_LIMIT` members); on a
+hand-built pedigree a cohort of two named individuals then gives exactly their pair.
+
 :data:`RELATION_SETS` are shortcuts (``nuclear_family``, ``close_family``, ``named``; ``named``
-holds the enumerated relations, not ``self`` or the sampled ones). :func:`enumerate_relation`
+holds the enumerated relations, not ``self``, ``all_pairs`` or the sampled ones). :func:`enumerate_relation`
 takes a name or a ``PathSignature``; any signature is a relation.
 """
 
@@ -39,7 +42,7 @@ from . import relatives as R
 from .pedigree import Pedigree
 
 __all__ = ["Relation", "RELATIONS", "RELATION_SETS", "get_relation", "relation_names",
-           "enumerate_relation"]
+           "enumerate_relation", "ALL_PAIRS_LIMIT", "MULTI_CHAIN_LIMIT"]
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,21 @@ class Relation:
 def _self(ped: Pedigree, individuals=None) -> np.ndarray:
     ind, _ = R._members(ped, individuals)
     return np.column_stack([ind, ind])
+
+
+#: Most members ``all_pairs`` lists every pair of (its pair count grows as the square).
+ALL_PAIRS_LIMIT = 5000
+
+
+def _every_pair(ped: Pedigree, individuals=None) -> np.ndarray:
+    """Every pair of distinct members, ``(lo, hi)``: the index set that picks named individuals
+    of a hand-built pedigree (a cohort of two gives exactly their pair)."""
+    ind, _ = R._members(ped, individuals)
+    if ind.size > ALL_PAIRS_LIMIT:
+        raise ValueError(f"all_pairs lists every pair of at most {ALL_PAIRS_LIMIT} members, got "
+                         f"{ind.size}; restrict the cohort or use a sampled relation (random)")
+    a, b = _all_pairs(ind)
+    return R._finish(a, b, symmetric=True)
 
 
 def _mates(ped: Pedigree, individuals=None) -> np.ndarray:
@@ -207,6 +225,7 @@ RELATIONS: dict[str, Relation] = {r.name: r for r in (
     _rel("second_cousins", R.second_cousins, _PS(6, 2, ((1, 2),))),
     _rel("parents_of_mates", R.parents_of_mates, _PS(2, 0, ((1, 0),), "source", "source")),
     _rel("self", _self, _PS(0, 0, (), "sink", "sink")),
+    _rel("all_pairs", _every_pair, None),
     _rel("unrelated", _unrelated, None, sampled=True),
     _rel("random", _random, None, sampled=True),
 )}
@@ -217,7 +236,8 @@ RELATION_SETS: dict[str, tuple[str, ...]] = {
 }
 RELATION_SETS["close_family"] = RELATION_SETS["nuclear_family"] + (
     "half_siblings", "grandparent_grandchild", "avuncular", "first_cousins")
-RELATION_SETS["named"] = tuple(n for n, r in RELATIONS.items() if n != "self" and not r.sampled)
+RELATION_SETS["named"] = tuple(n for n, r in RELATIONS.items()
+                               if n not in ("self", "all_pairs") and not r.sampled)
 
 _CASE_SIGN = {"sink": 1, "source": -1, "terminal_mating": 0}
 
@@ -249,7 +269,9 @@ def enumerate_relation(ped: Pedigree, spec: str | PathSignature, individuals=Non
         with a single mating chain gives every pair joined by a path with that signature,
         over all ways of splitting ``sum_N_lin`` between the two probands (so
         ``(4, 2, ((1, 2),))`` returns first cousins *and* great-avuncular pairs, which the
-        predictor treats alike).
+        predictor treats alike). One with several mating chains is matched pair by pair with
+        :meth:`Pedigree.paths` (in any order of its chains, which the predictor ignores), on at
+        most :data:`MULTI_CHAIN_LIMIT` members.
     individuals : (k,) int, optional
         Restrict both members to this set.
     **options
@@ -282,7 +304,7 @@ def _enumerate_signature(ped: Pedigree, sig: PathSignature, individuals) -> np.n
         pairs = R.lineal(ped, sig.sum_N_lin, individuals)  # (ancestor = source, descendant)
         return pairs if ca == "source" else np.ascontiguousarray(pairs[:, ::-1])
     if sig.n_mating_chains > 1:
-        raise NotImplementedError("paths with more than one mating chain are not enumerated.")
+        return _enumerate_multi_chain(ped, sig, individuals)
     (n_mu, n_o), = sig.mating_chains
     sa, sb = _CASE_SIGN[ca], _CASE_SIGN[cb]
     if n_o != int(sa > 0) + int(sb > 0):
@@ -298,3 +320,35 @@ def _enumerate_signature(ped: Pedigree, sig: PathSignature, individuals) -> np.n
         return R._EMPTY.copy()
     pairs = np.concatenate(blocks)
     return R._finish(pairs[:, 0], pairs[:, 1], symmetric=(ca == cb))
+
+
+#: Most members a signature with several mating chains is enumerated over (pair by pair).
+MULTI_CHAIN_LIMIT = 400
+
+
+def _enumerate_multi_chain(ped: Pedigree, sig: PathSignature, individuals) -> np.ndarray:
+    ind, _ = R._members(ped, individuals)
+    if ind.size > MULTI_CHAIN_LIMIT:
+        raise NotImplementedError(
+            f"a signature with {sig.n_mating_chains} mating chains is enumerated pair by pair, "
+            f"on at most {MULTI_CHAIN_LIMIT} members (got {ind.size}); restrict the cohort")
+    want = (sig.sum_N_lin, sig.sum_N_o, tuple(sorted(sig.mating_chains)),
+            sig.proband_A_case, sig.proband_B_case)
+    limits = dict(max_depth=sig.sum_N_lin, max_chains=sig.n_mating_chains,
+                  max_mating=max(n_mu for n_mu, _ in sig.mating_chains))
+    a_out, b_out = [], []
+    for a in ind.tolist():
+        for b in ind.tolist():
+            if a == b:
+                continue
+            for p in ped.paths(a, b, **limits):
+                s = p.signature
+                if (s.sum_N_lin, s.sum_N_o, tuple(sorted(s.mating_chains)),
+                        s.proband_A_case, s.proband_B_case) == want:
+                    a_out.append(a)
+                    b_out.append(b)
+                    break
+    if not a_out:
+        return R._EMPTY.copy()
+    return R._finish(np.array(a_out), np.array(b_out),
+                     symmetric=sig.proband_A_case == sig.proband_B_case)

@@ -150,9 +150,9 @@ class PathSignature:
     def swapped(self) -> "PathSignature":
         """The same path read from B to A."""
         return PathSignature(
-            self.sum_N_lin, self.sum_N_o, self.mating_chains,
+            self.sum_N_lin, self.sum_N_o, tuple(reversed(self.mating_chains)),
             self.proband_B_case, self.proband_A_case,
-            tuple(tuple(reversed(r)) for r in self.mating_round_ids)
+            tuple(tuple(reversed(r)) for r in reversed(self.mating_round_ids))
             if self.mating_round_ids is not None else None,
         )
 

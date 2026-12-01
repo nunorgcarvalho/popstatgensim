@@ -19,10 +19,11 @@ variable registry, `variable`), `units` (index sets and relations), `statistics`
 standard errors), `registry` (registered functions, `quantity`), `context`
 (`QuantityContext`), `estimators` (estimators as heavy quantities and the records they share),
 `evaluate` (`evaluate`, `measure`, `values`, `needs`), `bundles` (the named
-bundles that replace ``cohort.measure``'s measuring functions).
+bundles that replace ``cohort.measure``'s measuring functions), `transmission` (transmission and
+IBD quantities), `pedigree_vars` (pedigree distances, MRCAs and coalescence paths).
 """
 
-from . import bundles, estimators, transmission
+from . import bundles, estimators, pedigree_vars, transmission
 from .context import QuantityContext
 from .evaluate import evaluate, measure, needs, values
 from .grammar import STATISTICS, canonical, format, parse

@@ -126,7 +126,7 @@ def test_collateral_general_and_validation(family):
     assert R.enumerate_paths(family, 1, 0, 1).shape == (0, 2)  # the (1, 1) cell
 
 
-def test_enumerate_relation_dispatch(family):
+def test_enumerate_relation_dispatch(family, monkeypatch):
     for name, rel in RELATIONS.items():
         kw = {"rng": np.random.default_rng(0)} if rel.sampled else {}
         kw2 = {"rng": np.random.default_rng(0)} if rel.sampled else {}
@@ -137,8 +137,14 @@ def test_enumerate_relation_dispatch(family):
             enumerate_relation(family, old)
     with pytest.raises(ValueError, match="unknown relation"):
         enumerate_relation(family, "not_a_class")
-    with pytest.raises(NotImplementedError):
-        enumerate_relation(family, PathSignature(6, 2, ((2, 0), (3, 2)), "source", "sink"))
+    # several mating chains: matched pair by pair, on a bounded number of members
+    multi = PathSignature(6, 2, ((2, 0), (3, 2)), "source", "sink")
+    assert enumerate_relation(family, multi).shape[1] == 2
+    import popstatgensim.population.relations as relations
+
+    monkeypatch.setattr(relations, "MULTI_CHAIN_LIMIT", 3)
+    with pytest.raises(NotImplementedError, match="restrict the cohort"):
+        enumerate_relation(family, multi)
     with pytest.raises(ValueError, match="inconsistent"):
         enumerate_relation(family, PathSignature(2, 0, ((1, 0),), "sink", "source"))
 
