@@ -485,7 +485,7 @@ def test_pair_variable_of_two_named_relatives(deep):
         Q.measure(deep, "mean(y[mother.mother]; pairs=full_siblings)", c)
 
 
-def test_nested_accessors_are_dotted_paths(deep):
+def test_nested_accessors_are_function_applications(deep):
     c = deep.cohort()
     ids = np.asarray(c.idx)
     ped = deep.pedigree
@@ -500,9 +500,9 @@ def test_nested_accessors_are_dotted_paths(deep):
     assert Q.measure(deep, "mean(y[mother.mother])", deep.cohort(1)).n_units == 0
     with pytest.raises(ValueError, match="without one recorded"):
         Q.values(deep, "y[mother.mother]", np.asarray(deep.cohort(1).idx))
-    # the dotted path is canonical text and round-trips
+    # the accessor form is canonical text and round-trips; the dotted walk reads the same
     d = Q.parse("mean(y[mother.mother] + Theta_hat[mother,father])")
-    assert d["args"] == ["y[mother.mother] + Theta_hat[mother, father]"]
+    assert d["args"] == ["y[mother(mother)] + Theta_hat[mother, father]"]
     assert Q.parse(Q.format(d)) == d
     # on individual-and-site variables, and inside sum_sites
     s = Q.measure(deep, "max(abs(sum_sites(beta*x[mother.mother]) - g[mother.mother]))", c)

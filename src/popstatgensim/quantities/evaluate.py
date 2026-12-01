@@ -43,7 +43,7 @@ from . import site
 from .context import QuantityContext
 from . import origins
 from .grammar import (ORIGIN_ROLES, PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format,
-                      parse, role_paths)
+                      parse, role_paths, role_text)
 from .registry import FUNCTIONS
 from .statistics import check_arity, compute, output_labels
 from .units import individual_units, pair_units
@@ -118,6 +118,12 @@ class _Frame:
             raise ValueError(f"{ref.text()}: the origin letter needs a request that "
                              "enumerates it (a variable named with it, such as x_u)")
         if u.kind == "pair":
+            if ref.role is None and ref.name == "generation" and ref.trait is None \
+                    and not is_data_name(ctx, "generation", trait):
+                # the pair's date is the generation of its younger member (design 3.5), so
+                # by=generation groups a pair statistic as on: {generation: each} selects it
+                col = ctx.individual_column("generation").astype(np.float64)
+                return np.maximum(col[self.A], col[self.B])
             if ref.role is None:
                 if v is None or v.unit != "pair":
                     raise ValueError(f"in a pair statistic an individual variable needs a role: "
@@ -125,12 +131,12 @@ class _Frame:
                 return np.asarray(v.fn(ctx, self.A, self.B, u.relation, opts), dtype=np.float64)
             if not all(p[0] in PAIR_ROLES for p in paths):
                 raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j, with paths "
-                                 "from them (i.mother, Theta_hat[i.mother, i.father]); paths "
-                                 "such as mother.mother and v[a, b] are for individual statistics")
+                                 "from them (mother(i), Theta_hat[mother(i), father(i)]); paths "
+                                 "such as mother(mother) and v[a, b] are for individual statistics")
             if len(paths) == 2:                # a pair variable of two relatives of the members
                 if v is None or v.unit != "pair" or is_data_name(ctx, ref.name, trait):
                     raise ValueError(f"{ref.text()}: two roles are for a pair variable "
-                                     "(Theta_hat[i.mother, i.father])")
+                                     "(Theta_hat[mother(i), father(i)])")
                 a, b = (self.roles[".".join(p)] for p in paths)
                 return np.asarray(v.fn(ctx, a, b, None, opts), dtype=np.float64)
             return resolve_individual(ctx, ref.name, trait, self.roles[".".join(paths[0])], opts)
@@ -516,7 +522,7 @@ def values(source, expr: str, ids=None, *, trait: str | None = None) -> np.ndarr
     frame = _Frame(ctx, individual_units(ctx), {"trait": trait} if trait is not None else {})
     for path in {p for r in e.refs for p in role_paths(r.role) if p[0] in PARENT_ROLES}:
         if (frame._ancestor(ctx.ids, path) < 0).any():
-            raise ValueError(f"{expr!r} reads the {'.'.join(path)} of individuals without one "
+            raise ValueError(f"{expr!r} reads the {role_text('.'.join(path))} of individuals without one "
                              "recorded")
     frame.build(e.refs, True)
     return np.broadcast_to(e.evaluate(frame.resolve, frame.reduce_sites), (ctx.ids.size,)).copy()

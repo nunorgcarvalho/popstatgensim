@@ -186,8 +186,8 @@ def div(a, b):
 def test_declared_relatives_of_a_pair_member_are_role_paths():
     rhs = add(num(0.25), mul(num(0.5), S("Th", i="m", j="p")), mul(num(0.125), S("f_hat", i="m")))
     lw = low(S("Th", i="i", j="j"), rhs, {"(i, j)": "full_siblings"}, individuals={"m": "m(i)", "p": "p(i)"})
-    assert "Theta_hat[i.mother, i.father]" in qformat(lw.identity["diff"].request)
-    assert "f_hat[i.mother]" in qformat(lw.identity["diff"].request)
+    assert "Theta_hat[mother(i), father(i)]" in qformat(lw.identity["diff"].request)
+    assert "f_hat[mother(i)]" in qformat(lw.identity["diff"].request)
     lw = low(S("f_hat", i="i"), S("Th", i="m(i)", j="p(i)"), {"i": "individuals"})
     assert qformat(lw.identity["diff"].request) == "max(abs(f_hat - Theta_hat[mother, father]))"
 
@@ -198,7 +198,7 @@ def test_one_letter_in_an_origin_slot_and_an_individual_slot():
     rhs = mul(div(1, 2), add(num(1), S("f_hat", i="m")))
     lw = low(S("Th_uv", u="m", v="m", i="i", j="j"), rhs, {"(i, j)": "full_siblings"}, individuals={"m": "m(i)"})
     assert qformat(lw.identity["diff"].request) == (
-        "max(abs(Theta_hat_mm - 1 / 2 * (1 + f_hat[i.mother])); pairs=full_siblings)")
+        "max(abs(Theta_hat_mm - 1 / 2 * (1 + f_hat[mother(i)])); pairs=full_siblings)")
 
 
 def test_a_pair_variable_of_the_mates_reads_without_a_role_and_unbound_letters_are_refused():
