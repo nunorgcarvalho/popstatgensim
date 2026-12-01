@@ -122,3 +122,65 @@ def test_matrix_error_by_hand():
     assert e["n_defined_col_corr"] == 2
     with pytest.raises(ValueError, match="shape"):
         matrix_error(t, m[:, :2])
+
+
+def test_matrix_error_no_nan_reports_full_coverage():
+    t = np.array([[0.0, 1, 2], [2, 1, 0]])
+    m = np.array([[0.0, 1, 1], [2, 2, 0]])
+    e = matrix_error(t, m)
+    assert e["n_entries"] == 6 and e["n_scored"] == 6 and e["coverage"] == 1.0
+    assert e["n_rows"] == 2 and e["n_rows_scored"] == 2 and e["row_coverage"] == 1.0
+
+
+def test_matrix_error_nan_rows_are_ignored_and_reported():
+    rng = np.random.default_rng(0)
+    t = rng.integers(0, 5, size=(8, 20)).astype(float)
+    m = t + rng.normal(size=t.shape)
+    base = matrix_error(t[:6], m[:6])
+    m2 = m.copy()
+    m2[6:] = np.nan  # two rows not imputed
+    e = matrix_error(t, m2)
+    for k, v in base.items():
+        if not k.startswith(("n_entries", "n_scored", "coverage", "n_rows", "row_coverage")):
+            assert e[k] == pytest.approx(v), k
+    assert e["n_entries"] == 160 and e["n_scored"] == 120
+    assert e["coverage"] == pytest.approx(0.75)
+    assert e["n_rows"] == 8 and e["n_rows_scored"] == 6 and e["row_coverage"] == pytest.approx(0.75)
+    assert np.isfinite([e["rmse"], e["corr"], e["mean_row_corr"], e["mean_col_corr"]]).all()
+
+
+def test_matrix_error_scattered_nan_and_nan_truth():
+    t = np.array([[0.0, 1, 2, 3], [3, 2, 1, np.nan], [1, 1, 0, 2]])
+    m = np.array([[0.0, 1, np.nan, 3], [2, 2, 1, 0], [1, 2, 0, 2]])
+    e = matrix_error(t, m)
+    ok = np.isfinite(t) & np.isfinite(m)
+    d = (m - t)[ok]
+    assert e["n_scored"] == int(ok.sum()) == 10
+    assert e["mse"] == pytest.approx(np.mean(d * d)) and e["bias"] == pytest.approx(d.mean())
+    assert e["corr"] == pytest.approx(np.corrcoef(t[ok], m[ok])[0, 1])
+    r0 = np.corrcoef(t[0, ok[0]], m[0, ok[0]])[0, 1]
+    r1 = np.corrcoef(t[1, ok[1]], m[1, ok[1]])[0, 1]
+    assert e["mean_row_corr"] == pytest.approx(np.mean([r0, r1, np.corrcoef(t[2], m[2])[0, 1]]))
+
+
+def test_matrix_error_nothing_scored():
+    e = matrix_error(np.ones((3, 4)), np.full((3, 4), np.nan))
+    assert e["n_scored"] == 0 and e["coverage"] == 0.0 and e["n_rows_scored"] == 0
+    assert math.isnan(e["rmse"]) and math.isnan(e["corr"]) and e["n_defined_row_corr"] == 0
+
+
+def test_impute_parental_callable_with_nan_rows_reports_coverage(pop):
+    c = pop.cohort(generation=2)
+    sites = np.arange(40)
+
+    def half(co, s):
+        g = np.full((co.n, s.size), np.nan)
+        k = co.n // 2
+        g[:k] = 2.0 * co.pop.genome.genotypes(co.idx[:k], s).astype(float)
+        return g
+
+    r = impute_parental(c, half, sites=sites)
+    assert r.error is not None and 0.0 < r.error["coverage"] < 1.0
+    assert np.isfinite(r.error["rmse"])
+    assert "coverage" in str(r)
+    json.dumps(r.to_dict())
