@@ -127,8 +127,23 @@ by their parts with `result.get(param, label, traits)`; any string is a legal la
 - `docs/architecture/beta_design.md` is the design document. Its "As implemented" paragraphs are
   the reference for the API.
 - `docs/architecture/beta_contributing.md` covers conventions for working on the package.
-- `notebooks/01_quickstart.ipynb`, `02_architectures_and_bias.ipynb` and
-  `03_relatives_and_ibd.ipynb` are tutorials, each executing in under a minute.
+- `notebooks/` holds eight tutorials, executed with their outputs saved. The times are for
+  `jupyter nbconvert --execute` on one core (`OMP_NUM_THREADS=1`) of a cluster node, kernel start
+  included; read them in order or jump to the one you need.
+
+  | notebook | what it shows | run time |
+  |---|---|---|
+  | `01_quickstart` | a trait, a population, a cohort and its truth, one estimate, one quantity | about 15 s |
+  | `02_architectures_and_bias` | four architectures (interacting traits, assortative mating, vertical transmission, structure with deme-level environment) and what each does to heritability estimates | about 25 s |
+  | `03_relatives_and_ibd` | relative pairs of every class from the pedigree, true IBD, and the path-tracing theory | about 1.5 min |
+  | `04_quantities` | the derived-quantity API: requests, `on`/`by`/`where`, roles, relations, site sums, the measurement record | about 15 s |
+  | `05_study_specs_and_redraws` | study specs as data, seeds, retention, redraws of effects and founders, designed pedigrees, exports | about 15 s |
+  | `06_estimators` | GREML, Haseman-Elston, LDSC and PRS-CS against the simulator's truth, as functions and as heavy quantities | about 20 s |
+  | `07_checks_and_verification` | a theory document's claims checked by simulation: plan, run, judge, report | about 15 s |
+  | `08_simmgr` | psgs as a simmgr tool: the node graph, shared nodes, the same answers through simmgr (needs simmgr v2, `SIMMGR_SRC`) | about 15 s |
+
+  Notebooks 01 to 03 are about the simulator, 04 and 05 about the request and study layers, 06
+  to 08 about estimators, checks and simmgr. The alpha's notebooks are in `notebooks/alpha/`.
 - `docs/validation_report.md` records what the simulator was checked against at realistic sizes,
   and what was found. `validation/` holds the scripts, which you can rerun with
   `bash validation/run_slurm.sh` or one at a time with
@@ -140,7 +155,8 @@ document. They are being finished on a separate branch. Until then, `pop.spec()`
 `Population.from_spec()` reproduce a simulation exactly from its JSON configuration.
 
 Three kinds of redraw hold the rest of a simulation fixed: `pop.add_trait(..., draw_key=k)` redraws a
-trait's effects on the same genomes, `pop.redraw_founders(k)` draws new founder alleles under the
+trait's effects on the same genomes, `pop.redraw_founders(k)` (or `redraw_founders(draw=r)`, the index a study's
+`draws.founders` uses) draws new founder alleles under the
 same pedigree and transmissions, and `Population.from_pedigree(spec, ...)` builds a population on a
 designed `psgs.pedigree/1` pedigree (inbred parents, double cousins). All three are fields of the
 population spec (`draw_key`, `founder_draw`, `pedigree`).
