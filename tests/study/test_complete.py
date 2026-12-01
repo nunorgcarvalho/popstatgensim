@@ -32,7 +32,7 @@ def test_complete_writes_every_field_and_the_tool_block():
     p = c["population"]
     assert set(p) == {"schema", "genome", "founders", "traits", "mating", "structure", "deme_map",
                       "seed", "schedule", "added_traits", "storage", "storage_options",
-                      "keep_genotypes"}
+                      "keep_genotypes", "founder_draw", "pedigree"}
     assert p["genome"] == {"kind": "unlinked_sites", "n_sites": 120}
     assert p["founders"] == {"kind": "independent", "n": 80, "afs": ["uniform", 0.05, 0.95]}
     assert p["mating"]["partners"] == {"q": [1.0]} and p["mating"]["repair_window"] == 32

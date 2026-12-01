@@ -23,6 +23,7 @@ pedigree (unless traits drive mating) and the genomes unchanged.
 stream                              draws
 =================================== ===========================================================
 ``("founders")``                    the founders (`FounderSpec.generate`)
+``("founders", key)``               the founders under ``founder_draw=key`` (`redraw_founders`)
 ``("sex", 0, deme)``                founders' sexes: exactly half male per founder deme
 ``("migration", g)``                each adult's mating deme (`Structure.migrate`)
 ``("deme_map", g)``                 random re-assignment of demes when ``deme_map`` splits
@@ -30,7 +31,8 @@ stream                              draws
 ``("sex", g, deme)``                offspring sexes
 ``("meiosis", g)``                  transmission records of generation ``g``
 ``"effects:<t.c>"``, ``"noise:<t.c>"``, ...  the trait engine's per-component streams (see
-                                    `traits.engine`)
+                                    `traits.engine`); an added trait's effects with ``draw_key=k``
+                                    use ``("effects:<t.c>", k)``
 =================================== ===========================================================
 
 ``g`` is always the index of the generation being made.
@@ -216,6 +218,14 @@ class Population:
     deme_map : optional
         How the founders' demes map onto ``structure``'s demes, when their numbers or names
         differ (see the module docstring); used by the first `run`.
+    founder_sex : (n,) int array of 0 (female) / 1 (male), optional
+        The founders' sexes, instead of exactly half male per deme (a designed pedigree sets
+        them; see `from_pedigree`).
+    founder_draw : int, optional
+        Key of the founders' stream: the founders are drawn from ``("founders", founder_draw)``
+        instead of ``("founders")``. Two populations that differ only in this key have the same
+        pedigree (unless mating reads trait values) and the same transmissions but independent
+        founder alleles; `redraw_founders` makes one from a population that already ran.
 
     Attributes
     ----------
@@ -243,7 +253,8 @@ class Population:
                  mating: Mating | None = None, structure: Structure | None = None,
                  seed: int | None = None, storage: str = "auto",
                  storage_options: Mapping[str, Any] | None = None, deme_map=None,
-                 keep_genotypes: int | str | None = None) -> None:
+                 keep_genotypes: int | str | None = None, founder_sex=None,
+                 founder_draw: int | None = None) -> None:
         t0 = time.perf_counter()
         if not isinstance(genome, GenomeMap):
             raise TypeError(f"genome must be a GenomeMap, got {type(genome).__name__}")
@@ -269,7 +280,8 @@ class Population:
             self.founder_spec = _as_spec(founders, FounderSpec, "founders")
             if self.founder_spec is None:
                 raise TypeError("founders are required")
-            f = self.founder_spec.generate(genome, self.streams.get("founders"))
+            f = self.founder_spec.generate(genome, self.streams.get("founders") if founder_draw is None
+                                           else self.streams.get("founders", founder_draw))
         if f.n_sites != genome.n_sites:
             raise ValueError(f"founders have {f.n_sites} sites but the map has {genome.n_sites}")
         self.founders = f
@@ -292,7 +304,14 @@ class Population:
         self.genome = make_store(genome, f.haplotypes, self.storage, **store_options)
         self.individuals = Individuals()
         self.unions = Unions()
-        self.individuals.append(sex=self._founder_sex(f), mother=-1, father=-1, union=-1,
+        if founder_sex is None:
+            fsex = self._founder_sex(f)
+        else:
+            fsex = np.asarray(founder_sex, dtype=np.int8)
+            if fsex.shape != (f.n,):
+                raise ValueError(f"the population has {f.n} founders but founder_sex (the pedigree's "
+                                 f"founders) has {fsex.size} entries")
+        self.individuals.append(sex=fsex, mother=-1, father=-1, union=-1,
                                 deme=f.deme, attrs=self._founder_attrs(f))
         self.values = TraitValues(self.individuals)
         self._ped = None
@@ -311,6 +330,8 @@ class Population:
             "mating": self.mating.to_dict(),
             "structure": None if given_structure is None else given_structure.to_dict(),
             "deme_map": _jsonable(deme_map),
+            "founder_draw": None if founder_draw is None else int(founder_draw),
+            "pedigree": None,
         }
         self.schedule: list[dict] = []
         self.added_traits: list[dict] = []
@@ -638,7 +659,8 @@ class Population:
 
     # -- traits after the fact ------------------------------------------------------------------
 
-    def add_trait(self, name: str, *components, link=None, correlate=()) -> "Population":
+    def add_trait(self, name: str, *components, link=None, correlate=(),
+                  draw_key: int | None = None) -> "Population":
         """Add a trait to a population that has already run; returns ``self``.
 
         The trait is realized from its own streams (so its effects are those it would have had
@@ -655,11 +677,19 @@ class Population:
         link : Link, optional
         correlate : sequence of (a, b, r)
             Effect correlations among the new trait's own genetic components.
+        draw_key : int, optional
+            Keys the draw of the new trait's effects (and field features): the same trait added
+            to the same genomes with two keys has two independent effect draws, and the genomes
+            do not change. None (default) is the draw the trait would have had at construction.
         """
         trait = Trait(name=name, components=components, link=link)
         cors = tuple(Correlation(a=a, b=b, r=r) for a, b, r in correlate)
+        if draw_key is not None and (isinstance(draw_key, bool) or int(draw_key) != draw_key
+                                     or draw_key < 0):
+            raise ValueError(f"draw_key must be an int >= 0 or None, got {draw_key!r}")
         self.architecture.add_trait(trait, cors, map=self.map, founders=self.founders,
-                                    streams=self.streams)
+                                    streams=self.streams,
+                                    draw_key=None if draw_key is None else int(draw_key))
         parental = any(isinstance(c, GeneticComponent) and c.needs_parents for c in trait.components)
         done, skipped = [], []
         for g in range(self.n_generations):
@@ -675,7 +705,8 @@ class Population:
                 skipped.append(g)
         self.added_traits.append({"trait": trait.to_dict(),
                                   "correlations": [c.to_dict() for c in cors],
-                                  "after": len(self.schedule)})
+                                  "after": len(self.schedule),
+                                  "draw_key": None if draw_key is None else int(draw_key)})
         self.log[-1].setdefault("added_traits", {})[name] = {"evaluated": done, "skipped": skipped}
         if skipped:
             log.warning("add_trait(%r): generations %s have no genotypes left (%s) and stay "
@@ -770,6 +801,8 @@ class Population:
         if self.founder_spec is None:
             raise SpecError("Population.spec: the founders were given as arrays, not as a "
                             "FounderSpec; use founders.FromArrays to make them describable")
+        if self._initial.get("not_describable"):
+            raise SpecError(f"Population.spec: {self._initial['not_describable']}")
         return PopulationSpec.from_dict({
             "genome": self.map.to_dict(),
             "founders": self.founder_spec.to_dict(),
@@ -783,6 +816,8 @@ class Population:
             "storage": self.storage,
             "storage_options": _jsonable(dict(self.storage_options)),
             "keep_genotypes": _jsonable(self.keep_genotypes),
+            "founder_draw": self._initial.get("founder_draw"),
+            "pedigree": self._initial.get("pedigree"),
         }).to_dict()
 
     @classmethod
@@ -793,17 +828,23 @@ class Population:
         from ..study.spec import PopulationSpec
 
         ps = spec if isinstance(spec, PopulationSpec) else PopulationSpec.from_dict(spec)
-        pop = cls(genome=ps.genome.build(), founders=ps.founders, traits=ps.traits,
-                  mating=ps.mating, structure=ps.structure, seed=ps.seed, storage=ps.storage,
-                  storage_options=ps.storage_options or None, deme_map=ps.deme_map,
-                  keep_genotypes=ps.keep_genotypes)
+        options = dict(genome=ps.genome.build(), founders=ps.founders, traits=ps.traits,
+                       mating=ps.mating, structure=ps.structure, seed=ps.seed,
+                       storage=ps.storage, storage_options=ps.storage_options or None,
+                       deme_map=ps.deme_map, keep_genotypes=ps.keep_genotypes,
+                       founder_draw=ps.founder_draw)
+        if ps.pedigree is None:
+            pop = cls(**options)
+        else:
+            pop = cls.from_pedigree(ps.pedigree, **options)
         n = len(ps.schedule)
 
         def add(i: int) -> None:
             for a in ps.added_traits:
                 if (n if a.after is None else a.after) == i:
                     pop.add_trait(a.trait.name, *a.trait.components, link=a.trait.link,
-                                  correlate=[(c.a, c.b, c.r) for c in a.correlations])
+                                  correlate=[(c.a, c.b, c.r) for c in a.correlations],
+                                  draw_key=a.draw_key)
 
         add(0)
         for i, ph in enumerate(ps.schedule, 1):
@@ -811,6 +852,57 @@ class Population:
                     deme_map=ph.deme_map)
             add(i)
         return pop
+
+    # -- designed pedigrees and redraws (simulation/designed.py, simulation/redraws.py) ----------
+
+    @classmethod
+    def from_pedigree(cls, pedigree, genome, founders, **options) -> "Population":
+        """A population on a designed pedigree (a ``psgs.pedigree/1`` spec or `DesignedPedigree`).
+
+        The founders are the pedigree's founders (one per founder; the sexes the pedigree gives
+        them, not the usual half male), and each later generation is exactly the pedigree's:
+        the same individuals, parents and matings, with transmissions drawn from the usual
+        ``("meiosis", g)`` streams and traits evaluated as always. Any ``run`` afterwards makes
+        generations from the last one with the mating model, as for a population that arrived
+        there by random mating. ``options`` are the other `Population` arguments (``traits``,
+        ``mating``, ``seed``, ``storage``, ...).
+
+        ``founders`` must make as many founders as the pedigree has (``founders.Independent(n=...)``
+        with ``n`` the number of founders); `read_pedigree` gives it as ``n_founders``. The
+        population's generations are the pedigree's computed generations: a founder is generation
+        0 whatever ``generation`` the spec gives it. Offspring are born in their mother's deme.
+        """
+        from .designed import read_pedigree
+        from .redraws import add_designed_generations
+
+        ped = read_pedigree(pedigree)
+        n0 = ped.n_founders
+        pop = cls(genome=genome, founders=founders, founder_sex=ped.sex[:n0], **options)
+        add_designed_generations(pop, ped)
+        pop._initial["pedigree"] = ped.to_dict()
+        return pop
+
+    def redraw_founders(self, key: int) -> "Population":
+        """The same population with new founder alleles: a new `Population`, ``self`` unchanged.
+
+        The new population has this one's individuals, sexes, parents, unions, offspring
+        attributes and every transmission record (so the pedigree and who copies which parental
+        haplotype at each site are as they were) and founders drawn from the stream
+        ``("founders", key)``. Traits are realized again on the new founders from their own
+        streams (same causal sites and raw effect draws; scaling follows the new frequencies
+        when ``afs`` is random) and evaluated on every generation, added traits included. It is
+        the expectation over founder alleles with the pedigree and transmissions held fixed
+        (inventory gap G11); the keys 0, 1, ... give independent replicates.
+
+        The mating is not run again, so this also holds the pedigree fixed when mating reads
+        trait values. In that case `spec` of the result raises: re-running its spec would make
+        a different pedigree. Otherwise ``spec()`` carries ``founder_draw=key`` and `from_spec`
+        reproduces the result. Needs every transmission record (a mosaic store has them; give a
+        dense store ``keep_genotypes="all"``).
+        """
+        from .redraws import redraw_founders
+
+        return redraw_founders(self, key)
 
     # -- persistence (io/population.py) ---------------------------------------------------------
 
