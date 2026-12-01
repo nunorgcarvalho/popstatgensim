@@ -504,18 +504,35 @@ class Symbol:
     bindings: dict[str, Any] = field(default_factory=dict)
     on: dict[str, Any] = field(default_factory=dict)
     size_of: str | None = None       # an index type, for a symbol that is the size of that index set
+    kind: str | None = None          # documentary: free text for the report's table of notation
+    ref: list[str] = field(default_factory=list)   # documentary: ids in the psgw inventory
+    status: str = "active"           # "active" | "todo" (cannot be evaluated yet; see reason)
+    reason: str | None = None        # why a todo symbol waits
+    define: Any = None               # documentary: the definition as written (already substituted)
 
     def to_dict(self) -> dict[str, Any]:
         d = {"id": self.id, "tex": self.tex, "indices": dict(self.indices),
              "bindings": jsonable(self.bindings), "on": jsonable(self.on)}
         if self.size_of is not None:
             d["size_of"] = self.size_of
+        if self.kind is not None:
+            d["kind"] = self.kind
+        if self.ref:
+            d["ref"] = list(self.ref)
+        if self.status != "active":
+            d["status"] = self.status
+        if self.reason is not None:
+            d["reason"] = self.reason
+        if self.define is not None:
+            d["define"] = jsonable(self.define)
         return d
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "Symbol":
         return cls(_req(d, "id", "symbol"), _req(d, "tex", "symbol"), dict(d.get("indices") or {}),
-                   dict(d.get("bindings") or {}), dict(d.get("on") or {}), d.get("size_of"))
+                   dict(d.get("bindings") or {}), dict(d.get("on") or {}), d.get("size_of"),
+                   d.get("kind"), list(d.get("ref") or []), d.get("status", "active"), d.get("reason"),
+                   d.get("define"))
 
 
 @dataclass

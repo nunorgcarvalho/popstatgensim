@@ -143,7 +143,10 @@ _OPTION_KEYS = ("aggregate", "mode", "where", "also", "given", "replicates", "re
 _CLAIM_KEYS = {"regressor", "label", "quote", "near", "box", "section", "id", "relation", "lhs", "rhs", "latex",
                "sides", "for", "scenarios", "rests_on", "methods", "kind", "tolerance", "options",
                "status", "reason", "scope_as_of", "note", "statement"} | set(_OPTION_KEYS)
-_SYMBOL_KEYS = {"tex", "id", "indices", "psgs", "pathmgr", "spec", "on", "size_of", "note", "comment"}
+_SYMBOL_KEYS = {"tex", "id", "indices", "psgs", "pathmgr", "spec", "on", "size_of", "note", "comment",
+                "kind", "ref", "status", "reason", "define"}
+_SYMBOL_STATUSES = ("active", "todo")
+_BINDING_KEYS = ("psgs", "pathmgr", "spec")
 _END_KEYS = ("revoked_at", "until", "replaced_by")
 _PARTIAL_KEYS = ("revoked_at", "until")
 _PLAIN_ANCHOR_KEYS = ("label", "quote", "section", "box")
@@ -465,6 +468,7 @@ class _Collector:
         self.findings: list[Finding] = []
         self.dimensionless = frozenset(dimensionless)
         self.policy: Mapping[str, Any] = {}       # the document's tolerance policy overrides
+        self.defs: dict[str, "_Definition"] = {}  # defined symbol id -> its expanded definition
 
     def add(self, kind: str, subject: str, message: str, pos: int | None = None) -> None:
         line = self.tex.line_of(pos) if pos is not None else None
@@ -707,6 +711,8 @@ def _convert_expr_sides(checks: Any, subject: str, c: _Collector) -> Any:
                             item[side] = ex.to_json(ex.parse(str(v["expr"])))
                         except ExprError as e:
                             c.bad(subject, f"checks.derived[{k}].{side}: {e}")
+                    if side in item:
+                        item[side] = _expand_json(item[side], c)
                 if item.get("lhs") is not None and item.get("rhs") is not None:
                     problem = _zero_problem(item["lhs"], item["rhs"], item.get("tolerance"), c.dimensionless)
                     if problem:
@@ -734,6 +740,7 @@ def analyze(translation: Translation | Mapping[str, Any], tex: TexDoc | str,
     c.policy = translation.document.get("tolerance") or {}
     macros = MacroTable.from_sty(translation.macros) if translation.macros else MacroTable()
     table = _build_table(translation, macros, c)
+    _build_definitions(translation, table, c)
     relation_sets = translation.relation_sets
 
     assumptions, entry_locs = _analyze_assumptions(translation, tex, c)
@@ -763,12 +770,175 @@ def _build_table(t: Translation, macros: MacroTable, c: _Collector) -> SymbolTab
         if "tex" not in e or "id" not in e:
             c.bad(subject, "needs `tex` and `id`")
             continue
+        _check_symbol_documentary(e, subject, c)
         entries.append(e)
     try:
         return SymbolTable(entries, macros, t.literals)
     except (LatexError, ExprError) as e:
         c.bad("symbols", str(e))
         return None
+
+
+def _check_symbol_documentary(e: Mapping[str, Any], subject: str, c: _Collector) -> None:
+    """The keys of a symbol entry that are not bindings: ``kind``, ``ref``, ``status``, ``reason``
+    and the exclusivity of ``define`` and the tool bindings."""
+    status = e.get("status", "active")
+    if status not in _SYMBOL_STATUSES:
+        c.bad(subject, f"status {status!r} is not one of {_SYMBOL_STATUSES}")
+    if status == "todo" and not e.get("reason"):
+        c.bad(subject, "a `status: todo` symbol needs a `reason`")
+    if "kind" in e and not isinstance(e["kind"], str):
+        c.bad(subject, f"`kind` is free text, got {e['kind']!r}")
+    ref = e.get("ref")
+    if "ref" in e and not (isinstance(ref, (list, tuple)) and all(isinstance(r, str) for r in ref)):
+        c.bad(subject, f"`ref` is a list of inventory ids, got {ref!r}")
+    if "define" in e:
+        d = e["define"]
+        if not (isinstance(d, str) or (isinstance(d, Mapping) and set(d) == {"expr"})):
+            c.bad(subject, "`define` is the document's LaTeX or {expr: ...}")
+        have = [k for k in _BINDING_KEYS if k in e]
+        if have:
+            c.bad(subject, f"has `define` and also the binding(s) {have}: a symbol has bindings or "
+                  "`define`, not both")
+        if status == "todo":
+            c.bad(subject, "a defined symbol cannot be `status: todo` (mark the symbols it is defined "
+                  "through instead)")
+
+
+# ------------------------------------------------------------------------------------------
+# Defined symbols (`define:`)
+# ------------------------------------------------------------------------------------------
+
+@dataclass
+class _Definition:
+    placeholders: tuple[str, ...]       # the defined symbol's index placeholders
+    tree: Node                          # over symbol ids, no defined symbol left in it
+
+
+def _subst_option(v: Any, fn: Callable[[Node], Node]) -> Any:
+    if isinstance(v, tuple):
+        return tuple(_subst_option(x, fn) for x in v)
+    if isinstance(v, ex._NODE_TYPES):
+        return fn(v)
+    return v
+
+
+def _map_children(node: Node, fn: Callable[[Node], Node]) -> Node:
+    if isinstance(node, ex.Op):
+        return replace(node, args=tuple(fn(a) for a in node.args))
+    if isinstance(node, ex.Sum):
+        return replace(node, lower=None if node.lower is None else fn(node.lower),
+                       upper=None if node.upper is None else fn(node.upper), body=fn(node.body))
+    if isinstance(node, (ex.Stat, ex.Call)):
+        out = replace(node, args=tuple(fn(a) for a in node.args),
+                      options=tuple((k, _subst_option(v, fn)) for k, v in node.options))
+        if isinstance(node, ex.Stat):
+            out = replace(out, given=tuple(fn(a) for a in node.given))
+        return out
+    return node
+
+
+def _instantiate(d: _Definition, occurrence: ex.Sym) -> Node:
+    """A definition's tree at one occurrence of the defined symbol: the placeholders of the defined
+    symbol's template are replaced by what the occurrence binds them to, and its trait, if any,
+    goes to the symbols of the definition."""
+    mapping = dict(occurrence.indices)
+
+    def rec(n: Node) -> Node:
+        if isinstance(n, ex.Sym):
+            idx = tuple((k, mapping.get(v, v) if v in d.placeholders else v) for k, v in n.indices)
+            trait = n.trait if n.trait is not None else occurrence.trait
+            return replace(n, indices=idx, trait=trait)
+        return _map_children(n, rec)
+
+    return rec(d.tree)
+
+
+def substitute_definitions(node: Node, defs: Mapping[str, _Definition]) -> Node:
+    """Replace every occurrence of a defined symbol by its definition's tree."""
+    if not defs:
+        return node
+
+    def rec(n: Node) -> Node:
+        if isinstance(n, ex.Sym) and n.name in defs:
+            return _instantiate(defs[n.name], n)
+        return _map_children(n, rec)
+
+    return rec(node)
+
+
+def _expand_json(side: Any, c: _Collector) -> Any:
+    """``side`` (an expression tree as JSON) with the defined symbols substituted."""
+    if not c.defs or not isinstance(side, Mapping) or "type" not in side:
+        return side
+    try:
+        return ex.to_json(substitute_definitions(ex.from_json(side), c.defs))
+    except ExprError:
+        return side
+
+
+def _build_definitions(t: Translation, table: SymbolTable | None, c: _Collector) -> None:
+    """Parse every ``define:`` and substitute definitions into one another (``c.defs``). A cycle
+    is an error that names it."""
+    ids = {e["id"] for e in t.symbols if "id" in e}
+    raw: dict[str, Node] = {}
+    place: dict[str, tuple[str, ...]] = {}
+    for e in t.symbols:
+        if "define" not in e or "id" not in e or "tex" not in e:
+            continue
+        sid, subject, d = e["id"], f"symbol {e['id']}", e["define"]
+        tree: Node | None = None
+        try:
+            if isinstance(d, Mapping) and set(d) == {"expr"}:
+                tree = ex.parse(str(d["expr"]))
+                unknown = sorted(n for n in ex.symbols(tree) if n not in ids)
+                if unknown:
+                    c.bad(subject, f"define: unknown symbol id(s) {unknown}")
+                    continue
+            elif isinstance(d, str) and table is not None:
+                results, relations, _ = parse_sides(d, table)
+                if relations or len(results) != 1:
+                    c.bad(subject, "define: give one expression, without a relation")
+                    continue
+                if results[0].error is not None:
+                    c.bad(subject, f"define: {results[0].error}")
+                    continue
+                tree = results[0].tree
+        except (ExprError, LatexError) as err:
+            c.bad(subject, f"define: {err}")
+            continue
+        if tree is not None:
+            raw[sid] = tree
+            place[sid] = tuple(dict(e.get("indices") or {}))
+    done: dict[str, Node] = {}
+    state: dict[str, int] = {}                       # 1 = in progress, 2 = done
+
+    def expand(sid: str, path: list[str]) -> Node | None:
+        if state.get(sid) == 2:
+            return done.get(sid)
+        if state.get(sid) == 1:
+            cycle = path[path.index(sid):] + [sid]
+            c.bad(f"symbol {sid}", "the definitions of symbols form a cycle: " + " -> ".join(cycle))
+            return None
+        state[sid] = 1
+        ok = True
+        deps = {n for n in ex.symbols(raw[sid]) if n in raw}
+        local: dict[str, _Definition] = {}
+        for dep in sorted(deps):
+            sub = expand(dep, path + [sid])
+            if sub is None:
+                ok = False
+            else:
+                local[dep] = _Definition(place[dep], sub)
+        state[sid] = 2
+        if not ok:
+            return None
+        done[sid] = substitute_definitions(raw[sid], local)
+        return done[sid]
+
+    for sid in raw:
+        expand(sid, [])
+    c.defs = {sid: _Definition(place[sid], tree) for sid, tree in done.items()}
 
 
 def _analyze_assumptions(t: Translation, tex: TexDoc, c: _Collector):
@@ -1007,7 +1177,7 @@ def _claim_sides(e, subject, loc, tex, table, types, literals, c, options):
     bound_trees = []
     failed = False
     for name, tr in zip(("lhs", "rhs"), trees):
-        new, errs = bind_tree(tr, free, literals, slots)
+        new, errs = bind_tree(substitute_definitions(tr, c.defs), free, literals, slots)
         for msg in errs:
             c.add("unparsable_equation", subject, f"{name}: {msg}", loc.pos)
         failed = failed or bool(errs)
@@ -1080,7 +1250,7 @@ def _conditional_options(e, subject, loc, rhs: Node, free, literals, slots, tabl
         except ExprError as err:
             c.add("unparsable_equation", subject, f"regressor: {err}", loc.pos)
             return
-        tree, errs = bind_tree(tree, free, literals, slots)
+        tree, errs = bind_tree(substitute_definitions(tree, c.defs), free, literals, slots)
         for msg in errs:
             c.add("unparsable_equation", subject, f"regressor: {msg}", loc.pos)
         if not errs:
@@ -1088,7 +1258,7 @@ def _conditional_options(e, subject, loc, rhs: Node, free, literals, slots, tabl
         return
     scalars, units = [], []
     lits = set(literals)
-    for f in _factors(rhs):
+    for f in _factors(rhs):                                   # rhs is already substituted
         (units if _unit_level(f, frozenset(), lits, slots) else scalars).append(f)
     if len(units) > 1:
         c.bad(subject, "a conditional claim's right side must factor into scalar quantities times one "
@@ -1172,6 +1342,10 @@ def _coverage(tex: TexDoc, t: Translation, assumption_locs, claim_locs, claims: 
                 c.add("unclassified_display", lab.name,
                       "a labeled display that is not a claim, a definition, or skipped", lab.pos)
     cov.update(counts)
+    todo = [e["id"] for e in t.symbols if e.get("status") == "todo" and "id" in e]
+    cov["symbols"] = len([e for e in t.symbols if "id" in e])
+    cov["symbols_todo"] = len(todo)
+    cov["symbols_todo_ids"] = todo
     cov["claims"] = len(claims)
     cov["claims_active"] = sum(1 for cl in claims if cl.status == "active")
     return cov
@@ -1427,8 +1601,10 @@ def _plan_symbols(t: Translation) -> list[Symbol]:
         if "tex" not in e or "id" not in e:
             continue
         texs = e["tex"] if isinstance(e["tex"], (list, tuple)) else [e["tex"]]
-        bindings = {k: e[k] for k in ("psgs", "pathmgr", "spec") if k in e}
+        bindings = {k: e[k] for k in _BINDING_KEYS if k in e}
         for tx in texs:
             out.append(Symbol(e["id"], tx, dict(e.get("indices") or {}), dict(bindings),
-                              dict(e.get("on") or {}), e.get("size_of")))
+                              dict(e.get("on") or {}), e.get("size_of"), e.get("kind"),
+                              list(e.get("ref") or []), e.get("status", "active"), e.get("reason"),
+                              e.get("define")))
     return out
