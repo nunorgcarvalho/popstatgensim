@@ -34,7 +34,8 @@ import math
 
 import numpy as np
 
-__all__ = ["STATISTICS", "ARITY", "compute", "output_labels"]
+__all__ = ["STATISTICS", "MOMENT_STATISTICS", "ARITY", "compute", "compute_from_group_sums",
+           "output_labels"]
 
 #: name -> (min args, max args); None = unbounded.
 ARITY = {"mean": (1, 1), "var": (1, 1), "sd": (1, 1), "rms": (1, 1), "max": (1, 1),
@@ -192,9 +193,8 @@ def _jackknife(stat: str, Z: np.ndarray, groups: np.ndarray) -> tuple[np.ndarray
     _, g = np.unique(groups, return_inverse=True)
     g = g.reshape(-1)
     G = int(g.max()) + 1 if n else 0
-    q = _n_out(stat, Z)
     if G < 2:
-        return np.full(q, np.nan), G
+        return np.full(_n_out(stat, Z), np.nan), G
     mu = Z.mean(axis=0) if k else np.zeros(0)
     Zc = Z - mu
     n_g = np.bincount(g, minlength=G).astype(np.float64)
@@ -203,13 +203,25 @@ def _jackknife(stat: str, Z: np.ndarray, groups: np.ndarray) -> tuple[np.ndarray
     for a in range(k):
         for b in range(a, k):
             S_g[:, a, b] = S_g[:, b, a] = _group_sums(Zc[:, a] * Zc[:, b], g, G)
+    return _jackknife_from_sums(stat, n_g, s_g, S_g, mu)
+
+
+def _jackknife_from_sums(stat: str, n_g, s_g, S_g, shift) -> tuple[np.ndarray, int]:
+    """Delete-one-group jackknife SE from per-group sums of the columns' deviations from
+    ``shift``: counts ``n_g`` (G,), sums ``s_g`` (G, k) and cross-product sums ``S_g``
+    (G, k, k). Returns ``(se, G)``."""
+    G, k = s_g.shape
+    q = k if stat == "slope" else 1
+    if G < 2:
+        return np.full(q, np.nan), G
+    n = n_g.sum()
     n_l = n - n_g
     keep = n_l > 0
     s_l = s_g.sum(axis=0) - s_g
     S_l = S_g.sum(axis=0) - S_g
     with np.errstate(divide="ignore", invalid="ignore"):
         d = s_l / n_l[:, None]
-        m_l = mu + d
+        m_l = shift + d
         C_l = S_l / n_l[:, None, None] - d[:, :, None] * d[:, None, :]
     theta = _from_moments(stat, n_l, m_l, C_l)[keep]
     Gk = theta.shape[0]
@@ -217,6 +229,37 @@ def _jackknife(stat: str, Z: np.ndarray, groups: np.ndarray) -> tuple[np.ndarray
         return np.full(q, np.nan), G
     dev = theta - theta.mean(axis=0)
     return np.sqrt((Gk - 1) / Gk * (dev * dev).sum(axis=0)), G
+
+
+#: Statistics `compute_from_group_sums` serves (those with a form in centered moments).
+MOMENT_STATISTICS = ("mean", "var", "sd", "rms", "cov", "corr", "sum", "count", "fraction", "slope")
+
+
+def compute_from_group_sums(stat: str, n_g, s_g, S_g, shift, *, se_method: str = "jackknife"
+                            ) -> tuple[np.ndarray, np.ndarray, str, int | None]:
+    """``(values, ses, se_method, n_groups)`` of ``stat`` from per-group moment sums (see
+    `_jackknife_from_sums`), as when the rows were streamed and never held at once. The SE is the
+    delete-one-group jackknife (``jackknife``) or absent (``none``)."""
+    if stat not in MOMENT_STATISTICS:
+        raise ValueError(f"{stat} has no form in moments; pooled statistics are "
+                         f"{list(MOMENT_STATISTICS)}")
+    n_g, s_g, S_g = (np.asarray(x, dtype=np.float64) for x in (n_g, s_g, S_g))
+    shift = np.asarray(shift, dtype=np.float64)
+    k = s_g.shape[1]
+    n = float(n_g.sum())
+    if n == 0:
+        q = k if stat == "slope" else 1
+        return np.full(q, np.nan), np.full(q, np.nan), se_method, None
+    d = s_g.sum(axis=0) / n
+    C = S_g.sum(axis=0) / n - np.outer(d, d)
+    value = _from_moments(stat, np.float64(n), shift + d, C)
+    value = np.asarray(value, dtype=np.float64).reshape(-1)
+    if se_method == "none":
+        return value, np.full(value.shape, np.nan), "none", None
+    if se_method != "jackknife":
+        raise ValueError(f"a pooled statistic has se jackknife or none, got {se_method!r}")
+    se, G = _jackknife_from_sums(stat, n_g, s_g, S_g, shift)
+    return value, se, "jackknife", G
 
 
 def compute(stat: str, Z: np.ndarray, *, se_method: str, groups: np.ndarray | None = None,
