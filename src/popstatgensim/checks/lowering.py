@@ -148,7 +148,10 @@ class Lowered:
     ``(stat, argument tree)``. ``spec_paths`` are the spec paths whose values were inlined into
     unit-level expressions (the requests change with them, design 5.8). A conditional claim fitted
     per site has ``site_combine``, the site letter whose per-site coefficients the engine combines
-    within each replicate; one fitted over units and sites at once has ``pooled_sites``."""
+    within each replicate; one fitted over units and sites at once has ``pooled_sites``. A per-site
+    fit whose regressor reads both people and sites also has ``site_means`` (the per-site means of
+    the response, then of the regressor) so the engine can fall back on the across-site fit where
+    the regressor has no spread within the sites (design 5.8)."""
 
     form: str
     lhs: Any = None
@@ -167,6 +170,7 @@ class Lowered:
     spec_paths: tuple = ()
     site_combine: str | None = None
     pooled_sites: bool = False
+    site_means: list = field(default_factory=list)
 
 
 # ------------------------------------------------------------------------------------------
@@ -1038,9 +1042,16 @@ class _Lowerer:
         slope = Request({"stat": "slope", "args": [y, *regs], **opts}, on, dims, shift)
         sds = [Request({"stat": "sd", "args": [r], **opts}, on, dims, shift) for r in regs]
         scale = self._pop(product(const)) if const else ex.Num(1)
+        site_means = []
+        if site_combine is not None and not also and any(
+                self._site_letters(f) and not self._individual_letters(f) for f in factors(U)):
+            # reads people and sites: the per-site means of response and regressor give the
+            # across-site fit, used where the regressor has no spread within the sites
+            site_means = [Request({"stat": "mean", "args": [t], **opts}, on, dims, shift)
+                          for t in (y, u)]
         return {"slope": slope, "sds": sds, "regressors": regs, "scale": scale,
                 "pooled": bool(opts.get("pool")), "site_combine": site_combine,
-                "pooled_sites": pooled_sites}
+                "pooled_sites": pooled_sites, "site_means": site_means}
 
     def _within_site(self, U: ex.Node) -> bool:
         """Whether a regressor can vary among the units of one site: it reads an individual or a
@@ -1203,7 +1214,8 @@ def _conditional_lowered(lw: "_Lowerer", c: dict, level: str, relations: tuple) 
     return Lowered("conditional", slope=c["slope"], sds=c["sds"], regressors=c["regressors"],
                    scale=c["scale"], pooled=c["pooled"], leaves=lw.leaves, level=level,
                    relations=relations, spec_paths=tuple(sorted(lw.ctx.spec_paths)),
-                   site_combine=c["site_combine"], pooled_sites=c["pooled_sites"])
+                   site_combine=c["site_combine"], pooled_sites=c["pooled_sites"],
+                   site_means=c["site_means"])
 
 
 _UNIT_FOR = ("individuals", "sites", "site", "origins", "origin")

@@ -511,6 +511,7 @@ class Engine:
         self._drops: dict[str, dict] = {}           # labels without units, noted while judging
         self._origins: dict[str, int] = {}
         self._respec: dict[tuple, Check] = {}         # checks lowered again for a study's spec
+        self._site_modes: dict[str, set] = {}         # per check: which per-site fit decided (5.8)
         self._build()
 
     @property
@@ -824,8 +825,9 @@ class Engine:
                 key = ex.to_text(node)
                 if key not in chk.leaves:
                     chk.leaves[key] = self._leaf(node, chk)
-            reqs = [(lf.rid, lf.request, lf.on) for lf in (sl, *sds)]
-            chk.extra.update(conditional=True, slope=sl.rid, sds=[lf.rid for lf in sds],
+            means = [self._lowered_leaf(r, chk) for r in low.site_means]
+            reqs = [(lf.rid, lf.request, lf.on) for lf in (sl, *sds, *means)]
+            chk.extra.update(conditional=True, site_mean_leaves=means, slope=sl.rid, sds=[lf.rid for lf in sds],
                              slope_leaf=sl, sd_leaves=sds, scale=low.scale, regressors=low.regressors,
                              requests=reqs, relations=sl.relations, pooled=low.pooled,
                              site_combine=low.site_combine, pooled_sites=low.pooled_sites)
@@ -1956,7 +1958,16 @@ class Engine:
         if site is not None:
             units = {tuple(kv for kv in k if kv[0] != "coefficient"): u
                      for k, u in self._cells(self._leaf_units(slf, ms, st, chk)).items()}
-            groups, spreads = self._combine_sites(chk, groups, spreads, units, site)
+            means = None
+            if len(chk.extra.get("site_mean_leaves") or []) == 2:
+                got = []
+                for lf in chk.extra["site_mean_leaves"]:
+                    if ms.get(lf.rid) is None:
+                        raise self._missing(lf.rid, st)
+                    got.append({frozenset(k): v for k, v in
+                                self._cells(self._leaf_value(lf, ms, st, chk, finite=False)[0]).items()})
+                means = {k: (v, got[1].get(k, float("nan"))) for k, v in got[0].items()}
+            groups, spreads = self._combine_sites(chk, groups, spreads, units, site, means)
         values: dict[tuple, dict[str, float]] = {}
         ses: dict[tuple, dict[str, float]] = {}
         for rest, by in groups.items():
@@ -2015,28 +2026,44 @@ class Engine:
 
         return position
 
-    def _combine_sites(self, chk: Check, groups: dict, spreads: dict, units: dict, site: str
-                       ) -> tuple[dict, dict]:
+    def _combine_sites(self, chk: Check, groups: dict, spreads: dict, units: dict, site: str,
+                       means: dict | None = None) -> tuple[dict, dict]:
         """Per-site coefficients combined within one replicate (design 5.8, until the pooled
         request serves every claim): a coefficient's sites weighted by their number of units times
         the variance of its regressor there (which reproduces the pooled slope up to the per-site
         intercepts), the intercept by the number of units; the spreads pooled the same way. A site
         where the regressor has no spread carries no weight. Labels other than the site (origins,
-        generations) stay labels."""
+        generations) stay labels.
+
+        A regressor that reads both people and sites comes with the per-site means of the response
+        and of the regressor (``means``, keyed by the labels of a site's cell). Where the regressor
+        has spread within the sites, the within-site fits above are used; where it has none (its
+        within-site spread is zero or negligible against its values) the across-site fit is: the
+        weighted regression, over the sites, of the response's site means on the regressor's, with
+        the standard errors of that regression. Which was used is recorded for the verdict's
+        message (`_site_fit_note`)."""
         acc: dict[tuple, list] = {}
         for rest, by in groups.items():
             key = tuple(kv for kv in rest if kv[0] != site)
             n = units.get(rest, 1.0)
             n = 1.0 if not math.isfinite(n) else n
-            acc.setdefault(key, []).append((n, by, spreads[rest]))
+            mn = None if means is None else means.get(frozenset(rest))
+            acc.setdefault(key, []).append((n, by, spreads[rest], mn))
+        modes = self._site_modes.setdefault(chk.key, set())
         out_g, out_s = {}, {}
         for key, sites in acc.items():
             k_coef = len(sites[0][1])
+            if means is not None and k_coef == 2:
+                across = self._across_site_fit(sites)
+                if across is not None:
+                    modes.add("across")
+                    out_g[key], out_s[key] = across
+                    continue
             comb: dict[int, tuple[float, float]] = {}
             spread: list[float] = []
             for j in range(k_coef):
                 ws, bs, ss = [], [], []
-                for n, by, sp in sites:
+                for n, by, sp, _ in sites:
                     if j == 0:
                         w = n
                     else:
@@ -2054,17 +2081,65 @@ class Engine:
                     w = np.asarray(ws) / W
                     comb[j] = (float(np.dot(w, bs)), float(np.sqrt(np.sum((w * np.asarray(ss)) ** 2))))
             for j in range(k_coef - 1):
-                num = sum(n * sp[j] ** 2 for n, _, sp in sites if math.isfinite(sp[j]))
-                den = sum(n for n, _, sp in sites if math.isfinite(sp[j]))
+                num = sum(n * sp[j] ** 2 for n, _, sp, _ in sites if math.isfinite(sp[j]))
+                den = sum(n for n, _, sp, _ in sites if math.isfinite(sp[j]))
                 spread.append(math.sqrt(num / den) if den > 0 else float("nan"))
             if not (spread and spread[0] > 0):
                 raise _Verdict("error", f"{chk.extra['slope_leaf'].shown}: the regressor "
                                f"{chk.extra['regressors'][0]} has no spread within any site, so a "
                                "fit per site is undefined; the claim waits for the pooled request "
                                "(over=units_and_sites)")
+            modes.add("within")
             out_g[key] = comb
             out_s[key] = spread
         return out_g, out_s
+
+    #: A regressor whose pooled within-site spread is below this fraction of its largest site mean
+    #: has no spread within the sites (rounding of an exactly constant one).
+    WITHIN_SITE_SPREAD = 1e-9
+
+    @staticmethod
+    def _across_site_fit(sites: Sequence) -> tuple[dict, list] | None:
+        """The across-site fit of one label's sites when the regressor has no spread within them:
+        ``({0: (intercept, se), 1: (slope, se)}, [spread of the regressor across sites])``, or
+        ``None`` when the regressor does have spread within the sites (or the fit is undefined)."""
+        pts = [(n, mn[0], mn[1], sp[0]) for n, _, sp, mn in sites
+               if mn is not None and math.isfinite(mn[0]) and math.isfinite(mn[1])]
+        if len(pts) < 2:
+            return None
+        n = np.array([p[0] for p in pts], dtype=float)
+        y = np.array([p[1] for p in pts])
+        u = np.array([p[2] for p in pts])
+        sd = np.array([p[3] for p in pts])
+        ok = np.isfinite(sd)
+        within = math.sqrt(float(np.sum(n[ok] * sd[ok] ** 2) / np.sum(n[ok]))) if ok.any() else 0.0
+        if within > Engine.WITHIN_SITE_SPREAD * float(np.max(np.abs(u))):
+            return None
+        W = float(n.sum())
+        ub, yb = float(n @ u) / W, float(n @ y) / W
+        suu = float(n @ (u - ub) ** 2)
+        if suu <= 0:
+            return None
+        b1 = float(n @ ((u - ub) * (y - yb))) / suu
+        b0 = yb - b1 * ub
+        if len(pts) < 3:
+            raise _Verdict("error", "the regressor has no spread within the sites and fewer than three "
+                           "sites remain, so the across-site fit has no standard error")
+        s2 = float(n @ (y - b0 - b1 * u) ** 2) / (len(pts) - 2)
+        return ({0: (b0, math.sqrt(s2 * (1.0 / W + ub ** 2 / suu))), 1: (b1, math.sqrt(s2 / suu))},
+                [math.sqrt(suu / W)])
+
+    def _site_fit_note(self, chk: Check) -> str:
+        """Which per-site fit judged a conditional claim whose regressor reads people and sites."""
+        modes = self._site_modes.get(chk.key) or set()
+        reg = chk.extra["regressors"][0]
+        parts = []
+        if "within" in modes:
+            parts.append(f"the regressor {reg} has spread within the sites: within-site fits combined")
+        if "across" in modes:
+            parts.append(f"the regressor {reg} has no spread within the sites: the across-site fit of "
+                         "the per-site means")
+        return "; ".join(parts)
 
     def _judge_coefficient_cells(self, chk: Check, per_rep: list[dict], ses_rep: list[dict],
                                  used: Sequence[_Run], note: str, df: int | None = None) -> dict:
@@ -2125,6 +2200,7 @@ class Engine:
         return res
 
     def _judge_conditional(self, chk: Check, studies: Sequence[_Run]) -> dict:
+        self._site_modes.pop(chk.key, None)
         per_rep, ses_rep, used = [], [], []
         for st in studies:
             v, s = self._conditional_cells(chk, st)
@@ -2136,6 +2212,8 @@ class Engine:
                 "extra regressors, standardized, against 0"
                 + (" (one regression over the pairs of all the set's relations)"
                    if chk.extra.get("pooled") else ""))
+        if chk.extra.get("site_mean_leaves") and self._site_modes.get(chk.key):
+            note += "; " + self._site_fit_note(chk)
         return self._judge_coefficient_cells(chk, per_rep, ses_rep, used, note)
 
     #: Relative floating-point tolerance of an identity over units claimed with `=` (design 5.8:
@@ -2208,6 +2286,7 @@ class Engine:
         groups = self._draws_of(chk, studies)
         n_pop = len(groups)
         if chk.extra.get("conditional"):
+            self._site_modes.pop(chk.key, None)
             per_pop, ses_pop, used = [], [], []
             for r, runs in sorted(groups.items()):
                 cells = [self._conditional_cells(chk, run)[0] for run in runs]
@@ -2226,6 +2305,8 @@ class Engine:
                     f"draw and the coefficients averaged over the draws of each population ("
                     + (f"one population: its {len(per_pop)} draws are the replicates)" if n_pop == 1
                        else f"{n_pop} populations are the replicates)"))
+            if chk.extra.get("site_mean_leaves") and self._site_modes.get(chk.key):
+                note += "; " + self._site_fit_note(chk)
             return self._judge_coefficient_cells(chk, per_pop, ses_pop, used, note)
         if chk.per_draw:
             return self._judge_against_expectation(chk, groups)

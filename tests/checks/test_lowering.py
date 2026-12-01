@@ -830,3 +830,84 @@ def test_v_a_against_its_expectation_at_a_cv_of_0_109_is_judged_against_the_appr
     assert result(run(p, world)[1], "en").verdict.value == "inconclusive"
     p["items"][0]["tolerance"] = {"rel": 0.5}
     assert result(run(p, world)[1], "en").verdict.value == "holds"
+
+
+# -- a regressor that reads both people and sites (design 5.8) -------------------------------------------
+
+def fhat_claim():
+    """E[x_u^2 | f_hat[u]] = 1/2 p_k q_k (1 - f_hat[u]) per origin and site: the regressor mixes a
+    site factor (p_k q_k) with a person's variable."""
+    lhs = stat("var", S("x_allele", u="u", i="i", k="k"), given=[S("f_hat", i="u(i)")])
+    rhs = mul(num(0.5), S("p", k="k"), S("q", k="k"), add(num(1), ex.Op("neg", (S("f_hat", i="u(i)"),))))
+    return claim("fh", 1, lhs, rhs, for_={"u": "origins", "i": "individuals", "k": "sites"})
+
+
+def fhat_world(within_sd, slope=0.5, ybar_factor=1.0, n_sites=4):
+    """``within_sd`` is the regressor's spread inside every site (0: it has none); the site means of
+    the regressor are spread across sites, and the response's means are ``ybar_factor`` times the
+    claimed 0.5 * mean regressor."""
+    ubar = [0.10, 0.15, 0.20, 0.24][:n_sites]
+
+    def fn(text, on, spec, rng):
+        labels, values = [], []
+        if text.startswith("slope("):
+            for o in "mp":
+                role = "mother" if o == "m" else "father"
+                for s in range(n_sites):
+                    labels += [[o, s, "intercept"], [o, s, f"p * q * (1 - f_hat[{role}])"]]
+                    values += [0.0, slope if within_sd else float("nan")]
+            return {"value": values, "se": [1e-3] * len(values), "se_method": "analytic",
+                    "n_units": [100] * len(values),
+                    "index": {"name": ["origin", "site", "coefficient"], "labels": labels}}
+        for o in "mp":
+            for s in range(n_sites):
+                labels.append([o, s])
+                if text.startswith("sd("):
+                    values.append(within_sd)
+                elif text.startswith("mean(x_u"):
+                    values.append(0.5 * ybar_factor * ubar[s] + rng.normal(0, 1e-5))
+                else:
+                    assert text.startswith("mean(p * q"), text
+                    values.append(ubar[s])
+        return {"value": values, "se": [0.0] * len(values), "se_method": "analytic",
+                "index": {"name": ["origin", "site"], "labels": labels}}
+    return fn
+
+
+def test_a_regressor_that_reads_people_and_sites_also_requests_the_per_site_means():
+    eng = E.Engine(plan([fhat_claim()]), "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None
+    texts_ = {qformat(q) for _, q, _ in chk.requests()}
+    assert {"slope(x_u ** 2 ~ p * q * (1 - f_hat[u]); by=site)", "sd(p * q * (1 - f_hat[u]); by=site)",
+            "mean(x_u ** 2; by=site)", "mean(p * q * (1 - f_hat[u]); by=site)"} <= texts_
+    # a regressor made of people alone has no site factor: no site means
+    c = r8_claim()
+    chk = next(ck for ck, _ in E.Engine(plan([c]), "toy").claim_runs)
+    assert not chk.extra["site_mean_leaves"]
+
+
+def test_the_within_site_fit_is_used_where_the_regressor_has_spread_within_sites_and_says_so():
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.05))
+    rec = result(res, "fh")
+    assert rec.verdict.value == "holds", rec.messages
+    assert any("has spread within the sites: within-site fits combined" in m for m in rec.messages)
+    assert not any("across-site" in m for m in rec.messages)
+    # the within-site slopes are off by 30% while the site means agree with the claim: within decides
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.05, slope=0.65))
+    assert result(res, "fh").verdict.value == "violated"
+
+
+def test_the_across_site_fit_of_the_site_means_is_used_where_the_regressor_has_no_spread_within_sites():
+    """With f_hat zero everywhere the regressor is p_k q_k alone: every per-site fit is singular, so
+    the judge fits the per-site means across sites, and says it did."""
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.0))
+    rec = result(res, "fh")
+    assert rec.verdict.value == "holds", rec.messages
+    assert any("no spread within the sites: the across-site fit of the per-site means" in m
+               for m in rec.messages)
+    assert not any("within-site fits combined" in m for m in rec.messages)
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.0, ybar_factor=0.7))
+    assert result(res, "fh").verdict.value == "violated"
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.0, n_sites=2))
+    assert result(res, "fh").verdict.value == "error"
