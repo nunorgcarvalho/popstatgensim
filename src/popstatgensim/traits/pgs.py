@@ -7,7 +7,7 @@ give as weights, from the simulator's true effects: the alpha's ``simulate_PGS_w
 Model. On the standardized scale (genotypes ``(x - 2 p0) / sqrt(2 p0 (1 - p0))`` at the
 reference frequencies, phenotype in units of its standard deviation) the estimated effect of
 site ``j`` is ``beta_j + e_j``, ``e_j ~ N(0, V_e)`` independent, with ``beta_j`` the true
-standardized effect of the trait's ``A_total`` (0 at non-causal sites). With ``m`` independent
+standardized effect of the trait's ``g`` (0 at non-causal sites). With ``m`` independent
 sites, a GWAS of ``n`` individuals has ``V_e = 1 / n``; a score whose expected squared
 correlation with the phenotype is ``r2`` needs
 
@@ -44,7 +44,7 @@ def simulate_pgs_weights(truth, trait: str | None = None, *, r2: float | None = 
     ----------
     truth : traits.Truth
         From ``pop.truth(...)`` or ``cohort.truth(...)``: supplies the true per-allele effects of
-        ``A_total`` (``truth.effects_A``), the reference frequencies ``p0`` and ``Var(y)`` of
+        ``g`` (``truth.effects_A``), the reference frequencies ``p0`` and ``Var(y)`` of
         the individuals it describes.
     trait : str, optional
         Default: the truth's only trait.
@@ -55,7 +55,7 @@ def simulate_pgs_weights(truth, trait: str | None = None, *, r2: float | None = 
         GWAS sample size (``V_e = 1 / n``).
     sites : None, "causal" or global site indices
         Sites of the score: default every site polymorphic at ``p0`` (as the alpha's, which
-        scored every variant); ``"causal"`` only ``A_total``'s causal sites.
+        scored every variant); ``"causal"`` only ``g``'s causal sites.
     m : float, optional
         Number of independent sites in the formula (default the number of score sites).
     h2 : float, optional

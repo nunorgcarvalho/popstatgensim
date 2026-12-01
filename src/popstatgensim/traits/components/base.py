@@ -39,7 +39,7 @@ _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]*$")
 #: Name under which a linked trait's latent value (the sum of its components) is stored.
 LIABILITY = "liability"
 #: Component names the engine and the truth report use themselves.
-RESERVED_NAMES = (LIABILITY, "A_total", "D_total", "y")
+RESERVED_NAMES = (LIABILITY, "g", "e", "D_total", "y")
 
 
 def check_name(name: str, what: str) -> str:

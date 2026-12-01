@@ -144,7 +144,7 @@ def test_relative_correlations_match_path_tracing_near_equilibrium():
                                            offspring=psg.Offspring.poisson()), seed=30)
     pop.run(12)
     rc = pop.cohort(generations=[-3, -2, -1]).relative_covariance(
-        "y", ["spouses", "parent_offspring", "full_siblings", "grandparent_grandchild",
+        "y", ["mates", "parent_offspring", "full_siblings", "grandparent_grandchild",
               "avuncular", "first_cousins"])
     for row in rc.rows:
         assert row["n_pairs"] > 1000

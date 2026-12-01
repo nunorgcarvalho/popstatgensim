@@ -5,10 +5,10 @@ Every trait has effects on every site (all causal variants are genotyped), so a 
 right kernel and the only biases left are the ones each scenario introduces.
 
 1. Random mating: ``y = A + E``, ``h2 = 0.5``, one generation after independent founders.
-   Expected unbiased for ``h2 = Var(A_total) / Var(y)``.
+   Expected unbiased for ``h2 = Var(g) / Var(y)``.
 2. Assortative mating: the same trait after ``AM_GEN`` generations of phenotypic assortment
    (``r = 0.5``). Theory: AM adds positive LD between trait-increasing alleles, so
-   ``Var(A_total)`` exceeds the genic variance ``sum 2 p q b^2``; GREML's model (independent
+   ``Var(g)`` exceeds the genic variance ``sum 2 p q b^2``; GREML's model (independent
    per-SNP effects, a GRM that averages over sites) does not see the LD contribution in full.
    Reported against both the total ``h2`` and the genic share ``genic V_A / V_Y``, with no
    direction asserted, for the whole generation (which contains full siblings, whose genetic
@@ -126,7 +126,7 @@ def main():
     reps = [rep_random(size, args.seed + k, args.threads) for k in range(args.reps)]
     t = "1. random mating: GREML h2 (SNP GRM, all causal sites genotyped)"
     p, m, se = paired([r["h2"] for r in reps], [r["h2_snp"] for r in reps])
-    checks.append(Check(t, "h2[snp] vs h2 = Var(A_total)/Var(y)", p, m, se,
+    checks.append(Check(t, "h2[snp] vs h2 = Var(g)/Var(y)", p, m, se,
                         note=f"mean GREML SE {np.mean([r['se'] for r in reps]):.3f}"))
     p, m, se = paired([r["h2_genic"] for r in reps], [r["h2_snp"] for r in reps])
     checks.append(Check(t, "h2[snp] vs genic share", p, m, se))
@@ -137,7 +137,7 @@ def main():
     reps = [rep_random(size, args.seed + 100 + k, args.threads, am=True) for k in range(args.reps)]
     t = f"2. assortative mating (r=0.5, {size['am_gen']} generations): GREML h2"
     p, m, se = paired([r["h2"] for r in reps], [r["h2_snp"] for r in reps])
-    checks.append(Check(t, "h2[snp] vs h2 = Var(A_total)/Var(y)", p, m, se, kind="bias", direction=0))
+    checks.append(Check(t, "h2[snp] vs h2 = Var(g)/Var(y)", p, m, se, kind="bias", direction=0))
     p, m, se = paired([r["h2_genic"] for r in reps], [r["h2_snp"] for r in reps])
     checks.append(Check(t, "h2[snp] vs genic share", p, m, se, kind="bias", direction=0))
     p, m, se = paired([r["h2_one"] for r in reps], [r["h2_snp_one"] for r in reps])

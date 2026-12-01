@@ -35,7 +35,7 @@ def test_exact_weights_at_r2_equal_h2(pop):
     full[w.site] = w.weights
     np.testing.assert_allclose(full[s], b, rtol=1e-12)
     assert np.count_nonzero(full) == s.size
-    # the score is A_total up to a constant (A_total = sum b (x - 2 p0))
+    # the score is g up to a constant (g = sum b (x - 2 p0))
     c = pop.cohort()
     score = w.score(c)
     a = c.phenotype("y", "A")

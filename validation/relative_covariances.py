@@ -10,8 +10,8 @@ equilibrium; the cohort is the last three generations.
 Theory: the path-product formula with proband corrections (writeup ``eq:path-product``,
 ``eq:proband-correction``) at the measured ``V_A``, ``V_Y``, pooled ``rho_y`` and ``rho_g``
 (`cohort.relative_covariance` defaults), for the phenotype ``y`` and the additive value
-``A_total``. Under random mating the spouse row's prediction ``V_A rho_y^2 / rho_g`` is a
-ratio of two sampling noises, so there the spouse prediction is set to its random-mating value
+``g``. Under random mating the mate row's prediction ``V_A rho_y^2 / rho_g`` is a
+ratio of two sampling noises, so there the mate prediction is set to its random-mating value
 0.
 
 Measured: the correlation of each class among the cohort's pairs (double-entry for symmetric
@@ -29,7 +29,7 @@ from _common import Check, finish, paired, parse_args, set_threads
 
 SIZES = {"toy": dict(n=2000, m=300, generations=4),
          "full": dict(n=20000, m=1000, generations=12)}
-KINDS = ["spouses", "parent_offspring", "full_siblings", "half_siblings",
+KINDS = ["mates", "parent_offspring", "full_siblings", "half_siblings",
          "grandparent_grandchild", "avuncular", "first_cousins"]
 SCENARIOS = [("random, monogamous", 0.0, False), ("random, UK presets", 0.0, True),
              ("AM r=0.5, monogamous", 0.5, False), ("AM r=0.5, UK presets", 0.5, True)]
@@ -58,7 +58,7 @@ def one_replicate(r, uk, size, seed):
     out = {}
     for row in rc.rows:
         pred = row["pred_corr"]
-        if row["kind"] == "spouses" and r == 0.0:
+        if row["kind"] == "mates" and r == 0.0:
             pred = 0.0
         out[(row["kind"], row["value"])] = (pred, row["corr"], row["n_pairs"])
     return out, rc

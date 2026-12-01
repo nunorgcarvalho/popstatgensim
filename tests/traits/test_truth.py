@@ -61,12 +61,14 @@ def test_moments_and_shares(evaluated):
     t = real.truth(pop.values)                                       # default: latest generation
     ind = last(pop)
     assert t.n == N0 and t.generations == [2] and t.traits == ["edu", "dis", "income"]
-    cols = np.column_stack([val(pop, lab, ind) if not lab.endswith("A_total") else
+    cols = np.column_stack([val(pop, lab, ind) if not lab.endswith((".g", ".e")) else
                             np.zeros(N0) for lab in t.labels])
     for i, lab in enumerate(t.labels):
-        if not lab.endswith("A_total"):
+        if not lab.endswith((".g", ".e")):
             assert np.isclose(t.var[lab], np.var(cols[:, i]))
             assert np.isclose(t.mean[lab], cols[:, i].mean())
+    e_edu = sum(val(pop, f"edu.{c}", ind) for c in ("VT", "C_sibship", "E"))
+    assert np.isclose(t.var["edu.e"], np.var(e_edu))
     i, j = t.labels.index("edu.A"), t.labels.index("edu.VT")
     assert np.isclose(t.cov[i, j], np.cov(cols[:, i], cols[:, j], ddof=0)[0, 1])
     assert np.isclose(t.covariance("edu.A", "edu.VT"), t.cov[i, j])
@@ -91,10 +93,10 @@ def test_h2_follows_causal_paths(evaluated):
     a_inc = val(pop, "income.A", ind)
     a_dis = val(pop, "dis.A", ind)
     # income: own A + 0.3 x edu's additive value + 0.2 x dis's (via the liability; the 0/1 y adds none)
-    a_total = a_inc + 0.3 * a_edu + 0.2 * a_dis
-    assert np.isclose(t.var_A["income"], np.var(a_total))
-    assert np.isclose(t.covariance("income.A_total", "income.A_total"), np.var(a_total))
-    assert np.isclose(t.h2["income"], np.var(a_total) / t.var_latent["income"])
+    g_total = a_inc + 0.3 * a_edu + 0.2 * a_dis
+    assert np.isclose(t.var_A["income"], np.var(g_total))
+    assert np.isclose(t.covariance("income.g", "income.g"), np.var(g_total))
+    assert np.isclose(t.h2["income"], np.var(g_total) / t.var_latent["income"])
     assert np.isclose(t.h2_direct["income"], np.var(a_inc) / t.var_latent["income"])
     assert np.isclose(t.var_A_direct["edu"], np.var(a_edu)) and np.isclose(t.var_A["edu"], np.var(a_edu))
     d = val(pop, "edu.D", ind)
@@ -157,21 +159,21 @@ def test_relative_correlations(evaluated):
     ped = pop.pedigree()
     ind = np.arange(N0, pop.table.n)                                 # generations 1 and 2
     t = real.truth(pop.values, individuals=ind, pedigree=ped,
-                   relatives=("full_siblings", "spouses", "parent_offspring"))
-    from popstatgensim.population.relatives import enumerate_class
+                   relatives=("full_siblings", "mates", "parent_offspring"))
+    from popstatgensim.population.relations import enumerate_relation
 
     y = pop.values.get("edu")
-    sibs = enumerate_class(ped, "full_siblings", ind)
+    sibs = enumerate_relation(ped, "full_siblings", ind)
     a, b = y[sibs[:, 0]], y[sibs[:, 1]]
     want = np.corrcoef(np.r_[a, b], np.r_[b, a])[0, 1]                 # double entry
     assert t.n_pairs["full_siblings"] == sibs.shape[0] > 0
     assert np.isclose(t.relatives["full_siblings"]["edu"], want)
-    po = enumerate_class(ped, "parent_offspring", ind)
+    po = enumerate_relation(ped, "parent_offspring", ind)
     assert np.isclose(t.relatives["parent_offspring"]["edu"], np.corrcoef(y[po[:, 0]], y[po[:, 1]])[0, 1])
-    assert t.n_pairs["spouses"] == N0 // 2                               # generation-1 couples
-    assert -1 <= t.relatives["spouses"]["edu.A"] <= 1
+    assert t.n_pairs["mates"] == N0 // 2                               # generation-1 couples
+    assert -1 <= t.relatives["mates"]["edu.A"] <= 1
     with pytest.raises(ValueError, match="needs pedigree"):
-        real.truth(pop.values, relatives=("spouses",))
+        real.truth(pop.values, relatives=("mates",))
 
 
 def test_to_dict_is_strict_json(evaluated):

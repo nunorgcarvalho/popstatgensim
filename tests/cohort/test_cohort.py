@@ -9,7 +9,7 @@ from helpers.populations import falconer_available, rich_arch, simple_arch, smal
 import popstatgensim as psg
 from popstatgensim.cohort import Cohort, GenotypeView, gwas, rdr_grms
 from popstatgensim.core.errors import MissingDataError
-from popstatgensim.population.relatives import enumerate_class
+from popstatgensim.population.relations import enumerate_relation
 
 
 @pytest.fixture(scope="module")
@@ -80,9 +80,9 @@ def test_selection(pop):
 
 def test_pairs_are_positions_of_the_class(pop):
     c = pop.cohort(generations=[-2, -1])
-    for kind in ("full_siblings", "parent_offspring", "spouses", "first_cousins"):
+    for kind in ("full_siblings", "parent_offspring", "mates", "first_cousins"):
         pos = c.pairs(kind)
-        glob = enumerate_class(pop.pedigree, kind, c.idx)
+        glob = enumerate_relation(pop.pedigree, kind, c.idx)
         np.testing.assert_array_equal(c.idx[pos], glob)
     assert c.pairs("parent_offspring").shape[0] == 2 * 300
 
@@ -253,7 +253,7 @@ def test_truth_of_a_cohort(pop):
     assert t.n == 100 and set(t.traits) == {"edu", "income"}
     t2 = pop.truth(c.idx)
     assert t.h2 == t2.h2
-    assert "spouses" in c.truth("edu", relatives=["spouses"]).relatives
+    assert "mates" in c.truth("edu", relatives=["mates"]).relatives
 
 
 def test_cohort_of_a_population_without_traits():

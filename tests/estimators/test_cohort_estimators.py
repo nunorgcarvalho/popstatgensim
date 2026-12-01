@@ -62,7 +62,7 @@ def test_truth_rules(pop):
     vy = T.var_y["z"]
     assert z["var[o]"] == pytest.approx(T.var_A["z"])
     assert z["var[p]"] == pytest.approx(T.var["z.A_par"])
-    assert z["var[op]"] == pytest.approx(2 * T.covariance("z.A_total", "z.A_par"))
+    assert z["var[op]"] == pytest.approx(2 * T.covariance("z.g", "z.A_par"))
     assert z["h2[p]"] == pytest.approx(z["var[p]"] / vy)
     y = cohort_truth(c, "y", ("rdr",), ["o", "p", "op"])
     assert y["var[p]"] == 0.0 and y["var[op]"] == 0.0

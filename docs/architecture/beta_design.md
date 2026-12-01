@@ -548,7 +548,7 @@ and derived ratios (each variance share, `Var(A)/Var(y)`, the correlation betwee
 any class of relatives). Returned as a plain `Truth` record with `to_dict()`.
 
 As implemented, the common questions are one attribute away (pair keys in either order):
-`t.h2[trait]` = Var(A_total)/Var(latent), where A_total is the additive value of the individual's
+`t.h2[trait]` = Var(g)/Var(latent), where g is the additive value of the individual's
 own genotype (the trait's `Additive` components plus `coef` × the additive value of every `Causal`
 source, recursively; parental genetic and transmission components are indirect and excluded);
 `t.h2_direct`, `t.H2` (adds dominance); `t.var_A_direct`; `t.genic["trait.A"]` at `p0` (and at
@@ -733,7 +733,7 @@ class Cohort:
     def subset(self, which) / sample(self, n, rng=None) / where(self, mask)
     def ascertain(self, prob, rng=None) -> "Cohort"        # prob: (n,) selection probabilities or a callable of the cohort
     def unrelated(self, max_kinship=0.05) -> "Cohort"      # by pedigree kinship
-    def pairs(self, kind) -> np.ndarray                    # (n_pairs, 2) positions in the cohort; kinds as in population/relatives.py
+    def pairs(self, kind) -> np.ndarray                    # (n_pairs, 2) positions in the cohort; kinds as in population/relations.py
     def with_parents(self) -> tuple["Cohort", np.ndarray, np.ndarray]   # trio designs
     def truth(self, trait=None) -> Truth
 
@@ -800,22 +800,22 @@ As implemented (wave 3c, measurement and family tools; plain records with `to_di
 and a readable `str()`):
 
 - `cohort/measure.py`: `mate_correlations(pop, trait, generation=-1 | individuals=...,
-  values=("y", "A_total"))` per matching round and pooled (from `Unions`, childless unions
+  values=("y", "g"))` per matching round and pooled (from `Unions`, childless unions
   included); `segregation_variance` = `Var(g_o - (g_m + g_f)/2)`; `am_quantities` (the alpha's
-  `measure_am_quantities`: `V_A = Var(A_total)`, `V_Y`, `h2`, `V_E = Var(y - A_total)`,
+  `measure_am_quantities`: `V_A = Var(g)`, `V_Y`, `h2`, `V_E = Var(y - g)`,
   `h2_cov_free`, `corr_g_e`, mate `rho_y`/`rho_g` of the mating that produced the generation,
   `var_seg`, parent moments, genic `V_A` at `p0` and at current frequencies, `M_e`,
   `sum_beta2_a` from the maternal-paternal allele covariance at the causal sites, drift against
   `p0`); `compare_to_theory(measured, base=...)` (seven `theory.am` equations, including the
   exact forms, at measured inputs); `compare_trajectory` (against `am_trajectory`); and
-  `relative_covariance(cohort, trait, kinds, values=("y", "A_total"), theory=None)`: per class,
+  `relative_covariance(cohort, trait, kinds, values=("y", "g"), theory=None)`: per class,
   pairs, simulated covariance and correlation (double-entry for symmetric classes) next to
   `theory.relatives.predicted_cov` at measured `V_A`, `V_Y`, `rho_y`, `rho_g` (class signatures
-  in `CLASS_SIGNATURES`): pooled over the cohort for every class but spouses, whose inputs come
-  from the spouses' own generation and matings (`inputs["spouses"]`; pooled inputs biased that
+  in `CLASS_SIGNATURES`): pooled over the cohort for every class but mates, whose inputs come
+  from the mates' own generation and matings (`inputs["mates"]`; pooled inputs biased that
   row's predicted-to-measured ratio to about 1.04, `docs/validation_report.md` section 3);
   `inputs["generations"]` and the printed header say which generations each input was measured
-  on. Value labels are `"y"`, `"A_total"`, component names, or
+  on. Value labels are `"y"`, `"g"`, component names, or
   `"trait.component"`. Every genetic quantity is on the trait's own scale (fixed per-allele
   effects, centered on `p0`); standardized effects use `p0`.
 - `cohort/impute.py`: `impute_parental(cohort, "sibs" | "freq" | "pcs" | callable)` returns
@@ -824,7 +824,7 @@ and a readable `str()`):
 - `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms")`, the alpha's
   `get_DGRM`: the assortative-mating *disequilibrium* relationship matrix (not dominance), from
   the in-sample binomially standardized GRM.
-- `traits.Truth` gains `effects_A[trait] = (sites, b)` (per-allele effects of `A_total`) and
+- `traits.Truth` gains `effects_A[trait] = (sites, b)` (per-allele effects of `g`) and
   `p0`; `traits/pgs.py: simulate_pgs_weights(truth, trait, r2= | n=)` returns a
   `PolygenicScore` of noisy per-allele weights (Daetwyler, genic `h2`).
 - `Cohort` forwards: `relative_covariance`, `mate_correlations`, `segregation_variance`,
@@ -895,7 +895,7 @@ PolygenicScore:  site (m,), weights (m,) per allele, method, info
 he(y, grms, *, covariates=None) -> EstimateResult         # Haseman-Elston regression (falconer.he.fit)
 eo_am(cohort_or_view, weights, *, adjust_pcs=0, even_against_odd=True, trait=None) -> EstimateResult
     # wave 3c: even/odd-chromosome PGS correlation ("theta"); chromosome number = index + 1,
-    # every site its own chromosome on an unlinked map; truth "theta" = Corr of A_total's parts
+    # every site its own chromosome on an unlinked map; truth "theta" = Corr of g's parts
 ```
 
 Conventions the wrappers enforce (each is tested against a direct computation):
@@ -946,11 +946,11 @@ pedigree kinship tracing `depth=` generations of ancestry above the cohort's ear
 default 3, which captures every relationship of kinship >= 1/64; relatedness through older
 ancestors is treated as zero, so the matrix stays sparse in deep pedigrees), `"rdr"` (labels `o`, `p`, `op`; restricted to members with parents, which
 then applies to every matrix, with a message). `truth=None` fills only unambiguous truths, for a
-trait without a link: one of snp/ibd/pedigree alone gives `var[<label>] = Var(A_total)` and
-`h2[<label>] = h2 = Var(A_total)/Var(y)` (whatever else the trait has: the gap is the bias under
-study); several give only `h2`; `rdr` alone gives `var[o] = Var(A_total)` and, when every parental
+trait without a link: one of snp/ibd/pedigree alone gives `var[<label>] = Var(g)` and
+`h2[<label>] = h2 = Var(g)/Var(y)` (whatever else the trait has: the gap is the bias under
+study); several give only `h2`; `rdr` alone gives `var[o] = Var(g)` and, when every parental
 effect is a `ParentalGenetic` on both parents (no `Transmission`), `var[p] = Var(P)`,
-`var[op] = 2 Cov(A_total, P)`, each also as `h2[<label>]`. `var_e` is never filled.
+`var[op] = 2 Cov(g, P)`, each also as `h2[<label>]`. `var_e` is never filled.
 `truth=False` omits the truth; a dict is used as given. Rules in `estimators/_cohort.py`.
 
 Public API (`popstatgensim/__init__.py`): names load lazily on first use (PEP 562), so

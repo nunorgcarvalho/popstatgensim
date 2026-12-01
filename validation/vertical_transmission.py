@@ -17,12 +17,12 @@ independent) and Mendelian segregation give, for the parents' mean,
 and, for the mother only, ``Var(VT) = b^2 V_t``, ``Cov(A, VT) = b C_t / 2``,
 ``V_{t+1} = V_A + V_E + b^2 V_t + b C_t``, ``Cov(y_o, y_mother) = C_t / 2 + b V_t``; with
 ``C_0 = V_A``, ``V_0 = V_A + V_E``. The recursion is run with each generation's measured
-``V_A = Var(A_total)`` and ``V_E = Var(E)`` (constant in expectation under random mating, but the
+``V_A = Var(g)`` and ``V_E = Var(E)`` (constant in expectation under random mating, but the
 founders' realized ``V_A`` carries chance LD between causal sites that free recombination
 halves every generation), while ``V_t`` and ``C_t`` are propagated by the recursion alone. Fixed points:
 ``C* = V_A / (1 - b/2)`` and ``V* = (V_A + V_E + b C*) / (1 - b^2/2)`` (parents' mean).
 
-Measured: per generation, ``Var(y)``, ``Var(VT)``, ``Cov(A_total, y)`` and the mother-offspring
+Measured: per generation, ``Var(y)``, ``Var(VT)``, ``Cov(g, y)`` and the mother-offspring
 covariance; SE = replicate SD of (measured - predicted) / sqrt(R).
 """
 
@@ -69,7 +69,7 @@ def one_replicate(relation, b, size, seed):
     VA, VE = [], []
     for g in range(pop.n_generations):
         idx = M._generation_idx(pop, g)
-        A, y, vt = vals.get("A_total", idx), vals.get("y", idx), vals.get(vt_name, idx)
+        A, y, vt = vals.get("g", idx), vals.get("y", idx), vals.get(vt_name, idx)
         meas["V_y"].append(float(np.var(y)))
         meas["C_Ay"].append(float(np.cov(A, y, ddof=0)[0, 1]))
         meas["V_VT"].append(float(np.var(vt)))

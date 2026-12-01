@@ -19,9 +19,11 @@ they are what makes the classes well defined under non-monogamy:
 =============================  =========================================================  ===========
 class                          definition                                                 pair order
 =============================  =========================================================  ===========
-``spouses``                    the two members of a mating (childless matings included    (lo, hi)
+``mates``                      the two members of a mating (childless matings included    (lo, hi)
                                when the pedigree was given them)
 ``parent_offspring``           one is a parent of the other                               (parent, child)
+``mother_offspring``           one is the mother of the other                             (mother, child)
+``father_offspring``           one is the father of the other                             (father, child)
 ``grandparent_grandchild``     one is a parent of a parent of the other                   (gp, gc)
 ``full_siblings``              same mother and same father (both known); i.e. children   (lo, hi)
                                of the same couple, whatever union records they came from
@@ -37,13 +39,15 @@ class                          definition                                       
 ``half_first_cousins``         ... are half siblings                                      (lo, hi)
 ``first_cousins_once_removed`` a parent of ``a`` and a grandparent of ``b`` are full sibs (older, younger)
 ``second_cousins``             a grandparent of each are full siblings                    (lo, hi)
-``parents_of_spouses``         ``a`` is a parent of ``i``, ``b`` of ``j``, ``i -- j`` mated (lo, hi)
+``parents_of_mates``           ``a`` is a parent of ``i``, ``b`` of ``j``, ``i -- j`` mated (lo, hi)
 =============================  =========================================================  ===========
 
 General collateral classes are :func:`collateral` (an ancestor of ``a`` at ``up_a`` meioses
 and one of ``b`` at ``up_b`` are full or half siblings); any single-mating-chain path
-structure is :func:`enumerate_paths`; and :func:`enumerate_class` accepts a class name, an
-alpha class name, or a :class:`~popstatgensim.theory.relatives.PathSignature`.
+structure is :func:`enumerate_paths`. The registry of named relations, with roles, symmetry and
+path signatures, and :func:`~popstatgensim.population.relations.enumerate_relation` (which accepts
+a name or a :class:`~popstatgensim.theory.relatives.PathSignature`) live in
+:mod:`popstatgensim.population.relations`.
 
 Classes are not exclusive: a pair is listed in every class whose structure joins it. In an
 inbred or tightly looped pedigree a pair can, for example, be both half siblings and first
@@ -55,18 +59,16 @@ always the closer one.
 
 from __future__ import annotations
 
-from collections.abc import Callable
-
 import numpy as np
 
 from ..theory.relatives import PathSignature
 from .pedigree import Pedigree, _expand_csr, _rows_distinct
 
 __all__ = [
-    "CLASS_SPECS",
-    "ALPHA_CLASS_NAMES",
-    "spouses",
+    "mates",
     "parent_offspring",
+    "mother_offspring",
+    "father_offspring",
     "grandparent_grandchild",
     "lineal",
     "full_siblings",
@@ -81,9 +83,8 @@ __all__ = [
     "half_first_cousins",
     "first_cousins_once_removed",
     "second_cousins",
-    "parents_of_spouses",
+    "parents_of_mates",
     "enumerate_paths",
-    "enumerate_class",
 ]
 
 _EMPTY = np.zeros((0, 2), dtype=np.int64)
@@ -179,7 +180,7 @@ def _is_lineal(ped: Pedigree, a: np.ndarray, b: np.ndarray, max_depth: int = 8) 
 
 # -- direct classes ----------------------------------------------------------------------
 
-def spouses(ped: Pedigree, individuals=None) -> np.ndarray:
+def mates(ped: Pedigree, individuals=None) -> np.ndarray:
     """Pairs that mated, as ``(lo, hi)``. See the module docstring."""
     _, mask = _members(ped, individuals)
     e = ped.mate_edges
@@ -190,6 +191,23 @@ def spouses(ped: Pedigree, individuals=None) -> np.ndarray:
 def parent_offspring(ped: Pedigree, individuals=None) -> np.ndarray:
     """``(parent, child)`` pairs."""
     return lineal(ped, 1, individuals)
+
+
+def _one_parent(ped: Pedigree, parent: np.ndarray, individuals) -> np.ndarray:
+    _, mask = _members(ped, individuals)
+    child = np.flatnonzero((parent >= 0) & mask)
+    keep = mask[parent[child]]
+    return _finish(parent[child][keep], child[keep], symmetric=False)
+
+
+def mother_offspring(ped: Pedigree, individuals=None) -> np.ndarray:
+    """``(mother, child)`` pairs."""
+    return _one_parent(ped, ped.mother, individuals)
+
+
+def father_offspring(ped: Pedigree, individuals=None) -> np.ndarray:
+    """``(father, child)`` pairs."""
+    return _one_parent(ped, ped.father, individuals)
 
 
 def grandparent_grandchild(ped: Pedigree, individuals=None) -> np.ndarray:
@@ -434,106 +452,6 @@ def step_siblings(ped: Pedigree, individuals=None) -> np.ndarray:
     return enumerate_paths(ped, 1, 1, 3, individuals)
 
 
-def parents_of_spouses(ped: Pedigree, individuals=None) -> np.ndarray:
+def parents_of_mates(ped: Pedigree, individuals=None) -> np.ndarray:
     """``a`` is a parent of ``i``, ``b`` a parent of ``j``, and ``i`` and ``j`` mated."""
     return enumerate_paths(ped, -1, -1, 1, individuals)
-
-
-# -- dispatch -----------------------------------------------------------------------------
-
-#: Named classes, each a function ``(pedigree, individuals=None) -> (n_pairs, 2) int64``.
-CLASS_SPECS: dict[str, Callable[..., np.ndarray]] = {
-    "spouses": spouses,
-    "parent_offspring": parent_offspring,
-    "grandparent_grandchild": grandparent_grandchild,
-    "full_siblings": full_siblings,
-    "maternal_half_siblings": maternal_half_siblings,
-    "paternal_half_siblings": paternal_half_siblings,
-    "half_siblings": half_siblings,
-    "step_siblings": step_siblings,
-    "avuncular": avuncular,
-    "half_avuncular": half_avuncular,
-    "first_cousins": first_cousins,
-    "half_first_cousins": half_first_cousins,
-    "first_cousins_once_removed": first_cousins_once_removed,
-    "second_cousins": second_cousins,
-    "parents_of_spouses": parents_of_spouses,
-}
-
-#: The alpha's ``enumerate_class`` spec names, mapped to the classes above.
-ALPHA_CLASS_NAMES: dict[str, str] = {
-    "full_sibs": "full_siblings",
-    "half_sibs": "half_siblings",
-    "step_sibs": "step_siblings",
-    "parent_offspring": "parent_offspring",
-    "grandparent": "grandparent_grandchild",
-    "avuncular": "avuncular",
-    "first_cousins": "first_cousins",
-    "parent_parent": "spouses",
-    "married_couple_parents": "parents_of_spouses",
-}
-
-_CASE_SIGN = {"sink": 1, "source": -1, "terminal_mating": 0}
-
-
-def enumerate_class(ped: Pedigree, spec: str | PathSignature, individuals=None) -> np.ndarray:
-    """All pairs of a relationship class among ``individuals``.
-
-    Parameters
-    ----------
-    ped : Pedigree
-    spec : str or PathSignature
-        A name in :data:`CLASS_SPECS` or :data:`ALPHA_CLASS_NAMES`, or a signature. A
-        signature with no mating chain gives lineal pairs (or ``(i, i)`` for ``self``); one
-        with a single mating chain gives every pair joined by a path with that signature,
-        over all ways of splitting ``sum_N_lin`` between the two probands (so
-        ``(4, 2, ((1, 2),))`` returns first cousins *and* great-avuncular pairs, which the
-        predictor treats alike).
-    individuals : (k,) int, optional
-        Restrict both members to this set.
-
-    Returns
-    -------
-    (n_pairs, 2) int64
-        For a signature, ``a`` takes ``proband_A_case`` and ``b`` ``proband_B_case``; pairs
-        are ``(lo, hi)`` when the two cases are the same.
-    """
-    if isinstance(spec, PathSignature):
-        return _enumerate_signature(ped, spec, individuals)
-    name = str(spec).strip().lower()
-    name = ALPHA_CLASS_NAMES.get(name, name)
-    if name not in CLASS_SPECS:
-        raise ValueError(
-            f"unknown class spec {spec!r}; use one of {sorted(CLASS_SPECS)}, an alpha name "
-            f"in {sorted(ALPHA_CLASS_NAMES)}, or a PathSignature."
-        )
-    return CLASS_SPECS[name](ped, individuals)
-
-
-def _enumerate_signature(ped: Pedigree, sig: PathSignature, individuals) -> np.ndarray:
-    ca, cb = sig.proband_A_case, sig.proband_B_case
-    if sig.n_mating_chains == 0:
-        if sig.sum_N_lin == 0:
-            ind, _ = _members(ped, individuals)
-            return np.column_stack([ind, ind]) if (ca, cb) == ("sink", "sink") else _EMPTY.copy()
-        if {ca, cb} != {"sink", "source"}:
-            return _EMPTY.copy()
-        pairs = lineal(ped, sig.sum_N_lin, individuals)  # (ancestor = source, descendant)
-        return pairs if ca == "source" else np.ascontiguousarray(pairs[:, ::-1])
-    if sig.n_mating_chains > 1:
-        raise NotImplementedError("paths with more than one mating chain are not enumerated.")
-    (n_mu, n_o), = sig.mating_chains
-    sa, sb = _CASE_SIGN[ca], _CASE_SIGN[cb]
-    if n_o != int(sa > 0) + int(sb > 0):
-        raise ValueError(f"signature {sig} is inconsistent: N_o must count its sink probands.")
-    blocks = []
-    total = sig.sum_N_lin
-    for k_a in range(total + 1):
-        k_b = total - k_a
-        if (k_a == 0) != (sa == 0) or (k_b == 0) != (sb == 0):
-            continue
-        blocks.append(enumerate_paths(ped, sa * k_a, sb * k_b, n_mu, individuals))
-    if not blocks:
-        return _EMPTY.copy()
-    pairs = np.concatenate(blocks)
-    return _finish(pairs[:, 0], pairs[:, 1], symmetric=(ca == cb))

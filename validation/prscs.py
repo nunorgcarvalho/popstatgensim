@@ -11,7 +11,7 @@ children in deme 0 (next generation, children of the GWAS sample).
 
 Scores: PRS-CS-auto (``phi`` learned) and the marginal per-allele GWAS effects of every site.
 Each is evaluated by ``PolygenicScore.evaluate`` as the squared correlation with the true
-genetic value ``A_total`` (``r2_genetic``) and with the phenotype.
+genetic value ``g`` (``r2_genetic``) and with the phenotype.
 
 Theory: PRS-CS should predict better than unshrunk marginal effects (sign check); one
 generation of random mating should leave each score's accuracy unchanged (recombination
