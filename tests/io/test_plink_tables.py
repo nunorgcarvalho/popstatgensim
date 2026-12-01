@@ -169,7 +169,7 @@ def test_missing_values_are_written_as_missing(tmp_path):
     pop.add_trait("late", psg.Noise(var=1.0))         # mosaic store: every generation evaluated
     c = pop.cohort()
     pop.values.set_generation("late", None, pop.individuals.generation_slice(-1),
-                              np.full(pop.n, np.nan))
+                              np.full(pop.n_latest, np.nan))
     rows = read_text(write_phenotypes(c, tmp_path / "p.tsv", ["late"]))
     assert {r[2] for r in rows[1:]} == {"NA"}
 

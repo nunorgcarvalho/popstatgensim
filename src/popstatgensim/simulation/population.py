@@ -464,7 +464,13 @@ class Population:
 
     @property
     def n(self) -> int:
-        """Size of the latest generation."""
+        """Number of individuals over every generation, founders included (``individuals.n``,
+        ``pedigree.n``); ``n_latest`` is the size of the latest generation."""
+        return int(self.individuals.n)
+
+    @property
+    def n_latest(self) -> int:
+        """Size of the latest generation (``n`` is the count over every generation)."""
         return int(self.individuals.generation_sizes[-1])
 
     @property
@@ -493,7 +499,7 @@ class Population:
         traits = self.architecture.spec.trait_names
         S = "none" if self.structure is None else f"{self.structure.n_demes} demes"
         return (f"Population(generations={self.n_generations}, n={self.n}, "
-                f"individuals={self.individuals.n}, sites={self.map.n_sites}, "
+                f"n_latest={self.n_latest}, sites={self.map.n_sites}, "
                 f"storage={self.storage!r}, structure={S}, traits={traits}, seed={self.seed})")
 
     # -- running --------------------------------------------------------------------------------
@@ -907,8 +913,16 @@ class Population:
         pop._initial["pedigree"] = ped.to_dict()
         return pop
 
-    def redraw_founders(self, key: int) -> "Population":
+    def redraw_founders(self, key: int | None = None, *, draw: int | None = None) -> "Population":
         """The same population with new founder alleles: a new `Population`, ``self`` unchanged.
+
+        Name the draw one of two ways. ``redraw_founders(key)`` is the founders' *stream key*
+        itself. ``redraw_founders(draw=r)`` is the study's draw index (``draws.founders = r`` in
+        a study spec): the stream key is that index combined with this population's own
+        ``founder_draw`` (`study.spec.combine_draw`), which is what a study of draw ``r`` builds,
+        so ``pop.redraw_founders(draw=r)`` and the population of ``run_study`` at
+        ``draws.founders = r`` have the same founders. ``draw=0`` is this population's own
+        founders drawn again.
 
         The new population has this one's individuals, sexes, parents, unions, offspring
         attributes and every transmission record (so the pedigree and who copies which parental
@@ -927,7 +941,7 @@ class Population:
         """
         from .redraws import redraw_founders
 
-        return redraw_founders(self, key)
+        return redraw_founders(self, key, draw=draw)
 
     # -- persistence (io/population.py) ---------------------------------------------------------
 

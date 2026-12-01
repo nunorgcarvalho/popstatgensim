@@ -90,7 +90,7 @@ def _run(args) -> int:
     result = run_study(read_sheet(args.spec))
     out = result.write(args.out, population=not args.no_population, overwrite=args.overwrite)
     pop = result.population
-    print(f"ran {pop.n_generations} generations of {pop.n} individuals (seed {pop.seed}), "
+    print(f"ran {pop.n_generations} generations of {pop.n_latest} individuals (seed {pop.seed}), "
           f"{len(result.cohorts)} cohorts, {len(result.measurements)} measurement records -> {out}",
           file=sys.stderr)
     return 0

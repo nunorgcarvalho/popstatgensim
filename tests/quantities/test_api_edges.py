@@ -147,3 +147,55 @@ def test_by_generation_in_a_pair_statistic_is_the_younger_members(pop):
     # a pair statistic still needs a role for any other individual variable
     with pytest.raises(ValueError, match="needs a role"):
         Q.measure(pop, "count(; pairs=full_siblings, by=sex)", everyone)
+
+
+# -- 4. pop.n and pop.n_latest say what they count -------------------------------------------------
+
+def test_population_sizes_are_named(pop):
+    gen = _gen(pop)
+    assert pop.n == pop.individuals.n == gen.size == pop.pedigree.n            # every generation
+    assert pop.n_latest == int((gen == gen.max()).sum()) == pop.cohort().n    # the latest generation
+    assert pop.n > pop.n_latest and pop.n_generations == 4
+    text = repr(pop)
+    assert f"n={pop.n}," in text and f"n_latest={pop.n_latest}," in text
+
+
+# -- 6. redraw_founders takes the study's draw index -----------------------------------------------
+
+def test_redraw_founders_by_the_study_draw_index():
+    import copy
+
+    from popstatgensim.study import run_study
+    from helpers.study_sheets import traited
+
+    sheet = traited()
+    sheet["measurements"] = []
+    sheet["population"]["schedule"] = [{"generations": 2}]
+    sheet["population"]["founders"]["n"] = 60
+    sheet["population"]["genome"]["n_sites"] = 80
+    sheet["population"]["keep_genotypes"] = "all"
+    sheet["redraw"] = ["founders"]
+
+    def study(draw):
+        s = copy.deepcopy(sheet)
+        s["draws"] = {"founders": draw}
+        return run_study(s, measure=False).population
+
+    haps = lambda p: p.genome.haplotypes(slice(0, p.individuals.n))
+    base = study(0)
+    for r in (1, 2):
+        by_draw = base.redraw_founders(draw=r)
+        np.testing.assert_array_equal(haps(by_draw), haps(study(r)))          # the study's founders
+        assert by_draw.spec()["founder_draw"] == study(r).spec()["founder_draw"]
+        np.testing.assert_array_equal(haps(by_draw), haps(base.redraw_founders(by_draw.spec()["founder_draw"])))
+    np.testing.assert_array_equal(haps(base.redraw_founders(draw=0)), haps(base))   # draw 0: its own
+    # a population that carries its own founder_draw combines the index with it
+    keyed = base.redraw_founders(7)
+    np.testing.assert_array_equal(haps(keyed.redraw_founders(draw=0)), haps(keyed))
+    assert not np.array_equal(haps(keyed.redraw_founders(draw=1)), haps(base.redraw_founders(draw=1)))
+    with pytest.raises(ValueError, match="one of the two"):
+        base.redraw_founders()
+    with pytest.raises(ValueError, match="one of the two"):
+        base.redraw_founders(1, draw=1)
+    with pytest.raises(ValueError, match="draw must be"):
+        base.redraw_founders(draw=-1)
