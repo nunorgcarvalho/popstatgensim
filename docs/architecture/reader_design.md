@@ -209,6 +209,10 @@ loaded by adding a script element. That works from `file://` as well as from a w
 `fetch` does not, so the folder opens by double-click and also deploys unchanged to GitHub
 Pages.
 
+For the same reason the interface's scripts are classic scripts sharing one namespace object,
+included in order by `index.html`. They are not ES modules: browsers refuse `import` between
+files opened from `file://`.
+
 ---
 
 ## 3. The build pipeline
