@@ -1,0 +1,9 @@
+claims:
+  - label: eq:rhog-t
+    lhs: '\rho_g^{(t)}'
+    rhs: '\rho_y \, \frac{V_A^{(t)}}{V_Y^{(t)}}'
+    for: {t: generations}
+    scenarios: [am_from_rm]
+    rests_on: [Primary-AM]
+    methods: [simulation]
+    options: {generations: {from: 0}}

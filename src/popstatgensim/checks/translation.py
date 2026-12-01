@@ -23,17 +23,18 @@ from typing import Any
 from .core.compile import Translation, compile_plan, sync
 from .core.texdoc import SyncReport, TexDoc
 
-__all__ = ["load_translation", "load_tex", "sync_directory", "compile_directory", "evaluators"]
+__all__ = ["yaml_loader", "load_translation", "load_tex", "sync_directory", "compile_directory", "evaluators"]
 
 _FILES = ("document", "symbols", "assumptions", "claims", "scenarios")
 
 
-def _loader():
+def yaml_loader():
     """A safe YAML loader in which only ``true`` and ``false`` are booleans.
 
     PyYAML implements YAML 1.1, where ``on``, ``off``, ``yes`` and ``no`` are booleans too: a
     sheet's ``assortment: {on: y}`` would read as ``{True: y}`` and a symbol's ``on:`` key would
-    be lost. The translation files are read as YAML 1.2 would read them.
+    be lost. The translation files, and the study sheets `cli.read_sheet` reads, are read as YAML
+    1.2 would read them.
     """
     import re
 
@@ -55,7 +56,7 @@ def _read_yaml(path: Path) -> Any:
         import yaml
     except ImportError:
         raise RuntimeError("reading a translation needs PyYAML, which is not installed") from None
-    return yaml.load(path.read_text(encoding="utf-8"), Loader=_loader())  # noqa: S506 (safe loader)
+    return yaml.load(path.read_text(encoding="utf-8"), Loader=yaml_loader())  # noqa: S506 (safe loader)
 
 
 def load_translation(directory) -> Translation:

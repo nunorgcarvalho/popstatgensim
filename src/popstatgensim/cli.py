@@ -6,6 +6,9 @@
     python -m popstatgensim run study.yaml --out DIR [--no-population] [--overwrite]
     python -m popstatgensim check sync DIR [--tex FILE] [--strict] [--json]
     python -m popstatgensim check compile DIR [--tex FILE] -o plan.json [--commit SHA]
+    python -m popstatgensim check plan plan.json [--profile toy] -o requirements.json
+    python -m popstatgensim check run plan.json [--profile toy] [--jobs N] --out DIR [--strict]
+    python -m popstatgensim check judge plan.json --requirements R --measurements M... -o results.jsonl
 
 ``complete`` reads a study sheet (JSON, or YAML when PyYAML is installed; ``-`` is standard
 input) and writes the complete spec (`study.complete`). ``run`` completes the study, runs it
@@ -16,8 +19,17 @@ with exit status 2.
 ``check sync`` compares a translation directory (design section 5.1) with the ``.tex`` it
 describes (read only) and lists what fell out of step; it exits 1 when a finding fails
 (stale anchor, changed equation, unknown symbol, unparsable equation, malformed entry), and with
-``--strict`` also for a coverage warning. ``check compile`` writes the compiled plan JSON. More
-``check`` subcommands register in `build_parser`.
+``--strict`` also for a coverage warning. ``check compile`` writes the compiled plan JSON.
+
+``check plan`` writes the studies a compiled plan needs at a profile (`checks.engine`,
+``psgs.requirements/1``: the plan's digest and, per study, its complete spec, its digest and the
+roles it serves: scenario, replicate and sweep value).
+``check run`` plans, runs the studies with the local executor and judges them, writing
+``requirements.json``, ``measurements.jsonl`` (the records, and a ``psgs.measurement_error/1`` line
+for each request that could not be served) and ``results.jsonl`` into ``--out``. ``check judge`` judges stored measurement records
+(for example exported by simmgr, with its error lines) against the requirements they were run from. Both print counts
+by verdict and exit 1 when a result is an error, a diagnosis a discrepancy, or an assumption
+violated where the plan expected it to hold (``--strict``: also when a result is inconclusive).
 """
 
 from __future__ import annotations
@@ -46,8 +58,11 @@ def read_sheet(path: str) -> dict:
     except ImportError:
         raise SpecError(f"{path}: reading YAML needs PyYAML, which is not installed; give JSON "
                         "or install PyYAML") from None
+    from .checks.translation import yaml_loader
+
     try:
-        return yaml.safe_load(text)
+        # YAML 1.2 booleans (only true and false): `assortment: {on: y}` must not become {True: y}
+        return yaml.load(text, Loader=yaml_loader())  # noqa: S506 (a safe loader)
     except yaml.YAMLError as e:
         raise SpecError(f"{path}: not valid YAML ({e})") from None
 
@@ -114,6 +129,138 @@ def _check_compile(args) -> int:
     return 0
 
 
+# -- check: plan, run, judge (the check engine) ---------------------------------------------------
+
+def _read_jsonl(paths) -> list[dict]:
+    out = []
+    for path in paths:
+        for line in Path(path).read_text(encoding="utf-8").splitlines():
+            if line.strip():
+                out.append(json.loads(line))
+    return out
+
+
+def _write_jsonl(path: Path, records) -> None:
+    from .checks.core.records import to_json
+
+    with open(path, "w", encoding="utf-8") as fh:
+        for r in records:
+            fh.write(to_json(r) + "\n")
+
+
+def _summarize(results) -> str:
+    from collections import Counter
+
+    counts = Counter(r.verdict.value for r in results)
+    lines = ["results: " + ", ".join(f"{k} {v}" for k, v in sorted(counts.items()))]
+    for r in results:
+        d = r.diagnosis.value if r.diagnosis is not None else None
+        notable = (r.verdict.value in ("error", "inconclusive", "violated") or d == "discrepancy"
+                   or "unexpected_violation" in r.flags or "structural_measured_conflict" in r.flags)
+        if notable:
+            why = r.reason or (r.messages[0] if r.messages else "")
+            lines.append(f"  {r.subject['type']} {r.subject['id']} [{r.check.value}, "
+                         f"{r.scenario}]: {r.verdict.value}" + (f", {d}" if d else "")
+                         + (f" ({why})" if why else ""))
+    return "\n".join(lines)
+
+
+def _check_engine(args):
+    from .checks.core.judge import JudgeError
+    from .checks.engine import Engine, EngineError
+
+    try:
+        return Engine(read_sheet(args.plan), args.profile)
+    except (EngineError, JudgeError, KeyError) as e:
+        raise SpecError(f"{args.plan}: {e}") from None
+
+
+def _check_plan(args) -> int:
+    from .checks.engine import requirements_to_dict
+
+    eng = _check_engine(args)
+    text = json.dumps(requirements_to_dict(eng.requirements(), args.profile, eng.plan_digest), indent=1)
+    if args.output in (None, "-"):
+        print(text)
+    else:
+        Path(args.output).write_text(text + "\n", encoding="utf-8")
+    return 0
+
+
+def _check_run(args) -> int:
+    from .checks.engine import exit_status, requirements_to_dict
+    from .checks.executors import LocalExecutor
+
+    out = Path(args.out)
+    if out.exists() and any(out.iterdir()) and not args.overwrite:
+        raise FileExistsError(f"{out} is not empty; pass --overwrite to replace it")
+    out.mkdir(parents=True, exist_ok=True)
+    eng = _check_engine(args)
+    studies = eng.requirements()
+    (out / "requirements.json").write_text(
+        json.dumps(requirements_to_dict(studies, args.profile, eng.plan_digest), indent=1) + "\n",
+        encoding="utf-8")
+    run = LocalExecutor(jobs=args.jobs).run([s.spec for s in studies])
+    _write_jsonl(out / "measurements.jsonl", [*run.records, *run.errors])   # errors beside records
+    results = eng.judge(run, studies)
+    _write_jsonl(out / "results.jsonl", results)
+    print(f"{len(studies)} studies, {len(run.records)} measurement records, {len(run.errors)} "
+          f"errors, {len(results)} results -> {out}", file=sys.stderr)
+    print(_summarize(results))
+    return exit_status(results, strict=args.strict)
+
+
+def _check_judge(args) -> int:
+    from .checks.engine import EngineError, exit_status, requirements_from_dict
+
+    req = read_sheet(args.requirements)
+    try:
+        studies, profile = requirements_from_dict(req)
+    except (EngineError, KeyError) as e:
+        raise SpecError(f"{args.requirements}: {e}") from None
+    args.profile = profile
+    eng = _check_engine(args)
+    if req.get("plan") not in (None, eng.plan_digest):
+        print("note: the plan differs from the one the requirements were made from; studies are "
+              "matched to checks by scenario and sweep name, and a request the plan no longer "
+              "makes is not judged", file=sys.stderr)
+    results = eng.judge(_read_jsonl(args.measurements), studies)       # records and error lines
+    if args.output in (None, "-"):
+        from .checks.core.records import to_json
+
+        for r in results:
+            print(to_json(r))
+    else:
+        _write_jsonl(Path(args.output), results)
+    print(_summarize(results), file=sys.stderr)
+    return exit_status(results, strict=args.strict)
+
+
+def _add_check_engine_commands(cs) -> None:
+    """``check plan``, ``check run`` and ``check judge`` (the check engine)."""
+    pl = cs.add_parser("plan", help="write the studies a compiled plan needs (requirements)")
+    pl.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
+    pl.add_argument("--profile", default="toy", help="scenario profile (default: toy)")
+    pl.add_argument("-o", "--output", help="output file (default: standard output)")
+    pl.set_defaults(func=_check_plan)
+    ru = cs.add_parser("run", help="plan, run with the local executor, and judge")
+    ru.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
+    ru.add_argument("--profile", default="toy", help="scenario profile (default: toy)")
+    ru.add_argument("--jobs", type=int, default=1, help="processes for the studies (default 1)")
+    ru.add_argument("--out", required=True, help="output directory")
+    ru.add_argument("--overwrite", action="store_true", help="replace a non-empty output directory")
+    ru.add_argument("--strict", action="store_true", help="an inconclusive result fails too")
+    ru.set_defaults(func=_check_run)
+    ju = cs.add_parser("judge", help="judge stored measurement records")
+    ju.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
+    ju.add_argument("--requirements", required=True, help="requirements.json the studies came from")
+    ju.add_argument("--measurements", nargs="+", required=True,
+                    help="measurement records and error lines (JSON lines)")
+    ju.add_argument("-o", "--output", help="results file (JSON lines; default: standard output)")
+    ju.add_argument("--strict", action="store_true", help="an inconclusive result fails too")
+    ju.set_defaults(func=_check_judge)
+
+
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="python -m popstatgensim", description=__doc__.split("\n\n")[0])
     sub = p.add_subparsers(dest="command", required=True)
@@ -143,6 +290,7 @@ def build_parser() -> argparse.ArgumentParser:
     co.add_argument("-o", "--output", help="output file (default: standard output)")
     co.add_argument("--commit", help="the document's commit, recorded in the plan")
     co.set_defaults(func=_check_compile)
+    _add_check_engine_commands(cs)
     return p
 
 

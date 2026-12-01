@@ -28,6 +28,11 @@ family structure, mating, transmission and population structure bias what estima
 - **Derived quantities as requests.** `quantities` evaluates requests such as
   `corr(y[i], y[j]; pairs=mates)` or `corr(g[i], e[j]; pairs=nuclear_family+unrelated)` on a
   cohort and returns measurement records with standard errors (a family jackknife for pairs).
+- **Checks of a theory against simulation.** `checks` turns a compiled plan (assumptions, claims,
+  scenarios) into the studies it needs, runs them (`python -m popstatgensim check run plan.json
+  --out DIR`) and judges the records: structural checks of the spec, derived checks with
+  three-zone verdicts against a tolerance, sweeps that find where a tolerance trips, and a
+  diagnosis of each claim against the assumptions it rests on.
 
 This is the **beta** (version 0.2), a rewrite of the alpha that lived on `main`; the alpha's
 notebooks are kept in `notebooks/alpha/`.

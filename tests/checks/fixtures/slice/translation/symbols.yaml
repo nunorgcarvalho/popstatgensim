@@ -1,0 +1,5 @@
+symbols:
+  - {tex: '\rho_g^{(t)}', id: rho_g, indices: {t: generation}, psgs: 'corr(g[i], g[j]; pairs=mates)', on: {generation: t}}
+  - {tex: '\rho_y', id: rho_y, psgs: 'corr(y[i], y[j]; pairs=mates)', spec: 'population.schedule[-1].mating.assortment.r', on: {generation: t}}
+  - {tex: 'V_A^{(t)}', id: V_A, indices: {t: generation}, psgs: 'var(g)', on: {generation: t}}
+  - {tex: 'V_Y^{(t)}', id: V_Y, indices: {t: generation}, psgs: 'var(y)', on: {generation: t}}

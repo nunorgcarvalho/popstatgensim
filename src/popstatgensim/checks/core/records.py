@@ -1,6 +1,7 @@
 """Record types: Estimate, Measurement, CheckResult and the Verdict vocabulary.
 
-Integration design sections 3.5 and 4.6. Every record has a plain-JSON form (`to_dict`,
+Integration design sections 3.5 and 4.6 (the result record as the engine writes it: see
+`CheckResult`). Every record has a plain-JSON form (`to_dict`,
 `from_dict`, `to_json`, `from_json`) that round trips exactly. Standard library and numpy only.
 """
 
@@ -16,6 +17,7 @@ import numpy as np
 
 MEASUREMENT_SCHEMA = "psgs.measurement/1"
 CHECK_RESULT_SCHEMA = "psgs.check_result/1"
+MEASUREMENT_ERROR_SCHEMA = "psgs.measurement_error/1"
 
 
 class Verdict(str, Enum):
@@ -160,8 +162,47 @@ class Measurement:
 
 
 @dataclass
+class MeasurementError:
+    """A requested measurement an executor could not serve. In a file it is one JSON line next to
+    the records (``psgs.measurement_error/1``): the study (its digest), the request ``id`` and
+    the message. Plain text only: it never carries a value."""
+
+    study: str
+    id: str | None
+    error: str
+    schema: str = MEASUREMENT_ERROR_SCHEMA
+
+    def __post_init__(self) -> None:
+        if self.schema != MEASUREMENT_ERROR_SCHEMA:
+            raise ValueError(f"unsupported measurement error schema {self.schema!r}")
+
+    def to_dict(self) -> dict[str, Any]:
+        return {"schema": self.schema, "study": self.study, "id": self.id, "error": self.error}
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> "MeasurementError":
+        check_keys(cls, d)
+        return cls(**d)
+
+
+@dataclass
 class CheckResult:
-    """The result record of a check (section 4.6). pathMgr writes the same record."""
+    """The result record of a check (section 4.6). pathMgr writes the same record.
+
+    ``tolerance`` is the rule applied (``{"abs": a}``, ``{"rel": r}`` or ``{"rel": r, "of": expr}``);
+    ``band`` is the half-width it came to, a number or a list over the labels of ``table``.
+    ``because`` lists the reasons behind a structural verdict (``{"path", "reason"}``);
+    ``error_scale`` is the expected error an approximation states for itself, measured;
+    ``replicates_needed`` is the replicates that would resolve an inconclusive result (the largest
+    over the rows, which keep their own). A sensitivity result carries ``sweep``::
+
+        {"parameter": {path: [values]}, "driver": expr | None, "own": value,
+         "targets": [{"id", "own_verdict", "trips_between": [a, b] | None, "trips_at",
+                      "trips_at_driver", "margin",
+                      "curve": [{"value", "driver", "deviation", "se", "verdict"}]}]}
+
+    and ``figure`` holds only what a drawing needs (the kind and its data).
+    """
 
     subject: dict[str, str]                     # {"type": "claim" | "assumption", "id": ...}
     check: CheckKind
@@ -177,8 +218,13 @@ class CheckResult:
     se: Any = None
     z: Any = None
     tolerance: dict[str, Any] | None = None
+    band: Any = None
     confidence_z: float | None = None
     replicates: int | None = None
+    replicates_needed: int | None = None
+    error_scale: float | None = None
+    because: list[Any] = field(default_factory=list)
+    sweep: dict[str, Any] | None = None
     in_force: list[str] = field(default_factory=list)
     rests_on: dict[str, str] = field(default_factory=dict)   # assumption id -> its verdict string
     table: list[Any] = field(default_factory=list)
@@ -218,7 +264,7 @@ def to_json(record: Any, **kwargs: Any) -> str:
     return json.dumps(jsonable(record), allow_nan=False, **kwargs)
 
 
-def from_json(text: str) -> Measurement | CheckResult:
+def from_json(text: str) -> Measurement | CheckResult | MeasurementError:
     """Read one record, choosing the type from its `schema` field."""
     d = json.loads(text)
     schema = d.get("schema")
@@ -226,4 +272,6 @@ def from_json(text: str) -> Measurement | CheckResult:
         return Measurement.from_dict(d)
     if schema == CHECK_RESULT_SCHEMA:
         return CheckResult.from_dict(d)
+    if schema == MEASUREMENT_ERROR_SCHEMA:
+        return MeasurementError.from_dict(d)
     raise ValueError(f"unknown record schema {schema!r}")

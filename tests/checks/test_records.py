@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from popstatgensim.checks.core.records import (
-    CheckResult, Diagnosis, Estimate, Measurement, Verdict, from_json, to_json,
+    CheckResult, Diagnosis, Estimate, Measurement, MeasurementError, Verdict, from_json, to_json,
 )
 
 MEAS = {
@@ -21,7 +21,8 @@ RESULT = {
     "check": "derived", "method": "simulation", "scenario": "am_from_rm", "profile": "full",
     "verdict": "holds", "flags": ["nonzero_deviation"], "diagnosis": "confirmed",
     "lhs": 0.2391, "rhs": 0.2402, "deviation": -0.0011, "se": 0.0003, "z": -3.7,
-    "tolerance": {"abs": 0.005}, "confidence_z": 3.0, "replicates": 6,
+    "tolerance": {"abs": 0.005}, "band": 0.005, "confidence_z": 3.0, "replicates": 6,
+    "replicates_needed": None, "error_scale": None, "because": [], "sweep": None,
     "in_force": ["Additive-phenotype"], "rests_on": {"GE-indep-within": "holds"},
     "table": [], "figure": {"kind": "series", "data": []}, "messages": [], "reason": None,
     "provenance": {"nodes": ["a1b2"], "tool": "popstatgensim 0.9.0"},
@@ -72,3 +73,28 @@ def test_unknown_schema_and_keys():
         from_json(json.dumps({"schema": "other"}))
     with pytest.raises(ValueError):
         Measurement.from_dict({**MEAS, "oops": 1})
+
+
+def test_result_has_because_band_error_scale_replicates_needed_and_sweep():
+    sweep = {"parameter": {"population.founders.n": [50, 100]}, "driver": "1/(2*N_e)", "own": 400,
+             "targets": [{"id": "A.derived[0]", "own_verdict": "holds", "trips_between": [100, 50],
+                          "trips_at": 80.0, "trips_at_driver": 0.0063, "margin": 5.0,
+                          "curve": [{"value": 50, "driver": 0.01, "deviation": 0.02, "se": 0.001,
+                                     "verdict": "violated"}]}]}
+    d = {**RESULT, "verdict": "inconclusive", "diagnosis": None, "band": [0.01, 0.02],
+         "replicates_needed": 12, "error_scale": 0.0013, "because": [{"path": "a.b", "reason": "x"}],
+         "sweep": sweep}
+    r = CheckResult.from_dict(d)
+    assert r.to_dict() == d and from_json(to_json(r)).to_dict() == d
+
+
+def test_measurement_error_line_round_trips_and_is_told_apart_from_a_record():
+    e = MeasurementError(study="ab" * 32, id="0123456789abcdef", error="no haplotypes were kept")
+    d = e.to_dict()
+    assert d == {"schema": "psgs.measurement_error/1", "study": "ab" * 32, "id": "0123456789abcdef",
+                 "error": "no haplotypes were kept"}
+    assert from_json(to_json(e)) == e
+    with pytest.raises(ValueError):
+        MeasurementError.from_dict({**d, "extra": 1})
+    with pytest.raises(ValueError):
+        MeasurementError.from_dict({**d, "schema": "psgs.measurement_error/9"})
