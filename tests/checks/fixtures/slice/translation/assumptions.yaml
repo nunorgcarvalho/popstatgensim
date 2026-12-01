@@ -18,7 +18,7 @@
     derived:
       - lhs: {expr: 'mean(Theta_hat; pairs=mates, members=parents)'}
         rhs: {expr: '0'}
-        tolerance: {of: '1'}            # kinship is at most 1; the band is zero.abs times it
+        tolerance: {rel: 0.01, of: '1'}  # kinship is at most 1; the band is 0.01 times it
         on: {generation: -1}
 - box: Primary-AM
   expect: {am_from_rm: holds}

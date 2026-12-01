@@ -1915,14 +1915,15 @@ def _record_diagnosis(verdict: str, rows: list[tuple[str, str | None, list]]):
 
 def exit_status(results: Sequence[CheckResult], strict: bool = False) -> int:
     """1 when any result is an error, any diagnosis a discrepancy, any assumption violated where
-    the plan expected it to hold, or (strict) any result inconclusive; else 0 (section 4.6)."""
+    the plan expected it to hold, any structural-measured conflict, or (strict) any result
+    inconclusive; else 0 (section 4.6)."""
     for r in results:
         v = r.verdict.value
         if v == "error":
             return 1
         if r.diagnosis is not None and r.diagnosis.value == "discrepancy":
             return 1
-        if "unexpected_violation" in r.flags:
+        if "unexpected_violation" in r.flags or "structural_measured_conflict" in r.flags:
             return 1
         if strict and v == "inconclusive":
             return 1

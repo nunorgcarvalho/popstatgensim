@@ -242,6 +242,15 @@ def test_violated_rests_on_explains_and_expected_flag():
         assert E.exit_status(res) == (0 if flag else 1)
 
 
+def test_structural_measured_conflict_fails_the_exit_status():
+    _, res, _ = run(status_plan(), status_world(0.3))
+    assert any("structural_measured_conflict" in r.flags for r in res)
+    assert E.exit_status(res) == 1
+    # nothing else is wrong here: no error, discrepancy or unexpected violation
+    rest = [r for r in res if "structural_measured_conflict" not in r.flags]
+    assert E.exit_status(rest) == 0
+
+
 def test_holds_despite_a_violated_assumption():
     a = assumption("A", 0.5, checks={"structural": {"named": "mating.is_random", "args": {"phase": "all"}}},
                    expect={"sc": "violated"})

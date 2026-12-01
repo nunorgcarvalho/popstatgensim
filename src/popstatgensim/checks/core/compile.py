@@ -121,7 +121,7 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 from . import expr as ex
 from .expr import ExprError, Node
 from .latex import LatexError, MacroTable, SymbolTable, parse_sides
-from .plan import (CLAIM_METHODS, RELATIONS, STATUSES, STRUCTURAL_VERDICTS, Anchor, Assumption,
+from .plan import (CLAIM_METHODS, DEFAULT_TOLERANCE, RELATIONS, STATUSES, STRUCTURAL_VERDICTS, Anchor, Assumption,
                    Claim, ConditionalEnd, End, Plan, Scenario, Symbol)
 from .records import jsonable
 from .texdoc import (ANCHOR_KINDS, AnchorError, Finding, Located, SyncReport, TexDoc, TexError,
@@ -464,6 +464,7 @@ class _Collector:
         self.tex = tex
         self.findings: list[Finding] = []
         self.dimensionless = frozenset(dimensionless)
+        self.policy: Mapping[str, Any] = {}       # the document's tolerance policy overrides
 
     def add(self, kind: str, subject: str, message: str, pos: int | None = None) -> None:
         line = self.tex.line_of(pos) if pos is not None else None
@@ -657,6 +658,35 @@ def _zero_problem(lhs: Any, rhs: Any, tolerance: Any, dimensionless: frozenset[s
     return None
 
 
+def _zero_width(c: "_Collector") -> float:
+    """The policy's ``zero`` band width (the plan's own override over the default)."""
+    zero = dict(DEFAULT_TOLERANCE["zero"])
+    zero.update((c.policy.get("zero") or {}) if isinstance(c.policy.get("zero"), Mapping) else {})
+    return float(zero["abs"] if "abs" in zero else zero.get("rel", 0.0))
+
+
+def _normalized_tolerance(lhs: Any, rhs: Any, tolerance: Any, c: "_Collector") -> tuple[dict, str | None]:
+    """The tolerance as the judge sees it, and the problem with the entry's own, if any.
+
+    ``of`` always scales a relative tolerance. ``{abs: a, of: x}`` without ``rel`` is refused (write
+    ``{rel: a, of: x}``). ``{of: x}`` alone is allowed only on a predicted-zero check (one side the
+    number 0) and is written as ``{rel: <policy zero.abs>, of: x}``, so the judge never sees ``of``
+    without ``rel``."""
+    tol = dict(tolerance) if isinstance(tolerance, Mapping) else {}
+    if "of" not in tol or "rel" in tol:
+        return tol, None
+    if "abs" in tol:
+        return tol, (f"tolerance {{abs: {tol['abs']}, of: ...}} has no `rel`; `of` scales a relative "
+                     f"tolerance, so write {{rel: {tol['abs']}, of: {tol['of']}}}")
+    if lhs is None or rhs is None:
+        return tol, None                       # sides not parsed (inactive or qualitative entry)
+    if not (_is_zero(lhs) or _is_zero(rhs)):
+        return tol, ("tolerance {of: <expr>} alone is allowed only on a predicted-zero check; "
+                     "give {rel: r, of: <expr>} for any other")
+    tol["rel"] = _zero_width(c)
+    return tol, None
+
+
 def _convert_expr_sides(checks: Any, subject: str, c: _Collector) -> Any:
     """Parse ``{expr: text}`` sides of derived checks into trees; leave the rest as written."""
     if not isinstance(checks, Mapping):
@@ -681,6 +711,11 @@ def _convert_expr_sides(checks: Any, subject: str, c: _Collector) -> Any:
                     problem = _zero_problem(item["lhs"], item["rhs"], item.get("tolerance"), c.dimensionless)
                     if problem:
                         c.bad(subject, f"checks.derived[{k}]: {problem}")
+                    if "tolerance" in item:
+                        item["tolerance"], problem = _normalized_tolerance(
+                            item["lhs"], item["rhs"], item["tolerance"], c)
+                        if problem:
+                            c.bad(subject, f"checks.derived[{k}]: {problem}")
             new.append(item)
         out["derived"] = new
     return out
@@ -696,6 +731,7 @@ def analyze(translation: Translation | Mapping[str, Any], tex: TexDoc | str,
     if not isinstance(tex, TexDoc):
         tex = TexDoc.from_text(tex)
     c = _Collector(tex, dimensionless)
+    c.policy = translation.document.get("tolerance") or {}
     macros = MacroTable.from_sty(translation.macros) if translation.macros else MacroTable()
     table = _build_table(translation, macros, c)
     relation_sets = translation.relation_sets
@@ -865,11 +901,14 @@ def _analyze_claims(t: Translation, tex: TexDoc, table: SymbolTable | None, rela
                 if cid not in (e.get("rests_on") or []):
                     c.add("missing_rests_on", ident, f"{cid} is cited just before this claim but is "
                           "not in its rests_on", loc.pos)
+        claim_tol, problem = _normalized_tolerance(lhs, rhs, e.get("tolerance"), c)
+        if problem:
+            c.bad(subject, problem)
         try:
             cl = Claim(id=ident, anchor=anchor, relation=relation, lhs=lhs, rhs=rhs, for_=for_,
                        scenarios=list(e.get("scenarios") or []), rests_on=list(e.get("rests_on") or []),
                        methods=list(e.get("methods") or []), kind=kind,
-                       tolerance=dict(e.get("tolerance") or {}), options=options,
+                       tolerance=claim_tol, options=options,
                        scope_as_of=scope_as_of,
                        section=tex.section_name(loc.pos) if loc is not None else None,
                        quote=loc.text if loc is not None else None, status=status, reason=reason)
