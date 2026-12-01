@@ -3,7 +3,7 @@
 A study is a population (with its schedule of mating phases), cohorts sampled from it and
 measurements requested on them. All classes are `core.spec.Spec` subclasses: frozen, validated,
 with a JSON round trip. `study.complete` turns what a person writes into the *complete* form, in
-which every field is present and every seed is an integer.
+which every field is present and every seed has its resolved integer ``value``.
 
 ::
 
@@ -14,10 +14,11 @@ which every field is present and every seed is an integer.
       founders:  {kind: independent, n: 20000}
       traits:    {traits: [{name: y, components: [{kind: additive, var: 0.5},
                                                   {kind: noise, var: 0.5}]}]}
-      seed:      {project: 1, replicate: 0}           # sheets only; an integer once complete
+      seed:      {project: 1, replicate: 0}           # or an integer; completion adds `value`
       schedule:
         - {generations: 2}
         - {generations: 10, mating: {assortment: {on: y, r: 0.4}}}
+    draws:     {traits: 0, cohort: 0}               # replicate indices below the population
     cohorts:
       latest: {generations: [-1]}
       sample: {from: latest, n: 5000}
@@ -30,6 +31,21 @@ Phases
 ``mating``, ``structure`` or ``deme_map`` that **replaces** (never merges with) the one in force
 and stays in force for later phases; ``null`` means unchanged. `effective_phases` gives the mating
 and structure in force during each phase, for readers that need them.
+
+Seed and draws
+--------------
+``population.seed`` is ``{project, replicate, value}`` once complete: ``value`` is the integer
+every random stream of the population derives from. A sheet gives ``{project: p, replicate: r}``
+(``value`` is then ``H(p, r, population)``, recomputed whenever ``project`` is set) or a plain
+integer (kept as ``{project: null, replicate: null, value: n}``). Completion never replaces a
+structure by a value, so every path a sheet may set exists in the completion.
+
+``draws`` holds the replicate index of the levels below the population: ``draws.traits = r`` gives
+every trait that is simulated after the population (the ``traits`` node of simmgr) its r-th effect
+draw on the same genomes, and ``draws.cohort = r`` gives every sampled cohort its r-th sample. Index
+0 is the draw an entry has without ``draws`` (the unkeyed effect draw, equal to declaring the trait
+at construction; ``seed_key`` as written). The index is combined with each entry's own
+``draw_key`` or ``seed_key`` by `combine_draw`, which keeps distinguishing entries within a study.
 
 Redraws and designed pedigrees
 ------------------------------
@@ -77,7 +93,8 @@ from ..population.structure import Structure
 from ..traits.architecture import Architecture, Correlation, Trait
 from .genome import GenomeSpec
 
-__all__ = ["POPULATION_SCHEMA", "STUDY_SCHEMA", "PhaseSpec", "AddedTrait", "PopulationSpec",
+__all__ = ["POPULATION_SCHEMA", "STUDY_SCHEMA", "PhaseSpec", "AddedTrait", "SeedSpec", "DrawsSpec",
+           "combine_draw", "added_trait_is_random", "cohort_is_random", "PopulationSpec",
            "UnrelatedSpec", "CohortSpec", "RecordSpec", "GrmRecord", "GrmPartitionRecord", "SumstatsRecord",
            "LdScoresRecord", "LdBlocksRecord", "MeasurementSpec", "ToolSpec", "StudySpec",
            "effective_phases", "n_generations"]
@@ -124,6 +141,77 @@ class AddedTrait(Spec):
             raise ValueError(f"draw_key must be >= 0, got {self.draw_key}")
 
 
+class SeedSpec(Spec):
+    """The seed of a population as completed: ``value`` is the integer every stream derives from.
+
+    ``project`` and ``replicate`` are both set when the value was derived from them
+    (`study.complete.derive_seed`; completion recomputes ``value`` whenever ``project`` is set)
+    and both null when the sheet gave a plain integer.
+    """
+
+    project: int | None = None
+    replicate: int | None = None
+    value: int
+
+    def validate(self):
+        for k in ("project", "replicate", "value"):
+            v = getattr(self, k)
+            if v is not None and v < 0:
+                raise ValueError(f"{k} must be >= 0, got {v}")
+        if (self.project is None) != (self.replicate is None):
+            raise ValueError("project and replicate are both set or both null")
+
+
+class DrawsSpec(Spec):
+    """Replicate indices of the levels below the population (see the module notes)."""
+
+    traits: int = 0
+    cohort: int = 0
+
+    def validate(self):
+        for k in ("traits", "cohort"):
+            if getattr(self, k) < 0:
+                raise ValueError(f"{k} must be >= 0, got {getattr(self, k)}")
+
+
+def combine_draw(key: int | None, draw: int) -> int | None:
+    """The stream key of an entry with its own ``key`` (``draw_key`` or ``seed_key``, null for
+    the unkeyed draw) under the study's replicate index ``draw``.
+
+    Index 0 returns ``key`` unchanged, so a study without ``draws`` is what it was. A positive
+    index maps the pair ``(key, draw)`` injectively to an integer in a range no plain key
+    reaches in practice (``2**32`` and above), so entries stay distinct within a replicate and
+    replicates stay distinct for an entry.
+    """
+    if draw == 0:
+        return key
+    a, b = (0 if key is None else int(key) + 1), int(draw) - 1
+    return (1 << 32) + (a + b) * (a + b + 1) // 2 + b
+
+
+def added_trait_is_random(added: Mapping | AddedTrait) -> bool:
+    """Whether the effect draw of an added trait (dict or `AddedTrait`) has anything random in
+    it: a genetic component without explicit effects, a ``field`` component, or correlations (a
+    correlated set is always drawn). A trait with explicit effects does not change with
+    ``draws.traits``."""
+    from ..traits.components.environmental import Field
+    from ..traits.components.genetic import GeneticComponent
+
+    at = added if isinstance(added, AddedTrait) else AddedTrait.from_dict(added)
+    if at.correlations:
+        return True
+    return any(isinstance(c, Field) or (isinstance(c, GeneticComponent) and c.effects is None)
+               for c in at.trait.components)
+
+
+def cohort_is_random(cohort: Mapping | None) -> bool:
+    """Whether a cohort (dict) has a sampling step: ``ascertain`` or ``n``. A census cohort and
+    one that only filters (``generations``, ``unrelated``, ``with_parents``) do not change with
+    ``draws.cohort``."""
+    c = dict(cohort or {})
+    return c.get("ascertain") is not None or c.get("n") is not None
+
+
 def _check_deme_map(deme_map) -> None:
     def ok(x):
         return isinstance(x, (int, float)) and not isinstance(x, bool)
@@ -140,8 +228,9 @@ def _check_deme_map(deme_map) -> None:
 class PopulationSpec(Spec):
     """Everything that determines one simulated population (schema ``psgs.population/1``).
 
-    ``seed`` is an integer here; a sheet may give ``{project, replicate}`` instead, which
-    `study.complete` resolves. ``storage`` is ``"auto"`` only before completion.
+    ``seed`` is a `SeedSpec`; ``from_dict`` also takes a plain integer (``{project: null,
+    replicate: null, value: n}``). A sheet's ``{project, replicate}`` has no ``value`` yet and is
+    resolved by `study.complete`. ``storage`` is ``"auto"`` only before completion.
     """
 
     schema: Literal["psgs.population/1"] = POPULATION_SCHEMA
@@ -151,7 +240,7 @@ class PopulationSpec(Spec):
     mating: Mating = field(default_factory=Mating)
     structure: Structure | None = None
     deme_map: Any = None
-    seed: int
+    seed: SeedSpec
     schedule: tuple[PhaseSpec, ...] = ()
     added_traits: tuple[AddedTrait, ...] = ()
     storage: Literal["auto", "mosaic", "dense"] = "auto"
@@ -168,8 +257,6 @@ class PopulationSpec(Spec):
             from ..simulation.designed import read_pedigree
 
             read_pedigree(self.pedigree)
-        if self.seed < 0:
-            raise ValueError(f"seed must be >= 0, got {self.seed}")
         if self.keep_genotypes is not None and self.keep_genotypes != "all" \
                 and self.keep_genotypes < 1:
             raise ValueError(f"keep_genotypes must be null, 'all' or an int >= 1, got "
@@ -182,6 +269,12 @@ class PopulationSpec(Spec):
             if a.trait.name in names:
                 raise ValueError(f"added_traits[{i}] repeats the trait name {a.trait.name!r}")
             names.append(a.trait.name)
+
+    @classmethod
+    def from_dict(cls, data: Mapping, *, _loc: str | None = None) -> "PopulationSpec":
+        if isinstance(data, Mapping) and _is_int(data.get("seed")):
+            data = {**data, "seed": {"project": None, "replicate": None, "value": data["seed"]}}
+        return super().from_dict(data, _loc=_loc)
 
     @property
     def n_generations(self) -> int:
@@ -318,6 +411,7 @@ class StudySpec(Spec):
 
     schema: Literal["psgs.study/1"] = STUDY_SCHEMA
     population: PopulationSpec
+    draws: DrawsSpec = field(default_factory=DrawsSpec)
     cohorts: dict[str, CohortSpec] = field(default_factory=dict)
     records: dict[str, RecordSpec] = field(default_factory=dict)
     measurements: tuple[MeasurementSpec, ...] = ()

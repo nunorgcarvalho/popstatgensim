@@ -59,19 +59,21 @@ import numpy as np
 
 from ..study.canonical import canonical_json
 from ..study.complete import BEHAVIOR, complete as complete_study
+from ..study.spec import added_trait_is_random, cohort_is_random, combine_draw
 
 __all__ = ["KINDS", "PsgsTool", "tool", "TOOL_REF", "graft", "evaluate_requests"]
 
 TOOL_REF = "popstatgensim.integration.simmgr:tool"
 
 #: node kind -> (schema, cost, packing, replicate_path). The behavior version is
-#: `study.complete.BEHAVIOR`. A ``traits`` or ``cohort`` replicate has no path in a study spec
-#: (see docs/integration/simmgr_tool.md), so only the population has one. The record, estimate
+#: `study.complete.BEHAVIOR`. The replicate path of each level is one path of the study spec:
+#: the population's seed replicate, and the study's ``draws`` for the two levels below it. The
+#: sheet's ``project_seed_path`` is ``population.seed.project`` (a sheet field, not a kind's). The record, estimate
 #: and population kinds are heavy and run one node per job; ``export`` is medium.
 KINDS: dict[str, tuple[str, str, str, str | None]] = {
     "population": ("psgs.population/1", "heavy", "one_per_job", "population.seed.replicate"),
-    "traits": ("psgs.traits/1", "light", "group", None),
-    "cohort": ("psgs.cohort/1", "light", "group", None),
+    "traits": ("psgs.traits/1", "light", "group", "draws.traits"),
+    "cohort": ("psgs.cohort/1", "light", "group", "draws.cohort"),
     "records": ("psgs.records/1", "heavy", "one_per_job", None),
     "measure": ("psgs.measure/1", "light", "group", None),
     "estimate": ("psgs.estimate/1", "heavy", "one_per_job", None),
@@ -120,12 +122,14 @@ def _fork(pop):
 @dataclass
 class TraitsData:
     """What a ``traits`` artifact holds, in memory: the added traits (specs), per-trait value
-    columns ``{trait: {component or None: array}}`` and the realized effects of their genetic
-    components ``{"trait.component": (sites, effects)}``."""
+    columns ``{trait: {component or None: array}}``, the realized effects of their genetic
+    components ``{"trait.component": (sites, effects)}`` and the draw index (``draws.traits``)
+    the effects were drawn with."""
 
     added: list
     columns: dict
     effects: dict
+    draw: int = 0
 
 
 def _load_traits(path: Path) -> TraitsData:
@@ -136,7 +140,7 @@ def _load_traits(path: Path) -> TraitsData:
     with np.load(path / "architecture.npz", allow_pickle=False) as f:
         effects = {lab: (np.array(f[e["sites"]]), np.array(f[e["effects"]]))
                    for lab, e in man["effects"].items()}
-    return TraitsData(man["added_traits"], columns, effects)
+    return TraitsData(man["added_traits"], columns, effects, int(man.get("draw", 0)))
 
 
 def graft(pop, data: TraitsData):
@@ -151,7 +155,7 @@ def graft(pop, data: TraitsData):
         at = AddedTrait.from_dict(a)
         new.architecture.add_trait(at.trait, tuple(at.correlations), map=new.map,
                                    founders=new.founders, streams=new.streams,
-                                   draw_key=at.draw_key)
+                                   draw_key=combine_draw(at.draw_key, data.draw))
         for lab in [lab for lab in new.architecture.genetic_labels
                     if lab.partition(".")[0] == at.trait.name]:
             sites, b = new.architecture.effects(lab)
@@ -339,7 +343,10 @@ class PsgsTool:
         traits = None
         if split.added:
             traits = "traits"
-            add("traits", "traits", {"added_traits": split.added}, population="pop")
+            tspec: dict[str, Any] = {"added_traits": split.added}
+            if any(added_trait_is_random(a) for a in split.added):
+                tspec["draw"] = study["draws"]["traits"]
+            add("traits", "traits", tspec, population="pop")
         cohorts = study.get("cohorts") or {}
         records = {n: _normalize(r, f"records[{n!r}]") for n, r in (study.get("records") or {}).items()}
         moved = split.moved + [a["trait"]["name"] for a in split.added]
@@ -366,6 +373,8 @@ class PsgsTool:
         for name in used:
             c = cohorts[name]
             spec = {k: v for k, v in c.items() if k != "from"}
+            if cohort_is_random(c):
+                spec["draw"] = study["draws"]["cohort"]
             add(f"cohort:{name}", "cohort", spec, population="pop",
                 source=None if c.get("from") is None else f"cohort:{c['from']}")
         for name, r in records.items():
@@ -462,6 +471,7 @@ class PsgsTool:
 
         pop = _fork(ctx.load(inputs["population"]))
         n_phases = len(pop.schedule)
+        draw = int(spec.get("draw", 0))
         names: list[str] = []
         for a in spec["added_traits"]:
             at = AddedTrait.from_dict(a)
@@ -469,7 +479,7 @@ class PsgsTool:
                 raise ValueError("a traits node adds traits after the last phase only")
             pop.add_trait(at.trait.name, *at.trait.components, link=at.trait.link,
                           correlate=[(c.a, c.b, c.r) for c in at.correlations],
-                          draw_key=at.draw_key)
+                          draw_key=combine_draw(at.draw_key, draw))
             names.append(at.trait.name)
         values: dict[str, np.ndarray] = {}
         columns: dict[str, list] = {}
@@ -491,7 +501,7 @@ class PsgsTool:
                 effects[manifest_effects[lab]["effects"]] = np.asarray(b)
         np.savez(out / "values.npz", **values)
         np.savez(out / "architecture.npz", **effects)
-        _write_json(out / "manifest.json", {"added_traits": spec["added_traits"],
+        _write_json(out / "manifest.json", {"added_traits": spec["added_traits"], "draw": draw,
                                             "columns": columns, "effects": manifest_effects})
         ctx.event("traits_added", traits=names)
         return {"traits": names, "n_individuals": int(pop.individuals.n)}
@@ -502,7 +512,9 @@ class PsgsTool:
 
         pop = ctx.load(inputs["population"])
         parent = None if "source" not in inputs else pop.cohort(idx=ctx.load(inputs["source"]))
-        cohort = _build(pop, "cohort", CohortSpec.from_dict(spec), parent)
+        spec = dict(spec)
+        draw = int(spec.pop("draw", 0))
+        cohort = _build(pop, "cohort", CohortSpec.from_dict(spec), parent, draw)
         np.save(out / "idx.npy", np.asarray(cohort.idx, dtype=np.int64))
         return {"n": int(cohort.n)}
 

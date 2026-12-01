@@ -106,7 +106,7 @@ class Fake:
         out, errors = [], []
         for spec in studies:
             sid = digest(spec)
-            rng = np.random.default_rng(spec["population"]["seed"] % (2 ** 32))
+            rng = np.random.default_rng(spec["population"]["seed"]["value"] % (2 ** 32))
             for m in spec["measurements"]:
                 text = qformat(m["quantity"])
                 self.seen.append((text, m["on"]))
@@ -185,7 +185,7 @@ def test_requirements_one_study_per_replicate_holding_every_request():
     eng = E.Engine(p)
     studies = eng.requirements()
     assert len(studies) == 3 and len({s.digest for s in studies}) == 3
-    assert len({s.spec["population"]["seed"] for s in studies}) == 3
+    assert len({s.spec["population"]["seed"]["value"] for s in studies}) == 3
     texts = {m["quantity"] if isinstance(m["quantity"], str) else qformat(m["quantity"])
              for m in studies[0].spec["measurements"]}
     assert texts == {"corr(g[i], g[j]; pairs=mates)", "corr(y[i], y[j]; pairs=mates)",
