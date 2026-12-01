@@ -126,7 +126,7 @@ def test_collateral_general_and_validation(family):
     assert R.enumerate_paths(family, 1, 0, 1).shape == (0, 2)  # the (1, 1) cell
 
 
-def test_enumerate_class_dispatch(family):
+def test_enumerate_relation_dispatch(family):
     for name, rel in RELATIONS.items():
         assert np.array_equal(enumerate_relation(family, name), rel.enumerate(family))
     assert np.array_equal(enumerate_relation(family, "Mates"), enumerate_relation(family, "mates"))

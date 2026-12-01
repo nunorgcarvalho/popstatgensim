@@ -3,8 +3,7 @@
 A :class:`Relation` has a name, whether it is symmetric, what the roles ``i`` and ``j`` of a pair
 mean, an enumerator over a :class:`~popstatgensim.population.pedigree.Pedigree` (the functions
 of :mod:`popstatgensim.population.relatives`) and, where it has one, its
-:class:`~popstatgensim.theory.relatives.PathSignature`. Names follow the writeup: *mates*, not
-spouses.
+:class:`~popstatgensim.theory.relatives.PathSignature`. Names follow the writeup.
 
 Symmetric relations list each pair once as ``(lo, hi)``; a statistic of two different values over
 a symmetric relation uses both orders (double entry). Ordered relations list ``(i, j)`` with the
