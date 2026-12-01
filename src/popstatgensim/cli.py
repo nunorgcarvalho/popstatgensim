@@ -185,10 +185,31 @@ def _check_engine(args):
         raise SpecError(f"{args.plan}: {e}") from None
 
 
+def _show_requests(eng, claim: str | None) -> str:
+    """The quantity requests the claims lower to (`Engine.lowered`), as text."""
+    from .checks.engine import EngineError
+
+    try:
+        entries = eng.lowered(None if claim in (None, "all") else claim)
+    except EngineError as e:
+        raise SpecError(str(e)) from None
+    lines: list[str] = []
+    for e in entries:
+        head = f"{e['claim']} [{e['scenario']}, {e['form'] or 'as written'}]"
+        lines.append(head + (f": cannot run, {e['problem']}" if e["problem"] else ""))
+        for r in e["requests"]:
+            on = f"  on {json.dumps(r['on'], sort_keys=True)}" if r["on"] else ""
+            lines.append(f"    {r['id']}  {r['text']}{on}")
+    return "\n".join(lines)
+
+
 def _check_plan(args) -> int:
     from .checks.engine import requirements_to_dict
 
     eng = _check_engine(args)
+    if args.show_requests is not None:
+        print(_show_requests(eng, args.show_requests))
+        return 0
     text = json.dumps(requirements_to_dict(eng.requirements(), args.profile, eng.plan_digest), indent=1)
     if args.output in (None, "-"):
         print(text)
@@ -279,6 +300,9 @@ def _add_check_engine_commands(cs) -> None:
     pl.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
     pl.add_argument("--profile", default="toy", help="scenario profile (default: toy)")
     pl.add_argument("-o", "--output", help="output file (default: standard output)")
+    pl.add_argument("--show-requests", nargs="?", const="all", metavar="CLAIM",
+                    help="print the quantity requests the claims lower to (one claim, or all) "
+                         "instead of the requirements")
     pl.set_defaults(func=_check_plan)
     ru = cs.add_parser("run", help="plan, run with the local executor, and judge")
     ru.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")

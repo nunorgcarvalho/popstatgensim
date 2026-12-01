@@ -208,3 +208,30 @@ def test_check_judge_takes_error_lines_from_the_measurements_file(slice_run, FIX
            "id": victim["id"], "error": "the population kept no values"}
     r = judge([err])
     assert r["verdict"] == "error" and "the population kept no values" in r["messages"][0]
+
+
+# -- how a claim lowers is public: Engine.lowered and `check plan --show-requests` -------------------
+
+def test_engine_lowered_lists_the_requests_of_a_claim():
+    eng = E.Engine(json.loads(HAND.read_text()), "toy")
+    (entry,) = eng.lowered("eq:rhog-t")
+    assert entry["scenario"] == "am_from_rm" and entry["problem"] is None
+    texts = [r["text"] for r in entry["requests"]]
+    assert "corr(g[i], g[j]; pairs=mates)" in texts
+    r = entry["requests"][0]
+    assert set(r) == {"id", "text", "request", "on"} and r["request"]["stat"]
+    assert [x["claim"] for x in eng.lowered()] == ["eq:rhog-t"]
+    with pytest.raises(E.EngineError, match="no simulation claim"):
+        eng.lowered("eq:nope")
+    # the ids are those the requirements measure
+    ids = {m["id"] for st in eng.requirements() for m in st.spec["measurements"]}
+    assert {x["id"] for x in entry["requests"]} <= ids
+
+
+def test_check_plan_show_requests(capsys):
+    assert cli.main(["check", "plan", str(HAND), "--profile", "toy", "--show-requests"]) == 0
+    out = capsys.readouterr().out
+    assert "eq:rhog-t [am_from_rm" in out and "corr(g[i], g[j]; pairs=mates)" in out
+    assert cli.main(["check", "plan", str(HAND), "--show-requests", "eq:rhog-t"]) == 0
+    assert capsys.readouterr().out.startswith("eq:rhog-t")
+    assert cli.main(["check", "plan", str(HAND), "--show-requests", "eq:nope"]) == 2

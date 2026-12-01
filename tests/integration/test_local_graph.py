@@ -221,13 +221,13 @@ def test_two_founder_draws_differ_in_the_spec_of_the_node_without_a_base():
 
 
 def test_the_runner_and_simmgr_agree_on_the_node_ids(simmgr):  # noqa: F811
-    from popstatgensim.integration.local import _plan
+    from popstatgensim.integration.local import plan_nodes
 
     handle = simmgr["tool"].resolve_tool("popstatgensim.integration.simmgr:tool")
     for f in (0, 2):
         s = draws_study(founders=f, traits=2)
         plan = simmgr["graph"].plan_study(handle, copy.deepcopy(s))
-        mine = {n.local: n.id for n in _plan(tool, tool.complete(s))}
+        mine = {n.local: n.id for n in plan_nodes(tool, tool.complete(s))}
         assert dict(plan.by_local) == mine
 
 
@@ -272,3 +272,18 @@ def test_a_population_is_freed_once_no_remaining_study_uses_it(monkeypatch):
     LocalExecutor().run([{**draws_study(traits=t), "population": {**plain_study()["population"], "seed": r}}
                          for r in range(3) for t in range(3)])
     assert len(refs) == 3 and alive_at_build == [0, 0, 0]
+
+
+def test_plan_nodes_is_public():
+    from popstatgensim.integration import local
+    from popstatgensim.integration.simmgr import tool
+
+    assert {"plan_nodes", "Node"} <= set(local.__all__)
+    nodes = local.plan_nodes(tool, tool.complete(draws_study(founders=0)))
+    assert nodes and all(isinstance(n, local.Node) for n in nodes)
+    assert {n.kind for n in nodes} >= {"population", "measure"} and nodes[0].inputs == {}
+    # parents first: every input of a node is an earlier node
+    seen: set[str] = set()
+    for n in nodes:
+        assert set(n.inputs.values()) <= seen
+        seen.add(n.id)
