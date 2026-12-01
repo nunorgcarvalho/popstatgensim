@@ -1115,3 +1115,93 @@ R16, R19, R20, R22-R26, R49-R54, R61-R63** (20 rows). `fig:fractional-degree` (R
 Of the 64 results in Part 3: 20 have a symbolic check, 4 a simulation check (overlapping
 on R50-R53), R64 is pathMgr's own internal identity, and **43 have neither**: R1-R5, R8-R10, R12-R15, R17,
 R18, R21, R27-R48, R55-R60. Every Section 2 result (R29-R47) is in that set.
+
+---
+
+## Part 5. Gaps
+
+### 5.1 Quantities psgs cannot produce yet (G)
+
+| ID | Missing | Needed by | Notes |
+|---|---|---|---|
+| G1 | Genotype standardization and GRM at a **fixed** frequency (`p0`, or a supplied `p_k`) over a chosen site set including monomorphic-in-sample sites | S22, S60-S63, R2, R42, R43, A31 | `GenotypeView.blocks` and `grm` use the in-sample frequency and drop monomorphic sites; psgw uses `p_k` and all `M` variants |
+| G2 | Realized IBD probability between random distinct members of one generation, since `t_B` (the document's `1/(2N_e)`), and realized mean `f_{ik}` | S96, A22, A23, R30, R31 | the realized pieces exist (`origin`, `ibd_sharing`); no estimator or record |
+| G3 | MRCA machinery: `\hat t_{ij}`, `\widehat{\mathcal{A}}_{ij}`, the half/full/lineal classification by MRCA count, and a counter of `Max-MRCAs` violations | S86-S88, A19, R23, R24, R28 | `Pedigree.ancestors` gives the raw material |
+| G4 | A named aggregate environmental value `e` (all non-genetic components, or `y - A_total`) usable as a value label | S7, A3, A4, R53 | `am_quantities` computes `V_E` from `y - A_total` internally only |
+| G5 | Cross-value pair statistics: `\Cov(a_i, b_j)` over a relative class for two different value labels (e.g. `g_i` with `e_j`), in both orders, and the full cross-mate covariance matrix over (alleles, `g`, `e`, `y`) for rank-one tests | A3, A25, I5, R50-R53 | `relative_covariance` only pairs a label with itself |
+| G6 | Pedigree paths with more than one mating chain, and a general pairwise mating distance `\dmu_{ij}` | S41, S42, S48, R6, R7 | `Pedigree.paths` stops at one mating chain; `fig:path-example` has two |
+| G7 | Allele-level transmission and IBD accessors in psgw conventions: `T^{(u)}_{ik}` (psgs strand is `1 - T`), the allele segregation residual `x^{\perp(u)}_{ik}`, per-site `\Theta^{(uv)}_{ijk}` and its site average (psgs kinship is cM-weighted), expected `\widehat\Theta^{(uv)}_{ij}` split by parent of origin | S53, S55, S72, S79, R9, R16, R20, R61 | all derivable from strand records and `origin`; none exposed |
+| G8 | Possible transmission chains and coalescence paths (`\Tset`, `\Cset`, `\|\Cpath\|`) | S83, S84, S90, R22-R24 | implemented only in psgw `make_figures.py::_ibd_cpath_sum`; arguably pathMgr's |
+| G9 | Realized IBD with a baseline `t_B` later than the founders | S69, A16, A17 | psgs IBD is "since the founders"; expected kinship already takes `base_generation` |
+| G10 | Full disequilibrium matrices `D^{(t)}_{kl}`, `D^{(t)}_{k/l}` (off-diagonal, unstandardized) and the allelic marginal slope `\gamma^{(t)}_k` centered on `p0` | S110-S113, R55-R58 | `am_quantities` gives only diagonal summaries; `gwas` gives genotype slopes with in-sample centering |
+| G11 | Resampling without re-simulating: new founder alleles under fixed transmission records (R15), and new effect draws on fixed genotypes (R35-R36, A27, A28) | R15, R35, R36, R40 | the store accepts given transmissions and founders (`add_generation(transmission=)`, `from_arrays`); effect redraws today need `add_trait` under a new name |
+| G12 | Genome-wide `\bar\ell` (sum of squared genotype correlations with every variant, not windowed) | S103, A30, R40 | `ld_scores` is windowed in cM |
+| G13 | Structural predicates over a spec: "only `Additive` and `Noise`", "no `Interaction` between genetic and environmental components", "unlinked map", "symmetric effect distribution", ... | every S check in Part 2 | `pop.spec()` is plain JSON, so these are cheap to write; nothing exists. This is the core of the requested API |
+| G14 | Ensembles: expectations over replicate populations and the replicate variance of a statistic | I1, A30, R38, R40 | simmgr's territory (shared populations, fan-out) |
+| G15 | Simulation on designed pedigrees (inbred parents, double first cousins, long mating chains) rather than on what random mating produces | R19, R20, R27, R28, A19 | `Pedigree.from_individuals` gives exact pedigree checks; genomes on a hand-built pedigree need `GenomeStore.from_arrays` plus traits, with no convenience API. psgw's `simulation/README.md` names the same gap ("designed-pedigree mode") |
+| G16 | (Reverse gap) psgs implements v1 results that v2 does not contain yet | `theory.am`, `theory.relatives`, `compare_to_theory` | their docstrings cite v1 labels (`eq:rhog-eq`, `eq:chain-weight`, ...); they need re-pointing when v2's Section 3 is filled |
+
+### 5.2 Statements too vague to check without a decision (V, Q)
+
+| ID | What is vague | Where | Options |
+|---|---|---|---|
+| V1 | What `p_k` is in a simulation: the model's expected allele (`eq:allele-freq`), the founder spectrum's draw, or psgs's realized founder frequency `p0` | S18, A12, every standardized quantity | `p0` matches psgs centering and the earlier decision D-0009 (pinned base standardization) |
+| V2 | Which reading of `Constant-freq` a check enforces: the stated expectation (holds under neutral drift) or realized frequencies (fail with drift), and with what tolerance | A12, C3 | realized drift against a tolerance tied to the downstream effect on `V_A` (a sensitivity check) |
+| V3 | `V_A` and `\VAo`: realized `\Var[g]` in the population (`eq:additive-variance`) vs genic `\sum 2p_kq_k\beta_k^2` (L1661) vs `M\sigma_\beta^2` (A30) | S31, S108, C5 | psgs has all three; each row of Part 3 needs one named |
+| V4 | `Random-mating` across sexes: the box makes every pair equally likely and lists "no modeling of sex"; psgs pairs only females with males | A21, R32 | accept sex-stratified random pairing as satisfying A21, or flag it |
+| V5 | What an expectation averages over (I1): individuals of one population, variants (effects as "uncertainty in distinguishing individual variants"), or replicate populations | A9, A26-A28, A30, R35-R40 | the user's call; it decides whether checks are within-run or ensemble |
+| V6 | `M`: every site in the genome map, or the causal sites; and over which sites `A_{ij}` is computed | S13, S60, A26, A30 | `n_causal = n_sites` removes the question for the checks that need it |
+| V7 | `Large-Ne`: "large for the purposes of downstream approximations" has no threshold | A22 | define by the tolerance of named downstream approximations (A23, I9, `eq:var-x`) in a sweep over `N` |
+| V8 | Dominant path: "best" "depends on the specific applications discussed later" | S50 | psgs picks the largest-covariance path; the v2 text has not yet said |
+| V9 | Well-behaved pedigree is "somewhat arbitrary" | S85 | operational definition: A17 + A18 + A19 hold for the pair |
+| V10 | Scope of `Unrelated-mates` and `Max-MRCAs` (C1) | A18, A19, A23 | scoped to `sec:ibd-well-behaved`, or in force everywhere |
+| V11 | "Breaks" vs "revokes" (C2) | A3, A4, A23, A25, A28, A30-A32 under AM | treat "breaks" as revocation, or report as in force and failing |
+| V12 | Independence vs uncorrelatedness: A2-A4, A24, A25 say `\perp`; a simulation tests moments | Part 2 | which moments (first cross moments only, or also squares) count as confirming independence |
+| V13 | `Primary-AM`: whether `\rho_y` means the spec's `r` or the measured correlation; "at the time of mating"; whether I5 (all cross-mate covariance through `y`) is part of the assumption | A33, I5, I7 | measured (D-0009) and I5 as an explicit companion assumption |
+| V14 | Tolerances for approximations: the document gives an error scale only for A30 (its CV formula) and A23 (`p_kq_k/(2N_e)`); none for I9 or the `\approx` in `eq:cov-grm` onward | Part 2.4 | a per-approximation tolerance policy |
+| V15 | "Hierarchy of information" is qualitative ("granularity") | R47 | one reading in R47; needs the user's confirmation |
+| Q1 | `\E[y_i y_j \mid \Iinfo_{ij}] = \Cov[y_i, y_j \mid \Iinfo_{ij}]` needs `\E[y_i \mid \Iinfo_{ij}] = 0`, unstated | L1218, R33 | holds for the conditioning sets used in Section 2 under A21; worth stating |
+| Q2 | `eq:cov-geno-effects` drops `e` from `\E[\cdot \mid \bX, \bbeta]` using A24, A25, A4, but those are pairwise statements; the step needs each `e_i` independent of the whole genotype matrix jointly and `e_i \perp e_j` given `\bX` | L1254, R34 | strengthen A25 / A4 to joint statements, or note the gap |
+
+### 5.3 The five hardest items to check
+
+1. **A28 `Effects-genotype-independence`** (the "beta-leak"). A statement about conditional
+   moments of effect sizes given the entire genotype matrix. Under the document's
+   fixed-effects reading it needs either replicate effect draws on fixed genotypes (G11) or a
+   low-power cross-site regression of genotype covariance on `\beta_k\beta_l`; it holds by
+   construction under random mating, and AM, where it fails, is never said to revoke it (C2).
+2. **A31 `Kinship-screened` and A32 `Degree-screened`.** Conditional-expectation equalities
+   over pairs. `A_{ij}` and `\Theta_{ij}` (and `\Theta` and degree) are nearly collinear in
+   relatives, so the test needs very many pairs, distant relatives, and `A_{ij}` at true
+   frequencies over all causal sites (G1).
+3. **A19 `Max-MRCAs`** (with A18 `Unrelated-mates`). An all-pairs pedigree property with no
+   MRCA machinery in psgs (G3), eventually false in any closed finite population, and entangled
+   with the scope conflict C1.
+4. **A3, A4, A25** (gene-environment and environment independence across all pairs). The
+   user's own example: independence, not just correlation, for every pair of individuals; the
+   concrete version is a per-relative-class grid of cross-value statistics (A3 lists 15
+   classes) that psgs cannot compute yet (G4, G5), and under AM they are known to fail while
+   still in force by the scope rule (C2).
+5. **A22 `Large-Ne`.** Purely a sensitivity assumption: no threshold (V7), defined through a
+   probability psgs does not measure (G2), implicitly generation-dependent, and justified only
+   through A23, I9 and `eq:var-x`, so checking it means sweeping `N` and judging several
+   downstream errors at once.
+
+Runner-up: R15 (`eq:ibd-founder`, IBD as a correlation given `\Tinfo`), which needs founder
+alleles redrawn under fixed transmissions (G11).
+
+---
+
+## Summary of counts
+
+| Category | Count |
+|---|---|
+| Symbols and terms in force (Part 1) | 119 (S1-S119), plus 5 in the do-not-edit draft (M1-M5) and 10 notation clashes |
+| Boxed assumptions / approximations (Part 2) | 34: 31 assumptions, 3 approximations; 2 explicit end-of-scope events (A13 replaced, A21 revoked) |
+| by primary type | structural 27, derived 6, sensitivity 1 (6 with a sensitivity component, 22 with a derived component, 7 true by construction in psgs) |
+| Implicit assumptions / unboxed approximation steps | 13 (I1-I13) / 8 |
+| Conflicts in the document's assumptions | 7 (C1-C7) |
+| Checkable results (Part 3) | 64 (R1-R64), plus 41 definition labels; sim 44, ped 11, self 7, sym 1, qual 1 |
+| psgs status of the 64 | yes 14, derivable 28, partial 16, no 5, n/a 1 |
+| Covered by existing psgw code (Part 4) | 20 symbolically (`make_figures.py`), 4 by simulation (`simulation/`, v1-era, cannot run on beta), 43 by neither |
+| Gaps (Part 5) | 16 missing psgs capabilities (G1-G16), 17 decisions (V1-V15, Q1-Q2) |
