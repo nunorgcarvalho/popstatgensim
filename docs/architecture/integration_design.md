@@ -216,6 +216,10 @@ measurements:
   - {id: greml,  quantity: "estimator.greml", on: {cohort: sample}, args: {trait: y, components: [snp]}}
 ```
 
+The example is abbreviated: the real field lists are those `pop.spec()` writes today (every
+`Mating`, `Partners`, `Offspring` field and so on), and a phase of `schedule` has the fields of
+an entry of today's `history` (`generations`, `mating`, `structure`, `deme_map`).
+
 - **`population.schedule` replaces `history`.** Today `pop.spec()` records the `run` and
   `add_trait` calls that happened; a spec sheet has to state them in advance. A phase is a
   number of generations with optional `mating`, `structure` and `deme_map` overrides that stay
