@@ -84,7 +84,7 @@ scenario per relation, named ``<template>@<relation>``.
 
 The sync report (:func:`sync`)
 ------------------------------
-Seven findings of section 5.3, as ``Finding.kind``:
+Seven findings of section 5.3, as ``Finding.kind`` (three more follow a changing document, below):
 
 1. ``stale_anchor``: an anchor that is missing or ambiguous in the document (error);
 2. ``untranslated_box``: a box with no entry (warning);
@@ -97,6 +97,15 @@ Seven findings of section 5.3, as ``Finding.kind``:
 6. ``missing_rests_on``: an ``\\assumptionid`` cited in the text leading into a claim, after the
    previous display, heading or box, and absent from its ``rests_on`` (a suggestion);
 7. ``do_not_edit``: an entry anchored inside a do-not-edit block, treated as not in force (a note).
+
+Following a document that changes (:mod:`.synclock`): ``changed_statement`` (a box, or a display
+listed as a definition, whose normalized text differs from the committed ``sync.lock``: a warning
+until the lock is accepted again), ``reordered`` (an anchored item moved relative to the others
+since the lock: a note) and ``possible_scope_event`` (a sentence citing an assumption id next to
+"revoke", "replace", "no longer", "break" or "relax" that no ``ends`` or ``partial_ends`` anchors
+to: a note; it needs no lock). The first two need the lock, which only ``check sync --accept``
+writes. After a large revision, ``untranslated_box``, ``unclassified_display``, ``stale_anchor``,
+``changed_equation``, ``changed_statement`` and ``possible_scope_event`` together are the work list.
 
 Two further errors are reported because the plan could not be compiled with them:
 ``unparsable_equation`` (a side outside the LaTeX subset, or an index that breaks the binding
@@ -133,12 +142,13 @@ from .latex import LatexError, MacroTable, SymbolTable, parse_sides
 from .plan import (CLAIM_METHODS, DEFAULT_TOLERANCE, RELATIONS, STATUSES, STRUCTURAL_VERDICTS, Anchor, Assumption,
                    Claim, ConditionalEnd, End, Plan, Scenario, Symbol)
 from .records import jsonable
+from .synclock import LockedAnchor, anchor_key, build_lock, digest_of, moved_items, ordered_keys
 from .texdoc import (ANCHOR_KINDS, AnchorError, Finding, Located, SyncReport, TexDoc, TexError,
                      normalize_space, parse_anchor, squash_contains)
 
 __all__ = [
     "CompileError", "Translation", "Analysis", "analyze", "sync", "compile_plan", "bind_tree",
-    "expand_templates", "RELATION_SETS_TYPES",
+    "expand_templates", "RELATION_SETS_TYPES", "lock_anchors", "make_lock",
 ]
 
 #: What a single letter of a claim's ``for`` may range over, besides a named relation set.
@@ -737,10 +747,12 @@ def _convert_expr_sides(checks: Any, subject: str, c: _Collector) -> Any:
 
 
 def analyze(translation: Translation | Mapping[str, Any], tex: TexDoc | str,
-            dimensionless: Iterable[str] = ()) -> Analysis:
+            dimensionless: Iterable[str] = (), lock: Mapping[str, Any] | None = None) -> Analysis:
     """Read the translation against the document: locate every anchor, parse every claim, and
     collect the findings of the sync report (no scenarios are built here). ``dimensionless``
-    names the registered functions declared dimensionless (see the predicted-zero rule)."""
+    names the registered functions declared dimensionless (see the predicted-zero rule). ``lock``
+    is the loaded sync lock (:mod:`.synclock`), if there is one: with it the report also has
+    ``changed_statement`` and ``reordered``."""
     if not isinstance(translation, Translation):
         translation = Translation.from_dict(translation)
     if not isinstance(tex, TexDoc):
@@ -765,8 +777,154 @@ def analyze(translation: Translation | Mapping[str, Any], tex: TexDoc | str,
         if cl.reason and cl.reason.startswith("inside a do-not-edit block"):
             c.add("do_not_edit", cl.id, "anchored inside a do-not-edit block: not checked",
                   cl.anchor.pos)
+    for f in scope_event_findings(translation, tex):
+        c.findings.append(f)
+    if lock is not None:
+        c.findings.extend(lock_findings(translation, tex, lock))
+        coverage["lock_anchors"] = len(lock["anchors"])
     return Analysis(translation, tex, c.findings, table, assumptions, claims, definitions, coverage,
                     claim_for)
+
+
+# ------------------------------------------------------------------------------------------
+# Following a document that changes: the sync lock and the scope-event note (section 5.3)
+# ------------------------------------------------------------------------------------------
+
+def _anchor_specs(t: Translation) -> list[tuple[dict[str, Any], str]]:
+    """Every anchor the translation writes, as ``(spec, role)``; a malformed one is skipped (the
+    sync report already says so)."""
+    out: list[tuple[dict[str, Any], str]] = []
+
+    def plain(e: Mapping[str, Any]) -> dict[str, Any] | None:
+        keys = [k for k in _PLAIN_ANCHOR_KEYS if k in e]
+        if len(keys) != 1:
+            return None
+        spec = {keys[0]: e[keys[0]]}
+        if "near" in e and keys[0] == "quote":
+            spec["near"] = e["near"]
+        return spec
+
+    def end_spec(spec: Any) -> None:
+        if isinstance(spec, Mapping):
+            for k in ("revoked_at", "until"):
+                if isinstance(spec.get(k), Mapping):
+                    out.append((dict(spec[k]), "end"))
+
+    for e in t.assumptions:
+        spec = {"box": e["box"]} if "box" in e else plain(e) if (e.get("implicit") or e.get("id")) else None
+        if spec:
+            out.append((spec, "assumption"))
+        end_spec(e.get("ends"))
+        for cond in e.get("conditional_ends") or []:
+            end_spec(cond.get("ends") if isinstance(cond, Mapping) else None)
+        for pe in e.get("partial_ends") or []:
+            end_spec(pe)
+        if isinstance(e.get("scope_as_of"), Mapping):
+            out.append((dict(e["scope_as_of"]), "scope_as_of"))
+    for e in t.claims:
+        spec = plain(e)
+        if spec:
+            out.append((spec, "claim"))
+        if isinstance(e.get("scope_as_of"), Mapping):
+            out.append((dict(e["scope_as_of"]), "scope_as_of"))
+    for d in t.definitions:
+        if isinstance(d, Mapping) and d.get("label"):
+            out.append(({"label": str(d["label"])}, "definition"))
+    return out
+
+
+def lock_anchors(translation: Translation | Mapping[str, Any], tex: TexDoc) -> dict[str, LockedAnchor]:
+    """Every anchor of the translation that resolves in the document, by its lock key, with its
+    position, the digest of its normalized source and the roles it plays. One that does not
+    resolve (stale or ambiguous) is left out."""
+    if not isinstance(translation, Translation):
+        translation = Translation.from_dict(translation)
+    found: dict[str, tuple[Located, set[str]]] = {}
+    for spec, role in _anchor_specs(translation):
+        try:
+            d = parse_anchor(spec)
+            loc = tex.locate(spec)
+        except (TexError, TypeError, AttributeError):
+            continue
+        key = anchor_key(d["kind"], d["value"], d.get("near"))
+        found.setdefault(key, (loc, set()))[1].add(role)
+    return {k: LockedAnchor(k, loc.kind, loc.pos, digest_of(loc.text), tuple(sorted(roles)))
+            for k, (loc, roles) in found.items()}
+
+
+def make_lock(translation: Translation | Mapping[str, Any], tex: TexDoc) -> dict[str, Any]:
+    """The sync lock (a plain dict, see :mod:`.synclock`) of a translation against a document."""
+    return build_lock(lock_anchors(translation, tex))
+
+
+def lock_findings(translation: Translation | Mapping[str, Any], tex: TexDoc,
+                  lock: Mapping[str, Any]) -> list[Finding]:
+    """``changed_statement`` (a box, or a display listed as a definition, whose digest differs from
+    the lock: a warning) and ``reordered`` (an anchored item that changed its relative order
+    among the anchors the lock and the document share: a note)."""
+    now = lock_anchors(translation, tex)
+    out: list[Finding] = []
+
+    def add(kind: str, subject: str, message: str, pos: int) -> None:
+        out.append(Finding(kind, subject, message, pos, tex.line_of(pos)))
+
+    for key, a in sorted(now.items(), key=lambda kv: (kv[1].pos, kv[0])):
+        old = lock["anchors"].get(key)
+        if old is None or old.get("digest") == a.digest:
+            continue
+        if a.kind == "box":
+            what = "the statement of the box"
+        elif "definition" in a.roles:
+            what = "the display listed as a definition"
+        else:
+            continue
+        add("changed_statement", key.split(":", 1)[1].split(" near:")[0],
+            f"{what} differs from the sync lock: review the entry, then `check sync --accept`", a.pos)
+    for key, op, on, np_, nn in moved_items([str(k) for k in lock["order"]], ordered_keys(now)):
+        def where(p: str | None, n: str | None) -> str:
+            return (f"after {p}" if p else "first") + (f" and before {n}" if n else ", last")
+        add("reordered", key, f"changed its position relative to the other anchors: the lock has it "
+            f"{where(op, on)}, the document now {where(np_, nn)}", now[key].pos)
+    return out
+
+
+def scope_event_findings(translation: Translation | Mapping[str, Any], tex: TexDoc) -> list[Finding]:
+    """``possible_scope_event`` (a note): a sentence that cites an assumption id next to "revoke",
+    "replace", "no longer", "break" or "relax" and that no entry's ``ends`` or ``partial_ends``
+    anchors to. An assumption that has an end ``replaced_by: Y`` already records its replacement
+    (that end has no anchor), so a sentence citing it is not flagged."""
+    if not isinstance(translation, Translation):
+        translation = Translation.from_dict(translation)
+    spans: list[tuple[int, int]] = []
+    replaced: set[str] = set()
+    for e in translation.assumptions:
+        ident = str(e.get("box") or e.get("implicit") or e.get("id") or "")
+        ends = [e.get("ends")] + [c.get("ends") for c in e.get("conditional_ends") or []
+                                  if isinstance(c, Mapping)]
+        ends += list(e.get("partial_ends") or [])
+        for spec in ends:
+            if not isinstance(spec, Mapping):
+                continue
+            if "replaced_by" in spec:
+                replaced.add(ident)
+            for k in ("revoked_at", "until"):
+                if isinstance(spec.get(k), Mapping):
+                    try:
+                        loc = tex.locate(spec[k])
+                    except (TexError, TypeError, AttributeError):
+                        continue
+                    spans.append((loc.pos, max(loc.end, loc.pos + 1)))
+    out = []
+    for a, b, ids, text in tex.scope_event_sentences():
+        if any(a < y and x < b for x, y in spans):
+            continue
+        if any(i in replaced for i in ids):
+            continue
+        short = text if len(text) <= 110 else text[:107] + "..."
+        out.append(Finding("possible_scope_event", ", ".join(ids),
+                           f"cites {', '.join(ids)} next to a word of revoking or weakening, but no "
+                           f"`ends` or `partial_ends` is anchored to it: {short!r}", a, tex.line_of(a)))
+    return out
 
 
 def _build_table(t: Translation, macros: MacroTable, c: _Collector) -> SymbolTable | None:
@@ -1362,9 +1520,10 @@ def _coverage(tex: TexDoc, t: Translation, assumption_locs, claim_locs, claims: 
 
 
 def sync(translation: Translation | Mapping[str, Any], tex: TexDoc | str,
-         dimensionless: Iterable[str] = ()) -> SyncReport:
-    """The sync report of a translation against a document (section 5.3)."""
-    return analyze(translation, tex, dimensionless).report()
+         dimensionless: Iterable[str] = (), lock: Mapping[str, Any] | None = None) -> SyncReport:
+    """The sync report of a translation against a document (section 5.3). With ``lock`` (the
+    loaded ``sync.lock``) it also reports what changed since the lock was accepted."""
+    return analyze(translation, tex, dimensionless, lock).report()
 
 
 # ------------------------------------------------------------------------------------------

@@ -1162,6 +1162,25 @@ a word such as "revoke", "replace", "no longer", "breaks" or "relax", and that n
 `untranslated_box`, `unclassified_display`, `stale_anchor`, `changed_equation`,
 `changed_statement` and `possible_scope_event` together are the work to do on the translation.
 
+As implemented (`checks/core/synclock.py`, `compile.lock_anchors`): `verification/sync.lock` is JSON
+(`psgs.sync_lock/1`), sorted and indented so that the same document and translation always give the
+same bytes and a diff reads line by line: `anchors` maps each anchor's key (`box:Large-Ne`,
+`label:eq:centered`, `quote:<first 37 characters>...#<hash>`) to `{digest, roles}`, and `order` lists
+the keys in document order. A digest is the first 16 hex digits of SHA-256 of the anchor's source
+text after the comments and notes are blanked, `\label` removed, and `squash` applied (whitespace,
+spacing commands, alignment marks and sizing commands removed), so a reflow changes nothing and any
+other edit does. Every anchor the translation writes is locked (an entry's, a claim's, a
+definition's, an `ends`, `partial_ends` or `scope_as_of`); one that does not resolve is left out.
+`check sync DIR` reads `DIR/sync.lock` when it exists (`--lock FILE` names another) and adds
+`changed_statement` (a box, or a display listed as a definition; warning) and `reordered` (note: the
+smallest set of anchors off a longest common order, with their old and new neighbors).
+`check sync DIR --accept` writes the lock from the document as it is and does nothing else; nothing
+else writes it. `possible_scope_event` (note, needs no lock) looks at sentences (ended by a full
+stop, a blank line, or the start or end of a display, box, item or heading) that cite an
+`\assumptionid` or `\approximationid` next to "revoke", "replace", "no longer", "break" or "relax"
+(any inflection); it is silent when an `ends` or `partial_ends` anchor falls inside the sentence, when
+the cited assumption has an end `replaced_by`, and inside a do-not-edit block.
+
 Every entry has `status: active | todo | skip` (with a `reason`), so coverage is explicit and
 the report can say how much of the document is translated. This is what keeps the translation
 cheap to update when the `.tex` changes: run `make sync`, fix what it lists, run the toy

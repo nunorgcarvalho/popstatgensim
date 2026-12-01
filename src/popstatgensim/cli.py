@@ -4,7 +4,7 @@
 
     python -m popstatgensim complete study.yaml [-o complete.json] [--canonical]
     python -m popstatgensim run study.yaml --out DIR [--no-population] [--overwrite]
-    python -m popstatgensim check sync DIR [--tex FILE] [--strict] [--json]
+    python -m popstatgensim check sync DIR [--tex FILE] [--lock FILE] [--strict] [--json] [--accept]
     python -m popstatgensim check compile DIR [--tex FILE] -o plan.json [--commit SHA]
     python -m popstatgensim check plan plan.json [--profile toy] -o requirements.json
     python -m popstatgensim check run plan.json [--profile toy] [--jobs N] --out DIR [--strict]
@@ -20,7 +20,10 @@ with exit status 2.
 ``check sync`` compares a translation directory (design section 5.1) with the ``.tex`` it
 describes (read only) and lists what fell out of step; it exits 1 when a finding fails
 (stale anchor, changed equation, unknown symbol, unparsable equation, malformed entry), and with
-``--strict`` also for a coverage warning. ``check compile`` writes the compiled plan JSON.
+``--strict`` also for a coverage warning. With a ``sync.lock`` in DIR (or ``--lock FILE``) it also
+reports what changed in the ``.tex`` since the lock was accepted (``changed_statement``,
+``reordered``); ``--accept`` writes the lock from the document as it is now (and reports nothing
+else), the only way the lock is written. ``check compile`` writes the compiled plan JSON.
 
 ``check plan`` writes the studies a compiled plan needs at a profile (`checks.engine`,
 ``psgs.requirements/1``: the plan's digest and, per study, its complete spec, its digest and the
@@ -96,11 +99,16 @@ def _run(args) -> int:
 def _check_sync(args) -> int:
     from .checks.core.compile import CompileError
     from .checks.core.texdoc import TexError
-    from .checks.translation import sync_directory
+    from .checks.core.synclock import LockError
+    from .checks.translation import accept_directory, sync_directory
 
     try:
-        report = sync_directory(args.directory, args.tex)
-    except (CompileError, TexError) as e:
+        if args.accept:
+            path, lock = accept_directory(args.directory, args.tex, args.lock)
+            print(f"wrote {path}: {len(lock['anchors'])} anchors", file=sys.stderr)
+            return 0
+        report = sync_directory(args.directory, args.tex, args.lock)
+    except (CompileError, TexError, LockError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
     if args.json:
@@ -314,6 +322,9 @@ def build_parser() -> argparse.ArgumentParser:
     sy.add_argument("--tex", help="the .tex to read (default: document.yaml's `tex`)")
     sy.add_argument("--strict", action="store_true", help="coverage warnings fail too")
     sy.add_argument("--json", action="store_true", help="write the report as JSON")
+    sy.add_argument("--lock", help="the sync lock (default: DIR/sync.lock, if it exists)")
+    sy.add_argument("--accept", action="store_true",
+                    help="write the sync lock from the .tex as it is now, and nothing else")
     sy.set_defaults(func=_check_sync)
     co = cs.add_parser("compile", help="write the compiled plan JSON of a translation")
     co.add_argument("directory", help="the translation directory")

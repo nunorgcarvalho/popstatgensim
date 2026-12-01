@@ -64,6 +64,13 @@ MATH_ENVS = {"equation", "equation*", "align", "align*", "gather", "gather*", "m
 FLOAT_ENVS = {"figure", "figure*", "table", "table*", "longtable"}
 HEADING_LEVELS = {"section": 1, "subsection": 2, "subsubsection": 3, "paragraph": 4}
 
+_CITE_CMD = re.compile(r"\\(?:assumption|approximation)id\{[^}]*\}")
+_SCOPE_WORDS = re.compile(r"\b(?:revok\w*|replac(?:e|es|ed|ing)|no\s+longer|break(?:s|ing)?|broken|relax(?:es|ed|ing)?)\b",
+                          re.IGNORECASE)
+_SENT_BREAK = re.compile(
+    r"(?<!e\.g)(?<!i\.e)(?<!etc)(?<!cf)(?<!vs)[.!?](?=\s)|\n[ \t]*\n"
+    r"|\\(?:begin|end)\{[A-Za-z]+\*?\}|\\(?:item|section|subsection|subsubsection|paragraph)(?![A-Za-z])")
+
 _DO_NOT_EDIT = re.compile(r"Do not edit below this comment")
 _MAY_EDIT = re.compile(r"You may edit below this comment again")
 
@@ -543,6 +550,38 @@ class TexDoc:
                 return b
         return None
 
+    def scope_event_sentences(self) -> list[tuple[int, int, list[str], str]]:
+        """Sentences that cite an assumption or approximation id next to a word of ending or
+        weakening ("revoke", "replace", "no longer", "break", "relax", in any inflection): a
+        heuristic for a scope event the translation may have missed. Each is ``(start, end, ids,
+        text)``; the text is the clean source (comments and notes blanked), whitespace normalized.
+        Sentences inside a do-not-edit block are skipped. A sentence ends at a full stop followed
+        by space (not after ``e.g.``, ``i.e.``, ``etc.``, ``cf.``, ``vs.``), at a blank line, and
+        at the start or end of a display, a box, a list item or a heading."""
+        out: list[tuple[int, int, list[str], str]] = []
+        seen: set[int] = set()
+        for cit in self.citations:
+            if cit.pos in seen or self.in_do_not_edit(cit.pos):
+                continue
+            a, b = self._sentence_around(cit.pos)
+            span = [c for c in self.citations if a <= c.pos < b]
+            seen.update(c.pos for c in span)
+            raw = self.clean[a:b]
+            text = _CITE_CMD.sub(" ", raw)
+            if not _SCOPE_WORDS.search(text):
+                continue
+            out.append((a, b, list(dict.fromkeys(c.id for c in span)), normalize_space(raw)))
+        return out
+
+    def _sentence_around(self, pos: int) -> tuple[int, int]:
+        text = self.clean
+        a = 0
+        for m in _SENT_BREAK.finditer(text, 0, pos):
+            a = m.end()
+        m = _SENT_BREAK.search(text, pos)
+        b = m.start() + (1 if m.group(0)[:1] in ".!?" else 0) if m else len(text)
+        return a, b
+
     def lead_in_citations(self, pos: int) -> list[Citation]:
         """Assumption and approximation ids cited in the text leading into ``pos``: after the
         previous display, float, heading or box before it."""
@@ -591,13 +630,16 @@ def parse_anchor(d: Mapping[str, Any]) -> dict[str, Any]:
 # The sync report (the findings; compile.sync produces them)
 # ------------------------------------------------------------------------------------------
 
-#: Finding kinds, in the order of section 5.3 of the design, then two additions that make a
-#: translation unusable (an equation outside the supported subset, a malformed entry).
+#: Finding kinds, in the order of section 5.3 of the design (``changed_statement``, ``reordered``
+#: and ``possible_scope_event`` are the ones that follow a changing document and need the sync
+#: lock, except the last), then two additions that make a translation unusable (an equation
+#: outside the supported subset, a malformed entry).
 FAIL_KINDS = ("stale_anchor", "changed_equation", "unknown_symbol", "unparsable_equation", "bad_entry")
-WARN_KINDS = ("untranslated_box", "unclassified_display")
-NOTE_KINDS = ("missing_rests_on", "do_not_edit")
+WARN_KINDS = ("untranslated_box", "unclassified_display", "changed_statement")
+NOTE_KINDS = ("missing_rests_on", "reordered", "possible_scope_event", "do_not_edit")
 ALL_KINDS = ("stale_anchor", "untranslated_box", "unclassified_display", "changed_equation",
-             "unknown_symbol", "missing_rests_on", "do_not_edit", "unparsable_equation", "bad_entry")
+             "changed_statement", "unknown_symbol", "missing_rests_on", "reordered",
+             "possible_scope_event", "do_not_edit", "unparsable_equation", "bad_entry")
 
 
 @dataclass(frozen=True)

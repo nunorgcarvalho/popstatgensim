@@ -20,10 +20,11 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from .core.compile import Translation, compile_plan, sync
+from .core.compile import Translation, compile_plan, make_lock, sync
+from .core.synclock import LOCK_FILE, dump_lock, load_lock
 from .core.texdoc import SyncReport, TexDoc
 
-__all__ = ["yaml_loader", "load_translation", "load_tex", "sync_directory", "compile_directory", "evaluators"]
+__all__ = ["yaml_loader", "load_translation", "load_tex", "sync_directory", "accept_directory", "compile_directory", "evaluators"]
 
 _FILES = ("document", "symbols", "assumptions", "claims", "scenarios")
 
@@ -100,10 +101,24 @@ def evaluators() -> dict[str, Any]:
     }
 
 
-def sync_directory(directory, tex_path=None) -> SyncReport:
-    """The sync report of a translation directory against its document."""
+def sync_directory(directory, tex_path=None, lock_path=None) -> SyncReport:
+    """The sync report of a translation directory against its document. If the directory has a
+    ``sync.lock`` (or ``lock_path`` names one), the report also says what changed since it."""
     t = load_translation(directory)
-    return sync(t, load_tex(t, directory, tex_path))
+    lock_file = Path(lock_path) if lock_path else Path(directory) / LOCK_FILE
+    lock = load_lock(lock_file.read_text(encoding="utf-8")) if lock_file.exists() else None
+    return sync(t, load_tex(t, directory, tex_path), lock=lock)
+
+
+def accept_directory(directory, tex_path=None, lock_path=None) -> tuple[Path, dict[str, Any]]:
+    """Write the sync lock of a translation directory against its document (the document as it is
+    now is what later changes are measured from) and return its path and content. The file is
+    deterministic: the same document and translation give the same bytes."""
+    t = load_translation(directory)
+    lock = make_lock(t, load_tex(t, directory, tex_path))
+    path = Path(lock_path) if lock_path else Path(directory) / LOCK_FILE
+    path.write_text(dump_lock(lock), encoding="utf-8")
+    return path, lock
 
 
 def compile_directory(directory, tex_path=None, commit: str | None = None) -> dict[str, Any]:
