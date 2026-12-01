@@ -191,6 +191,11 @@ class RecordStore:
             self.n_built[spec["kind"]] += 1
         return self._built[key]
 
+    def put(self, ref, default_ids, record) -> None:
+        """Give the store a record built elsewhere (for example loaded from a simmgr artifact),
+        as if `get` had built it: ``ref`` and ``default_ids`` are those of `get`."""
+        self._built[self.digest(ref, default_ids)] = record
+
     def save(self, out) -> list:
         """Write every record built so far to ``out/<digest>.npz`` (`records.save`); the
         paths written. A multi-matrix record (``rdr``) is written as ``<digest>_<label>.npz``."""

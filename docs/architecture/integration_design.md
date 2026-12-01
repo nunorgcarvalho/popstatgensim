@@ -264,7 +264,10 @@ the spec and the tool's behavior version*, not that every internal choice is spe
 **Seeds.** A sheet gives `seed: {project: <int>, replicate: <int>}` or an integer. `complete`
 turns the first form into an integer, `seed = H(project, replicate, H(population spec without
 its seed))`, so two different populations never share a random stream and a replicate index
-means the same thing everywhere. Cohort sampling and effect redraws use psgs's named streams
+means the same thing everywhere. The population spec hashed is the population *node's* spec
+(section 6.1): without the traits that do not drive mating, which cannot change the pedigree, so
+studies that differ only in those traits have the same seed and share one population node.
+Cohort sampling and effect redraws use psgs's named streams
 with explicit keys (`seed_key`), never a second seed, so a cohort is reproducible from the
 population's seed. simmgr sets `replicate` when it expands replicates; nothing else in simmgr
 knows about seeds.

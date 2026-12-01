@@ -12,7 +12,10 @@ What `complete` decides, beyond writing defaults:
   the sha256 of the canonical JSON ``{"population": <digest>, "project": p, "replicate": r}``.
   Two different populations never share a stream, and a replicate index means the same
   everywhere. The digest is taken after defaults are written, so a sheet that spells a default
-  and one that relies on it get the same seed.
+  and one that relies on it get the same seed. It is taken of the population node's spec,
+  that is without the traits that do not drive mating (`integration.split.split_traits`): such
+  traits cannot change who mates with whom, so two studies that differ only in them have the
+  same population, and the same seed.
 * **Storage.** ``storage: auto`` becomes ``dense`` for an unlinked map and ``mosaic`` otherwise.
 * **Added traits.** ``after: null`` becomes the number of phases in the schedule.
 * **The pedigree** of a designed population is written in its normalized form (string ids,
@@ -105,7 +108,13 @@ def complete_population(population: Mapping | PopulationSpec) -> dict:
         spec = spec.replace(storage="dense" if spec.genome.unlinked else "mosaic")
     out = spec.to_dict()
     if seed is None:
-        without = {k: v for k, v in out.items() if k != "seed"}
+        # Traits that do not drive mating cannot change the pedigree, so they are not part of
+        # what the seed is derived from: studies that differ only in such traits get the same
+        # seed and share one population node in simmgr (`integration.split`).
+        from ..integration.split import split_traits
+
+        node = split_traits(out).population
+        without = {k: v for k, v in node.items() if k != "seed"}
         out["seed"] = derive_seed(*pair, digest(without))
     return PopulationSpec.from_dict(out).to_dict()
 

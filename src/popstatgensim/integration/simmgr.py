@@ -1,0 +1,554 @@
+"""popstatgensim as a simmgr tool (integration design, sections 6.1 to 6.3).
+
+simmgr knows a tool only through a small protocol and matches it structurally, so this module
+does not import simmgr: it exposes the object ``tool`` (named in a sheet as
+``popstatgensim.integration.simmgr:tool``) with ``kinds``, ``complete``, ``plan``, ``run``,
+``load`` and ``features``. Everything it exchanges is plain JSON (specs) or files (artifacts).
+
+The seven node kinds
+--------------------
+==============  ===========================  =====================  =======================================
+kind            node spec                    inputs                 artifact (written by ``run``)
+==============  ===========================  =====================  =======================================
+``population``  the population spec, the     none                   ``population/``: `Population.save`
+                traits that drive mating
+                only
+``traits``      the added traits (draw keys  population             ``values.npz``, ``architecture.npz``,
+                included)                                           ``manifest.json``
+``cohort``      one cohort's steps and       population; source     ``idx.npy``: global member indices
+                ``seed_key``                 cohort if derived
+``records``     one record: kind, arguments  population, cohort,    ``record.npz`` (or ``r0.npz``, ...),
+                                             [traits]               ``manifest.json``
+``measure``     light quantity requests on   population, [cohort],  ``records.jsonl``: measurement records
+                one target                   [traits]               and ``psgs.measurement_error/1`` lines
+``estimate``    one estimator request and    population, cohort,    ``records.jsonl`` as for ``measure``
+                the records it names         [traits], records
+``export``      bundle options               population, cohort,    ``bundle/``: `io.export_bundle`
+                                             [traits]
+==============  ===========================  =====================  =======================================
+
+Every node below ``population`` has the population as a direct input (the protocol gives a
+node only its direct parents), and every node that reads trait values has the ``traits`` node
+when the study has one. Input names are ``population``, ``cohort``, ``source`` (the cohort a
+derived cohort refines), ``traits`` and ``record:<name>``.
+
+Sharing is content addressing, nothing declared: two studies with the same population spec
+share the population node; studies that differ only in non-driving traits share it too, because
+`integration.split.split_traits` moves those traits to the ``traits`` node. A cohort does not
+depend on trait values (its members come from the population's streams), so it is shared
+across different traits as well.
+
+The tool also accepts one extension of the study spec, ``exports`` (a list of ``{cohort,
+traits, options}``), which `plan` turns into ``export`` nodes; it is stripped before
+`study.complete` and written back, so the complete spec of a study without it is unchanged.
+
+Artifacts never store absolute paths (simmgr builds them in a different directory from where
+they end up). ``run`` returns a small summary that simmgr keeps in the completion marker.
+"""
+
+from __future__ import annotations
+
+import copy
+import json
+import re
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Any, Mapping
+
+import numpy as np
+
+from ..study.canonical import canonical_json
+from ..study.complete import BEHAVIOR, complete as complete_study
+
+__all__ = ["KINDS", "PsgsTool", "tool", "TOOL_REF", "graft", "evaluate_requests"]
+
+TOOL_REF = "popstatgensim.integration.simmgr:tool"
+
+#: node kind -> (schema, cost, packing, replicate_path). The behavior version is
+#: `study.complete.BEHAVIOR`. A ``traits`` or ``cohort`` replicate has no path in a study spec
+#: (see docs/integration/simmgr_tool.md), so only the population has one. The record, estimate
+#: and population kinds are heavy and run one node per job; ``export`` is medium.
+KINDS: dict[str, tuple[str, str, str, str | None]] = {
+    "population": ("psgs.population/1", "heavy", "one_per_job", "population.seed.replicate"),
+    "traits": ("psgs.traits/1", "light", "group", None),
+    "cohort": ("psgs.cohort/1", "light", "group", None),
+    "records": ("psgs.records/1", "heavy", "one_per_job", None),
+    "measure": ("psgs.measure/1", "light", "group", None),
+    "estimate": ("psgs.estimate/1", "heavy", "one_per_job", None),
+    "export": ("psgs.export/1", "light", "group", None),
+}
+
+_EXPORT_OPTIONS = ("id_prefix", "fid", "by_chromosome", "genotype_format", "ibd_min_kinship",
+                   "label_min_kinship", "relatives", "block_size")
+
+
+def _tool_name() -> str:
+    from .. import __version__
+
+    return f"popstatgensim {__version__}"
+
+
+# -- artifact helpers ---------------------------------------------------------------------------
+
+def _write_json(path: Path, obj: Any) -> None:
+    path.write_text(canonical_json(obj) + "\n", encoding="utf-8")
+
+
+def _read_json(path: Path) -> Any:
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def _fork(pop):
+    """A population that shares everything with ``pop`` except what adding a trait changes, so a
+    node can add traits to a parent held read-only in simmgr's cache."""
+    from ..traits.values import TraitValues
+
+    new = copy.copy(pop)
+    values = TraitValues(pop.individuals)
+    values._cols = {t: dict(c) for t, c in pop.values._cols.items()}
+    new.values = values
+    arch = copy.copy(pop.architecture)
+    arch.diagnostics = copy.deepcopy(pop.architecture.diagnostics)
+    arch.frozen = copy.deepcopy(pop.architecture.frozen)
+    arch._label_draws = copy.deepcopy(pop.architecture._label_draws)
+    new.architecture = arch
+    new.added_traits = list(pop.added_traits)
+    new.log = list(pop.log[:-1]) + [copy.deepcopy(pop.log[-1])]
+    return new
+
+
+@dataclass
+class TraitsData:
+    """What a ``traits`` artifact holds, in memory: the added traits (specs), per-trait value
+    columns ``{trait: {component or None: array}}`` and the realized effects of their genetic
+    components ``{"trait.component": (sites, effects)}``."""
+
+    added: list
+    columns: dict
+    effects: dict
+
+
+def _load_traits(path: Path) -> TraitsData:
+    man = _read_json(path / "manifest.json")
+    with np.load(path / "values.npz", allow_pickle=False) as f:
+        columns = {t: {c["component"]: np.array(f[c["key"]]) for c in cols}
+                   for t, cols in man["columns"].items()}
+    with np.load(path / "architecture.npz", allow_pickle=False) as f:
+        effects = {lab: (np.array(f[e["sites"]]), np.array(f[e["effects"]]))
+                   for lab, e in man["effects"].items()}
+    return TraitsData(man["added_traits"], columns, effects)
+
+
+def graft(pop, data: TraitsData):
+    """The population ``pop`` with the traits of ``data`` added (a new object; ``pop`` is not
+    changed). The effects are drawn again from the traits' own streams, checked against the
+    stored ones, and the stored values are put in place: nothing is evaluated."""
+    from ..study.spec import AddedTrait
+
+    new = _fork(pop)
+    n = new.individuals.n
+    for a in data.added:
+        at = AddedTrait.from_dict(a)
+        new.architecture.add_trait(at.trait, tuple(at.correlations), map=new.map,
+                                   founders=new.founders, streams=new.streams,
+                                   draw_key=at.draw_key)
+        for lab in [lab for lab in new.architecture.genetic_labels
+                    if lab.partition(".")[0] == at.trait.name]:
+            sites, b = new.architecture.effects(lab)
+            s2, b2 = data.effects[lab]
+            if not (np.array_equal(sites, s2) and np.array_equal(b, b2)):
+                raise RuntimeError(f"the traits artifact does not belong to this population: "
+                                   f"the effects of {lab!r} differ")
+        for comp, col in data.columns[at.trait.name].items():
+            if col.shape != (n,):
+                raise RuntimeError("the traits artifact does not belong to this population: "
+                                   "its values have another length")
+            new.values.set_generation(at.trait.name, comp, slice(0, n), col)
+        new.added_traits.append(at.to_dict())
+    return new
+
+
+def _save_record(rec, out: Path, kind: str) -> dict:
+    """Write a record built by `RecordStore` (one `GRM`, `SumStats`, ... a list of GRMs for
+    ``rdr``, or a `GRMPartition`) into ``out``; returns the manifest."""
+    if isinstance(rec, list):
+        files = []
+        for i, r in enumerate(rec):
+            r.save(out / f"r{i}.npz")
+            files.append(f"r{i}.npz")
+        return {"kind": kind, "multi": "list", "files": files}
+    if hasattr(rec, "grms"):
+        files = []
+        for i, r in enumerate(rec.grms):
+            r.save(out / f"r{i}.npz")
+            files.append(f"r{i}.npz")
+        np.savez(out / "partition.npz", counts=rec.counts, denominators=rec.denominators,
+                 codes=rec.codes, sites=rec.sites)
+        return {"kind": kind, "multi": "partition", "files": files, "labels": list(rec.labels),
+                "alpha": float(rec.alpha)}
+    rec.save(out / "record.npz")
+    return {"kind": kind, "multi": None, "files": ["record.npz"]}
+
+
+def _load_record(path: Path):
+    from ..cohort.records import load as load_record
+
+    man = _read_json(path / "manifest.json")
+    recs = [load_record(path / f) for f in man["files"]]
+    if man["multi"] is None:
+        return recs[0]
+    if man["multi"] == "list":
+        return recs
+    from ..cohort.partition import GRMPartition
+
+    with np.load(path / "partition.npz", allow_pickle=False) as f:
+        return GRMPartition(grms=recs, labels=list(man["labels"]), counts=np.array(f["counts"]),
+                            denominators=np.array(f["denominators"]), codes=np.array(f["codes"]),
+                            sites=np.array(f["sites"]), alpha=man["alpha"])
+
+
+def _write_records(path: Path, records: list, errors: list) -> None:
+    with open(path, "w", encoding="utf-8") as fh:
+        for r in [*records, *errors]:
+            fh.write(canonical_json(r) + "\n")
+
+
+def _read_records(path: Path) -> list[dict]:
+    return [json.loads(line) for line in (path / "records.jsonl").read_text().splitlines()
+            if line.strip()]
+
+
+def evaluate_requests(pop, cohort, requests, store=None, *, node: str | None = None):
+    """Evaluate measurement requests one at a time on one cohort (one failing request does not
+    cost the others, as in `checks.executors.run_one`). Returns ``(records, errors)`` as dicts;
+    a record's provenance names ``node`` and the tool, an error is a ``psgs.measurement_error/1``
+    line without a study (the reader of the results knows the study)."""
+    from .. import quantities
+    from ..quantities.context import QuantityContext
+    from ..quantities.estimators import attach_records
+
+    records: list[dict] = []
+    errors: list[dict] = []
+    ctx = QuantityContext(pop, cohort)
+    if store is not None:
+        attach_records(ctx, store)
+    for req in requests:
+        try:
+            ms = quantities.evaluate(pop, cohort, [req], context=ctx)
+        except Exception as e:  # noqa: BLE001 - reported per request, never swallowed
+            errors.append({"schema": "psgs.measurement_error/1", "id": req.get("id"),
+                           "error": f"{type(e).__name__}: {e}", "node": node})
+            continue
+        for m in ms:
+            m.provenance = {**m.provenance, "node": node, "tool": _tool_name()}
+            records.append(m.to_dict())
+    return records, errors
+
+
+# -- the tool -----------------------------------------------------------------------------------
+
+def _records_needing_traits(records: Mapping, moved: list[str]) -> set[str]:
+    """Names of the records whose arguments may read a moved trait (conservative: the trait's
+    name appears as a token, and always for a partition, whose classes may be trait-defined)."""
+    if not moved:
+        return set()
+    pat = re.compile(r"(?<![\w.])(" + "|".join(map(re.escape, moved)) + r")(?![\w])")
+    out = set()
+    for name, r in records.items():
+        if r["kind"] == "grm_partition" or pat.search(json.dumps(r.get("args") or {})):
+            out.add(name)
+    return out
+
+
+def _estimator_records(m: Mapping, records: Mapping) -> list[str]:
+    """The names of the study's records that an estimator measurement refers to."""
+    from ..quantities.grammar import parse
+    from ..quantities.registry import FUNCTIONS
+
+    q = parse(m["quantity"])
+    f = FUNCTIONS.get(q["stat"])
+    if f is None or not f.rows:
+        return []
+    opts = {**{k: v for k, v in q.items() if k not in ("stat", "args")}, **(m.get("args") or {})}
+    names = []
+    for arg in f.records:
+        v = opts.get(arg)
+        for ref in (v if isinstance(v, (list, tuple)) else [] if v is None else [v]):
+            if isinstance(ref, str) and ref in records and ref not in names:
+                names.append(ref)
+    return names
+
+
+def _is_estimator(m: Mapping) -> bool:
+    from ..quantities.grammar import parse
+    from ..quantities.registry import FUNCTIONS
+
+    f = FUNCTIONS.get(parse(m["quantity"])["stat"])
+    return f is not None and bool(f.rows)
+
+
+class PsgsTool:
+    """The simmgr tool protocol for popstatgensim (see the module notes)."""
+
+    name = "popstatgensim"
+
+    # -- protocol: kinds, complete, plan -----------------------------------------------------
+
+    def kinds(self) -> dict[str, dict[str, Any]]:
+        return {k: {"schema": schema, "behavior": BEHAVIOR[k], "cost": cost, "packing": packing,
+                    "replicate_path": rep}
+                for k, (schema, cost, packing, rep) in KINDS.items()}
+
+    def complete(self, study: dict) -> dict:
+        """`study.complete`, plus the validated ``exports`` extension (idempotent)."""
+        from ..core.errors import SpecError
+
+        study = dict(study)
+        exports = study.pop("exports", None)
+        out = complete_study(study)
+        if exports:
+            cohorts = out.get("cohorts") or {}
+            norm = []
+            for i, e in enumerate(exports):
+                extra = set(e) - {"cohort", "traits", "options"}
+                if extra or e.get("cohort") not in cohorts:
+                    raise SpecError(f"exports[{i}]: expected {{cohort: <name>, traits, options}} "
+                                    f"with a cohort of the study, got {e!r}")
+                bad = set(e.get("options") or {}) - set(_EXPORT_OPTIONS)
+                if bad:
+                    raise SpecError(f"exports[{i}].options: {sorted(bad)} are not bundle options "
+                                    f"of a node (allowed: {list(_EXPORT_OPTIONS)})")
+                norm.append({"cohort": e["cohort"], "traits": e.get("traits"),
+                             "options": dict(e.get("options") or {})})
+            out["exports"] = norm
+        return out
+
+    def plan(self, study: dict) -> list[dict[str, Any]]:
+        from ..quantities.estimators import _normalize
+        from .split import split_traits
+
+        study = self.complete(study)
+        split = split_traits(study["population"])
+        reqs: list[dict[str, Any]] = []
+
+        def add(local, kind, spec, **inputs):
+            reqs.append({"local_name": local, "kind": kind, "spec": spec,
+                         "inputs": {k: v for k, v in inputs.items() if v is not None}})
+
+        add("pop", "population", split.population)
+        traits = None
+        if split.added:
+            traits = "traits"
+            add("traits", "traits", {"added_traits": split.added}, population="pop")
+        cohorts = study.get("cohorts") or {}
+        records = {n: _normalize(r, f"records[{n!r}]") for n, r in (study.get("records") or {}).items()}
+        moved = split.moved + [a["trait"]["name"] for a in split.added]
+        needs_traits = _records_needing_traits(records, moved)
+        measurements = [dict(m) for m in study.get("measurements") or ()]
+        exports = study.get("exports") or []
+
+        used: list[str] = []
+
+        def need(name):
+            c = cohorts[name]
+            if c.get("from") is not None:
+                need(c["from"])
+            if name not in used:
+                used.append(name)
+
+        for r in records.values():
+            need(r["on"]["cohort"])
+        for m in measurements:
+            if "cohort" in m["on"]:
+                need(m["on"]["cohort"])
+        for e in exports:
+            need(e["cohort"])
+        for name in used:
+            c = cohorts[name]
+            spec = {k: v for k, v in c.items() if k != "from"}
+            add(f"cohort:{name}", "cohort", spec, population="pop",
+                source=None if c.get("from") is None else f"cohort:{c['from']}")
+        for name, r in records.items():
+            add(f"records:{name}", "records", {"kind": r["kind"], "args": r["args"]},
+                population="pop", cohort=f"cohort:{r['on']['cohort']}",
+                traits=traits if name in needs_traits else None)
+        light: dict[str | None, list[dict]] = {}
+        for m in measurements:
+            if _is_estimator(m):
+                refs = _estimator_records(m, records)
+                inputs = {f"record:{n}": f"records:{n}" for n in refs}
+                add(f"estimate:{m['id']}", "estimate",
+                    {"measurement": m, "records": {n: {"kind": records[n]["kind"],
+                                                       "args": records[n]["args"]} for n in refs}},
+                    population="pop", cohort=f"cohort:{m['on']['cohort']}", traits=traits, **inputs)
+            else:
+                light.setdefault(m["on"].get("cohort"), []).append(m)
+        for target, ms in light.items():
+            add(f"measure:{target if target is not None else '*'}", "measure",
+                {"measurements": ms}, population="pop", traits=traits,
+                cohort=None if target is None else f"cohort:{target}")
+        for i, e in enumerate(exports):
+            add(f"export:{i}", "export", {"traits": e["traits"], "options": e["options"]},
+                population="pop", cohort=f"cohort:{e['cohort']}", traits=traits)
+        return reqs
+
+    # -- protocol: run, load, features -------------------------------------------------------
+
+    def run(self, kind: str, spec: dict, inputs: Mapping, out: Path, ctx) -> dict[str, Any]:
+        out = Path(out)
+        out.mkdir(parents=True, exist_ok=True)
+        return getattr(self, f"_run_{kind}")(spec, inputs, out, ctx)
+
+    def load(self, kind: str, artifact) -> Any:
+        """The artifact in memory: a `Population`, `TraitsData`, the member indices of a cohort,
+        a record (or list of records), the record dicts of ``measure`` and ``estimate`` nodes,
+        or the bundle manifest of an ``export`` node."""
+        path = Path(artifact.path)
+        if kind == "population":
+            from ..simulation.population import Population
+
+            return Population.load(path / "population", verify=False)
+        if kind == "traits":
+            return _load_traits(path)
+        if kind == "cohort":
+            return np.load(path / "idx.npy", allow_pickle=False)
+        if kind == "records":
+            return _load_record(path)
+        if kind in ("measure", "estimate"):
+            return _read_records(path)
+        if kind == "export":
+            return _read_json(path / "bundle" / "bundle.json")
+        raise ValueError(f"unknown node kind {kind!r}")
+
+    def features(self, kind: str, spec: dict, ) -> dict[str, float]:
+        """Numbers for the resource model, read from the spec alone."""
+        if kind == "population":
+            from ..study.spec import n_generations
+
+            f, g = spec.get("founders") or {}, spec.get("genome") or {}
+            return {"n_founders": float(f.get("n") or 0), "n_sites": float(g.get("n_sites") or 0),
+                    "n_generations": float(n_generations(spec)),
+                    "n_traits": float(len((spec.get("traits") or {}).get("traits") or ()))}
+        if kind == "traits":
+            return {"n_added": float(len(spec["added_traits"]))}
+        if kind == "cohort":
+            return {"n": float(spec.get("n") or 0)}
+        if kind == "records":
+            return {"is_" + spec["kind"]: 1.0}
+        if kind == "measure":
+            return {"n_requests": float(len(spec["measurements"]))}
+        if kind == "estimate":
+            return {"n_requests": 1.0, "n_records": float(len(spec["records"]))}
+        return {}
+
+    # -- the node kinds ------------------------------------------------------------------------
+
+    def _population(self, inputs, ctx):
+        """The population of a node, with the traits node's traits added when it has one."""
+        pop = ctx.load(inputs["population"])
+        return graft(pop, ctx.load(inputs["traits"])) if "traits" in inputs else pop
+
+    def _run_population(self, spec, inputs, out, ctx):
+        from ..simulation.population import Population
+
+        pop = Population.from_spec(spec)
+        pop.save(out / "population")
+        ctx.event("population_built", n_individuals=int(pop.individuals.n))
+        return {"n_individuals": int(pop.individuals.n), "n_generations": int(pop.n_generations),
+                "storage": pop.storage, "traits": list(pop.architecture.spec.trait_names)}
+
+    def _run_traits(self, spec, inputs, out, ctx):
+        from ..study.spec import AddedTrait
+
+        pop = _fork(ctx.load(inputs["population"]))
+        n_phases = len(pop.schedule)
+        names: list[str] = []
+        for a in spec["added_traits"]:
+            at = AddedTrait.from_dict(a)
+            if (at.after if at.after is not None else n_phases) != n_phases:
+                raise ValueError("a traits node adds traits after the last phase only")
+            pop.add_trait(at.trait.name, *at.trait.components, link=at.trait.link,
+                          correlate=[(c.a, c.b, c.r) for c in at.correlations],
+                          draw_key=at.draw_key)
+            names.append(at.trait.name)
+        values: dict[str, np.ndarray] = {}
+        columns: dict[str, list] = {}
+        for t in names:
+            cols = pop.values._cols[t]
+            columns[t] = []
+            for comp, col in cols.items():
+                key = f"v{len(values)}"
+                values[key] = np.asarray(col[: pop.individuals.n])
+                columns[t].append({"component": comp, "key": key})
+        effects: dict[str, np.ndarray] = {}
+        manifest_effects: dict[str, dict] = {}
+        for lab in pop.architecture.genetic_labels:
+            if lab.partition(".")[0] in names:
+                sites, b = pop.architecture.effects(lab)
+                manifest_effects[lab] = {"sites": f"s{len(manifest_effects)}",
+                                         "effects": f"b{len(manifest_effects)}"}
+                effects[manifest_effects[lab]["sites"]] = np.asarray(sites)
+                effects[manifest_effects[lab]["effects"]] = np.asarray(b)
+        np.savez(out / "values.npz", **values)
+        np.savez(out / "architecture.npz", **effects)
+        _write_json(out / "manifest.json", {"added_traits": spec["added_traits"],
+                                            "columns": columns, "effects": manifest_effects})
+        ctx.event("traits_added", traits=names)
+        return {"traits": names, "n_individuals": int(pop.individuals.n)}
+
+    def _run_cohort(self, spec, inputs, out, ctx):
+        from ..study.run import _build
+        from ..study.spec import CohortSpec
+
+        pop = ctx.load(inputs["population"])
+        parent = None if "source" not in inputs else pop.cohort(idx=ctx.load(inputs["source"]))
+        cohort = _build(pop, "cohort", CohortSpec.from_dict(spec), parent)
+        np.save(out / "idx.npy", np.asarray(cohort.idx, dtype=np.int64))
+        return {"n": int(cohort.n)}
+
+    def _run_records(self, spec, inputs, out, ctx):
+        from ..quantities.estimators import RecordStore
+
+        pop = self._population(inputs, ctx)
+        cohort = pop.cohort(idx=ctx.load(inputs["cohort"]))
+        store = RecordStore(pop, {"c": cohort}, {"r": {"kind": spec["kind"], "on": {"cohort": "c"},
+                                                       "args": spec["args"]}})
+        rec = store.get("r", cohort.idx)
+        man = _save_record(rec, out, spec["kind"])
+        _write_json(out / "manifest.json", man)
+        return {"kind": spec["kind"], "files": len(man["files"]), "n": int(cohort.n)}
+
+    def _run_measure(self, spec, inputs, out, ctx):
+        pop = self._population(inputs, ctx)
+        cohort = (pop.cohort(idx=ctx.load(inputs["cohort"])) if "cohort" in inputs
+                  else pop.cohort(idx=np.arange(pop.individuals.n)))
+        records, errors = evaluate_requests(pop, cohort, spec["measurements"], node=ctx.node_id)
+        _write_records(out / "records.jsonl", records, errors)
+        return {"n_records": len(records), "n_errors": len(errors)}
+
+    def _run_estimate(self, spec, inputs, out, ctx):
+        from ..quantities.estimators import RecordStore
+
+        pop = self._population(inputs, ctx)
+        m = spec["measurement"]
+        cname = m["on"]["cohort"]
+        cohort = pop.cohort(idx=ctx.load(inputs["cohort"]))
+        store = RecordStore(pop, {cname: cohort},
+                            {n: {**r, "on": {"cohort": cname}} for n, r in spec["records"].items()})
+        for n in spec["records"]:
+            store.put(n, cohort.idx, ctx.load(inputs[f"record:{n}"]))
+        records, errors = evaluate_requests(pop, cohort, [m], store, node=ctx.node_id)
+        _write_records(out / "records.jsonl", records, errors)
+        return {"n_records": len(records), "n_errors": len(errors),
+                "records_built_here": sum(store.n_built.values())}
+
+    def _run_export(self, spec, inputs, out, ctx):
+        from ..io.bundle import export_bundle
+
+        pop = self._population(inputs, ctx)
+        cohort = pop.cohort(idx=ctx.load(inputs["cohort"]))
+        man = export_bundle(cohort, out / "bundle", spec["traits"], **spec["options"])
+        return {"n": int(cohort.n), "files": len(man.get("files", ()))}
+
+
+tool = PsgsTool()
