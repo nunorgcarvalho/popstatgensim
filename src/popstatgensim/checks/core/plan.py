@@ -52,8 +52,9 @@ Scenarios have one of three kinds (`SCENARIO_KINDS`):
                                                         # `replicates` is a count of populations or a
                                                         # map per level ({population: 3, traits: 100};
                                                         # levels `population`, `traits`, `founders`;
-                                                        # population defaults to 1): see
-                                                        # `Scenario.studies`.
+                                                        # population defaults to 1), or one of
+                                                        # these per profile ({toy: {...}, full:
+                                                        # {...}}): see `Scenario.counts`.
     pedigree     {"kind": "pedigree", "spec": {...}, "description"?}
     path_model   {"kind": "path_model", "spec": {...}, "description"?}
 The two exact kinds have no sizes: validation rejects "profiles" and "replicates" on them.
@@ -523,36 +524,74 @@ class Scenario:
                                  f"{{generation: g}} with a non-negative integer, got {go!r}")
             self.generation_origin = dict(go)
 
-    def _check_replicates(self) -> None:
+    @property
+    def per_profile(self) -> bool:
+        """Whether ``replicates`` gives the counts per profile (``{toy: {...}, full: {...}}``)."""
         r = self.replicates
+        return isinstance(r, Mapping) and any(k in (self.profiles or {}) for k in r)
+
+    def _check_replicates(self) -> None:
+        if self.per_profile:
+            missing = [p for p in self.profiles if p not in self.replicates]
+            extra = [p for p in self.replicates if self.profiles and p not in self.profiles]
+            if missing or extra:
+                raise ValueError(f"scenario {self.name}: replicates per profile must name every profile "
+                                 f"and no other (missing {missing}, unknown {extra})")
+            self.replicates = {p: self._checked_counts(r, f" of profile {p}")
+                               for p, r in self.replicates.items()}
+            return
+        self.replicates = self._checked_counts(self.replicates, "")
+
+    def _checked_counts(self, r: Any, where: str) -> int | dict[str, int]:
         if isinstance(r, Mapping):
             bad = [k for k in r if k not in REPLICATE_LEVELS]
             if bad:
-                raise ValueError(f"scenario {self.name}: replicates has the level(s) {bad}; the levels "
-                                 f"are {list(REPLICATE_LEVELS)}")
+                raise ValueError(f"scenario {self.name}: replicates{where} has the level(s) {bad}; the "
+                                 f"levels are {list(REPLICATE_LEVELS)}")
             r = dict(r)
-            self.replicates = r
         counts = list(r.values()) if isinstance(r, Mapping) else [r]
         if any(isinstance(n, bool) or not isinstance(n, int) or n < 1 for n in counts):
-            raise ValueError(f"scenario {self.name}: replicates is a positive integer, or a map from "
-                             f"level to a positive integer, got {self.replicates!r}")
+            raise ValueError(f"scenario {self.name}: replicates{where} is a positive integer, or a map "
+                             f"from level to a positive integer, got {r!r}")
+        return r
+
+    def counts(self, profile: str | None = None) -> dict[str, int]:
+        """The count at each level that has one, at a profile (`population` is 1 when the scenario
+        does not say); exact scenarios have none. ``replicates`` may be one map for every profile or
+        one per profile (design 5.8: ``{toy: {population: 2, traits: 10}, full: {population: 6,
+        traits: 100}}``). Per profile with no profile given: the levels every profile counts, each
+        at its smallest count."""
+        if self.exact:
+            return {}
+        r = self.replicates
+        if self.per_profile:
+            if profile is not None:
+                if profile not in r:
+                    raise KeyError(f"scenario {self.name}: no replicates for profile {profile!r}")
+                return self._level_counts(r[profile])
+            each = [self._level_counts(v) for v in r.values()]
+            common = set.intersection(*(set(c) for c in each))
+            return {k: min(c[k] for c in each) for k in common}
+        return self._level_counts(r)
+
+    @staticmethod
+    def _level_counts(r: Any) -> dict[str, int]:
+        if isinstance(r, Mapping):
+            return {"population": 1, **{k: int(v) for k, v in r.items()}}
+        return {"population": int(r or 1)}
 
     @property
     def replicate_counts(self) -> dict[str, int]:
-        """The count at each level that has one (`population` is 1 when the scenario does not say);
-        exact scenarios have none."""
-        if self.exact:
-            return {}
-        if isinstance(self.replicates, Mapping):
-            return {"population": 1, **{k: int(v) for k, v in self.replicates.items()}}
-        return {"population": int(self.replicates or 1)}
+        """`counts` with no profile."""
+        return self.counts()
 
     @property
     def population_replicates(self) -> int:
-        """The number of populations: the replicates of the ordinary kind."""
-        return self.replicate_counts.get("population", 1)
+        """The number of populations (no profile): the replicates of the ordinary kind."""
+        return self.counts().get("population", 1)
 
-    def studies(self, levels: Sequence[str] = ("population",)) -> list[dict[str, Any]]:
+    def studies(self, levels: Sequence[str] = ("population",), profile: str | None = None
+                ) -> list[dict[str, Any]]:
         """The studies a scenario's replicates expand into, for claims at the given replicate levels.
 
         Each is ``{"replicate": r, "draws": {...}}``: ``r`` the population replicate, and ``draws``
@@ -561,8 +600,9 @@ class Scenario:
         level's count; a claim at level ``population`` needs only the populations. Studies of different
         levels are the union (the draw 0 of every level is the same study). A level with no count
         in the scenario is a ``ValueError`` (the plan validation reports it before this is reached).
+        The counts are the profile's (`counts`).
         """
-        counts = self.replicate_counts
+        counts = self.counts(profile)
         out: list[dict[str, Any]] = []
         for level in (*dict.fromkeys(levels), "population"):
             if level not in REPLICATE_LEVELS:

@@ -709,3 +709,21 @@ def test_the_text_route_leaves_site_slots_unnamed_inside_a_site_sum_and_beside_n
     leaves = list(lw.leaves.values())
     assert qformat(leaves[0].request) == "each(D_nongametic; over=sites)"
     assert leaves[0].dims == {"generation": "t", "site": "k"} and leaves[0].shift == {"t": 1}
+
+
+def test_replicates_may_be_given_per_profile():
+    from popstatgensim.checks.core.plan import Scenario
+
+    p = ensemble_plan(stat("mean", S("V_A")), num(0.5), {})
+    sc = p["scenarios"]["sc"]
+    sc["profiles"]["full"] = copy.deepcopy(sc["profiles"]["toy"])
+    sc["replicates"] = {"toy": {"population": 2, "traits": 3}, "full": {"population": 4, "traits": 5}}
+    assert len(E.Engine(p, "toy").requirements()) == 2 * 3
+    assert len(E.Engine(p, "full").requirements()) == 4 * 5
+    s = Scenario.from_dict("sc", sc)
+    assert s.counts("toy") == {"population": 2, "traits": 3} and s.counts() == {"population": 2, "traits": 3}
+    assert s.studies(("traits",), "full")[-1] == {"replicate": 3, "draws": {"traits": 4}}
+    with pytest.raises(ValueError, match="must name every profile"):
+        Scenario.from_dict("sc", {**sc, "replicates": {"toy": 2}})
+    with pytest.raises(ValueError, match="of profile full"):
+        Scenario.from_dict("sc", {**sc, "replicates": {"toy": 2, "full": {"population": 0}}})

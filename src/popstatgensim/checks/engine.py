@@ -799,7 +799,7 @@ class Engine:
         chk.level = low.level
         chk.spec_paths = tuple(low.spec_paths)
         if chk.level != "population" and chk.scenario:
-            counts = self.plan.scenarios[chk.scenario].replicate_counts
+            counts = self.plan.scenarios[chk.scenario].counts(self.profile)
             if chk.level not in counts:
                 raise _Verdict("error", f"replicate_level {chk.level}, but scenario {chk.scenario!r} "
                                f"gives no count for it (`replicates: {{{chk.level}: n}}`)")
@@ -1238,7 +1238,7 @@ class Engine:
                 and c.problem is None]
 
     def _replicates(self, scenario: str) -> int:
-        base = self.plan.scenarios[scenario].population_replicates
+        base = self.plan.scenarios[scenario].counts(self.profile).get("population", 1)
         extra = [c.replicates for c in self.checks_in(scenario) if c.replicates]
         return max([base, *extra])
 
@@ -1281,7 +1281,7 @@ class Engine:
                 continue
             reqs = [r for c in checks for r in c.requests()]
             base = self.scenario_spec(s)
-            counts = self.plan.scenarios[s].replicate_counts
+            counts = self.plan.scenarios[s].counts(self.profile)
             levels = sorted({c.level for c in checks} - {"population"})
             for r in range(self._replicates(s)):
                 add(base, reqs, r, Role(s, r))
