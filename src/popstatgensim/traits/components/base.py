@@ -22,6 +22,7 @@ A bare name is always a trait. To read an earlier component of the same trait, w
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 import numpy as np
@@ -31,8 +32,8 @@ from ...core.spec import Spec
 if TYPE_CHECKING:  # pragma: no cover
     from ..engine import Evaluation
 
-__all__ = ["Component", "VarComponent", "parse_ref", "check_name", "RESERVED_NAMES",
-           "LIABILITY"]
+__all__ = ["Component", "VarComponent", "Tags", "parse_ref", "check_name", "RESERVED_NAMES",
+           "LIABILITY", "READS", "ROLES"]
 
 _NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_\-]*$")
 
@@ -66,6 +67,52 @@ def parse_ref(ref: str) -> tuple[str, str | None]:
     return parts[0], None
 
 
+#: What a component can read (``Tags.reads``): the individual's own or the parents' genotype, the
+#: individual's own or the parents' earlier values, a group label's shared draw, the deme, an
+#: individual attribute column, or a fresh random draw.
+READS = frozenset({"own_genotype", "parental_genotype", "own_value", "parental_value", "group",
+                   "deme", "attribute", "noise"})
+#: ``Tags.role``: ``"genetic"`` and ``"environmental"`` components carry their own kind of
+#: information; a ``"relational"`` component (``Transmission``, ``Causal``, ``Interaction``) only
+#: passes on or combines what the values it reads carry, so its role is resolved from them.
+ROLES = ("genetic", "environmental", "relational")
+
+
+@dataclass(frozen=True)
+class Tags:
+    """What a component declares about itself, for the structural predicates (design 4.2).
+
+    Attributes
+    ----------
+    role : {"genetic", "environmental", "relational"}
+    reads : frozenset of str
+        A subset of :data:`READS`.
+    linear_in_genotype : bool
+        False for a component that is a nonlinear function of the genotype it reads, or (for a
+        relational one) of its inputs.
+    is_interaction : bool
+        The component is a product of two inputs.
+    in_g : bool
+        The component is summed into the value label ``g`` (the additive value of the
+        individual's own genotype); the label ``e`` is the rest, ``e = y - g``.
+    attributes : tuple of str
+        Individual attribute columns the component reads (``"sex"``, ...); ``deme`` is not one.
+    """
+
+    role: str
+    reads: frozenset
+    linear_in_genotype: bool = True
+    is_interaction: bool = False
+    in_g: bool = False
+    attributes: tuple = ()
+
+    def __post_init__(self):
+        if self.role not in ROLES:
+            raise ValueError(f"role must be one of {ROLES}, got {self.role!r}")
+        if not self.reads <= READS:
+            raise ValueError(f"unknown reads {sorted(self.reads - READS)}")
+
+
 def _flat(ref: str) -> str:
     return ref.replace(".", "_")
 
@@ -82,6 +129,14 @@ class Component(Spec, abstract=True):
 
     name: str | None = None
 
+    #: Declarations read by :meth:`tags`; a component whose tags depend on its parameters
+    #: overrides :meth:`tags`. Named predicates are written against tags, never class names.
+    role = "environmental"
+    reads = frozenset()
+    linear_in_genotype = True
+    is_interaction = False
+    in_g = False
+
     def validate(self):
         if self.name is None:
             object.__setattr__(self, "name", self.default_name())
@@ -95,6 +150,12 @@ class Component(Spec, abstract=True):
     def default_name(self) -> str:
         """The name used when ``name`` is not given."""
         raise NotImplementedError
+
+    def tags(self) -> Tags:
+        """What this component is: role, what it reads, linearity, interaction (see :class:`Tags`)."""
+        return Tags(role=self.role, reads=frozenset(self.reads),
+                    linear_in_genotype=self.linear_in_genotype,
+                    is_interaction=self.is_interaction, in_g=self.in_g)
 
     def references(self) -> list[tuple[str, str]]:
         """Values this component reads, as ``(reference, when)`` pairs.

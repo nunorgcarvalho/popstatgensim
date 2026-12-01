@@ -33,6 +33,7 @@ Traits: `Architecture`, `Trait`, `Threshold`, and the components `Additive`, `Do
 Mating: `Mating`, `Assortment`, `Partners`, `Offspring`.
 Analysis and estimation: the subpackages `cohort` (records and analysis functions),
 `estimators` (Falconer wrappers, `EstimateResult`) and `theory` (closed-form expectations).
+Capabilities: `capabilities()`, what the simulator can do at all.
 Errors: `PopStatGenError`, `SpecError`, `PedigreeError`, `MissingDataError`,
 `OptionalDependencyError`.
 """
@@ -75,6 +76,7 @@ _NAMES = {
     "Partners": "mating",
     "Offspring": "mating",
     "EstimateResult": "estimators",
+    "capabilities": "core",
     "PopStatGenError": "core",
     "SpecError": "core",
     "PedigreeError": "core",
@@ -104,7 +106,7 @@ if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
     from . import cohort, core, estimators, founders, genome, mating, population, simulation, theory, traits
     from .cohort import Cohort
     from .core import (MissingDataError, OptionalDependencyError, PedigreeError, PopStatGenError,
-                       SpecError, Streams)
+                       SpecError, Streams, capabilities)
     from .estimators import EstimateResult
     from .genome import GenomeMap
     from .mating import Assortment, Mating, Offspring, Partners

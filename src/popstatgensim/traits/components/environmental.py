@@ -55,7 +55,7 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
-from .base import VarComponent, check_name, parse_ref
+from .base import Tags, VarComponent, check_name, parse_ref
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..engine import Evaluation
@@ -103,6 +103,17 @@ class Group(VarComponent, kind="group"):
             raise ValueError("r needs corr_with (the reference the group effect loads on)")
         if self.corr_with is not None:
             parse_ref(self.corr_with)
+
+    def tags(self) -> Tags:
+        reads = {"group"}
+        if self.by == "deme":
+            reads.add("deme")
+        elif self.by not in FAMILY_GROUPS:
+            reads.add("attribute")
+        if self.corr_with is not None:
+            reads.add("own_value")           # loads on the group mean of an earlier value
+        attrs = () if self.by == "deme" or self.by in FAMILY_GROUPS else (self.by,)
+        return Tags(role="environmental", reads=frozenset(reads), attributes=attrs)
 
     @property
     def persistent(self) -> bool:
@@ -175,6 +186,11 @@ class Field(VarComponent, kind="field"):
         if not isinstance(self.on, str) and "deme" in self.on:
             raise ValueError("on='deme' uses the deme coordinates and cannot be mixed with attributes")
 
+    def tags(self) -> Tags:
+        attrs = self.attributes
+        return Tags(role="environmental", reads=frozenset({"deme"} if attrs is None else {"attribute"}),
+                    attributes=attrs or ())
+
     @property
     def attributes(self) -> tuple[str, ...] | None:
         """Coordinate attribute names, or None for deme coordinates."""
@@ -207,6 +223,8 @@ class Noise(VarComponent, kind="noise"):
     """Independent N(0, ``var``) per individual and generation (stream ``noise:<trait>.<name>``)."""
 
     var: float
+
+    reads = frozenset({"noise"})
 
     def validate(self):
         _check_var(self.var)
