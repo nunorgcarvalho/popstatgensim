@@ -25,7 +25,7 @@ from typing import TYPE_CHECKING, Literal
 
 import numpy as np
 
-from .base import Component, _flat, parse_ref
+from .base import Component, Tags, _flat, parse_ref
 
 if TYPE_CHECKING:  # pragma: no cover
     from ..engine import Evaluation
@@ -74,6 +74,8 @@ class Transmission(Component, kind="transmission"):
     reduce: Literal["mean", "sum"] = "mean"
 
     needs_parents = True
+    role = "relational"
+    reads = frozenset({"parental_value"})
 
     def validate(self):
         parse_ref(self.source)
@@ -112,6 +114,9 @@ class Causal(Component, kind="causal"):
     source: str
     coef: float
 
+    role = "relational"
+    reads = frozenset({"own_value"})
+
     def validate(self):
         parse_ref(self.source)
 
@@ -141,6 +146,10 @@ class Covariate(Component, kind="covariate"):
     attr: str
     coef: float
     standardize: bool = False
+
+    def tags(self) -> Tags:
+        return Tags(role="environmental",
+                    reads=frozenset({"deme"} if self.attr == "deme" else {"attribute"}))
 
     def default_name(self) -> str:
         return f"cov_{self.attr}"
@@ -173,6 +182,11 @@ class Interaction(Component, kind="interaction"):
     a: str
     b: str
     coef: float
+
+    role = "relational"
+    reads = frozenset({"own_value"})
+    linear_in_genotype = False
+    is_interaction = True
 
     def validate(self):
         parse_ref(self.a)

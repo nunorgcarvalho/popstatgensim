@@ -39,10 +39,31 @@ from .base import VarComponent
 if TYPE_CHECKING:  # pragma: no cover
     from ..engine import Evaluation
 
-__all__ = ["GeneticComponent", "Additive", "Dominance", "ParentalGenetic", "DISTRIBUTIONS"]
+__all__ = ["GeneticComponent", "Additive", "Dominance", "ParentalGenetic", "DISTRIBUTIONS",
+           "DISTRIBUTION_TAGS", "dist_tags"]
 
 #: Named effect-size distributions (all with unit variance before calibration).
 DISTRIBUTIONS = ("normal", "laplace", "equal", "equal_symmetric")
+
+
+#: What each named distribution declares: ``symmetric`` (mean zero: the standardized draws have
+#: expectation 0) and ``independent_sites`` (draws at different sites are independent, so their
+#: cross-products have expectation 0 together with a zero mean). ``"equal"`` is all +1;
+#: ``"equal_symmetric"`` fixes the number of -1 entries, which makes the signs negatively
+#: correlated across sites. A mixture is a scale mixture of independent normals.
+DISTRIBUTION_TAGS = {
+    "normal": {"symmetric": True, "independent_sites": True},
+    "laplace": {"symmetric": True, "independent_sites": True},
+    "equal": {"symmetric": False, "independent_sites": True},
+    "equal_symmetric": {"symmetric": True, "independent_sites": False},
+}
+
+
+def dist_tags(dist) -> dict:
+    """Declared properties (``symmetric``, ``independent_sites``) of an effect distribution."""
+    if isinstance(dist, str):
+        return dict(DISTRIBUTION_TAGS[dist])
+    return {"symmetric": True, "independent_sites": True}      # ("mixture", weights, variances)
 
 
 def _normalize_dist(dist) -> str | tuple:
@@ -139,6 +160,19 @@ class GeneticComponent(VarComponent, abstract=True):
     #: Whether the genotype term reads the parents (founders get 0, recorded).
     needs_parents = False
 
+    role = "genetic"
+    reads = frozenset({"own_genotype"})
+
+    def effect_tags(self) -> dict:
+        """What the effect sizes declare: ``symmetric``, ``independent_sites`` and ``drawn``.
+
+        Explicit ``effects`` are user-supplied, not drawn from a distribution, so nothing is
+        declared about them (all three False).
+        """
+        if self.effects is not None:
+            return {"symmetric": False, "independent_sites": False, "drawn": False}
+        return {**dist_tags(self.dist), "drawn": True}
+
     def validate(self):
         if self.var is None and self.effects is None:
             raise ValueError("var is required (it may be omitted only with explicit effects)")
@@ -232,6 +266,7 @@ class Dominance(GeneticComponent, kind="dominance"):
     """
 
     term = "het"
+    linear_in_genotype = False
 
     def default_name(self) -> str:
         return "D"
@@ -267,6 +302,7 @@ class ParentalGenetic(GeneticComponent, kind="parental_genetic"):
     parent: Literal["both", "mother", "father"] = "both"
 
     needs_parents = True
+    reads = frozenset({"parental_genotype"})
 
     def default_name(self) -> str:
         return {"both": "A_par", "mother": "A_mother", "father": "A_father"}[self.parent]

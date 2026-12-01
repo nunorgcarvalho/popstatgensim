@@ -8,7 +8,7 @@
 Each component is a :class:`~popstatgensim.core.Spec` whose ``evaluate`` method is its formula.
 """
 
-from .base import Component, VarComponent, parse_ref
+from .base import READS, ROLES, Component, Tags, VarComponent, parse_ref
 from .environmental import FAMILY_GROUPS, Field, Group, Noise
 from .genetic import Additive, Dominance, GeneticComponent, ParentalGenetic
 from .relational import Causal, Covariate, Interaction, Transmission
@@ -16,6 +16,9 @@ from .relational import Causal, Covariate, Interaction, Transmission
 __all__ = [
     "Component",
     "VarComponent",
+    "Tags",
+    "READS",
+    "ROLES",
     "GeneticComponent",
     "Additive",
     "Dominance",
