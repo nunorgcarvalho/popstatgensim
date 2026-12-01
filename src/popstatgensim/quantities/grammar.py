@@ -83,7 +83,7 @@ SITE_REDUCTIONS = ("sum_sites", "mean_sites")
 #: ``component`` is a label as text, e.g. ``h2[snp]``). The value says how the option is
 #: canonicalized.
 OPTIONS = {
-    "pairs": "pairs", "members": "name", "symmetrize": "bool", "by": "expr", "where": "expr",
+    "pairs": "pairs", "pool": "bool", "members": "name", "symmetrize": "bool", "by": "expr", "where": "expr",
     "trait": "name", "se": "name", "p": "number", "base_generation": "int",
     "n_pairs": "int", "depth": "int", "seed_key": "int", "over": "name", "sites": "any",
     "component": "label",

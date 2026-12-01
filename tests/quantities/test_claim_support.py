@@ -365,3 +365,45 @@ def test_reserved_name_helper():
     for free in ("additive", "noise", "dominance", "u", "x_w", "Theta_zz"):
         assert f(free) is None and not Q.is_reserved_name(free)
     assert Q.is_reserved_name("A") and Q.is_reserved_name("estimator.h2_greml") in (True, False)
+
+
+# -- pool=true ----------------------------------------------------------------------------------
+
+def test_pool_makes_one_index_set_and_reports_pairs_per_relation():
+    pop = _pop(n=200, sites=80, generations=4, seed=3)
+    c = pop.cohort(generations=[1, 2, 3, 4])
+    rels = "parent_offspring+grandparent_grandchild+full_siblings"
+    sep = Q.measure(pop, f"slope(g[i]*g[j] ~ d_deg; pairs={rels})", c)
+    pooled = Q.measure(pop, f"slope(g[i]*g[j] ~ d_deg; pairs={rels}, pool=true)", c)
+    # without pool: one value per relation (and coefficient); with it, one fit
+    assert sep.index["name"] == ["relation", "coefficient"] and len(sep.value) == 6
+    assert pooled.index["name"] == "coefficient" and len(pooled.value) == 2
+    counts = pooled.provenance["pairs_by_relation"]
+    assert set(counts) == {"parent_offspring", "grandparent_grandchild", "full_siblings"}
+    assert pooled.n_units == [sum(counts.values())] * 2
+    assert sep.n_units[::2] == [counts[k] for k in counts]
+    # the degree is (nearly) constant inside a relation, so a per-relation slope on it is
+    # ill-determined, while pooling spreads it across relations: the pooled fit is far tighter
+    assert max(sep.se) > 20 * max(pooled.se)
+    sd = Q.measure(pop, f"sd(d_deg; pairs={rels}, pool=true)", c).value
+    within = Q.measure(pop, "sd(d_deg; pairs=grandparent_grandchild)", c).value
+    assert sd > 5 * within
+    # without pool, no provenance entry
+    assert "pairs_by_relation" not in sep.provenance
+
+
+def test_pool_counts_a_pair_in_two_relations_once_and_needs_pairs():
+    pop = _pop(n=150, sites=60, generations=3, seed=5)
+    c = pop.cohort(generations=[1, 2, 3])
+    both = Q.measure(pop, "count(; pairs=parent_offspring+mother_offspring, pool=true)", c)
+    po = Q.measure(pop, "count(; pairs=parent_offspring)", c)
+    assert both.value == po.value and both.n_units == po.n_units
+    assert both.provenance["pairs_by_relation"]["mother_offspring"] > 0
+    with pytest.raises(ValueError, match="pairs"):
+        Q.measure(pop, "mean(g; pool=true)", c)
+    # a request carrying pool round-trips the grammar
+    d = Q.parse("mean(g[i]; pairs=close_family, pool=true)")
+    assert d["pool"] is True and Q.parse(Q.format(d)) == d
+    # origin letters and pooling together keep the provenance
+    m = Q.measure(pop, "mean(mean_sites(x_u[i]); pairs=full_siblings+parent_offspring, pool=true)", c)
+    assert m.index["name"] == "origin" and "pairs_by_relation" in m.provenance

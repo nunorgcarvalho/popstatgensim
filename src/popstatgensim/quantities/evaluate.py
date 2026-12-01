@@ -63,6 +63,7 @@ class _Result:
     def __init__(self, levels: list[str]) -> None:
         self.levels = levels
         self.rows: list[tuple[tuple, Estimate]] = []
+        self.pairs_by_relation: dict | None = None     # pool=true: pairs per relation
 
 
 def _no_units(e: Estimate) -> Estimate:
@@ -192,7 +193,7 @@ def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
     if "pairs" in opts:
         unit_sets, rel_level = pair_units(ctx, opts["pairs"], opts)
     else:
-        for k in ("members", "symmetrize", "n_pairs", "depth", "seed_key"):
+        for k in ("pool", "members", "symmetrize", "n_pairs", "depth", "seed_key"):
             if k in opts:
                 raise ValueError(f"option {k!r} applies to pair statistics (pairs=...)")
         unit_sets, rel_level = [individual_units(ctx)], False
@@ -209,6 +210,8 @@ def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
         raise ValueError(f"{bad.text()} is a {VARIABLES[bad.name].unit}-level variable: ask for one "
                          "value per site with by=site, or use over=sites")
     for units in unit_sets:
+        if units.counts is not None:
+            res.pairs_by_relation = units.counts
         frame = _Frame(ctx, units, opts)
         frame.build(refs, bool(opts.get("symmetrize", True)))
         n = frame.n_rows
@@ -280,6 +283,7 @@ def _enumerated(ctx, q: dict, letters: tuple[str, ...]) -> _Result:
         part = _algebra(ctx, q2, assign)
         if res is None:
             res = _Result(origins.origin_levels(letters) + part.levels)
+            res.pairs_by_relation = part.pairs_by_relation
         res.rows.extend((labels + lab, e) for lab, e in part.rows)
     return res
 
@@ -343,18 +347,22 @@ def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool) -> 
     levels = (["generation"] if gen_level else []) + (results[0][1].levels if results else [])
     rows = [((g,) if gen_level else ()) + lab for g, r in results for lab, _ in r.rows]
     ests = [e for _, r in results for _, e in r.rows]
+    pooled = [r.pairs_by_relation for _, r in results if r.pairs_by_relation is not None]
+    prov = {"tool": _tool()}
+    if pooled:
+        prov["pairs_by_relation"] = pooled[0] if len(pooled) == 1 else pooled
     methods = [e.se_method for e in ests]
     method = methods[0] if len(set(methods)) == 1 else methods
     if not levels and len(ests) == 1:
         e = ests[0]
         return Measurement(id=id_, quantity=q, value=e.value, on=on, se=e.se, se_method=method,
-                           n_units=e.n_units, n_groups=e.n_groups, provenance={"tool": _tool()})
+                           n_units=e.n_units, n_groups=e.n_groups, provenance=prov)
     labels = [r[0] for r in rows] if len(levels) == 1 else [list(r) for r in rows]
     index = {"name": levels[0] if len(levels) == 1 else levels, "labels": labels}
     return Measurement(id=id_, quantity=q, value=[e.value for e in ests], on=on, index=index,
                        se=[e.se for e in ests], se_method=method,
                        n_units=[e.n_units for e in ests], n_groups=[e.n_groups for e in ests],
-                       provenance={"tool": _tool()})
+                       provenance=prov)
 
 
 def evaluate(pop, cohort=None, requests: Sequence = (), *,

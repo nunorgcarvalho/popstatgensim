@@ -7,6 +7,10 @@ option                 meaning
 ``pairs=<relations>``  pairs of individuals: relation names, relation sets
                        (`population.relations.RELATION_SETS`) and ``path(...)`` signatures joined
                        by ``+``; one value per relation when a set or several are named
+``pool=true``          with a relation set (or several relations): the pairs of all of them form
+                       one index set, a pair present in two relations counted once, and the
+                       statistic is computed once (``Units.counts`` and the record's
+                       ``provenance["pairs_by_relation"]`` give the pairs per relation)
 ``members=``           which pairs count: ``both`` members in the cohort (default), ``anchored``
                        (``j`` in the cohort; for a symmetric relation at least one member, placed
                        as ``j``), or ``parents`` (the two members are the parents of a cohort
@@ -53,6 +57,9 @@ class Units:
     label: str | None = None               # label in a relation index
     symmetric: bool = False
     sampled: bool = False
+    #: for a pooled index set (``pool=true``): the number of pairs each relation contributed
+    #: (before a pair present in two relations is counted once)
+    counts: dict | None = None
 
     @property
     def n(self) -> int:
@@ -125,12 +132,39 @@ def _pairs(ctx, item, members: str, options, symmetric: bool) -> np.ndarray:
     raise ValueError(f"members is one of {MEMBERS}, got {members!r}")
 
 
+def _pooled(ctx, items, members, options) -> Units:
+    """One index set from the pairs of every item: unordered duplicates dropped (the first
+    occurrence kept), symmetric (double entry applies) only when every relation is."""
+    parts, counts, syms = [], {}, []
+    for item in items:
+        if isinstance(item, PathSignature):
+            label, sym = signature_name(item), item.proband_A_case == item.proband_B_case
+        else:
+            rel = get_relation(item)
+            label, sym = rel.name, rel.symmetric
+        key = ("pairs", repr(item), members, options.get("n_pairs"), options.get("depth"),
+               options.get("seed_key", 0))
+        pairs = ctx.cached(key, lambda: _pairs(ctx, item, members, options, sym))
+        counts[label] = int(pairs.shape[0])
+        parts.append(pairs)
+        syms.append(sym)
+    allp = np.concatenate(parts) if parts else np.zeros((0, 2), dtype=np.int64)
+    n = np.int64(ctx.n_population)
+    lo, hi = np.minimum(allp[:, 0], allp[:, 1]), np.maximum(allp[:, 0], allp[:, 1])
+    _, first = np.unique(lo * n + hi, return_index=True)
+    allp = allp[np.sort(first)]
+    return Units("pair", a=allp[:, 0], b=allp[:, 1], relation=None, label="pooled",
+                 symmetric=all(syms), sampled=False, counts=counts)
+
+
 def pair_units(ctx, value, options) -> tuple[list[Units], bool]:
     """The pair index sets of a ``pairs=`` value, and whether they form a relation index."""
     members = options.get("members", "both")
     if members not in MEMBERS:
         raise ValueError(f"members is one of {MEMBERS}, got {members!r}")
     items, level = _items(value)
+    if options.get("pool"):
+        return [_pooled(ctx, items, members, options)], False
     out = []
     for item in items:
         if isinstance(item, PathSignature):
