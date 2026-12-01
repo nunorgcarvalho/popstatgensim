@@ -238,6 +238,9 @@ an entry of today's `history` (`generations`, `mating`, `structure`, `deme_map`)
   the whole of one generation is the cohort `{generations: [g]}`. This is what "computed from a
   population or a cohort" means throughout: a quantity is evaluated on a cohort, and the
   population-level value is the value on a census cohort.
+- **Exports are part of the spec** too: an optional `exports` section lists the bundles to
+  write (each on a cohort, section 6.1), so that `complete` counts the genotypes they read
+  when it resolves what the population keeps (section 2.3).
 - **Measurements are part of the spec**, so recorders are derived from the spec instead of
   being callables outside it. `on.generation: each` asks for one value per generation; the
   engine decides whether that needs a recorder during the run (section 3.6).
@@ -320,11 +323,17 @@ them out. The needs come from three places:
   for less than the needs.
 
 Two refusals protect the meaning of a draw. A draw index other than 0 for a level that is not
-in `redraw` is an error: a draw must never be silently without effect. And `redraw: [traits]`
-is refused when a trait to be redrawn cannot leave the population node (it drives mating or
-fertility, or its effects are correlated with those of a trait that does): the genomes then
-depend on the effects, there is no such thing as redrawing effects on fixed genomes, and the
-claim needs replicate populations instead.
+in `redraw` is an error: a draw must never be silently without effect. And a trait that
+cannot leave the population node (it drives mating or fertility, or its effects are correlated
+with those of a trait that does) is not redrawn: the genomes depend on its effects, there is no
+such thing as redrawing them on fixed genomes, and a claim about it needs replicate
+populations instead. `redraw: [traits]` therefore redraws the traits that can move and leaves
+the others as they are, which is what a study with one trait driving mating and another one
+riding on the same genomes wants; it is refused only when no trait can move at all. Three
+guards keep an ensemble from being degenerate: the compile step refuses a claim at level
+`traits` that reads a trait which stays in the population node in one of its scenarios,
+naming the trait; `complete` records in the complete spec which traits a redraw covers; and
+the judge reports an ensemble whose draws are identical as an error, whatever the cause.
 
 **Sheet-level layering** (shared by psgs's sweeps and simmgr's sheets; twenty lines of code in
 each, on purpose not shared):
@@ -1579,8 +1588,11 @@ are applied. The types come from `for`: **sampled units** are individuals and pa
   coefficients within each replicate, weighting each site by its number of units times the
   variance of the regressor there (which reproduces the pooled slope up to the per-site
   intercepts); the combined coefficients are judged once, never site by site, since thousands
-  of labels judged separately can reach no verdict. A claim whose regressor has no spread
-  within any site waits for the pooled request and reports that. Origin labels (at most four)
+  of labels judged separately can reach no verdict. A regressor made only of site-level
+  symbols is fitted across sites, on the per-site means of the response. A regressor that
+  reads both people and sites asks for both sets of requests, and the judge uses the
+  within-site fit where the regressor has spread within sites and the across-site fit (site
+  means on site means) where it has none, saying which. Origin labels (at most four)
   and generations stay labels.
 - A conditional variance of a centered symbol is the conditional mean of its square:
   `\Var[a \mid b] = c` is lowered as `\E[a^2 \mid b] = c`; of a symbol that is not centered
@@ -1650,7 +1662,12 @@ replicates):
   error that number over the square root of twice the draws less one: the claim holds when it
   is credibly below the tolerance, and is violated when credibly above. A leaf that does not
   change with the draw (a spec parameter, a quantity of the genotypes at level `traits`) is
-  read once per population.
+  read once per population. This form applies only when the claim compares a quantity with a
+  moment of that same quantity. Any other leaf outside the operators that changes with the
+  draw is replaced by its mean over the draws, and the result says so. A parameter of the
+  distribution that is drawn from (the kurtosis of the effect sizes in the `Many-variants`
+  justification) is neither: it is the distribution's own value, bound to the spec and read
+  once, not the value realized in a draw.
 - **A unit-level argument** (`\E[g_i g_j \mid \bX]`, one value per pair): the mean over draws
   for each pair cannot be formed, because unit-level values never leave a draw. It is not
   needed: the other side is fixed across the draws, a regression coefficient is linear in the
