@@ -267,6 +267,11 @@ def ldsc_h2(
     sumstats: SumStats,
     ld: LDScores,
     *,
+    reference: Any = None,
+    window_cm: float = 1.0,
+    design: str = "population",
+    covariates: Any = None,
+    pcs: int = 0,
     weights: LDScores | None = None,
     m: str | Sequence[float] = "all",
     intercept: float | None = None,
@@ -276,6 +281,15 @@ def ldsc_h2(
     **options: Any,
 ) -> EstimateResult:
     """SNP heritability by LD Score regression (:func:`falconer.ldsc.h2`).
+
+    Also ``ldsc_h2(cohort, trait, reference=None, window_cm=1.0, design="population",
+    covariates=None, pcs=0, ...)``: the GWAS of ``trait`` is run on the cohort
+    (`Cohort.gwas`) and the LD Scores are those of ``reference`` (a `Cohort` used as the
+    reference panel, default the GWAS cohort itself; `Cohort.ld_scores`, ``window_cm``), so
+    ``est.ldsc_h2(cohort, "y", reference=panel, intercept=1.0)`` replaces building the records
+    by hand. ``truth=None`` fills ``h2`` (``Var(g_add)/Var(y)`` of the cohort) for a trait
+    without a link, ``truth=False`` leaves it out, a dict is used as given; the records
+    form needs none of the keywords from ``reference`` to ``pcs``.
 
     Parameters
     ----------
@@ -322,6 +336,13 @@ def ldsc_h2(
     structure or relatives (then it is part of what is being studied), and simulate LD that
     varies across the genome, on many sites, when the free fit is the object of study.
     """
+    from ._cohort import is_cohort, ldsc_on_cohort
+
+    if is_cohort(sumstats):
+        return ldsc_on_cohort(ldsc_h2, sumstats, ld, reference=reference, window_cm=window_cm,
+                              design=design, covariates=covariates, pcs=pcs, truth=truth,
+                              weights=weights, m=m, intercept=intercept, n_blocks=n_blocks,
+                              n_threads=n_threads, **options)
     t0 = time.time()
     messages: list[str] = []
     fl, (ss,), ref, M, convention = _reference([sumstats], ld, weights, m, messages)
@@ -340,6 +361,11 @@ def ldsc_rg(
     sumstats_2: SumStats,
     ld: LDScores,
     *,
+    reference: Any = None,
+    window_cm: float = 1.0,
+    design: str = "population",
+    covariates: Any = None,
+    pcs: int = 0,
     weights: LDScores | None = None,
     m: str | Sequence[float] = "all",
     intercepts: tuple = (None, None, None),
@@ -349,6 +375,10 @@ def ldsc_rg(
     **options: Any,
 ) -> EstimateResult:
     """Genetic correlation by LD Score regression (:func:`falconer.ldsc.rg`).
+
+    Also ``ldsc_rg(cohort, trait_1, trait_2, reference=None, ...)``: both GWAS are run on the
+    cohort and the LD Scores come from ``reference`` (see :func:`ldsc_h2`); no truth is filled
+    unless ``truth`` is a dict.
 
     Parameters
     ----------
@@ -376,6 +406,13 @@ def ldsc_rg(
         ``h2_1_intercept``, ``h2_2``, ``h2_2_intercept``; ``diagnostics`` include
         ``out_of_bounds`` (|rg| > 1.2) and ``h2_out_of_bounds``.
     """
+    from ._cohort import is_cohort, ldsc_on_cohort
+
+    if is_cohort(sumstats_1):
+        return ldsc_on_cohort(ldsc_rg, sumstats_1, (sumstats_2, ld), reference=reference,
+                              window_cm=window_cm, design=design, covariates=covariates, pcs=pcs,
+                              truth=truth, weights=weights, m=m, intercepts=intercepts,
+                              n_blocks=n_blocks, n_threads=n_threads, **options)
     t0 = time.time()
     if (sumstats_1.a1, sumstats_1.a2) != (sumstats_2.a1, sumstats_2.a2):
         raise ValueError("the two summary statistics count different alleles")

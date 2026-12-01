@@ -245,3 +245,50 @@ def test_run_study_runs_the_exports(tmp_path):
     # a study with no exports writes none
     plain = traited()
     assert run_study(plain, exports_to=tmp_path / "y").exports == [] and not (tmp_path / "y").exists()
+
+
+# -- 9. LDSC and PRS-CS on cohorts, like greml(cohort, trait) -----------------------------------------
+
+@pytest.fixture(scope="module")
+def ld_pop():
+    arch = psg.Architecture()
+    arch.trait("y", psg.Additive(var=0.5, n_causal=100), psg.Noise(var=0.5))
+    arch.trait("z", psg.Additive(var=0.4, n_causal=100), psg.Noise(var=0.6))
+    return psg.Population(genome=psg.GenomeMap.uniform(600, n_chrom=3, morgans=3.0),
+                          founders=psg.founders.Independent(n=500), traits=arch,
+                          seed=9).run(2)
+
+
+def test_ldsc_h2_on_a_cohort_builds_its_records(ld_pop):
+    from popstatgensim import estimators as est
+
+    gwas_c, ref = ld_pop.cohort(generations=[0]), ld_pop.cohort(generations=[-1])
+    by_cohort = est.ldsc_h2(gwas_c, "y", reference=ref, intercept=1.0)
+    by_hand = est.ldsc_h2(gwas_c.gwas("y"), ref.ld_scores(window_cm=1.0), intercept=1.0,
+                          truth={"h2": float(gwas_c.truth("y").h2["y"])})
+    assert by_cohort.params == by_hand.params and by_cohort.truth == by_hand.truth
+    assert by_cohort.diagnostics["trait"] == "y" and by_cohort.diagnostics["n_cohort"] == gwas_c.n
+    # no reference: the GWAS cohort is its own panel; truth=False leaves the truth out
+    own = est.ldsc_h2(gwas_c, "y", intercept=1.0, truth=False)
+    assert own.truth in (None, {}) and "h2" in own.params
+    # a finished LD Scores record can be given instead, but not both
+    ld = ref.ld_scores(window_cm=1.0)
+    again = est.ldsc_h2(gwas_c, "y", reference=ld, intercept=1.0)
+    assert again.params == by_hand.params
+    # the records form is unchanged
+    assert est.ldsc_h2(gwas_c.gwas("y"), ld, intercept=1.0).params == by_hand.params
+
+
+def test_ldsc_rg_and_prscs_on_a_cohort(ld_pop):
+    from popstatgensim import estimators as est
+
+    gwas_c, ref = ld_pop.cohort(generations=[0]), ld_pop.cohort(generations=[-1])
+    rg = est.ldsc_rg(gwas_c, "y", "z", reference=ref, intercepts=(1, 1, None))
+    hand = est.ldsc_rg(gwas_c.gwas("y"), gwas_c.gwas("z"), ref.ld_scores(window_cm=1.0),
+                       intercepts=(1, 1, None))
+    assert rg.params == hand.params and rg.diagnostics["trait"] == ["y", "z"]
+    pgs = est.prscs(gwas_c, "y", reference=ref, block_cm=1.0, n_iter=60, n_burnin=30, seed=1)
+    hand_pgs = est.prscs(gwas_c.gwas("y"), ref.ld_blocks(block_cm=1.0), n_iter=60, n_burnin=30, seed=1)
+    np.testing.assert_allclose(pgs.beta if hasattr(pgs, "beta") else pgs.result.params["phi"][0],
+                               hand_pgs.beta if hasattr(hand_pgs, "beta") else hand_pgs.result.params["phi"][0])
+    assert pgs.result.params == hand_pgs.result.params

@@ -195,6 +195,11 @@ def prscs(
     sumstats: SumStats,
     ld_blocks: LDBlocks,
     *,
+    reference: Any = None,
+    block_cm: float = 1.0,
+    design: str = "population",
+    covariates: Any = None,
+    pcs: int = 0,
     phi: float | list | None = None,
     n_iter: int = 1000,
     n_burnin: int = 500,
@@ -205,6 +210,12 @@ def prscs(
     **options: Any,
 ) -> PolygenicScore | list[PolygenicScore]:
     """PRS-CS posterior effects from summary statistics and an LD reference, by Falconer.
+
+    Also ``prscs(cohort, trait, reference=None, block_cm=1.0, design="population",
+    covariates=None, pcs=0, ...)``: the GWAS of ``trait`` is run on the cohort (`Cohort.gwas`)
+    and the LD blocks (`Cohort.ld_blocks`, ``block_cm``) are those of ``reference`` (a `Cohort`
+    used as the reference panel, default the GWAS cohort itself; or an `LDBlocks` record); the other arguments are as
+    below.
 
     Parameters
     ----------
@@ -243,6 +254,13 @@ def prscs(
     PRS-CS takes one GWAS sample size; when ``sumstats.n`` varies over sites the median is used
     (with a message), while the standardized marginal effects use each site's own ``n``.
     """
+    from ._cohort import is_cohort, prscs_on_cohort
+
+    if is_cohort(sumstats):
+        return prscs_on_cohort(prscs, sumstats, ld_blocks, reference=reference, block_cm=block_cm,
+                               design=design, covariates=covariates, pcs=pcs, phi=phi,
+                               n_iter=n_iter, n_burnin=n_burnin, seed=seed, n_threads=n_threads,
+                               by_chromosome=by_chromosome, truth=truth, **options)
     fp = falconer("prscs")
     t0 = time.time()
     if ld_blocks.freq is None:
