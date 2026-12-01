@@ -1,5 +1,5 @@
-# Fixture translation of relative_covariance.tex (copy at psgw commit f0d1518).
-tex: ../relative_covariance.tex
+# Fixture translation of relative_covariance.tex as of psgw commit f0d1518 (the document is read through tests/helpers/psgw_doc.py, never copied).
+tex: relative_covariance.tex   # the user's document in popstatgenwriteups (never copied here)
 macros: ../psgw_macros.sty
 conventions:
   p_k: reference_frequency

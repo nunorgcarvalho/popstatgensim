@@ -1,0 +1,11 @@
+literals: {origin: [m, p], individual: [m, p, o]}
+symbols:
+  - {tex: 'y_{i}', id: y, indices: {i: individual}}
+  - {tex: 'g_{i}', id: g, indices: {i: individual}}
+  - {tex: 'e_{i}', id: e, indices: {i: individual}}
+  - {tex: 'x_{ik}', id: x, indices: {i: individual, k: site}}
+  - {tex: '\beta_{k}', id: beta, indices: {k: site}, psgs: beta, pathmgr: {symbol: beta_k}}
+  - {tex: 'M', id: M, size_of: site}
+  - {tex: 'V_A^{(t)}', id: V_A, indices: {t: generation}, psgs: 'var(g)', on: {generation: t}}
+  - {tex: 'V_Y^{(t)}', id: V_Y, indices: {t: generation}}
+  - {tex: 'V_E', id: V_E}

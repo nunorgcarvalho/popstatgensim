@@ -1,32 +1,30 @@
-"""The sync report and the plan compiler (design sections 5.3 to 5.7) on the copy of
-relative_covariance.tex (psgw commit f0d1518) with a fixture translation."""
+"""The sync report and the plan compiler (design sections 5.3 to 5.7) on a small synthetic
+document and translation (fixtures/synthetic/). Nothing here needs the user's document; the run
+on the real one is in test_psgw_document.py."""
 
 from __future__ import annotations
 
 import copy
 import json
-import math
 from pathlib import Path
 
 import pytest
 
 from popstatgensim.checks.core import expr as ex
-from popstatgensim.checks.core.compile import (CompileError, Translation, analyze, bind_tree,
-                                               compile_plan, expand_templates, sync)
+from popstatgensim.checks.core.compile import (CompileError, Translation, bind_tree, compile_plan,
+                                               expand_templates, sync)
 from popstatgensim.checks.core.plan import Plan
-from popstatgensim.checks.core.texdoc import TexDoc
+from popstatgensim.checks.core.texdoc import Finding, TexDoc
 
 pytest.importorskip("yaml")
 from popstatgensim.checks.translation import evaluators, load_translation  # noqa: E402
 
-FIXTURES = Path(__file__).parent / "fixtures"
-TRANSLATION = FIXTURES / "translation"
-TIMELINE = json.loads((FIXTURES / "psgw_v2_timeline.json").read_text())
-CHANGE_OLD = "\\tfrac12 g_{m(i)} + \\tfrac12 g_{p(i)} + g^{\\perp}_i"
-CHANGE_NEW = "\\tfrac13 g_{m(i)} + \\tfrac12 g_{p(i)} + g^{\\perp}_i"
-TEX_TEXT = (FIXTURES / "relative_covariance.tex").read_text()
+SYN = Path(__file__).parent / "fixtures" / "synthetic"
+TRANSLATION = SYN / "translation"
+TEX_TEXT = (SYN / "synthetic.tex").read_text()
 BASE_T = load_translation(TRANSLATION)
 EVAL = evaluators()
+REVOKE = "We now explicitly revoke the \\assumptionid{Random-mating} assumption."
 
 
 def translation() -> Translation:
@@ -42,167 +40,142 @@ def tex(old: str | None = None, new: str = "") -> TexDoc:
     return TexDoc.from_text(text)
 
 
-def kinds(report) -> set[str]:
-    return {f.kind for f in report.findings}
+def entry(t: Translation, box: str) -> dict:
+    return next(a for a in t.assumptions if a.get("box") == box or a.get("implicit") == box)
 
 
-def stub(verdicts=None):
-    """Evaluators that do not need the simulator."""
-    return {"complete": lambda s: {"completed": s},
-            "structural": lambda p, spec: {"verdict": "holds", "because": []},
-            "path_model": lambda p, spec: {"verdict": "holds", "because": []}}
+def claim(t: Translation, ident: str) -> dict:
+    return next(c for c in t.claims if c.get("id") == ident or c.get("label") == ident)
 
 
-# -- the acceptance run on the real document -------------------------------------------------------
+def items(d: dict) -> dict:
+    return {i["label"]: i for i in d["items"]}
+
 
 @pytest.fixture(scope="module")
 def plan_dict():
-    return compile_plan(translation(), tex(), commit="f0d1518", **EVAL)
+    return compile_plan(translation(), tex(), commit="abc123", **EVAL)
 
+
+# -- the synthetic run -----------------------------------------------------------------------------
 
 def test_the_fixture_translation_is_in_sync_with_the_document():
     report = sync(translation(), tex())
-    assert report.ok(strict=True), report.format()
+    assert report.findings == [] and report.ok(strict=True)
     c = report.coverage
-    assert c["boxes"] == 34 and c["boxes_translated"] == 34 and c["boxes_untranslated"] == 0
-    assert c["displays"] == 94 and c["displays_unclassified"] == 0
-    assert c["displays_claims"] + c["displays_definitions"] + c["displays_skipped"] + c["displays_in_boxes"] == 94
+    assert c["boxes"] == 6 and c["boxes_translated"] == 6 and c["boxes_untranslated"] == 0
+    assert c["displays"] == 6 and c["displays_unclassified"] == 0
+    assert (c["displays_claims"], c["displays_definitions"], c["displays_skipped"],
+            c["displays_in_boxes"]) == (3, 1, 1, 1)               # eq:draft is in a do-not-edit block
 
 
-def test_all_34_boxes_found_and_ordered_as_in_the_inventory(plan_dict):
-    items = [i for i in plan_dict["items"] if i["kind"] == "assumption" and i["label"] != "I5"]
-    assert [i["label"] for i in items] == [r["id"] for r in sorted(TIMELINE, key=lambda r: r["start"])]
-    assert len([i for i in items if i["assumption_kind"] != "implicit"]) == 34
-    assert [i["position"] for i in plan_dict["items"]] == sorted(i["position"] for i in plan_dict["items"])
+def test_items_come_out_in_document_order(plan_dict):
+    labels = [i["label"] for i in plan_dict["items"]]
+    assert [x for x in labels if x[0].isupper()] == ["Additive", "GE-within", "Env-indep", "Effects-indep",
+                                                     "Large-N", "Two-variants", "Random-mating"]
+    assert labels.index("eq:g") < labels.index("eq:vy") < labels.index("var-x") < labels.index("fig:ped")
+    assert labels.index("eq:centered") < labels.index("Two-variants") < labels.index("eq:vy-am")
+    pos = [i["position"] for i in plan_dict["items"]]
+    assert pos == sorted(pos)
+    assert plan_dict["document"]["commit"] == "abc123"
+    assert plan_dict["document"]["digest"] == TexDoc.from_text(TEX_TEXT).digest
+
+
+def test_the_in_force_timeline_follows_the_text(plan_dict):
+    plan = Plan.from_dict(plan_dict)
     doc = TexDoc.from_text(TEX_TEXT)
-    assert [doc.line_of(i["start"]) for i in items] == [r["start"] for r in sorted(TIMELINE, key=lambda r: r["start"])]
+
+    def at(quote):
+        return doc.locate({"quote": quote}).pos
+
+    base = {"Additive", "GE-within", "Env-indep", "Effects-indep", "Large-N"}
+    ids = lambda pos: {a.id for a in plan.in_force_at(pos)}                      # noqa: E731
+    assert ids(at("Under \\assumptionid{Additive}")) == base
+    assert ids(at("For clarity, we temporarily")) == base                     # starts at the sentence
+    assert ids(at("\\begin{figure}")) == base | {"Two-variants"}
+    assert ids(at("We now generalize")) == base                                 # ends at this sentence
+    assert ids(at("Mates are paired at random.")) == base | {"Random-mating"}
+    assert ids(at("Mates' environments")) == base - {"Effects-indep"}         # revoked with Random-mating
+    assert "Two-variants" not in ids(at("The phenotypic variance is nevertheless"))
+    # the temporary assumption and the revoked ones are intervals of the located order
+    lo, hi = plan.interval(plan.assumption("Two-variants"))
+    assert lo == at("For clarity, we temporarily") and hi == at("We now generalize")
 
 
-def _expected_in_force(line: int, conventions: dict) -> set[str]:
-    """The inventory's timeline restated from the fixture, independently of the compiler. Partial
-    revocations (the three boxes the text says assortative mating breaks) leave the assumption in
-    force; Effects-genotype-independence ends with Random-mating (a ruling, provisional)."""
-    start = {r["id"]: r["start"] for r in TIMELINE}
-    out = set()
-    for r in TIMELINE:
-        end = math.inf
-        if r["id"] == "No-mutation":
-            end = start["No-recent-mutation"]
-        elif "ends" in r and "position" in r["ends"]:
-            end = r["ends"]["position"]
-        if conventions.get("well_behaved_scope") == "section" and "section_end" in r:
-            end = r["section_end"]
-        if r["start"] < line < end:
-            out.add(r["id"])
-    ruled = {"Effects-genotype-independence": start["Effects-genotype-independence"]}
-    if line > 1470 and "Effects-genotype-independence" in out:
-        out.discard("Effects-genotype-independence")
-    if line <= ruled["Effects-genotype-independence"]:
-        out.discard("Effects-genotype-independence")
-    return out
-
-
-@pytest.mark.parametrize("conventions", [{}, {"breaks": "in_force"}, {"well_behaved_scope": "section"}])
-def test_the_compiled_in_force_timeline_equals_the_inventorys(conventions):
-    t = translation()
-    t.document["conventions"] = {**t.document["conventions"], **conventions}
-    d = compile_plan(t, tex(), **EVAL)
-    plan = Plan.from_dict(d)
-    doc = TexDoc.from_text(TEX_TEXT)
-    starts = [0] + [m + 1 for m, c in enumerate(TEX_TEXT) if c == "\n"]
-    for line in (100, 300, 550, 600, 697, 699, 960, 1182, 1190, 1469, 1471, 1475, 1500, 1550, 1583,
-                 1585, 1587, 1600, 1700, 2000):
-        got = {a.id for a in plan.in_force_at(starts[line - 1])} - {"I5"}
-        assert got == _expected_in_force(line, {**t.document["conventions"]}), line
-    assert doc.line_of(plan.assumption("Random-mating").anchor.pos) == 1159
-    # "breaks" is a revocation for the pairs the text names, or (in_force) not at all
-    env = plan.assumption("Env-indep")
-    expect = ["mates"] if t.document["conventions"]["breaks"] == "revokes" else []
-    assert plan.except_pairs(env, starts[1700 - 1]) == expect
-    assert plan.except_pairs(env, starts[1585 - 1]) == []
-
-
-def test_the_plan_is_strict_json_and_round_trips_through_the_plan_model(plan_dict):
-    text = json.dumps(plan_dict, allow_nan=False)
-    d = json.loads(text)
-    assert d["schema"] == "psgs.plan/1"
-    again = Plan.from_dict(d).to_dict()
+def test_plan_json_is_strict_and_round_trips(plan_dict):
+    d = json.loads(json.dumps(plan_dict, allow_nan=False))
     plain = [i for i in d["items"] if i["kind"] != "definition"]
     for i in plain:                      # the compiler adds position-dependent verdicts to claims
-        for entry in i["in_force"]:
-            entry.pop("structural", None)
-    assert again["items"] == plain
-    assert again["scenarios"] == d["scenarios"] and again["symbols"] == d["symbols"]
+        for e in i["in_force"]:
+            e.pop("structural", None)
+    again = Plan.from_dict(d).to_dict()
+    assert again["items"] == plain and again["scenarios"] == d["scenarios"]
+    assert again["symbols"] == d["symbols"]
+    assert compile_plan(translation(), tex(), commit="abc123", **EVAL) == plan_dict     # deterministic
 
 
-def test_document_block_and_definitions(plan_dict):
+def test_document_block_definitions_and_notes(plan_dict):
     doc = plan_dict["document"]
-    assert doc["digest"] == TexDoc.from_text(TEX_TEXT).digest and doc["commit"] == "f0d1518"
     assert doc["sync"] == {"errors": 0, "warnings": 0, "notes": 0}
-    assert doc["coverage"]["boxes_translated"] == 34
-    defs = [i for i in plan_dict["items"] if i["kind"] == "definition"]
-    assert len(defs) == 74 and all(i["in_force"] == [] for i in defs)
+    assert doc["coverage"]["boxes_translated"] == 6
+    assert "random mating between the sexes" in doc["notes"]["Random-mating"]
+    (d,) = [i for i in plan_dict["items"] if i["kind"] == "definition"]
+    assert d["label"] == "eq:centered" and d["in_force"] == [] and d["section"] == "1.2 Variance"
 
 
 def test_claims_are_trees_and_sums_over_sites_have_null_bounds(plan_dict):
-    items = {i["label"]: i for i in plan_dict["items"]}
+    by = items(plan_dict)
     for i in plan_dict["items"]:
         if i["kind"] == "claim" and i["status"] == "active" and i["claim_kind"] == "quantitative":
             ex.from_json(i["lhs"]), ex.from_json(i["rhs"])
-    rhs = items["eq:genetic-value"]["rhs"]
+    rhs = by["eq:g"]["rhs"]
     assert rhs["type"] == "sum" and rhs["over"] == "site" and rhs["lower"] is None and rhs["upper"] is None
-    gamma = ex.from_json(items["eq:gamma-from-D"]["rhs"])
-    sums = [n for n in ex.walk(gamma) if isinstance(n, ex.Sum)]
-    assert [(s.index, s.over, s.excluding) for s in sums] == [("l", "site", "k"), ("l", "site", None)]
-    assert items["eq:D-gametic"]["options"]["qualifier"].replace(" ", "") == "\\text{forall}t"
-    assert items["var-std-allele"]["lhs"]["type"] == "stat"          # the escape hatch
-    assert items["hierarchy-of-information"]["claim_kind"] == "qualitative"
-    assert items["eq:ibs"]["status"] == "todo" and items["eq:ibs"]["lhs"] is None
+    assert by["var-x"]["lhs"]["type"] == "stat"                                 # the escape hatch
+    assert by["variance-qualitative"]["claim_kind"] == "qualitative"
+    assert by["fig:ped"]["status"] == "skip" and by["fig:ped"]["lhs"] is None
 
 
 def test_symbols_carry_bindings_and_size_of(plan_dict):
-    syms = {(s["id"], s["tex"]): s for s in plan_dict["symbols"]}
-    m = syms[("M", "M")]
-    assert m["size_of"] == "site"
-    va = syms[("V_A", "\\VAt")]
-    assert va["bindings"] == {"psgs": "var(g)", "pathmgr": {"symbol": "V_A", "generation": "t"}}
-    assert syms[("rho_y", "\\rho_y")]["bindings"]["spec"].startswith("population.schedule")
-    assert sum(1 for s in plan_dict["symbols"] if s["id"] == "V_A") == 2
+    syms = {s["id"]: s for s in plan_dict["symbols"]}
+    assert syms["M"]["size_of"] == "site"
+    assert syms["V_A"]["bindings"] == {"psgs": "var(g)"} and syms["V_A"]["on"] == {"generation": "t"}
+    assert syms["beta"]["bindings"]["pathmgr"] == {"symbol": "beta_k"}
 
 
-# -- structural verdicts ---------------------------------------------------------------------------
+def test_default_tolerances_are_the_approved_ones(plan_dict):
+    assert plan_dict["tolerance"] == {"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05},
+                                      "correlation": {"abs": 0.01}}
+    t = translation()
+    t.document["tolerance"] = {"z": 2}
+    assert compile_plan(t, tex(), **EVAL)["tolerance"]["z"] == 2
+
+
+# -- structural verdicts -----------------------------------------------------------------------------
 
 def test_every_assumption_has_a_verdict_for_every_scenario(plan_dict):
     scenarios = set(plan_dict["scenarios"])
     for i in plan_dict["items"]:
         if i["kind"] == "assumption":
             assert set(i["structural"]) == scenarios, i["label"]
-            for v in i["structural"].values():
-                assert v["verdict"] in ("holds", "violated", "by_construction", "assumed", "not_evaluated")
 
 
-def test_structural_verdicts_of_the_fixture_scenarios(plan_dict):
-    by = {i["label"]: i["structural"] for i in plan_dict["items"] if i["kind"] == "assumption"}
+def test_structural_verdicts_by_scenario_kind(plan_dict):
+    by = {k: v["structural"] for k, v in items(plan_dict).items() if v["kind"] == "assumption"}
     assert by["Random-mating"]["rm"]["verdict"] == "holds"
     assert by["Random-mating"]["am_from_rm"]["verdict"] == "violated"
     assert by["Random-mating"]["am_from_rm"]["because"][0]["path"].endswith("mating.assortment")
-    assert by["Primary-AM"]["rm"]["verdict"] == "violated" and by["Primary-AM"]["am_from_rm"]["verdict"] == "holds"
-    assert by["Independent-assortment"]["rm_linked"]["verdict"] == "violated"
-    assert by["Independent-assortment"]["rm"]["verdict"] == "holds"
-    assert by["Biallelic"]["rm"]["verdict"] == "by_construction"
-    assert by["Large-Ne"]["rm"]["verdict"] == "not_evaluated"          # no structural predicate
-    # path models: a predicate over the spec, or assumed
-    assert by["Random-mating"]["mates_t0"]["verdict"] == "violated"
+    assert by["Random-mating"]["rm_linked"]["verdict"] == "holds"
+    assert by["Large-N"]["rm"]["verdict"] == "not_evaluated"                   # no structural predicate
+    assert by["Random-mating"]["mates_t0"]["verdict"] == "violated"            # a predicate over a path model
     assert by["Random-mating"]["relation_motif@full_siblings"]["verdict"] == "holds"
-    assert by["Additive-phenotype"]["mates_t0"]["verdict"] == "assumed"
-    assert by["Additive-phenotype"]["fig_step_sib"]["verdict"] == "not_evaluated"      # a pedigree
+    assert by["Additive"]["mates_t0"]["verdict"] == "assumed"
+    assert by["Additive"]["fig_step_sib"]["verdict"] == "not_evaluated"        # a pedigree
 
 
 def test_profiles_that_disagree_give_the_worst_verdict_with_the_profile_named():
     t = translation()
     t.scenarios["rm"]["profiles"]["full"] = copy.deepcopy(t.scenarios["am_from_rm"]["profiles"]["toy"])
-    d = compile_plan(t, tex(), **EVAL)
-    v = next(i for i in d["items"] if i["label"] == "Random-mating")["structural"]["rm"]
+    v = items(compile_plan(t, tex(), **EVAL))["Random-mating"]["structural"]["rm"]
     assert v["verdict"] == "violated" and {b["profile"] for b in v["because"]} == {"full"}
 
 
@@ -212,7 +185,8 @@ def test_completed_specs_are_written_for_each_profile(plan_dict):
     assert isinstance(rm["profiles"]["toy"]["population"]["seed"], int)
     assert rm["profiles"]["toy"]["population"]["genome"]["n_sites"] == 100
     assert rm["profiles"]["full"]["population"]["genome"]["n_sites"] == 2000
-    assert plan_dict["scenarios"]["fig_step_sib"]["kind"] == "pedigree" and "profiles" not in plan_dict["scenarios"]["fig_step_sib"]
+    fig = plan_dict["scenarios"]["fig_step_sib"]
+    assert fig["kind"] == "pedigree" and "profiles" not in fig
 
 
 def test_a_missing_evaluator_is_an_error_not_a_silent_skip():
@@ -222,17 +196,32 @@ def test_a_missing_evaluator_is_an_error_not_a_silent_skip():
         compile_plan(translation(), tex())
 
 
-# -- relation templates ----------------------------------------------------------------------------
+def test_a_predicate_that_cannot_be_evaluated_names_the_assumption_and_scenario():
+    t = translation()
+    entry(t, "Random-mating")["checks"]["path_model"] = {"path": "mating.no_such_field", "is_null": True}
+    with pytest.raises(CompileError, match=r"assumption Random-mating, scenario mates_t0: the predicate "
+                                           r"could not be evaluated: PredicateError"):
+        compile_plan(t, tex(), **EVAL)
+
+
+def test_compile_takes_plain_data_and_passed_in_functions():
+    stub = {"complete": lambda s: {"completed": s},
+            "structural": lambda p, spec: {"verdict": "holds", "because": []},
+            "path_model": lambda p, spec: {"verdict": "holds", "because": []}}
+    d = compile_plan(translation(), tex(), **stub)
+    assert d["scenarios"]["rm"]["profiles"]["toy"] == {"completed": BASE_T.scenarios["rm"]["profiles"]["toy"]}
+    assert items(d)["Large-N"]["structural"]["rm"]["verdict"] == "not_evaluated"
+
+
+# -- relation templates ------------------------------------------------------------------------------
 
 def test_a_relation_template_expands_to_one_scenario_per_relation(plan_dict):
     names = [n for n in plan_dict["scenarios"] if n.startswith("relation_motif")]
     assert names == [f"relation_motif@{r}" for r in ("full_siblings", "half_siblings", "parent_offspring")]
     assert "relation_motif" not in plan_dict["scenarios"]
     for n in names:
-        spec = plan_dict["scenarios"][n]["spec"]
-        assert spec["pedigree"] == {"relation": n.split("@")[1]}
-    claim = next(i for i in plan_dict["items"] if i["label"] == "eq:kinship-degree")
-    assert claim["scenarios"] == ["rm"] + names
+        assert plan_dict["scenarios"][n]["spec"]["pedigree"] == {"relation": n.split("@")[1]}
+    assert items(plan_dict)["g-by-relation"]["scenarios"] == ["rm"] + names
     assert plan_dict["document"]["scenario_templates"] == {"relation_motif": names}
 
 
@@ -257,51 +246,61 @@ def test_two_claims_with_different_sets_share_expansions():
     assert out["t@b"]["spec"]["pedigree"] == {"relation": "b"}
 
 
-# -- the seven findings of the sync report ---------------------------------------------------------
+# -- the seven findings of the sync report -----------------------------------------------------------
 
 def test_finding_1_a_stale_anchor_missing_or_ambiguous():
     t = translation()
     t.assumptions.append({"box": "A-box-that-is-gone"})
-    t.claims[0]["label"] = "eq:no-such-label"
-    t.claims[1] = {**{k: v for k, v in t.claims[1].items() if k != "label"}, "quote": "we"}
-    t.assumptions[0]["ends"] = {"revoked_at": {"quote": "words that never occur in the document"}}
+    claim(t, "eq:vy")["label"] = "eq:no-such-label"
+    c = claim(t, "var-x")
+    c["quote"] = "Mates"                                        # occurs three times
+    entry(t, "Additive")["ends"] = {"revoked_at": {"quote": "words that never occur in the document"}}
     r = sync(t, tex())
-    stale = r.of_kind("stale_anchor")
-    assert len(stale) == 4 and not r.ok()
-    msgs = " | ".join(f.message for f in stale)
+    msgs = " | ".join(f.message for f in r.of_kind("stale_anchor"))
+    assert len(r.of_kind("stale_anchor")) == 4 and not r.ok()
     assert "no assumption or approximation box" in msgs and "no \\label{eq:no-such-label}" in msgs
-    assert "occurs" in msgs and "never occur" in msgs or "does not occur" in msgs
+    assert "occurs 3 times" in msgs and "does not occur" in msgs
     with pytest.raises(CompileError) as e:
         compile_plan(t, tex(), **EVAL)
     assert e.value.report.of_kind("stale_anchor")
 
 
 def test_finding_1_also_when_the_document_changed():
-    # the sentence an entry quotes was reworded in the .tex
     r = sync(translation(), tex("We now explicitly revoke the", "We now revoke the"))
     assert [f.subject for f in r.of_kind("stale_anchor")] == [
-        "assumption Random-mating ends.revoked_at", "assumption Effects-genotype-independence ends.revoked_at"]
+        "assumption Effects-indep ends.revoked_at", "assumption Random-mating ends.revoked_at"]
+
+
+def test_finding_1_near_disambiguates_a_repeated_quote():
+    t = translation()
+    c = claim(t, "var-x")
+    c["quote"] = "Mates"
+    assert sync(t, tex()).of_kind("stale_anchor")
+    c["near"] = "eq:g"
+    assert not sync(t, tex()).of_kind("stale_anchor")
 
 
 def test_finding_2_an_untranslated_box_is_a_warning():
     t = translation()
-    t.assumptions = [a for a in t.assumptions if a.get("box") != "Large-Ne"]
+    t.assumptions.remove(entry(t, "Large-N"))
     r = sync(t, tex())
-    assert [f.subject for f in r.of_kind("untranslated_box")] == ["Large-Ne"]
+    assert [f.subject for f in r.of_kind("untranslated_box")] == ["Large-N"]
     assert r.ok() and not r.ok(strict=True) and r.coverage["boxes_untranslated"] == 1
     # a new box in the document is found the same way
     new = "\\begin{assumption}{Brand-new}{A new box}\nSomething.\n\\related{x}\n\\end{assumption}\n"
-    r = sync(translation(), tex("\\subsection{Hierarchy of information}", new + "\\subsection{Hierarchy of information}"))
+    r = sync(translation(), tex("\\subsection{Variance}", new + "\\subsection{Variance}"))
     assert [f.subject for f in r.of_kind("untranslated_box")] == ["Brand-new"]
 
 
 def test_a_todo_or_skipped_box_is_translated_but_not_counted_active():
     t = translation()
-    t.assumptions[0].update(status="todo")
-    t.assumptions[1].update(status="skip", reason="not meaningful here")
+    entry(t, "Additive").update(status="todo")
+    entry(t, "GE-within").update(status="skip", reason="not meaningful here")
     r = sync(t, tex())
     assert r.ok(strict=True)
-    assert r.coverage["boxes_todo"] == 1 and r.coverage["boxes_skip"] == 1 and r.coverage["boxes_translated"] == 32
+    assert r.coverage["boxes_todo"] == 1 and r.coverage["boxes_skip"] == 1 and r.coverage["boxes_translated"] == 4
+    d = compile_plan(t, tex(), **EVAL)
+    assert all(v["verdict"] == "not_evaluated" for v in items(d)["Additive"]["structural"].values())
 
 
 def test_finding_3_a_labeled_display_that_is_nothing_is_a_warning():
@@ -310,72 +309,78 @@ def test_finding_3_a_labeled_display_that_is_nothing_is_a_warning():
     r = sync(t, tex())
     assert [f.subject for f in r.of_kind("unclassified_display")] == ["eq:centered"]
     assert r.ok() and not r.ok(strict=True)
-    # a claim, or a skip, covers a display as well
-    t.claims.append({"label": "eq:centered", "status": "skip", "reason": "a definition"})
+    t.claims.append({"label": "eq:centered", "status": "skip", "reason": "a definition"})     # a skip covers it
     assert sync(t, tex()).ok(strict=True)
 
 
 def test_finding_4_a_claim_whose_quoted_latex_changed():
-    r = sync(translation(), tex(CHANGE_OLD, CHANGE_NEW))
+    old, new = "&=\\; V_A^{(t)} + V_E", "&=\\; V_A^{(t)} + 2 V_E"
+    r = sync(translation(), tex(old, new))
     f = r.of_kind("changed_equation")
-    assert len(f) >= 1 and f[0].subject == "claim eq:g-transmit" and not r.ok()
-    assert f[0].line is not None
+    assert [x.subject for x in f] == ["claim eq:vy"] and not r.ok() and f[0].line is not None
     with pytest.raises(CompileError):
-        compile_plan(translation(), tex(CHANGE_OLD, CHANGE_NEW), **EVAL)
+        compile_plan(translation(), tex(old, new), **EVAL)
 
 
 def test_finding_4_does_not_fire_for_spacing_or_sizing_edits():
-    r = sync(translation(), tex("\\rho_y\\,\\frac{\\VAt}{\\VYt}", "\\rho_y \\frac{\\VAt}{\\VYt}"))
-    assert r.ok(strict=True)
+    r = sync(translation(), tex("\\beta_k\\, x_{ik}", "\\beta_k \\;\\, x_{ik}"))
+    assert not r.of_kind("changed_equation")
+    r = sync(translation(), tex("\\beta_k\\, x_{ik}", "\\beta_k x_{ik} \\quad"))
+    assert not r.of_kind("changed_equation")
 
 
 def test_finding_5_a_symbol_the_table_does_not_have():
     t = translation()
-    t.symbols = [s for s in t.symbols if s["id"] != "gamma"]
+    t.symbols = [s for s in t.symbols if s["id"] != "V_E"]
     r = sync(t, tex())
     f = r.of_kind("unknown_symbol")
-    assert {x.subject for x in f} >= {"claim eq:gamma-from-D", "claim eq:hsq-t"} and not r.ok()
+    assert {x.subject for x in f} == {"claim eq:vy", "claim eq:vy-am"} and not r.ok()
     assert "not in the symbol table" in f[0].message
 
 
 def test_finding_6_an_assumption_cited_just_before_a_claim_but_not_in_rests_on():
     t = translation()
-    claim = next(c for c in t.claims if c.get("label") == "eq:hsq-t")
-    claim["rests_on"] = ["Primary-AM"]
+    claim(t, "eq:g")["rests_on"] = ["Additive"]
     r = sync(t, tex())
     f = r.of_kind("missing_rests_on")
-    assert [(x.subject, x.message.split()[0]) for x in f] == [("eq:hsq-t", "GE-indep-within")]
+    assert [(x.subject, x.message.split()[0]) for x in f] == [("eq:g", "GE-within")]
     assert f[0].severity == "note" and r.ok(strict=True)
 
 
 def test_finding_7_an_entry_inside_a_do_not_edit_block_is_not_in_force():
     t = translation()
-    t.assumptions.append({"implicit": "M-draft", "quote": "The structure of all mating models should allow",
+    t.assumptions.append({"implicit": "M-draft", "quote": "All populations require a mating model.",
                           "statement": "draft"})
-    t.claims.append({"id": "draft-claim", "quote": "All populations require a", "lhs": {"expr": "1"},
-                     "rhs": {"expr": "1"}})
+    t.claims.append({"id": "draft-claim", "label": "eq:draft", "lhs": {"expr": "1"}, "rhs": {"expr": "1"}})
     r = sync(t, tex())
     assert {f.subject for f in r.of_kind("do_not_edit")} == {"M-draft", "draft-claim"}
-    assert r.ok(strict=True)
-    d = compile_plan(t, tex(), **EVAL)
-    items = {i["label"]: i for i in d["items"]}
-    assert items["M-draft"]["excluded"] is True
-    assert "M-draft" not in {x["id"] for x in items["eq:rhog-t"]["in_force"]}
-    assert items["draft-claim"]["status"] == "skip" and "do-not-edit" in items["draft-claim"]["reason"]
+    assert r.ok(strict=True) and r.coverage["displays"] == 6              # eq:draft is not counted
+    by = items(compile_plan(t, tex(), **EVAL))
+    assert by["M-draft"]["excluded"] is True
+    assert "M-draft" not in {x["id"] for x in by["eq:vy-am"]["in_force"]}
+    assert by["draft-claim"]["status"] == "skip" and "do-not-edit" in by["draft-claim"]["reason"]
 
 
 def test_each_finding_has_its_own_kind_and_the_failing_ones_fail():
-    expected = {"stale_anchor": True, "changed_equation": True, "unknown_symbol": True,
-                "untranslated_box": False, "unclassified_display": False,
-                "missing_rests_on": False, "do_not_edit": False}
-    from popstatgensim.checks.core.texdoc import Finding
-
-    for kind, fails in expected.items():
-        sev = Finding(kind, "x", "m").severity
-        assert (sev == "error") == fails, kind
+    expected = {"stale_anchor": "error", "changed_equation": "error", "unknown_symbol": "error",
+                "unparsable_equation": "error", "bad_entry": "error", "untranslated_box": "warning",
+                "unclassified_display": "warning", "missing_rests_on": "note", "do_not_edit": "note"}
+    for kind, sev in expected.items():
+        assert Finding(kind, "x", "m").severity == sev, kind
 
 
-# -- binding rules ---------------------------------------------------------------------------------
+def test_findings_are_listed_in_document_order_within_a_kind():
+    t = translation()
+    t.definitions.remove({"label": "eq:centered"})
+    t.claims.append({"label": "eq:draft", "status": "skip"})        # (inside do-not-edit: not counted)
+    t.assumptions.remove(entry(t, "Large-N"))
+    t.assumptions.remove(entry(t, "Additive"))
+    r = sync(t, tex())
+    boxes = [f.subject for f in r.of_kind("untranslated_box")]
+    assert boxes == ["Additive", "Large-N"] and [f.kind for f in r.findings][0] == "untranslated_box"
+
+
+# -- binding rules -----------------------------------------------------------------------------------
 
 SLOTS = {"beta": {"k": "site"}, "D": {"k": "site", "l": "site", "t": "generation"},
          "V_A": {"t": "generation"}, "x": {"i": "individual", "k": "site"}, "p": {"k": "site"}}
@@ -410,12 +415,11 @@ def test_literals_digits_roles_and_multiletter_words_are_not_letters():
 
 
 def test_a_sum_binds_its_letter_and_over_is_filled_from_the_slot():
-    tree = ex.Sum("l", sym("beta", k="l"))
-    out, errs = bind(tree)
+    out, errs = bind(ex.Sum("l", sym("beta", k="l")))
     assert errs == [] and out.over == "site"
     out, errs = bind(ex.Sum("s", sym("V_A", t="s")))
     assert errs == [] and out.over == "generation"
-    out, errs = bind(ex.Sum("l", sym("beta", k="l"), over="generation"))
+    _, errs = bind(ex.Sum("l", sym("beta", k="l"), over="generation"))
     assert any("declared a generation sum" in e for e in errs)
     _, errs = bind(ex.Sum("l", ex.Num(1)))
     assert any("cannot be determined" in e for e in errs)
@@ -466,24 +470,21 @@ def test_only_a_generation_offset_may_touch_a_summed_index():
 
 def test_binding_errors_reach_the_sync_report_with_the_claim_named():
     t = translation()
-    next(c for c in t.claims if c.get("label") == "eq:genetic-value")["for"] = {}
-    r = sync(t, tex())
-    msgs = [f.message for f in r.of_kind("unparsable_equation")]
+    claim(t, "eq:g")["for"] = {}
+    msgs = [f.message for f in sync(t, tex()).of_kind("unparsable_equation")]
     assert any("neither bound by a sum nor a key of `for`" in m and "'i'" in m for m in msgs)
-    assert not r.ok()
     t = translation()
-    next(c for c in t.claims if c.get("label") == "eq:gamma-from-D")["for"] = {"t": "generations", "k": "individuals"}
-    assert any("individual index but fills the site slot" in f.message for f in sync(t, tex()).errors)
+    claim(t, "eq:vy")["for"] = {"t": "individuals"}
+    assert any("individual index but fills the generation slot" in f.message for f in sync(t, tex()).errors)
 
 
 def test_for_letters_and_relation_sets_are_checked():
     t = translation()
-    next(c for c in t.claims if c.get("label") == "eq:g-transmit")["for"] = {"i": "no_such_set"}
-    r = sync(t, tex())
-    assert any("not an index set" in f.message for f in r.of_kind("bad_entry"))
+    claim(t, "eq:g")["for"] = {"i": "no_such_set"}
+    assert any("not an index set" in f.message for f in sync(t, tex()).of_kind("bad_entry"))
 
 
-# -- malformed entries -----------------------------------------------------------------------------
+# -- malformed entries -------------------------------------------------------------------------------
 
 def test_malformed_entries_are_bad_entry_findings():
     t = translation()
@@ -493,22 +494,20 @@ def test_malformed_entries_are_bad_entry_findings():
     t.claims[1]["methods"] = ["divination"]
     t.claims.append(dict(t.claims[2]))
     t.symbols[0]["pathmgr_binding"] = "x"
-    r = sync(t, tex())
-    msgs = " | ".join(f.message for f in r.of_kind("bad_entry"))
+    msgs = " | ".join(f.message for f in sync(t, tex()).of_kind("bad_entry"))
     for part in ("unknown key(s) ['typo_key']", "expect[rm]", "relation '<='", "unknown method", "listed twice",
                  "unknown key(s) ['pathmgr_binding']"):
         assert part in msgs, part
-    assert not r.ok()
 
 
 def test_references_to_unknown_ids_and_scenarios_stop_the_compile():
     t = translation()
-    next(a for a in t.assumptions if a.get("box") == "Large-Ne")["justifies"] = ["Nope"]
-    next(c for c in t.claims if c.get("label") == "eq:var-x")["scenarios"] = ["no_such_scenario"]
+    entry(t, "Large-N")["justifies"] = ["Nope"]
+    claim(t, "eq:vy")["scenarios"] = ["no_such_scenario"]
     with pytest.raises(CompileError) as e:
         compile_plan(t, tex(), **EVAL)
-    text = str(e.value)
-    assert "justifies unknown assumption 'Nope'" in text and "unknown scenario 'no_such_scenario'" in text
+    assert "justifies unknown assumption 'Nope'" in str(e.value)
+    assert "unknown scenario 'no_such_scenario'" in str(e.value)
 
 
 def test_a_simulation_scenario_needs_both_profiles_and_a_valid_sheet():
@@ -528,17 +527,18 @@ def test_a_simulation_scenario_needs_both_profiles_and_a_valid_sheet():
 
 def test_a_box_entry_cannot_change_the_kind_the_document_gives():
     t = translation()
-    next(a for a in t.assumptions if a.get("box") == "No-mutation")["kind"] = "assumption"
+    entry(t, "Large-N")["kind"] = "assumption"
     assert any("disagrees with the document" in f.message for f in sync(t, tex()).of_kind("bad_entry"))
 
 
-# -- the translation as data -----------------------------------------------------------------------
+# -- the translation as data -------------------------------------------------------------------------
 
 def test_the_yaml_layer_reads_on_as_a_key_not_a_boolean():
     sheet = BASE_T.scenarios["am_from_rm"]["profiles"]["toy"]["population"]["schedule"][1]
     assert sheet["mating"]["assortment"] == {"on": "y", "r": 0.4}
     assert BASE_T.literals == {"origin": ["m", "p"], "individual": ["m", "p", "o"]}
     assert any(s["id"] == "M" and s.get("size_of") == "site" for s in BASE_T.symbols)
+    assert next(s for s in BASE_T.symbols if s["id"] == "V_A")["on"] == {"generation": "t"}
 
 
 def test_translation_accepts_a_bare_symbol_list_with_a_literals_entry():
@@ -549,46 +549,14 @@ def test_translation_accepts_a_bare_symbol_list_with_a_literals_entry():
 
 
 def test_an_expr_side_in_a_derived_check_is_parsed_to_a_tree(plan_dict):
-    a = next(i for i in plan_dict["items"] if i["label"] == "Random-mates-unrelated")
-    lhs = a["checks"]["derived"][0]["lhs"]
+    lhs = items(plan_dict)["Large-N"]["checks"]["derived"][0]["lhs"]
     assert lhs["type"] == "stat" and ex.to_text(ex.from_json(lhs)).startswith("mean(")
     bad = translation()
-    next(x for x in bad.assumptions if x.get("box") == "Random-mates-unrelated")["checks"]["derived"][0]["lhs"] = {"expr": "mean(("}
+    entry(bad, "Large-N")["checks"]["derived"][0]["lhs"] = {"expr": "mean(("}
     assert any("checks.derived[0].lhs" in f.message for f in sync(bad, tex()).of_kind("bad_entry"))
 
 
-def test_compile_runs_without_touching_a_file_system_layer():
-    """compile_plan takes plain data and passed-in functions only."""
-    d = compile_plan(translation().__dict__ and translation(), tex(), **stub())
-    assert d["scenarios"]["rm"]["profiles"]["toy"] == {"completed": BASE_T.scenarios["rm"]["profiles"]["toy"]}
-    v = next(i for i in d["items"] if i["label"] == "Large-Ne")["structural"]
-    assert v["rm"]["verdict"] == "not_evaluated"
-
-
-def test_the_working_copy_in_psgw_can_be_read_when_present():
-    live = Path("/n/groups/price/nuno/popstatgenwriteups/writeups/statistical_genetics/"
-                "relative_covariance/relative_covariance.tex")
-    if not live.exists():
-        pytest.skip("psgw working copy not available")
-    doc = TexDoc.from_file(live)          # read only
-    report = sync(translation(), doc)
-    assert report.coverage["boxes"] == len(doc.boxes)
-
-
-# -- compile determinism, evaluator failures, the command line ---------------------------------------
-
-def test_compiling_twice_gives_the_same_plan(plan_dict):
-    assert compile_plan(translation(), tex(), commit="f0d1518", **EVAL) == plan_dict
-
-
-def test_a_predicate_that_cannot_be_evaluated_names_the_assumption_and_scenario():
-    t = translation()
-    next(a for a in t.assumptions if a.get("box") == "Random-mating")["checks"]["path_model"] = \
-        {"path": "mating.no_such_field", "is_null": True}
-    with pytest.raises(CompileError, match=r"assumption Random-mating, scenario mates_t0: the predicate "
-                                           r"could not be evaluated: PredicateError"):
-        compile_plan(t, tex(), **EVAL)
-
+# -- the command line --------------------------------------------------------------------------------
 
 def test_check_sync_and_compile_on_the_command_line(tmp_path, capsys):
     from popstatgensim.cli import main
@@ -596,15 +564,15 @@ def test_check_sync_and_compile_on_the_command_line(tmp_path, capsys):
     assert main(["check", "sync", str(TRANSLATION), "--strict"]) == 0
     assert capsys.readouterr().out.strip().startswith("coverage:")
     out = tmp_path / "plan.json"
-    assert main(["check", "compile", str(TRANSLATION), "-o", str(out), "--commit", "f0d1518"]) == 0
+    assert main(["check", "compile", str(TRANSLATION), "-o", str(out), "--commit", "abc123"]) == 0
     d = json.loads(out.read_text())
-    assert d["schema"] == "psgs.plan/1" and d["document"]["commit"] == "f0d1518"
+    assert d["schema"] == "psgs.plan/1" and d["document"]["commit"] == "abc123"
     # a working copy that changed an equation: sync fails (exit 1) and says which claim
     edited = tmp_path / "edited.tex"
-    edited.write_text(TEX_TEXT.replace(CHANGE_OLD, CHANGE_NEW))
+    edited.write_text(TEX_TEXT.replace("&=\\; V_A^{(t)} + V_E", "&=\\; V_A^{(t)} + 2 V_E"))
     assert main(["check", "sync", str(TRANSLATION), "--tex", str(edited)]) == 1
     text = capsys.readouterr().out
-    assert "changed_equation" in text and "eq:g-transmit" in text
+    assert "changed_equation" in text and "eq:vy" in text
     assert main(["check", "compile", str(TRANSLATION), "--tex", str(edited)]) == 1
     assert "the translation has errors" in capsys.readouterr().err
     assert main(["check", "sync", str(TRANSLATION), "--tex", str(edited), "--json"]) == 1
@@ -616,90 +584,60 @@ def test_coverage_warnings_fail_only_with_strict(tmp_path, capsys):
 
     edited = tmp_path / "more.tex"
     new = "\\begin{assumption}{Brand-new}{A new box}\nSomething.\n\\related{x}\n\\end{assumption}\n"
-    edited.write_text(TEX_TEXT.replace("\\subsection{Hierarchy of information}",
-                                       new + "\\subsection{Hierarchy of information}"))
+    edited.write_text(TEX_TEXT.replace("\\subsection{Variance}", new + "\\subsection{Variance}"))
     assert main(["check", "sync", str(TRANSLATION), "--tex", str(edited)]) == 0
     assert main(["check", "sync", str(TRANSLATION), "--tex", str(edited), "--strict"]) == 1
     assert "untranslated_box" in capsys.readouterr().out
 
 
-# -- the rulings: partial revocation, clauses, defaults ----------------------------------------------
-
-def test_default_tolerances_are_the_approved_ones(plan_dict):
-    assert plan_dict["tolerance"] == {"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05},
-                                      "correlation": {"abs": 0.01}}
-    t = translation()
-    t.document["tolerance"] = {"z": 2}
-    assert compile_plan(t, tex(), **EVAL)["tolerance"]["z"] == 2
-    t.document.pop("tolerance")
-    assert compile_plan(t, tex(), **EVAL)["tolerance"]["exact"] == {"rel": 0.02}
-
+# -- the rulings: partial revocation, clauses, defaults ------------------------------------------------
 
 def test_breaks_is_a_partial_revocation_for_mates(plan_dict):
-    by = {i["label"]: i for i in plan_dict["items"]}
+    by = items(plan_dict)
     assert plan_dict["conventions"]["breaks"] == "revokes"
-    for aid in ("GE-indep-across", "GE-joint-indep-across", "Env-indep"):
-        item = by[aid]
-        assert item["ends"] == {"kind": "never"}                     # still in force for other pairs
-        (pe,) = item["partial_ends"]
-        assert pe["kind"] == "revoked_at" and pe["pairs"] == ["mates"] and pe["when"] == {"breaks": "revokes"}
-        assert pe["anchor"]["kind"] == "quote" and isinstance(pe["position"], int)
-    # a claim before the sentence rests on them for all pairs, a claim after it for non-mates only
-    early = {e["id"]: e["except_pairs"] for e in by["eq:var-x"]["in_force"]}
-    late = {e["id"]: e["except_pairs"] for e in by["eq:rhog-t"]["in_force"]}
-    assert early.get("Env-indep") in (None, []) and late["Env-indep"] == ["mates"]
-    assert late["GE-indep-across"] == ["mates"] and late["Additive-phenotype"] == []
-    # Random-mating is revoked outright; so is the provisional entry whose text says "no assortative mating"
+    env = by["Env-indep"]
+    assert env["ends"] == {"kind": "never"}                              # still in force for other pairs
+    (pe,) = env["partial_ends"]
+    assert pe["kind"] == "revoked_at" and pe["pairs"] == ["mates"] and pe["when"] == {"breaks": "revokes"}
+    assert pe["anchor"]["kind"] == "quote" and isinstance(pe["position"], int)
+    before = {e["id"]: e["except_pairs"] for e in by["eq:vy"]["in_force"]}
+    after = {e["id"]: e["except_pairs"] for e in by["eq:vy-am"]["in_force"]}
+    assert before["Env-indep"] == [] and after["Env-indep"] == ["mates"] and after["Additive"] == []
+    # Random-mating is revoked outright, and so is the entry whose text says "no assortative mating"
     assert by["Random-mating"]["ends"]["kind"] == "revoked_at" and "pairs" not in by["Random-mating"]["ends"]
-    eg = by["Effects-genotype-independence"]
-    assert eg["ends"]["kind"] == "revoked_at"
+    eg = by["Effects-indep"]
     assert eg["ends"]["position"] == by["Random-mating"]["ends"]["position"]
-    assert "until section 3" in eg["provisional"] and by["Large-Ne"]["provisional"] is None
+    assert "until the text says" in eg["provisional"] and by["Large-N"]["provisional"] is None
+    assert "Effects-indep" not in {e["id"] for e in by["eq:vy-am"]["in_force"]}
 
 
 def test_breaks_in_force_drops_the_partial_ends():
     t = translation()
     t.document["conventions"]["breaks"] = "in_force"
-    d = compile_plan(t, tex(), **EVAL)
-    by = {i["label"]: i for i in d["items"]}
+    by = items(compile_plan(t, tex(), **EVAL))
     assert by["Env-indep"]["partial_ends"] == []
-    assert all(e["except_pairs"] == [] for e in by["eq:rhog-t"]["in_force"])
+    assert all(e["except_pairs"] == [] for e in by["eq:vy-am"]["in_force"])
 
 
-def test_unrelated_mates_and_max_mrcas_hold_for_the_whole_document(plan_dict):
-    by = {i["label"]: i for i in plan_dict["items"]}
-    assert plan_dict["conventions"]["well_behaved_scope"] == "document"
-    assert by["Unrelated-mates"]["ends"] == {"kind": "never"} and by["Max-MRCAs"]["ends"] == {"kind": "never"}
-    late = {e["id"] for e in by["eq:rhog-t"]["in_force"]}
-    assert {"Unrelated-mates", "Max-MRCAs", "Random-mates-unrelated"} <= late
-    # Random-mates-unrelated is justified by the other two and is not revoked: no conflict is reported
-    assert by["Random-mating"]["justifies"] == ["Random-mates-unrelated"]
-    assert by["Large-Ne"]["justifies"] == ["Random-mates-unrelated"]
-    assert by["Random-mates-unrelated"]["ends"] == {"kind": "never"}
-    assert "conflict" not in " ".join(f.message for f in sync(translation(), tex()).findings)
-    assert "Random mating and random mating between the sexes" in plan_dict["document"]["notes"]["Random-mating"]
+def test_a_justified_approximation_is_not_in_conflict(plan_dict):
+    by = items(plan_dict)
+    assert by["Random-mating"]["justifies"] == ["Large-N"] and by["Large-N"]["ends"] == {"kind": "never"}
 
 
 def test_structural_clauses_are_dropped_where_their_pairs_are_revoked(plan_dict):
-    by = {i["label"]: i for i in plan_dict["items"]}
-    env = by["Env-indep"]
-    # over the full domain the assortment clause (mates) is violated in am_from_rm
-    full = env["structural"]["am_from_rm"]
+    by = items(plan_dict)
+    full = by["Env-indep"]["structural"]["am_from_rm"]               # over the full domain
     assert full["verdict"] == "violated" and full["because"][0]["pairs"] == ["mates"]
-    assert env["structural"]["rm"]["verdict"] == "holds"
-    # after the sentence, the mates clause is dropped and the remaining one holds
-    claim = by["eq:rhog-t"]
-    entry = next(e for e in claim["in_force"] if e["id"] == "Env-indep")
-    assert entry["structural"] == {"am_from_rm": {"verdict": "holds", "because": []}}
-    # before the sentence nothing is dropped: the full-domain verdict is carried
-    early = next(e for e in by["eq:var-x"]["in_force"] if e["id"] == "Random-mating")
-    assert early["structural"] == {"rm": by["Random-mating"]["structural"]["rm"]}
-    # a bare predicate is a single clause over all pairs, and keeps its verdict at every position
-    rm_entry = next(e for e in claim["in_force"] if e["id"] == "Additive-phenotype")
-    assert rm_entry["structural"]["am_from_rm"] == by["Additive-phenotype"]["structural"]["am_from_rm"]
-    # assumption items carry no position-dependent map; claims list only the scenarios they name
-    assert "structural" not in by["Env-indep"]["in_force"][0]
-    assert set(entry["structural"]) == set(claim["scenarios"])
+    assert by["Env-indep"]["structural"]["rm"]["verdict"] == "holds"
+    after = next(e for e in by["eq:vy-am"]["in_force"] if e["id"] == "Env-indep")
+    assert after["structural"] == {"am_from_rm": {"verdict": "holds", "because": []}}
+    before = next(e for e in by["eq:vy"]["in_force"] if e["id"] == "Env-indep")
+    assert before["structural"]["am_from_rm"] == full                # nothing dropped yet
+    # a bare predicate is one clause over all pairs and keeps its verdict at every position
+    add = next(e for e in by["eq:vy-am"]["in_force"] if e["id"] == "Additive")
+    assert add["structural"]["am_from_rm"] == by["Additive"]["structural"]["am_from_rm"]
+    assert "structural" not in by["Env-indep"]["in_force"][0]        # assumption items carry none
+    assert set(after["structural"]) == set(by["eq:vy-am"]["scenarios"])
 
 
 def test_a_clause_list_is_normalized_and_checked():
@@ -714,69 +652,68 @@ def test_a_clause_list_is_normalized_and_checked():
         with pytest.raises(ValueError):
             _clauses(bad)
     t = translation()
-    next(a for a in t.assumptions if a.get("box") == "Env-indep")["checks"]["structural"] = [{"pairs": ["mates"]}]
+    entry(t, "Env-indep")["checks"]["structural"] = [{"pairs": ["mates"]}]
     assert any("checks.structural" in f.message for f in sync(t, tex()).of_kind("bad_entry"))
 
 
 def test_a_clause_dropped_everywhere_is_not_evaluated_there():
     t = translation()
-    a = next(x for x in t.assumptions if x.get("box") == "Env-indep")
-    a["checks"]["structural"] = [{"pairs": ["mates"], "predicate": {"named": "mating.no_assortment", "args": {"phase": "all"}}}]
-    d = compile_plan(t, tex(), **EVAL)
-    claim = next(i for i in d["items"] if i["label"] == "eq:rhog-t")
-    v = next(e for e in claim["in_force"] if e["id"] == "Env-indep")["structural"]["am_from_rm"]
+    entry(t, "Env-indep")["checks"]["structural"] = [
+        {"pairs": ["mates"], "predicate": {"named": "mating.no_assortment", "args": {"phase": "all"}}}]
+    by = items(compile_plan(t, tex(), **EVAL))
+    v = next(e for e in by["eq:vy-am"]["in_force"] if e["id"] == "Env-indep")["structural"]["am_from_rm"]
     assert v["verdict"] == "not_evaluated" and "revoked for these pairs" in v["because"][0]["reason"]
-    assert next(i for i in d["items"] if i["label"] == "Env-indep")["structural"]["am_from_rm"]["verdict"] == "violated"
+    assert by["Env-indep"]["structural"]["am_from_rm"]["verdict"] == "violated"
 
 
-def test_clause_pairs_may_name_a_relation_set():
+def test_pairs_may_name_a_relation_set():
     t = translation()
-    a = next(x for x in t.assumptions if x.get("box") == "Env-indep")
-    a["partial_ends"][0]["pairs"] = ["close_family", "mates"]
-    a["checks"]["structural"][1]["pairs"] = ["close_family"]
-    d = compile_plan(t, tex(), **EVAL)
-    late = next(e for e in next(i for i in d["items"] if i["label"] == "eq:rhog-t")["in_force"] if e["id"] == "Env-indep")
+    e = entry(t, "Env-indep")
+    e["partial_ends"][0]["pairs"] = ["close_family", "mates"]
+    e["checks"]["structural"][1]["pairs"] = ["close_family"]
+    by = items(compile_plan(t, tex(), **EVAL))
+    late = next(x for x in by["eq:vy-am"]["in_force"] if x["id"] == "Env-indep")
     assert late["except_pairs"] == ["full_siblings", "half_siblings", "parent_offspring", "mates"]
     assert late["structural"]["am_from_rm"]["verdict"] == "holds"      # the set lies inside except_pairs
 
 
 def test_a_partial_end_needs_a_derived_check_indexed_by_relation_that_covers_it():
     t = translation()
-    a = next(x for x in t.assumptions if x.get("box") == "Env-indep")
-    a["checks"]["derived"] = [{"lhs": {"expr": "corr(e[i], e[j])"}, "rhs": {"expr": "0"}}]
-    msg = " ".join(f.message for f in sync(t, tex()).of_kind("bad_entry"))
-    assert "needs a derived check indexed by relation" in msg
-    a["checks"].pop("derived")
-    assert "needs a derived check indexed by relation" in " ".join(f.message for f in sync(t, tex()).of_kind("bad_entry"))
-    a["checks"]["derived"] = [{"lhs": {"expr": "corr(e[i], e[j]; pairs=close_family)"}, "rhs": {"expr": "0"}}]
-    msg = " ".join(f.message for f in sync(t, tex()).of_kind("bad_entry"))
-    assert "no derived check covers the relations ['mates']" in msg
-    # a `pairs` key on the check, or a wider set, covers it
-    a["checks"]["derived"][0]["pairs"] = "mates"
-    assert not sync(t, tex()).of_kind("bad_entry")
-    a["checks"]["derived"] = [{"lhs": {"expr": "corr(e[i], e[j]; pairs=mates+close_family)"}, "rhs": {"expr": "0"}}]
-    assert not sync(t, tex()).of_kind("bad_entry")
+    e = entry(t, "Env-indep")
+
+    def msg():
+        return " ".join(f.message for f in sync(t, tex()).of_kind("bad_entry"))
+
+    e["checks"]["derived"] = [{"lhs": {"expr": "corr(e[i], e[j])"}, "rhs": {"expr": "0"}}]
+    assert "needs a derived check indexed by relation" in msg()
+    e["checks"].pop("derived")
+    assert "needs a derived check indexed by relation" in msg()
+    e["checks"]["derived"] = [{"lhs": {"expr": "corr(e[i], e[j]; pairs=close_family)"}, "rhs": {"expr": "0"}}]
+    assert "no derived check covers the relations ['mates']" in msg()
+    e["checks"]["derived"][0]["pairs"] = "mates"                      # a `pairs` key covers it
+    assert msg() == ""
+    e["checks"]["derived"] = [{"lhs": {"expr": "corr(e[i], e[j]; pairs=mates+close_family)"}, "rhs": {"expr": "0"}}]
+    assert msg() == ""
+    e["checks"]["derived"] = []
     with pytest.raises(CompileError):
-        a["checks"]["derived"] = []
         compile_plan(t, tex(), **EVAL)
 
 
 def test_malformed_partial_ends_are_bad_entries():
     t = translation()
-    a = next(x for x in t.assumptions if x.get("box") == "Env-indep")
-    a["partial_ends"] = [{"revoked_at": {"quote": "breaking \\assumptionid{Env-indep}"}},
-                         {"replaced_by": "x", "pairs": ["mates"]},
-                         {"revoked_at": {"quote": "breaking \\assumptionid{Env-indep}"}, "pairs": []},
-                         {"revoked_at": {"quote": "never occurs in the document"}, "pairs": ["mates"]}]
+    entry(t, "Env-indep")["partial_ends"] = [
+        {"revoked_at": {"quote": "breaking \\assumptionid{Env-indep} for mates"}},
+        {"replaced_by": "x", "pairs": ["mates"]},
+        {"revoked_at": {"quote": "breaking \\assumptionid{Env-indep} for mates"}, "pairs": []},
+        {"revoked_at": {"quote": "never occurs in the document"}, "pairs": ["mates"]}]
     r = sync(t, tex())
     assert len(r.of_kind("bad_entry")) >= 3 and len(r.of_kind("stale_anchor")) == 1
 
 
 def test_a_partial_end_before_the_start_stops_the_compile():
     t = translation()
-    a = next(x for x in t.assumptions if x.get("box") == "Large-Ne")
-    a["checks"]["derived"] = [{"lhs": {"expr": "corr(e[i], e[j]; pairs=mates)"}, "rhs": {"expr": "0"}}]
-    a["partial_ends"] = [{"revoked_at": {"quote": "Additive phenotype\\n"}, "pairs": ["mates"]}] if False else \
-        [{"revoked_at": {"section": "Causal form of phenotypes"}, "pairs": ["mates"]}]
+    e = entry(t, "Large-N")
+    e["checks"]["derived"] = [{"lhs": {"expr": "corr(e[i], e[j]; pairs=mates)"}, "rhs": {"expr": "0"}}]
+    e["partial_ends"] = [{"revoked_at": {"section": "Phenotypes"}, "pairs": ["mates"]}]
     with pytest.raises(CompileError, match="partial end is at"):
         compile_plan(t, tex(), **EVAL)

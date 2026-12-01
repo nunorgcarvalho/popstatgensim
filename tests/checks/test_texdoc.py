@@ -1,9 +1,9 @@
-"""Reading a .tex for boxes, labels, headings and quotes (design section 5.3), on the copy of
-relative_covariance.tex taken at psgw commit f0d1518 and on small synthetic sources."""
+"""Reading a .tex for boxes, labels, headings and quotes (design section 5.3), on a small synthetic
+document (fixtures/synthetic/synthetic.tex) and on short inline sources. The user's real document
+is read in test_psgw_texdoc.py."""
 
 from __future__ import annotations
 
-import json
 from pathlib import Path
 
 import pytest
@@ -11,88 +11,91 @@ import pytest
 from popstatgensim.checks.core.texdoc import (AnchorError, TexDoc, parse_anchor, squash,
                                               squash_contains)
 
-FIXTURES = Path(__file__).parent / "fixtures"
-TIMELINE = json.loads((FIXTURES / "psgw_v2_timeline.json").read_text())
-DOC = TexDoc.from_file(FIXTURES / "relative_covariance.tex")
+SYN = Path(__file__).parent / "fixtures" / "synthetic" / "synthetic.tex"
+DOC = TexDoc.from_file(SYN)
 
 
-# -- the real document ---------------------------------------------------------------------------
+def line(pos):
+    return DOC.line_of(pos)
 
-def test_all_34_boxes_are_found_in_the_order_of_the_inventory():
-    boxes = [b for b in TIMELINE if b["kind"] != "implicit"]
-    assert len(boxes) == 34
-    assert [b.id for b in DOC.boxes] == [b["id"] for b in boxes]
-    assert [DOC.line_of(b.pos) for b in DOC.boxes] == [b["start"] for b in boxes]
+
+# -- the synthetic document ----------------------------------------------------------------------
+
+def test_boxes_are_found_with_kind_name_and_statement():
+    assert [(b.id, b.kind) for b in DOC.boxes] == [
+        ("Additive", "assumption"), ("GE-within", "assumption"), ("Env-indep", "assumption"),
+        ("Effects-indep", "assumption"), ("Large-N", "approximation"), ("Random-mating", "assumption")]
     assert [b.pos for b in DOC.boxes] == sorted(b.pos for b in DOC.boxes)
-    kinds = {b["id"]: b["kind"] for b in boxes}
-    assert {b.id: b.kind for b in DOC.boxes} == kinds
-
-
-def test_box_statements_stop_before_justification_and_related():
-    st = DOC.box_by_id["Random-mates-unrelated"].statement
-    assert st.startswith("Random mating results in roughly unrelated mates")
-    assert "justification" not in st and "Two alleles chosen at random" not in st
-    assert "related" not in DOC.box_by_id["Large-Ne"].statement.split("assume")[-1]
-    assert DOC.box_by_id["No-convergence"].statement.startswith("The correlation in mates")
+    large = DOC.box_by_id["Large-N"]
+    assert large.name == "Large population" and large.statement == "Mates are approximately unrelated."
+    assert DOC.box_by_id["Additive"].statement.startswith("The phenotype is a sum of")
+    assert "related" not in DOC.box_by_id["Random-mating"].statement.split("random")[-1]
 
 
 def test_every_label_is_classified():
-    kinds = {}
-    for lab in DOC.labels:
-        kinds.setdefault(lab.kind, []).append(lab.name)
-    assert len(DOC.labels) == 141
-    assert len(kinds["heading"]) == 46 and len(kinds["float"]) == 13 and len(kinds["display"]) == 81
-    assert kinds["other"] == ["item:rhog-hsq"]               # a label on a list item
-    assert len(DOC.label_displays()) == 94
+    kinds = {lab.name: lab.kind for lab in DOC.labels}
+    assert kinds == {"sec:base": "heading", "sec:pheno": "heading", "eq:y": "display", "sec:var": "heading",
+                     "eq:g": "display", "eq:vy": "display", "eq:centered": "display", "fig:ped": "float",
+                     "sec:rm": "heading", "eq:draft": "display", "sec:am": "heading",
+                     "eq:vy-am": "display"}
+    assert {lab.name for lab in DOC.label_displays()} == {
+        "eq:y", "eq:g", "eq:vy", "eq:centered", "fig:ped", "eq:draft", "eq:vy-am"}
+    assert DOC.box_containing(DOC.locate({"label": "eq:y"}).pos).id == "Additive"
 
 
 def test_a_label_resolves_to_the_innermost_display():
-    loc = DOC.locate({"label": "eq:additive-pheno"})            # the subequations block
-    assert loc.text.startswith("\\begin{subequations}") and "eq:additive-pheno-y" not in loc.text
-    inner = DOC.locate({"label": "eq:additive-pheno-y"})        # one equation of it
-    assert loc.pos < inner.pos and inner.end < loc.end
-    assert DOC.line_of(inner.pos) == 217
-    fig = DOC.locate({"label": "fig:step-sib"})
-    assert fig.text.startswith("\\begin{figure}")
-    head = DOC.locate({"label": "sec:random-mating"})
-    assert head.text == "Additive genetics under random mating"
+    loc = DOC.locate({"label": "eq:vy"})
+    assert loc.text.startswith("\\begin{equation}") and "\\begin{aligned}" in loc.text
+    assert "\\label" not in loc.text
+    fig = DOC.locate({"label": "fig:ped"})
+    assert fig.text.startswith("\\begin{figure}") and "A pedigree." in fig.text
+    head = DOC.locate({"label": "sec:rm"})
+    assert head.text == "Random mating"
+    # a $$ display has no label but is found by quote
+    q = DOC.locate({"quote": "$$ g_i \\perp e_i $$"})
+    assert q.text == "$$ g_i \\perp e_i $$"
 
 
 def test_headings_are_numbered_as_latex_numbers_them():
-    names = {h.label: h.name for h in DOC.headings if h.label}
-    assert names["sec:base-model"] == "1 Base model of genetic causality and transmission"
-    assert names["sec:pheno-form"] == "1.1 Causal form of phenotypes"
-    assert names["sec:am"].startswith("3 ")
-    assert names["app:path-analysis"].startswith("B ")
-    assert DOC.headings[0].name == "0 About this document"       # \setcounter{section}{-1}
-    assert DOC.section_name(DOC.box_by_id["Large-Ne"].pos) == "2.1.2 Random mating"
+    assert [h.name for h in DOC.headings] == [
+        "0 About this document", "1 Base model", "1.1 Phenotypes", "1.2 Variance", "2 Random mating",
+        "2.1 Draft mating model", "3 Assortative mating"]
+    assert DOC.section_name(DOC.box_by_id["Large-N"].pos) == "1.1 Phenotypes"
+    assert DOC.section_name(DOC.locate({"label": "eq:vy-am"}).pos) == "3 Assortative mating"
 
 
 def test_section_and_section_end_anchors():
-    sec = DOC.locate({"section": "sec:base-model"})
-    end = DOC.locate({"section_end": "sec:base-model"})
-    assert DOC.line_of(sec.pos) == 203 and DOC.line_of(end.pos) == 1107   # the next \section
-    by_title = DOC.locate({"section": "Hierarchy of information"})
-    assert by_title.text == "Hierarchy of information"
+    sec = DOC.locate({"section": "sec:base"})
+    end = DOC.locate({"section_end": "sec:base"})
+    assert DOC.text[end.pos:].startswith("\\section{Random mating}")      # the next section
+    assert DOC.text[sec.pos:].startswith("\\section{Base model}")
+    sub_end = DOC.locate({"section_end": "sec:var"})
+    assert sub_end.pos == end.pos                                        # a subsection ends at the next section
+    assert DOC.locate({"section": "Variance"}).text == "Variance"
     with pytest.raises(AnchorError) as e:
         DOC.locate({"section": "no such section"})
     assert e.value.reason == "missing"
 
 
-def test_do_not_edit_blocks():
-    lines = [(DOC.line_of(a), DOC.line_of(b)) for a, b in DOC.do_not_edit]
-    assert lines == [(1123, 1147), (1754, 1756)]
-    assert DOC.in_do_not_edit(DOC.locate({"quote": "The structure of all mating models should allow"}).pos)
+def test_do_not_edit_block():
+    ((a, b),) = DOC.do_not_edit
+    assert DOC.text[a:].startswith("\\toagent{Do not edit below") and DOC.text[b:].startswith("\\toagent{You may edit")
+    assert DOC.in_do_not_edit(DOC.locate({"label": "eq:draft"}).pos)
+    assert DOC.in_do_not_edit(DOC.locate({"quote": "All populations require"}).pos)
     assert not DOC.in_do_not_edit(DOC.box_by_id["Random-mating"].pos)
+    assert not DOC.in_do_not_edit(DOC.locate({"label": "eq:vy-am"}).pos)
 
 
 def test_citations_lead_into_a_display():
-    cited = {c.id for c in DOC.lead_in_citations(DOC.locate({"label": "eq:hsq-t"}).pos)}
-    assert cited == {"GE-indep-within"}
-    # the window starts after the previous display, so the two claims see different citations
-    other = DOC.lead_in_citations(DOC.locate({"label": "eq:rhog-t"}).pos)
-    assert [c.id for c in other] == ["GE-indep-within"] and other[0].pos > DOC.locate({"label": "eq:hsq-t"}).end
-    assert DOC.lead_in_citations(DOC.locate({"label": "eq:var-x"}).pos) == []
+    cited = lambda label: [c.id for c in DOC.lead_in_citations(DOC.locate({"label": label}).pos)]   # noqa: E731
+    assert cited("eq:g") == ["Additive", "GE-within"]
+    assert cited("eq:vy") == []                                  # the window starts after the previous display
+    assert cited("eq:vy-am") == ["Random-mating", "Env-indep"]
+    assert {c.id for c in DOC.citations} == {"Additive", "GE-within", "Random-mating", "Env-indep"}
+
+
+def test_lines_are_for_messages_only():
+    assert line(DOC.box_by_id["Additive"].pos) == 9
 
 
 # -- quotes ----------------------------------------------------------------------------------------
@@ -100,8 +103,8 @@ def test_citations_lead_into_a_display():
 def test_a_quote_matches_across_line_breaks_and_whitespace():
     q = "We now explicitly revoke the \\assumptionid{Random-mating} assumption."
     loc = DOC.locate({"quote": q})
-    assert DOC.line_of(loc.pos) == 1470
     assert DOC.locate({"quote": "We now   explicitly\nrevoke the \\assumptionid{Random-mating} assumption."}).pos == loc.pos
+    assert loc.text == q
 
 
 def test_a_missing_or_ambiguous_quote_is_an_anchor_error():
@@ -109,8 +112,8 @@ def test_a_missing_or_ambiguous_quote_is_an_anchor_error():
         DOC.locate({"quote": "this sentence is nowhere in the document"})
     assert e.value.reason == "missing"
     with pytest.raises(AnchorError) as e:
-        DOC.locate({"quote": "we"})
-    assert e.value.reason == "ambiguous" and len(e.value.matches) > 1
+        DOC.locate({"quote": "Mates"})
+    assert e.value.reason == "ambiguous" and len(e.value.matches) == 3
 
 
 SRC = r"""
