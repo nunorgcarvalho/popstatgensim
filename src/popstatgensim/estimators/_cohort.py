@@ -15,6 +15,11 @@ Components
                 >= 1/64: second cousins share great-grandparents). Ancestors further up are
                 treated as unrelated founders, so relatedness through them counts as zero and
                 the matrix stays sparse in deep pedigrees.
+``"snp_partition"``  one genomic GRM per class of a partition of the SNPs
+                (`cohort.grm_partition`; needs ``partition=``, options in ``partition_options``),
+                labeled by class; alone, never with another component. `greml` passes them to
+                Falconer with their polymorphic SNP counts, so ``enrichment[<class>]`` is
+                reported
 ``"rdr"``       the three relatedness-disequilibrium matrices (`cohort.grm.rdr_grms`), labels
                 ``o`` (offspring), ``p`` (parental) and ``op`` (cross); uses the members whose
                 parents have genotypes, and every other matrix is then built on them too
@@ -34,6 +39,11 @@ a trait without a link (on a liability scale the observed-scale target is ambigu
   ``var[op] = 2 Cov(g, P)`` with ``P`` the sum of the trait's ``ParentalGenetic``
   components (0 when there are none), each also as ``h2[<label>]`` (over ``Var(y)``).
 
+``snp_partition``: the true genic variance ``V_k = Σ 2 p0 (1 - p0) b²`` of the trait's additive
+effects at the sites of class ``k`` (at the reference frequencies ``p0``; causal sites outside every
+class are ignored): ``var[<class>] = V_k``, ``h2[<class>] = V_k / Var(y)``, ``h2`` the sum, and
+``enrichment[<class>] = (V_k / Σ V) / (m_k / Σ m)`` with ``m_k`` the class's polymorphic SNP count.
+
 ``var_e`` is never filled: what the residual absorbs depends on the components fitted.
 """
 
@@ -49,7 +59,7 @@ from .result import estimate_name
 __all__ = ["COMPONENTS", "DEFAULT_DEPTH", "is_cohort", "cohort_inputs", "cohort_truth",
            "on_cohort", "pedigree_base"]
 
-COMPONENTS = ("snp", "ibd", "pedigree", "rdr")
+COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
 
 #: Generations of ancestry the pedigree matrix traces by default: kinship >= 1/64 (second
 #: cousins, whose closest common ancestors are great-grandparents) is captured.
@@ -90,11 +100,21 @@ def pedigree_base(cohort, depth: int) -> int | None:
 
 
 def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
-                  depth: int = DEFAULT_DEPTH):
-    """``(cohort used, y, list of GRM, covariates or None, components, messages)``."""
+                  depth: int = DEFAULT_DEPTH, partition=None, partition_options=None):
+    """``(cohort used, y, list of GRM, covariates or None, components, messages, partition)``
+    (``partition``: the `GRMPartition` for ``"snp_partition"``, else None)."""
     from ..cohort.records import GRM
 
     comps = _components(components)
+    part = None
+    if "snp_partition" in comps and comps != ("snp_partition",):
+        raise ValueError("components 'snp_partition' stands alone: enrichment needs GRMs that "
+                         "partition the SNPs")
+    if "snp_partition" in comps and partition is None:
+        raise ValueError("components='snp_partition' needs partition= (see "
+                         "cohort.grm_partition)")
+    if partition is not None and "snp_partition" not in comps:
+        raise ValueError("partition= is used with components='snp_partition'")
     t, c = _split(trait)
     messages: list[str] = []
     used = cohort
@@ -105,7 +125,10 @@ def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
             messages.append(f"rdr: {cohort.n - used.n} of {cohort.n} members lack parents with "
                             "genotypes and were left out")
     for comp in comps:
-        if comp == "snp":
+        if comp == "snp_partition":
+            part = used.grm_partition(partition, **(partition_options or {}))
+            grms.extend(part)
+        elif comp == "snp":
             grms.append(used.grm())
         elif comp == "ibd":
             grms.append(GRM(2.0 * used.ibd_kinship().toarray(), 0, used.idx, "ibd"))
@@ -120,10 +143,31 @@ def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
         raise MissingDataError(f"{trait!r} is undefined for {int(np.isnan(y).sum())} of the "
                                "cohort's members")
     X = used.design(covariates, pcs=pcs)
-    return used, y, grms, X, comps, messages
+    return used, y, grms, X, comps, messages, part
 
 
-def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]) -> dict | None:
+def _partition_truth(cohort, trait: str, part) -> dict:
+    T = cohort.truth(trait)
+    sites, b = T.effects_A[trait]
+    p0 = np.asarray(T.p0)[sites]
+    pos = np.searchsorted(part.sites, sites)
+    pos = np.minimum(pos, part.sites.size - 1)
+    inside = part.sites[pos] == sites
+    code = np.where(inside, part.codes[pos], -1)
+    v = 2.0 * p0 * (1.0 - p0) * b * b
+    V = np.array([float(v[code == k].sum()) for k in range(len(part))])
+    var_y = T.var_y[trait]
+    out: dict[str, float] = {"h2": float(V.sum()) / var_y}
+    for k, lab in enumerate(part.labels):
+        out[estimate_name("var", lab)] = float(V[k])
+        out[estimate_name("h2", lab)] = float(V[k]) / var_y
+        if V.sum() > 0:
+            out[estimate_name("enrichment", lab)] = (V[k] / V.sum()) / (part.counts[k] / part.counts.sum())
+    return out
+
+
+def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str],
+                 partition=None) -> dict | None:
     """True values of the parameters whose true value is unambiguous (module docstring)."""
     from ..traits.components.genetic import ParentalGenetic
     from ..traits.components.relational import Transmission
@@ -135,6 +179,8 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     tr = arch[t]
     if tr.link is not None:
         return None
+    if tuple(comps) == ("snp_partition",):
+        return None if partition is None else _partition_truth(cohort, t, partition)
     T = cohort.truth(t)
     var_y = T.var_y[t]
     var_A = T.var_A[t]
@@ -162,19 +208,23 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
 
 
 def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs: int = 0,
-              depth: int = DEFAULT_DEPTH, **kwargs):
+              depth: int = DEFAULT_DEPTH, partition=None, partition_options=None,
+              pass_counts: bool = False, **kwargs):
     """``fn(y, grms, ...)`` on a cohort's phenotype and relationship matrices (``greml``,
     ``he``), with the truth attached (module docstring)."""
     import time
 
     t0 = time.time()
-    used, y, grms, X, comps, messages = cohort_inputs(
-        cohort, trait, ("snp",) if components is None else components, covariates, pcs, depth)
+    used, y, grms, X, comps, messages, part = cohort_inputs(
+        cohort, trait, ("snp",) if components is None else components, covariates, pcs, depth,
+        partition, partition_options)
     t_build = time.time() - t0
     if truth is None:
-        truth = cohort_truth(used, trait, comps, [g.label for g in grms])
+        truth = cohort_truth(used, trait, comps, [g.label for g in grms], part)
     elif truth is False:
         truth = None
+    if part is not None and pass_counts:
+        kwargs["snp_counts"] = "n_sites"
     res = fn(y, grms, covariates=X, truth=truth, **kwargs)
     res.messages[:0] = messages
     res.timing["relationship_matrices"] = t_build

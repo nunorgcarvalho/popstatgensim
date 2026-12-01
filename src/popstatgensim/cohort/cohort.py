@@ -348,6 +348,13 @@ class Cohort:
 
         return grm(self.genotypes, **options)
 
+    def grm_partition(self, partition, **options):
+        """`cohort.partition.grm_partition` of the members' genotypes: one GRM per class of a
+        site partition (``partition`` has one entry per site of ``cohort.genotypes``)."""
+        from .partition import grm_partition
+
+        return grm_partition(self.genotypes, partition, **options)
+
     def rdr_grms(self, **options):
         """The three RDR relationship matrices (`cohort.grm.rdr_grms`) of the members with
         parents (`with_parents`); returns ``(cohort_with_parents, [GRM o, p, op])``."""
