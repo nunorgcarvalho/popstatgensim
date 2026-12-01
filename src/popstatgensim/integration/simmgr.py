@@ -142,10 +142,29 @@ def _load_traits(path: Path) -> TraitsData:
     return TraitsData(man["added_traits"], columns, effects, int(man.get("draw", 0)))
 
 
+#: Relative tolerance of the check that a traits artifact fits a population. The scale of a
+#: component's effects comes from a dot product over the causal sites (calibration to ``var``),
+#: and BLAS sums it in an order that depends on the CPU's kernel: the same draw made on two
+#: kinds of node differs in the last bits. A population the artifact was not drawn on differs
+#: in the frequencies, hence in the effects at order one.
+EFFECT_RTOL = 1e-9
+
+
+def _same_effects(sites, b, sites2, b2) -> bool:
+    """The redrawn effects ``(sites, b)`` are the stored ones ``(sites2, b2)``: the same causal
+    sites and effects equal up to `EFFECT_RTOL` of the largest (rounding, not a different draw)."""
+    if not np.array_equal(sites, sites2) or np.shape(b) != np.shape(b2):
+        return False
+    b, b2 = np.asarray(b, dtype=np.float64), np.asarray(b2, dtype=np.float64)
+    scale = float(np.max(np.abs(b2))) if b2.size else 0.0
+    return bool(np.all(np.abs(b - b2) <= EFFECT_RTOL * scale))
+
+
 def graft(pop, data: TraitsData):
     """The population ``pop`` with the traits of ``data`` added (a new object; ``pop`` is not
     changed). The effects are drawn again from the traits' own streams, checked against the
-    stored ones, and the stored values are put in place: nothing is evaluated."""
+    stored ones (equal up to rounding, `EFFECT_RTOL`), and the stored effects and values are put
+    in place: nothing is evaluated."""
     from ..study.spec import AddedTrait
 
     new = _fork(pop)
@@ -160,9 +179,15 @@ def graft(pop, data: TraitsData):
                     if lab.partition(".")[0] == at.trait.name]:
             sites, b = new.architecture.effects(lab)
             s2, b2 = data.effects[lab]
-            if not (np.array_equal(sites, s2) and np.array_equal(b, b2)):
+            if not _same_effects(sites, b, s2, b2):
                 raise RuntimeError(f"the traits artifact does not belong to this population: "
                                    f"the effects of {lab!r} differ")
+            # the stored effects are the ones the stored values were computed with: keep them
+            # (they equal the redrawn ones up to the rounding of the machine that drew them)
+            b_stored = np.array(b2, dtype=np.float64)
+            b_stored.setflags(write=False)
+            new.architecture._effects[lab] = (sites, b_stored)
+            new.architecture._plan()
         for comp, col in data.columns[at.trait.name].items():
             if col.shape != (n,):
                 raise RuntimeError("the traits artifact does not belong to this population: "
