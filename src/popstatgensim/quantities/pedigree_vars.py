@@ -35,9 +35,11 @@ Registered function: ``max_mrcas_violations(; pairs=<relation>, base_generation=
 pairs of one relation (default ``all_pairs`` of the cohort) violating each clause of
 ``Max-MRCAs``.
 
-The MRCA and coalescence variables enumerate per pair, in Python: they are meant for hand-built
-pedigrees and for simulated ones with a ``base_generation`` a few generations up (coalescence
-paths grow as ``2^depth`` and refuse past a guard).
+None of them lists paths or ancestor pairs: they work on each member's ancestry (at most
+``2^(G+1)`` ancestors, and linear in ``G`` once it spans whole generations; see `Pedigree`), in
+chunks of bounded memory, so they run on full-size simulated pedigrees back to the founders.
+``n_mrca``, ``t_hat`` and ``unrelated_mates_violated`` trace each pair only down to its MRCAs;
+``max_mrcas_violated`` needs every common ancestor, so it traces both whole ancestries.
 """
 
 from __future__ import annotations
@@ -54,14 +56,11 @@ _SIDE_PAIRS = (("m", "m"), ("m", "p"), ("p", "m"), ("p", "p"))
 
 
 def _per_pair(ctx, name, a, b, options, fn):
-    """Cached per-pair evaluation of ``fn(ped, a_k, b_k, base) -> value``."""
+    """Cached vectorized evaluation of ``fn(ped, a, b, base) -> (k,) values``."""
     base = options.get("base_generation")
     ped = ctx.pedigree
-
-    def build():
-        return np.array([fn(ped, int(x), int(y), base) for x, y in zip(a, b)], dtype=np.float64)
-
-    return ctx.cached((name, base, a.tobytes(), b.tobytes()), build)
+    return ctx.cached((name, base, a.tobytes(), b.tobytes()),
+                      lambda: np.asarray(fn(ped, a, b, base), dtype=np.float64))
 
 
 def _mrca_fields(ctx, a, b, options):
@@ -69,13 +68,9 @@ def _mrca_fields(ctx, a, b, options):
     base = options.get("base_generation")
     ped = ctx.pedigree
 
-    def one(x, y):
-        t, m = ped.mrca(x, y, base)
-        return (len(m), -np.inf if t is None else float(t))
-
     def build():
-        return np.array([one(int(x), int(y)) for x, y in zip(a, b)],
-                        dtype=np.float64).reshape(-1, 2)
+        n_mrca, t_hat = ped.mrca_pairs(a, b, base)
+        return np.column_stack([n_mrca.astype(np.float64), t_hat])
 
     return ctx.cached(("mrca", base, a.tobytes(), b.tobytes()), build)
 
@@ -84,15 +79,8 @@ def _tally(ctx, a, b, options):
     """(count, weight) per side pair per pair: array (k, 4, 2), sides in ``_SIDE_PAIRS`` order."""
     base = options.get("base_generation")
     ped = ctx.pedigree
-
-    def build():
-        out = np.zeros((a.size, 4, 2))
-        for k, (x, y) in enumerate(zip(a, b)):
-            t = ped.coalescence_tally(int(x), int(y), base_generation=base)
-            out[k] = [t[s] for s in _SIDE_PAIRS]
-        return out
-
-    return ctx.cached(("cpaths", base, a.tobytes(), b.tobytes()), build)
+    return ctx.cached(("cpaths", base, a.tobytes(), b.tobytes()),
+                      lambda: ped.coalescence_tally_pairs(a, b, base_generation=base))
 
 
 @variable("d_mu", unit="pair", needs=("pedigree",), exact=True)
@@ -162,7 +150,7 @@ def _var_max_mrcas_violated(ctx, a, b, relation, options):
     MRCAs; two MRCAs without a child of both above each member; a common ancestor that is not
     an ancestor of an MRCA), else 0."""
     return _per_pair(ctx, "max_mrcas_violated", a, b, options,
-                     lambda ped, x, y, base: float(ped.max_mrcas(x, y, base)["violated"]))
+                     lambda ped, x, y, base: ped.max_mrcas_pairs(x, y, base)["violated"])
 
 
 @variable("unrelated_mates_violated", unit="pair", needs=("pedigree",), exact=True)
@@ -174,7 +162,7 @@ def _var_unrelated_mates_violated(ctx, a, b, relation, options):
     ``max_mrcas_violated`` it selects the pair's well-behaved pedigree. Takes
     ``base_generation``."""
     return _per_pair(ctx, "unrelated_mates_violated", a, b, options,
-                     lambda ped, x, y, base: float(ped.unrelated_mates(x, y, base)["violated"]))
+                     lambda ped, x, y, base: ped.unrelated_mates_pairs(x, y, base)["violated"])
 
 
 @variable("n_cpaths", unit="pair", needs=("pedigree",), exact=True)
@@ -219,12 +207,9 @@ def max_mrcas_violations(ctx, args, *, pairs="all_pairs", base_generation=None, 
     if len(units) != 1:
         raise ValueError("max_mrcas_violations takes one relation (not a relation set)")
     u = units[0]
-    ped = ctx.pedigree
-    counts = {"more_than_two": 0, "no_shared_child": 0, "stray_ancestor": 0, "violated": 0}
-    for x, y in zip(u.a, u.b):
-        check = ped.max_mrcas(int(x), int(y), base_generation)
-        for k in counts:
-            counts[k] += int(check[k])
+    check = ctx.pedigree.max_mrcas_pairs(u.a, u.b, base_generation)
+    counts = {k: int(np.count_nonzero(check[k]))
+              for k in ("more_than_two", "no_shared_child", "stray_ancestor", "violated")}
     n = int(u.a.size)
     method = "none" if u.sampled else "exact"
     se = None if u.sampled else 0.0
