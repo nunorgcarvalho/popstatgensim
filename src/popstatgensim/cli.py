@@ -9,6 +9,7 @@
     python -m popstatgensim check plan plan.json [--profile toy] -o requirements.json
     python -m popstatgensim check run plan.json [--profile toy] [--jobs N] --out DIR [--strict]
     python -m popstatgensim check judge plan.json --requirements R --measurements M... -o results.jsonl
+    python -m popstatgensim check report plan.json results/*.jsonl -o report/ [--macros macros.sty]
 
 ``complete`` reads a study sheet (JSON, or YAML when PyYAML is installed; ``-`` is standard
 input) and writes the complete spec (`study.complete`). ``run`` completes the study, runs it
@@ -24,6 +25,7 @@ describes (read only) and lists what fell out of step; it exits 1 when a finding
 ``check plan`` writes the studies a compiled plan needs at a profile (`checks.engine`,
 ``psgs.requirements/1``: the plan's digest and, per study, its complete spec, its digest and the
 roles it serves: scenario, replicate and sweep value).
+``check report`` writes the verification report (`checks.report`) from a plan and result records.
 ``check run`` plans, runs the studies with the local executor and judges them, writing
 ``requirements.json``, ``measurements.jsonl`` (the records, and a ``psgs.measurement_error/1`` line
 for each request that could not be served) and ``results.jsonl`` into ``--out``. ``check judge`` judges stored measurement records
@@ -236,6 +238,22 @@ def _check_judge(args) -> int:
     return exit_status(results, strict=args.strict)
 
 
+def _check_report(args) -> int:
+    from .checks.report import write_report
+
+    plan = read_sheet(args.plan)
+    if plan.get("schema") != "psgs.plan/1":
+        raise SpecError(f"{args.plan}: not a compiled plan (psgs.plan/1)")
+    try:
+        info = write_report(plan, args.results, args.output, args.macros or (), args.title)
+    except (OSError, ValueError) as e:
+        raise SpecError(f"report: {e}") from None
+    skipped = ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in sorted(info["skipped"].items()) if v)
+    print(f"report: {info['records']} results -> {info['dir']}" + (f" (left out: {skipped})" if skipped else ""),
+          file=sys.stderr)
+    return 0
+
+
 def _add_check_engine_commands(cs) -> None:
     """``check plan``, ``check run`` and ``check judge`` (the check engine)."""
     pl = cs.add_parser("plan", help="write the studies a compiled plan needs (requirements)")
@@ -259,6 +277,16 @@ def _add_check_engine_commands(cs) -> None:
     ju.add_argument("-o", "--output", help="results file (JSON lines; default: standard output)")
     ju.add_argument("--strict", action="store_true", help="an inconclusive result fails too")
     ju.set_defaults(func=_check_judge)
+    rp = cs.add_parser("report", help="write the verification report (HTML, report.md, results.json)")
+    rp.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
+    rp.add_argument("results", nargs="+",
+                    help="result records (psgs.check_result/1 JSON lines), from any tool; a directory "
+                         "contributes its .jsonl and .json files")
+    rp.add_argument("-o", "--output", required=True, help="output directory (index.html, report.md, results.json)")
+    rp.add_argument("--macros", action="append", help="a macros .sty or .tex for the math (repeatable); "
+                                                      "the plan's own macros are used too")
+    rp.add_argument("--title", default="Verification report", help="page title")
+    rp.set_defaults(func=_check_report)
 
 
 def build_parser() -> argparse.ArgumentParser:
