@@ -131,6 +131,11 @@ manifest, never pickles) and PLINK/GCTA export are specified in section 9 of the
 document. They are being finished on a separate branch. Until then, `pop.spec()` and
 `Population.from_spec()` reproduce a simulation exactly from its JSON configuration.
 
+A whole study (population, schedule of mating phases, cohorts, measurements) can be written as a
+spec sheet with only the fields you care about; `python -m popstatgensim complete sheet.json`
+writes the complete spec (every default written, every seed resolved) and
+`python -m popstatgensim run sheet.json --out DIR` runs it. See `popstatgensim.study`.
+
 ## License
 
 GPL-3.0; see `LICENSE`.
