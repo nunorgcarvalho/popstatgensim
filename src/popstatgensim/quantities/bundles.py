@@ -20,7 +20,7 @@ Value labels
 Functions taking ``values`` accept, per trait: ``"y"`` (the observed value), ``"g"`` (the
 genetic value of the individual's own genotype, additive, dominance and gene-by-gene
 interaction, as in `traits.Truth`), ``"g_add"`` (its additive part), ``"e"`` (``latent -
-g``), any component name of the trait (``"A"``, ``"E"``, ``"VT"``, ...), ``"liability"``, or
+g``), any component name of the trait (``"additive"``, ``"noise"``, ``"transmission"``, ...), ``"liability"``, or
 ``"trait.component"`` for another trait. Variances and covariances are population moments
 (``ddof=0``).
 

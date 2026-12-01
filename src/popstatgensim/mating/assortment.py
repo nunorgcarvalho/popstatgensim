@@ -66,7 +66,7 @@ class Assortment(Spec):
         Target correlation between the mates' indices, in [-1, 1]. Negative values give
         disassortative mating; 0 is random mating.
     on : str or dict of str to float, optional
-        The index both sexes are ranked on: one source (``"edu"``, or ``"edu.A"`` for a
+        The index both sexes are ranked on: one source (``"edu"``, or ``"edu.additive"`` for a
         component) or a dict of source to weight (``{"edu": 1.0, "height": 0.5}``). Each source is
         standardized, weighted, summed, and the sum standardized again, so weights are on the
         standardized scale.

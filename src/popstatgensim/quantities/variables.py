@@ -16,14 +16,15 @@ with no sampling noise (the hat variables), so that a statistic of exact variabl
 enumerated index set has ``se = 0`` (``se_method: exact``).
 
 Names not registered here are looked up, in order, as a trait name (its observed value), a
-component of the request's trait (``A``, ``E``, ``VT``, ...), and an attribute column of the
+component of the request's trait (``additive``, ``noise``, ``transmission``, ...), and an attribute column of the
 individual table (``x``, ``ancestry_<deme>``, ...). A variable can be qualified by its trait,
 ``edu.g[i]``; otherwise the request's ``trait=`` option, or the population's only trait, is
 used.
 
 Site-level variables (``genotype`` and ``site`` units) are registered by `quantities.site`; a
 name registered there shadows a same-named attribute column (``x``, ``p``, ``q``), while a trait
-component named like a *pair* variable (``A``) still wins in an individual statistic.
+component may not be named like a registered variable (`complete` refuses it), so the lookup
+never has to choose between the two.
 
 Value variables (psgw section 1.1)
 ----------------------------------
@@ -276,7 +277,7 @@ def resolve_individual(ctx, name: str, trait: str | None, ids: np.ndarray, optio
             return out
     v = VARIABLES.get(name)
     if v is not None and v.unit == "pair" and is_data_name(ctx, name, trait):
-        v = None                                      # a component named like a pair variable (``A``)
+        v = None                                      # a data column named like a pair variable
     if v is not None:
         if v.unit in SITE_UNITS:
             raise ValueError(f"{name!r} is a {v.unit}-level variable: ask for one value per site "
