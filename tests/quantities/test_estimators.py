@@ -216,3 +216,18 @@ def test_wrong_kind_and_foreign_individuals_are_refused():
     with pytest.raises(ValueError, match="on a cohort"):
         Q.evaluate(pop, c, [{"id": "x", "quantity": "estimator.he", "on": {"generation": "each"},
                              "args": {"trait": "y", "grms": [{"kind": "grm"}]}}])
+
+
+@needs_falconer
+def test_component_selects_one_estimate_row():
+    pop = run_study(sheet(), measure=False).population
+    c = pop.cohort(generations=[-1])
+    inline = {"kind": "grm", "args": {"component": "snp"}}
+    req = {"id": "all", "quantity": "estimator.greml", "args": {"trait": "y", "grms": [inline]}}
+    rows = Q.evaluate(pop, c, [req])
+    assert [r.quantity["component"] for r in rows] == [r.id.split(":", 1)[1] for r in rows]
+    (one,) = Q.evaluate(pop, c, [{**req, "id": "h", "args": {**req["args"], "component": "h2[snp]"}}])
+    assert one.id == "h" and one.quantity["component"] == "h2[snp]"
+    assert one.value == pytest.approx(next(r for r in rows if r.id.endswith(":h2[snp]")).value)
+    with pytest.raises(ValueError, match="no component"):
+        Q.evaluate(pop, c, [{**req, "args": {**req["args"], "component": "nope"}}])

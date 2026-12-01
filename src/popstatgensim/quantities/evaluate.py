@@ -28,6 +28,7 @@ individuals with both parents recorded (``n_units`` says how many). A value that
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from typing import Any
 
@@ -61,6 +62,18 @@ class _Result:
     def __init__(self, levels: list[str]) -> None:
         self.levels = levels
         self.rows: list[tuple[tuple, Estimate]] = []
+
+
+def _no_units(e: Estimate, *, any_value: bool = True) -> Estimate:
+    """A label with no units is kept with value null and n_units 0 (design ruling): vectors stay
+    aligned across replicates. ``any_value=False`` nulls only an undefined (NaN) value, which is
+    what a registered function reports for an empty index set; a count it reports stays."""
+    if e.n_units != 0:
+        return e
+    v = e.value
+    if any_value or (isinstance(v, float) and math.isnan(v)):
+        return Estimate(None, None, e.se_method, 0, None)
+    return e
 
 
 def _label(x: float):
@@ -139,6 +152,9 @@ def _exact(refs, units) -> bool:
 
 def _algebra(ctx, q: dict) -> _Result:
     stat = q["stat"]
+    if "component" in q:
+        raise ValueError(f"component= selects one output of a function with several; {stat} is "
+                         "a statistic of the algebra (its coefficients are an index level)")
     args = [Expr(a) for a in q["args"]]
     check_arity(stat, len(args))
     opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
@@ -152,7 +168,7 @@ def _algebra(ctx, q: dict) -> _Result:
         levels, rows = site.over_sites(ctx, stat, args, where, by, opts, output_labels(
             stat, [a.text for a in args]), p)
         res = _Result(levels)
-        res.rows = rows
+        res.rows = [(lab, _no_units(e)) for lab, e in rows]
         return res
     if "pairs" in opts:
         unit_sets, rel_level = pair_units(ctx, opts["pairs"], opts)
@@ -183,8 +199,9 @@ def _algebra(ctx, q: dict) -> _Result:
         else:
             method = "jackknife" if units.kind == "pair" else "analytic"
         if by_site:
-            res.rows.extend(site.by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p,
-                                              out_labels, ((units.label,) if rel_level else ())))
+            res.rows.extend((lab, _no_units(e)) for lab, e in site.by_site_rows(
+                ctx, frame, stat, args, where, refs, opts, method, p, out_labels,
+                ((units.label,) if rel_level else ())))
             continue
         Z = (np.column_stack([np.broadcast_to(a.evaluate(frame.resolve), (n,)) for a in args])
              if args else np.zeros((n, 0)))
@@ -206,21 +223,30 @@ def _algebra(ctx, q: dict) -> _Result:
             prefix = ((units.label,) if rel_level else ()) + ((blabel,) if by is not None else ())
             for k in range(vals.size):
                 lab = prefix + ((out_labels[k],) if out_labels else ())
-                res.rows.append((lab, Estimate(float(vals[k]), float(ses[k]), m, n_units, G)))
+                res.rows.append((lab, _no_units(Estimate(float(vals[k]), float(ses[k]), m, n_units, G))))
     return res
 
 
 def _function(ctx, q: dict) -> _Result:
     f = FUNCTIONS[q["stat"]]
-    opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
+    opts = {k: v for k, v in q.items() if k not in ("stat", "args", "component")}
+    component = q.get("component")
     out = f.fn(ctx, list(q["args"]), **opts)
     if isinstance(out, Estimate):
+        if component is not None:
+            raise ValueError(f"{q['stat']} has one output; component={component} does not apply")
         res = _Result([])
-        res.rows.append(((), out))
+        res.rows.append(((), _no_units(out, any_value=False)))
+        return res
+    if component is not None:
+        if component not in out:
+            raise ValueError(f"{q['stat']} has no component {component!r}; components: {list(out)}")
+        res = _Result([])
+        res.rows.append(((), _no_units(out[component], any_value=False)))
         return res
     res = _Result([f.index])
     for k, est in out.items():
-        res.rows.append(((k,), est))
+        res.rows.append(((k,), _no_units(est, any_value=False)))
     return res
 
 
