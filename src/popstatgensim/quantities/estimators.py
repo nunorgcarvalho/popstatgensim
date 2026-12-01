@@ -62,7 +62,6 @@ import numpy as np
 
 from ..checks.core.records import Measurement
 from ..core.errors import MissingDataError
-from ..cohort.partition import GRMPartition
 from .registry import quantity
 
 __all__ = ["RECORD_KINDS", "RecordStore", "attach_records", "record_store", "measurements",
@@ -197,7 +196,7 @@ class RecordStore:
         os.makedirs(out, exist_ok=True)
         paths = []
         for key, rec in self._built.items():
-            multi = isinstance(rec, (list, GRMPartition))
+            multi = isinstance(rec, list) or hasattr(rec, "grms")      # rdr list, GRMPartition
             for r in (rec if multi else [rec]):
                 suffix = f"_{r.label}" if multi else ""
                 path = os.path.join(os.fspath(out), f"{key}{suffix}.npz")
