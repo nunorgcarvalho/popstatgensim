@@ -680,11 +680,30 @@ and `rests_on`, the assumptions its derivation cites. A claim that is qualitativ
 (`kind: qualitative`) is listed in the report as not checkable until it is given an operational
 form.
 
-**Scenario.** A named simulation spec sheet with profiles and a replicate count, or a named
-hand-built pedigree (the pedigrees of the document's figures; abstract people, no data). A plan
-normally has a handful: for the psgw document, a random-mating scenario, an
-assortative-mating scenario started from random mating, small-population variants for sweeps,
-and the figure pedigrees.
+**Scenario.** One of three kinds:
+
+| kind | what it is | shape in the compiled plan |
+|---|---|---|
+| `simulation` | a spec sheet with profiles and a replicate count | `{"kind", "profiles": {"toy": spec, "full": spec}, "replicates": n}` |
+| `pedigree` | a hand-built pedigree, evaluated exactly by psgs (the pedigrees of the document's figures; abstract people, no data) | `{"kind", "spec": {...}}` |
+| `path_model` | a path model, evaluated symbolically by pathMgr (section 7) | `{"kind", "spec": {...}}` |
+
+The two exact kinds have no sizes, so they carry one `spec` and neither `profiles` nor
+`replicates`; `Scenario.spec_for(profile)` returns the right spec for any kind. A pedigree spec
+is
+
+```json
+{"schema": "psgs.pedigree/1",
+ "individuals": [{"id": "A", "generation": 0}, {"id": "B", "generation": 0},
+                 {"id": "E", "generation": 1, "mother": "A", "father": "B"}],
+ "matings": [["B", "C"]]}
+```
+
+where `matings` (optional) lists matings without offspring; matings with offspring are implied
+by the parents. A claim lists scenarios of any kind in one `scenarios` list; each tool takes the
+kinds it evaluates. A plan normally has a handful: for the psgw document, a random-mating
+scenario, an assortative-mating scenario started from random mating, small-population variants
+for sweeps, the figure pedigrees, and a few path models.
 
 **Scope.** Every assumption has a start position and an end position in the order of the plan
 (for a translation, the order of the document, section 5.3). The end is one of: never;
@@ -991,7 +1010,55 @@ self-contained JSON file (`schema: psgs.plan/1`):
 - for every assumption: its interval of force, its checks, its expectations per scenario, and
   its structural verdict in every scenario (structural checks need no simulation, so they are
   evaluated at compile time);
-- the scenarios, already completed (section 2.3) for each profile, and the figure pedigrees.
+- the scenarios: simulation scenarios already completed (section 2.3) for each profile, and the
+  specs of the pedigree and path-model scenarios (section 4.5). A path-model scenario written
+  in `scenarios.yaml` as a template over a relation (`pedigree: {relation: $R}`) is expanded
+  here, one concrete scenario per relation of the claim's `for`, named `<template>@<relation>`,
+  so no reader derives a scenario.
+
+Two parts of the compiled plan are stated exactly because other tools read them.
+
+**Structural verdicts.** Every assumption item has
+`"structural": {<scenario name>: {"verdict": ..., "because": [...]}}` for every scenario of
+every kind, with `verdict` one of `holds`, `violated`, `by_construction`, `assumed` (path models
+only, section 7) and `not_evaluated` (the assumption has no predicate for that kind of
+scenario). A reader that finds no entry treats it as `not_evaluated`.
+
+**Index sums.** An expression tree's sum node is
+`{"type": "sum", "index", "over", "lower", "upper", "excluding", "body"}`. Binding is by name;
+there is no separately declared bound variable. The compile step guarantees, and readers may
+rely on:
+
+1. an index value in the body equal to the sum's `index` is bound by the nearest enclosing sum
+   with that index;
+2. an index value is a variable if and only if it is bound by an enclosing sum or is a key of
+   the claim's `for`; anything else is a literal (`0`, `eq`, `m`, `p`, a role). A letter that
+   is neither is a compile error;
+3. no shadowing: a sum is never nested in a sum over the same letter, and a sum index is never
+   a key of `for`;
+4. `excluding` names a letter that is free in the sum (bound outside it, or by `for`) and has
+   the same index type;
+5. inside a text index expression (`t+1`, `u(i)`) a bound letter is an identifier token
+   (letters with trailing primes); for a sum index the only arithmetic is a generation offset;
+6. `over` is the index type of the bound letter (`site`, `generation`, `individual`, `origin`,
+   `relation`), taken from the template slot the letter fills (`\beta_l` against `\beta_{k}`,
+   whose `k` is a site, makes `l` a site). It is optional in the tree format; the compile step
+   always writes it;
+7. `lower` and `upper` both null mean the whole index set of that type in the scenario;
+   `\sum_{k=1}^{M}` is normalized to nulls, so no evaluator interprets numeric bounds for a
+   sum over sites. Bounds that are not null occur only in sums over generations.
+
+For example `\sum_{l \neq k} \beta_l D^{(t)}_{kl}` is
+
+```json
+{"type": "sum", "index": "l", "over": "site", "lower": null, "upper": null, "excluding": "k",
+ "body": {"type": "op", "op": "mul", "args": [
+   {"type": "sym", "name": "beta", "indices": {"k": "l"}},
+   {"type": "sym", "name": "D_gametic", "indices": {"k": "k", "l": "l", "t": "t"}}]}}
+```
+
+psgs reduces the dimension named `l`, dropping the terms where `l` equals `k` first. pathMgr
+expands the sum over its model's index set by substituting each element for the letter.
 
 Everything downstream reads only this file: the psgs engine, the pathMgr evaluator and the
 report. Neither pathMgr nor the report parses LaTeX or YAML or recomputes scope.
@@ -1189,35 +1256,58 @@ every claim that lists `symbolic` among its methods, and writes result records
 (section 4.6) with `method: symbolic`. Nothing is added to `pathmgr.core`, and no data input is
 added anywhere, which keeps pathMgr's stated scope boundary.
 
-**Path-model scenarios.** A claim's symbolic check runs on a scenario of kind `path_model` in
-`scenarios.yaml`:
+**Path-model scenarios.** A claim's symbolic check runs on a scenario of kind `path_model`
+(section 4.5). It is its own kind, not a field of a pedigree scenario and not something
+pathMgr infers from a relation: whether the model is unrolled or at equilibrium, how deep it
+goes and what is held fixed across generations are choices the translation has to state. In
+the compiled plan:
 
-```yaml
-am_first_generation:
-  kind: path_model
-  family: g_level            # g_level | allele_motif | text
-  stage: unrolled            # unrolled from a random-mating base | equilibrium
-  pedigree: {relation: parent_offspring}     # or {figure: step_sib}
-  mating: {copath: {on: y, correlation: rho_y}}
-  generations: 1
+```json
+{"kind": "path_model",
+ "description": "parent and offspring, first generation of assortative mating",
+ "spec": {
+   "schema": "pathmgr.path_model/1",
+   "family": "g_level",
+   "stage": "unrolled",
+   "pedigree": {"relation": "parent_offspring"},
+   "individuals": {"m": "i", "o": "j"},
+   "generations_before": 0,
+   "mating": {"copath": {"on": "y", "correlation": "rho_y", "hold": "rho_y"}},
+   "parameters": null,
+   "basis": ["V_A", "V_E", "rho_y"]}}
 ```
 
-The spec says which of pathMgr's builders to use and with what. `stage` is explicit because
-the unrolled and the equilibrium builders differ by design. `family: text` names a `.pmg` file
-beside the translation for a model the builders do not cover.
+| field | values and meaning |
+|---|---|
+| `family` | `g_level` (`y = g + e` on every individual of a pedigree), `allele_motif` (two founders assorting on `y`, their alleles, and children), `text` (a model in pathMgr's text format) |
+| `stage` | `unrolled` (from a random-mating base) or `equilibrium`. Required for `g_level`, because the two builders differ by design. An `allele_motif` is always unrolled. Omitted for `text` |
+| `pedigree` | `g_level` only; exactly one of `{"relation": <a name in psgs's relation registry>}` (pathMgr's canonical pedigree for it) or `{"scenario": <the name of a pedigree scenario of this plan>}` |
+| `individuals` | the document's individual letters mapped to pedigree keys, or to another letter as an alias. With `pedigree.relation`, `i` and `j` default to the relation's two members in the registry's role order, so only aliases are stated; with `pedigree.scenario`, `i` and `j` are required. An `allele_motif` has fixed individuals `m`, `p` (the founders) and `o` (the child; `o1`, `o2`, ... with several) |
+| `generations_before` | unrolled `g_level` only: assortatively mated ancestral generations added above the pedigree's founders. 0 means the founders are the random-mating base, the document's `t = 0` mates. Absent or 0 at equilibrium |
+| `mating` | `{"copath": null}` is random mating. Otherwise the co-path: `on` (the variable matched on), `correlation` (the symbol of the correlation it induces), `hold` (`rho_y` or `mu`: which is constant across generations; default `rho_y`) |
+| `n_variants`, `n_children` | `allele_motif` only; defaults 2 and 1 |
+| `parameters` | null, or numbers for `V_A0`, `V_E`, `rho_y`: used for `≈` claims and when the depth exceeds what is tractable symbolically |
+| `basis` | the symbols in which the difference of the two sides is simplified; optional, with a default per family |
+| `text` | `family: text` only: the model's source, embedded by the compile step so the plan stays self-contained |
 
 **Assumptions on a path model.** A path-model spec is a spec, so the structural predicates of
-section 4.2 apply to it unchanged: an assumption entry may carry a predicate for path models
-(`Primary-AM` holds when `mating.copath.on` is `y`; `Random-mating` when there is no co-path),
-or the marker `assumed`, meaning pathMgr's model takes it as given and cannot test it. The
-compile step evaluates these predicates, so pathMgr receives each claim with the status of
-every assumption in force already attached.
+section 4.2 apply to it unchanged. An assumption entry may carry `checks.path_model`: either a
+predicate evaluated against the spec (`Primary-AM` holds when `mating.copath.on` is `y`;
+`Random-mating` when `mating.copath` is null), or the word `assumed`, meaning pathMgr's model
+takes the assumption as given and cannot test it. The compile step evaluates these and writes
+the verdicts into the plan (section 5.7), so pathMgr receives every assumption in force with
+its status in the scenario already attached.
 
-**Evaluating a claim.** Build the model from the scenario; map each symbol through its
-`pathmgr` binding (a declared symbol, or a node, with moment operators becoming
-`engine.cov`, `var`, `corr` between nodes); convert both expression trees to sympy with the
-model's own symbol objects; decide by simplifying the difference in the basis the scenario
-declares.
+**Evaluating a claim.** Build the model from the scenario's spec. Map each symbol through its
+`pathmgr` binding: `{"symbol": "V_A"}` is a declared symbol; `{"node": "g"}` is a family of
+nodes, and the individual is the symbol's index value (`i`, `j`, `m`, `p`, `o`) resolved
+through `individuals`, so the document's `g_m` is the node `g` of the individual that `m`
+names. Moment operators become `engine.cov`, `var`, `corr` between nodes. Convert both
+expression trees to sympy with the model's own symbol objects and decide by simplifying the
+difference in the scenario's `basis`. An index sum (section 5.7) is expanded over the model's
+index set; sites exist only in an `allele_motif`, so in a `g_level` model a sum over sites is
+`not_applicable` unless the symbol table binds the whole term to a pathMgr symbol (as it does
+`V_A^{(0)}`).
 
 | outcome | verdict |
 |---|---|
