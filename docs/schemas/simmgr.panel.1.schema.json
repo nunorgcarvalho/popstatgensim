@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "simmgr.panel/1",
   "title": "simmgr.panel/1",
-  "description": "A tool's own summary of results, drawn by the simmgr dashboard without understanding it (dashboard design, section 8.4). This is popstatgensim's copy of the format as the design states it, for checking what `check panel` writes (src/popstatgensim/checks/sidecars.py); simmgr's own schema under simmgr/dash/schemas/ is the authority. A cell is a number, a string, or {text, href, status}. A status is one of the six status groups or `attention`, and only selects a color.",
+  "description": "A tool's own summary of results, drawn by the simmgr dashboard without understanding it (dashboard design, section 8.4). This is popstatgensim's copy of the format as the design states it, for checking what `check panel` writes (src/popstatgensim/checks/sidecars.py); simmgr's own schema under simmgr/schemas/ is the authority. A cell is a number, a string, or {text, href, status}. A status is one of the six status groups or `attention`, and only selects a color.",
   "type": "object",
   "required": ["schema", "title"],
   "additionalProperties": false,

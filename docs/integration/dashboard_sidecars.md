@@ -5,8 +5,9 @@ simmgr defines and does not interpret (simmgr `docs/dashboard_design.md`, sectio
 check system writes two of them. Code: `popstatgensim/checks/sidecars.py` and the `check` commands in
 `cli.py`. Nothing here imports simmgr, and simmgr imports nothing from here: the formats are plain
 files, and the schema copies in `docs/schemas/` (`simmgr.labels.1.schema.json`,
-`simmgr.panel.1.schema.json`) are checked by this repository's tests. simmgr's own schemas, when they
-exist, are the authority.
+`simmgr.panel.1.schema.json`) are checked by this repository's tests. simmgr's own schemas (`simmgr/schemas/`, with `simmgr.sidecars.validation_errors` and the readers
+`load_labels`, `load_panels`, `load_card`) are the authority; the pilot's files were checked against them
+(no problems reported, and `registry_labels` gives all 126 studies a scenario).
 
 ## Labels (`simmgr.labels/1`)
 

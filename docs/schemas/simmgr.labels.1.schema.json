@@ -2,7 +2,7 @@
   "$schema": "https://json-schema.org/draft/2020-12/schema",
   "$id": "simmgr.labels/1",
   "title": "simmgr.labels/1",
-  "description": "One row (one JSON line) of a simmgr labels file (dashboard design, section 8.3): what a study is for, matched by exactly one key. A later row overrides an earlier one label by label; a value may be a list, and the study then appears under each value. This is popstatgensim's copy of the format as the design states it, for checking what `check plan --labels` writes (src/popstatgensim/checks/sidecars.py); simmgr's own schema under simmgr/dash/schemas/ is the authority.",
+  "description": "One row (one JSON line) of a simmgr labels file (dashboard design, section 8.3): what a study is for, matched by exactly one key. A later row overrides an earlier one label by label; a value may be a list, and the study then appears under each value. This is popstatgensim's copy of the format as the design states it, for checking what `check plan --labels` writes (src/popstatgensim/checks/sidecars.py); simmgr's own schema under simmgr/schemas/ is the authority.",
   "type": "object",
   "required": ["schema", "match", "labels"],
   "additionalProperties": false,
