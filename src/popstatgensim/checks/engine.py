@@ -2575,23 +2575,33 @@ class Engine:
         for k, lab in enumerate(labels):
             lo, hi = cv[k] - q * se[k], cv[k] + q * se[k]
             verdict = "holds" if hi <= width else "violated" if lo > width else "inconclusive"
-            rows.append({"label": None if lab is None else _plain_label(lab), "deviation": float(cv[k]),
+            rows.append({"label": None if lab is None else _plain_label(lab), "lhs": float(cv[k]), "rhs": 0.0,
+                         "deviation": float(cv[k]),
                          "se": float(se[k]), "band": width, "confidence_z": zz, "quantile": q, "df": df,
-                         "interval": [float(lo), float(hi)], "verdict": verdict})
+                         "interval": [float(lo), float(hi)], "verdict": verdict,
+                         "mean_lhs": float(np.mean(L[:, k])), "mean_rhs": float(np.mean(R[:, k]))})
         verdict = J.worst([r["verdict"] for r in rows])
         lead = max(range(len(rows)), key=lambda k: rows[k]["deviation"])
         what = "relative deviation" if "rel" in tol else "deviation"
         n_pop = len([1 for runs in groups.values() if len(runs) >= 2])
-        return {"verdict": verdict, "flags": [], "deviation": rows[lead]["deviation"],
-                "se": rows[lead]["se"], "band": width, "confidence_z": zz, "quantile": q, "df": df,
-                "lhs": float(np.mean(L[:, lead])), "rhs": float(np.mean(R[:, lead])),
+        # the record shows what was judged (the toy run's R40 showed the two sides' means, equal by
+        # construction, beside a violated verdict): `lhs` is the root mean square relative
+        # deviation, against 0 within the band; the sides' means stay in the rows as information
+        lead_row = rows[lead]
+        return {"verdict": verdict, "flags": [], "deviation": lead_row["deviation"],
+                "se": lead_row["se"], "band": width, "confidence_z": zz, "quantile": q, "df": df,
+                "lhs": lead_row["deviation"], "rhs": 0.0,
                 "replicates": n_pop, "rows": rows, "dims": dims, "rel_dims": [],
                 "studies": [s.digest for s in used],
                 "messages": [f"a quantity against its expectation over the {chk.level} draws: the "
                              f"root mean square over {len(used)} draws of {n_pop} population(s) of the "
                              f"{what} (for V ≈ E[V], the coefficient of variation of V) against the "
                              f"tolerance, standard error over sqrt(2 x {df}) (design 5.8); the "
-                             "leaves that change with the draw are read in every draw"],
+                             "leaves that change with the draw are read in every draw",
+                             f"judged: {what} {lead_row['deviation']:.4g} (root mean square over the "
+                             f"draws) against the band {width:.4g}; the means of the two sides "
+                             f"({lead_row['mean_lhs']:.6g} and {lead_row['mean_rhs']:.6g}) agree by "
+                             "construction and are not what is judged"],
                 "figure": {"kind": "forest" if dims else "interval", "data": {
                     "dims": dims, "labels": [r["label"] for r in rows],
                     "deviation": [r["deviation"] for r in rows], "se": [r["se"] for r in rows],
