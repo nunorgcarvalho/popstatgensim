@@ -106,13 +106,23 @@ as requests); an **identity over units** requests ``max(abs(lhs - rhs))`` and ``
 floating-point tolerance (`Engine.IDENTITY_TOLERANCE`) for ``=`` or the approximation's relative
 tolerance for ``≈``, with no standard error; a **conditional claim** requests ``slope`` and ``sd``
 over its index set (a relation set pooled with ``pool=true`` unless ``pool: false``) and is judged per
-label of the fit (origins, sites, generations), the confidence widened over labels and coefficients.
+label of the fit (origins, generations), the confidence widened over labels and coefficients. Sites
+are never labels of the verdict: a fit made per site (``by=site``) is combined within each replicate,
+each site weighted by its units times the regressor's variance there (`_combine_sites`), and a
+regressor with no spread within a site is fitted once over units and sites (``over=units_and_sites``).
+A regressor with no spread in the fitted index set is an ``error`` naming the request.
 A claim at ``replicate_level`` ``traits`` or ``founders`` has its requests measured in every draw of
 that level as well (`requirements` adds the studies ``{draws: {level: d}}``, ``d >= 1``, with roles
-carrying ``draws``; draw 0 is the population's own study): an ensemble moment of a population quantity
-is the mean or variance over the draws of each population, and a unit-level one is a conditional fit
-within each draw, averaged over the draws. Populations are the replicates; with one population the
-draws are (an ensemble variance is then ``inconclusive``).
+carrying ``draws``; draw 0 is the population's own study; a draw study carries only what changes with
+the draw, `Check.draw_requests`): an ensemble moment of a population quantity is the mean or variance
+over the draws of each population, and a unit-level one is a conditional fit within each draw,
+averaged over the draws. Populations are the replicates; with one population the draws are (an
+ensemble variance is then ``inconclusive``). A leaf outside the moments that changes with the draw
+(by what its request reads, `REDRAWN_NEEDS`) makes the claim a quantity against its expectation
+(``V_A ≈ E[V_A]``), judged by the root mean square over the draws of its relative deviation
+(`_judge_against_expectation`). A spec value inlined in a request is read from the study's own spec:
+a sweep over it lowers the check again for each value (`_for_spec`). With the ``generations`` option
+only the generations judged are requested (`_judged_generations`).
 
 Scope per relation (D-0034)
 ---------------------------

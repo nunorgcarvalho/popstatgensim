@@ -44,11 +44,21 @@ Forms (`Lowered.form`)
     both sides depend on a sampled unit and there is no moment operator: ``max(abs(lhs - rhs))``
     and ``rms(rhs)`` over the units (and ``rms(lhs - rhs)`` for ``≈``), per label.
 ``conditional``
-    the left side is ``E[a | b]``: ``slope(a ~ U + also...)`` and ``sd`` of each regressor, over
-    the index set, with ``U`` the product of the right side's factors that vary over the units and
-    the scale ``C`` the product of the others. A relation set is pooled (``pool=true``) unless the
-    claim says ``pool: false``. A regressor made only of pedigree relatedness, which is constant
-    within one relation, is refused for a single relation.
+    the left side is ``E[a | b]`` (or ``Var[a | b]`` of a centered ``a``, read as ``E[a^2 | b]``):
+    ``slope(a ~ U + also...)`` and ``sd`` of each regressor, over the index set, with ``U`` the
+    product of the right side's factors that vary over the units (or the entry's own
+    ``regressor``) and the scale ``C`` the product of the others. A relation set is pooled
+    (``pool=true``) unless the claim says ``pool: false``. A regressor made only of pair variables
+    that need only the pedigree (`pedigree_only`, from the variable registry), which are constant
+    within one relation, is refused for a single relation. Units at sites are fitted per site
+    (``by=site``, combined by the engine) when ``U`` varies within a site, and once over units and
+    sites (``over=units_and_sites``) when it does not.
+
+A unit-level side against a plain number (numbers and spec scalars) is an identity over units.
+Spec values inlined into unit-level expressions are listed in ``Lowered.spec_paths``. In the plain
+text route a site symbol that leaves its site slot unnamed is at the enclosing site sum's index, or,
+beside other named indices, at the claim's site letter (`fill_site_slots`). `lowered_route` says
+which claims this module lowers, and `lower_claim` lowers a claim of a plan for the compile step.
 
 ``replicate_level`` (``traits`` or ``founders``): the claim's outermost operators are moments over
 the draws of that level. One whose argument is a population quantity is an *ensemble leaf* (its
