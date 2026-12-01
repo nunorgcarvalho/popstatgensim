@@ -27,7 +27,7 @@ import numpy as np
 from ..core.errors import SpecError
 from .canonical import canonical_json
 from .complete import complete
-from .spec import CohortSpec, StudySpec
+from .spec import CohortSpec, StudySpec, combine_draw
 
 __all__ = ["StudyResult", "build_cohorts", "run_study"]
 
@@ -77,8 +77,9 @@ class StudyResult:
         return out
 
 
-def build_cohorts(pop, cohorts: Mapping[str, CohortSpec | Mapping]) -> dict:
-    """The named cohorts of a study on ``pop`` (see `study.spec` for the order of the steps)."""
+def build_cohorts(pop, cohorts: Mapping[str, CohortSpec | Mapping], draw: int = 0) -> dict:
+    """The named cohorts of a study on ``pop`` (see `study.spec` for the order of the steps).
+    ``draw`` is the study's ``draws.cohort``: the r-th sample of every sampled cohort."""
     specs = {k: v if isinstance(v, CohortSpec) else CohortSpec.from_dict(v)
              for k, v in cohorts.items()}
     built: dict = {}
@@ -86,7 +87,7 @@ def build_cohorts(pop, cohorts: Mapping[str, CohortSpec | Mapping]) -> dict:
     def get(name: str):
         if name not in built:
             built[name] = _build(pop, name, specs[name], None if specs[name].source is None
-                                 else get(specs[name].source))
+                                 else get(specs[name].source), draw)
         return built[name]
 
     for name in specs:
@@ -94,7 +95,8 @@ def build_cohorts(pop, cohorts: Mapping[str, CohortSpec | Mapping]) -> dict:
     return {name: built[name] for name in specs}
 
 
-def _build(pop, name: str, spec: CohortSpec, parent):
+def _build(pop, name: str, spec: CohortSpec, parent, draw: int = 0):
+    spec = spec.replace(seed_key=combine_draw(spec.seed_key, draw))
     where = f"cohorts[{name!r}]"
     c = parent if parent is not None else pop.cohort(idx=np.arange(pop.individuals.n))
     if spec.generations is not None:
@@ -143,16 +145,36 @@ def _measure(pop, cohorts: Mapping, measurements, store) -> list:
     return out
 
 
+def _population(parsed: StudySpec):
+    """The study's population. With ``draws.traits > 0`` the traits that do not drive mating are
+    added after the run with the r-th draw (as the ``traits`` node of simmgr does); otherwise
+    every trait is declared with the population."""
+    from ..simulation.population import Population
+
+    r = parsed.draws.traits
+    if not r:
+        return Population.from_spec(parsed.population)
+    from ..integration.split import split_traits
+    from .spec import AddedTrait, PopulationSpec
+
+    split = split_traits(parsed.population.to_dict())
+    pop = Population.from_spec(PopulationSpec.from_dict(split.population))
+    for a in split.added:
+        at = AddedTrait.from_dict(a)
+        pop.add_trait(at.trait.name, *at.trait.components, link=at.trait.link,
+                      correlate=[(c.a, c.b, c.r) for c in at.correlations],
+                      draw_key=combine_draw(at.draw_key, r))
+    return pop
+
+
 def run_study(study: Mapping | StudySpec, *, measure: bool = True) -> StudyResult:
     """Run a study (sheet or complete spec): population, cohorts, measurements.
 
     ``measure=False`` skips the measurements (population and cohorts only)."""
-    from ..simulation.population import Population
-
     spec = complete(study)
     parsed = StudySpec.from_dict(spec)
-    pop = Population.from_spec(parsed.population)
-    cohorts = build_cohorts(pop, parsed.cohorts)
+    pop = _population(parsed)
+    cohorts = build_cohorts(pop, parsed.cohorts, parsed.draws.cohort)
     from ..quantities.estimators import RecordStore
 
     store = RecordStore(pop, cohorts, {k: v.to_dict() for k, v in parsed.records.items()})

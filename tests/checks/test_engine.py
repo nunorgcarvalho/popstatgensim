@@ -106,7 +106,7 @@ class Fake:
         out, errors = [], []
         for spec in studies:
             sid = digest(spec)
-            rng = np.random.default_rng(spec["population"]["seed"] % (2 ** 32))
+            rng = np.random.default_rng(spec["population"]["seed"]["value"] % (2 ** 32))
             for m in spec["measurements"]:
                 text = qformat(m["quantity"])
                 self.seen.append((text, m["on"]))
