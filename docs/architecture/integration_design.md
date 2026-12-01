@@ -989,3 +989,280 @@ self-contained JSON file (`schema: psgs.plan/1`):
 
 Everything downstream reads only this file: the psgs engine, the pathMgr evaluator and the
 report. Neither pathMgr nor the report parses LaTeX or YAML or recomputes scope.
+
+## 6. simmgr's job graph **[contract]**
+
+simmgr today has two pipelines that share only helpers: a registry of flat runs with Slurm
+packing and no notion of reuse, and a local two-stage runner with reuse and no Slurm (simmgr
+inventory, section 0). The rewrite on branch `v2` has one model: **a registry of nodes and
+edges**, with the existing packing layer working on whatever nodes are ready.
+
+### 6.1 Three hierarchies, kept apart
+
+The user's "hierarchical system of chaining and grouping" is three different things in the
+current code. The design names them and keeps all three:
+
+| hierarchy | levels | what it is for |
+|---|---|---|
+| **collections** | project → sheet → set → nested sets → study | organizing and selecting: names, status roll-ups, reports |
+| **the graph** | node → its parent nodes | data dependency and sharing: what must exist before what |
+| **packing** | attempt → group → array task → array | resources: many short nodes in few Slurm allocations |
+
+Node kinds are defined by the tool. For psgs:
+
+| kind | spec | parents | artifact | cost |
+|---|---|---|---|---|
+| `population` | the complete population spec, with the traits that drive mating | none | `pop.save()` directory (arrays and a manifest, no pickle) | heavy |
+| `traits` | traits that do not drive mating, with an effect-draw key | population | trait values and the realized architecture of the added traits | light |
+| `cohort` | a cohort spec | population or traits; another cohort | member indices | light |
+| `records` | one GRM, set of summary statistics, LD Scores or LD blocks | cohort | the record's `.npz` | medium to heavy |
+| `measure` | a batch of light quantity requests | cohort | measurement records | light |
+| `estimate` | one heavy quantity (an estimator) | cohort, records | measurement records | heavy |
+| `export` | bundle options | cohort | `export_bundle` directory with `bundle.json` | medium |
+
+- **Sharing is content addressing.** Two studies with the same complete population spec have
+  the same population node; ten estimators on one cohort are ten `estimate` nodes with one
+  `cohort` parent; two of them using the same GRM share one `records` node. Nothing has to be
+  declared shared.
+- **The `traits` level** generalizes today's "trait runs over a population": psgs already
+  guarantees that a trait added after the fact has the values it would have had at
+  construction when it does not drive mating. psgs's `plan` therefore moves such traits out of
+  the population node automatically, so many architectures, or many effect draws on fixed
+  genomes (inventory gap G11), reuse one simulated history.
+- **Heavy kinds run one node per job**, declared by the kind (`packing: one_per_job`). That is
+  the officially supported form of "apply different estimators to the same population and
+  sample, in parallel across Slurm jobs".
+- The graph model allows a node with many parents (a fan-in). The first version does not use
+  one: judging checks across replicates is cheap and happens in psgs from exported records
+  (section 6.6).
+
+### 6.2 The tool protocol: what a simulator-like tool implements
+
+simmgr knows a tool only through this interface, named in the sheet as `module:object` and
+matched structurally (the tool does not import simmgr):
+
+```python
+class Tool(Protocol):
+    name: str
+    def kinds(self) -> dict[str, KindInfo]: ...
+        # KindInfo(schema, behavior, cost="light"|"heavy", packing="group"|"one_per_job",
+        #          replicate_path=<where a replicate index goes in the spec, or None>)
+    def complete(self, study: dict) -> dict: ...
+        # validate and fill every default; idempotent (section 2.3)
+    def plan(self, study: dict) -> list[NodeRequest]: ...
+        # NodeRequest(local_name, kind, spec, inputs={input_name: local_name})
+    def run(self, kind: str, spec: dict, inputs: dict[str, Artifact], out: Path,
+            ctx: RunContext) -> None: ...
+        # write the artifact into `out`; report through ctx.event(...)
+    def load(self, kind: str, artifact: Artifact) -> object: ...          # optional
+    def features(self, kind: str, spec: dict) -> dict[str, float]: ...    # optional
+```
+
+- simmgr owns identity (section 2.4), the registry, scheduling, attempts, logs and the
+  completion marker. The tool owns the meaning of specs and the content of artifacts.
+- An **artifact** is a directory. simmgr writes `artifact.json` into it last, atomically,
+  after `run` returns: kind, node id, digest of the spec, the tool's version description, the
+  files with their sizes and digests, and a small `summary` the tool supplies. Its presence is
+  the definition of "complete", as the population store's marker is today.
+- `load` lets a worker keep a parent in memory between consecutive nodes of one group
+  (section 6.4). `features` gives the resource model its numeric inputs from the spec.
+- **`SubprocessTool`** ships with simmgr and implements the protocol for any command-line
+  program (`<cmd> complete`, `<cmd> plan`, `<cmd> run --kind K --spec F --input name=DIR --out
+  DIR`). A toy simulator that is not psgs lives in simmgr's tests and runs through it; that
+  test is the proof that simmgr is not tied to psgs.
+- psgs's implementation is `popstatgensim.integration.simmgr:tool`.
+
+### 6.3 Sheets
+
+```yaml
+schema: simmgr.sheet/1
+tool: popstatgensim.integration.simmgr:tool
+project_seed: 1
+base: {population: {...}, cohorts: {...}, measurements: [...]}     # a study spec, partial
+profiles: {toy: {...}, full: {...}}
+sets:
+  - name: am_strength
+    axes:
+      - product: {population.schedule[1].mating.assortment.r: [0.0, 0.3, 0.6]}
+    replicates: {population: 6}
+    sets:
+      - name: small_n
+        override: {population.founders.n: 1000}
+        replicates: {population: 20, cohort: 3}
+```
+
+- Expansion is generic: apply the profile, walk the sets (a nested set inherits and
+  overrides), take products and zips of axes, apply replicates. A replicate count is given per
+  kind and goes where the kind's `replicate_path` says (for a population, the seed's
+  `replicate`; for `traits`, the effect-draw key; for a cohort, the sampling key). Each result
+  is passed to `tool.complete`, then `tool.plan`.
+- The expansion is stored as an immutable file (`sheets/<id>/studies.jsonl`: collection path,
+  axis values, replicate indices, complete spec digest, node ids), which is what today's
+  manifest is. A sheet can be expanded again after the tool changes; nodes whose identity did
+  not change are reused.
+- Defaults live in exactly one place, the tool's `complete`. The five scattered sources of
+  defaults in today's simmgr (inventory section 1.4) go away, and the simulator script's own
+  fallbacks with them.
+
+### 6.4 Scheduling
+
+- **Readiness.** A node is `ready` when every parent has succeeded, `blocked` when a parent
+  has failed. Both are derived, like run status today.
+- **Waves.** `simmgr plan` selects ready nodes, predicts resources per kind, and packs them
+  with the existing algorithm (bucket by allocation, fill a group up to the time limit, split
+  arrays at the size limit). `simmgr submit` submits; `simmgr collect` reads logs, `sacct` and
+  completion markers and moves the frontier. `simmgr run --until-done` loops the three.
+- **Chaining ahead.** `--chain` submits later waves at once, each array depending on the
+  previous one with `--dependency=afterany`, and each task checks its parents' completion
+  markers when it starts, exiting as `blocked` if one is missing. `afterany` with a marker
+  check is used instead of `afterok` so that one failed population does not hold back the
+  descendants of the others. This is possible because resource features come from specs, so a
+  node can be planned before its parents exist.
+- **Affinity.** Within a group, nodes are ordered by their main parent, and the worker keeps a
+  small cache of loaded parents (`tool.load`). Thirty light `measure` nodes on one population
+  load it once.
+- **Exactly once.** A node has one identity and the controller is the registry's only writer,
+  so it never plans a node that has an active attempt. Workers still never write the registry.
+  As a guard against a second controller or a simultaneous local run, a worker claims
+  `nodes/<id>/` by creating a claim directory atomically before running and skips a node whose
+  artifact is already complete.
+- **Local execution.** `simmgr run --local --jobs N` executes the same graph in a process
+  pool with the same artifacts and registry. It replaces `run_local.py`.
+- **Retries and resources** stay as they are (attempts, retry policies, pilot sampling, the
+  runtime and memory regressions), with `kind` as a feature and one model per kind.
+
+### 6.5 The registry
+
+SQLite, written only by the controller, schema version 3, with one migration module:
+
+| table | holds |
+|---|---|
+| `nodes` | id, kind, tool, schema, behavior, status (derived), artifact path, summary |
+| `edges` | child, input name, parent |
+| `sheets`, `studies`, `study_nodes` | the sheet as written; one row per expanded study with its collection path, axis values and replicate indices; which nodes each study uses |
+| `attempts` | as today, keyed by node |
+| `plans` | as today |
+
+Complete specs are files (`nodes/<id>/spec.json`), next to the node's artifact and logs. One
+module defines the status vocabulary. Plan directories keep their TSV layout. The registry
+tables, the plan directories and the log layout are the surface the dashboard will read when
+that work resumes; they are documented and versioned for that reason.
+
+### 6.6 Results and selection
+
+- `measure` and `estimate` nodes write measurement records (section 3.5).
+  `simmgr export-results --sheet S [--where ...] -o results.jsonl` writes every record joined
+  with its study's collection path, axis values, replicate indices and node ids. This file is
+  what `check judge` reads and what any other analysis loads.
+- Selection understands the three hierarchies: `kind=estimate`, `set=am_strength/small_n`,
+  `params.population.founders.n >= 2000`, `status=failed_oom`, `descendants-of=<node>`,
+  `ancestors-of=<node>`, combined with `and`, `or`, `not`.
+- `export` nodes replace `generation_manifest.py`: a downstream tool reads the listing of
+  `export` artifacts and each one's `bundle.json`. Sample identifiers come from psgs's bundle,
+  never from simmgr.
+
+### 6.7 What is kept, replaced and removed in simmgr
+
+| kept | replaced | removed |
+|---|---|---|
+| content-addressed explicit specs; run and attempt separation; controller-only writes; plan directories; group and array packing; resource modeling; completion marker and atomic writes; JSONL events; failure classification | flat `runs` by `nodes` and `edges`; manifests by sheet expansions; the population store by a store for any kind; two spec dialects by one sheet format; the argv-and-file-name contract by the tool protocol | `run_local.py`, `generation_manifest.py`, pickled populations, simmgr-made sample lists and aliases, the alpha-API demos, `mini_yaml` (PyYAML becomes a declared dependency), duplicated `sbatch` construction |
+
+The five open questions of the simmgr inventory, answered: (1) the unit is a node with a kind
+and parents, and artifacts are a property of nodes, not a second store; (2) "ready" is the
+completion marker, learned by the controller, and exactly-once comes from identity plus the
+single writer plus a claim; (3) identity covers the complete spec, and the sheet as written is
+stored beside it; (4) packing operates on the ready frontier per kind, with affinity for
+in-memory sharing; (5) SQLite and plan TSVs stay, and artifact manifests carry what the tool
+knows.
+
+## 7. The pathMgr adapter and its limits
+
+New module `pathmgr.genetics.statements` on branch `integration`, with a command line
+(`python -m pathmgr check plan.json -o results.jsonl`). It reads the compiled plan, evaluates
+every claim that lists `symbolic` among its methods, and writes result records
+(section 4.6) with `method: symbolic`. Nothing is added to `pathmgr.core`, and no data input is
+added anywhere, which keeps pathMgr's stated scope boundary.
+
+**Path-model scenarios.** A claim's symbolic check runs on a scenario of kind `path_model` in
+`scenarios.yaml`:
+
+```yaml
+am_first_generation:
+  kind: path_model
+  family: g_level            # g_level | allele_motif | text
+  stage: unrolled            # unrolled from a random-mating base | equilibrium
+  pedigree: {relation: parent_offspring}     # or {figure: step_sib}
+  mating: {copath: {on: y, correlation: rho_y}}
+  generations: 1
+```
+
+The spec says which of pathMgr's builders to use and with what. `stage` is explicit because
+the unrolled and the equilibrium builders differ by design. `family: text` names a `.pmg` file
+beside the translation for a model the builders do not cover.
+
+**Assumptions on a path model.** A path-model spec is a spec, so the structural predicates of
+section 4.2 apply to it unchanged: an assumption entry may carry a predicate for path models
+(`Primary-AM` holds when `mating.copath.on` is `y`; `Random-mating` when there is no co-path),
+or the marker `assumed`, meaning pathMgr's model takes it as given and cannot test it. The
+compile step evaluates these predicates, so pathMgr receives each claim with the status of
+every assumption in force already attached.
+
+**Evaluating a claim.** Build the model from the scenario; map each symbol through its
+`pathmgr` binding (a declared symbol, or a node, with moment operators becoming
+`engine.cov`, `var`, `corr` between nodes); convert both expression trees to sympy with the
+model's own symbol objects; decide by simplifying the difference in the basis the scenario
+declares.
+
+| outcome | verdict |
+|---|---|
+| the difference simplifies to zero | `holds` (an identity, not evidence: reported as such) |
+| it does not | `violated`, with the difference attached, and the chain decomposition as explanation |
+| a `≈` claim | the exact difference is reported as the neglected term; a numeric comparison at the scenario's parameter values gives the verdict |
+| the claim is outside second moments, a symbol has no `pathmgr` binding, or an assumption in force is neither encoded nor assumed | `not_applicable`, with the reason |
+
+**Limits.** pathMgr computes exact second moments of linear structural models on one given
+pedigree. It cannot confirm: anything about finite populations or samples (drift, `N_e`, the
+variance of a statistic); IBD and coalescence probabilities, which the document's figure
+script checks by enumeration; statements about the distribution of effect sizes; conditional
+statements over genotypes (the two screening assumptions); counts over pedigrees; depth beyond
+about six generations symbolically (it falls back to numbers); inequalities. Of the 64
+checkable results in the psgw inventory, about 20 have a symbolic leg; the rest are
+`not_applicable` there, each with its reason, so the report is complete and not silently
+partial.
+
+**What it needs.** Relation names shared with psgs's registry (a canonical small pedigree per
+relation, extending `RELATIONSHIP_CLASSES`; the driver tests that every relation used in a
+plan resolves in both tools); a builder from a path-model spec; the expression-tree reader;
+the verdict record. The document's `figures/make_figures.py` keeps generating figures. Its
+assert-style checks can move into claims over time, and only with the user's agreement, since
+it is the user's script (section 11, U4).
+
+## 8. The verification report
+
+`python -m popstatgensim check report plan.json results/*.jsonl -o report/` reads the compiled
+plan and result records from any tool and writes `index.html` (one self-contained file),
+`report.md` (the summary, for logs and messages) and `results.json` (everything merged).
+
+- **Document order.** Items appear in the order of the `.tex`, under its section headings.
+  Nothing in the report is written by hand: every sentence comes from a record, plus the
+  `note:` fields of the translation.
+- **Top of the report.** What was checked (the `.tex` digest and commit, tool versions,
+  profile, replicate counts); coverage (boxes and labeled results translated, to do, skipped,
+  with reasons); counts by verdict and method; then, listed by name: every `discrepancy`, every
+  unexpected violation, every `inconclusive` result with the replicates it would need, and the
+  conventions in use with the decisions still open.
+- **An assumption card**: id, title and statement quoted from the document; its kind; where it
+  is in force ("from 1.1; revoked at 3.1"); what it justifies; then one row per scenario with
+  the structural verdict and its reason, the derived statistic in its tolerance band with a
+  small figure, and for a sensitivity check the sweep curve with the tripping point and margin.
+- **A claim card**: the equation as typeset in the document; one verdict per method
+  (simulation, symbolic, pedigree) side by side; left side, right side, deviation, standard
+  error and tolerance; the figure; the assumptions it rests on as chips colored by their
+  status in that scenario; the diagnosis in one sentence.
+- **Math** is the document's LaTeX rendered in the browser, with psgw's simple macros
+  (`\VAt`, `\rhogt`, ...) read from `macros.sty`. **Figures** are drawn from the `figure` data
+  of each record as inline SVG. Layout is one static template; the richer front end (and the
+  psgw HTML view) is deferred, and will read the same `results.json`.
+- **No individual-level data.** Measurement records hold only statistics over cohorts, pairs
+  or sites; `quantities.evaluate` reduces before anything leaves it. The report, the records
+  and anything quoted from them into logs are aggregate by construction.
