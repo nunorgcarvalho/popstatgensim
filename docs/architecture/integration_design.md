@@ -840,6 +840,7 @@ downstream approximations it justifies. A sensitivity check is therefore a sweep
 sensitivity:
   parameter: {population.founders.n: [250, 500, 1000, 2000, 5000, 20000]}   # or zip of several
   driver: "1/(2*N_e)"                # optional measured quantity for the horizontal axis
+  title: Founder count               # optional plain name, shown by the report and the dashboard labels
   replicates: 20
   targets: [Random-mates-unrelated.derived, eq:var-x, eq:additive-variance-effects]
 ```

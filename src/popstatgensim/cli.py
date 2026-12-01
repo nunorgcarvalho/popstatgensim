@@ -7,7 +7,7 @@
     python -m popstatgensim check sync DIR [--tex FILE] [--lock FILE] [--strict] [--json] [--accept]
     python -m popstatgensim check compile DIR [--tex FILE] -o plan.json [--commit SHA]
     python -m popstatgensim check plan plan.json [--profile toy] -o requirements.json [--labels labels.jsonl]
-    python -m popstatgensim check labels requirements.json -o labels.jsonl
+    python -m popstatgensim check labels requirements.json [--plan plan.json] -o labels.jsonl
     python -m popstatgensim check run plan.json [--profile toy] [--jobs N] --out DIR [--strict]
     python -m popstatgensim check judge plan.json --requirements R --measurements M... -o results.jsonl
     python -m popstatgensim check report plan.json results/*.jsonl -o report/ [--macros macros.sty]
@@ -31,8 +31,8 @@ else), the only way the lock is written. ``check compile`` writes the compiled p
 ``psgs.requirements/1``: the plan's digest and, per study, its complete spec, its digest and the
 roles it serves: scenario, replicate and sweep value).
 ``check plan --labels FILE`` also writes the labels of those studies for the simmgr dashboard
-(`checks.sidecars`, ``simmgr.labels/1``: scenario, replicate and sweep from each study's roles, matched by
-the study's digest); ``check labels`` does the same from a requirements file already written.
+(`checks.sidecars`, ``simmgr.labels/1``: scenario, replicate and sweep from each study's roles, and the
+scenario and sweep titles of the plan, matched by the study's digest); ``check labels`` does the same from a requirements file already written.
 ``check report`` writes the verification report (`checks.report`) from a plan and result records.
 ``check panel`` writes the verification panel for the dashboard (``simmgr.panel/1``) from a plan and result
 records (none: a plan not yet run); ``--report-href`` is where the report was written (a directory or a URL),
@@ -227,7 +227,7 @@ def _check_plan(args) -> int:
         from .checks.sidecars import label_rows, labels_text
 
         reqs = requirements_to_dict(eng.requirements(), args.profile, eng.plan_digest)
-        Path(args.labels).write_text(labels_text(label_rows(reqs)), encoding="utf-8")
+        Path(args.labels).write_text(labels_text(label_rows(reqs, eng.raw)), encoding="utf-8")
     return 0
 
 
@@ -240,7 +240,12 @@ def _check_labels(args) -> int:
         requirements_from_dict(req)               # the schema and the study entries, as `check judge` reads them
     except (EngineError, KeyError) as e:
         raise SpecError(f"{args.requirements}: {e}") from None
-    text = labels_text(label_rows(req))
+    plan = None
+    if args.plan:
+        plan = read_sheet(args.plan)
+        if plan.get("schema") != "psgs.plan/1":
+            raise SpecError(f"{args.plan}: not a compiled plan (psgs.plan/1)")
+    text = labels_text(label_rows(req, plan))
     if args.output in (None, "-"):
         sys.stdout.write(text)
     else:
@@ -362,6 +367,7 @@ def _add_check_engine_commands(cs) -> None:
     pl.set_defaults(func=_check_plan)
     lb = cs.add_parser("labels", help="write the dashboard labels (simmgr.labels/1) of a requirements file")
     lb.add_argument("requirements", help="requirements file (psgs.requirements/1), from `check plan`")
+    lb.add_argument("--plan", help="the compiled plan (psgs.plan/1): adds the scenario and sweep titles as labels")
     lb.add_argument("-o", "--output", help="output file (default: standard output)")
     lb.set_defaults(func=_check_labels)
     ru = cs.add_parser("run", help="plan, run with the local executor, and judge")

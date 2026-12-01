@@ -130,12 +130,14 @@ def table_html(rows: list, big: int = 12) -> str:
     return tbl
 
 
-def sweep_html(sw: Any) -> str:
+def sweep_html(sw: Any, title: str | None = None) -> str:
     if not isinstance(sw, dict):
         return ""
     out = []
     param = sw.get("parameter")
     head = []
+    if title:
+        head.append(f"sweep: <strong>{e(title)}</strong>")
     if isinstance(param, dict):
         head.append("swept: " + ", ".join(f"<code>{e(k)}</code> over {fv(v)}" for k, v in sorted(param.items())))
     if sw.get("driver"):
@@ -165,7 +167,7 @@ def sweep_html(sw: Any) -> str:
     return "".join(out)
 
 
-def panel(rec: dict, show_method: bool = True) -> str:
+def panel(rec: dict, show_method: bool = True, model: Model | None = None) -> str:
     """One result record as a block: verdict, numbers, reasons, figure, rows, messages."""
     head = [badge(rec.get("verdict")), tag(rec.get("check"), "check")]
     if show_method:
@@ -214,7 +216,7 @@ def panel(rec: dict, show_method: bool = True) -> str:
     svg = figure_svg(rec.get("figure"), fitted_slope(rec), MAX_POINTS)
     if svg:
         parts.append(f'<div class="figwrap">{svg}</div>')
-    parts.append(sweep_html(rec.get("sweep")))
+    parts.append(sweep_html(rec.get("sweep"), model.sweep_title(rec) if model is not None else None))
     parts.append(table_html(rec.get("table") or []))
     msgs = [m for m in (rec.get("messages") or []) if isinstance(m, str)]
     if msgs:
@@ -257,11 +259,18 @@ def chips(model: Model, rec: dict) -> str:
     return "".join(out)
 
 
+def scenario_name(model: Model, sc: Any) -> str:
+    """A scenario by its title, with its id beside it in code; the id alone when it has no title."""
+    t = model.scenario_title(sc)
+    return (f'<strong class="stitle">{e(t)}</strong> ' if t else "") + f"<code>{e(sc)}</code>"
+
+
 def scenario_title(model: Model, sc: str | None) -> str:
     if sc is None:
         return '<h4 class="scen">(no scenario)</h4>'
     desc = ((model.plan.get("scenarios") or {}).get(sc) or {}).get("description")
-    return f'<h4 class="scen"><code>{e(sc)}</code>' + (f' <span class="desc">{e(desc)}</span>' if desc else "") + "</h4>"
+    return (f'<h4 class="scen">{scenario_name(model, sc)}'
+            + (f' <span class="desc">{e(desc)}</span>' if desc else "") + "</h4>")
 
 
 def scope_html(model: Model, it: dict) -> str:
@@ -346,14 +355,14 @@ def item_card(model: Model, it: dict) -> str:
             out.append(f'<div class="methods n{min(len(methods), 4)}">')
             for m in methods:
                 out.append(f'<div class="mcol"><div class="mhead">{e(m)}</div>'
-                           + "".join(panel(r, show_method=False) for r in group if str(r.get("method")) == m)
+                           + "".join(panel(r, show_method=False, model=model) for r in group if str(r.get("method")) == m)
                            + "</div>")
             out.append("</div>")
             first = next((r for r in group if r.get("in_force") or r.get("rests_on")), None)
             if first is not None:
                 out.append(f'<div class="chips">{chips(model, first)}</div>')
         else:
-            out.append('<div class="panels">' + "".join(panel(r) for r in group) + "</div>")
+            out.append('<div class="panels">' + "".join(panel(r, model=model) for r in group) + "</div>")
         out.append("</section>")
     out.append("</article>")
     return "".join(out)
@@ -366,7 +375,7 @@ def outside_card(model: Model, key: tuple[str, str]) -> str:
            f"<h3><code>{e(key[1])}</code></h3></header>"]
     for sc in model.scenarios_of(recs):
         out.append(f'<section class="scenario">{scenario_title(model, sc)}<div class="panels">'
-                   + "".join(panel(r) for r in recs if r.get("scenario") == sc) + "</div></section>")
+                   + "".join(panel(r, model=model) for r in recs if r.get("scenario") == sc) + "</div></section>")
     out.append("</article>")
     return "".join(out)
 
@@ -419,7 +428,8 @@ def attention_html(model: Model) -> str:
             name = f'<a href="#{x["anchor"]}"><code>{e(x["id"])}</code></a>' if x["anchor"] else f'<code>{e(x["id"])}</code>'
             rel = f' {tag(x["relation"], "rel")}' if x.get("relation") else ""
             li.append(f'<li>{name} {tag(x["check"], "check")} {tag(x["method"], "method")}{rel} '
-                      f'<code>{e(x["scenario"] or "-")}</code> {badge(x["verdict"])}{need}{msg}</li>')
+                      f'{scenario_name(model, x["scenario"]) if x["scenario"] else "<code>-</code>"} '
+                      f'{badge(x["verdict"])}{need}{msg}</li>')
         out.append("<ul>" + "".join(li) + "</ul></div>")
     return "".join(out)
 
@@ -443,9 +453,9 @@ def scenarios_html(model: Model) -> str:
     rows = []
     for x in model.scenario_sizes():
         if x["profile"] is None:
-            rows.append(f"<tr><th><code>{e(x['scenario'])}</code></th><td colspan=\"5\">{e(x['kind'])}</td></tr>")
+            rows.append(f"<tr><th>{scenario_name(model, x['scenario'])}</th><td colspan=\"5\">{e(x['kind'])}</td></tr>")
             continue
-        rows.append(f"<tr><th><code>{e(x['scenario'])}</code></th><td>{e(x['profile'])}</td>"
+        rows.append(f"<tr><th>{scenario_name(model, x['scenario'])}</th><td>{e(x['profile'])}</td>"
                     f"<td>{fv(x['individuals'])}</td><td>{fv(x['sites'])}</td>"
                     f"<td>{fv(x['generations'])}</td><td>{e(replicates_text(x['replicates']))}</td></tr>")
     return ('<div class="scroll"><table class="counts"><thead><tr><th>scenario</th><th>profile</th>'

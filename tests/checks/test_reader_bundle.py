@@ -506,3 +506,16 @@ def test_the_bundle_carries_a_title_per_scenario(slice_run):
     b = bundle_of(plan, records_of(results))
     assert all(isinstance(s["title"], str) and s["title"] for s in b["scenarios"].values())
     assert validate(b, SCHEMA) == []
+
+
+def test_a_sweep_title_does_not_change_the_item_digest():
+    item = {"kind": "assumption", "label": "Large-Ne", "position": 5,
+            "checks": {"sensitivity": {"parameter": {"population.founders.n": [25, 50]}, "driver": "1/(2*N_e)"}}}
+    titled = json.loads(json.dumps(item))
+    titled["checks"]["sensitivity"]["title"] = "Founder count"
+    assert item_digest(titled) == item_digest(item)
+    titled["checks"]["sensitivity"]["driver"] = "1/N_e"                       # a real change still shows
+    assert item_digest(titled) != item_digest(item)
+    several = {**item, "checks": {"sensitivity": [dict(item["checks"]["sensitivity"], title="A"),
+                                                  dict(item["checks"]["sensitivity"], title="B")]}}
+    assert item_digest(several) == item_digest({**item, "checks": {"sensitivity": [item["checks"]["sensitivity"]] * 2}})

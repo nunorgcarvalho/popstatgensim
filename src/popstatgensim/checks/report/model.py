@@ -75,6 +75,33 @@ class Model:
         for k in self.outside:
             self.item_ids[k] = "item-x-" + slug(f"{k[0]}-{k[1]}")
 
+    # -- readable names -----------------------------------------------------------------------
+
+    def scenario_title(self, name: Any) -> str | None:
+        """The scenario's own ``title`` (``scenarios.yaml``), or None when it has none."""
+        t = ((self.plan.get("scenarios") or {}).get(name) or {}).get("title")
+        return t.strip() if isinstance(t, str) and t.strip() else None
+
+    def scenario_text(self, name: Any) -> str:
+        """``Title (id)`` for a scenario with a title, else its id; ``-`` for no scenario."""
+        if name is None:
+            return "-"
+        t = self.scenario_title(name)
+        return f"{t} ({name})" if t else str(name)
+
+    def sweep_title(self, rec: dict) -> str | None:
+        """The title of the sweep a sensitivity record ran (the ``title`` of its assumption's
+        sensitivity block), or None."""
+        sub = rec.get("subject") or {}
+        for it in self.items:
+            if it.get("kind") == sub.get("type") and it.get("label") == sub.get("id"):
+                blocks = (it.get("checks") or {}).get("sensitivity")
+                for b in (blocks if isinstance(blocks, list) else [blocks]):
+                    t = b.get("title") if isinstance(b, dict) else None
+                    if isinstance(t, str) and t.strip():
+                        return t.strip()
+        return None
+
     # -- grouping ----------------------------------------------------------------------------
 
     def records_of(self, kind: str, label: str) -> list[dict]:

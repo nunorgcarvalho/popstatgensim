@@ -219,3 +219,35 @@ def test_figures_are_drawn_or_skipped():
                                        "band": [0.1, 0.1], "confidence_z": 3, "verdict": ["holds", "violated"]}}
     assert figure_svg(band).count("<circle") == 2 and "v-violated" in figure_svg(band)
     assert figure_svg({"kind": "unknown", "data": {}}) == "" and figure_svg(None) == ""
+
+
+def test_tick_labels_are_cut_before_escaping():
+    # a multi-part label is a list; its quotes used to be escaped to `&#x27;` and then cut mid-entity
+    data = {"labels": [["mates", 0], ["it's a long label", "x"], "plain"], "deviation": [0.1, -0.2, 0.0],
+            "se": [0.05, 0.05, 0.05], "band": [0.1, 0.1, 0.1], "confidence_z": 3,
+            "verdict": ["holds", "violated", "holds"]}
+    svg = figure_svg({"kind": "forest", "data": data})
+    ticks = re.findall(r'<text class="tk"[^>]*text-anchor="middle">(.*?)</text>', svg)
+    assert len(ticks) == 3
+    shown = [re.sub(r"<title>.*?</title>", "", t) for t in ticks]
+    assert shown[0] == "mates, 0" and shown[2] == "plain"
+    assert shown[1] == "it&#x27;s a lo…"                         # ten characters, the last an ellipsis
+    assert "&#<" not in svg and "&#x2<" not in svg and "['" not in svg  # no half-cut entity or list repr
+    assert "<title>it&#x27;s a long label, x</title>" in ticks[1]      # the full label is the tooltip
+
+
+def test_the_report_names_scenarios_by_title_with_the_id_beside(slice_run, tmp_path):
+    out, plan, results = slice_run
+    p = json.loads(json.dumps(plan))
+    p["scenarios"]["rm"]["title"] = "Random mating"
+    for it in p["items"]:
+        if it.get("label") == "Large-Ne":
+            it["checks"]["sensitivity"]["title"] = "Founder count"
+    (tmp_path / "plan.json").write_text(json.dumps(p))
+    assert cli.main(["check", "report", str(tmp_path / "plan.json"), str(results), "-o", str(tmp_path / "r")]) == 0
+    html = (tmp_path / "r" / "index.html").read_text()
+    assert '<strong class="stitle">Random mating</strong> <code>rm</code>' in html
+    assert "<code>am_from_rm</code>" in html and 'class="stitle">Assortative' not in html   # untitled: the id alone
+    assert "sweep: <strong>Founder count</strong>" in html
+    md = (tmp_path / "r" / "report.md").read_text()
+    assert "| Random mating (rm) |" in md and "| am_from_rm |" in md
