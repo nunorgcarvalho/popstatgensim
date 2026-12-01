@@ -19,7 +19,7 @@ MEAS = {
 RESULT = {
     "schema": "psgs.check_result/1", "subject": {"type": "claim", "id": "eq:rhog-t"},
     "check": "derived", "method": "simulation", "scenario": "am_from_rm", "profile": "full",
-    "verdict": "holds", "flags": ["nonzero_deviation"], "diagnosis": "confirmed",
+    "relation": "=", "min": None, "verdict": "holds", "flags": ["nonzero_deviation"], "diagnosis": "confirmed",
     "lhs": 0.2391, "rhs": 0.2402, "deviation": -0.0011, "se": 0.0003, "z": -3.7,
     "tolerance": {"abs": 0.005}, "band": 0.005, "confidence_z": 3.0,
     "quantile": 5.5, "df": 5, "se_within": 0.0004, "replicates": 6,

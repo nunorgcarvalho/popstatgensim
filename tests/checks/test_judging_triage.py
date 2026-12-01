@@ -163,3 +163,61 @@ def test_sides_indexed_by_letters_with_nothing_in_common_are_an_error():
     with pytest.raises(E._Verdict) as e:
         E._stack([lhs], [rhs], None)
     assert e.value.verdict == "error" and "no index in common" in e.value.reason
+
+
+# -- the relation in the record (items 1 and 7) ----------------------------------------------------
+
+def scalar_world(values):
+    """Each request text -> a value (with a small spread across replicates)."""
+    def fn(text, on, spec, rng):
+        v = values[text]
+        return {"value": v + rng.normal(0, 1e-3), "se": 0.001, "se_method": "analytic"}
+    return fn
+
+
+@pytest.mark.parametrize("relation,rhs,lhs,verdict", [
+    (">", 1.0, 68.3, "holds"),        # Large-Me: M_e > 1, deviation 67.3
+    ("<", 1.0, 0.28, "holds"),        # Moderate-AM: rho_g < 1, deviation -0.72
+    ("!=", 0.0, 0.49, "holds"),       # Primary-AM: rho_y != 0, deviation 0.49
+    (">", 1.0, 0.5, "violated"),      # and a wrong right side flips each (D-0022)
+    ("<", 0.1, 0.28, "violated"),
+    ("!=", 0.0, 0.0, "violated"),
+])
+def test_an_inequality_records_its_relation_and_min_and_no_band(relation, rhs, lhs, verdict):
+    c = claim("ineq", 1, S("rho_y"), ex.Num(rhs), relation=relation)
+    _, res, _ = run(plan([c]), scalar_world({"corr(y[i], y[j]; pairs=mates)": lhs}))
+    rec = result(res, "ineq")
+    assert rec.verdict.value == verdict
+    assert rec.relation == relation and rec.min == 0.0
+    assert rec.band is None and all(r.get("band") is None for r in rec.table)
+    # < and > apply no tolerance; != keeps the band inside which the difference is negligible
+    assert (rec.tolerance is None) == (relation != "!=")
+    d = rec.to_dict()
+    assert d["relation"] == relation and d["band"] is None
+    assert CheckResult.from_dict(d).relation == relation
+
+
+def test_an_equality_records_its_relation_and_its_band_and_no_min():
+    c = claim("eq", 1, S("V_A"), ex.Num(0.5))
+    _, res, _ = run(plan([c]), scalar_world({"var(g)": 0.5}))
+    rec = result(res, "eq")
+    assert rec.relation == "=" and rec.min is None and rec.band == pytest.approx(0.01)
+
+
+def test_an_inequality_with_a_margin_records_it():
+    c = claim("m", 1, S("V_A"), ex.Num(0.0), relation=">", options={"min": 0.2})
+    _, res, _ = run(plan([c]), scalar_world({"var(g)": 0.5}))
+    rec = result(res, "m")
+    assert rec.verdict.value == "holds" and rec.min == 0.2
+    _, res, _ = run(plan([c]), scalar_world({"var(g)": 0.15}))
+    assert result(res, "m").verdict.value == "violated"
+
+
+def test_the_report_prints_the_relation_of_every_result():
+    from popstatgensim.checks.report import build_report
+
+    c = claim("ineq", 1, S("rho_y"), ex.Num(0.0), relation="!=")
+    p = plan([c])
+    _, res, _ = run(p, scalar_world({"corr(y[i], y[j]; pairs=mates)": 0.49}))
+    files = build_report(p, [r.to_dict() for r in res])
+    assert "<dt>relation</dt><dd>left != right</dd>" in files["index.html"]

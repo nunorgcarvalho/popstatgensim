@@ -48,7 +48,8 @@ def render_markdown(model: Model, title: str = "Verification report") -> str:
         if not lst:
             out.append("none")
         for x in lst:
-            line = f"- `{x['id']}` [{x['check']}, {x['method']}, {x['scenario'] or '-'}]: {x['verdict']}"
+            rel = f", {x['relation']}" if x.get("relation") else ""
+            line = f"- `{x['id']}` [{x['check']}, {x['method']}{rel}, {x['scenario'] or '-'}]: {x['verdict']}"
             if key == "inconclusive":
                 line += (f", needs {_v(x['replicates_needed'])} replicates" if x["replicates_needed"] is not None
                          else ", replicates needed not stated")

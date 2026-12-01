@@ -600,7 +600,7 @@ class Engine:
             if c.kind == "qualitative":
                 self.records_fixed.append(CheckResult(
                     {"type": "claim", "id": c.id}, "derived", "simulation", "not_applicable",
-                    reason="a qualitative claim is not checkable until it is given an operational form"))
+                    relation=c.relation, reason="a qualitative claim is not checkable until it is given an operational form"))
                 continue
             methods = [m for m in c.methods if m in ("simulation", "self")]
             if methods:
@@ -608,7 +608,7 @@ class Engine:
                 if not sims:
                     self.records_fixed.append(CheckResult(
                         {"type": "claim", "id": c.id}, "derived", methods[0], "not_applicable",
-                        reason="the claim lists no simulation scenario"))
+                        relation=c.relation, reason="the claim lists no simulation scenario"))
                 for s in sims:
                     chk = self._claim_check(c, "self" if "self" in methods else "simulation", s)
                     self.claim_runs.append((chk, s))
@@ -623,7 +623,7 @@ class Engine:
                     if self.plan.scenarios.get(s) is not None and self.plan.scenarios[s].kind == "pedigree":
                         self.records_fixed.append(CheckResult(
                             {"type": "claim", "id": c.id}, "derived", "pedigree", "not_run",
-                            scenario=s, messages=["exact evaluation on a figure pedigree waits for "
+                            scenario=s, relation=c.relation, messages=["exact evaluation on a figure pedigree waits for "
                                                   "quantities to build a pedigree from its spec (Q4)"]))
         for a in self.plan.assumptions:
             if a.status != "active" or a.excluded:
@@ -2489,15 +2489,31 @@ class Engine:
         msgs = list(res.get("messages") or [])
         if v in ("error", "not_run") and res.get("reason"):
             msgs.insert(0, res["reason"])
+        # design 4.6: the relation judged, and for a sign or inequality claim its margin `min` and
+        # no band (a deviation of 0.49 under != is not a failed equality); `<` and `>` apply no
+        # tolerance at all
+        ineq = chk.relation in J.INEQUALITIES
+        tolerance = dict(chk.tolerance) if chk.tolerance and chk.relation != "<" \
+            and chk.relation != ">" else None
+        figure = res.get("figure")
+        rows = [dict(r) for r in res.get("rows") or []]
+        if ineq:
+            if isinstance(figure, Mapping) and isinstance(figure.get("data"), Mapping) \
+                    and "band" in figure["data"]:
+                figure = {**figure, "data": {**figure["data"], "band": None}}
+            for r in rows:
+                if "band" in r:
+                    r["band"] = None
         return CheckResult(
             dict(chk.subject), kind, chk.method, v, scenario=scenario, profile=self.profile,
+            relation=chk.relation, min=float(chk.options.get("min", 0.0)) if ineq else None,
             flags=list(res.get("flags") or []), lhs=res.get("lhs"), rhs=res.get("rhs"),
             deviation=res.get("deviation"), se=res.get("se"), z=res.get("z"),
-            tolerance=dict(chk.tolerance) if chk.tolerance else None, band=res.get("band"),
+            tolerance=tolerance, band=None if ineq else res.get("band"),
             confidence_z=res.get("confidence_z"), quantile=res.get("quantile"), df=res.get("df"),
             se_within=res.get("se_within"), replicates=res.get("replicates"),
             replicates_needed=res.get("replicates_needed"), error_scale=res.get("error_scale"),
-            table=[dict(r) for r in res.get("rows") or []], figure=res.get("figure"),
+            table=rows, figure=figure,
             messages=msgs, reason=reason,
             provenance={"studies": list(res.get("studies") or []), "tool": _tool(),
                         "check": chk.key})

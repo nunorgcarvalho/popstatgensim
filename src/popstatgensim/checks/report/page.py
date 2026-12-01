@@ -82,6 +82,19 @@ def tolerance_text(t: Any) -> str:
     return ", ".join(parts)
 
 
+def relation_text(relation: Any, minimum: Any = None) -> str | None:
+    """The relation a result judged, as people read it: ``left = right``, ``left > right + min``
+    (design 4.6: a sign or inequality claim is judged against ``min``, not a band)."""
+    if not relation:
+        return None
+    r = str(relation)
+    if r in (">", "<", "!=") and minimum:
+        m = fv(minimum)
+        return {">": f"left - right > {m}", "<": f"left - right < -{m}",
+                "!=": f"|left - right| > {m}"}[r]
+    return f"left {r} right"
+
+
 def badge(verdict: Any) -> str:
     v = str(verdict)
     cls = v if v.isidentifier() else "none"
@@ -179,10 +192,12 @@ def panel(rec: dict, show_method: bool = True) -> str:
             else:
                 li.append(f"<li>{e(b)}</li>")
         parts.append(f'<ul class="because">{"".join(li)}</ul>')
-    nums = [("left", rec.get("lhs")), ("right", rec.get("rhs")), ("deviation", rec.get("deviation")),
+    rel = rec.get("relation")
+    nums = [("relation", relation_text(rel, rec.get("min"))),
+            ("left", rec.get("lhs")), ("right", rec.get("rhs")), ("deviation", rec.get("deviation")),
             ("SE", rec.get("se")), ("SE within run", rec.get("se_within")), ("z", rec.get("z")), ("band", rec.get("band")),
             ("replicates", rec.get("replicates")), ("error scale", rec.get("error_scale"))]
-    cells = [f"<dt>{k}</dt><dd>{fv(v)}</dd>" for k, v in nums if v is not None]
+    cells = [f"<dt>{k}</dt><dd>{e(v) if isinstance(v, str) else fv(v)}</dd>" for k, v in nums if v is not None]
     if rec.get("tolerance"):
         cells.append(f"<dt>tolerance</dt><dd>{tolerance_text(rec['tolerance'])}</dd>")
     if rec.get("confidence_z") is not None:
@@ -387,7 +402,8 @@ def attention_html(model: Model) -> str:
                         if x["replicates_needed"] is not None else ' <span class="meta">replicates needed not stated</span>')
             msg = f' <span class="meta">{e(x["message"])}</span>' if x["message"] and key != "inconclusive" else ""
             name = f'<a href="#{x["anchor"]}"><code>{e(x["id"])}</code></a>' if x["anchor"] else f'<code>{e(x["id"])}</code>'
-            li.append(f'<li>{name} {tag(x["check"], "check")} {tag(x["method"], "method")} '
+            rel = f' {tag(x["relation"], "rel")}' if x.get("relation") else ""
+            li.append(f'<li>{name} {tag(x["check"], "check")} {tag(x["method"], "method")}{rel} '
                       f'<code>{e(x["scenario"] or "-")}</code> {badge(x["verdict"])}{need}{msg}</li>')
         out.append("<ul>" + "".join(li) + "</ul></div>")
     return "".join(out)

@@ -135,7 +135,8 @@ class Model:
         for r in sorted(self.records, key=self._doc_key):
             entry = {
                 "type": r["subject"]["type"], "id": r["subject"]["id"], "check": r.get("check"),
-                "method": r.get("method"), "scenario": r.get("scenario"), "verdict": r.get("verdict"),
+                "method": r.get("method"), "relation": r.get("relation"), "scenario": r.get("scenario"),
+                "verdict": r.get("verdict"),
                 "replicates": r.get("replicates"), "replicates_needed": r.get("replicates_needed"),
                 "message": next((m for m in (r.get("messages") or []) if isinstance(m, str)), None),
                 "anchor": self.item_ids.get((r["subject"]["type"], r["subject"]["id"])),
