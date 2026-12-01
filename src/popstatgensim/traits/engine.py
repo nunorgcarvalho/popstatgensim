@@ -599,7 +599,8 @@ class RealizedArchitecture:
 
     # --- growing ------------------------------------------------------------------------------
 
-    def add_trait(self, trait, correlations=(), *, map, founders, streams, draw_key=None) -> None:
+    def add_trait(self, trait, correlations=(), *, map, founders, streams, draw_key=None,
+                  prior_keys=None) -> None:
         """Add a trait to the realized architecture, in place (``Population.add_trait``).
 
         The new trait is appended last (it may read every existing trait); ``correlations``
@@ -611,6 +612,10 @@ class RealizedArchitecture:
         ``draw_key`` (an int >= 0, default None) keys the new trait's effect and field draws:
         the same trait added with two keys has two independent draws of its effects on the same
         genomes. None is the unkeyed stream, the draw the trait would have had at construction.
+
+        ``prior_keys`` maps the names of traits added earlier to the keys they were drawn with: the
+        whole architecture is realized again, and an earlier trait keeps its effects only when it
+        is drawn with its own key again.
         """
         from .architecture import Correlation, Trait
 
@@ -628,8 +633,10 @@ class RealizedArchitecture:
                                      "only correlate its own components")
         spec = Architecture(traits=self.spec.traits + (trait,),
                             correlations=self.spec.correlations + cors)
-        new = realize(spec, map, founders, streams, coords=self.coords,
-                      draw_keys=None if draw_key is None else {trait.name: draw_key})
+        keys = {k: v for k, v in (prior_keys or {}).items() if v is not None}
+        if draw_key is not None:
+            keys[trait.name] = draw_key
+        new = realize(spec, map, founders, streams, coords=self.coords, draw_keys=keys or None)
         for lab, (sites, b) in self._effects.items():
             s2, b2 = new._effects[lab]
             if not (np.array_equal(sites, s2) and np.array_equal(b, b2)):

@@ -659,6 +659,11 @@ class Population:
 
     # -- traits after the fact ------------------------------------------------------------------
 
+    def _prior_draw_keys(self) -> dict:
+        """The draw keys of the traits added after the run (the architecture is realized again
+        whenever a trait is added, and each earlier trait must be drawn with its own key)."""
+        return {a["trait"]["name"]: a.get("draw_key") for a in self.added_traits}
+
     def add_trait(self, name: str, *components, link=None, correlate=(),
                   draw_key: int | None = None) -> "Population":
         """Add a trait to a population that has already run; returns ``self``.
@@ -688,7 +693,7 @@ class Population:
                                      or draw_key < 0):
             raise ValueError(f"draw_key must be an int >= 0 or None, got {draw_key!r}")
         self.architecture.add_trait(trait, cors, map=self.map, founders=self.founders,
-                                    streams=self.streams,
+                                    streams=self.streams, prior_keys=self._prior_draw_keys(),
                                     draw_key=None if draw_key is None else int(draw_key))
         parental = any(isinstance(c, GeneticComponent) and c.needs_parents for c in trait.components)
         done, skipped = [], []
