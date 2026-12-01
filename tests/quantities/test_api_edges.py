@@ -199,3 +199,49 @@ def test_redraw_founders_by_the_study_draw_index():
         base.redraw_founders(1, draw=1)
     with pytest.raises(ValueError, match="draw must be"):
         base.redraw_founders(draw=-1)
+
+
+# -- 7. max and min have no standard error: null, with se_method none ---------------------------------
+
+def test_max_and_min_have_a_null_se(pop):
+    import json
+
+    cohort = pop.cohort(generations=[0, 1, 2, 3])
+    for req in ("max(y)", "min(y)", "max(abs(y[i] - y[j]); pairs=full_siblings)",
+                "max(y; by=generation)"):
+        m = Q.measure(pop, req, cohort)
+        assert m.se_method == "none" or set(m.se_method) == {"none"}
+        assert m.se is None or all(x is None for x in m.se), req
+        d = json.loads(json.dumps(m.to_dict()))
+        assert d["se"] is None or all(x is None for x in d["se"])
+        assert Q.measure(pop, req, cohort).value is not None
+    # a statistic that has one keeps it
+    assert Q.measure(pop, "mean(y)", cohort).se > 0
+
+
+# -- 8. run_study runs the study's exports ------------------------------------------------------
+
+def test_run_study_runs_the_exports(tmp_path):
+    import json
+
+    from popstatgensim.study import run_study
+    from helpers.study_sheets import traited
+
+    sheet = traited()
+    sheet["exports"] = [{"cohort": "latest", "traits": ["y"], "options": {"genotype_format": "bed"}},
+                        {"cohort": "sample", "options": {"genotype_format": "bed", "by_chromosome": False}}]
+    # not asked for a place: nothing is written, and the result says so
+    res = run_study(sheet)
+    assert res.exports == []
+    # given a place, each export is a bundle in its own directory, in the spec's order
+    res = run_study(sheet, exports_to=tmp_path / "x")
+    assert len(res.exports) == 2
+    for i in range(2):
+        assert (tmp_path / "x" / f"export_{i}" / "bundle.json").is_file()
+    assert json.loads((tmp_path / "x" / "export_0" / "bundle.json").read_text()) == res.exports[0]
+    # write() runs them into the study directory
+    out = run_study(sheet).write(tmp_path / "study", population=False)
+    assert (out / "exports" / "export_1" / "bundle.json").is_file()
+    # a study with no exports writes none
+    plain = traited()
+    assert run_study(plain, exports_to=tmp_path / "y").exports == [] and not (tmp_path / "y").exists()

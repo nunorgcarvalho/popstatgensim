@@ -54,7 +54,7 @@ def test_max_min_rms_values_and_standard_errors(pop, cohort, dense):
     mx, mn, rms = (Q.measure(pop, f"{s}(g)", cohort) for s in ("max", "min", "rms"))
     assert mx.value == pytest.approx(g.max()) and mn.value == pytest.approx(g.min())
     assert rms.value == pytest.approx(np.sqrt(np.mean(g ** 2)))
-    assert mx.se_method == "none" and np.isnan(mx.se) and mn.se_method == "none"
+    assert mx.se_method == "none" and mx.se is None and mn.se_method == "none"
     assert rms.se_method == "analytic" and rms.se > 0
     # delta method on mean(z^2)
     sq = g ** 2

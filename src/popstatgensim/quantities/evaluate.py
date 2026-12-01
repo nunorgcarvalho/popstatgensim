@@ -82,6 +82,10 @@ def _no_units(e: Estimate) -> Estimate:
     return e
 
 
+def _is_nan(x) -> bool:
+    return isinstance(x, float) and math.isnan(x)
+
+
 def _undefined_slope(e: Estimate) -> Estimate:
     """A coefficient of a ``slope`` that is undefined with units present (a regressor without
     variance, collinear regressors, a response with no finite value) is value null, with the unit
@@ -432,6 +436,9 @@ def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool) -> 
     levels = (["generation"] if gen_level else []) + (results[0][1].levels if results else [])
     rows = [((g,) if gen_level else ()) + lab for g, r in results for lab, _ in r.rows]
     ests = [e for _, r in results for _, e in r.rows]
+    # no standard error is null, not NaN: a NaN se would read as a computed but undefined one
+    ests = [Estimate(e.value, None, e.se_method, e.n_units, e.n_groups)
+            if e.se_method == "none" and e.se is not None and _is_nan(e.se) else e for e in ests]
     if q.get("stat") == "slope":
         ests = [_undefined_slope(e) for e in ests]
     pooled = [r.pairs_by_relation for _, r in results if r.pairs_by_relation is not None]

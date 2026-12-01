@@ -11,7 +11,9 @@ With no cohort a request is measured at the latest generation (integration desig
 3.5), or at the generations of ``on: {generation: ...}``, which the quantity engine selects
 among every individual itself; ``requests`` is
 a list of the measurements' dicts (``id``, ``quantity``, ``on``, ``args``). It returns a list of
-measurement records, which `StudyResult.measurements` keeps in that order. An estimator
+measurement records, which `StudyResult.measurements` keeps in that order. The study's ``exports``
+(bundles of a cohort, ``io.export_bundle``) are run by `StudyResult.export`, which ``run_study``
+calls when given ``exports_to=<directory>`` and `StudyResult.write` calls into ``exports/``. An estimator
 measurement gives several records (one per estimate); the study's ``records:`` are shared
 between them through one `quantities.estimators.RecordStore`, and `StudyResult.records` keeps it.
 """
@@ -49,6 +51,9 @@ class StudyResult:
         The measurement records, grouped by cohort in order of first use.
     records : RecordStore, optional
         The records the estimators built (``save`` writes them as ``.npz`` files).
+    exports : list of dict
+        The manifests of the bundles the study's ``exports`` wrote, in the spec's order (empty
+        until `export` runs, which ``run_study(exports_to=...)`` and `write` do).
     """
 
     spec: dict
@@ -56,12 +61,28 @@ class StudyResult:
     cohorts: dict = field(default_factory=dict)
     measurements: list = field(default_factory=list)
     records: object = None
+    exports: list = field(default_factory=list)
+
+    def export(self, out, *, overwrite: bool = False) -> list:
+        """Run the study's ``exports`` (the same bundles of ``io.export_bundle`` the simmgr
+        ``export`` nodes write): export ``i`` of the spec goes to ``out/export_<i>/`` and its
+        manifest is returned (and kept in ``exports``). A study with no ``exports`` writes nothing."""
+        from ..io.bundle import export_bundle
+
+        out = Path(out)
+        self.exports = []
+        for i, e in enumerate(self.spec.get("exports") or ()):
+            self.exports.append(export_bundle(self.cohorts[e["cohort"]], out / f"export_{i}",
+                                              e.get("traits"), overwrite=overwrite,
+                                              **(e.get("options") or {})))
+        return self.exports
 
     def write(self, out, *, population: bool = True, overwrite: bool = False) -> Path:
         """Write the run to the directory ``out``: ``spec.json`` (the complete spec, canonical
         JSON), ``cohorts.npz`` (each cohort's global member indices), ``measurements.jsonl`` (one
         record per line), ``records/`` (the records the estimators built, as ``.npz``) and,
-        unless ``population=False``, ``population/`` (`Population.save`)."""
+        unless ``population=False``, ``population/`` (`Population.save`); a study with ``exports``
+        also gets its bundles in ``exports/export_<i>/`` (`export`)."""
         out = Path(out)
         if out.exists() and any(out.iterdir()) and not overwrite:
             raise FileExistsError(f"{out} is not empty; pass overwrite=True to replace the run")
@@ -74,6 +95,8 @@ class StudyResult:
                 fh.write(canonical_json(rec) + "\n")
         if self.records is not None and self.records.n_built:
             self.records.save(out / "records")
+        if self.spec.get("exports"):
+            self.export(out / "exports", overwrite=overwrite)
         if population:
             self.population.save(out / "population", overwrite=overwrite)
         return out
@@ -190,10 +213,14 @@ def _population(parsed: StudySpec):
     return pop
 
 
-def run_study(study: Mapping | StudySpec, *, measure: bool = True) -> StudyResult:
-    """Run a study (sheet or complete spec): population, cohorts, measurements.
+def run_study(study: Mapping | StudySpec, *, measure: bool = True,
+              exports_to: str | os.PathLike | None = None) -> StudyResult:
+    """Run a study (sheet or complete spec): population, cohorts, measurements, exports.
 
-    ``measure=False`` skips the measurements (population and cohorts only)."""
+    ``measure=False`` skips the measurements (population and cohorts only). The study's
+    ``exports`` write bundles, so they need a place: with ``exports_to=<directory>`` they run
+    there (`StudyResult.export`); without it they are not run here, and `StudyResult.export` or
+    `StudyResult.write` runs them later. (simmgr runs them as ``export`` nodes.)"""
     spec = complete(study)
     parsed = StudySpec.from_dict(spec)
     pop = _population(parsed)
@@ -202,5 +229,8 @@ def run_study(study: Mapping | StudySpec, *, measure: bool = True) -> StudyResul
 
     store = RecordStore(pop, cohorts, {k: v.to_dict() for k, v in parsed.records.items()})
     rows = _measure(pop, cohorts, parsed.measurements, store) if measure else []
-    return StudyResult(spec=spec, population=pop, cohorts=cohorts, measurements=rows,
-                       records=store)
+    result = StudyResult(spec=spec, population=pop, cohorts=cohorts, measurements=rows,
+                         records=store)
+    if exports_to is not None:
+        result.export(exports_to)
+    return result
