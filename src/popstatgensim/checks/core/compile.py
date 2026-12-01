@@ -65,7 +65,8 @@ assumption stays in force but no longer for pairs of those relations; see :mod:`
 when the entry has a ``structural`` or ``path_model`` check, else ``measured``), ``scope_as_of``, ``justifies``, ``expect``, and ``checks`` with ``structural`` (a predicate over
 a simulation spec, or a list of clauses ``{pairs: all | [relations], predicate: ...}``),
 ``path_model`` (the same over a path model; a predicate may be the string ``assumed``),
-``derived`` and ``sensitivity`` (passed through; the ``{expr: ...}`` sides of a derived check are
+``equilibrium: true`` (the entry declares equilibrium: the no-trend checks of a scenario's equilibrium
+window, design 4.5, are its derived checks, so its status follows them), ``derived`` and ``sensitivity`` (passed through; the ``{expr: ...}`` sides of a derived check are
 parsed to trees). A partial end is refused unless a derived check is indexed by relation
 (``pairs=<set>`` in an expression, or a ``pairs`` key on the check) and the checks together cover
 every relation the partial ends name. A clause is dropped at a position when its pairs lie
@@ -1336,6 +1337,8 @@ def _analyze_assumptions(t: Translation, tex: TexDoc, c: _Collector):
                 _clauses(checks.get(key))
             except ValueError as err:
                 c.bad(subject, f"checks.{key}: {err}")
+        if "equilibrium" in checks and checks["equilibrium"] is not True:
+            c.bad(subject, "checks.equilibrium is `true` (the scenario's no-trend checks are its derived check)")
         excluded = loc is not None and tex.in_do_not_edit(loc.pos)
         try:
             a = Assumption(

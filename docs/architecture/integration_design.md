@@ -954,6 +954,23 @@ at `eq` in a scenario with no `equilibrium` is a compile error.
   short or too noisy to show a trend is `inconclusive` and not a pass. A violated check makes the
   exit status 1.
 
+- **Constants get no record.** A quantity that is the same in every generation always passes a
+  no-trend check, so none is emitted for it. A measured leaf is such a constant when it is a
+  statistic whose arguments are only numbers and founder-fixed site variables (the registered
+  `exact` site variables, read from the spec and never from the cohort: `p`, `q`, `beta`,
+  `beta_std`, `is_causal`, `delta`, `site`), over no pairs; an expression binding is one when all
+  its statistics are (`sum(2*p*q*beta**2; over=sites)`). Spec-bound symbols are never measured at
+  `eq`. A cohort variable such as `p_now` is not fixed.
+- **An assumption that states equilibrium.** An assumption entry with `checks: {equilibrium: true}`
+  declares that the scenario's no-trend checks are its derived check. In each scenario that has an
+  equilibrium window, the engine adds every no-trend check's verdict to the entry's derived
+  verdicts, so its status (`decided_by: measured`, the default for an entry with no predicate)
+  follows them: `violated` if any is violated, `holds` if all hold, `inconclusive` if one is
+  inconclusive and none violated, `not_evaluated` if the scenario has no non-constant quantity at
+  `eq` (no check, no evidence). A claim that rests on the entry then reports that status in
+  `rests_on` and diagnoses a violation against it. The key is `true` only; the tolerance is the
+  scenario's `equilibrium.tolerance`.
+
 Version 2 of the psgw document has no equilibrium results yet; the convention is fixed here so that
 the symbol table can already name them.
 

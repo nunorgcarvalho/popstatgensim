@@ -1160,3 +1160,13 @@ def test_a_letter_means_what_the_slot_it_fills_says():
     tree = ex.Sym("x_allele", (("u", "m"), ("i", "i"), ("k", "k")))
     _, errs = bind_tree(tree, {"i": "individual", "k": "site", "m": "individual"}, {"origin": {"m", "p"}}, slots)
     assert errs == []
+
+
+def test_checks_equilibrium_is_true_and_round_trips():
+    t = translation()
+    entry(t, "Large-N")["checks"]["equilibrium"] = True
+    d = compile_plan(t, tex(), commit="abc123", **EVAL)
+    assert items(d)["Large-N"]["checks"]["equilibrium"] is True
+    bad = translation()
+    entry(bad, "Large-N")["checks"]["equilibrium"] = "yes"
+    assert any("checks.equilibrium" in f.message for f in sync(bad, tex()).of_kind("bad_entry"))
