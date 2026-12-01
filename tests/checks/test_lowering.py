@@ -186,6 +186,15 @@ def test_declared_relatives_of_a_pair_member_are_role_paths():
     assert qformat(lw.identity["diff"].request) == "max(abs(f_hat - Theta_hat[mother, father]))"
 
 
+def test_one_letter_in_an_origin_slot_and_an_individual_slot():
+    # \widehat\Theta^{(mm)}_{ij} = 1/2 (1 + \widehat f_m), individuals: {m: 'm(i)'}: the m of the
+    # origin slots is the maternal origin, the m of the individual slot is the mother
+    rhs = mul(div(1, 2), add(num(1), S("f_hat", i="m")))
+    lw = low(S("Th_uv", u="m", v="m", i="i", j="j"), rhs, {"(i, j)": "full_siblings"}, individuals={"m": "m(i)"})
+    assert qformat(lw.identity["diff"].request) == (
+        "max(abs(Theta_hat_mm - 1 / 2 * (1 + f_hat[i.mother])); pairs=full_siblings)")
+
+
 def test_a_pair_variable_of_the_mates_reads_without_a_role_and_unbound_letters_are_refused():
     lw = low(S("pi", i="m", j="p"), mul(num(2), S("Th", i="m", j="p")), {"(m, p)": "mates"})
     assert qformat(lw.identity["diff"].request) == "max(abs(pi_hat - 2 * Theta_hat); pairs=mates)"

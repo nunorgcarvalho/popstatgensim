@@ -42,7 +42,12 @@ a claim using it ``not_run``; the coverage counts it). ``define`` is the documen
 its tree wherever the symbol occurs in a claim or a derived check (the placeholders of the
 symbol's template replaced by what the occurrence binds them to; the defined symbol's own ``on``
 is not used, the symbols inside carry theirs); a cycle is an error, and a symbol has bindings or
-``define``, not both.
+``define``, not both. A tool binding may be a definition for that tool alone: ``pathmgr: {define:
+'...'}`` (the document's LaTeX or ``{expr: ...}``) while ``psgs`` keeps its own binding. The plan
+records it as ``{"define": {"tree", "source"}}``, the tree over symbol ids with the global
+definitions substituted, and a reader applies it with ``Plan.substitute_for(tool, tree)``. The
+plan has one entry per id: ``tex`` lists the templates of every entry of the id, and one letter
+has one index type across them.
 
 *Assumption entries* (section 5.5) are anchored by ``box: <id>`` (kind, id and statement come
 from the document), or by ``implicit: <id>`` with an anchor of ``quote``/``label``/``section``
@@ -99,8 +104,9 @@ derived check) takes ``tolerance.zero.abs`` directly only when the other side is
 the scale the band is measured in; compile refuses one with neither.
 
 *Scenarios* are as in section 4.5. A path-model scenario may be a template over a relation:
-``pedigree: {relation: $R}`` with a claim's ``for: {R: <relation set>}`` becomes one concrete
-scenario per relation, named ``<template>@<relation>``.
+``pedigree: {relation: $R}`` with a claim's ``for: {R: <relation set>}`` (or, for a claim about
+pairs, ``for: {'(i, j)': <relation set>}``) becomes one concrete scenario per relation, named
+``<template>@<relation>``; each relation's instance of the claim is evaluated on its own scenario.
 
 The sync report (:func:`sync`)
 ------------------------------
@@ -375,6 +381,8 @@ def _check_sym(node: ex.Sym, bound, free, literals, slots, errors) -> None:
             if tok == value:
                 want = slot.get(placeholder)
                 have = bound[tok] if tok in bound else free.get(tok)
+                if _is_literal(tok, want, literals) and not isinstance(literals, set):
+                    continue          # a letter's meaning is the type of the slot it fills (5.8)
                 if want is not None and have is not None and want != have:
                     errors.append(f"{node.name}: {tok} is a {have} index but fills the {want} slot "
                                   f"{placeholder}")
@@ -437,6 +445,11 @@ def _substitute(value: Any, binding: Mapping[str, str]) -> Any:
     return value
 
 
+def _is_pair_key(key: Any) -> bool:
+    """A `for` key naming two letters, ``'(i, j)'``."""
+    return len([t for t in re.split(r"[\s,()]+", str(key)) if t]) == 2
+
+
 def expand_templates(scenarios: Mapping[str, Mapping[str, Any]],
                      claims: Sequence[tuple[str, Mapping[str, Any], Sequence[str]]],
                      relation_sets: Mapping[str, Sequence[str]]
@@ -445,7 +458,8 @@ def expand_templates(scenarios: Mapping[str, Mapping[str, Any]],
 
     ``claims`` is a list of ``(claim id, for, scenario names)``. A scenario whose spec holds a
     placeholder ``$R`` is a template over the relation set that each using claim names under
-    ``for: {R: <set>}``. Returns ``(scenarios, expansions, claim_scenarios, errors)``: the
+    ``for: {R: <set>}`` or, for a claim about pairs, ``for: {'(i, j)': <set or one relation>}``.
+    Returns ``(scenarios, expansions, claim_scenarios, errors)``: the
     scenarios with every used template replaced by one concrete scenario per relation
     (``<template>@<relation>``; unused templates are dropped), ``{template: [names]}``, the new
     scenario list of each claim (by id) and the problems found.
@@ -464,12 +478,19 @@ def expand_templates(scenarios: Mapping[str, Mapping[str, Any]],
                 continue
             letters = templates[name]
             sets = []
+            pair_keys = [k for k in for_ if _is_pair_key(k)]
             for letter in letters:
                 key = next((k for k in for_ if k.strip() == letter), None)
                 value = for_.get(key) if key is not None else None
+                if value is None and len(pair_keys) == 1:
+                    # the pair form binds the relation: `'(i, j)': <set or one relation>`
+                    value = for_[pair_keys[0]]
+                    if value not in relation_sets:
+                        sets.append([value])
+                        continue
                 if value is None:
                     errors.append(f"claim {cid}: scenario template {name} needs `for: {{{letter}: "
-                                  "<relation set>}`")
+                                  "<relation set>}` or a pair `for: {'(i, j)': <relation set>}`")
                     break
                 if value not in relation_sets:
                     errors.append(f"claim {cid}: `for: {{{letter}: {value}}}` is not one of the "
@@ -507,6 +528,7 @@ class Analysis:
     definitions: list[dict[str, Any]]
     coverage: dict[str, Any]
     claim_for: dict[str, dict[str, str]]
+    tool_defs: dict[str, dict[str, "_Definition"]] = field(default_factory=dict)
 
     def report(self) -> SyncReport:
         return SyncReport(_in_document_order(self.findings), dict(self.coverage))
@@ -526,6 +548,8 @@ class _Collector:
         self.dimensionless = frozenset(dimensionless)
         self.policy: Mapping[str, Any] = {}       # the document's tolerance policy overrides
         self.defs: dict[str, "_Definition"] = {}  # defined symbol id -> its expanded definition
+        # tool -> symbol id -> the definition of a tool binding `{define: ...}`
+        self.tool_defs: dict[str, dict[str, "_Definition"]] = {}
 
     def add(self, kind: str, subject: str, message: str, pos: int | None = None) -> None:
         line = self.tex.line_of(pos) if pos is not None else None
@@ -821,7 +845,7 @@ def analyze(translation: Translation | Mapping[str, Any], tex: TexDoc | str,
         c.findings.extend(lock_findings(translation, tex, lock))
         coverage["lock_anchors"] = len(lock["anchors"])
     return Analysis(translation, tex, c.findings, table, assumptions, claims, definitions, coverage,
-                    claim_for)
+                    claim_for, c.tool_defs)
 
 
 # ------------------------------------------------------------------------------------------
@@ -977,6 +1001,7 @@ def _build_table(t: Translation, macros: MacroTable, c: _Collector) -> SymbolTab
             continue
         _check_symbol_documentary(e, subject, c)
         entries.append(e)
+    entries = list(_merged_symbols(t, c).values())      # one entry per id
     try:
         return SymbolTable(entries, macros, t.literals)
     except (LatexError, ExprError) as e:
@@ -1014,6 +1039,18 @@ def _check_symbol_documentary(e: Mapping[str, Any], subject: str, c: _Collector)
     ref = e.get("ref")
     if "ref" in e and not (isinstance(ref, (list, tuple)) and all(isinstance(r, str) for r in ref)):
         c.bad(subject, f"`ref` is a list of inventory ids, got {ref!r}")
+    for tool in _BINDING_KEYS:
+        d = _tool_define(e.get(tool))
+        if d is None:
+            if isinstance(e.get(tool), Mapping) and "define" in e[tool]:
+                c.bad(subject, f"`{tool}: {{define: ...}}` needs the document's LaTeX or {{expr: ...}}")
+            continue
+        if tool == "spec":
+            c.bad(subject, "`spec` is a path in the spec and takes no `define`")
+        elif set(e[tool]) != {"define"}:
+            c.bad(subject, f"`{tool}: {{define: ...}}` takes no other key, got {sorted(e[tool])}")
+        if not (isinstance(d, str) or (isinstance(d, Mapping) and set(d) == {"expr"})):
+            c.bad(subject, f"`{tool}: {{define: ...}}` is the document's LaTeX or {{expr: ...}}")
     if "define" in e:
         d = e["define"]
         if not (isinstance(d, str) or (isinstance(d, Mapping) and set(d) == {"expr"})):
@@ -1099,39 +1136,75 @@ def _expand_json(side: Any, c: _Collector) -> Any:
         return side
 
 
-def _build_definitions(t: Translation, table: SymbolTable | None, c: _Collector) -> None:
-    """Parse every ``define:`` and substitute definitions into one another (``c.defs``). A cycle
-    is an error that names it."""
-    ids = {e["id"] for e in t.symbols if "id" in e}
-    raw: dict[str, Node] = {}
-    place: dict[str, tuple[str, ...]] = {}
+def _tool_define(value: Any) -> Any:
+    """The ``define`` of a tool binding (``pathmgr: {define: ...}``), or None when the binding is
+    not a definition."""
+    if isinstance(value, Mapping) and "define" in value:
+        return value["define"]
+    return None
+
+
+def _merged_symbols(t: Translation, c: "_Collector | None" = None) -> dict[str, dict[str, Any]]:
+    """One entry per symbol id: the ``tex`` templates of every entry of the id (a list), the
+    ``indices`` of all of them (one index type per letter), and the other keys. Entries of one id
+    that disagree on a key, or on the index type of a letter, are an error (reported to ``c``); the
+    documentary ``ref`` lists are united and ``kind``, ``note`` and ``comment`` keep the first entry's."""
+    out: dict[str, dict[str, Any]] = {}
     for e in t.symbols:
-        if "define" not in e or "id" not in e or "tex" not in e:
+        if "tex" not in e or "id" not in e:
             continue
-        sid, subject, d = e["id"], f"symbol {e['id']}", e["define"]
-        tree: Node | None = None
-        try:
-            if isinstance(d, Mapping) and set(d) == {"expr"}:
-                tree = ex.parse(str(d["expr"]))
-                unknown = sorted(n for n in ex.symbols(tree) if n not in ids)
-                if unknown:
-                    c.bad(subject, f"define: unknown symbol id(s) {unknown}")
-                    continue
-            elif isinstance(d, str) and table is not None:
-                results, relations, _ = parse_sides(d, table)
-                if relations or len(results) != 1:
-                    c.bad(subject, "define: give one expression, without a relation")
-                    continue
-                if results[0].error is not None:
-                    c.bad(subject, f"define: {results[0].error}")
-                    continue
-                tree = results[0].tree
-        except (ExprError, LatexError) as err:
-            c.bad(subject, f"define: {err}")
-            continue
-        if tree is not None:
-            raw[sid] = tree
-            place[sid] = tuple(dict(e.get("indices") or {}))
+        sid = e["id"]
+        m = out.setdefault(sid, {"id": sid, "tex": [], "indices": {}})
+        for tx in e["tex"] if isinstance(e["tex"], (list, tuple)) else [e["tex"]]:
+            if tx not in m["tex"]:
+                m["tex"].append(tx)
+        for letter, kind in (e.get("indices") or {}).items():
+            if m["indices"].setdefault(letter, kind) != kind and c is not None:
+                c.bad(f"symbol {sid}", f"index letter {letter} is a {m['indices'][letter]} in one "
+                      f"entry and a {kind} in another")
+        for k, v in e.items():
+            if k in ("tex", "id", "indices"):
+                continue
+            if k == "ref" and k in m:                       # documentary: the entries' refs, united
+                m[k] = list(m[k]) + [r for r in v if r not in m[k]]
+            elif k in ("kind", "note", "comment") and k in m:
+                continue                                    # documentary: the first entry's text
+            elif k in m and m[k] != v:
+                if c is not None:
+                    c.bad(f"symbol {sid}", f"entries of one id disagree on `{k}`: {m[k]!r} and {v!r}")
+            else:
+                m.setdefault(k, v)
+    return out
+
+
+def _parse_definition(d: Any, table: SymbolTable | None, ids: set[str], subject: str,
+                      c: _Collector) -> Node | None:
+    """The tree of one ``define`` (the document's LaTeX or ``{expr: ...}``), or None after an error."""
+    try:
+        if isinstance(d, Mapping) and set(d) == {"expr"}:
+            tree = ex.parse(str(d["expr"]))
+            unknown = sorted(n for n in ex.symbols(tree) if n not in ids)
+            if unknown:
+                c.bad(subject, f"define: unknown symbol id(s) {unknown}")
+                return None
+            return tree
+        if isinstance(d, str) and table is not None:
+            results, relations, _ = parse_sides(d, table)
+            if relations or len(results) != 1:
+                c.bad(subject, "define: give one expression, without a relation")
+                return None
+            if results[0].error is not None:
+                c.bad(subject, f"define: {results[0].error}")
+                return None
+            return results[0].tree
+    except (ExprError, LatexError) as err:
+        c.bad(subject, f"define: {err}")
+    return None
+
+
+def _resolve_definitions(raw: Mapping[str, Node], place: Mapping[str, tuple[str, ...]], c: _Collector,
+                         label: str = "") -> dict[str, Node]:
+    """Substitute definitions into one another; a cycle is an error naming it (once)."""
     done: dict[str, Node] = {}
     state: dict[str, int] = {}                       # 1 = in progress, 2 = done
 
@@ -1140,7 +1213,9 @@ def _build_definitions(t: Translation, table: SymbolTable | None, c: _Collector)
             return done.get(sid)
         if state.get(sid) == 1:
             cycle = path[path.index(sid):] + [sid]
-            c.bad(f"symbol {sid}", "the definitions of symbols form a cycle: " + " -> ".join(cycle))
+            msg = "the definitions of symbols form a cycle: " + " -> ".join(cycle)
+            if not any(f.subject == f"symbol {sid}" and f.message == msg for f in c.findings):
+                c.bad(f"symbol {sid}", msg)
             return None
         state[sid] = 1
         ok = True
@@ -1160,7 +1235,37 @@ def _build_definitions(t: Translation, table: SymbolTable | None, c: _Collector)
 
     for sid in raw:
         expand(sid, [])
+    return done
+
+
+def _build_definitions(t: Translation, table: SymbolTable | None, c: _Collector) -> None:
+    """Parse every ``define:`` and substitute definitions into one another (``c.defs``). A symbol's
+    ``define`` is for every tool; a tool binding ``{define: ...}`` (``pathmgr: {define: ...}``) is
+    for that tool only and goes to ``c.tool_defs[tool]``, with the global definitions substituted
+    into it. A cycle is an error that names it."""
+    merged = _merged_symbols(t)
+    ids = set(merged)
+    raw: dict[str, Node] = {}
+    place: dict[str, tuple[str, ...]] = {}
+    per_tool: dict[str, dict[str, Node]] = {}
+    for sid, e in merged.items():
+        subject = f"symbol {sid}"
+        place[sid] = tuple(e["indices"])
+        if "define" in e:
+            tree = _parse_definition(e["define"], table, ids, subject, c)
+            if tree is not None:
+                raw[sid] = tree
+        for tool in _BINDING_KEYS:
+            d = _tool_define(e.get(tool))
+            if d is not None:
+                tree = _parse_definition(d, table, ids, f"{subject} ({tool})", c)
+                if tree is not None:
+                    per_tool.setdefault(tool, {})[sid] = tree
+    done = _resolve_definitions(raw, place, c)
     c.defs = {sid: _Definition(place[sid], tree) for sid, tree in done.items()}
+    for tool, mine in per_tool.items():
+        both = _resolve_definitions({**raw, **mine}, place, c)
+        c.tool_defs[tool] = {sid: _Definition(place[sid], both[sid]) for sid in mine if sid in both}
 
 
 def _analyze_assumptions(t: Translation, tex: TexDoc, c: _Collector):
@@ -1938,7 +2043,7 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
             scenarios[name] = built
 
     plan = Plan(assumptions=an.assumptions, claims=an.claims, scenarios=scenarios,
-                symbols=_plan_symbols(translation), conventions=translation.conventions,
+                symbols=_plan_symbols(translation, an.tool_defs), conventions=translation.conventions,
                 tolerance=dict(translation.document.get("tolerance") or {}),
                 relation_sets=relation_sets)
     report = SyncReport(_in_document_order(c.findings), an.coverage)
@@ -2017,16 +2122,26 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
         return None
 
 
-def _plan_symbols(t: Translation) -> list[Symbol]:
+def _plan_symbols(t: Translation, tool_defs: Mapping[str, Mapping[str, "_Definition"]] | None = None
+                  ) -> list[Symbol]:
+    """The plan's symbol table, one entry per id (section 5.7): ``tex`` lists the templates of the
+    id, ``indices`` types every letter they use. A tool binding ``{define: ...}`` is written as
+    ``{"define": {"tree": <expression tree over symbol ids>, "source": <as written>}}``, the tree
+    with the other definitions already substituted in (see :meth:`Plan.substitute_for`)."""
     out = []
-    for e in t.symbols:
-        if "tex" not in e or "id" not in e:
-            continue
-        texs = e["tex"] if isinstance(e["tex"], (list, tuple)) else [e["tex"]]
-        bindings = {k: e[k] for k in _BINDING_KEYS if k in e}
-        for tx in texs:
-            out.append(Symbol(e["id"], tx, dict(e.get("indices") or {}), dict(bindings),
-                              dict(e.get("on") or {}), e.get("size_of"), e.get("kind"),
-                              list(e.get("ref") or []), e.get("status", "active"), e.get("reason"),
-                              e.get("define"), bool(e.get("centered", False))))
+    for sid, e in _merged_symbols(t).items():
+        bindings: dict[str, Any] = {}
+        for k in _BINDING_KEYS:
+            if k not in e:
+                continue
+            d = _tool_define(e[k])
+            if d is None:
+                bindings[k] = e[k]
+            elif sid in (tool_defs or {}).get(k, {}):
+                bindings[k] = {"define": {"tree": ex.to_json((tool_defs or {})[k][sid].tree),
+                                          "source": jsonable(d)}}
+        out.append(Symbol(sid, list(e["tex"]), dict(e["indices"]), bindings, dict(e.get("on") or {}),
+                          e.get("size_of"), e.get("kind"), list(e.get("ref") or []),
+                          e.get("status", "active"), e.get("reason"), e.get("define"),
+                          bool(e.get("centered", False))))
     return out

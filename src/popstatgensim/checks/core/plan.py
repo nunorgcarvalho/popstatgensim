@@ -20,7 +20,7 @@ Compiled plan JSON (`schema: psgs.plan/1`, binding for pathMgr and the report)
 -------------------------------------------------------------------------------
     {"schema": "psgs.plan/1",
      "document": {...}, "conventions": {...}, "tolerance": {...}, "relation_sets": {...},
-     "symbols": [{"id", "tex", "indices": {}, "bindings": {"psgs": ..., "pathmgr": {...},
+     "symbols": [{"id", "tex": [templates], "indices": {}, "bindings": {"psgs": ..., "pathmgr": {...},
                   "spec": ...}, "on": {}, "size_of"?: <index type>}],
      "scenarios": {name: <scenario>},
      "items": [...]}        # in document order
@@ -619,8 +619,8 @@ class Symbol:
     """One entry of the symbol table (section 5.2). Bindings are per tool: psgs, pathmgr, spec."""
 
     id: str
-    tex: str
-    indices: dict[str, str] = field(default_factory=dict)
+    tex: list[str]                   # the id's LaTeX templates (an older plan has one string)
+    indices: dict[str, str] = field(default_factory=dict)   # the type of every letter the templates use
     bindings: dict[str, Any] = field(default_factory=dict)
     on: dict[str, Any] = field(default_factory=dict)
     size_of: str | None = None       # an index type, for a symbol that is the size of that index set
@@ -631,8 +631,21 @@ class Symbol:
     define: Any = None               # documentary: the definition as written (already substituted)
     centered: bool = False           # the document's definitions make it mean zero (design 5.8)
 
+    def __post_init__(self) -> None:
+        if isinstance(self.tex, str):
+            self.tex = [self.tex]
+        else:
+            self.tex = list(self.tex)
+
+    def tool_define(self, tool: str) -> dict[str, Any] | None:
+        """The compiled definition of this symbol for one tool, ``{"tree", "source"}``, or None."""
+        b = self.bindings.get(tool)
+        if isinstance(b, Mapping) and isinstance(b.get("define"), Mapping) and "tree" in b["define"]:
+            return dict(b["define"])
+        return None
+
     def to_dict(self) -> dict[str, Any]:
-        d = {"id": self.id, "tex": self.tex, "indices": dict(self.indices),
+        d = {"id": self.id, "tex": list(self.tex), "indices": dict(self.indices),
              "bindings": jsonable(self.bindings), "on": jsonable(self.on)}
         if self.size_of is not None:
             d["size_of"] = self.size_of
@@ -656,6 +669,26 @@ class Symbol:
                    dict(d.get("bindings") or {}), dict(d.get("on") or {}), d.get("size_of"),
                    d.get("kind"), list(d.get("ref") or []), d.get("status", "active"), d.get("reason"),
                    d.get("define"), bool(d.get("centered", False)))
+
+
+def merge_symbols(symbols: Any) -> list[Symbol]:
+    """One entry per id: entries of one id (an older plan has one per template) are merged, their
+    templates joined and their index types united. Entries that disagree on a binding or on the
+    type of a letter are an error."""
+    out: dict[str, Symbol] = {}
+    for sym in symbols:
+        have = out.get(sym.id)
+        if have is None:
+            out[sym.id] = sym
+            continue
+        if have.bindings != sym.bindings or have.on != sym.on:
+            raise ValueError(f"symbol {sym.id!r} appears twice with different bindings")
+        for letter, kind in sym.indices.items():
+            if have.indices.setdefault(letter, kind) != kind:
+                raise ValueError(f"symbol {sym.id!r}: index letter {letter!r} is {have.indices[letter]!r} "
+                                 f"in one entry and {kind!r} in another")
+        have.tex.extend(t for t in sym.tex if t not in have.tex)
+    return list(out.values())
 
 
 @dataclass
@@ -689,6 +722,17 @@ class Plan:
         return self.conventions.get(name, DEFAULT_CONVENTIONS.get(name))
 
     # ---- positions ----------------------------------------------------------------------
+
+    def substitute_for(self, tool: str, node: Any) -> Any:
+        """``node`` (an expression tree) with the symbols that define themselves for ``tool``
+        (a binding ``{define: ...}``, section 5.2) replaced by their definitions. Trees in the plan
+        are shared by every tool; a tool that has such a symbol reads them through this method."""
+        from .compile import _Definition, substitute_definitions
+        from . import expr as ex
+
+        defs = {s.id: _Definition(tuple(s.indices), ex.from_json(d["tree"]))
+                for s in self.symbols if (d := s.tool_define(tool)) is not None}
+        return substitute_definitions(node, defs) if defs else node
 
     def on_for(self, claim: "Claim", symbol_id: str | None) -> dict[str, Any]:
         """Where the claim measures the leaf ``symbol_id`` (see :func:`resolve_on`)."""
@@ -900,7 +944,7 @@ class Plan:
         return cls(
             assumptions=assumptions, claims=claims,
             scenarios={n: Scenario.from_dict(n, s) for n, s in (d.get("scenarios") or {}).items()},
-            symbols=[Symbol.from_dict(s) for s in d.get("symbols", [])],
+            symbols=merge_symbols(Symbol.from_dict(s) for s in d.get("symbols", [])),
             document=dict(d.get("document") or {}),
             conventions=dict(d.get("conventions") or {}),
             tolerance=dict(d.get("tolerance") or {}),
