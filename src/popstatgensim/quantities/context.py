@@ -116,6 +116,12 @@ class QuantityContext:
             raise MissingDataError(f"the pedigree has no {name!r} column")
         return np.asarray(col)
 
+    def role_ids(self) -> list[str]:
+        """The ids of the designed pedigree's persons, in the order of the ``role`` numbers (empty
+        for a population or pedigree without one)."""
+        spec = self.pop._initial.get("pedigree") if self.pop is not None else None
+        return [] if spec is None else [r["id"] for r in spec["individuals"]]
+
     def attribute_names(self) -> list[str]:
         return list(self.pop.individuals.attrs) if self.pop is not None else []
 

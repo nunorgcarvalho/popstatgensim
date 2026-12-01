@@ -255,8 +255,25 @@ def is_data_name(ctx, name: str, trait: str | None) -> bool:
                 or name in ctx.attribute_names())
 
 
+def role_constant(ctx, name: str, ids: np.ndarray) -> np.ndarray | None:
+    """``role.<id>``: the role number of the design's person ``<id>``, at every individual (so
+    ``role == E`` selects that person in every copy of a designed pedigree); None when ``role``
+    is a trait or the population has no designed pedigree."""
+    if ctx.has_values and "role" in ctx.architecture.trait_names:
+        return None
+    k = ctx.role_ids().index(name) if name in ctx.role_ids() else None
+    if k is None:
+        raise ValueError(f"role.{name}: {name!r} is not a person of the designed pedigree "
+                         f"(persons: {', '.join(ctx.role_ids()) or 'none, the population has no designed pedigree'})")
+    return np.full(len(ids), float(k))
+
+
 def resolve_individual(ctx, name: str, trait: str | None, ids: np.ndarray, options) -> np.ndarray:
     """Values of individual variable ``name`` at global indices ``ids`` (see module notes)."""
+    if trait == "role":
+        out = role_constant(ctx, name, ids)
+        if out is not None:
+            return out
     v = VARIABLES.get(name)
     if v is not None and v.unit == "pair" and is_data_name(ctx, name, trait):
         v = None                                      # a component named like a pair variable (``A``)
