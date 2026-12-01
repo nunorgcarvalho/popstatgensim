@@ -337,6 +337,20 @@ def mixed_plan(slice_plan):
     return plan
 
 
+def test_scope_anchors_may_be_section_ends(slice_run):
+    out, plan, results = slice_run
+    mixed = copy.deepcopy(plan)
+    a = next(i for i in mixed["items"] if i["kind"] == "assumption")
+    a["ends"] = {"kind": "until", "anchor": {"kind": "section_end", "value": "sec:am", "pos": 900}, "position": 900}
+    a["partial_ends"] = [{"kind": "revoked_at", "anchor": {"kind": "quote", "value": "q", "pos": 800}, "pairs": ["mates"],
+                          "when": {"breaks": "revokes"}, "position": 800}]
+    bundle = bundle_of(mixed, [])
+    got = next(i for i in bundle["items"] if i["label"] == a["label"])["scope"]
+    assert got["ends"] == {"kind": "until", "at": {"kind": "section_end", "value": "sec:am", "near": None}, "by": None}
+    assert got["partial_ends"][0]["at"]["value"] == "q" and "pos" not in json.dumps(got)
+    assert validate(bundle, SCHEMA) == []
+
+
 def test_a_bundle_from_a_plan_alone_has_every_active_item_not_run(slice_run):
     out, plan, results = slice_run
     mixed = mixed_plan(plan)

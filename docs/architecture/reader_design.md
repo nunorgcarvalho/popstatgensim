@@ -934,6 +934,8 @@ was silent, each stated in the module's docstring:
   equality, fitted line, slope); scatter, series and forest figures are cut to 400 evenly spaced
   points, and the record's `svg_points` says how many were drawn of how many. Tables are cut to 60
   rows (`rows_total`).
+- **Scope anchors** (`scope.ends.at`, `partial_ends[].at`) are anchors like an item's, and may also be
+  `section` (a heading) or `section_end` (where a section ends, for an assumption scoped by `until`).
 - **Extras beyond 8.2**: `summary` (counts by state and by verdict), `outside` (records whose subject
   is not an item), `run.expected_from`, `run.records`, `scenarios[].sizes.profile`, `rollup.checks`
   (`expected` and `consistent` counts, for "Confirmed in 1 of 3 checks").

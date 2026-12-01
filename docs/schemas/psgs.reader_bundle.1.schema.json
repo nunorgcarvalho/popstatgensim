@@ -63,7 +63,7 @@
       "type": ["object", "null"],
       "required": ["kind", "value", "near"],
       "properties": {
-        "kind": {"enum": ["box", "label", "quote"]},
+        "kind": {"enum": ["box", "label", "quote", "section", "section_end"], "description": "an item is anchored by box, label or quote; the anchors of a scope (where an assumption ends) may also be a section or the end of one"},
         "value": {"type": "string"},
         "near": {"type": ["string", "null"], "description": "for a quote that occurs more than once: the label it is nearest to"}
       }
