@@ -209,6 +209,7 @@ def _founder_sheet(draw=None, assortment=False):
     s["population"]["keep_genotypes"] = "all"
     if draw is not None:
         s["draws"] = {"founders": draw}
+        s["redraw"] = ["founders"]
     return s
 
 
@@ -240,6 +241,13 @@ def test_a_founder_draw_redraws_the_alleles_and_keeps_pedigree_and_transmissions
 
 
 def test_a_founder_draw_is_refused_while_a_trait_drives_mating():
-    with pytest.raises(SpecError, match=r"draws.founders = 1: y drives mating"):
+    with pytest.raises(SpecError, match=r"redraw: \[founders\] but y drives mating"):
         run_study(_founder_sheet(1, assortment=True), measure=False)
-    run_study(_founder_sheet(0, assortment=True), measure=False)         # draw 0 is the plain study
+    run_study(_founder_sheet(None, assortment=True), measure=False)      # without a redraw: the plain study
+
+
+def test_a_draw_without_its_redraw_is_refused_at_completion():
+    s = _founder_sheet(1)
+    del s["redraw"]
+    with pytest.raises(SpecError, match=r"draws.founders = 1: .*add `redraw: \[founders\]`"):
+        complete(s)

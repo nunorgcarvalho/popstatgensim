@@ -31,7 +31,7 @@ def sheet(n=100, assort=None):
     return {"population": pop}
 
 
-def scenario(n=100, replicates=4, assort=None):
+def scenario(n=100, replicates=6, assort=None):
     return {"kind": "simulation", "profiles": {"toy": sheet(n, assort)}, "replicates": replicates}
 
 

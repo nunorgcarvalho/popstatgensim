@@ -1176,12 +1176,12 @@ class Engine:
         from ..study import complete, digest
 
         spec = self._seeded(copy.deepcopy(base), replicate)
-        spec.pop("tool", None)
+        spec.pop("tool", None)         # the base is a completion: its retention is resolved, not asked
         seen: dict[str, dict] = {}
         for rid, q, on in requests:
             seen.setdefault(rid, {"id": rid, "quantity": q, "on": dict(on)})
         spec["measurements"] = [seen[k] for k in sorted(seen)]
-        spec = complete(spec)
+        spec = complete(spec, completed=True)
         return digest(spec), spec
 
     def requirements(self) -> list[Study]:
@@ -1203,6 +1203,8 @@ class Engine:
             base = self.scenario_spec(s)
             counts = self.plan.scenarios[s].replicate_counts
             levels = sorted({c.level for c in checks} - {"population"})
+            if levels:                  # one `redraw` for every study of the scenario (design 2.3)
+                base = {**base, "redraw": levels}
             for r in range(self._replicates(s)):
                 add(base, reqs, r, Role(s, r))
                 # the draws below the population (design 5.8): draw 0 is the population's own study

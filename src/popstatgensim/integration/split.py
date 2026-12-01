@@ -21,7 +21,10 @@ A trait **stays** in the population (with the reason recorded) when
   declaration order, and `add_trait` evaluates only the new trait);
 * the population does not keep every generation's genotypes (a dense store that drops them):
   a trait added afterwards would have no values for the dropped generations, which a trait
-  declared at construction has.
+  declared at construction has. Not so when the study declares ``redraw: [traits]``
+  (``redraw_traits=True``): `study.complete` then resolves the retention to what the measured
+  generations of the moved traits need, and the traits node computes values at those generations
+  only.
 
 Everything else moves. Existing ``added_traits`` that were added after the last phase move as
 they are (their ``after`` is the number of phases); those added earlier stay, since they are
@@ -58,6 +61,8 @@ class TraitSplit:
         Declared trait names that move and stay.
     why : dict
         For each staying declared trait, why it stays.
+    kept_added : list of dict
+        The existing ``added_traits`` that stay in the population (added before the last phase).
     """
 
     population: dict
@@ -65,6 +70,7 @@ class TraitSplit:
     moved: list[str] = field(default_factory=list)
     stayed: list[str] = field(default_factory=list)
     why: dict[str, str] = field(default_factory=dict)
+    kept_added: list[dict] = field(default_factory=list)
 
 
 def keeps_all_genotypes(population: Mapping) -> bool:
@@ -116,8 +122,10 @@ def _driving(population: Mapping, names: list[str]) -> set[str]:
     return {n for s in refs for n in names if s == n or s.startswith(n + ".")}
 
 
-def split_traits(population: Mapping) -> TraitSplit:
-    """Split the traits of a complete population spec (see the module notes)."""
+def split_traits(population: Mapping, *, redraw_traits: bool = False) -> TraitSplit:
+    """Split the traits of a complete population spec (see the module notes). With
+    ``redraw_traits`` the retention of the dense store is not a reason to stay (the study's
+    completion resolves it to what the moved traits need)."""
     pop = copy.deepcopy(dict(population))
     arch = dict(pop.get("traits") or {})
     traits = [Trait.from_dict(t) for t in arch.get("traits") or ()]
@@ -135,7 +143,7 @@ def split_traits(population: Mapping) -> TraitSplit:
         if a != b:
             for n in (a, b):
                 why.setdefault(n, "its effects are correlated with another trait's")
-    if not keeps_all_genotypes(pop):
+    if not redraw_traits and not keeps_all_genotypes(pop):
         why.update({n: "the population does not keep every generation's genotypes"
                     for n in names if n not in why})
 
@@ -179,4 +187,5 @@ def split_traits(population: Mapping) -> TraitSplit:
                             and refs_of(c)[1] not in moved_set]
     pop["traits"] = arch
     pop["added_traits"] = keep_added
-    return TraitSplit(population=pop, added=added + move_added, moved=move, stayed=stay, why=why)
+    return TraitSplit(population=pop, added=added + move_added, moved=move, stayed=stay, why=why,
+                      kept_added=keep_added)
