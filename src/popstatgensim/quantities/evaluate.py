@@ -257,7 +257,9 @@ def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
         if by_vals is not None:
             if np.isnan(by_vals[keep]).any():
                 raise ValueError(f"by={by.text} is undefined for some units")
-            groups_by = [(_label(v), keep & (by_vals == v)) for v in np.unique(by_vals[keep])]
+            names = ctx.role_ids() if by.text == "role" else []     # by=role: label by the person's id
+            groups_by = [(names[int(v)] if 0 <= v < len(names) else _label(v), keep & (by_vals == v))
+                         for v in np.unique(by_vals[keep])]
         else:
             groups_by = [(None, keep)]
         for blabel, sel in groups_by:

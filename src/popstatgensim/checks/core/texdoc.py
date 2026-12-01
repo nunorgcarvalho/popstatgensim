@@ -19,6 +19,10 @@ What is read
 * **Do-not-edit blocks**: from a ``\\toagent{Do not edit below this comment ...}`` marker to the
   next ``\\toagent{You may edit below this comment again.}`` (or the end of the document).
 
+Tracked changes: ``\\remove{...}`` and the ``removed`` environment are blanked out of the clean
+text like comments; ``\\add{...}`` is unwrapped to its content. ``sidewaysfigure`` and
+``sidewaystable`` are floats like ``figure`` and ``table``.
+
 Comments (``%`` to the end of the line) and the notes ``\\toagent``, ``\\toself``, ``\\todo`` and
 ``\\question`` are blanked out of the *clean* text, which has the same length as the source, so
 every position is an offset into either. Nothing is searched in a comment or a note.
@@ -61,7 +65,8 @@ NOTE_COMMANDS = ("toagent", "toself", "todo", "question")
 BOX_ENVS = ("assumption", "approximation")
 MATH_ENVS = {"equation", "equation*", "align", "align*", "gather", "gather*", "multline",
              "multline*", "eqnarray", "eqnarray*", "subequations", "displaymath", "flalign", "flalign*"}
-FLOAT_ENVS = {"figure", "figure*", "table", "table*", "longtable"}
+FLOAT_ENVS = {"figure", "figure*", "table", "table*", "longtable", "sidewaysfigure",
+              "sidewaysfigure*", "sidewaystable", "sidewaystable*"}
 HEADING_LEVELS = {"section": 1, "subsection": 2, "subsubsection": 3, "paragraph": 4}
 
 _CITE_CMD = re.compile(r"\\(?:assumption|approximation)id\{[^}]*\}")
@@ -247,7 +252,7 @@ class TexDoc:
         self._line_starts = [0] + [m.end() for m in re.finditer("\n", text)]
         commented = _blank_comments(text)
         self.do_not_edit: list[tuple[int, int]] = self._find_do_not_edit(commented)
-        self.clean = self._blank_notes(commented)
+        self.clean = self._blank_revisions(self._blank_notes(commented))
         self._envs = self._scan_envs()
         self.headings = self._scan_headings()
         self.boxes = self._scan_boxes()
@@ -303,6 +308,48 @@ class TexDoc:
                 raise TexError(f"in a note near line {commented.count(chr(10), 0, m.start()) + 1}: "
                                f"{e}") from None
             _blank_span(chars, m.start(), end)
+        return "".join(chars)
+
+    @staticmethod
+    def _blank_revisions(clean: str) -> str:
+        """Apply the tracked-change markup to the clean text, keeping every offset and line.
+
+        ``\\remove{...}`` and ``\\begin{removed} ... \\end{removed}`` are text being taken out:
+        blanked whole, so a box or label inside one is not seen. ``\\add{...}`` is text being
+        introduced: only the macro and its braces are blanked, so the content reads as ordinary
+        text. (``\\begin{added}`` is a plain environment and needs nothing.)
+        """
+        chars = list(clean)
+        pattern = re.compile(r"\\(remove|add)(?![A-Za-z])\s*\{|\\begin\{removed\}")
+        pos = 0
+        while True:
+            m = pattern.search(clean, pos)
+            if m is None:
+                break
+            if m.group(0).startswith("\\begin"):
+                depth, j = 1, m.end()
+                for e in re.finditer(r"\\(begin|end)\{removed\}", clean[m.end():]):
+                    depth += 1 if e.group(1) == "begin" else -1
+                    if depth == 0:
+                        j = m.end() + e.end()
+                        break
+                else:
+                    j = len(clean)    # unterminated: the rest of the document is removed
+                _blank_span(chars, m.start(), j)
+                pos = j
+                continue
+            try:
+                _, end = _read_group(clean, m.end() - 1)
+            except TexError as e:
+                raise TexError(f"in \\{m.group(1)} near line {clean.count(chr(10), 0, m.start()) + 1}: "
+                               f"{e}") from None
+            if m.group(1) == "remove":
+                _blank_span(chars, m.start(), end)
+                pos = end
+            else:    # unwrap: blank the macro name and braces, then keep scanning the content
+                _blank_span(chars, m.start(), m.end())
+                _blank_span(chars, end - 1, end)
+                pos = m.end()
         return "".join(chars)
 
     def in_do_not_edit(self, pos: int) -> bool:

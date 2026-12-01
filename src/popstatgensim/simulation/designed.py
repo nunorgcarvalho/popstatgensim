@@ -23,6 +23,12 @@ Rules:
 * A mother is female and a father is male. An optional ``sex`` (``"F"``/``"M"``, or 0/1) is
   checked against the roles; individuals who are neither a parent nor in a mating and give no
   sex alternate female, male in the order of the population's indices.
+* ``copies: n`` (default 1) repeats the whole design as ``n`` disjoint families in one population,
+  so that statistics over individuals have a sample. The individuals are ordered generation by
+  generation, and within a generation family by family (the design's order inside a family); a
+  copy's ids are ``<id>@<k>`` (``k`` from 0; the plain id when there is one copy). ``role`` is the
+  position of an individual's id in the design (the spec's own order), the same in every copy;
+  ``role_ids`` lists the ids, and ``family`` is the copy.
 * ``matings`` entries are ``[id, id]`` pairs (a childless mating; one of the two is the mother
   and the other the father, decided by their sexes, and the first is the mother when neither is
   known). Matings with offspring are implied by the parents.
@@ -30,7 +36,7 @@ Rules:
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any, Mapping
 
 import numpy as np
@@ -54,7 +60,11 @@ class DesignedPedigree:
     mother, father : (n,) int64, global indices (-1 for founders)
     matings : (u, 2) int64, ``(mother, father)`` of each childless mating
     spec : dict, the normalized spec (`to_dict`)
-    pedigree : `population.Pedigree`, the same pedigree in the spec's own order
+    pedigree : `population.Pedigree`, the one design (a single copy) in the spec's own order
+    copies : int, the number of disjoint replicas of the design
+    role : (n,) int64, the position of each individual's id in ``role_ids``
+    role_ids : tuple of str, the design's ids in the spec's own order
+    family : (n,) int64, the copy (0 to ``copies - 1``) of each individual
     """
 
     ids: tuple[str, ...]
@@ -65,6 +75,10 @@ class DesignedPedigree:
     matings: np.ndarray
     spec: dict
     pedigree: Pedigree | None = None
+    copies: int = 1
+    role: np.ndarray | None = None
+    role_ids: tuple[str, ...] = ()
+    family: np.ndarray | None = None
 
     @property
     def n(self) -> int:
@@ -83,9 +97,12 @@ class DesignedPedigree:
         idx = np.flatnonzero(self.generation == g)
         return slice(int(idx[0]), int(idx[-1]) + 1)
 
-    def index(self, name: str) -> int:
-        """Global index of the individual with spec id ``name``."""
-        return self.ids.index(str(name))
+    def index(self, name: str, copy: int = 0) -> int:
+        """Global index of the individual with spec id ``name`` in copy ``copy``."""
+        if not 0 <= copy < self.copies:
+            raise ValueError(f"copy must be in 0..{self.copies - 1}, got {copy}")
+        r = self.role_ids.index(str(name))
+        return int(np.flatnonzero((self.role == r) & (self.family == copy))[0])
 
     def to_dict(self) -> dict:
         return self.spec
@@ -96,8 +113,14 @@ def read_pedigree(spec: Mapping | DesignedPedigree) -> DesignedPedigree:
     if isinstance(spec, DesignedPedigree):
         return spec
     try:
-        ped = Pedigree.from_spec(spec)
-        return _designed(ped, spec)
+        if not isinstance(spec, Mapping):
+            raise TypeError("a pedigree spec is a mapping (parsed JSON)")
+        copies = spec.get("copies", 1)
+        if isinstance(copies, bool) or not isinstance(copies, (int, np.integer)) or copies < 1:
+            raise SpecError(f"pedigree: copies must be an integer >= 1, got {copies!r}")
+        base = {k: v for k, v in spec.items() if k != "copies"}
+        ped = Pedigree.from_spec(base)
+        return _replicated(_designed(ped, base), int(copies))
     except SpecError:
         raise
     except (ValueError, TypeError) as e:
@@ -152,4 +175,40 @@ def _designed(ped: Pedigree, raw: Mapping) -> DesignedPedigree:
             row["sex"] = "F" if ped.sex[ped.index(row["id"])] == 0 else "M"
     return DesignedPedigree(ids=tuple(ids[o] for o in glob), sex=s_out,
                             generation=np.array([pgen[o] for o in glob], np.int64),
-                            mother=mo, father=fa, matings=mt, spec=norm, pedigree=ped)
+                            mother=mo, father=fa, matings=mt, spec=norm, pedigree=ped,
+                            role=np.array(glob, np.int64),
+                            role_ids=tuple(ids), family=np.zeros(n, np.int64))
+
+
+def _replicated(d: DesignedPedigree, copies: int) -> DesignedPedigree:
+    """``copies`` disjoint replicas of the single design ``d``, generation by generation and,
+    within a generation, family by family. The spec is the design's with ``copies``."""
+    spec = {**d.spec, "copies": copies}
+    if copies == 1:
+        return replace(d, spec=spec)
+    n = d.n
+    # new index of base individual i in copy c: (rows of earlier generations) * copies
+    # + c * (size of i's generation) + (i's position inside its generation)
+    start = {g: int(np.flatnonzero(d.generation == g)[0]) for g in range(d.n_generations)}
+    size = {g: int((d.generation == g).sum()) for g in start}
+    base = np.array([start[g] * copies + (i - start[g]) for i, g in enumerate(d.generation)])
+    width = np.array([size[g] for g in d.generation])
+
+    def new(i, c):
+        return base[i] + c * width[i]
+
+    order = np.empty(n * copies, np.int64)                    # new index -> base individual
+    fam = np.empty(n * copies, np.int64)
+    for c in range(copies):
+        for i in range(n):
+            order[new(i, c)] = i
+            fam[new(i, c)] = c
+    mo = np.array([new(d.mother[i], fam[k]) if d.mother[i] >= 0 else -1
+                   for k, i in enumerate(order)], np.int64)
+    fa = np.array([new(d.father[i], fam[k]) if d.father[i] >= 0 else -1
+                   for k, i in enumerate(order)], np.int64)
+    mt = np.array([(new(m, c), new(f, c)) for c in range(copies) for m, f in d.matings.tolist()],
+                  np.int64).reshape(-1, 2)
+    return replace(d, ids=tuple(f"{d.ids[i]}@{fam[k]}" for k, i in enumerate(order)),
+                   sex=d.sex[order], generation=d.generation[order], mother=mo, father=fa,
+                   matings=mt, spec=spec, copies=copies, role=d.role[order], family=fam)

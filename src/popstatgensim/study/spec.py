@@ -59,7 +59,13 @@ that differ only in it have independent founder alleles on the same transmission
 pedigree unless mating reads trait values). ``pedigree`` (a ``psgs.pedigree/1`` spec) replaces
 the random mating of the first generations by the given matings: the founders are the
 pedigree's founders and each later generation is made as the pedigree says, with the usual
-transmission streams; the ``schedule`` then runs from its last generation.
+transmission streams; the ``schedule`` then runs from its last generation. The pedigree spec
+may also carry ``copies: n`` (default 1; ``complete`` fills it): the design is repeated as ``n``
+disjoint families in one population (``founders.n`` is then ``n`` times the design's founders),
+so that statistics over individuals have a sample. The individual attribute ``role`` is the
+person's position in the design, the same in every copy, so a request reads ``mean(f_hat;
+where=role == E)`` or ``mean(f_hat; by=role)`` (``by=role`` labels the groups by id; individuals
+born after the design have ``role`` -1).
 
 Cohorts
 -------

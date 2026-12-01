@@ -315,3 +315,82 @@ def test_r19_conditional_on_transmissions_by_redrawing_founders():
     # fixed transmissions: at an identical-by-descent site the residual is zero for every draw
     ibd = origin[0] == origin[1]
     assert np.all(np.array(acc)[:, ibd] == 0)
+
+
+# -- copies and role ---------------------------------------------------------------------------
+
+def _copies(n, sites=60, children=1, **options):
+    spec = {**copy.deepcopy(SIBMATING), "copies": n}
+    spec["individuals"] += [{"id": f"K{i}", "generation": 3, "mother": "E", "father": "H"}
+                            for i in range(1, children)]
+    ped = read_pedigree(spec)
+    founders = psg.founders.Independent(n=ped.n_founders, afs=np.full(sites, 0.5))
+    pop = psg.Population.from_pedigree(spec, psg.GenomeMap.unlinked_sites(sites), founders, seed=2,
+                                       **options)
+    return pop, ped
+
+
+def test_copies_make_disjoint_families_with_the_same_roles():
+    one = read_pedigree(SIBMATING)
+    assert one.copies == 1 and one.to_dict()["copies"] == 1 and one.ids == tuple(one.role_ids[r] for r in one.role)
+    pop, ped = _copies(3, traits=simple_arch(n_causal=20), keep_genotypes="all")
+    ind = pop.individuals
+    assert ped.copies == 3 and ped.n == 3 * one.n and ped.n_founders == 3 * one.n_founders
+    assert pop.n_generations == one.n_generations and ind.n == ped.n
+    np.testing.assert_array_equal(ind.attrs["role"], ped.role)
+    for c in range(3):                              # every copy has each role once
+        assert sorted(ped.role[ped.family == c]) == sorted(one.role)
+    # disjoint: a person's parents are in the same family, and carry the parents' roles
+    for i in np.flatnonzero(ped.mother >= 0):
+        m, f = ped.mother[i], ped.father[i]
+        assert ped.family[m] == ped.family[f] == ped.family[i]
+        r = ped.role_ids[ped.role[i]]
+        base = one.index(r)
+        assert ped.role_ids[ped.role[m]] == one.role_ids[one.role[one.mother[base]]]
+    pop.unions.validate(ind)
+    assert pop.unions.n == 3 * 4
+    assert ped.index("E", 2) != ped.index("E", 0)
+    assert np.isfinite(pop.values.get("y")).all()
+    big, bped = _copies(2, sites=30, children=6, keep_genotypes="all")
+    big.run(1)                                      # later generations are not in the design
+    assert (np.asarray(big.individuals.attrs["role"])[bped.n:] == -1).all()
+
+
+def test_copies_one_equals_no_copies_and_survives_the_spec():
+    a, _ = _copies(1, keep_genotypes="all")
+    b, bped = designed(sites=60, keep_genotypes="all")
+    spec = copy.deepcopy(SIBMATING)
+    assert read_pedigree(spec).to_dict()["copies"] == 1
+    assert a.individuals.n == b.individuals.n == bped.n
+    np.testing.assert_array_equal(a.individuals.mother, b.individuals.mother)
+    sheet = complete({"population": a.spec()})
+    assert sheet["population"]["pedigree"]["copies"] == 1
+    for bad in (0, -1, 2.5, True, "2"):
+        with pytest.raises(SpecError, match="copies"):
+            read_pedigree({**spec, "copies": bad})
+    pop, ped = _copies(2, sites=30, keep_genotypes="all")
+    assert pop.spec()["pedigree"]["copies"] == 2
+    from helpers.populations import same_population
+    same_population(pop, psg.Population.from_spec(pop.spec()))
+    r = pop.redraw_founders(0)
+    np.testing.assert_array_equal(r.individuals.attrs["role"], ped.role)
+
+
+def test_statistics_by_role_and_where_role():
+    from popstatgensim import quantities as Q
+    pop, ped = _copies(5, sites=200, keep_genotypes="all")
+    cohort = pop.cohort(generations=[0, 1, 2, 3])
+    by = Q.measure(pop, "count(1; by=role)", cohort)
+    labels = [l[0] if isinstance(l, (list, tuple)) else l for l in by.index["labels"]]
+    assert sorted(labels) == sorted(ped.role_ids) and set(by.value) == {5.0}
+    # where=role == E picks the person in every copy (E is also the name of a design id, not a
+    # component of any trait here)
+    only = Q.measure(pop, "count(1; where=role == E)", cohort)
+    assert only.value == 5
+    # f_hat of the inbred person E is 1/4 in every copy; of the others 0
+    f_e = Q.measure(pop, "mean(f_hat; where=role == E)", cohort)
+    assert f_e.value == pytest.approx(0.25)
+    f_k = Q.measure(pop, "mean(f_hat; where=role == K)", cohort)
+    assert f_k.value == pytest.approx(0.0)
+    with pytest.raises(ValueError, match="not a person"):
+        Q.measure(pop, "count(1; where=role == Z)", cohort)
