@@ -27,7 +27,9 @@ Site parameters also include ``delta`` (the sign of ``beta``). Site reductions: 
 expression ``sum_sites(e)`` and ``mean_sites(e)`` reduce an individual-and-site expression over
 the request's ``sites`` to a value per individual (or pair), streaming blocks (`reduce_sites`);
 ``x_m[mother]`` reads the parent's allele at the same site. ``each(expr; over=sites)`` returns
-the value at every site. The function ``kappa`` is the kurtosis of the standardized effects.
+the value at every site. The functions ``kappa_theory`` (from the trait's effect distribution in
+the spec) and ``kappa_realized`` (``kappa``, from the drawn effects) are the kurtosis of the
+standardized effects.
 
 Further variables are not site-level: ``g_perp`` (the segregation residual ``sum_k beta_k
 x_perp_k``), the pair variable ``IBS`` (the IBS proportion), the individuals' ``h_m`` and ``h_p`` (the genetic value
@@ -625,9 +627,35 @@ def effective_n_variants(ctx, args, *, trait=None):
     return Estimate(float(value), 0.0, "exact", s2.n_units)
 
 
+@quantity("kappa_theory", needs=(), dimensionless=True)
+def effect_kurtosis_theory(ctx, args, *, trait=None):
+    """The theoretical kurtosis of the trait's effect distribution (psgw ``\\kappa``), read from the
+    spec: 3 for normal effects, 6 for Laplace, ``3 sum w v^2 / (sum w v)^2`` for a mixture, 1 for
+    equal effects. It reads no draw, so it is one number per population and does not change with a
+    redraw of the effects. The trait must have exactly one additive component with drawn effects
+    (the kurtosis of a sum of components depends on their weights and correlations: use
+    ``kappa_realized``). The realized kurtosis of the drawn effects is ``kappa_realized``."""
+    from ..traits.effects import effect_distribution_kurtosis
+    from ..traits.truth import additive_parts
+
+    t = ctx.trait(trait)
+    parts = additive_parts(ctx.architecture, t)
+    if len(parts) != 1:
+        raise ValueError(f"kappa_theory: trait {t!r} has {len(parts)} additive components; the "
+                         "theoretical kurtosis is defined for one (use kappa_realized)")
+    label = next(iter(parts))
+    comp = ctx.architecture.component(label)
+    if comp.effects is not None:
+        raise ValueError(f"kappa_theory: the effects of {label} are explicit, not drawn from a "
+                         "distribution (use kappa_realized)")
+    return Estimate(effect_distribution_kurtosis(comp.dist), 0.0, "exact", int(ctx.ids.size))
+
+
+@quantity("kappa_realized", needs=("effects",), dimensionless=True)
 @quantity("kappa", needs=("effects",), dimensionless=True)
 def effect_kurtosis(ctx, args, *, sites="causal", seed_key=0, trait=None):
-    """The kurtosis of the standardized effect sizes (psgw ``\\kappa``):
+    """The realized kurtosis of the standardized effect sizes (psgw ``\\kappa``; ``kappa`` is kept as
+    the other name of ``kappa_realized``, and ``kappa_theory`` is the spec's value):
     ``E[beta_std^4] / E[beta_std^2]^2`` over the chosen ``sites`` (default the causal sites of
     ``g``), standardized at the reference frequencies, the moments taken about 0 as in the
     definition ``kappa = E[beta~^4] / sigma_beta^4``. It is 3 for normal effects, and

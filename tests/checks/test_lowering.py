@@ -44,6 +44,7 @@ SYMBOLS = [
      "bindings": {"psgs": "Theta_uv"}},
     {"id": "V_A", "tex": "V_A", "bindings": {"psgs": "var(g)"}},
     {"id": "kappa", "tex": "k_k", "bindings": {"psgs": "kappa"}},
+    {"id": "kappa_th", "tex": "k_t", "bindings": {"psgs": "kappa_theory"}},
     {"id": "VA0", "tex": "V_0", "bindings": {"psgs": "sum(2*p*q*beta**2; over=sites)"}},
     {"id": "M", "tex": "M", "bindings": {"spec": "population.genome.n_sites"}, "size_of": "site"},
     {"id": "alpha", "tex": "a", "bindings": {"spec": "population.alpha"}},
@@ -911,3 +912,16 @@ def test_the_across_site_fit_of_the_site_means_is_used_where_the_regressor_has_n
     assert result(res, "fh").verdict.value == "violated"
     _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.0, n_sites=2))
     assert result(res, "fh").verdict.value == "error"
+
+
+def test_the_theoretical_kappa_is_read_once_per_population_where_the_realized_one_is_redrawn():
+    """kappa_theory reads no draw: beside an ensemble variance it is an ordinary population leaf
+    (no per-draw read, no replacement by a mean), unlike the realized kappa."""
+    p = ensemble_plan(stat("var", S("V_A")), mul(S("kappa_th"), num(0.01)), {"population": 2, "traits": 4})
+    eng = E.Engine(p, "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None and chk.per_draw == () and "draw_means" not in chk.extra
+    assert chk.leaves["kappa_th"].kind == "measured"
+    for st in eng.requirements():
+        texts_ = {qformat(m["quantity"]) for m in st.spec["measurements"]}
+        assert ("kappa_theory" in texts_) != bool(st.roles[0].draws)      # only on the population's own study
