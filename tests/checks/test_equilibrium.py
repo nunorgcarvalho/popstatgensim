@@ -14,7 +14,7 @@ from popstatgensim.checks import engine as E
 from popstatgensim.checks.core.plan import Scenario, is_equilibrium
 
 sys.path.insert(0, str(Path(__file__).parent))
-from test_engine import (Fake, claim, listed, num, per_gen, plan, scenario, sym, SYMBOLS, by)  # noqa: E402
+from test_engine import (assumption, Fake, claim, listed, num, per_gen, plan, scenario, sym, SYMBOLS, by)  # noqa: E402
 
 EQ_SYMBOLS = SYMBOLS + [
     {"id": "V_Aeq", "tex": r"\VAeq", "bindings": {"psgs": "var(g)"}, "on": {"generation": "eq"}},
@@ -234,3 +234,89 @@ def test_from_may_be_given_per_profile():
              {"sc": eq_scenario(start={"toy": 2})}, EQ_SYMBOLS)
     _, res, fake = run(p, world([0.5, 0.9, 0.55, 0.55], noise=0.0))
     assert ("var(g)", {"generation": [2, 3]}) in fake.seen and own(res, "c").lhs == pytest.approx(0.55)
+
+
+# -- constants get no no-trend record ----------------------------------------------------------------
+
+CONST_SYMBOLS = EQ_SYMBOLS + [
+    {"id": "K_eq", "tex": r"K", "bindings": {"psgs": "sum(2*p*q*beta**2; over=sites)"},
+     "on": {"generation": "eq"}},
+    {"id": "n_now", "tex": r"N", "bindings": {"psgs": "sum(p_now*beta; over=sites)"},
+     "on": {"generation": "eq"}},
+]
+
+
+def const_world(va, k=0.55, noise=1e-4):
+    base = world(va, noise=noise)
+
+    @listed
+    def fn(text, on, spec, rng):
+        if text.startswith("sum(2 * p * q"):
+            return per_gen([k] * len(va), [0.0] * len(va))
+        if text.startswith("sum(p_now"):
+            return per_gen(np.asarray(va, dtype=float), [0.01] * len(va))
+        return base(text, on, spec, rng)
+    return fn
+
+
+def test_a_quantity_made_of_founder_constants_gets_no_no_trend_record():
+    p = plan([claim("c", 1, sym("V_Aeq"), sym("K_eq"), tolerance={"abs": 0.02})],
+             {"sc": eq_scenario(replicates=6)}, CONST_SYMBOLS)
+    _, res, _ = run(p, const_world([0.5, 0.55, 0.55, 0.55]))
+    (t,) = trend(res)
+    assert t.provenance["check"] == "claim c.equilibrium[V_Aeq]"      # K_eq (p, q, beta) has none
+
+
+def test_a_cohort_quantity_still_gets_its_no_trend_record():
+    p = plan([claim("c", 1, sym("V_Aeq"), sym("n_now"), tolerance={"abs": 0.02})],
+             {"sc": eq_scenario(replicates=6)}, CONST_SYMBOLS)
+    _, res, _ = run(p, const_world([0.5, 0.55, 0.55, 0.55]))
+    assert sorted(t.provenance["check"] for t in trend(res)) == [
+        "claim c.equilibrium[V_Aeq]", "claim c.equilibrium[n_now]"]
+
+
+# -- the status of an assumption that declares equilibrium ---------------------------------------------
+
+def eq_plan(**scen):
+    a = assumption("AM-equilibrium", 0.5, checks={"equilibrium": True})
+    c = claim("c", 1, sym("V_Aeq"), num(0.55), rests_on=["AM-equilibrium"], tolerance={"abs": 0.05})
+    return plan([a, c], {"sc": eq_scenario(replicates=6, **scen)}, EQ_SYMBOLS)
+
+
+def test_the_assumption_holds_when_every_no_trend_check_holds():
+    _, res, _ = run(eq_plan(), world([0.5, 0.55, 0.55, 0.55], noise=0.001))
+    assert own(res, "c").rests_on == {"AM-equilibrium": "holds"}
+
+
+def test_the_assumption_is_violated_when_a_trend_is_violated():
+    _, res, _ = run(eq_plan(), world([0.5, 0.50, 0.55, 0.60], noise=0.001))
+    r = own(res, "c")
+    assert r.rests_on == {"AM-equilibrium": "violated"} and r.verdict.value == "holds"
+
+
+def test_the_assumption_is_inconclusive_when_the_run_cannot_say():
+    p = plan([assumption("AM-equilibrium", 0.5, checks={"equilibrium": True}),
+              claim("c", 1, sym("V_Aeq"), num(0.55), rests_on=["AM-equilibrium"], tolerance={"abs": 0.1})],
+             {"sc": eq_scenario(replicates=1)}, EQ_SYMBOLS)
+    _, res, _ = run(p, world([0.5, 0.55, 0.55, 0.55], noise=1e-4, se=0.05))
+    assert own(res, "c").rests_on == {"AM-equilibrium": "inconclusive"}
+
+
+def test_an_assumption_without_the_key_stays_not_evaluated():
+    p = plan([assumption("AM-equilibrium", 0.5),
+              claim("c", 1, sym("V_Aeq"), num(0.55), rests_on=["AM-equilibrium"], tolerance={"abs": 0.05})],
+             {"sc": eq_scenario(replicates=6)}, EQ_SYMBOLS)
+    _, res, _ = run(p, world([0.5, 0.55, 0.55, 0.55], noise=0.001))
+    assert own(res, "c").rests_on == {"AM-equilibrium": "not_evaluated"}
+
+
+def test_the_status_is_per_scenario():
+    sc2 = eq_scenario(replicates=6, start=2)
+    p = plan([assumption("AM-equilibrium", 0.5, checks={"equilibrium": True}),
+              claim("c", 1, sym("V_Aeq"), num(0.55), scenarios=("sc", "sc2"), rests_on=["AM-equilibrium"],
+                    tolerance={"abs": 0.1})],
+             {"sc": eq_scenario(replicates=6, start=1), "sc2": sc2}, EQ_SYMBOLS)
+    _, res, _ = run(p, world([0.3, 0.45, 0.55, 0.55], noise=0.001))
+    by_sc = {r.scenario: r.rests_on for r in res if r.subject == {"type": "claim", "id": "c"}
+             and "equilibrium_trend" not in r.flags}
+    assert by_sc == {"sc": {"AM-equilibrium": "violated"}, "sc2": {"AM-equilibrium": "holds"}}

@@ -469,6 +469,31 @@ def _tree(side: Any, where: str) -> ex.Node:
     raise EngineError(f"{where}: a side is an expression tree, {{expr: text}}, text or a number")
 
 
+def _invariant(lf: "Leaf") -> bool:
+    """Whether a measured leaf is the same in every generation: a statistic whose arguments are only
+    numbers and the founder-fixed site variables (``p``, ``q``, ``beta``, ``beta_std``,
+    ``is_causal``, ``delta``, ``site``: registered site variables that are ``exact``, read from the
+    spec, never from the cohort), over no pairs. Such a leaf always holds a no-trend check."""
+    from ..quantities import VARIABLES
+
+    q = lf.request or {}
+    if q.get("pairs") or not q.get("args"):
+        return False
+    for text in q["args"]:
+        try:
+            tree = ex.parse(str(text))
+        except ex.ExprError:
+            return False
+        for n in ex.walk(tree):
+            if isinstance(n, (ex.Stat, ex.Call)):
+                return False
+            if isinstance(n, ex.Sym):
+                v = VARIABLES.get(n.name)
+                if v is None or v.unit != "site" or not v.exact:
+                    return False
+    return True
+
+
 def _stat_leaves(node: ex.Node) -> Iterable[ex.Node]:
     """Leaves of a tree as the engine sees them: symbols, statistics and calls (a statistic's
     own arguments are part of its request, not leaves)."""
@@ -751,6 +776,8 @@ class Engine:
             for key, lf in chk.leaves.items():
                 if lf.window is None or lf.reduce != "mean":
                     continue
+                if all(_invariant(m) for m in _measured(lf)):
+                    continue                   # a constant cannot trend: no record to clutter the report
                 ident = (s, lf.shown, tuple(sorted(m.rid for m in _measured(lf))))
                 if ident in seen:
                     continue
@@ -1656,6 +1683,10 @@ class Engine:
             res["messages"] = [what, *(res.get("messages") or [])]
             res["flags"] = ["equilibrium_trend", *(res.get("flags") or [])]
             eq_records.append(self._record(chk, s, res, kind="derived"))
+            # the derived check of every assumption that declares `checks.equilibrium` (design 4.5)
+            for a in self.plan.assumptions:
+                if a.status == "active" and not a.excluded and a.checks.get("equilibrium") is True:
+                    self._derived.setdefault((a.id, s), []).append(res)
         # sensitivity
         self._sensitivity: dict[tuple[str, str], str] = {}
         sens_records = []
