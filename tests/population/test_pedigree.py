@@ -9,7 +9,7 @@ import numpy as np
 import pytest
 
 from popstatgensim.population.pedigree import Pedigree
-from popstatgensim.population.relatives import enumerate_class
+from popstatgensim.population.relations import enumerate_relation
 from popstatgensim.theory.relatives import PathSignature, predicted_cov
 
 
@@ -98,7 +98,7 @@ def test_from_individuals_with_the_real_individuals_and_unions_classes():
     plain = Pedigree.from_individuals(ind, uni)
     assert np.array_equal(real.mate_edges, plain.mate_edges)
     assert np.array_equal(real.mate_round, plain.mate_round)
-    a, b = enumerate_class(plain, "half_siblings")[0]
+    a, b = enumerate_relation(plain, "half_siblings")[0]
     assert real.relate(a, b).name == plain.relate(a, b).name
 
 
@@ -291,7 +291,7 @@ def test_unrelated_founders(family):
 
 def test_relate_is_symmetric(ped):
     for spec in ("full_siblings", "half_siblings", "avuncular", "first_cousins"):
-        a, b = enumerate_class(ped, spec)[0]
+        a, b = enumerate_relation(ped, spec)[0]
         fwd, rev = rel(ped, a, b), rel(ped, b, a)
         assert fwd.cov == pytest.approx(rev.cov)
         assert fwd.signature.key == rev.signature.key
@@ -306,7 +306,7 @@ def test_dominant_path_is_the_best_of_all_candidates(ped):
     checked = 0
     for spec in ("full_siblings", "half_siblings", "step_siblings", "avuncular",
                  "first_cousins"):
-        for a, b in enumerate_class(ped, spec)[:6]:
+        for a, b in enumerate_relation(ped, spec)[:6]:
             r = rel(ped, a, b, floor=1e-9)
             best = max(
                 float(predicted_cov(p.signature, V_A, RHO_Y, RHO_G, rho_y_by_round=POOLED)) / V_Y
@@ -382,8 +382,8 @@ EXPECTED_SIGNATURES = {
     "first_cousins": PathSignature(4, 2, ((1, 2),)),
     "half_first_cousins": PathSignature(4, 2, ((2, 2),)),
     "first_cousins_once_removed": PathSignature(5, 2, ((1, 2),)),
-    "spouses": PathSignature(0, 0, ((1, 0),), "terminal_mating", "terminal_mating"),
-    "parents_of_spouses": PathSignature(2, 0, ((1, 0),), "source", "source"),
+    "mates": PathSignature(0, 0, ((1, 0),), "terminal_mating", "terminal_mating"),
+    "parents_of_mates": PathSignature(2, 0, ((1, 0),), "source", "source"),
 }
 
 
@@ -391,7 +391,7 @@ EXPECTED_SIGNATURES = {
 def test_every_enumerated_pair_has_the_class_signature(ped, spec):
     sig = EXPECTED_SIGNATURES[spec]
     expected_cov = predicted_cov(sig, V_A, RHO_Y, RHO_G)
-    pairs = enumerate_class(ped, spec)
+    pairs = enumerate_relation(ped, spec)
     assert pairs.shape[0] > 0, spec
     for a, b in pairs[:: max(1, pairs.shape[0] // 15)]:
         r = rel(ped, a, b, floor=TINY)
@@ -406,8 +406,8 @@ def test_relate_names_the_named_classes(ped):
     be joined by a closer path (co-mates dominate step sibs), which relate reports instead."""
     for spec, name in [("full_siblings", "full siblings"), ("half_siblings", "half siblings"),
                        ("step_siblings", "step siblings"),
-                       ("spouses", "parent--parent (mates)")]:
-        found = {rel(ped, a, b).label_name for a, b in enumerate_class(ped, spec)[:40]}
+                       ("mates", "parent--parent (mates)")]:
+        found = {rel(ped, a, b).label_name for a, b in enumerate_relation(ped, spec)[:40]}
         assert name in found, (spec, found)
 
 
@@ -415,7 +415,7 @@ def test_per_query_cost_does_not_blow_up_with_n():
     timings = {}
     for n in (400, 1600):
         p = random_pedigree(n_per_gen=n, n_gen=3, seed=4)
-        pairs = enumerate_class(p, "full_siblings")[:40]
+        pairs = enumerate_relation(p, "full_siblings")[:40]
         best = np.inf
         for _ in range(5):          # best of 5: wall-clock noise on a shared node only adds time
             t0 = time.perf_counter()

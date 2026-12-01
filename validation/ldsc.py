@@ -11,7 +11,7 @@ separate reference panel of the same generation.
 
 Theory: ``E[chi^2_j] = 1 + N h2 l_j / M`` with ``h2`` the genic heritability
 ``sum 2 p0 q0 b^2 / Var(y)`` (the estimand of a model with independent per-SNP effects; the
-realized ``Var(A_total)/Var(y)`` differs from it by chance LD between causal sites and is
+realized ``Var(g)/Var(y)`` differs from it by chance LD between causal sites and is
 shown as information); ``rg`` against the genic correlation. Two LD Score windows: 5 cM, which
 covers the LD (expected to agree), and LDSC's usual 1 cM, which truncates the LD of the
 low-rate regions (reported as a bias).

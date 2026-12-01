@@ -243,13 +243,13 @@ class Cohort:
     def pairs(self, kind) -> np.ndarray:
         """(n_pairs, 2) int64 positions of the member pairs of a relationship class.
 
-        ``kind`` is a class of `population.relatives` (``"full_siblings"``,
-        ``"parent_offspring"``, ``"first_cousins"``, ...), an alpha class name, or a
+        ``kind`` is a relation of `population.relations` (``"full_siblings"``,
+        ``"parent_offspring"``, ``"first_cousins"``, ...), or a
         `theory.relatives.PathSignature`; pairs are in that class's order (e.g. (parent, child)).
         """
-        from ..population.relatives import enumerate_class
+        from ..population.relations import enumerate_relation
 
-        glob = enumerate_class(self.pop.pedigree, kind, self.idx)
+        glob = enumerate_relation(self.pop.pedigree, kind, self.idx)
         pos = self._lookup()
         return np.ascontiguousarray(pos[glob]) if glob.size else np.zeros((0, 2), np.int64)
 
@@ -470,7 +470,7 @@ class Cohort:
 
     # -- measurements and family tools (cohort/measure.py, cohort/impute.py) ----------------------
 
-    def relative_covariance(self, trait: str, kinds=None, *, values=("y", "A_total"),
+    def relative_covariance(self, trait: str, kinds=None, *, values=("y", "g"),
                             theory=None):
         """Covariance and correlation between relatives of each class among the members, next to
         the closed-form prediction (`cohort.measure.relative_covariance`); ``print`` the result
@@ -479,14 +479,14 @@ class Cohort:
 
         return relative_covariance(self, trait, kinds, values=values, theory=theory)
 
-    def mate_correlations(self, trait: str, *, values=("y", "A_total")):
+    def mate_correlations(self, trait: str, *, values=("y", "g")):
         """Mate correlations, per matching round and pooled, of the unions that produced the
         members (`cohort.measure.mate_correlations`)."""
         from .measure import mate_correlations
 
         return mate_correlations(self.pop, trait, individuals=self.idx, values=values)
 
-    def segregation_variance(self, trait: str, *, value: str = "A_total") -> float:
+    def segregation_variance(self, trait: str, *, value: str = "g") -> float:
         """``Var(g_o - (g_m + g_f) / 2)`` over the members with both parents
         (`cohort.measure.segregation_variance`)."""
         from .measure import segregation_variance

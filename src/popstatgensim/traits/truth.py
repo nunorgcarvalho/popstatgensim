@@ -5,7 +5,7 @@ unless genic variances at the individuals' current frequencies are asked for) an
 :class:`Truth` record. The common questions are one attribute (and key) away::
 
     t = realized.truth(values, individuals)
-    t.h2["edu"]                      # true h2: Var(A_total) / Var(latent)
+    t.h2["edu"]                      # true h2: Var(g) / Var(latent)
     t.var_A_direct["edu"]            # realized variance of the direct additive components
     t.genic["edu.A"]                 # genic variance sum 2 p0 (1 - p0) b^2 of one component
     t.rg["edu", "income"]            # genetic correlation (either order)
@@ -19,21 +19,24 @@ Definitions
 - ``latent`` is the sum of a trait's components (its ``liability`` with a link; ``y`` itself
   otherwise). Shares are of ``Var(latent)``, and ``sum(share) + sum(cov_share) = 1`` exactly
   for each trait.
-- ``A_total`` of a trait is the additive genetic value of the individual's own genotype: its
-  ``Additive`` components plus ``coef`` times the ``A_total`` (or additive component) of every
-  ``Causal`` source, recursively. ``h2 = Var(A_total) / Var(latent)``; ``h2_direct`` uses the
+- ``g`` of a trait is the additive genetic value of the individual's own genotype: its
+  ``Additive`` components plus ``coef`` times the ``g`` (or additive component) of every
+  ``Causal`` source, recursively. ``h2 = Var(g) / Var(latent)``; ``h2_direct`` uses the
   trait's own ``Additive`` components only. Parental genetic effects and transmission are
   indirect (they act through the parents' genotypes or phenotypes) and are not part of
-  ``A_total``; neither are interactions, nor anything read through a nonlinear link.
-- ``D_total`` is the same for ``Dominance``; ``H2 = Var(A_total + D_total) / Var(latent)``.
+  ``g``; neither are interactions, nor anything read through a nonlinear link.
+- ``e`` of a trait is the sum of its non-genetic components (``NONGENETIC``: group, field, noise,
+  covariate and transmission components, plus ``coef`` times those of every ``Causal`` source).
+  ``Interaction`` components are in neither ``g`` nor ``e``.
+- ``D_total`` is the same for ``Dominance``; ``H2 = Var(g + D_total) / Var(latent)``.
 - ``genic`` variances are ``sum_j v_j b_j^2`` with the component's genic weight ``v_j``
   (``2 p (1 - p)`` for additive effects) at ``p0`` or, with ``current_freq=True``, at the
-  individuals' allele frequencies; ``genic_var_A`` is that of ``A_total``'s per-allele effects.
+  individuals' allele frequencies; ``genic_var_A`` is that of ``g``'s per-allele effects.
   They use the realized per-allele effects, before any ``pin`` rescaling.
-- ``rg`` is the realized correlation of two traits' ``A_total``; ``rg_genic`` the correlation
+- ``rg`` is the realized correlation of two traits' ``g``; ``rg_genic`` the correlation
   of their per-allele effects weighted by ``2 p0 (1 - p0)``.
 - ``relatives[class][label]`` is the correlation of a value between members of the pairs of a
-  relationship class (``"spouses"`` gives mates), from a ``Pedigree``; symmetric classes use
+  relationship class (``"mates"`` gives mates), from a ``Pedigree``; symmetric classes use
   both orders of each pair.
 """
 
@@ -46,15 +49,11 @@ import numpy as np
 
 from ..core.errors import MissingDataError
 from .components.base import LIABILITY, parse_ref
+from .components.environmental import Field, Group, Noise
 from .components.genetic import Additive, Dominance
-from .components.relational import Causal
+from .components.relational import Causal, Covariate, Transmission
 
 __all__ = ["Truth", "PairDict", "truth"]
-
-#: Relationship classes whose pairs are ordered (e.g. parent, child): correlated as given.
-_ORDERED = {"parent_offspring", "grandparent_grandchild", "avuncular", "half_avuncular",
-            "first_cousins_once_removed"}
-
 
 class PairDict(dict):
     """A dict keyed by pairs ``(a, b)`` in which ``(b, a)`` finds the same entry."""
@@ -96,16 +95,16 @@ class Truth:
     Per-trait dicts are keyed by trait name, per-component dicts by ``"trait.component"``, and
     pair dicts (:class:`PairDict`) by a pair of either, in either order.
 
-    ``effects_A[trait]`` is ``(sites, b)``: the per-allele effects of the trait's ``A_total``
+    ``effects_A[trait]`` is ``(sites, b)``: the per-allele effects of the trait's ``g``
     (int64 global sites, float64 effects per copy of allele ``"A"``, on the trait's scale), so
-    ``A_total = sum_j b_j (x_j - 2 p0_j)``. ``p0`` is the (M,) reference frequency vector those
+    ``g = sum_j b_j (x_j - 2 p0_j)``. ``p0`` is the (M,) reference frequency vector those
     values are centered on (the realized architecture's array, not a copy).
     """
 
     n: int
     generations: list[int]
     traits: list[str]
-    labels: list[str]                  # columns of cov: components, liability, A_total, y (= "t")
+    labels: list[str]                  # columns of cov: components, liability, g, e, y (= "t")
     cov: np.ndarray                    # (L, L), ddof=0
     mean: dict[str, float]
     var: dict[str, float]              # label -> variance
@@ -116,12 +115,12 @@ class Truth:
     h2: dict[str, float]
     h2_direct: dict[str, float]
     H2: dict[str, float]
-    var_A: dict[str, float]            # Var(A_total)
+    var_A: dict[str, float]            # Var(g)
     var_A_direct: dict[str, float]     # Var(own Additive components)
     var_D: dict[str, float]            # Var(D_total)
     genic: dict[str, float]            # "t.c" -> genic variance at p0 (genetic components)
-    genic_var_A: dict[str, float]      # trait -> genic variance of A_total at p0
-    rg: PairDict                       # (t1, t2) -> Corr(A_total_1, A_total_2)
+    genic_var_A: dict[str, float]      # trait -> genic variance of g at p0
+    rg: PairDict                       # (t1, t2) -> Corr(g_1, g_2)
     rg_genic: PairDict                 # (t1, t2) -> genic correlation at p0
     pinned: list[str]
     effects: dict[str, tuple[np.ndarray, np.ndarray]] = field(repr=False)
@@ -140,7 +139,7 @@ class Truth:
             return self.cov / np.outer(sd, sd)
 
     def covariance(self, a: str, b: str) -> float:
-        """Cov of two labels (``"t.c"``, ``"t.A_total"``, ``"t.liability"`` or ``"t"`` for y)."""
+        """Cov of two labels (``"t.c"``, ``"t.g"``, ``"t.liability"`` or ``"t"`` for y)."""
         return float(self.cov[self.labels.index(a), self.labels.index(b)])
 
     def to_dict(self, effects: bool = False) -> dict:
@@ -166,8 +165,15 @@ def _resolve_individuals(table, individuals) -> np.ndarray:
     return a.astype(np.int64).reshape(-1)
 
 
+#: Leaf components whose sum is a trait's environmental value ``e`` (value label ``"e"``):
+#: everything that is not a function of the individual's own genotype. ``Interaction`` is in
+#: neither ``g`` nor ``e``.
+NONGENETIC = (Group, Field, Noise, Covariate, Transmission)
+
+
 def _linear_parts(arch, ref: str, kind) -> dict[str, float]:
-    """Weights of the ``kind`` components (Additive or Dominance) making up ``ref`` linearly."""
+    """Weights of the ``kind`` leaf components (a class or tuple of classes, e.g. Additive,
+    Dominance, or ``NONGENETIC``) making up ``ref`` linearly."""
     t, c = parse_ref(ref)
     trait = arch[t]
     if c is None and trait.link is not None:
@@ -241,7 +247,7 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
         sites once, in blocks).
     pedigree : Pedigree, optional
     relatives : sequence of str
-        Relationship classes (see ``population.relatives``) whose pair correlations to report.
+        Relationship classes (names in ``population.relations``) whose pair correlations to report.
 
     Returns
     -------
@@ -294,8 +300,10 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
         add_w[t] = _linear_parts(arch, f"{t}.{LIABILITY}", Additive)
         dom_w[t] = _linear_parts(arch, f"{t}.{LIABILITY}", Dominance)
         direct_w[t] = {f"{t}.{c.name}": 1.0 for c in tr.components if isinstance(c, Additive)}
-        labels.append(f"{t}.A_total")
+        labels.append(f"{t}.g")
         cols.append(combine(add_w[t]))
+        labels.append(f"{t}.e")
+        cols.append(combine(_linear_parts(arch, f"{t}.{LIABILITY}", NONGENETIC)))
         labels.append(t)
         cols.append(value(t))
     x = np.column_stack(cols)
@@ -317,7 +325,7 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
             share[a] = _ratio(var[a], vl)
             for b in comps[i + 1:]:
                 cov_share[(a, b)] = _ratio(2.0 * float(cov[pos[a], pos[b]]), vl)
-        a_tot = xc[:, pos[f"{t}.A_total"]]
+        a_tot = xc[:, pos[f"{t}.g"]]
         d_tot = combine(dom_w[t])
         d_tot = d_tot - d_tot.mean()
         a_dir = combine(direct_w[t])
@@ -356,7 +364,7 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
     rg, rg_genic = PairDict(), PairDict()
     for i, t1 in enumerate(scope):
         for t2 in scope[i + 1:]:
-            a1, a2 = pos[f"{t1}.A_total"], pos[f"{t2}.A_total"]
+            a1, a2 = pos[f"{t1}.g"], pos[f"{t2}.g"]
             rg[(t1, t2)] = _ratio(float(cov[a1, a2]), math.sqrt(cov[a1, a1] * cov[a2, a2]))
             (s1, b1), (s2, b2) = tot[t1], tot[t2]
             u = np.union1d(s1, s2)
@@ -371,16 +379,16 @@ def truth(realized, values, individuals=None, trait=None, *, store=None,
     if relatives:
         if pedigree is None:
             raise ValueError("relatives needs pedigree= (a population.Pedigree)")
-        from ..population.relatives import enumerate_class
+        from ..population.relations import enumerate_relation, get_relation
 
         order = np.argsort(ind, kind="stable")
         sorted_ind = ind[order]
         for cls in relatives:
-            pairs = enumerate_class(pedigree, cls, ind)
+            pairs = enumerate_relation(pedigree, cls, ind)
             a = order[np.searchsorted(sorted_ind, pairs[:, 0])]
             b = order[np.searchsorted(sorted_ind, pairs[:, 1])]
             n_pairs[cls] = int(pairs.shape[0])
-            rel[cls] = {lab: _pair_corr(x[:, i], a, b, cls not in _ORDERED)
+            rel[cls] = {lab: _pair_corr(x[:, i], a, b, get_relation(cls).symmetric)
                         for i, lab in enumerate(labels)}
 
     generations = sorted(set(np.asarray(table.generation)[ind].tolist()))

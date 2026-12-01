@@ -24,14 +24,14 @@ Truth
 Filled from the cohort's `Truth` (variances with ``ddof=0`` over the individuals used), only for
 a trait without a link (on a liability scale the observed-scale target is ambiguous):
 
-- one of ``snp`` / ``ibd`` / ``pedigree`` alone: ``var[<label>] = Var(A_total)`` and
-  ``h2[<label>] = h2 = Var(A_total) / Var(y)``, the additive variance of the individuals' own
+- one of ``snp`` / ``ibd`` / ``pedigree`` alone: ``var[<label>] = Var(g)`` and
+  ``h2[<label>] = h2 = Var(g) / Var(y)``, the additive variance of the individuals' own
   genotypes, whatever else the trait has (indirect effects, structure-linked environment): the
   gap between estimate and truth is then the bias being studied;
 - several of them: only ``h2``, the total genetic share;
-- ``rdr`` alone: ``var[o] = Var(A_total)``, and, when every parental effect of the trait is a
+- ``rdr`` alone: ``var[o] = Var(g)``, and, when every parental effect of the trait is a
   ``ParentalGenetic`` on both parents (no ``Transmission``), ``var[p] = Var(P)`` and
-  ``var[op] = 2 Cov(A_total, P)`` with ``P`` the sum of the trait's ``ParentalGenetic``
+  ``var[op] = 2 Cov(g, P)`` with ``P`` the sum of the trait's ``ParentalGenetic``
   components (0 when there are none), each also as ``h2[<label>]`` (over ``Var(y)``).
 
 ``var_e`` is never filled: what the residual absorbs depends on the components fitted.
@@ -154,7 +154,7 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
         return out
     P = [f"{t}.{x.name}" for x in pg]
     var_p = float(sum(T.covariance(a, b) for a in P for b in P))
-    var_op = float(2.0 * sum(T.covariance(f"{t}.A_total", a) for a in P))
+    var_op = float(2.0 * sum(T.covariance(f"{t}.g", a) for a in P))
     for label, v in (("p", var_p), ("op", var_op)):
         out[estimate_name("var", label)] = v
         out[estimate_name("h2", label)] = v / var_y

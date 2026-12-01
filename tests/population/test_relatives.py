@@ -9,6 +9,8 @@ import pytest
 
 from popstatgensim.population import relatives as R
 from popstatgensim.population.pedigree import Pedigree
+from popstatgensim.population.relations import (
+    RELATION_SETS, RELATIONS, enumerate_relation, get_relation)
 from popstatgensim.theory.relatives import PathSignature
 
 
@@ -51,7 +53,7 @@ def test_family_classes(family):
     assert as_set(R.half_siblings(family)) == {(5, 7), (6, 7), (11, 12)}
     assert as_set(R.paternal_half_siblings(family)) == {(5, 7), (6, 7), (11, 12)}
     assert as_set(R.maternal_half_siblings(family)) == set()
-    assert as_set(R.spouses(family)) == {(0, 1), (1, 2), (3, 4), (5, 8), (6, 10), (7, 10)}
+    assert as_set(R.mates(family)) == {(0, 1), (1, 2), (3, 4), (5, 8), (6, 10), (7, 10)}
     assert as_set(R.parent_offspring(family)) == {
         (m, c) for c, (m, f) in FAMILY.items()} | {(f, c) for c, (m, f) in FAMILY.items()}
     assert (0, 9) in as_set(R.grandparent_grandchild(family))
@@ -59,12 +61,12 @@ def test_family_classes(family):
     assert as_set(R.half_first_cousins(family)) == {(9, 12), (11, 12)}
     assert as_set(R.avuncular(family)) == {(5, 11), (6, 9), (8, 11), (8, 12), (10, 9)}
     assert as_set(R.half_avuncular(family)) == {(7, 9), (7, 11), (5, 12), (6, 12)}
-    assert as_set(R.parents_of_spouses(family)) >= {(0, 3), (0, 4), (1, 3), (1, 4)}
+    assert as_set(R.parents_of_mates(family)) >= {(0, 3), (0, 4), (1, 3), (1, 4)}
 
 
 def test_outputs_are_sorted_unique_int64(family):
-    for name in R.CLASS_SPECS:
-        pairs = R.enumerate_class(family, name)
+    for name in [n for n in RELATIONS if n != "self"]:
+        pairs = enumerate_relation(family, name)
         assert pairs.dtype == np.int64 and pairs.ndim == 2 and pairs.shape[1] == 2
         assert np.array_equal(pairs, np.unique(pairs, axis=0))
         assert np.all(pairs[:, 0] != pairs[:, 1])
@@ -90,7 +92,7 @@ def test_step_siblings_need_a_linking_mating():
 def test_sibling_ladder_pairs():
     for n_mu, spec in [(1, "full_siblings"), (2, "half_siblings"), (3, "step_siblings")]:
         p, a, b = mating_chain_pedigree(n_mu)
-        assert (min(a, b), max(a, b)) in as_set(R.enumerate_class(p, spec))
+        assert (min(a, b), max(a, b)) in as_set(enumerate_relation(p, spec))
     p, a, b = mating_chain_pedigree(4)
     assert as_set(R.enumerate_paths(p, 1, 1, 4)) == {(a, b)}
 
@@ -124,15 +126,19 @@ def test_collateral_general_and_validation(family):
     assert R.enumerate_paths(family, 1, 0, 1).shape == (0, 2)  # the (1, 1) cell
 
 
-def test_enumerate_class_dispatch(family):
-    for alpha, name in R.ALPHA_CLASS_NAMES.items():
-        assert np.array_equal(R.enumerate_class(family, alpha), R.enumerate_class(family, name))
-    with pytest.raises(ValueError, match="unknown class"):
-        R.enumerate_class(family, "not_a_class")
+def test_enumerate_relation_dispatch(family):
+    for name, rel in RELATIONS.items():
+        assert np.array_equal(enumerate_relation(family, name), rel.enumerate(family))
+    assert np.array_equal(enumerate_relation(family, "Mates"), enumerate_relation(family, "mates"))
+    for old in ("spouses", "full_sibs", "parent_parent"):
+        with pytest.raises(ValueError, match="unknown relation"):
+            enumerate_relation(family, old)
+    with pytest.raises(ValueError, match="unknown relation"):
+        enumerate_relation(family, "not_a_class")
     with pytest.raises(NotImplementedError):
-        R.enumerate_class(family, PathSignature(6, 2, ((2, 0), (3, 2)), "source", "sink"))
+        enumerate_relation(family, PathSignature(6, 2, ((2, 0), (3, 2)), "source", "sink"))
     with pytest.raises(ValueError, match="inconsistent"):
-        R.enumerate_class(family, PathSignature(2, 0, ((1, 0),), "sink", "source"))
+        enumerate_relation(family, PathSignature(2, 0, ((1, 0),), "sink", "source"))
 
 
 def test_signature_enumeration_merges_splits(family):
@@ -141,8 +147,8 @@ def test_signature_enumeration_merges_splits(family):
     expected = as_set(R.first_cousins(family))
     for a, b in R.collateral(family, 0, 2).tolist():
         expected.add((min(a, b), max(a, b)))
-    assert as_set(R.enumerate_class(family, sig)) == expected
-    lineal = R.enumerate_class(family, PathSignature(2, 0, (), "sink", "source"))
+    assert as_set(enumerate_relation(family, sig)) == expected
+    lineal = enumerate_relation(family, PathSignature(2, 0, (), "sink", "source"))
     assert as_set(lineal) == {(b, a) for a, b in R.grandparent_grandchild(family).tolist()}
 
 
@@ -160,7 +166,7 @@ NAMED = {
     "full_siblings": (1, 1, 1), "half_siblings": (1, 1, 2), "step_siblings": (1, 1, 3),
     "avuncular": (1, 2, 1), "half_avuncular": (1, 2, 2), "first_cousins": (2, 2, 1),
     "half_first_cousins": (2, 2, 2), "first_cousins_once_removed": (2, 3, 1),
-    "second_cousins": (3, 3, 1), "spouses": (0, 0, 1), "parents_of_spouses": (-1, -1, 1),
+    "second_cousins": (3, 3, 1), "mates": (0, 0, 1), "parents_of_mates": (-1, -1, 1),
 }
 
 
@@ -230,7 +236,7 @@ def test_named_classes_agree_with_brute_force(brute_case, name):
     if sa > 0 and sb > 0 and sa != sb:
         lineal = {(a, b) for a, b, s in found if s[2] == 0 and s[0] != 0}
         expected -= lineal
-    assert as_set(R.enumerate_class(ped, name, sample)) == expected
+    assert as_set(enumerate_relation(ped, name, sample)) == expected
 
 
 def test_signature_enumeration_agrees_with_brute_force(brute_case):
@@ -253,7 +259,7 @@ def test_signature_enumeration_agrees_with_brute_force(brute_case):
                     expected.add((b, a))
         if sig.proband_A_case == sig.proband_B_case:
             expected = {(min(a, b), max(a, b)) for a, b in expected}
-        assert as_set(R.enumerate_class(ped, sig, sample)) == expected, sig
+        assert as_set(enumerate_relation(ped, sig, sample)) == expected, sig
 
 
 # -- scale -------------------------------------------------------------------------------
@@ -287,9 +293,9 @@ def test_enumeration_at_scale_is_vectorized():
     ped = big_population(100_000, 3)
     last = np.flatnonzero(ped.generation == 2)
     t0 = time.perf_counter()
-    counts = {name: R.enumerate_class(ped, name, last).shape[0]
+    counts = {name: enumerate_relation(ped, name, last).shape[0]
               for name in ("full_siblings", "half_siblings", "first_cousins",
-                           "half_first_cousins", "spouses")}
+                           "half_first_cousins", "mates")}
     elapsed = time.perf_counter() - t0
     assert counts["full_siblings"] > 0 and counts["first_cousins"] > 0
     assert elapsed < 60
@@ -300,6 +306,31 @@ def test_enumeration_at_a_million_per_generation():
     ped = big_population(1_000_000, 3, seed=1)
     last = np.flatnonzero(ped.generation == 2)
     for name in ("full_siblings", "half_siblings", "first_cousins", "avuncular"):
-        assert R.enumerate_class(ped, name, last if name != "avuncular" else None).shape[0] > 0
+        assert enumerate_relation(ped, name, last if name != "avuncular" else None).shape[0] > 0
     mat = ped.kinship_matrix(last[:100_000], base_generation=0)
     assert mat.shape == (100_000, 100_000)
+
+
+def test_registry_entries_and_sets(family):
+    assert "spouses" not in RELATIONS and "parents_of_spouses" not in RELATIONS
+    assert RELATIONS["mates"].symmetric and not RELATIONS["parent_offspring"].symmetric
+    assert get_relation("parent_offspring").role_i == "parent"
+    for name, rel in RELATIONS.items():
+        assert rel.name == name
+        pairs = rel.enumerate(family)
+        if rel.symmetric and name != "self":
+            assert np.all(pairs[:, 0] < pairs[:, 1])
+        if rel.signature is not None and name != "self":
+            assert rel.signature.proband_A_case == rel.signature.proband_B_case or not rel.symmetric \
+                or name in ("mates", "parents_of_mates")
+    for names in RELATION_SETS.values():
+        assert all(n in RELATIONS for n in names)
+    assert set(RELATION_SETS["nuclear_family"]) <= set(RELATION_SETS["close_family"])
+
+
+def test_mother_and_father_offspring(family):
+    po = as_set(R.parent_offspring(family))
+    mo, fa = as_set(R.mother_offspring(family)), as_set(R.father_offspring(family))
+    assert mo | fa == po and not (mo & fa)
+    assert all(family.mother[c] == m for m, c in mo)
+    assert all(family.father[c] == f for f, c in fa)

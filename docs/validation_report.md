@@ -26,7 +26,7 @@ The library source (`src/`) is identical in all three; only `validation/` change
 |---|---|---|---|---|---|
 | AM trajectory and equilibrium | `am_equilibrium.py` | 61306567_0 | 8m01s | 72 | all agree |
 | relative covariances by class | `relative_covariances.py` | 61306567_1 | 2m18s | 52 | all agree |
-| spouse covariance (task item 4) | `spouse_covariance.py` | 61306567_2 | 0m43s | 22 | answered: input sampling and mixing, not rank matching |
+| mate covariance (task item 4) | `mate_covariance.py` | 61306567_2 | 0m43s | 22 | answered: input sampling and mixing, not rank matching |
 | vertical transmission | `vertical_transmission.py` | 61306567_6 | 2m16s | 41 | all agree |
 | GREML: random mating, AM, stratification, RDR | `greml_bias.py` | 61307178_0 | 17m32s | 15 | agrees under random mating, for RDR and for deme-adjusted fits; stratification and AM biases measured |
 | LD Score regression | `ldsc.py` | 61306567_4 | 6m07s | 14 | agrees with a 5 cM window; 1 cM window biased |
@@ -47,7 +47,7 @@ Reproduce with `bash validation/run_slurm.sh [OUTDIR [script ...]]` and
    mating and assortment, the UK non-monogamy presets, the trait engine with transmission and
    parental effects, structure and migration, cohorts, GWAS, GRMs, LD Scores and blocks, and the
    Falconer wrappers) behaved as theory says at these sizes.
-2. **Task item 4 (the spouse covariance).** Explained by the predictor's inputs, not by the
+2. **Task item 4 (the mate covariance).** Explained by the predictor's inputs, not by the
    rank-matching mating model. See the section below.
 3. **LD Score windows on `Copying` founders.** With regional switch-rate variation, low-rate
    regions carry LD beyond 1 cM. A 1 cM LD Score window truncates it, which biases h2 upward
@@ -63,7 +63,7 @@ Reproduce with `bash validation/run_slurm.sh [OUTDIR [script ...]]` and
    the GWAS sample, accuracy is unchanged across the generation, as expected.
 5. **GREML under assortative mating overstates heritability**, (c) a theory assumption: its
    model has independent per-SNP effects, and AM makes trait-increasing alleles covary.
-   - After 10 generations at r = 0.5 it gives 0.655 against a true `Var(A_total)/Var(y)` of
+   - After 10 generations at r = 0.5 it gives 0.655 against a true `Var(g)/Var(y)` of
      0.580 and a genic share of 0.420.
    - With one member per sibship it gives 0.755 against 0.580. So the bias is not the
      siblings' excess genetic correlation `(1 + rho_g)/2`; removing the siblings makes it
@@ -74,7 +74,7 @@ Reproduce with `bash validation/run_slurm.sh [OUTDIR [script ...]]` and
    Under vertical transmission (notebook 02, one fit), GREML tracks `Corr(A, y)^2`, the
    genotype-correlated variance, rather than `h2`. Both are estimand questions; see section 5.
 6. **Small, consistent deficits worth a later look.**
-   - Under AM, 23 of the 26 relative-class correlations (of `y` and of `A_total`) sit 0 to
+   - Under AM, 23 of the 26 relative-class correlations (of `y` and of `g`) sit 0 to
      0.007 below the path-tracing prediction (|z| <= 3, so each row agrees, but the sign is
      shared).
    - The infinitesimal AM trajectory runs about 1% above the simulated `V_A` at strong
@@ -144,20 +144,20 @@ The cohort is the last three generations; 6 replicates.
 
 **Theory.** `theory.relatives.predicted_cov` (writeup `eq:path-product` with
 `eq:proband-correction`) at the measured `V_A`, `V_Y` and pooled `rho_y`, `rho_g`, which were
-`cohort.relative_covariance`'s defaults when this study ran (the spouse row now uses the spouses'
-own generation; see section 3). Under random mating, the spouse prediction is set to its
+`cohort.relative_covariance`'s defaults when this study ran (the mate row now uses the mates'
+own generation; see section 3). Under random mating, the mate prediction is set to its
 value 0. The measured-input formula is a ratio of two noise terms there; see section 3.
 
 **Measured.** The correlation of each class among the cohort's pairs (double entry for
-symmetric classes), for `y` and `A_total`.
+symmetric classes), for `y` and `g`.
 
 Predicted / simulated correlation (z), AM regimes. All 26 random-mating rows agree with
 |z| <= 1.7: parent-offspring 0.250 / 0.251, full siblings 0.249 / 0.251, half siblings
-0.125 / 0.123, first cousins 0.062 / 0.062 for `y`, and twice that for `A_total`.
+0.125 / 0.123, first cousins 0.062 / 0.062 for `y`, and twice that for `g`.
 
-| class | AM monogamous: y | A_total | AM, UK presets: y | A_total |
+| class | AM monogamous: y | g | AM, UK presets: y | g |
 |---|---|---|---|---|
-| spouses | 0.501 / 0.498 (-1.3) | 0.288 / 0.288 (0.0) | 0.500 / 0.499 (-0.3) | 0.288 / 0.288 (0.3) |
+| mates | 0.501 / 0.498 (-1.3) | 0.288 / 0.288 (0.0) | 0.500 / 0.499 (-0.3) | 0.288 / 0.288 (0.3) |
 | parent-offspring | 0.437 / 0.435 (-1.1) | 0.644 / 0.643 (-1.4) | 0.436 / 0.435 (-0.4) | 0.644 / 0.643 (-1.2) |
 | full siblings | 0.376 / 0.375 (-0.8) | 0.644 / 0.642 (-1.6) | 0.375 / 0.373 (-0.5) | 0.644 / 0.642 (-1.6) |
 | half siblings | (none) | (none) | 0.250 / 0.246 (-1.6) | 0.430 / 0.427 (-1.1) |
@@ -165,7 +165,7 @@ Predicted / simulated correlation (z), AM regimes. All 26 random-mating rows agr
 | avuncular | 0.242 / 0.241 (-1.0) | 0.415 / 0.412 (-1.0) | 0.241 / 0.238 (-1.8) | 0.415 / 0.408 (-3.0) |
 | first cousins | 0.156 / 0.154 (-1.1) | 0.267 / 0.264 (-1.2) | 0.155 / 0.153 (-1.8) | 0.267 / 0.263 (-1.5) |
 
-Pairs per replicate: 20,000-24,000 spouses, 80,000 parent-offspring, 52,000-60,000 full
+Pairs per replicate: 20,000-24,000 mates, 80,000 parent-offspring, 52,000-60,000 full
 siblings, 35,000 half siblings (UK), 140,000-160,000 avuncular, 210,000-240,000 first cousins.
 
 **Verdict: agrees** (52 of 52), including the half-sibling class that crosses two matings of
@@ -175,23 +175,23 @@ about 1% relative and |z| <= 3 per row, so each row agrees, but the sign is shar
 candidates are the finite-locus drag that section 1 shows in `V_A`, and the last few
 generations of approach to equilibrium. Neither was isolated here.
 
-## 3. The spouse covariance (task item 4; `spouse_covariance.py`)
+## 3. The mate covariance (task item 4; `mate_covariance.py`)
 
-**Question.** In a small AM run, `cohort.relative_covariance` predicted a phenotypic spouse
+**Question.** In a small AM run, `cohort.relative_covariance` predicted a phenotypic mate
 covariance below the measured `rho_y V_Y`, with the realized mate genetic correlation above
 `rho_y h2`. Is this the predictor's inputs (it takes `rho_y` and `rho_g` separately), the
 non-equilibrium generations, or the rank-matching mating model?
 
-**Algebra.** For spouses the path formula is `V_A rho_g (rho_y/rho_g)^2 = V_A rho_y^2 / rho_g`
+**Algebra.** For mates the path formula is `V_A rho_g (rho_y/rho_g)^2 = V_A rho_y^2 / rho_g`
 (one mating edge, two terminal-mating proband corrections). So
-`predicted / measured = (V_A / V_Y) rho_y / rho_g = rho_y h2 / rho_g`: the spouse row is a test
+`predicted / measured = (V_A / V_Y) rho_y / rho_g = rho_y h2 / rho_g`: the mate row is a test
 of `rho_g = rho_y h2` (`eq:rhog-t`) and nothing else.
 
 **Simulated.** The small run, repeated 100 times: `y = A + E`, h2_0 = 0.5, r = 0.5, unlinked
 500 sites, 4,000 per generation, three generations from random-mating founders, cohort = the last
 two generations; monogamous, and with the UK presets.
 
-**Rank matching (c).** Let `b = Cov(A, y)/Var(y)` in the spouses' generation and `u = A - b y`.
+**Rank matching (c).** Let `b = Cov(A, y)/Var(y)` in the mates' generation and `u = A - b y`.
 Over mate pairs the following is an identity:
 
 `Cov(A_m, A_f) = b^2 Cov(y_m, y_f) + b[Cov(y_m, u_f) + Cov(u_m, y_f)] + Cov(u_m, u_f)`
@@ -199,7 +199,7 @@ Over mate pairs the following is an identity:
 Theory keeps only the first term. Any mating rule that pairs on `y` alone leaves the other two
 at zero in expectation, whatever its rank rule.
 
-| over 100 replicates (spouses' own generation) | monogamous | UK presets |
+| over 100 replicates (mates' own generation) | monogamous | UK presets |
 |---|---|---|
 | `rho_g - rho_y h2` (replicate SD) | +0.0024 +/- 0.0018 (0.018) | -0.0006 +/- 0.0018 (0.018) |
 | cross term, share of `Cov(A_m, A_f)` | +0.009 (z = 2.1) | +0.001 (z = 0.2) |
@@ -218,12 +218,12 @@ replicates suggested otherwise (z = 3.7); that was chance.
 | replicate SD of that ratio | 0.059 | 0.057 |
 | replicates with predicted < measured | 23% | 21% |
 | corr(ratio, pooled `rho_g`) across replicates | -0.78 | -0.75 |
-| ratio with inputs from the spouses' own generation | 0.996 +/- 0.007 | 1.006 +/- 0.007 |
-| `V_A`(cohort) / `V_A`(spouses) | 1.027 | 1.024 |
-| pooled `rho_g` - spouses' own `rho_g` | -0.006 | -0.003 |
+| ratio with inputs from the mates' own generation | 0.996 +/- 0.007 | 1.006 +/- 0.007 |
+| `V_A`(cohort) / `V_A`(mates) | 1.027 | 1.024 |
+| pooled `rho_g` - mates' own `rho_g` | -0.006 | -0.003 |
 
 **Answer.** The observation is a property of the predictor's inputs.
-1. The spouse prediction divides by the measured `rho_g`, so it carries that estimate's whole
+1. The mate prediction divides by the measured `rho_g`, so it carries that estimate's whole
    sampling error. With 2,000 mate pairs the SD of `rho_g - rho_y h2` is 0.018, about 6% of
    `rho_g`. That makes the predicted/measured ratio scatter with SD 0.06 from run to run, and the
    ratio is driven by `rho_g` (correlation -0.78). A run with `rho_g` above `rho_y h2` by chance,
@@ -231,15 +231,15 @@ replicates suggested otherwise (z = 3.7); that was chance.
 2. On top of that, `relative_covariance` pools its inputs across generations. `rho_g` comes from
    every union that produced the cohort's generations (including the previous generation's
    matings, whose `rho_g` is lower), and `V_A` is taken over the whole cohort (higher than in the
-   spouses' generation while AM is building up). Both push the *mean* ratio *up* by about 4-5% in
-   this non-equilibrium run. With inputs from the spouses' own generation the mean ratio is 1.00.
+   mates' generation while AM is building up). Both push the *mean* ratio *up* by about 4-5% in
+   this non-equilibrium run. With inputs from the mates' own generation the mean ratio is 1.00.
 3. Non-equilibrium matters only through (2). The identity `rho_g = rho_y h2` holds in every
    generation, not just at equilibrium.
 
-**Adopted (after this study).** The spouse row of `relative_covariance` now takes its inputs from
-the spouses' own generation and matings (`inputs["spouses"]`); the other classes keep the
+**Adopted (after this study).** The mate row of `relative_covariance` now takes its inputs from
+the mates' own generation and matings (`inputs["mates"]`); the other classes keep the
 cohort-pooled inputs, and the printed table says which generations each input was measured on.
-`spouse_covariance.py` now reports the new default next to the pooled-input ratio of the table
+`mate_covariance.py` now reports the new default next to the pooled-input ratio of the table
 above. The notebook `03_relatives_and_ibd` explains the row this way.
 
 ## 4. Vertical transmission (`vertical_transmission.py`)
@@ -294,7 +294,7 @@ relative). Scenarios:
 4. `y = A(0.4) + ParentalGenetic(0.1) + E(0.5)`, direct and parental effects correlated 0.5,
    random mating, fitted with the RDR matrices on members with parents.
 
-**Truth.** `h2 = Var(A_total)/Var(y)` of the fitted individuals, and the genic share
+**Truth.** `h2 = Var(g)/Var(y)` of the fitted individuals, and the genic share
 `sum 2 p0 q0 b^2 / Var(y)`. With deme fixed effects the estimand is the within-deme heritability
 `Var_within(A)/Var_within(y)`. For RDR it is `Var(A)`, `Var(P)` and `2 Cov(A, P)`.
 

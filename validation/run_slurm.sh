@@ -16,7 +16,7 @@ COMMIT=$(git -C "$REPO" rev-parse --short HEAD)
 SRC="$OUT/src_$COMMIT"
 mkdir -p "$SRC" "$OUT/results" "$OUT/logs" "$OUT/numba_cache"
 git -C "$REPO" archive HEAD src validation | tar -x -C "$SRC"
-SCRIPTS=(am_equilibrium relative_covariances spouse_covariance greml_bias ldsc prscs vertical_transmission)
+SCRIPTS=(am_equilibrium relative_covariances mate_covariance greml_bias ldsc prscs vertical_transmission)
 if [ $# -gt 1 ]; then SCRIPTS=("${@:2}"); fi
 N=$((${#SCRIPTS[@]} - 1))
 sbatch --parsable --array=0-$N --partition=short --cpus-per-task=4 --mem=32G --time=01:00:00 \

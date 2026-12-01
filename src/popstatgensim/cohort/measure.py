@@ -32,8 +32,9 @@ not drift with allele frequencies.
 
 Value labels
 ------------
-Functions taking ``values`` accept, per trait: ``"y"`` (the observed value), ``"A_total"``
-(the additive value of the individual's own genotype, as in `traits.Truth`), any component
+Functions taking ``values`` accept, per trait: ``"y"`` (the observed value), ``"g"``
+(the additive value of the individual's own genotype, as in `traits.Truth`), ``"e"`` (the sum of
+the trait's non-genetic components, `traits.truth.NONGENETIC`), any component
 name of the trait (``"A"``, ``"E"``, ``"VT"``, ...), ``"liability"``, or ``"trait.component"``
 for another trait. Variances and covariances are population moments (``ddof=0``).
 """
@@ -46,6 +47,7 @@ from dataclasses import asdict, dataclass, field
 
 import numpy as np
 
+from ..population.relations import RELATIONS, get_relation
 from ..theory import am as am_theory
 from ..theory.relatives import PathSignature, predicted_cov, signature_name
 
@@ -55,7 +57,6 @@ __all__ = [
     "RelativeCovariance",
     "TheoryComparison",
     "TrajectoryComparison",
-    "CLASS_SIGNATURES",
     "am_quantities",
     "compare_to_theory",
     "compare_trajectory",
@@ -122,17 +123,18 @@ def _generation_idx(pop, g: int) -> np.ndarray:
 
 
 class _Values:
-    """Reads ``"y"``, ``"A_total"``, components and ``"trait.component"`` of one trait."""
+    """Reads ``"y"``, ``"g"``, ``"e"``, components and ``"trait.component"`` of one trait."""
 
     def __init__(self, pop, trait: str) -> None:
         from ..traits.components.base import LIABILITY
         from ..traits.components.genetic import Additive
-        from ..traits.truth import _linear_parts
+        from ..traits.truth import NONGENETIC, _linear_parts
 
         arch = pop.architecture.spec
         arch[trait]  # KeyError for an unknown trait
         self.pop, self.trait = pop, trait
-        self.a_total = _linear_parts(arch, f"{trait}.{LIABILITY}", Additive)
+        self.g_parts = _linear_parts(arch, f"{trait}.{LIABILITY}", Additive)
+        self.e_parts = _linear_parts(arch, f"{trait}.{LIABILITY}", NONGENETIC)
 
     @staticmethod
     def label(v) -> str:
@@ -145,9 +147,9 @@ class _Values:
         label = self.label(label)
         if label in ("y", self.trait):
             return values.get(self.trait, None, individuals=individuals)
-        if label == "A_total":
+        if label in ("g", "e"):
             out = np.zeros(individuals.size)
-            for ref, w in self.a_total.items():
+            for ref, w in (self.g_parts if label == "g" else self.e_parts).items():
                 t, c = parse_ref(ref)
                 out += w * values.get(t, c, individuals=individuals)
             return out
@@ -169,7 +171,7 @@ class MateCorrelations:
     generation : int or None
         Offspring generation whose parents' matings were measured (None for an explicit set).
     values : list of str
-        Value labels (see the module notes), e.g. ``["y", "A_total"]``.
+        Value labels (see the module notes), e.g. ``["y", "g"]``.
     n_pairs : int
         Unions measured (childless unions included).
     corr : dict
@@ -186,7 +188,7 @@ class MateCorrelations:
     -----
     The mates' values are the parents' stored values (their generation's scale; see the module
     notes), correlated as (mother, father) pairs, not double-entry, so this can differ slightly
-    from ``Truth.relatives["spouses"]``, which uses both orders.
+    from ``Truth.relatives["mates"]``, which uses both orders.
     """
 
     trait: str
@@ -205,8 +207,8 @@ class MateCorrelations:
 
     @property
     def rho_g(self) -> float:
-        """Pooled correlation of ``A_total`` between mates (NaN if not measured)."""
-        return self.corr.get("A_total", math.nan)
+        """Pooled correlation of ``g`` between mates (NaN if not measured)."""
+        return self.corr.get("g", math.nan)
 
     def rho_y_by_round(self) -> dict[int, float]:
         """Round -> realized phenotypic correlation, the mapping `theory.relatives` takes."""
@@ -244,7 +246,7 @@ def _union_rows(pop, generation, individuals) -> np.ndarray:
 
 
 def mate_correlations(pop, trait: str, *, generation: int = -1, individuals=None,
-                      values: Sequence = ("y", "A_total")) -> MateCorrelations:
+                      values: Sequence = ("y", "g")) -> MateCorrelations:
     """Realized correlations between mates, per matching round and pooled.
 
     Parameters
@@ -258,7 +260,7 @@ def mate_correlations(pop, trait: str, *, generation: int = -1, individuals=None
         Instead of ``generation``: the unions that produced these individuals (childless unions
         are then not included).
     values : sequence of value labels
-        Default ``("y", "A_total")``: ``rho_y`` and ``rho_g``.
+        Default ``("y", "g")``: ``rho_y`` and ``rho_g``.
 
     Returns
     -------
@@ -292,7 +294,7 @@ def mate_correlations(pop, trait: str, *, generation: int = -1, individuals=None
 
 # -- segregation variance ---------------------------------------------------------------------
 
-def segregation_variance(pop, trait: str, *, value: str = "A_total", generation: int = -1,
+def segregation_variance(pop, trait: str, *, value: str = "g", generation: int = -1,
                          individuals=None) -> float:
     """Variance of offspring values around their parents' mean, ``Var(g_o - (g_m + g_f) / 2)``.
 
@@ -301,7 +303,7 @@ def segregation_variance(pop, trait: str, *, value: str = "A_total", generation:
     pop : Population
     trait : str
     value : str
-        Value label (default ``"A_total"``, the additive genetic value).
+        Value label (default ``"g"``, the additive genetic value).
     generation : int
         Offspring generation (default the latest); or give ``individuals``.
     individuals : array of global indices, optional
@@ -354,30 +356,30 @@ class AMMeasurements:
     n : int
         Individuals measured.
     V_A : float
-        ``Var(A_total)``: the realized additive variance, what the writeup predicts.
+        ``Var(g)``: the realized additive variance, what the writeup predicts.
     V_Y : float
         ``Var(y)``.
     h2 : float
         ``V_A / V_Y`` (absorbs the realized genetic-environmental covariance).
     V_E : float
-        ``Var(y - A_total)``: everything that is not the additive value of the own genotype
+        ``Var(y - g)``: everything that is not the additive value of the own genotype
         (parental genetic effects, transmission, groups, noise).
     h2_cov_free : float
         ``V_A / (V_A + V_E)``, the writeup's definition under its ``GE-indep`` assumption
         (prefer it when feeding the predictions).
     corr_g_e : float
-        ``Corr(A_total, y - A_total)``, what ``GE-indep`` assumes to be zero.
+        ``Corr(g, y - g)``, what ``GE-indep`` assumes to be zero.
     rho_y, rho_g : float or None
-        Pooled mate correlations of ``y`` and ``A_total`` (None for the founders).
+        Pooled mate correlations of ``y`` and ``g`` (None for the founders).
     rho_y_by_round : dict or None
         Round -> realized ``rho_y``.
     n_mate_pairs : int or None
     var_seg : float or None
-        `segregation_variance` of ``A_total``.
+        `segregation_variance` of ``g``.
     parent_V_A, parent_V_Y, parent_h2 : float or None
         The same moments in the parents' generation (one generation earlier).
     genic_V_A : float
-        ``sum_j 2 p0_j (1 - p0_j) b_j^2 = sum_j beta_j^2`` over ``A_total``'s causal sites: the
+        ``sum_j 2 p0_j (1 - p0_j) b_j^2 = sum_j beta_j^2`` over ``g``'s causal sites: the
         variance under random mating and linkage equilibrium at ``p0`` (the alpha's pinned
         ``V_A_from_effects``; constant across generations).
     genic_V_A_current : float
@@ -392,7 +394,7 @@ class AMMeasurements:
         ``2 p0_k (1 - p0_k)``; on the per-allele scale this is ``sum_k b_k^2 Cov(h_mk, h_fk)``.
         The drag term of ``eq:VA-eq-exact`` (un-doubled). None when not computed.
     mean_a_kk, max_abs_a_kk : float or None
-        Over ``A_total``'s causal sites (the alpha averaged over every site).
+        Over ``g``'s causal sites (the alpha averaged over every site).
     drift : dict or None
         Allele-frequency drift of the measured individuals relative to ``p0`` over all sites:
         ``rel_dhet`` (signed relative change in mean heterozygosity, use it to test
@@ -496,7 +498,7 @@ def _drift(freq: np.ndarray, p0: np.ndarray, generation) -> dict:
 
 def _moments(vals: _Values, ind: np.ndarray) -> tuple[float, float, float, float]:
     """(V_A, V_Y, V_E, Corr(g, e)) of ``ind``."""
-    g = vals.get("A_total", ind)
+    g = vals.get("g", ind)
     y = vals.get("y", ind)
     e = y - g
     return _var(g), _var(y), _var(e), _corr(g, e)
@@ -517,7 +519,7 @@ def am_quantities(pop, trait: str, *, generation: int = -1, individuals=None,
         them; ``parent_*`` from all their parents).
     hw_departure : bool
         Compute ``sum_beta2_a`` and ``a_kk`` (decodes the haplotypes of the measured
-        individuals at ``A_total``'s causal sites, in blocks).
+        individuals at ``g``'s causal sites, in blocks).
     drift : bool
         Compute the drift diagnostic (one streaming pass over every site for the measured
         individuals); ``genic_V_A_current`` then reuses those frequencies.
@@ -750,7 +752,7 @@ def compare_trajectory(pop, trait: str, *, start: int = 0, stop: int | None = No
     Returns
     -------
     TrajectoryComparison
-        Covariance-free moments (``V_A`` and ``V_E = Var(y - A_total)``), from stored values
+        Covariance-free moments (``V_A`` and ``V_E = Var(y - g)``), from stored values
         only (no genotype decoding).
     """
     vals = _Values(pop, trait)
@@ -784,31 +786,9 @@ def compare_trajectory(pop, trait: str, *, start: int = 0, stop: int | None = No
 
 # -- relative covariances -----------------------------------------------------------------------
 
-#: Path signature of each named class of `population.relatives`, in that class's pair order.
-CLASS_SIGNATURES: dict[str, PathSignature] = {
-    "spouses": PathSignature(0, 0, ((1, 0),), "terminal_mating", "terminal_mating"),
-    "parent_offspring": PathSignature(1, 0, (), "source", "sink"),
-    "grandparent_grandchild": PathSignature(2, 0, (), "source", "sink"),
-    "full_siblings": PathSignature(2, 2, ((1, 2),)),
-    "maternal_half_siblings": PathSignature(2, 2, ((2, 2),)),
-    "paternal_half_siblings": PathSignature(2, 2, ((2, 2),)),
-    "half_siblings": PathSignature(2, 2, ((2, 2),)),
-    "step_siblings": PathSignature(2, 2, ((3, 2),)),
-    "avuncular": PathSignature(3, 2, ((1, 2),)),
-    "half_avuncular": PathSignature(3, 2, ((2, 2),)),
-    "first_cousins": PathSignature(4, 2, ((1, 2),)),
-    "half_first_cousins": PathSignature(4, 2, ((2, 2),)),
-    "first_cousins_once_removed": PathSignature(5, 2, ((1, 2),)),
-    "second_cousins": PathSignature(6, 2, ((1, 2),)),
-    "parents_of_spouses": PathSignature(2, 0, ((1, 0),), "source", "source"),
-}
-
 #: Default classes of `relative_covariance`.
-DEFAULT_KINDS = ("spouses", "parent_offspring", "full_siblings", "half_siblings",
+DEFAULT_KINDS = ("mates", "parent_offspring", "full_siblings", "half_siblings",
                  "grandparent_grandchild", "avuncular", "first_cousins")
-
-_ORDERED = {"parent_offspring", "grandparent_grandchild", "avuncular", "half_avuncular",
-            "first_cousins_once_removed"}
 
 
 @dataclass
@@ -827,14 +807,14 @@ class RelativeCovariance:
         ``cov``, ``corr`` (simulated, among the cohort's pairs), ``pred_cov``, ``pred_corr``
         (``theory.relatives.predicted_cov`` at ``inputs``; NaN where the theory says nothing),
         ``signature`` (the writeup's name of the path) and ``inputs`` (``"cohort"``, or
-        ``"spouses"`` for the spouse class, whose prediction uses ``inputs["spouses"]``).
+        ``"mates"`` for the mate class, whose prediction uses ``inputs["mates"]``).
     inputs : dict
-        ``V_A``, ``V_Y``, ``rho_y``, ``rho_g`` the predictions of every class but spouses used,
+        ``V_A``, ``V_Y``, ``rho_y``, ``rho_g`` the predictions of every class but mates used,
         ``n_mate_pairs``, ``source`` per input (``"measured"`` or ``"given"``), and
         ``generations`` per input: the generations whose individuals it was measured on (for
-        ``rho_y`` and ``rho_g``, the mates' generations), None for a given input. With a spouse
-        class, ``spouses`` holds the same keys for the spouses' own generation and matings
-        (None when the cohort has no spouse pairs).
+        ``rho_y`` and ``rho_g``, the mates' generations), None for a given input. With a mate
+        class, ``mates`` holds the same keys for the mates' own generation and matings
+        (None when the cohort has no mate pairs).
 
     Methods
     -------
@@ -869,8 +849,8 @@ class RelativeCovariance:
         i = self.inputs
         head = (f"Relative covariances of {self.trait} (cohort n={self.n}, generations "
                 f"{self.generations})\ntheory at " + _inputs_line(i))
-        if i.get("spouses"):
-            head += "\nspouses: theory at " + _inputs_line(i["spouses"], own=True)
+        if i.get("mates"):
+            head += "\nmates: theory at " + _inputs_line(i["mates"], own=True)
         w = max([len("class")] + [len(r["kind"]) for r in self.rows]) + 2
         wv = max([len("value")] + [len(r["value"]) for r in self.rows]) + 2
         lines = [head, "class".ljust(w) + "value".ljust(wv) + "pairs".rjust(8) + "cov".rjust(10)
@@ -922,9 +902,9 @@ def _theory_inputs(vals, idx: np.ndarray, generations, unions_rows: np.ndarray, 
     overriding; generations recorded per input."""
     mo = np.asarray(pop.unions.mother)[unions_rows]
     fa = np.asarray(pop.unions.father)[unions_rows]
-    measured = {"V_A": _var(vals.get("A_total", idx)), "V_Y": _var(vals.get("y", idx)),
+    measured = {"V_A": _var(vals.get("g", idx)), "V_Y": _var(vals.get("y", idx)),
                 "rho_y": _corr(vals.get("y", mo), vals.get("y", fa)),
-                "rho_g": _corr(vals.get("A_total", mo), vals.get("A_total", fa))}
+                "rho_g": _corr(vals.get("g", mo), vals.get("g", fa))}
     mate_gens = sorted({int(g) - 1 for g in np.asarray(pop.unions.generation)[unions_rows].tolist()})
     out = {k: float(theory.get(k, measured[k])) for k in measured}
     out["n_mate_pairs"] = int(unions_rows.size)
@@ -938,15 +918,12 @@ def _kind_name(kind) -> tuple[str, PathSignature | None, bool]:
     """(display name, signature, symmetric) of a class name or a PathSignature."""
     if isinstance(kind, PathSignature):
         return signature_name(kind), kind, kind.proband_A_case == kind.proband_B_case
-    from ..population.relatives import ALPHA_CLASS_NAMES
-
-    name = str(kind).strip().lower()
-    name = ALPHA_CLASS_NAMES.get(name, name)
-    return name, CLASS_SIGNATURES.get(name), name not in _ORDERED
+    rel = get_relation(kind)
+    return rel.name, rel.signature, rel.symmetric
 
 
 def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
-                        values: Sequence = ("y", "A_total"),
+                        values: Sequence = ("y", "g"),
                         theory: Mapping[str, float] | None = None) -> RelativeCovariance:
     """Covariance and correlation between relatives, per class, with the theory's prediction.
 
@@ -957,15 +934,15 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
         runs through need not be).
     trait : str
     kinds : sequence, optional
-        Relationship classes: names of `population.relatives` (``"full_siblings"``,
-        ``"parent_offspring"``, ...), alpha names (``"full_sibs"``), or
+        Relationship classes: names in `population.relations` (``"full_siblings"``,
+        ``"parent_offspring"``, ...), or
         `theory.relatives.PathSignature` values. Default `DEFAULT_KINDS`.
     values : sequence of value labels
-        Default ``("y", "A_total")``: the phenotype and the additive genetic value. Any
+        Default ``("y", "g")``: the phenotype and the additive genetic value. Any
         component name works for the simulated moments.
     theory : mapping, optional
         Inputs of the prediction to use instead of the measured ones: any of ``V_A``, ``V_Y``,
-        ``rho_y``, ``rho_g`` (for every class, spouses included).
+        ``rho_y``, ``rho_g`` (for every class, mates included).
 
     Returns
     -------
@@ -974,32 +951,32 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
 
     Notes
     -----
-    Simulated moments: symmetric classes (siblings, cousins, spouses) use both orders of each
+    Simulated moments: symmetric classes (siblings, cousins, mates) use both orders of each
     pair (double-entry), ordered ones (parent, child) the pair as listed; ``ddof=0``. Pairs
     overlap (a sibship of three gives three pairs), so the sampling error of a correlation is
     larger than ``(1 - r^2) / sqrt(n_pairs)``.
 
     Predictions (writeup ``eq:path-product`` with ``eq:proband-correction``): for ``"y"``,
     ``predicted_cov(signature, V_A, rho_y, rho_g, phenotypic=True)`` and
-    ``pred_corr = pred_cov / V_Y``; for ``"A_total"``, ``phenotypic=False`` and
+    ``pred_corr = pred_cov / V_Y``; for ``"g"``, ``phenotypic=False`` and
     ``pred_corr = pred_cov / V_A``; other values get no prediction. The theory is primary
     phenotypic AM on ``y = g + e`` at equilibrium, with ``e`` independent between relatives:
     shared environment, transmission or parental genetic effects show up as the gap between
-    the two columns, which is the point. Measured inputs: ``V_A = Var(A_total)`` and
+    the two columns, which is the point. Measured inputs: ``V_A = Var(g)`` and
     ``V_Y = Var(y)`` over the whole cohort, ``rho_y`` and ``rho_g`` pooled over the unions that
     produced the cohort's generations (pooled over matching rounds; the class-level signature
     carries no rounds); ``inputs["generations"]`` and the printed table say which generations
     each was measured on. Founders-only cohorts have no measured mate correlation, so their
     predictions are NaN unless ``theory`` supplies one.
 
-    The spouse class is the exception: its inputs come from the spouses' own generation(s)
-    (``V_A``, ``V_Y`` over the cohort's members of the generations its spouse pairs belong to)
+    The mate class is the exception: its inputs come from the mates' own generation(s)
+    (``V_A``, ``V_Y`` over the cohort's members of the generations its mate pairs belong to)
     and their own matings (``rho_y``, ``rho_g`` over the unions of those generations), in
-    ``inputs["spouses"]``. Its prediction ``V_A rho_y^2 / rho_g`` tests ``rho_g = rho_y h2``
+    ``inputs["mates"]``. Its prediction ``V_A rho_y^2 / rho_g`` tests ``rho_g = rho_y h2``
     and nothing else, so inputs pooled across generations bias it: in the validation study
     (``docs/validation_report.md``, section 3) a cohort of two generations three generations
     into assortative mating gave a predicted-to-measured ratio of about 1.04 with pooled inputs
-    and 1.00 with the spouses' own. The other classes span generations by construction, so they
+    and 1.00 with the mates' own. The other classes span generations by construction, so they
     keep the cohort-pooled inputs.
     """
     pop = cohort.pop
@@ -1016,7 +993,7 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
     gens = [x for x in cohort.generations if x > 0]
     rows_u = np.flatnonzero(np.isin(union_gen, gens))
     inputs = _theory_inputs(vals, idx, cohort.generations, rows_u, pop, theory)
-    inputs["spouses"] = None
+    inputs["mates"] = None
     member_gen = np.asarray(pop.individuals.generation)[idx]
 
     rows = []
@@ -1025,17 +1002,17 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
         pairs = cohort.pairs(kind)
         a, b = pairs[:, 0], pairs[:, 1]
         use = inputs
-        if sig is not None and sig == CLASS_SIGNATURES["spouses"]:
+        if sig is not None and sig == RELATIONS["mates"].signature:
             sg = sorted(set(member_gen[a].tolist()) | set(member_gen[b].tolist()))
             if sg:
                 own = _theory_inputs(vals, idx[np.isin(member_gen, sg)], sg,
                                      np.flatnonzero(np.isin(union_gen, [x + 1 for x in sg])), pop, theory)
-                inputs["spouses"] = use = own
+                inputs["mates"] = use = own
         V_A, V_Y, rho_y, rho_g = (use[k] for k in ("V_A", "V_Y", "rho_y", "rho_g"))
         for lab in labels:
             cov, corr = _pair_moments(columns[lab], a, b, symmetric)
             pc = pr = math.nan
-            if sig is not None and lab in ("y", "A_total"):
+            if sig is not None and lab in ("y", "g"):
                 try:
                     pc = float(predicted_cov(sig, V_A, rho_y, rho_g, phenotypic=(lab == "y"),
                                              rho_y_by_round="pooled"))
@@ -1045,6 +1022,6 @@ def relative_covariance(cohort, trait: str, kinds: Sequence | None = None, *,
             rows.append({"kind": name, "value": lab, "n_pairs": int(pairs.shape[0]), "cov": cov,
                          "corr": corr, "pred_cov": pc, "pred_corr": pr,
                          "signature": signature_name(sig) if sig is not None else None,
-                         "inputs": "spouses" if use is not inputs else "cohort"})
+                         "inputs": "mates" if use is not inputs else "cohort"})
     return RelativeCovariance(trait=trait, n=cohort.n, generations=cohort.generations,
                               rows=rows, inputs=inputs)

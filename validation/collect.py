@@ -7,7 +7,7 @@ import json
 import os
 import sys
 
-ORDER = ["am_equilibrium", "relative_covariances", "spouse_covariance", "vertical_transmission",
+ORDER = ["am_equilibrium", "relative_covariances", "mate_covariance", "vertical_transmission",
          "greml_bias", "ldsc", "prscs"]
 
 
