@@ -109,12 +109,6 @@ log = logging.getLogger(__name__)
 _ANCESTRY = "ancestry_"
 
 
-def _version() -> str:
-    from .. import __version__
-
-    return __version__
-
-
 def _jsonable(x):
     if isinstance(x, np.ndarray):
         return x.tolist()
@@ -318,7 +312,8 @@ class Population:
             "structure": None if given_structure is None else given_structure.to_dict(),
             "deme_map": _jsonable(deme_map),
         }
-        self.history: list[dict] = []
+        self.schedule: list[dict] = []
+        self.added_traits: list[dict] = []
         t2 = time.perf_counter()
         self._evaluate(0)
         self.log.append({
@@ -523,8 +518,8 @@ class Population:
             self.structure = new_structure
         # a map not used by this run (zero generations) waits for the next one
         self._pending_map = dmap if generations == 0 else None
-        self.history.append({
-            "op": "run", "generations": generations,
+        self.schedule.append({
+            "generations": generations,
             "mating": None if new_mating is None else new_mating.to_dict(),
             "structure": None if new_structure is None else new_structure.to_dict(),
             "deme_map": None if deme_map is None else _jsonable(deme_map),
@@ -678,8 +673,9 @@ class Population:
                 done.append(g)
             else:
                 skipped.append(g)
-        self.history.append({"op": "add_trait", "trait": trait.to_dict(),
-                             "correlations": [c.to_dict() for c in cors]})
+        self.added_traits.append({"trait": trait.to_dict(),
+                                  "correlations": [c.to_dict() for c in cors],
+                                  "after": len(self.schedule)})
         self.log[-1].setdefault("added_traits", {})[name] = {"evaluated": done, "skipped": skipped}
         if skipped:
             log.warning("add_trait(%r): generations %s have no genotypes left (%s) and stay "
@@ -760,15 +756,21 @@ class Population:
     # -- specification --------------------------------------------------------------------------
 
     def spec(self) -> dict:
-        """The full configuration and history as plain JSON; `from_spec` rebuilds the
-        population exactly (same seed, same runs, same added traits).
+        """The complete population spec (`study.PopulationSpec`, schema ``psgs.population/1``) as
+        plain JSON; `from_spec` rebuilds the population exactly (same seed, same phases, same
+        added traits).
 
-        Recorders are not included (they only write to the log)."""
+        ``schedule`` lists the `run` calls made so far (with the mating model, structure or
+        ``deme_map`` each one replaced, null when it did not) and ``added_traits`` the `add_trait`
+        calls, each with the number of phases that had run (``after``). Recorders are not
+        included (they only write to the log).
+        """
+        from ..study.spec import PopulationSpec
+
         if self.founder_spec is None:
             raise SpecError("Population.spec: the founders were given as arrays, not as a "
                             "FounderSpec; use founders.FromArrays to make them describable")
-        return {
-            "popstatgensim": _version(),
+        return PopulationSpec.from_dict({
             "genome": self.map.to_dict(),
             "founders": self.founder_spec.to_dict(),
             "traits": self._initial["traits"],
@@ -776,38 +778,38 @@ class Population:
             "structure": self._initial["structure"],
             "deme_map": self._initial["deme_map"],
             "seed": self.seed,
+            "schedule": [dict(p) for p in self.schedule],
+            "added_traits": [dict(a) for a in self.added_traits],
             "storage": self.storage,
             "storage_options": _jsonable(dict(self.storage_options)),
             "keep_genotypes": _jsonable(self.keep_genotypes),
-            "history": [dict(h) for h in self.history],
-        }
+        }).to_dict()
 
     @classmethod
     def from_spec(cls, spec: Mapping) -> "Population":
-        """Rebuild a population from `spec` (replays its runs and added traits)."""
-        d = dict(spec)
-        pop = cls(genome=GenomeMap.from_dict(d["genome"]),
-                  founders=FounderSpec.from_dict(d["founders"]),
-                  traits=Architecture.from_dict(d["traits"]),
-                  mating=Mating.from_dict(d["mating"]),
-                  structure=None if d.get("structure") is None else Structure.from_dict(d["structure"]),
-                  seed=d["seed"], storage=d.get("storage", "auto"),
-                  storage_options=d.get("storage_options") or None,
-                  deme_map=d.get("deme_map"), keep_genotypes=d.get("keep_genotypes"))
-        for op in d.get("history", []):
-            kind = op.get("op")
-            if kind == "run":
-                pop.run(op["generations"],
-                        mating=None if op.get("mating") is None else Mating.from_dict(op["mating"]),
-                        structure=(None if op.get("structure") is None
-                                   else Structure.from_dict(op["structure"])),
-                        deme_map=op.get("deme_map"))
-            elif kind == "add_trait":
-                t = Trait.from_dict(op["trait"])
-                pop.add_trait(t.name, *t.components, link=t.link,
-                              correlate=[(c["a"], c["b"], c["r"]) for c in op.get("correlations", [])])
-            else:
-                raise SpecError(f"Population.from_spec: unknown history op {kind!r}")
+        """Rebuild a population from a population spec (`study.PopulationSpec` or its dict, with
+        an integer ``seed``): construct it, then run every phase of ``schedule`` and add every
+        trait of ``added_traits`` after its ``after`` phases (null: after the last)."""
+        from ..study.spec import PopulationSpec
+
+        ps = spec if isinstance(spec, PopulationSpec) else PopulationSpec.from_dict(spec)
+        pop = cls(genome=ps.genome.build(), founders=ps.founders, traits=ps.traits,
+                  mating=ps.mating, structure=ps.structure, seed=ps.seed, storage=ps.storage,
+                  storage_options=ps.storage_options or None, deme_map=ps.deme_map,
+                  keep_genotypes=ps.keep_genotypes)
+        n = len(ps.schedule)
+
+        def add(i: int) -> None:
+            for a in ps.added_traits:
+                if (n if a.after is None else a.after) == i:
+                    pop.add_trait(a.trait.name, *a.trait.components, link=a.trait.link,
+                                  correlate=[(c.a, c.b, c.r) for c in a.correlations])
+
+        add(0)
+        for i, ph in enumerate(ps.schedule, 1):
+            pop.run(ph.generations, mating=ph.mating, structure=ph.structure,
+                    deme_map=ph.deme_map)
+            add(i)
         return pop
 
     # -- persistence (io/population.py) ---------------------------------------------------------
@@ -839,7 +841,7 @@ class Population:
         pop = cls.__new__(cls)
         for name in ("map", "founders", "founder_spec", "genome", "individuals", "unions",
                      "values", "architecture", "log", "storage", "storage_options",
-                     "keep_genotypes", "mating", "structure", "history"):
+                     "keep_genotypes", "mating", "structure", "schedule", "added_traits"):
             setattr(pop, name, parts[name])
         pop.streams = Streams(parts["seed"])
         pop._stage_hook = None

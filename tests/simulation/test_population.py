@@ -423,7 +423,11 @@ def test_spec_round_trip_through_json_reproduces_the_population():
             deme_map=np.array([[1.0, 0.0, 0.0], [0.0, 0.5, 0.5]]),
             mating=psg.Mating(partners=psg.Partners(q=(1.0, 0.2))))
     spec = json.loads(json.dumps(pop.spec()))
-    assert spec["seed"] == 11 and [h["op"] for h in spec["history"]] == ["run", "add_trait", "run"]
+    assert spec["seed"] == 11 and spec["schema"] == "psgs.population/1"
+    assert [ph["generations"] for ph in spec["schedule"]] == [2, 1]
+    assert [a["trait"]["name"] for a in spec["added_traits"]] == ["h"]
+    assert spec["added_traits"][0]["after"] == 1          # added between the two runs
+    assert "history" not in spec and "popstatgensim" not in spec
     again = psg.Population.from_spec(spec)
     same_population(pop, again)
     assert again.spec() == spec
@@ -435,9 +439,9 @@ def test_spec_needs_a_founder_spec():
     assert pop.founder_spec is None
     with pytest.raises(SpecError, match="FromArrays"):
         pop.spec()
-    with pytest.raises(SpecError, match="unknown history op"):
+    with pytest.raises(SpecError, match="schedule"):
         spec = small_population().spec()
-        spec["history"] = [{"op": "explode"}]
+        spec["schedule"] = [{"op": "explode"}]
         psg.Population.from_spec(spec)
 
 

@@ -50,7 +50,7 @@ __all__ = ["FORMAT", "FORMAT_VERSION", "save_population", "load_population", "wr
            "read_population", "read_manifest"]
 
 FORMAT = "popstatgensim.population"
-FORMAT_VERSION = 1
+FORMAT_VERSION = 2
 
 #: Rows of founder haplotypes packed per chunk (bounds the unpacked temporary).
 _PACK_BYTES = 2**26
@@ -331,7 +331,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             "keep_genotypes": pop.keep_genotypes,
             "mating": pop.mating.to_dict(),
             "structure": None if pop.structure is None else pop.structure.to_dict(),
-            "initial": private["initial"], "history": [dict(h) for h in pop.history],
+            "initial": private["initial"], "schedule": [dict(h) for h in pop.schedule],
+            "added_traits": [dict(h) for h in pop.added_traits],
             "numbering": int(private["numbering"]), "pending_map": private["pending_map"],
             "deme_names": private["deme_names"],
             "coords": [c is not None for c in coords],
@@ -375,7 +376,7 @@ def read_population(path, *, verify: bool = True) -> dict:
 
     Returns a dict with ``map``, ``founders``, ``founder_spec``, ``genome``, ``individuals``,
     ``unions``, ``values``, ``architecture``, ``log``, ``seed``, ``storage``,
-    ``storage_options``, ``keep_genotypes``, ``mating``, ``structure``, ``history`` and
+    ``storage_options``, ``keep_genotypes``, ``mating``, ``structure``, ``schedule``, ``added_traits`` and
     ``private`` (the orchestrator's own bookkeeping: ``numbering``, ``pending_map`` (JSON),
     ``deme_names``, ``coords``, ``initial``).
     """
@@ -512,7 +513,7 @@ def read_population(path, *, verify: bool = True) -> dict:
         "keep_genotypes": ps["keep_genotypes"],
         "mating": Mating.from_dict(ps["mating"]),
         "structure": None if ps["structure"] is None else Structure.from_dict(ps["structure"]),
-        "history": ps["history"],
+        "schedule": ps["schedule"], "added_traits": ps["added_traits"],
         "private": {"numbering": ps["numbering"], "pending_map": ps["pending_map"],
                     "deme_names": ps["deme_names"], "coords": coords,
                     "initial": ps["initial"]},
