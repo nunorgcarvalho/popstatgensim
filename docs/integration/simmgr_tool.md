@@ -33,7 +33,10 @@ population drops genotypes (a trait added afterwards would have no values for dr
 generations). `Population.add_trait` with the unkeyed draw gives the values a trait declared at
 construction has, so the result is the same; this is tested value for value. Downstream nodes get
 the traits by `graft`: the effects are drawn again from the traits' own streams (cheap), checked
-against the stored ones, and the stored values are put on a copy of the loaded population.
+against the stored ones, and the stored effects and values are put on a copy of the loaded
+population. "Checked" means equal up to rounding (`EFFECT_RTOL`, relative to the largest effect): the scale of
+the effects is a dot product that BLAS sums in a CPU-dependent order, so the same draw made on two
+kinds of node differs in the last bits, while effects drawn on other founders differ at order one.
 
 Because the population node's spec no longer holds the moved traits, `complete` derives the seed
 from that spec: studies that differ only in non-driving traits (other architectures, or the same

@@ -287,3 +287,67 @@ def test_plan_nodes_is_public():
     for n in nodes:
         assert set(n.inputs.values()) <= seen
         seen.add(n.id)
+
+
+# -- a founder draw with a frequency-scaled trait, through artifacts and across machines ---------
+
+def alpha_study(founders, traits):
+    """The pilot's shape: random allele frequencies, effects scaled by ``alpha`` (the scale of the
+    effects is a dot product over the causal sites), a founder draw and a traits draw."""
+    s = plain_study()
+    s["population"]["founders"] = {"kind": "independent", "n": 80, "afs": ["uniform", 0.05, 0.95]}
+    s["population"]["genome"] = {"kind": "unlinked_sites", "n_sites": 100}
+    s["population"]["traits"] = {"traits": [
+        {"name": "y", "components": [{"kind": "additive", "var": 0.5, "alpha": -1.0, "calibrate": "none"},
+                                     {"kind": "noise", "var": 0.5}]}]}
+    s["measurements"] = [{"id": "vy", "quantity": "var(y)", "on": {"cohort": "s"}},
+                         {"id": "vy_all", "quantity": "var(y)", "on": {"generation": "each"}}]
+    s["draws"] = {"founders": founders, "traits": traits}
+    s["redraw"] = ["founders", "traits"]
+    return s
+
+
+def test_a_founder_and_traits_draw_equals_the_whole_simulation_through_artifacts(tmp_path):
+    """Every node runs from its saved parents (as under simmgr) and the values are those of the
+    whole simulation; so are those of `LocalExecutor`."""
+    studies = [alpha_study(f, t) for f in (1, 2) for t in (0, 1)]
+    d = Driver(tool, tmp_path / "nodes")
+    for s in studies:
+        c = tool.complete(s)
+        ids = d.run(c)
+        whole, errors = run_one(c)
+        assert not errors
+        mine = {r["id"]: r for n in ("measure:s", "measure:*") for r in d.load(d.artifact(ids[n]))}
+        for r in whole:
+            assert mine[r["id"]]["value"] == r["value"] and mine[r["id"]]["se"] == r["se"], r["id"]
+    assert_same_as_whole_simulations(studies)
+
+
+def test_a_traits_artifact_drawn_on_another_kind_of_node_still_fits(tmp_path):
+    """BLAS sums the dot product that scales the effects in an order that depends on the CPU, so
+    the same draw on another kind of node differs in the last bits; a pilot's measure nodes failed
+    on that. The check takes rounding and still refuses effects drawn on other founders."""
+    from popstatgensim.integration.simmgr import TraitsData, graft
+
+    c = tool.complete(alpha_study(1, 0))
+    d = Driver(tool, tmp_path / "nodes")
+    ids = d.run(c)
+    pop, data = d.load(d.artifact(ids["pop"])), d.load(d.artifact(ids["traits"]))
+    sites, b = data.effects["y.additive"]
+
+    def with_effects(b2):
+        return TraitsData(data.added, data.columns, {"y.additive": (sites, b2)}, data.draw)
+
+    rounded = np.nextafter(b, np.inf) * (1 + 4e-16)               # the last bits, not another draw
+    assert not np.array_equal(rounded, b)
+    got = graft(pop, with_effects(rounded))
+    np.testing.assert_array_equal(got.architecture.effects("y.additive")[1], rounded)   # the stored ones
+    np.testing.assert_array_equal(got.values.get("y", None), data.columns["y"][None])
+    with pytest.raises(RuntimeError, match="does not belong"):
+        graft(pop, with_effects(b * 1.001))                       # another scale: another population
+    with pytest.raises(RuntimeError, match="does not belong"):
+        graft(pop, with_effects(b[::-1].copy()))                  # other effects at the same sites
+    d2 = Driver(tool, tmp_path / "other")
+    other = d2.run(tool.complete(alpha_study(2, 0)))
+    with pytest.raises(RuntimeError, match="does not belong"):  # a traits node of another founder draw
+        graft(pop, d2.load(d2.artifact(other["traits"])))
