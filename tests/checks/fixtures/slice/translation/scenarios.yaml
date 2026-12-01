@@ -1,0 +1,74 @@
+# Scenarios of the slice (design section 10), as in fixtures/slice_plan.json.
+rm:
+  kind: simulation
+  description: random mating, unlinked sites, y = A + E
+  replicates: 3
+  profiles:
+    toy:
+      schema: psgs.study/1
+      population:
+        genome: {kind: unlinked_sites, n_sites: 60}
+        founders: {kind: independent, n: 400}
+        traits:
+          traits:
+          - name: y
+            components:
+            - {kind: additive, var: 0.5}
+            - {kind: noise, var: 0.5}
+        seed: {project: 7}
+        schedule:
+        - {generations: 4}
+    full:
+      schema: psgs.study/1
+      population:
+        genome: {kind: unlinked_sites, n_sites: 60}
+        founders: {kind: independent, n: 20000}
+        traits:
+          traits:
+          - name: y
+            components:
+            - {kind: additive, var: 0.5}
+            - {kind: noise, var: 0.5}
+        seed: {project: 7}
+        schedule:
+        - {generations: 4}
+am_from_rm:
+  kind: simulation
+  description: two random-mating generations, then primary assortative mating on y
+  replicates: 3
+  generation_origin: {phase: 1}
+  profiles:
+    toy:
+      schema: psgs.study/1
+      population:
+        genome: {kind: unlinked_sites, n_sites: 60}
+        founders: {kind: independent, n: 2000}
+        traits:
+          traits:
+          - name: y
+            components:
+            - {kind: additive, var: 0.5}
+            - {kind: noise, var: 0.5}
+        seed: {project: 8}
+        schedule:
+        - {generations: 2}
+        - generations: 3
+          mating:
+            assortment: {'on': y, r: 0.5}
+    full:
+      schema: psgs.study/1
+      population:
+        genome: {kind: unlinked_sites, n_sites: 60}
+        founders: {kind: independent, n: 20000}
+        traits:
+          traits:
+          - name: y
+            components:
+            - {kind: additive, var: 0.5}
+            - {kind: noise, var: 0.5}
+        seed: {project: 8}
+        schedule:
+        - {generations: 2}
+        - generations: 10
+          mating:
+            assortment: {'on': y, r: 0.5}

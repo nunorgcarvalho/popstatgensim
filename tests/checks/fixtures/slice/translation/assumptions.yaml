@@ -1,0 +1,26 @@
+- box: Random-mating
+  expect: {rm: holds, am_from_rm: violated}
+  ends: {revoked_at: {quote: 'We now explicitly revoke the \assumptionid{Random-mating} assumption.'}}
+  checks:
+    structural: {named: mating.is_random, args: {phase: all}}
+- box: Large-Ne
+  expect: {rm: holds}
+  checks:
+    sensitivity:
+      parameter: {population.founders.n: [25, 50, 100, 200, 400, 800]}
+      replicates: 3
+      driver: '1/(2*N_e)'
+      targets: [Random-mates-unrelated.derived]
+      scenarios: [rm]
+- box: Random-mates-unrelated
+  expect: {rm: holds}
+  checks:
+    derived:
+      - lhs: {expr: 'mean(Theta_hat; pairs=mates, members=parents)'}
+        rhs: {expr: '0'}
+        tolerance: {of: '1'}            # kinship is at most 1; the band is zero.abs times it
+        on: {generation: -1}
+- box: Primary-AM
+  expect: {am_from_rm: holds}
+  checks:
+    structural: {named: mating.is_primary_am, args: {phase: last, on: y}}

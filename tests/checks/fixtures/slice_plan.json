@@ -1,0 +1,92 @@
+{
+  "schema": "psgs.plan/1",
+  "document": {"tex": "relative_covariance.tex", "note": "hand-written plan for the vertical slice (design section 10)"},
+  "conventions": {},
+  "tolerance": {"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05}, "zero": {"abs": 0.01}},
+  "relation_sets": {},
+  "symbols": [
+    {"id": "rho_g", "tex": "\\rhogt", "indices": {}, "bindings": {"psgs": "corr(g[i], g[j]; pairs=mates)"}, "on": {"generation": "t"}},
+    {"id": "rho_y", "tex": "\\rho_y", "indices": {}, "bindings": {"psgs": "corr(y[i], y[j]; pairs=mates)", "spec": "population.schedule[-1].mating.assortment.r"}, "on": {"generation": "t"}},
+    {"id": "V_A", "tex": "\\VAt", "indices": {}, "bindings": {"psgs": "var(g)"}, "on": {"generation": "t"}},
+    {"id": "V_Y", "tex": "\\VYt", "indices": {}, "bindings": {"psgs": "var(y)"}, "on": {"generation": "t"}}
+  ],
+  "scenarios": {
+    "rm": {
+      "kind": "simulation",
+      "description": "random mating, unlinked sites, y = A + E",
+      "profiles": {
+        "toy": {"population": {"genome": {"kind": "unlinked_sites", "n_sites": 60},
+                               "founders": {"kind": "independent", "n": 400},
+                               "traits": {"traits": [{"name": "y", "components": [{"kind": "additive", "var": 0.5}, {"kind": "noise", "var": 0.5}]}]},
+                               "seed": {"project": 7},
+                               "schedule": [{"generations": 4}]}},
+        "full": {"population": {"genome": {"kind": "unlinked_sites", "n_sites": 2000},
+                                "founders": {"kind": "independent", "n": 20000},
+                                "traits": {"traits": [{"name": "y", "components": [{"kind": "additive", "var": 0.5}, {"kind": "noise", "var": 0.5}]}]},
+                                "seed": {"project": 7},
+                                "schedule": [{"generations": 4}]}}
+      },
+      "replicates": 3
+    },
+    "am_from_rm": {
+      "kind": "simulation",
+      "description": "two random-mating generations, then primary assortative mating on y",
+      "profiles": {
+        "toy": {"population": {"genome": {"kind": "unlinked_sites", "n_sites": 60},
+                               "founders": {"kind": "independent", "n": 2000},
+                               "traits": {"traits": [{"name": "y", "components": [{"kind": "additive", "var": 0.5}, {"kind": "noise", "var": 0.5}]}]},
+                               "seed": {"project": 8},
+                               "schedule": [{"generations": 2}, {"generations": 3, "mating": {"assortment": {"on": "y", "r": 0.5}}}]}},
+        "full": {"population": {"genome": {"kind": "unlinked_sites", "n_sites": 2000},
+                                "founders": {"kind": "independent", "n": 20000},
+                                "traits": {"traits": [{"name": "y", "components": [{"kind": "additive", "var": 0.5}, {"kind": "noise", "var": 0.5}]}]},
+                                "seed": {"project": 8},
+                                "schedule": [{"generations": 2}, {"generations": 10, "mating": {"assortment": {"on": "y", "r": 0.5}}}]}}
+      },
+      "replicates": 3,
+      "generation_origin": {"phase": 1}
+    }
+  },
+  "items": [
+    {"position": 1, "section": "sec:rm", "kind": "assumption", "label": "Random-mating",
+     "anchor": {"kind": "box", "value": "Random-mating"}, "quote": null, "status": "active", "reason": null,
+     "scope_as_of": null, "assumption_kind": "assumption", "statement": "Mates pair at random.",
+     "start": 1, "ends": {"kind": "revoked_at", "anchor": {"kind": "quote", "value": "We now explicitly revoke the Random-mating assumption.", "pos": 20}, "position": 20},
+     "conditional_ends": [], "partial_ends": [], "provisional": null,
+     "checks": {"structural": {"named": "mating.is_random", "args": {"phase": "all"}}},
+     "justifies": ["Random-mates-unrelated"], "expect": {"rm": "holds"}, "structural": {}, "excluded": false},
+    {"position": 2, "section": "sec:rm", "kind": "assumption", "label": "Large-Ne",
+     "anchor": {"kind": "box", "value": "Large-Ne"}, "quote": null, "status": "active", "reason": null,
+     "scope_as_of": null, "assumption_kind": "assumption", "statement": "The effective population size is large.",
+     "start": 2, "ends": {"kind": "never"}, "conditional_ends": [], "partial_ends": [], "provisional": null,
+     "checks": {"sensitivity": {"parameter": {"population.founders.n": [25, 50, 100, 200, 400, 800]},
+                                "replicates": 3, "driver": "1/(2*N_e)", "targets": ["Random-mates-unrelated.derived"],
+                                "scenarios": ["rm"]}},
+     "justifies": ["Random-mates-unrelated"], "expect": {"rm": "holds"}, "structural": {}, "excluded": false},
+    {"position": 3, "section": "sec:rm", "kind": "assumption", "label": "Random-mates-unrelated",
+     "anchor": {"kind": "box", "value": "Random-mates-unrelated"}, "quote": null, "status": "active", "reason": null,
+     "scope_as_of": null, "assumption_kind": "approximation", "statement": "Random mates are unrelated.",
+     "start": 3, "ends": {"kind": "never"}, "conditional_ends": [], "partial_ends": [], "provisional": null,
+     "checks": {"derived": [{"lhs": {"expr": "mean(Theta_hat; pairs=mates, members=parents)"},
+                             "rhs": {"expr": "0"}, "tolerance": {"abs": 0.01}, "on": {"generation": -1}}]},
+     "justifies": [], "expect": {"rm": "holds"}, "structural": {}, "excluded": false},
+    {"position": 21, "section": "sec:am", "kind": "assumption", "label": "Primary-AM",
+     "anchor": {"kind": "box", "value": "Primary-AM"}, "quote": null, "status": "active", "reason": null,
+     "scope_as_of": null, "assumption_kind": "assumption", "statement": "Mates assort on the phenotype only.",
+     "start": 21, "ends": {"kind": "never"}, "conditional_ends": [], "partial_ends": [], "provisional": null,
+     "checks": {"structural": {"named": "mating.is_primary_am", "args": {"phase": "last", "on": "y"}}},
+     "justifies": [], "expect": {"am_from_rm": "holds"}, "structural": {}, "excluded": false},
+    {"position": 22, "section": "sec:am", "kind": "claim", "label": "eq:rhog-t",
+     "anchor": {"kind": "label", "value": "eq:rhog-t"}, "quote": "\\rhogt = \\rho_y\\,\\frac{\\VAt}{\\VYt}",
+     "status": "active", "reason": null, "scope_as_of": null, "claim_kind": "quantitative", "relation": "=",
+     "lhs": {"type": "sym", "name": "rho_g"},
+     "rhs": {"type": "op", "op": "mul", "args": [{"type": "sym", "name": "rho_y"},
+             {"type": "op", "op": "div", "args": [{"type": "sym", "name": "V_A"}, {"type": "sym", "name": "V_Y"}]}]},
+     "for": {"t": "generations"}, "scenarios": ["am_from_rm"], "rests_on": ["Primary-AM"],
+     "methods": ["simulation", "symbolic"], "tolerance": {}, "options": {"generations": {"from": 0}},
+     "in_force": [
+       {"id": "Large-Ne", "status": "active", "except_pairs": [], "structural": {}},
+       {"id": "Random-mates-unrelated", "status": "active", "except_pairs": [], "structural": {}},
+       {"id": "Primary-AM", "status": "active", "except_pairs": [], "structural": {}}]}
+  ]
+}

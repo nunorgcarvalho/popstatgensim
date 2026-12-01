@@ -1,0 +1,32 @@
+\documentclass{article}
+\begin{document}
+\setcounter{section}{-1}
+\section{About this document}
+Assumptions hold for all subsequent text except when revoked.
+
+\section{Random mating}\label{sec:rm}
+\begin{assumption}{Random-mating}{Random mating}
+Mates pair at random.
+\end{assumption}
+
+\begin{assumption}{Large-Ne}{Large effective population size}
+The effective population size is large.
+\end{assumption}
+
+\begin{approximation}{Random-mates-unrelated}{Random mates are unrelated}
+Mates are approximately unrelated.
+\justification{A large population (\assumptionid{Large-Ne}).}
+\end{approximation}
+
+\section{Assortative mating}\label{sec:am}
+We now explicitly revoke the \assumptionid{Random-mating} assumption.
+
+\begin{assumption}{Primary-AM}{Primary assortative mating}
+Mates assort on the phenotype only.
+\end{assumption}
+
+The genetic correlation of mates is
+\begin{equation}\label{eq:rhog-t}
+  \rho_g^{(t)} \;=\; \rho_y \, \frac{V_A^{(t)}}{V_Y^{(t)}}
+\end{equation}
+\end{document}
