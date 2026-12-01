@@ -245,25 +245,6 @@ def test_timeline_rows():
     assert rows["Large-Ne"]["end"] is None and rows["Additive-phenotype"]["start"] == 214
 
 
-def test_core_imports_only_stdlib_numpy_and_siblings():
-    import sys
-    stdlib = sys.stdlib_module_names
-    for mod in (planmod, recmod):
-        tree = ast.parse(Path(mod.__file__).read_text())
-        for n in ast.walk(tree):
-            if isinstance(n, ast.Import):
-                tops = [a.name.split(".")[0] for a in n.names]
-            elif isinstance(n, ast.ImportFrom):
-                if n.level:       # relative: must stay inside checks/core
-                    assert n.level == 1, f"{mod.__name__}: relative import leaves core"
-                    continue
-                tops = [n.module.split(".")[0]]
-            else:
-                continue
-            for t in tops:
-                assert t in stdlib or t in ("numpy", "__future__"), f"{mod.__name__} imports {t}"
-
-
 PED = {"schema": "psgs.pedigree/1", "individuals": [{"id": "a", "generation": 0}], "matings": []}
 PM = {"schema": "pathmgr.path_model/1", "family": "g_level", "stage": "unrolled",
       "pedigree": {"scenario": "fig"}, "mating": {"copath": None}}

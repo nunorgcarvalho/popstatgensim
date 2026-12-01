@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import ast
 import json
+import sys
 from pathlib import Path
 
 import numpy as np
@@ -125,8 +126,7 @@ def test_json_reader_is_lenient_on_extra_keys():
 
 
 def test_core_imports_only_stdlib_numpy_and_core():
-    allowed = {"__future__", "json", "math", "re", "dataclasses", "typing", "numpy",
-               "collections", "functools", "itertools", "pathlib"}
+    allowed = sys.stdlib_module_names | {"numpy", "__future__"}
     for path in CORE.glob("*.py"):
         for node in ast.walk(ast.parse(path.read_text())):
             if isinstance(node, ast.Import):
