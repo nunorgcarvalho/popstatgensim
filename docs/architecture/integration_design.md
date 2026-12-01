@@ -367,6 +367,11 @@ A variable is a named value per unit. The unit decides which index sets it can b
   transmission records, or pedigree to some depth, for which generations. The engine uses this
   to refuse a request the population cannot serve (with the existing `MissingDataError`) and to
   schedule requests that must run during the simulation (section 3.6).
+- **Names are reserved.** A component's value is addressed by the component's name, so a
+  component may not be named like a registered variable or function: `complete` refuses it,
+  naming the clash. psgs's default component names are therefore the lowercase kind
+  (`additive`, `noise`, `dominance`, ...), not `A` or `E`: `A` is the document's genotypic
+  similarity.
 - **Adding a variable** is one decorated function in `quantities/variables.py`; nothing else
   changes. The gaps G1, G4, G7, G9 and G10 of the psgw inventory are variables to add.
 
@@ -407,9 +412,18 @@ roles `i` and `j`, an enumerator over a pedigree, and, where it has one, its pat
 
 ### 3.4 Statistics and uncertainty
 
-`mean`, `var` (denominator `n`, as psgs's truth does), `sd`, `cov`, `corr`, `sum`, `count`,
-`fraction`, `quantile(p)`, and `slope(y ~ x1 + x2 + ...)`, which returns one labeled value per
-coefficient including the intercept.
+`mean`, `var` (denominator `n`, as psgs's truth does), `sd`, `rms`, `cov`, `corr`, `sum`,
+`count`, `fraction`, `quantile(p)`, `max`, `min`, and `slope(y ~ x1 + x2 + ...)`, which returns
+one labeled value per coefficient including the intercept. One more, `each(expr; over=sites)`,
+returns the expression's value for every unit as a labeled vector; it is allowed only where the
+units are not people (sites, generations, demes) and refused over individuals and pairs, so
+that no unit-level value of a person or a pair ever leaves the engine (section 8).
+
+Inside an expression, `sum_sites(...)` and `mean_sites(...)` reduce an individual-and-site
+expression over the sites to a value per individual (`sum_sites(beta * x)` is the genetic value
+recomputed from genotypes); they are evaluated by streaming blocks of sites. On an
+individual-and-site variable `[mother]` and `[father]` read the parent's value at the same
+site.
 
 Every statistic returns an `Estimate`: `value`, `se`, `se_method`, `n_units`, `n_groups`.
 
@@ -799,6 +813,15 @@ literal indices such as the superscript `(0)`. The engine converts with `g = t +
 keep absolute generations; result tables show `t` and keep the absolute generation in the row.
 A negative `t` is a generation before the origin.
 
+**Equilibrium.** A simulation scenario may carry `equilibrium: {"from": t}` (document time). A
+symbol written with the document's `(eq)` superscript is bound like its `(t)` version with
+`on: {generation: eq}`; the engine averages the quantity over the generations `t >= from`
+within each replicate and takes the spread across replicates, never across generations
+(D-0017). A scenario with `equilibrium` gets one automatic derived check per such quantity,
+that it shows no trend over the window, so that "equilibrium was reached" is a statement that
+can fail. Version 2 of the psgw document has no equilibrium results yet; the convention is
+fixed here so that the symbol table can already name them.
+
 **Scope.** Every assumption has a start position and an end position in the order of the plan
 (for a translation, the order of the document, section 5.3). The end is one of: never;
 `revoked_at: <anchor>`; `replaced_by: <id>` (it ends where the replacement starts);
@@ -989,10 +1012,30 @@ One entry per symbol of the document, in psgw's own LaTeX with macros unexpanded
   `SymbolTable(literals=...)`, which then accepts `m` for an origin slot (`x^{(m)}_{ik}`) and
   `m(i)`, the mother of `i`, for an individual slot. The file is a mapping with the two keys
   `literals` and `symbols`; a bare list whose one entry is `{literals: {...}}` is read the same.
-- Bindings are per tool. `psgs` is a quantity or a variable (section 3). `pathmgr` is a symbol
-  or a node of its model. `spec` is a path in the complete spec, for symbols that are
-  parameters of the simulation. A symbol with no binding for a tool cannot be evaluated by
-  that tool, and a claim using it is `not_applicable` there, with that reason.
+- Bindings are per tool. `psgs` is a variable or any quantity expression, arithmetic included
+  (`psgs: 'var(g) / var(y)'`; section 3). `pathmgr` is a symbol or a node of its model. `spec`
+  is a path in the complete spec, for symbols that are parameters of the simulation. A symbol
+  with no binding for a tool cannot be evaluated by that tool, and a claim using it is
+  `not_applicable` there, with that reason.
+- `define:` gives a symbol that the document defines through other symbols:
+  `define: '\frac{V_A}{V_Y}'` (the document's own LaTeX) or `define: {expr: 'rho_y / V_Y'}`
+  over symbol ids. The compiler substitutes the definition's tree wherever the symbol occurs,
+  for every tool at once; a cycle is a compile error; a symbol has bindings or `define`, not
+  both. It is the form to prefer whenever the document contains the definition (`h^2`, the
+  co-path coefficient, `\sigma_\beta^2` as a spec variance over `M`).
+- A binding written with origin letters (`x_{u}`) is a template that the engine expands: an
+  index of type `origin` is finite, so letters that `for` binds to `origins` are enumerated
+  over `m` and `p`, each combination a label of the result, and a sum over origins is written
+  out.
+- `status: todo` with a `reason` marks a symbol that cannot be evaluated yet (a quantity psgs
+  lacks). A claim using it is `not_run`, with a message naming the symbol, and the report's
+  coverage counts it. `kind` (free text: individual value, site parameter, ...) and `ref` (ids
+  in the psgw inventory) are documentary, copied into the compiled plan for the report's table
+  of notation.
+- Founder alleles need no variable of their own: in psgs an allele is the founder allele it
+  descends from (no mutation is a capability), so the document's founder-allele symbols are
+  bound to `x_{u}` and their residuals to `x_perp_{u}`, and the claims that use them rest on
+  the founder alleles being uncorrelated (the inventory's I3).
 - `id` is the shared vocabulary name (section 1.3). The driver's test that every `psgs`
   binding resolves in psgs's registry is what keeps the vocabulary shared in fact.
 - The ten notation clashes of the psgw inventory (the several meanings of `\mathcal{M}`, `f`,
@@ -1330,6 +1373,53 @@ expands the sum over its model's index set by substituting each element for the 
 
 Everything downstream reads only this file: the psgs engine, the pathMgr evaluator and the
 report. Neither pathMgr nor the report parses LaTeX or YAML or recomputes scope.
+
+### 5.8 From a claim to quantity requests
+
+A claim is two expression trees and a `for`. The engine turns it into requests by one rule,
+according to which index letters each side still depends on once its moment operators and sums
+are applied. The types come from `for`: **sampled units** are individuals and pairs;
+**labels** are generations, relations, origins and sites.
+
+**Reduction.**
+
+- A moment operator (`\E`, `\Var`, `\Cov`, `\Corr`) reduces over the sampled units inside
+  it: the individuals of the cohort, or the pairs of the relation that `for: {'(i, j)': R}`
+  names, which becomes `pairs=R`. Sites inside it stay labels (`by=site`) and so do
+  generations. When its argument involves no individual and no pair, only site-level symbols,
+  it reduces over sites (the document's expectation over variants); a claim option `over:`
+  overrides.
+- A symbol whose template has two individual slots filled by the pair's letters is a pair
+  variable and takes no role (`A`, `pi`, `d_deg`, `Theta_hat`). A symbol with one individual
+  slot filled by `i` or `j` of a pair takes that role (`y[i]`, `y[j]`). The index expressions
+  `m(i)` and `p(i)` become `[mother]` and `[father]`; `u(i)` with `u` an origin is the mother
+  for `m` and the father for `p`.
+- A factor that does not involve a sum's index moves outside the sum, so a double sum over
+  sites whose body separates becomes a product of two single sums. A single sum over sites of
+  an individual-and-site expression becomes `sum_sites(...)`; a sum of site-level symbols in a
+  population claim is `sum(...; over=sites)`. A sum over two site indices that does not
+  separate would cost the square of the number of sites and is refused, with a message saying
+  to bind the whole term to a quantity (the reduced forms of section 3.6 exist for this).
+
+**Three forms.**
+
+| form | when | what is requested | how it is judged |
+|---|---|---|---|
+| population claim | after reduction neither side depends on a sampled unit | every statistic leaf; a site-level expression outside any statistic as `each(...; over=sites)` | section 4.3, on labeled values (`regression` across sites by default) |
+| identity over units | both sides depend on a sampled unit and there is no moment operator ("for every individual", "for every pair of this relation") | `max(abs(lhs - rhs))` and `rms(rhs)` over the units, per label; for `≈`, `rms(lhs - rhs)` | the ratio against floating-point tolerance for `=` (an identity holds for every unit or it does not), against the `approx` tolerance for `≈`; no standard error; the worst replicate decides |
+| conditional claim | the left side is `\E[a \mid b]` | `slope(a ~ U + ...)` and the regressors' spreads, over the index set that `for` names | section 4.3 |
+
+- For a conditional claim the regressor `U` is the product of all right-side factors that vary
+  over the units, sub-indices included; only factors constant over the units go to the scale.
+  In `\E[x^{(u)}_{ik} x^{(v)}_{jk} \mid \Theta^{(uv)}_{ijk}] = p_k q_k \Theta^{(uv)}_{ijk}` the
+  units are pairs, sites and origins, the regressor is `p*q*Theta_uv` and the scale is 1. A
+  regressor that is constant over the units (the pedigree relatedness within one relation)
+  leaves the slope undefined: the compiler refuses such a claim and asks for a relation set.
+- A claim whose sides differ (one depends on a sampled unit, the other does not) is a compile
+  error that says to wrap the unit-level side in a moment operator.
+- An identity over units is how the `self` method runs, and how exact pedigree claims run on
+  the pairs of a relation. Its requests reduce inside the quantity engine, so no value of an
+  individual or a pair is exported.
 
 ## 6. simmgr's job graph **[contract]**
 
