@@ -7,10 +7,10 @@ structures on those arrays and nothing larger: an offspring index (CSR), a mate 
 and a key per parent couple. Nothing here builds an all-pairs structure.
 
 Relationships follow the ``relative_covariance`` writeup (see
-:mod:`popstatgensim.theory.relatives` for the vocabulary). :meth:`Pedigree.relate` lists
-every path between two individuals with at most one mating chain, within a depth limit, as
-:class:`Path` objects carrying a :class:`~popstatgensim.theory.relatives.PathSignature`, and
-labels the pair two ways that are kept separate on purpose:
+:mod:`popstatgensim.theory.relatives` for the vocabulary). :meth:`Pedigree.paths` lists every
+pedigree path between two individuals within search limits, as :class:`Path` objects made of
+:class:`Chain` objects and carrying a :class:`~popstatgensim.theory.relatives.PathSignature`;
+:meth:`Pedigree.relate` labels the pair two ways that are kept separate on purpose:
 
 * the **label**: a parameter-free rule (fewest total steps, fixed tie-breaks), so a pair's
   name is stable and reproducible;
@@ -22,28 +22,45 @@ When the two disagree the result says so (``label_agrees``) rather than resolvin
 across step types the ordering moves with the parameters: full sibs carry ``(1+rho_g)/2``
 while step sibs carry ``rho_g ((1+rho_y)/2)^2``.
 
-Path rules (the writeup's, made operational):
+Path rules (the writeup's ``sec:pedigree-paths``, made operational):
 
-1. A path is ``A``'s lineal chain, then a mating chain, then ``B``'s lineal chain; either
-   lineal chain may be empty, and with no mating chain the path is a single lineal chain
-   (``A`` is an ancestor or descendant of ``B``) or ``A == B``. No individual repeats.
-2. A lineal chain walked **up** from its proband (the proband is a *sink*) descends from the
-   mating chain, an out-edge. The mating chain must then contain both parents of the chain's
-   second-oldest individual ``c``, and its end individual must be the "outer" parent: the
-   first mating crossed is ``c``'s parents' own mating.
-3. A lineal chain walked **down** (the proband is a *source*) enters the mating chain at a
-   single individual; no further condition. A proband on the mating chain itself is
-   *terminal-mating*.
-4. A chain of one mating feeding exactly one descending lineal chain, ``(N_mu, N_o) =
-   (1, 1)``, is excluded: it *is* that descent, already counted as a meiosis.
-5. Two lineal chains meeting at a common ancestor or a common descendant are not a path:
+1. A path is a sequence of chains alternating between lineal and mating, each sharing an end
+   individual with the next; the first has an end at ``A``, the last at ``B``, and no
+   individual repeats. With no mating chain the path is a single lineal chain (``A`` is an
+   ancestor or descendant of ``B``) or ``A == B``. A proband on a mating chain is
+   *terminal-mating*; otherwise it is the *sink* (youngest) or *source* (oldest) of its
+   lineal chain.
+2. The chain digraph points from the older chain to the younger: a mating chain points to an
+   adjacent lineal chain whose source it holds (an out-edge), and a lineal chain points to the
+   mating chain holding its sink. Whenever a mating chain has an out-edge, it must contain
+   both parents of the second-oldest individual ``c`` of that lineal chain, with the shared
+   individual the "outer" parent: the mating crossed next to it is ``c``'s parents' own.
+3. A mating chain of one mating with exactly one out-edge, ``(N_mu, N_o) = (1, 1)``, is
+   excluded: it *is* that descent, already counted as a meiosis.
+4. Two lineal chains meeting at a common ancestor or a common descendant are not a path:
    collateral relatives are joined through the mating chain of the ancestral couple.
+
+The writeup's own example (``fig:path-example``) has two mating chains; ``max_chains`` sets how
+many a search allows (one by default, which covers every named relationship).
 
 Sibling classes under non-monogamy follow from rules 1-2 (the alpha's "sibling ladder"):
 children of the same couple are full siblings (chain of 1 mating between the two parents);
 children sharing one parent are half siblings (chain ``Q1 -- P -- Q2``, 2 matings); children
 of two couples joined by one further mating are step siblings (3 matings); and so on. A
 couple is a pair of parents, so two unions of the same couple produce full siblings.
+
+Pairwise pedigree distances and the MRCA machinery: :meth:`Pedigree.mating_distance`
+(``d_mu``, the length of the mating chain joining two individuals; ``inf`` across trees of the
+mating graph), :meth:`Pedigree.lineal_distance` (``d_lin``), :meth:`Pedigree.mrca` (the
+writeup's ``\\hat t_{ij}`` and ``\\widehat{\\mathcal{A}}_{ij}``) and
+:meth:`Pedigree.max_mrcas` (the three clauses of the ``Max-MRCAs`` assumption).
+
+Coalescence paths (``sec:ibd-pedigree``): :meth:`Pedigree.coalescence_paths` enumerates the
+possible coalescence paths ``\\Cset`` between the alleles of two individuals, as
+:class:`CoalescencePath` objects; ``sum 2^-|C| / 4`` over them is the kinship coefficient.
+
+A hand-built pedigree is written as a ``psgs.pedigree/1`` spec (:meth:`Pedigree.from_spec`,
+:meth:`Pedigree.to_spec`); its ids become labels (:meth:`Pedigree.index`).
 
 Kinship is the classical pedigree (expected) kinship coefficient, computed exactly for arrays
 of pairs (:meth:`Pedigree.kinship`) or as a sparse matrix for a set of individuals
@@ -62,7 +79,10 @@ import numpy as np
 
 from ..theory.relatives import PathSignature, predicted_corr, predicted_cov, signature_name
 
-__all__ = ["Pedigree", "Path", "Relationship"]
+__all__ = ["Pedigree", "Path", "Chain", "Relationship", "CoalescencePath", "PEDIGREE_SCHEMA"]
+
+#: Schema tag of a hand-built pedigree spec (integration design, section 4.5).
+PEDIGREE_SCHEMA = "psgs.pedigree/1"
 
 _CASE = {1: "sink", -1: "source", 0: "terminal_mating"}
 
@@ -102,33 +122,124 @@ def _rows_distinct(cols: np.ndarray) -> np.ndarray:
 
 
 @dataclass(frozen=True)
+class Chain:
+    """One chain of a pedigree path.
+
+    Attributes
+    ----------
+    kind : str
+        ``"lineal"`` or ``"mating"``.
+    nodes : tuple of int
+        The individuals on the chain, in path order (from proband ``a``'s side to ``b``'s).
+    n_o : int
+        For a mating chain, its out-degree in the chain digraph: the number of adjacent
+        lineal chains whose source (oldest individual) it holds. 0 for a lineal chain.
+    ascending : bool or None
+        For a lineal chain, True when the path walks it toward ancestors (``nodes[0]`` is its
+        sink), False toward descendants (``nodes[0]`` is its source). None for a mating chain.
+    """
+
+    kind: str
+    nodes: tuple[int, ...]
+    n_o: int = 0
+    ascending: bool | None = None
+
+    @property
+    def length(self) -> int:
+        """Edges on the chain: ``d_lin`` of a lineal chain, ``d_mu`` of a mating chain."""
+        return len(self.nodes) - 1
+
+    @property
+    def source(self) -> int | None:
+        """Oldest individual of a lineal chain (None for a mating chain)."""
+        if self.kind != "lineal":
+            return None
+        return self.nodes[-1] if self.ascending else self.nodes[0]
+
+    @property
+    def sink(self) -> int | None:
+        """Youngest individual of a lineal chain (None for a mating chain)."""
+        if self.kind != "lineal":
+            return None
+        return self.nodes[0] if self.ascending else self.nodes[-1]
+
+
+@dataclass(frozen=True)
 class Path:
-    """One path between two probands.
+    """One pedigree path between two probands (the writeup's ``\\PedPath(i,j)``).
 
     Attributes
     ----------
     signature : PathSignature
         What the covariance predictor needs.
     nodes : tuple of int
-        Every individual on the path from ``A`` to ``B``, in order.
-    steps_a, steps_b : int
-        Length of each proband's lineal chain, signed: positive when walked up from the
-        proband (the proband is a sink), negative when walked down (a source), zero when the
-        proband is on the mating chain (or, for a purely lineal path, ``steps_b = 0``).
-    n_mu : int
-        Matings crossed (0 for a lineal path or ``A == B``).
+        Every individual on the path from ``a`` to ``b``, in order.
+    chains : tuple of Chain
+        The chains in path order, alternating lineal and mating; empty for ``a == b``.
+
+    Derived: ``steps_a`` and ``steps_b`` (the length of each proband's lineal chain, signed:
+    positive when walked up from the proband, which is then a sink; negative when walked down,
+    the proband a source; zero when the proband is on a mating chain, and ``steps_b = 0`` for a
+    purely lineal path), ``n_mu`` (matings crossed over all mating chains).
     """
 
     signature: PathSignature
     nodes: tuple[int, ...]
-    steps_a: int
-    steps_b: int
-    n_mu: int
+    chains: tuple[Chain, ...] = ()
 
     @property
     def name(self) -> str:
         """Conventional or systematic name of the signature."""
         return signature_name(self.signature)
+
+    @property
+    def steps_a(self) -> int:
+        if not self.chains or self.chains[0].kind != "lineal":
+            return 0
+        c = self.chains[0]
+        return c.length if c.ascending else -c.length
+
+    @property
+    def steps_b(self) -> int:
+        if len(self.chains) < 2 or self.chains[-1].kind != "lineal":
+            return 0
+        c = self.chains[-1]
+        return -c.length if c.ascending else c.length
+
+    @property
+    def n_mu(self) -> int:
+        return sum(c.length for c in self.chains if c.kind == "mating")
+
+    @property
+    def mating_chains(self) -> tuple[Chain, ...]:
+        return tuple(c for c in self.chains if c.kind == "mating")
+
+    @property
+    def lineal_chains(self) -> tuple[Chain, ...]:
+        return tuple(c for c in self.chains if c.kind == "lineal")
+
+    def digraph(self) -> tuple[tuple, ...]:
+        """Edges of the chain digraph, each ``(older, younger)``.
+
+        Chains are numbered by their position in :attr:`chains`; the probands are ``"a"`` and
+        ``"b"``. A lineal chain points to the mating chain holding its sink and is pointed to by
+        the mating chain holding its source. A proband at the source of its lineal chain points
+        to it, one at the sink is pointed to; a proband on a mating chain has no edge (the two
+        are of one generation).
+        """
+        edges: list[tuple] = []
+        for k, (c, d) in enumerate(zip(self.chains[:-1], self.chains[1:])):
+            lin, mat, li, mi = (c, d, k, k + 1) if c.kind == "lineal" else (d, c, k + 1, k)
+            joint = c.nodes[-1]
+            edges.append((mi, li) if joint == lin.source else (li, mi))
+        if self.chains:
+            for who, c, k, end in (("a", self.chains[0], 0, 0),
+                                   ("b", self.chains[-1], len(self.chains) - 1, -1)):
+                if c.kind != "lineal":
+                    continue
+                proband = c.nodes[end]
+                edges.append((who, k) if proband == c.source else (k, who))
+        return tuple(edges)
 
 
 @dataclass(frozen=True)
@@ -194,6 +305,56 @@ class Relationship:
         return tuple(out)
 
 
+_SIDES = ("m", "p")
+
+
+@dataclass(frozen=True)
+class CoalescencePath:
+    """One possible coalescence path between two focal alleles (the writeup's ``\\Cpath``).
+
+    An allele is ``(individual, side)``, with ``side`` ``"m"`` for the allele the individual
+    inherited from its mother and ``"p"`` from its father. A transmission chain is the run of
+    alleles from its source down to its focal allele (the sink); each step is one meiosis.
+
+    Attributes
+    ----------
+    source : (int, str)
+        The coalescence point: the allele both chains start from.
+    chain_a, chain_b : tuple of (int, str)
+        The two transmission chains, from the source down to the focal alleles of ``a`` and
+        ``b``. They share the source and no other allele.
+    """
+
+    source: tuple[int, str]
+    chain_a: tuple[tuple[int, str], ...]
+    chain_b: tuple[tuple[int, str], ...]
+
+    @property
+    def length(self) -> int:
+        """``|C|``: the meioses on the two chains."""
+        return len(self.chain_a) + len(self.chain_b) - 2
+
+    @property
+    def u(self) -> str:
+        """Side of ``a``'s focal allele."""
+        return self.chain_a[-1][1]
+
+    @property
+    def v(self) -> str:
+        """Side of ``b``'s focal allele."""
+        return self.chain_b[-1][1]
+
+    @property
+    def states_a(self) -> tuple[str, ...]:
+        """Transmission states of ``chain_a`` from the source down, ``(u_t, ..., u_{t_a})``:
+        entry ``k`` says from which parent the ``k``-th allele's carrier received it."""
+        return tuple(side for _, side in self.chain_a)
+
+    @property
+    def states_b(self) -> tuple[str, ...]:
+        return tuple(side for _, side in self.chain_b)
+
+
 class Pedigree:
     """Pedigree of a population over all generations, on global int64 indices.
 
@@ -206,7 +367,7 @@ class Pedigree:
         generation than its child (this is what makes the meiosis graph acyclic and the
         kinship recursion valid).
     sex : (n,) int, optional
-        0 female, 1 male. When given, mothers must be female and fathers male.
+        0 female, 1 male, -1 unknown. When given, mothers must be female and fathers male.
     union : (n,) int, optional
         Index of the mating that produced each individual (-1 for founders). Validated: two
         individuals with the same union must have the same parents.
@@ -218,6 +379,9 @@ class Pedigree:
         Matching round of each row of ``mates`` (0 = first round), needed to score chains
         that cross rounds (DECISIONS D-0014). Requires ``mates``, which must then contain
         every parent couple. Omitted: every mating is round 0.
+    labels : sequence of str, optional
+        A distinct name per individual (a pedigree built by :meth:`from_spec` keeps the spec's
+        ids); :meth:`index` maps names to indices and :meth:`label` back.
 
     Notes
     -----
@@ -226,7 +390,7 @@ class Pedigree:
     """
 
     def __init__(self, mother, father, generation, sex=None, union=None, *,
-                 mates=None, mate_round=None) -> None:
+                 mates=None, mate_round=None, labels=None) -> None:
         mother = _as_index(mother, "mother")
         father = _as_index(father, "father")
         generation = np.ascontiguousarray(np.asarray(generation, dtype=np.int32).ravel())
@@ -289,6 +453,16 @@ class Pedigree:
         self._couple_sorted = self._couple[self._couple_order]
 
         self._build_mates(mates, mate_round, lo[both], hi[both])
+
+        if labels is not None:
+            labels = tuple(str(x) for x in labels)
+            if len(labels) != n:
+                raise ValueError("labels must have one entry per individual.")
+            if len(set(labels)) != n:
+                raise ValueError("labels must be distinct.")
+        self.labels = labels
+        self._label_index = None if labels is None else {x: k for k, x in enumerate(labels)}
+        self._anc_memo: dict = {}
 
     # -- construction -------------------------------------------------------------------
 
@@ -372,6 +546,127 @@ class Pedigree:
         return cls(mother, father, individuals.generation,
                    sex=getattr(individuals, "sex", None), union=union,
                    mates=mates, mate_round=mate_round)
+
+    @classmethod
+    def from_spec(cls, spec: Mapping) -> "Pedigree":
+        """Builds a hand-written pedigree from a ``psgs.pedigree/1`` spec.
+
+        The spec (integration design, section 4.5) is plain JSON::
+
+            {"schema": "psgs.pedigree/1",
+             "individuals": [{"id": "A", "generation": 0}, {"id": "B", "generation": 0},
+                             {"id": "E", "generation": 1, "mother": "A", "father": "B"}],
+             "matings": [["B", "C"]]}
+
+        ``individuals`` lists everyone, each with an ``id`` (a string), an integer
+        ``generation`` and optionally ``mother`` and ``father`` (ids of listed individuals; a
+        missing parent is unknown). ``matings`` (optional) lists matings without offspring;
+        matings with offspring are implied by the parents. Row ``k`` of the pedigree is the
+        ``k``-th listed individual, and the ids become :attr:`labels`. Sex is known for
+        parents only (mothers female, fathers male), so an id that is a mother in one row and
+        a father in another is an error.
+        """
+        if not isinstance(spec, Mapping):
+            raise TypeError("a pedigree spec is a mapping (parsed JSON)")
+        if spec.get("schema") != PEDIGREE_SCHEMA:
+            raise ValueError(f"a pedigree spec has schema {PEDIGREE_SCHEMA!r}, "
+                             f"got {spec.get('schema')!r}")
+        extra = set(spec) - {"schema", "individuals", "matings"}
+        if extra:
+            raise ValueError(f"unknown keys in a pedigree spec: {sorted(extra)}")
+        rows = spec.get("individuals")
+        if not isinstance(rows, (list, tuple)) or not rows:
+            raise ValueError("a pedigree spec needs a non-empty list 'individuals'")
+        ids: list[str] = []
+        for k, row in enumerate(rows):
+            if not isinstance(row, Mapping):
+                raise ValueError(f"individuals[{k}] is not a mapping")
+            extra = set(row) - {"id", "generation", "mother", "father"}
+            if extra:
+                raise ValueError(f"individuals[{k}]: unknown keys {sorted(extra)}")
+            if "id" not in row or "generation" not in row:
+                raise ValueError(f"individuals[{k}] needs 'id' and 'generation'")
+            if not isinstance(row["id"], str) or not row["id"]:
+                raise ValueError(f"individuals[{k}]: id must be a non-empty string")
+            g = row["generation"]
+            if isinstance(g, bool) or not isinstance(g, (int, np.integer)):
+                raise ValueError(f"individual {row['id']!r}: generation must be an integer")
+            ids.append(row["id"])
+        if len(set(ids)) != len(ids):
+            dup = sorted({x for x in ids if ids.count(x) > 1})
+            raise ValueError(f"duplicate individual ids: {dup}")
+        index = {x: k for k, x in enumerate(ids)}
+        n = len(ids)
+
+        def ref(row, key) -> int:
+            v = row.get(key)
+            if v is None:
+                return -1
+            if v not in index:
+                raise ValueError(f"individual {row['id']!r}: {key} {v!r} is not listed")
+            return index[v]
+
+        mother = np.array([ref(r, "mother") for r in rows], dtype=np.int64)
+        father = np.array([ref(r, "father") for r in rows], dtype=np.int64)
+        generation = np.array([int(r["generation"]) for r in rows], dtype=np.int64)
+        both = np.intersect1d(mother[mother >= 0], father[father >= 0])
+        if both.size:
+            raise ValueError(f"individuals listed both as a mother and as a father: "
+                             f"{[ids[k] for k in both]}")
+        sex = np.full(n, -1, dtype=np.int8)
+        sex[mother[mother >= 0]] = 0
+        sex[father[father >= 0]] = 1
+        matings = spec.get("matings") or []
+        pairs = []
+        for k, m in enumerate(matings):
+            if not isinstance(m, (list, tuple)) or len(m) != 2:
+                raise ValueError(f"matings[{k}] must be a pair of ids")
+            for x in m:
+                if x not in index:
+                    raise ValueError(f"matings[{k}]: {x!r} is not listed")
+            pairs.append((index[m[0]], index[m[1]]))
+        both_known = (mother >= 0) & (father >= 0)
+        couples = np.column_stack([mother[both_known], father[both_known]])
+        mates = np.concatenate([couples, np.asarray(pairs, dtype=np.int64).reshape(-1, 2)])
+        return cls(mother, father, generation, sex=sex, mates=mates, labels=ids)
+
+    def to_spec(self) -> dict:
+        """The ``psgs.pedigree/1`` spec of this pedigree (ids are :attr:`labels`, or the
+        indices as strings); ``Pedigree.from_spec(p.to_spec())`` rebuilds it. Mating rounds,
+        unions and the sex of non-parents are not part of the spec."""
+        ids = self.labels if self.labels is not None else tuple(str(k) for k in range(self.n))
+        rows = []
+        for k in range(self.n):
+            row: dict[str, Any] = {"id": ids[k], "generation": int(self.generation[k])}
+            if self.mother[k] >= 0:
+                row["mother"] = ids[int(self.mother[k])]
+            if self.father[k] >= 0:
+                row["father"] = ids[int(self.father[k])]
+            rows.append(row)
+        couples = set(self._couple[self._couple >= 0].tolist())
+        matings = [[ids[int(u)], ids[int(v)]] for u, v in self.mate_edges
+                   if int(u) * self.n + int(v) not in couples]
+        out: dict[str, Any] = {"schema": PEDIGREE_SCHEMA, "individuals": rows}
+        if matings:
+            out["matings"] = matings
+        return out
+
+    def index(self, ids) -> int | np.ndarray:
+        """Global index of a label (or an array of indices for a sequence of labels)."""
+        if self._label_index is None:
+            raise ValueError("this pedigree has no labels (build it with from_spec or labels=)")
+        if isinstance(ids, str):
+            if ids not in self._label_index:
+                raise KeyError(f"no individual labeled {ids!r}")
+            return self._label_index[ids]
+        return np.array([self.index(x) for x in ids], dtype=np.int64)
+
+    def label(self, i) -> str | tuple[str, ...]:
+        """Label of index ``i`` (a tuple of labels for a sequence; the index as text when the
+        pedigree has no labels)."""
+        if isinstance(i, (int, np.integer)):
+            return self.labels[int(i)] if self.labels is not None else str(int(i))
+        return tuple(self.label(int(x)) for x in i)
 
     # -- local lookups ------------------------------------------------------------------
 
@@ -555,71 +850,182 @@ class Pedigree:
                     continue
                 stack.append((nodes + (w,), eids + (int(e),)))
 
-    def paths(self, a: int, b: int, max_depth: int = 4, max_mating: int = 6) -> list[Path]:
-        """Every path between ``a`` and ``b`` with at most one mating chain.
+    def _lineal_from(self, x: int, max_depth: int):
+        """Lineal chains of 1 to ``max_depth`` meioses starting at ``x``, up then down: yields
+        (nodes x..end, ascending)."""
+        frontier = [(x,)]
+        for _ in range(max_depth):
+            nxt = []
+            for path in frontier:
+                c = path[-1]
+                for par in (int(self.mother[c]), int(self.father[c])):
+                    if par >= 0:
+                        nxt.append(path + (par,))
+            for path in nxt:
+                yield path, True
+            frontier = nxt
+            if not frontier:
+                break
+        frontier = [(x,)]
+        for _ in range(max_depth):
+            nxt = [path + (int(ch),) for path in frontier for ch in self.offspring(path[-1])]
+            for path in nxt:
+                yield path, False
+            frontier = nxt
+            if not frontier:
+                break
+
+    def _other_parent(self, child: int, parent: int) -> int:
+        """The parent of ``child`` that is not ``parent`` (-1 when unknown)."""
+        m, f = int(self.mother[child]), int(self.father[child])
+        if parent == m:
+            return f
+        if parent == f:
+            return m
+        return -1
+
+    def paths(self, a: int, b: int, max_depth: int = 4, max_mating: int = 6,
+              max_chains: int = 1) -> list[Path]:
+        """Every pedigree path between ``a`` and ``b`` within the search limits.
+
+        A path alternates lineal and mating chains (module notes); ``max_chains`` bounds the
+        number of mating chains, so the default finds the paths with at most one, and
+        ``fig:path-example`` of the writeup, with two, needs ``max_chains=2``.
 
         Parameters
         ----------
         a, b : int
             Global indices of the probands.
         max_depth : int
-            Longest lineal chain walked from each proband (meioses), up or down.
+            Longest lineal chain (meioses), up or down.
         max_mating : int
             Longest mating chain (matings).
+        max_chains : int
+            Most mating chains on one path (at least 1).
 
         Returns
         -------
         list of Path
             Sorted by the parameter-free label key, then by node sequence.
+
+        Notes
+        -----
+        The search walks from ``a`` and joins ``b``'s own lineal chains (computed once) at the
+        end of each mating chain, so a path with one mating chain costs what it did before
+        multi-chain paths existed. Intermediate chains are searched exhaustively; keep
+        ``max_chains`` small on large pedigrees.
         """
         a, b = int(a), int(b)
-        out: list[Path] = []
+        if max_chains < 1:
+            raise ValueError("max_chains must be at least 1")
         if a == b:
-            out.append(Path(PathSignature(0, 0, ()), (a,), 0, 0, 0))
+            return [Path(PathSignature(0, 0, ()), (a,), ())]
+        out: list[Path] = []
         ends_a = self._ends(a, max_depth)
-        ends_b = self._ends(b, max_depth)
+        for nodes, steps, _ in ends_a:
+            if steps != 0 and nodes[-1] == b:
+                case_a, case_b = ("sink", "source") if steps > 0 else ("source", "sink")
+                sig = PathSignature(abs(steps), 0, (), case_a, case_b)
+                out.append(Path(sig, nodes, (Chain("lineal", nodes, 0, steps > 0),)))
 
-        # lineal: b is on one of a's lineal chains
-        if a != b:
-            for nodes, steps, _ in ends_a:
-                if steps != 0 and nodes[-1] == b:
-                    case_a, case_b = ("sink", "source") if steps > 0 else ("source", "sink")
-                    sig = PathSignature(abs(steps), 0, (), case_a, case_b)
-                    out.append(Path(sig, nodes, steps, 0, 0))
-
-        # one mating chain
         by_attach: dict[int, list] = {}
-        for nodes, steps, forced in ends_b:
-            by_attach.setdefault(nodes[-1], []).append((nodes, steps, forced))
+        for nodes, steps, forced in self._ends(b, max_depth):
+            if a not in nodes:
+                by_attach.setdefault(nodes[-1], []).append((nodes, steps, forced))
         walk_cache: dict[tuple[int, int], list] = {}
-        for nodes_a, steps_a, forced_a in ends_a:
-            if steps_a > 0 and forced_a < 0:
-                continue  # rule 2 cannot hold: the couple is incomplete
-            start = nodes_a[-1]
-            ck = (start, forced_a)
+
+        def walks(start: int, forced: int) -> list:
+            ck = (start, forced)
             if ck not in walk_cache:
-                walk_cache[ck] = list(self._walks(start, forced_a, max_mating))
-            for chain, eids in walk_cache[ck]:
-                for nodes_b, steps_b, forced_b in by_attach.get(chain[-1], ()):
-                    if steps_b > 0 and chain[-2] != forced_b:
+                walk_cache[ck] = list(self._walks(start, forced, max_mating))
+            return walk_cache[ck]
+
+        def finish(prefix: list, visited: set, chain: tuple, eids: tuple, out_start: bool):
+            for nodes_b, steps_b, forced_b in by_attach.get(chain[-1], ()):
+                if steps_b > 0 and chain[-2] != forced_b:
+                    continue  # rule 2 at b's lineal chain
+                n_o = int(out_start) + int(steps_b > 0)
+                if len(eids) == 1 and n_o == 1:
+                    continue  # rule 4
+                tail = tuple(reversed(nodes_b[:-1]))
+                if visited.intersection(chain[1:]) or visited.intersection(tail) \
+                        or set(chain).intersection(tail):
+                    continue  # rule 1
+                chains = prefix + [self._mating_chain(chain, eids, n_o)]
+                if steps_b != 0:
+                    chains.append(Chain("lineal", (chain[-1],) + tail, 0, steps_b < 0))
+                out.append(self._make_path(chains))
+
+        def grow(prefix: list, visited: set, x: int, forced: int, out_start: bool, used: int):
+            for chain, eids in walks(x, forced):
+                if visited.intersection(chain[1:]):
+                    continue
+                finish(prefix, visited, chain, eids, out_start)
+                if used + 1 >= max_chains or b in chain:
+                    continue
+                seen = visited.union(chain)
+                y = chain[-1]
+                for lin, up in self._lineal_from(y, max_depth):
+                    if b in lin or seen.intersection(lin[1:]):
                         continue
-                    n_mu = len(eids)
-                    n_o = int(steps_a > 0) + int(steps_b > 0)
-                    if n_mu == 1 and n_o == 1:
+                    if up:
+                        n_o, nxt_forced = int(out_start), self._other_parent(lin[-2], lin[-1])
+                        if nxt_forced < 0:
+                            continue  # the next mating chain cannot hold both parents
+                    else:
+                        if chain[-2] != self._other_parent(lin[1], y):
+                            continue  # rule 2: this chain must hold both parents of lin[1]
+                        n_o, nxt_forced = int(out_start) + 1, -1
+                    if len(eids) == 1 and n_o == 1:
                         continue  # rule 4
-                    every = nodes_a[:-1] + chain + tuple(reversed(nodes_b[:-1]))
-                    if len(set(every)) != len(every):
-                        continue  # rule 1
-                    rounds = tuple(int(self.mate_round[e]) for e in eids)
-                    sig = PathSignature(abs(steps_a) + abs(steps_b), n_o, ((n_mu, n_o),),
-                                        _CASE[int(np.sign(steps_a))],
-                                        _CASE[int(np.sign(steps_b))],
-                                        mating_round_ids=(rounds,))
-                    out.append(Path(sig, every, steps_a, steps_b, n_mu))
+                    chains = prefix + [self._mating_chain(chain, eids, n_o),
+                                       Chain("lineal", lin, 0, up)]
+                    grow(chains, seen.union(lin), lin[-1], nxt_forced, up, used + 1)
+
+        for nodes_a, steps_a, forced_a in ends_a:
+            if b in nodes_a or (steps_a > 0 and forced_a < 0):
+                continue  # b is lineal (done above), or rule 2 cannot hold
+            prefix = [Chain("lineal", nodes_a, 0, steps_a > 0)] if steps_a != 0 else []
+            grow(prefix, set(nodes_a), nodes_a[-1], forced_a, steps_a > 0, 0)
         out.sort(key=lambda p: (p.signature.label_key, p.nodes))
         return out
 
-    def relate(self, a: int, b: int, max_depth: int = 4, max_mating: int = 6, *,
+    def _mating_chain(self, nodes: tuple, eids: tuple, n_o: int) -> tuple[Chain, tuple[int, ...]]:
+        """A mating chain and the matching round of each mating it crosses."""
+        return Chain("mating", tuple(int(x) for x in nodes), n_o, None), tuple(
+            int(self.mate_round[e]) for e in eids)
+
+    @staticmethod
+    def _make_path(chains: list) -> Path:
+        """A Path from its chains (mating chains given as (Chain, rounds))."""
+        flat, rounds = [], []
+        for c in chains:
+            if isinstance(c, tuple):
+                c, r = c
+                rounds.append(r)
+            flat.append(c)
+        nodes = list(flat[0].nodes)
+        for c in flat[1:]:
+            nodes.extend(c.nodes[1:])
+        first, last = flat[0], flat[-1]
+
+        def case(c: Chain, at_start: bool) -> str:
+            if c.kind == "mating":
+                return "terminal_mating"
+            proband = c.nodes[0] if at_start else c.nodes[-1]
+            return "source" if proband == c.source else "sink"
+
+        sig = PathSignature(
+            sum(c.length for c in flat if c.kind == "lineal"),
+            sum(c.n_o for c in flat if c.kind == "mating"),
+            tuple((c.length, c.n_o) for c in flat if c.kind == "mating"),
+            case(first, True), case(last, False),
+            mating_round_ids=tuple(rounds),
+        )
+        return Path(sig, tuple(nodes), tuple(flat))
+
+    def relate(self, a: int, b: int, max_depth: int = 4, max_mating: int = 6,
+               max_chains: int = 1, *,
                rho_y: float | None = None, rho_g: float | None = None,
                V_A: float = 1.0, V_Y: float = 1.0, floor: float = 0.005,
                rho_y_by_round: Mapping[int, float] | str | None = None) -> Relationship:
@@ -629,7 +1035,7 @@ class Pedigree:
         ----------
         a, b : int
             Global indices.
-        max_depth, max_mating : int
+        max_depth, max_mating, max_chains : int
             Search limits, as in :meth:`paths`.
         rho_y, rho_g : float, optional
             Measured mate correlations. When both are given, every path is scored with
@@ -649,7 +1055,8 @@ class Pedigree:
         -------
         Relationship
         """
-        paths = self.paths(a, b, max_depth=max_depth, max_mating=max_mating)
+        paths = self.paths(a, b, max_depth=max_depth, max_mating=max_mating,
+                           max_chains=max_chains)
         scored = rho_y is not None or rho_g is not None
         if not scored:
             label = paths[0] if paths else None
@@ -684,7 +1091,332 @@ class Pedigree:
         return Relationship(int(a), int(b), tuple(kept), tuple(corrs), label, dominant,
                             cov, cov / V_Y, label.signature.key == dominant.signature.key)
 
+    # -- pairwise distances ---------------------------------------------------------------
+
+    def _mate_adjacency(self):
+        if not hasattr(self, "_mate_csr"):
+            import scipy.sparse as sp
+
+            e = self.mate_edges
+            data = np.ones(2 * e.shape[0], dtype=np.int8)
+            rows = np.concatenate([e[:, 0], e[:, 1]])
+            cols = np.concatenate([e[:, 1], e[:, 0]])
+            self._mate_csr = sp.csr_matrix((data, (rows, cols)), shape=(self.n, self.n))
+        return self._mate_csr
+
+    def mating_tree(self) -> np.ndarray:
+        """Component of the mating graph each individual belongs to (its tree, under the
+        writeup's ``No-mating-loops``); an individual with no mate is alone in its own."""
+        if not hasattr(self, "_mate_comp"):
+            from scipy.sparse.csgraph import connected_components
+
+            self._mate_comp = connected_components(self._mate_adjacency(), directed=False)[1]
+        return self._mate_comp
+
+    def mating_distance(self, a, b) -> np.ndarray:
+        """Mating distance ``d_mu`` of each pair (the writeup's ``eq:mating-dist``).
+
+        The number of matings on the mating chain joining ``a[k]`` and ``b[k]``: 0 for
+        ``a == b``, ``inf`` when they lie in different trees of the mating graph. On a mating
+        graph with cycles (``No-mating-loops`` violated) the chain is not unique and this is
+        the shortest one.
+
+        Returns
+        -------
+        (k,) float64
+        """
+        a, b = np.broadcast_arrays(np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64))
+        shape = a.shape
+        a, b = a.ravel(), b.ravel()
+        out = np.full(a.size, np.inf)
+        out[a == b] = 0.0
+        comp = self.mating_tree()
+        todo = np.flatnonzero((a != b) & (comp[a] == comp[b]))
+        if todo.size:
+            from scipy.sparse.csgraph import shortest_path
+
+            G = self._mate_adjacency()
+            src, inv = np.unique(a[todo], return_inverse=True)
+            step = max(1, int(2e7 // max(self.n, 1)))
+            for lo in range(0, src.size, step):
+                d = shortest_path(G, directed=False, unweighted=True, indices=src[lo:lo + step])
+                d = d.reshape(-1, self.n)
+                sel = (inv >= lo) & (inv < lo + step)
+                out[todo[sel]] = d[inv[sel] - lo, b[todo[sel]]]
+        return out.reshape(shape)
+
+    def mating_chain(self, a: int, b: int) -> tuple[int, ...] | None:
+        """The mating chain ``\\Mu(a, b)``: the individuals on the run of mating edges from
+        ``a`` to ``b`` (the shortest one when the mating graph has cycles), ``(a,)`` when
+        ``a == b``, None when no run of matings joins them."""
+        a, b = int(a), int(b)
+        if a == b:
+            return (a,)
+        if self.mating_tree()[a] != self.mating_tree()[b]:
+            return None
+        prev = {a: -1}
+        frontier = [a]
+        while frontier and b not in prev:
+            nxt = []
+            for x in frontier:
+                for y in self.mates(x):
+                    y = int(y)
+                    if y not in prev:
+                        prev[y] = x
+                        nxt.append(y)
+            frontier = nxt
+        out = [b]
+        while out[-1] != a:
+            out.append(prev[out[-1]])
+        return tuple(reversed(out))
+
+    def is_ancestor(self, ancestor, descendant) -> np.ndarray:
+        """Whether ``ancestor[k]`` is an ancestor of ``descendant[k]`` (a directed run of
+        meioses leads from the first to the second; an individual is not its own ancestor)."""
+        anc, desc = np.broadcast_arrays(np.asarray(ancestor, dtype=np.int64),
+                                        np.asarray(descendant, dtype=np.int64))
+        shape = anc.shape
+        anc, desc = anc.ravel(), desc.ravel()
+        out = np.zeros(anc.size, dtype=bool)
+        gen = self.generation
+        q = np.flatnonzero(gen[desc] > gen[anc])
+        node = desc[q]
+        while q.size:
+            nq = np.concatenate([q, q])
+            nn = np.concatenate([self.mother[node], self.father[node]])
+            ok = nn >= 0
+            nq, nn = nq[ok], nn[ok]
+            ok = gen[nn] >= gen[anc[nq]]
+            nq, nn = nq[ok], nn[ok]
+            hit = nn == anc[nq]
+            out[nq[hit]] = True
+            keep = ~hit & ~out[nq] & (gen[nn] > gen[anc[nq]])
+            nq, nn = nq[keep], nn[keep]
+            if nq.size:
+                key = np.unique(np.column_stack([nq, nn]), axis=0)
+                q, node = key[:, 0], key[:, 1]
+            else:
+                q, node = nq, nn
+        return out.reshape(shape)
+
+    def lineal_distance(self, a, b) -> np.ndarray:
+        """Lineal distance ``d_lin`` of each pair (``eq:lineal-dist``): ``|t_a - t_b|`` when one
+        is an ancestor of the other, 0 for ``a == b``, ``inf`` otherwise. (float64)"""
+        a, b = np.broadcast_arrays(np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64))
+        gen = self.generation.astype(np.float64)
+        lineal = self.is_ancestor(a, b) | self.is_ancestor(b, a)
+        out = np.where(lineal, np.abs(gen[a] - gen[b]), np.inf)
+        return np.where(a == b, 0.0, out)
+
+    # -- most recent common ancestors -------------------------------------------------------
+
+    def ancestors_or_self(self, i: int, base_generation: int | None = None) -> frozenset:
+        """``i`` and every ancestor of ``i`` back to the base generation (an individual at or
+        before ``base_generation`` is a founder: its own ancestors are not followed).
+
+        Memoized per base generation; on a large pedigree pass a base generation a few
+        generations up, or the sets grow toward whole founder generations.
+        """
+        base = self._base(base_generation)
+        memo = self._anc_memo.setdefault(base, {})
+        i = int(i)
+        if i in memo:
+            return memo[i]
+        stack = [i]
+        while stack:
+            x = stack[-1]
+            if x in memo:
+                stack.pop()
+                continue
+            if self.generation[x] <= base:
+                memo[x] = frozenset((x,))
+                stack.pop()
+                continue
+            pars = [int(p) for p in (self.mother[x], self.father[x]) if p >= 0]
+            missing = [p for p in pars if p not in memo]
+            if missing:
+                stack.extend(missing)
+                continue
+            acc = {x}
+            for p in pars:
+                acc |= memo[p]
+            memo[x] = frozenset(acc)
+            stack.pop()
+        return memo[i]
+
+    def common_ancestors(self, a: int, b: int, base_generation: int | None = None) -> frozenset:
+        """Recent common ancestors of ``a`` and ``b``, counting each as its own ancestor (so a
+        lineal ancestor of the other is one, and ``a`` is one of ``(a, a)``)."""
+        return (self.ancestors_or_self(a, base_generation)
+                & self.ancestors_or_self(b, base_generation))
+
+    def mrca(self, a: int, b: int, base_generation: int | None = None
+             ) -> tuple[int | None, tuple[int, ...]]:
+        """Most recent common ancestors of a pair: ``(t_hat, MRCAs)``.
+
+        ``t_hat`` (the writeup's ``\\hat t_{ij}``) is the most recent generation holding a
+        recent common ancestor; the MRCAs (``\\widehat{\\mathcal{A}}_{ij}``) are the common
+        ancestors of that generation, sorted. ``{b}`` when ``b`` is an ancestor of ``a``,
+        ``{a}`` for ``a == b``; ``(None, ())`` for an unrelated pair.
+        """
+        common = self.common_ancestors(a, b, base_generation)
+        if not common:
+            return None, ()
+        t_hat = max(int(self.generation[c]) for c in common)
+        return t_hat, tuple(sorted(c for c in common if self.generation[c] == t_hat))
+
+    def max_mrcas(self, a: int, b: int, base_generation: int | None = None) -> dict:
+        """The ``Max-MRCAs`` assumption for one pair, clause by clause.
+
+        Returns
+        -------
+        dict
+            ``n_mrca``; ``more_than_two`` (clause 1: more than two MRCAs); ``no_shared_child``
+            (clause 2: two MRCAs, but ``a`` or ``b`` has no ancestor, itself included, who is
+            a child of both); ``stray_ancestor`` (clause 3: a common ancestor that is neither an
+            MRCA nor an ancestor of one); ``violated`` (any of the three).
+        """
+        common = self.common_ancestors(a, b, base_generation)
+        _, mrcas = self.mrca(a, b, base_generation)
+        n = len(mrcas)
+        no_child = False
+        if n == 2:
+            couple = {int(mrcas[0]), int(mrcas[1])}
+            for p in (a, b):
+                anc = self.ancestors_or_self(p, base_generation)
+                if not any({int(self.mother[x]), int(self.father[x])} == couple for x in anc):
+                    no_child = True
+        covered: set = set()
+        for m in mrcas:
+            covered |= self.ancestors_or_self(m, base_generation)
+        stray = bool(common - covered)
+        out = {"n_mrca": n, "more_than_two": n > 2, "no_shared_child": no_child,
+               "stray_ancestor": stray}
+        out["violated"] = out["more_than_two"] or no_child or stray
+        return out
+
+    def relative_class(self, a: int, b: int, base_generation: int | None = None) -> str:
+        """``self``, ``lineal``, ``unrelated``, ``half`` (one MRCA), ``full`` (two) or
+        ``many_mrcas`` (more than two), from the MRCAs (the writeup's ``Max-MRCAs`` list). The
+        class does not say whether the pair also violates clauses 2 or 3 (see
+        :meth:`max_mrcas`)."""
+        a, b = int(a), int(b)
+        if a == b:
+            return "self"
+        _, mrcas = self.mrca(a, b, base_generation)
+        if mrcas in ((a,), (b,)):
+            return "lineal"
+        return {0: "unrelated", 1: "half", 2: "full"}.get(len(mrcas), "many_mrcas")
+
+    # -- coalescence paths -----------------------------------------------------------------
+
+    def _transmission_chains(self, i: int, side: str, base: int, cap: int) -> dict:
+        """Every possible transmission chain ending at allele ``(i, side)``, grouped by source
+        allele; each chain is a tuple of alleles from the source down to ``(i, side)``."""
+        gen, mo, fa = self.generation, self.mother, self.father
+        out: dict = {}
+        stack = [((int(i), side),)]
+        count = 0
+        while stack:
+            up = stack.pop()                       # alleles from the sink up to the source
+            src = up[-1]
+            out.setdefault(src, []).append(tuple(reversed(up)))
+            count += 1
+            if count > cap:
+                raise ValueError(
+                    f"more than {cap} possible transmission chains from one allele; pass a "
+                    "base_generation closer to the individuals (or raise max_chains)")
+            x, s = src
+            if gen[x] <= base:
+                continue                           # a founder: its alleles are founder alleles
+            par = int(mo[x] if s == "m" else fa[x])
+            if par >= 0:
+                for s2 in _SIDES:
+                    stack.append(up + ((par, s2),))
+        return out
+
+    def coalescence_paths(self, a: int, b: int, u: str | None = None, v: str | None = None,
+                          base_generation: int | None = None, max_chains: int = 200_000
+                          ) -> list[CoalescencePath]:
+        """Possible coalescence paths between the alleles of ``a`` and ``b`` (``\\Cset``).
+
+        ``eq:possible-cpaths``: the pairs of possible transmission chains, one ending at
+        ``a``'s ``u``-side allele and one at ``b``'s ``v``-side allele, that share their source
+        and no other allele, over every source generation back to the base generation. With
+        ``u`` and ``v`` omitted, the disjoint union over the four sides
+        (``eq:possible-cpaths-ind``), so for ``a == b`` each path between the two alleles is
+        listed twice (as ``(m, p)`` and as ``(p, m)``) and each allele has its zero-length path
+        with itself. ``sum(2^-|C|) / 4`` over the result is the pedigree kinship
+        (``eq:kinship-cpaths``), and over one ``(u, v)`` it is ``\\widehat\\Theta^{(uv)}``.
+
+        Parameters
+        ----------
+        a, b : int
+        u, v : {"m", "p"}, optional
+            Sides of the focal alleles; give both or neither.
+        base_generation : int, optional
+            Individuals at or before it are founders (as in :meth:`kinship`).
+        max_chains : int
+            Guard on the number of transmission chains followed from one allele, which grows
+            as ``2^depth``.
+
+        Returns
+        -------
+        list of CoalescencePath
+            Ordered by side pair, then length, then source.
+        """
+        if (u is None) != (v is None):
+            raise ValueError("give both u and v, or neither")
+        pairs = [(u, v)] if u is not None else [(x, y) for x in _SIDES for y in _SIDES]
+        for x, y in pairs:
+            if x not in _SIDES or y not in _SIDES:
+                raise ValueError(f"sides are 'm' or 'p', got {x!r}, {y!r}")
+        a, b = int(a), int(b)
+        base = self._base(base_generation)
+        chains: dict = {}
+
+        def get(i, side):
+            if (i, side) not in chains:
+                chains[(i, side)] = self._transmission_chains(i, side, base, max_chains)
+            return chains[(i, side)]
+
+        out: list[CoalescencePath] = []
+        for x, y in pairs:
+            if (a, x) == (b, y):
+                allele = (a, x)
+                out.append(CoalescencePath(allele, (allele,), (allele,)))
+                continue
+            ca, cb = get(a, x), get(b, y)
+            found = []
+            for src in ca.keys() & cb.keys():
+                for t1 in ca[src]:
+                    rest = set(t1[1:])
+                    for t2 in cb[src]:
+                        if rest.isdisjoint(t2[1:]):
+                            found.append(CoalescencePath(src, t1, t2))
+            found.sort(key=lambda c: (c.length, c.source, c.chain_a, c.chain_b))
+            out.extend(found)
+        return out
+
+    def coalescence_tally(self, a: int, b: int, base_generation: int | None = None,
+                          max_chains: int = 200_000) -> dict[tuple[str, str], tuple[int, float]]:
+        """Per side pair ``(u, v)``, the number of possible coalescence paths and the sum of
+        ``2^-|C|`` over them (``\\widehat\\Theta^{(uv)}_{ab}``)."""
+        out = {(x, y): (0, 0.0) for x in _SIDES for y in _SIDES}
+        for c in self.coalescence_paths(a, b, base_generation=base_generation,
+                                        max_chains=max_chains):
+            n, w = out[(c.u, c.v)]
+            out[(c.u, c.v)] = (n + 1, w + 2.0 ** -c.length)
+        return out
+
     # -- kinship --------------------------------------------------------------------------
+
+    def _base(self, base_generation: int | None) -> int:
+        """The generation at or before which everyone is a founder (below every individual
+        when ``base_generation`` is None)."""
+        if base_generation is not None:
+            return int(base_generation)
+        return int(self.generation.min()) - 1 if self.n else -1
 
     def kinship(self, a, b, base_generation: int | None = None) -> np.ndarray:
         """Pedigree (expected) kinship coefficient of each pair ``(a[k], b[k])``.
@@ -714,7 +1446,7 @@ class Pedigree:
         a, b = np.broadcast_arrays(np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64))
         shape = a.shape
         a, b = a.ravel(), b.ravel()
-        base = -1 if base_generation is None else int(base_generation)
+        base = self._base(base_generation)
         out = np.zeros(a.size, dtype=np.float64)
         q = np.arange(a.size, dtype=np.int64)
         w = np.ones(a.size, dtype=np.float64)
@@ -803,7 +1535,7 @@ class Pedigree:
 
         ind = _as_index(individuals, "individuals")
         k = ind.size
-        base = -1 if base_generation is None else int(base_generation)
+        base = self._base(base_generation)
         gen, mo, fa = self.generation, self.mother, self.father
         rows, cols, vals = [np.arange(k, dtype=np.int64)], [ind], [np.ones(k)]
         fr, fn, fw = rows[0], ind, vals[0]
