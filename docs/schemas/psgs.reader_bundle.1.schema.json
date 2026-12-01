@@ -70,9 +70,10 @@
     },
     "scenario": {
       "type": "object",
-      "required": ["kind", "description", "sizes", "digest", "diagram"],
+      "required": ["kind", "title", "description", "sizes", "digest", "diagram"],
       "properties": {
         "kind": {"enum": ["simulation", "pedigree", "path_model"]},
+        "title": {"type": "string", "description": "short human title: the scenario's `title` in scenarios.yaml, else derived from its name (separators to spaces, first letter capitalized)"},
         "description": {"type": ["string", "null"]},
         "sizes": {
           "type": ["object", "null"],
@@ -127,7 +128,7 @@
     },
     "rollup": {
       "type": "object",
-      "required": ["state", "preview_state", "evidence", "counts", "flags", "stale", "by_scenario", "checks"],
+      "required": ["state", "preview_state", "evidence", "counts", "flags", "stale", "by_scenario", "design_only", "checks"],
       "properties": {
         "state": {"enum": ["skipped", "not_checkable", "discrepancy", "error", "not_run", "inconclusive", "partly", "confirmed", "attention", "as_expected", "definition"]},
         "preview_state": {"enum": ["skipped", "not_checkable", "discrepancy", "error", "not_run", "inconclusive", "partly", "confirmed", "attention", "as_expected", "definition", null], "description": "the same rule over every current record; null when the run is evidential"},
@@ -135,7 +136,8 @@
         "counts": {"type": "object", "additionalProperties": {"type": "integer", "minimum": 1}, "description": "verdicts of the current records that count toward `state`"},
         "flags": {"type": "array", "items": {"type": "string"}},
         "stale": {"enum": [true, false, "unknown"], "description": "true: a record judged an older version of the item (left out of state and counts); unknown: a record carries no item digest and no equal plan digest"},
-        "by_scenario": {"type": "object", "additionalProperties": {"type": "string"}},
+        "by_scenario": {"type": "object", "additionalProperties": {"type": "string"}, "description": "status in each scenario where the item is judged in this run (design 4.5); the counts of the summary line come from here"},
+        "design_only": {"type": "object", "additionalProperties": {"type": "string"}, "description": "assumptions only: the design's own verdict (`structural`) in scenarios where the item is not judged in this run, so absent from by_scenario; never part of a count of by_scenario"},
         "checks": {"type": "object", "required": ["expected", "consistent"], "properties": {"expected": {"type": "integer", "minimum": 0}, "consistent": {"type": "integer", "minimum": 0}}}
       }
     },

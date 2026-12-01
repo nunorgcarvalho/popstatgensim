@@ -165,6 +165,18 @@ def test_by_scenario_and_counts():
     assert ass["by_scenario"] == {"a": "violated", "b": "holds", "c": "unchecked"}
 
 
+def test_design_only_keeps_the_design_verdicts_of_unjudged_scenarios_apart():
+    it = {**item("assumption"), "structural": {"a": {"verdict": "holds"}, "u1": {"verdict": "holds"},
+                                              "u2": {"verdict": "violated"}, "u3": {"verdict": "not_evaluated"},
+                                              "u4": {"verdict": "assumed"}}}
+    r = roll(it, [rec("X", "assumption", "structural", "spec", scenario="a")], [exp("a", "spec", "structural")])
+    assert r["by_scenario"] == {"a": "holds"}
+    # every design verdict is either in by_scenario or in design_only, never both, never dropped
+    assert r["design_only"] == {"u1": "holds", "u2": "violated"}
+    assert not set(r["design_only"]) & set(r["by_scenario"])
+    assert roll(item(), [rec("X")], [exp()])["design_only"] == {}
+
+
 # -- toy runs: nothing simulated counts as evidence (7.7) --------------------------------------
 
 def test_a_toy_simulation_does_not_count_but_previews():
@@ -473,3 +485,24 @@ def test_the_cli_writes_reader_json(slice_run, tmp_path):
     code = cli.main(["check", "report", str(out / "plan.json"), str(results), "-o", str(tmp_path / "o")])
     assert code == 0
     assert json.loads((tmp_path / "o" / "reader.json").read_text())["schema"] == BUNDLE_SCHEMA
+
+
+def test_a_scatter_has_axis_titles_and_five_ticks_per_axis():
+    svg = figure_svg({"kind": "scatter", "data": {"labels": [0, 1, 2], "lhs": [1, 2, 3], "rhs": [1, 2, 3.1]}})
+    assert ">predicted</text>" in svg and ">measured</text>" in svg
+    assert svg.count('class="tk"') >= 12          # 2 titles, 5 ticks per axis (and the slope note)
+
+
+def test_scenario_titles_are_the_translations_own_or_derived():
+    from popstatgensim.checks.report.bundle import scenario_title
+
+    assert scenario_title("rm", {"title": "Random mating"}) == "Random mating"
+    assert scenario_title("am_from_rm", {}) == "Am from rm"
+    assert scenario_title("fig-step-sib", {"title": "  "}) == "Fig step sib"
+
+
+def test_the_bundle_carries_a_title_per_scenario(slice_run):
+    _, plan, results = slice_run
+    b = bundle_of(plan, records_of(results))
+    assert all(isinstance(s["title"], str) and s["title"] for s in b["scenarios"].values())
+    assert validate(b, SCHEMA) == []

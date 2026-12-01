@@ -34,6 +34,7 @@ from __future__ import annotations
 
 import json
 import math
+import re
 from typing import Any, Iterable
 
 from ..core import expr as ex
@@ -253,6 +254,16 @@ def _assumption_by_scenario(recs: list[dict], expected: list[dict]) -> dict[str,
     return {s: status_of([r for r in recs if r.get("scenario") == s]) for s in sorted(scen)}
 
 
+def _design_only(item: dict, by_scenario: dict[str, str]) -> dict[str, str]:
+    """The design's own verdicts (the item's ``structural`` map) for scenarios where the assumption is
+    not judged in this run, ``{scenario: verdict}``. ``by_scenario`` holds only the scenarios where it
+    is judged (design 4.5: those a running claim brings it into, plus those its entry names), so a
+    count of ``by_scenario`` and a list of every scenario's design verdict differ by these."""
+    st = item.get("structural") or {}
+    return {s: str(v["verdict"]) for s, v in sorted(st.items())
+            if s not in by_scenario and isinstance(v, dict) and v.get("verdict") in ("holds", "by_construction", "violated")}
+
+
 def rollup(item: dict, recs: list[dict], expected: list[dict], evidential: bool, digest: str,
            plan_digest: str) -> dict[str, Any]:
     """The summary state of an item (design 8.3). ``recs`` are all of the item's records."""
@@ -263,7 +274,7 @@ def rollup(item: dict, recs: list[dict], expected: list[dict], evidential: bool,
                                                                  else False)
     if kind == "definition":
         return {"state": "definition", "preview_state": None, "evidence": [], "counts": {}, "flags": [],
-                "stale": stale, "by_scenario": {}, "checks": {"expected": 0, "consistent": 0}}
+                "stale": stale, "by_scenario": {}, "design_only": {}, "checks": {"expected": 0, "consistent": 0}}
     ev = [r for r in current if _evidence(r, evidential)]
     state_of = _claim_state if kind == "claim" else _assumption_state
     state = state_of(item, ev, expected)
@@ -278,6 +289,7 @@ def rollup(item: dict, recs: list[dict], expected: list[dict], evidential: bool,
             "evidence": sorted({str(r.get("method")) for r in ev if confirms(r)}),
             "counts": {k: counts[k] for k in sorted(counts, key=lambda v: rank(v, tuple(CLAIM_STATUS_ORDER)))},
             "flags": flags, "stale": stale, "by_scenario": by_sc,
+            "design_only": _design_only(item, by_sc) if kind == "assumption" else {},
             "checks": {"expected": len(expected), "consistent": n_ok}}
 
 
@@ -374,6 +386,17 @@ def build_items(model: Model, expected: dict[tuple[str, str], list[dict]], evide
     return items
 
 
+def scenario_title(name: str, sc: dict) -> str:
+    """A short human title: the scenario's own ``title`` (``scenarios.yaml``) when it has one, else
+    derived from its name: separators become spaces and the first letter is capitalized
+    (``am_from_rm`` -> ``Am from rm``)."""
+    t = sc.get("title")
+    if isinstance(t, str) and t.strip():
+        return t.strip()
+    s = re.sub(r"[_\-]+", " ", name).strip()
+    return s[:1].upper() + s[1:]
+
+
 def build_scenarios(model: Model, profile: str | None) -> dict[str, dict]:
     sizes = {}
     for row in model.scenario_sizes():
@@ -390,7 +413,7 @@ def build_scenarios(model: Model, profile: str | None) -> dict[str, dict]:
             if row is not None:
                 s = {"profile": row["profile"], "individuals": row.get("individuals"), "sites": row.get("sites"),
                      "generations": row.get("generations"), "replicates": row.get("replicates")}
-        out[name] = {"kind": kind, "description": sc.get("description"), "sizes": s,
+        out[name] = {"kind": kind, "title": scenario_title(name, sc), "description": sc.get("description"), "sizes": s,
                      "digest": sha256(canonical(sc)), "diagram": sc.get("diagram")}
     return out
 

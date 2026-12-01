@@ -43,7 +43,7 @@ Assumption items add "assumption_kind" (assumption | approximation | implicit), 
 
 Scenarios have one of three kinds (`SCENARIO_KINDS`):
     simulation   {"kind": "simulation", "profiles": {"toy": spec, "full": spec}, "replicates": n | {level: n},
-                  "generation_origin": {"phase": k} | {"generation": g}, "description"?}
+                  "generation_origin": {"phase": k} | {"generation": g}, "description"?, "title"?}
                                                         # sized: a spec per profile. The document's
                                                         # t = 0 is the generation that first mates under
                                                         # schedule phase k (0-based), or generation g;
@@ -517,6 +517,7 @@ class Scenario:
     spec: dict[str, Any] | None = None                       # pedigree and path_model only
     generation_origin: dict[str, int] | None = None          # simulation only (defaults to generation 0)
     equilibrium: dict[str, Any] | None = None                # simulation only: {from: t, tolerance?: {rel, abs}}
+    title: str = ""                                          # a short human name ("Random mating"); optional
 
     def __post_init__(self) -> None:
         if self.kind not in SCENARIO_KINDS:
@@ -693,6 +694,8 @@ class Scenario:
                 d["equilibrium"] = jsonable(self.equilibrium)
         if self.description:
             d["description"] = self.description
+        if self.title:
+            d["title"] = self.title
         return d
 
     @classmethod
@@ -702,13 +705,13 @@ class Scenario:
             bad = [k for k in ("profiles", "replicates", "generation_origin", "equilibrium") if k in d]
             if bad:
                 raise ValueError(f"scenario {name}: kind {kind!r} must not have {bad}")
-            return cls(name, kind, description=d.get("description", ""),
+            return cls(name, kind, description=d.get("description", ""), title=d.get("title", ""),
                        spec=dict(_req(d, "spec", f"scenario {name}")))
         if "spec" in d:
             raise ValueError(f"scenario {name}: kind {kind!r} must not have 'spec'")
         return cls(name, kind, dict(d.get("profiles") or {}), d.get("replicates", 1),
                    d.get("description", ""), generation_origin=d.get("generation_origin"),
-                   equilibrium=d.get("equilibrium"))
+                   equilibrium=d.get("equilibrium"), title=d.get("title", ""))
 
 
 @dataclass
