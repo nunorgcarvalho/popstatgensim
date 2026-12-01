@@ -47,7 +47,7 @@ from .core.records import (MEASUREMENT_ERROR_SCHEMA, MEASUREMENT_SCHEMA, Measure
                            MeasurementError)
 
 __all__ = ["Executor", "LocalExecutor", "RunResult", "SimmgrExecutor", "SimmgrExecutorError",
-           "result_row", "run_one", "unwrap_result_row"]
+           "expand_result_row", "result_row", "run_one", "unwrap_result_row"]
 
 
 @dataclass(frozen=True)
@@ -237,6 +237,34 @@ def unwrap_result_row(row: Mapping[str, Any]) -> dict[str, Any]:
     return rec
 
 
+NODE_ERROR_SCHEMA = "simmgr.node_error/1"
+
+
+def expand_result_row(row: Mapping[str, Any]) -> list[dict[str, Any]]:
+    """The records a row of simmgr's ``results.jsonl`` stands for: `unwrap_result_row` of an
+    ordinary row, and for an error row (``simmgr.node_error/1``: a node that failed or is blocked)
+    one ``psgs.measurement_error/1`` line per measurement request the node carried, so the judge
+    reports ``error`` for them and not ``not_run``. A node that carried no request (a population
+    or a cohort) gives one line without a request id, saying what failed; the measurement nodes
+    below it are blocked and have their own rows."""
+    rec = row.get("record") if row.get("schema") == RESULT_SCHEMA else None
+    if not isinstance(rec, Mapping) or rec.get("schema") != NODE_ERROR_SCHEMA:
+        return [unwrap_result_row(row)]
+    spec = rec.get("spec") or {}
+    ids = [m.get("id") for m in spec.get("measurements") or ()]
+    if isinstance(spec.get("measurement"), Mapping):
+        ids.append(spec["measurement"].get("id"))
+    unmet = ", ".join(f"{name} {p.get('status')}" for name, p in (rec.get("parents_not_succeeded") or {}).items())
+    what = f"simmgr node {str(rec.get('node_id'))[:12]} ({rec.get('kind')}) {rec.get('status')}"
+    if rec.get("reason"):
+        what += f": {rec['reason']}"
+    if unmet:
+        what += f" (parents not succeeded: {unmet})"
+    study = row["collection_path"]
+    return [{"schema": MEASUREMENT_ERROR_SCHEMA, "study": study, "id": i, "error": what}
+            for i in (ids or [None])]
+
+
 def _roles_text(roles) -> str:
     out = []
     for r in roles or ():
@@ -321,8 +349,7 @@ class SimmgrExecutor:
             rows = list(results)
         records: list[Measurement] = []
         errors: list[MeasurementError] = []
-        for row in rows:
-            rec = unwrap_result_row(row)
+        for rec in (r for row in rows for r in expand_result_row(row)):
             if rec.get("schema") == MEASUREMENT_ERROR_SCHEMA:
                 if not rec.get("study"):
                     raise SimmgrExecutorError("an error line names no study")
