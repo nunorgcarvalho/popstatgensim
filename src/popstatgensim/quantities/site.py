@@ -73,6 +73,7 @@ import numpy as np
 
 from ..checks.core.records import Estimate
 from ..core.errors import MissingDataError
+from .grammar import role_paths
 from .registry import quantity
 from .statistics import compute
 from .variables import VARIABLES, resolve_individual, variable
@@ -759,9 +760,11 @@ def _label(x):
 def _ids_of(frame, ref):
     """The individuals a role of a reference reads, for the rows of ``frame``."""
     if frame.units.kind == "pair":
-        if ref.role not in ("i", "j"):
-            raise ValueError(f"in a pair statistic {ref.text()} needs a role: [i] or [j]")
-        return frame.A if ref.role == "i" else frame.B
+        paths = role_paths(ref.role)
+        if len(paths) != 1 or paths[0][0] not in ("i", "j"):
+            raise ValueError(f"in a pair statistic {ref.text()} needs a role: [i] or [j], or a "
+                             "relative of one (i.mother)")
+        return frame.roles[".".join(paths[0])]
     if ref.role in ("i", "j"):
         raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
     if ref.role is not None and ("," in ref.role or ref.role in ("u", "v")):

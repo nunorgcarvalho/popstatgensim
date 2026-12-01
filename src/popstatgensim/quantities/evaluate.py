@@ -110,10 +110,17 @@ class _Frame:
                     raise ValueError(f"in a pair statistic an individual variable needs a role: "
                                      f"{ref.text()}[i] or {ref.text()}[j]")
                 return np.asarray(v.fn(ctx, self.A, self.B, u.relation, opts), dtype=np.float64)
-            if ref.role not in PAIR_ROLES:
-                raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j (paths "
-                                 "such as mother.mother and v[a, b] are for individual statistics)")
-            return resolve_individual(ctx, ref.name, trait, self.A if ref.role == "i" else self.B, opts)
+            if not all(p[0] in PAIR_ROLES for p in paths):
+                raise ValueError(f"{ref.text()}: roles of a pair statistic are i and j, with paths "
+                                 "from them (i.mother, Theta_hat[i.mother, i.father]); paths "
+                                 "such as mother.mother and v[a, b] are for individual statistics")
+            if len(paths) == 2:                # a pair variable of two relatives of the members
+                if v is None or v.unit != "pair" or is_data_name(ctx, ref.name, trait):
+                    raise ValueError(f"{ref.text()}: two roles are for a pair variable "
+                                     "(Theta_hat[i.mother, i.father])")
+                a, b = (self.roles[".".join(p)] for p in paths)
+                return np.asarray(v.fn(ctx, a, b, None, opts), dtype=np.float64)
+            return resolve_individual(ctx, ref.name, trait, self.roles[".".join(paths[0])], opts)
         if any(p[0] in PAIR_ROLES for p in paths):
             raise ValueError(f"{ref.text()}: roles i and j need pairs=<relation>")
         if len(paths) == 2:                    # a pair variable of two named relatives
@@ -141,6 +148,19 @@ class _Frame:
             cur = nxt
         return cur
 
+    def pair_recorded(self, a, b, need) -> np.ndarray:
+        """Which pairs have every relative path of ``need`` (member role -> paths) recorded. A
+        pair of a symmetric relation under double entry is kept whole, so both of its members
+        need every path any member role asks for."""
+        if self.doubled:
+            allp = sorted({p for ps in need.values() for p in ps})
+            need = {"i": allp, "j": allp}
+        ok = np.ones(a.size, dtype=bool)
+        for ids, role in ((a, "i"), (b, "j")):
+            for p in need[role]:
+                ok &= self._ancestor(ids, p) >= 0
+        return ok
+
     def reduce_sites(self, kind: str, inner) -> np.ndarray:
         """``sum_sites`` / ``mean_sites`` of ``inner`` for the rows (see `site.reduce_sites`)."""
         key = ("__reduce__", kind, inner.text)
@@ -166,15 +186,29 @@ class _Frame:
             self.n_rows = ids.size
             self.doubled = False
         else:
+            self.doubled = bool(u.symmetric and symmetrize)
+            paths = {p for r in refs for p in role_paths(r.role) if p[0] in PAIR_ROLES}
             a, b = u.a, u.b
+            need = {s: sorted({p[1:] for p in paths if p[0] == s and len(p) > 1}) for s in PAIR_ROLES}
+            ok = self.pair_recorded(a, b, need)
+            a, b = a[ok], b[ok]
+            self.counts = None
+            if u.parts is not None:
+                self.counts = {lab: int(self.pair_recorded(p[:, 0], p[:, 1], need).sum())
+                               for lab, p in u.parts}
+            elif u.counts is not None:
+                self.counts = u.counts
             g = ctx.birth_group(b)
             k = np.arange(a.size)
-            self.doubled = bool(u.symmetric and symmetrize)
             if self.doubled:
                 self.A, self.B = np.concatenate([a, b]), np.concatenate([b, a])
                 self.unit_id, self.groups = np.concatenate([k, k]), np.concatenate([g, g])
             else:
                 self.A, self.B, self.unit_id, self.groups = a, b, k, g
+            self.roles = {"i": self.A, "j": self.B}
+            for p in paths:
+                if len(p) > 1:
+                    self.roles[".".join(p)] = self._ancestor(self.A if p[0] == "i" else self.B, p[1:])
             self.n_rows = self.A.size
 
 
@@ -231,10 +265,10 @@ def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
         raise ValueError(f"{bad.text()} is a {VARIABLES[bad.name].unit}-level variable: ask for one "
                          "value per site with by=site, or use over=sites")
     for units in unit_sets:
-        if units.counts is not None:
-            res.pairs_by_relation = units.counts
         frame = _Frame(ctx, units, opts)
         frame.build(refs, bool(opts.get("symmetrize", True)))
+        if units.kind == "pair" and frame.counts is not None:
+            res.pairs_by_relation = frame.counts
         n = frame.n_rows
         if "se" in opts:
             method = opts["se"]

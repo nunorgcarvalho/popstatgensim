@@ -60,6 +60,9 @@ class Units:
     #: for a pooled index set (``pool=true``): the number of pairs each relation contributed
     #: (before a pair present in two relations is counted once)
     counts: dict | None = None
+    #: for a pooled index set: ``(label, pairs)`` of each relation, so that the counts can be
+    #: redone after pairs without a recorded relative are dropped
+    parts: list | None = None
 
     @property
     def n(self) -> int:
@@ -154,7 +157,8 @@ def _pooled(ctx, items, members, options) -> Units:
     _, first = np.unique(lo * n + hi, return_index=True)
     allp = allp[np.sort(first)]
     return Units("pair", a=allp[:, 0], b=allp[:, 1], relation=None, label="pooled",
-                 symmetric=all(syms), sampled=False, counts=counts)
+                 symmetric=all(syms), sampled=False, counts=counts,
+                 parts=[(lab, p) for lab, p in zip(counts, parts)])
 
 
 def pair_units(ctx, value, options) -> tuple[list[Units], bool]:
