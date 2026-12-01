@@ -427,7 +427,9 @@ A variable is a named value per unit. The unit decides which index sets it can b
   Accessors nest (`g[mother(father)]` is the paternal grandmother's value) and, in a pair
   statistic, apply to a member (`f_hat[mother(i)]`). A pair variable can be read for a named
   pair of relatives of the unit: `Theta_hat[mother, father]` is the kinship of an individual's
-  parents, `Theta_hat[mother(i), father(i)]` that of the parents of member `i`.
+  parents, `Theta_hat[mother(i), father(i)]` that of the parents of member `i`. A variable
+  that reads a parent has no units among individuals without that parent (the founders): they
+  are left out of the statistic, they do not make it undefined.
 - **Traits.** A request names its trait (`trait: y`); in a multi-trait expression a variable is
   qualified (`edu.g`).
 - **Each variable declares what it needs**: trait values, genotypes, haplotypes, founder origin,
@@ -452,7 +454,7 @@ A variable is a named value per unit. The unit decides which index sets it can b
 | `by=site \| generation \| deme \| round \| sex \| <attribute>` | one value per group; the result is a labeled vector |
 | `sites=all \| causal \| <named mask> \| sample(n)` | which sites a genotype-level variable ranges over |
 | `where=<expression>` | keep the units for which it is true (`where=Theta_uv == 0`) |
-| `members=both \| anchored` | for pairs: both members in the cohort (default), or only `j` |
+| `members=both \| anchored` | for pairs: both members in the cohort, or only the younger one (`j`) with the other wherever it is. The default is `both` for a relation within one generation and `anchored` for one that spans generations, so that `on: {generation: g}` means the pairs whose younger member is in generation `g` |
 | `pool=true` | with `pairs=<relation set>`: the pairs of all its relations form one index set (a pair that belongs to two of them counted once) and the statistic is computed once, instead of once per relation |
 
 **Relations** live in one registry (`population/relations.py`, replacing the dictionary in
@@ -966,6 +968,21 @@ predicate holds while a measured check is violated: a wrong predicate or a simul
 is listed with the discrepancies and fails `check judge` (section 4.6). Rows of a
 relation-indexed check for pairs where the assumption is out of force do not count.
 
+**Where an assumption is judged.** An assumption is judged in a scenario for the claims at
+whose position it is in force and that run there (and where its entry names the scenario
+itself). It is not judged, and above all not flagged, in a scenario that no such claim brings
+it into: `Primary-AM` has no status in a random-mating scenario. When the only claims that
+bring it in run there as a violation study, a violation carries the flag `violation_study`;
+`unexpected_violation` is kept for an assumption that the plan needs to hold there and that
+does not.
+
+**Checks that cannot fail.** A result is flagged `vacuous`, receives no `confirmed`, and is
+listed apart in the report when its two sides come down to the same requests (a measured
+quantity compared with itself), or when its deviation is exactly zero with no spread in any
+replicate although the method is not `self`. A quantity that cannot vary in the scenario (a
+correlation with the number of offspring when every pair has the same number) is in the same
+case. A `holds` is evidence only if the check could have failed (D-0022).
+
 **How a claim is judged in a scenario.**
 
 1. Compute the set in force at the claim.
@@ -996,6 +1013,7 @@ suspected error in the document is verified one level down before it is reported
 {"schema": "psgs.check_result/1",
  "subject": {"type": "claim", "id": "eq:rhog-t"},
  "check": "derived", "method": "simulation", "scenario": "am_from_rm", "profile": "full",
+ "relation": "=", "min": null,
  "verdict": "holds", "flags": ["nonzero_deviation"], "diagnosis": "confirmed",
  "lhs": 0.2391, "rhs": 0.2402, "deviation": -0.0011, "se": 0.0003, "z": -3.7,
  "tolerance": {"rel": 0.02}, "band": 0.0048, "confidence_z": 3.0, "replicates": 6,
@@ -1008,6 +1026,10 @@ suspected error in the document is verified one level down before it is reported
 - `verdict` is one of `holds`, `violated`, `inconclusive`, `by_construction`,
   `not_applicable` (with a reason), `not_run`, `error`. `method` is one of `spec`,
   `simulation`, `pedigree`, `self`, `symbolic`. pathMgr writes the same record.
+- `relation` is the relation that was judged (`=`, `≈`, `!=`, `<`, `>`) and `min` the margin
+  of a sign or inequality claim. For those claims `band` is null: a reader must not take
+  "0.49 against 0" under `!=` for a failed equality. The report prints the relation with
+  every result.
 - `quantile` is the multiplier of the standard error that was used and `df` its degrees of
   freedom (section 4.3); `se_within` is the within-run standard error, a diagnostic. A
   symbolic result adds `instance`, the values of the claim's index letters at which the model
