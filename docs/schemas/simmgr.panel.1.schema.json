@@ -1,0 +1,63 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "simmgr.panel/1",
+  "title": "simmgr.panel/1",
+  "description": "A tool's own summary of results, drawn by the simmgr dashboard without understanding it (dashboard design, section 8.4). This is popstatgensim's copy of the format as the design states it, for checking what `check panel` writes (src/popstatgensim/checks/sidecars.py); simmgr's own schema under simmgr/schemas/ is the authority. A cell is a number, a string, or {text, href, status}. A status is one of the six status groups or `attention`, and only selects a color.",
+  "type": "object",
+  "required": ["schema", "title"],
+  "additionalProperties": false,
+  "properties": {
+    "schema": {"const": "simmgr.panel/1"},
+    "title": {"type": "string"},
+    "updated_at": {"type": "string"},
+    "source": {"type": "string"},
+    "tiles": {"type": "array", "items": {"$ref": "#/$defs/tile"}},
+    "tables": {"type": "array", "items": {"$ref": "#/$defs/table"}},
+    "links": {"type": "array", "items": {"$ref": "#/$defs/link"}}
+  },
+  "$defs": {
+    "status": {"enum": ["done", "running", "queued", "pending", "blocked", "failed", "attention"]},
+    "tile": {
+      "type": "object",
+      "required": ["label", "value"],
+      "additionalProperties": false,
+      "properties": {
+        "label": {"type": "string"},
+        "value": {"anyOf": [{"type": "number"}, {"type": "string"}]},
+        "status": {"$ref": "#/$defs/status"}
+      }
+    },
+    "cell": {
+      "anyOf": [
+        {"type": "number"},
+        {"type": "string"},
+        {
+          "type": "object",
+          "required": ["text"],
+          "additionalProperties": false,
+          "properties": {
+            "text": {"type": "string"},
+            "href": {"type": "string"},
+            "status": {"$ref": "#/$defs/status"}
+          }
+        }
+      ]
+    },
+    "table": {
+      "type": "object",
+      "required": ["title", "columns", "rows"],
+      "additionalProperties": false,
+      "properties": {
+        "title": {"type": "string"},
+        "columns": {"type": "array", "items": {"type": "string"}},
+        "rows": {"type": "array", "items": {"type": "array", "items": {"$ref": "#/$defs/cell"}}}
+      }
+    },
+    "link": {
+      "type": "object",
+      "required": ["label", "href"],
+      "additionalProperties": false,
+      "properties": {"label": {"type": "string"}, "href": {"type": "string"}}
+    }
+  }
+}
