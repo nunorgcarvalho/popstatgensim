@@ -6,10 +6,12 @@
     python -m popstatgensim run study.yaml --out DIR [--no-population] [--overwrite]
     python -m popstatgensim check sync DIR [--tex FILE] [--lock FILE] [--strict] [--json] [--accept]
     python -m popstatgensim check compile DIR [--tex FILE] -o plan.json [--commit SHA]
-    python -m popstatgensim check plan plan.json [--profile toy] -o requirements.json
+    python -m popstatgensim check plan plan.json [--profile toy] -o requirements.json [--labels labels.jsonl]
+    python -m popstatgensim check labels requirements.json -o labels.jsonl
     python -m popstatgensim check run plan.json [--profile toy] [--jobs N] --out DIR [--strict]
     python -m popstatgensim check judge plan.json --requirements R --measurements M... -o results.jsonl
     python -m popstatgensim check report plan.json results/*.jsonl -o report/ [--macros macros.sty]
+    python -m popstatgensim check panel plan.json [results/*.jsonl] -o panel.json [--report-href DIR_OR_URL]
 
 ``complete`` reads a study sheet (JSON, or YAML when PyYAML is installed; ``-`` is standard
 input) and writes the complete spec (`study.complete`). ``run`` completes the study, runs it
@@ -28,7 +30,13 @@ else), the only way the lock is written. ``check compile`` writes the compiled p
 ``check plan`` writes the studies a compiled plan needs at a profile (`checks.engine`,
 ``psgs.requirements/1``: the plan's digest and, per study, its complete spec, its digest and the
 roles it serves: scenario, replicate and sweep value).
+``check plan --labels FILE`` also writes the labels of those studies for the simmgr dashboard
+(`checks.sidecars`, ``simmgr.labels/1``: scenario, replicate and sweep from each study's roles, matched by
+the study's digest); ``check labels`` does the same from a requirements file already written.
 ``check report`` writes the verification report (`checks.report`) from a plan and result records.
+``check panel`` writes the verification panel for the dashboard (``simmgr.panel/1``) from a plan and result
+records (none: a plan not yet run); ``--report-href`` is where the report was written (a directory or a URL),
+which the panel links to.
 ``check run`` plans, runs the studies with the local executor and judges them, writing
 ``requirements.json``, ``measurements.jsonl`` (the records, and a ``psgs.measurement_error/1`` line
 for each request that could not be served) and ``results.jsonl`` into ``--out``. ``check judge`` judges stored measurement records
@@ -215,6 +223,51 @@ def _check_plan(args) -> int:
         print(text)
     else:
         Path(args.output).write_text(text + "\n", encoding="utf-8")
+    if args.labels:
+        from .checks.sidecars import label_rows, labels_text
+
+        reqs = requirements_to_dict(eng.requirements(), args.profile, eng.plan_digest)
+        Path(args.labels).write_text(labels_text(label_rows(reqs)), encoding="utf-8")
+    return 0
+
+
+def _check_labels(args) -> int:
+    from .checks.engine import EngineError, requirements_from_dict
+    from .checks.sidecars import label_rows, labels_text
+
+    req = read_sheet(args.requirements)
+    try:
+        requirements_from_dict(req)               # the schema and the study entries, as `check judge` reads them
+    except (EngineError, KeyError) as e:
+        raise SpecError(f"{args.requirements}: {e}") from None
+    text = labels_text(label_rows(req))
+    if args.output in (None, "-"):
+        sys.stdout.write(text)
+    else:
+        Path(args.output).write_text(text, encoding="utf-8")
+    return 0
+
+
+def _check_panel(args) -> int:
+    from .checks.report import load_records
+    from .checks.sidecars import build_panel
+
+    plan = read_sheet(args.plan)
+    if plan.get("schema") != "psgs.plan/1":
+        raise SpecError(f"{args.plan}: not a compiled plan (psgs.plan/1)")
+    try:
+        records, skipped = load_records(args.results)
+        panel = build_panel(plan, records, report_href=args.report_href, reader_href=args.reader_href,
+                            updated_at=args.updated_at, title=args.title)
+    except (OSError, ValueError) as e:
+        raise SpecError(f"panel: {e}") from None
+    text = json.dumps(panel, indent=1, ensure_ascii=False) + "\n"
+    if args.output in (None, "-"):
+        sys.stdout.write(text)
+    else:
+        Path(args.output).write_text(text, encoding="utf-8")
+    left = ", ".join(f"{v} {k.replace('_', ' ')}" for k, v in sorted(skipped.items()) if v)
+    print(f"panel: {len(records)} results" + (f" (left out: {left})" if left else ""), file=sys.stderr)
     return 0
 
 
@@ -303,7 +356,14 @@ def _add_check_engine_commands(cs) -> None:
     pl.add_argument("--show-requests", nargs="?", const="all", metavar="CLAIM",
                     help="print the quantity requests the claims lower to (one claim, or all) "
                          "instead of the requirements")
+    pl.add_argument("--labels", metavar="FILE",
+                    help="also write the studies' labels for the simmgr dashboard (simmgr.labels/1, "
+                         "JSON lines: scenario, replicate and sweep from the roles)")
     pl.set_defaults(func=_check_plan)
+    lb = cs.add_parser("labels", help="write the dashboard labels (simmgr.labels/1) of a requirements file")
+    lb.add_argument("requirements", help="requirements file (psgs.requirements/1), from `check plan`")
+    lb.add_argument("-o", "--output", help="output file (default: standard output)")
+    lb.set_defaults(func=_check_labels)
     ru = cs.add_parser("run", help="plan, run with the local executor, and judge")
     ru.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
     ru.add_argument("--profile", default="toy", help="scenario profile (default: toy)")
@@ -330,6 +390,20 @@ def _add_check_engine_commands(cs) -> None:
                                                       "the plan's own macros are used too")
     rp.add_argument("--title", default="Verification report", help="page title")
     rp.set_defaults(func=_check_report)
+    pn = cs.add_parser("panel", help="write the verification panel for the simmgr dashboard (simmgr.panel/1)")
+    pn.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
+    pn.add_argument("results", nargs="*",
+                    help="result records (psgs.check_result/1 JSON lines); none describes a plan not yet run; "
+                         "a directory contributes its .jsonl and .json files")
+    pn.add_argument("-o", "--output", help="output file (default: standard output)")
+    pn.add_argument("--report-href", metavar="DIR_OR_URL",
+                    help="where `check report` wrote the report (a directory or URL, written into the panel "
+                         "as given): the panel links to its index.html and reader.json, and each item of "
+                         "its attention table to the item's card")
+    pn.add_argument("--reader-href", metavar="URL", help="the address of the web reader, for a link")
+    pn.add_argument("--updated-at", metavar="TIME", help="the panel's updated_at (default: now, UTC)")
+    pn.add_argument("--title", default="Verification", help="panel title")
+    pn.set_defaults(func=_check_panel)
 
 
 def build_parser() -> argparse.ArgumentParser:
