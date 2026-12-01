@@ -42,7 +42,7 @@ def val(pop, comp, ids):
 
 
 def g_of(pop, ids):
-    return val(pop, "A", ids)
+    return val(pop, "additive", ids)
 
 
 def e_of(pop, ids):
@@ -349,18 +349,18 @@ def test_g_holds_dominance_and_gene_by_gene_interaction_and_g_add_the_additive_p
     v = lambda c: p.values.get("y", c, individuals=ids)
     np.testing.assert_allclose(Q.values(p, "g_add", ids), v("A1") + v("A2"), atol=1e-12)
     np.testing.assert_allclose(Q.values(p, "g", ids),
-                               v("A1") + v("A2") + v("D") + v("GG"), atol=1e-12)
+                               v("A1") + v("A2") + v("dominance") + v("GG"), atol=1e-12)
     np.testing.assert_allclose(Q.values(p, "g + e", ids), v(None), atol=1e-12)
-    np.testing.assert_allclose(Q.values(p, "e", ids), v("A_par") + v("E"), atol=1e-12)
+    np.testing.assert_allclose(Q.values(p, "e", ids), v("parental_genetic") + v("noise"), atol=1e-12)
 
 
 def test_e_is_latent_minus_g_and_components_resolve(pop, cohort):
     ids = cohort.idx
     np.testing.assert_allclose(Q.values(pop, "e", ids), e_of(pop, ids))
     np.testing.assert_allclose(Q.values(pop, "g + e", ids), val(pop, None, ids), atol=1e-12)
-    np.testing.assert_allclose(Q.values(pop, "A_par + C_sibship + E", ids), e_of(pop, ids),
+    np.testing.assert_allclose(Q.values(pop, "parental_genetic + group_sibship + noise", ids), e_of(pop, ids),
                                atol=1e-12)
-    np.testing.assert_allclose(Q.values(pop, "y.A", ids), g_of(pop, ids))
+    np.testing.assert_allclose(Q.values(pop, "y.additive", ids), g_of(pop, ids))
     np.testing.assert_allclose(Q.values(pop, "n_offspring", ids),
                                pop.individuals.offspring_counts()[ids])
     with pytest.raises(ValueError, match="mother"):

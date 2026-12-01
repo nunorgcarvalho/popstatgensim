@@ -134,7 +134,7 @@ def _setup(args, psg, n: int, sites: int, causal: int):
                    psg.Group(by="deme", var=0.05), psg.Noise(var=0.3))
         arch.trait("income", psg.Additive(var=0.2, n_causal=causal), psg.Causal(source="edu", coef=0.3),
                    psg.Noise(var=0.6))
-        arch.correlate("edu.A", "edu.A_par", r=0.5)
+        arch.correlate("edu.additive", "edu.parental_genetic", r=0.5)
         first = "edu"
     assortment = (psg.Assortment(on=first, r=args.assortment)
                   if args.assortment and first is not None else None)

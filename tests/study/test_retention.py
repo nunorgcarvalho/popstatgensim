@@ -196,7 +196,7 @@ def test_a_redraw_with_only_explicit_effects_moving_still_has_nothing_to_cover_w
 def test_redrawing_traits_is_refused_when_effects_are_correlated_with_a_driving_trait():
     z = trait("z")
     s = assortative([trait("y"), z])
-    s["population"]["traits"]["correlations"] = [{"a": "y.A", "b": "z.A", "r": 0.5}]
+    s["population"]["traits"]["correlations"] = [{"a": "y.additive", "b": "z.additive", "r": 0.5}]
     with pytest.raises(SpecError, match=r"redraw: \[traits\] but .*correlated with another trait's"):
         complete({**s, "redraw": ["traits"]})
     # a third trait that is neither driving nor correlated can still be redrawn
@@ -230,8 +230,8 @@ def test_a_traits_draw_changes_the_effects_and_leaves_the_genotypes_bit_identica
     zero, one = (run_study({**copy.deepcopy(base), "draws": {"traits": r}}, measure=False).population
                  for r in (0, 1))
     np.testing.assert_array_equal(_haps(one, True), _haps(zero, True))      # the genomes are those of the run
-    assert not np.array_equal(one.architecture.effects("y.A")[1],
-                              zero.architecture.effects("y.A")[1])
+    assert not np.array_equal(one.architecture.effects("y.additive")[1],
+                              zero.architecture.effects("y.additive")[1])
     last = slice(one.individuals.n - 60, one.individuals.n)
     assert not np.array_equal(one.values.get("y")[last], zero.values.get("y")[last])
     # draw 0 is the draw the trait has when declared at construction
@@ -246,8 +246,8 @@ def test_a_traits_draw_redraws_z_and_keeps_the_driving_y_with_the_genomes():
     zero, one = (run_study({**copy.deepcopy(base), "draws": {"traits": r}}, measure=False).population
                  for r in (0, 1))
     np.testing.assert_array_equal(_haps(one, True), _haps(zero, True))
-    np.testing.assert_array_equal(one.architecture.effects("y.A")[1], zero.architecture.effects("y.A")[1])
-    assert not np.array_equal(one.architecture.effects("z.A")[1], zero.architecture.effects("z.A")[1])
+    np.testing.assert_array_equal(one.architecture.effects("y.additive")[1], zero.architecture.effects("y.additive")[1])
+    assert not np.array_equal(one.architecture.effects("z.additive")[1], zero.architecture.effects("z.additive")[1])
 
 
 def test_a_founders_draw_changes_the_founder_alleles_and_leaves_pedigree_and_transmissions():

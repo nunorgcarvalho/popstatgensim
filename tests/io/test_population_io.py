@@ -165,7 +165,7 @@ def test_frozen_parameters_fields_and_group_draws_survive(tmp_path):
     arch = psg.Architecture()
     arch.trait("d", psg.Additive(var=0.3, n_causal=80), psg.Field(var=0.2, scale=1.5),
                psg.Group(by="deme", var=0.1), psg.Noise(var=0.4), link=psg.Threshold(prevalence=0.2))
-    arch.trait("z", psg.Interaction(a="d.A", b="d.C_deme", coef=0.5), psg.Noise(var=1.0))
+    arch.trait("z", psg.Interaction(a="d.additive", b="d.group_deme", coef=0.5), psg.Noise(var=1.0))
     pop = psg.Population(genome=psg.GenomeMap.uniform(400, n_chrom=2, morgans=2.0),
                          founders=psg.founders.Structured.grid(2, 2, n=40, fst_by_level=[0.05]),
                          traits=arch, structure=psg.Structure.grid(2, 2, n=40, m=0.1), seed=5)

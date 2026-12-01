@@ -75,7 +75,7 @@ def one_replicate(size, seed, threads):
     out = {"prscs_seconds": time.time() - t_start, "h2": gw.truth("y").h2["y"],
            "n_gwas": int(gw.n)}
     for label, tgt in (("same", tgt0), ("next", tgt_unrel), ("kids", tgt_kids)):
-        A = tgt.phenotype("y", "A")
+        A = tgt.phenotype("y", "additive")
         y = tgt.phenotype("y")
         for name, score in (("prscs", prs), ("marginal", marg)):
             ev = score.evaluate(y, A, genotypes=tgt)

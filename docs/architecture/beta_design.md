@@ -426,19 +426,19 @@ female and one male produces offspring from the pooled population and this is re
 ```python
 arch = psg.Architecture()
 arch.trait("edu",
-    psg.Additive(var=0.4, n_causal=2000),                       # default name "A"
-    psg.ParentalGenetic(var=0.05),                               # "A_par"
-    psg.Transmission(source="edu", coef=0.15),                   # "VT": parents' mean phenotype
-    psg.Group(by="sibship", var=0.10),                           # "C_sibship"
-    psg.Group(by="deme", var=0.05),                              # "C_deme"
-    psg.Noise(var=0.30),                                         # "E"
+    psg.Additive(var=0.4, n_causal=2000),                       # default name "additive"
+    psg.ParentalGenetic(var=0.05),                               # "parental_genetic"
+    psg.Transmission(source="edu", coef=0.15),                   # "transmission": parents' mean phenotype
+    psg.Group(by="sibship", var=0.10),                           # "group_sibship"
+    psg.Group(by="deme", var=0.05),                              # "group_deme"
+    psg.Noise(var=0.30),                                         # "noise"
 )
 arch.trait("income", psg.Additive(var=0.2), psg.Causal(source="edu", coef=0.3), psg.Noise(var=0.6))
-arch.correlate("edu.A", "edu.A_par", r=0.5)
-arch.correlate("edu.A", "income.A", r=0.3)
+arch.correlate("edu.additive", "edu.parental_genetic", r=0.5)
+arch.correlate("edu.additive", "income.additive", r=0.3)
 ```
 
-Every component is a `Spec` with a `name` (defaulted as shown, unique within the trait). A trait's
+Every component is a `Spec` with a `name` (defaulted as shown, the lowercase kind; unique within the trait, and never a registered variable or function name, which `complete` refuses). A trait's
 latent value is the sum of its components in declaration order; its observed value `y` is the
 latent value passed through the trait's `link` (`None`, or `Threshold(prevalence)` giving 0/1 with
 the threshold fixed in the first generation evaluated). **Declaration order is evaluation order**:
@@ -553,7 +553,7 @@ functions of the own genotype only (`Additive`, `Dominance`, and a gene-by-gene 
 plus `coef` × the same of every `Causal` source, recursively; parental genetic and transmission
 components act through relatives, so they sit in `e = latent - g`. `g_add` is its additive part.
 `t.h2[trait]` = Var(g_add)/Var(latent) (narrow sense), `t.H2` = Var(g)/Var(latent) (broad
-sense), `t.var_A`, `t.var_g`, `t.var_D`; `t.h2_direct`; `t.var_A_direct`; `t.genic["trait.A"]` at `p0` (and at
+sense), `t.var_A`, `t.var_g`, `t.var_D`; `t.h2_direct`; `t.var_A_direct`; `t.genic["trait.additive"]` at `p0` (and at
 current frequencies with `current_freq=True`); `t.rg[a, b]` realized and `t.rg_genic`;
 `t.share[...]` and `t.cov_share[..., ...]` as fractions of Var(latent), summing to 1 per trait;
 `t.relatives[class][label]` given a pedigree; `t.pinned`. Variances use ddof 0.
@@ -564,7 +564,7 @@ current frequencies with `current_freq=True`); `t.rg[a, b]` realized and `t.rg_g
 mating = psg.Mating(
     assortment=psg.Assortment(on="edu", r=0.4),     # or on={"edu": 1.0, "height": 0.5};
                                                     # female_on= / male_on= for cross-trait assortment;
-                                                    # source may be "trait.component" (e.g. "edu.A")
+                                                    # source may be "trait.component" (e.g. "edu.additive")
     partners=psg.Partners.monogamous(),             # or Partners(q=[1, .16, .03]) / Partners.from_pmf / Partners.preset("uk_1970")
     offspring=psg.Offspring.equal(),                # or .poisson(), .pmf(f), .preset("uk_1970"), fertility=("trait", coef)
     avoid_relatives=None,                           # or a degree: 1 = no parent-offspring or sibling pairs, 2 = also half sibs, ...

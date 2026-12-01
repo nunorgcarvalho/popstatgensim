@@ -179,8 +179,8 @@ def test_weights_tilt_the_index():
 
 def test_cross_trait_assortment():
     ind, _, values = founders(20_000, 4, traits=("y", "z"))
-    m = Mating(assortment=Assortment(female_on="y", male_on="z.A", r=0.5))
-    values.set_generation("z", "A", 0, values.get("z"))
+    m = Mating(assortment=Assortment(female_on="y", male_on="z.additive", r=0.5))
+    values.set_generation("z", "additive", 0, values.get("z"))
     res = m.pair(context(ind, values))
     y, z = values.get("y"), values.get("z")
     assert realized_mate_correlation(res.union_mother, res.union_father, y, z) == pytest.approx(0.5, abs=0.05)
@@ -500,7 +500,7 @@ def test_mating_spec_round_trip():
                avoid_relatives=2, repair_window=16)
     d = json.loads(json.dumps(m.to_dict()))
     assert Mating.from_dict(d) == m
-    cross = Mating(assortment=Assortment(female_on="edu", male_on="income.A", r=0.3))
+    cross = Mating(assortment=Assortment(female_on="edu", male_on="income.additive", r=0.3))
     assert Mating.from_dict(json.loads(json.dumps(cross.to_dict()))) == cross
     assert Mating() == Mating(partners=Partners.monogamous(), offspring=Offspring.equal())
     with pytest.raises(SpecError):
