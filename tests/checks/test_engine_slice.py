@@ -1,0 +1,113 @@
+"""The vertical slice (design section 10): a hand-written plan with the structural check
+``Random-mating``, the claim ``eq:rhog-t`` and the sweep ``Large-Ne`` justifying
+``Random-mates-unrelated``, through the local executor to judged records, by the command line.
+Re-judging the stored records with a wrong right side flips the verdicts (D-0022)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from popstatgensim import cli
+from popstatgensim.checks import engine as E
+
+FIXTURE = Path(__file__).parent / "fixtures" / "slice_plan.json"
+
+
+@pytest.fixture(scope="module")
+def slice_run(tmp_path_factory):
+    out = tmp_path_factory.mktemp("slice")
+    code = cli.main(["check", "run", str(FIXTURE), "--profile", "toy", "--out", str(out / "run")])
+    results = [json.loads(x) for x in (out / "run" / "results.jsonl").read_text().splitlines()]
+    return out, code, results
+
+
+def find(results, sid, check, scenario):
+    hits = [r for r in results if r["subject"]["id"] == sid and r["check"] == check
+            and r["scenario"] == scenario]
+    assert len(hits) == 1, (sid, check, scenario, hits)
+    return hits[0]
+
+
+def test_the_slice_runs_and_writes_its_files(slice_run):
+    out, code, results = slice_run
+    run = out / "run"
+    for name in ("requirements.json", "measurements.jsonl", "errors.jsonl", "results.jsonl"):
+        assert (run / name).exists()
+    assert (run / "errors.jsonl").read_text() == ""
+    assert code == 0
+    assert all(r["schema"] == "psgs.check_result/1" for r in results)
+
+
+def test_structural_random_mating(slice_run):
+    r = find(slice_run[2], "Random-mating", "structural", "rm")
+    assert r["verdict"] == "holds" and r["method"] == "spec"
+    assert find(slice_run[2], "Primary-AM", "structural", "am_from_rm")["verdict"] == "holds"
+
+
+def test_claim_rhog(slice_run):
+    r = find(slice_run[2], "eq:rhog-t", "derived", "am_from_rm")
+    assert r["verdict"] in ("holds", "inconclusive")
+    assert [row["label"] for row in r["table"]] == [2, 3, 4]
+    assert r["rests_on"] == {"Primary-AM": "holds"}
+    assert r["replicates"] == 3 and r["figure"]["kind"] == "series"
+    if r["verdict"] == "inconclusive":
+        assert any("replicates would resolve it" in m for m in r["messages"])
+
+
+def test_sweep_large_ne(slice_run):
+    r = find(slice_run[2], "Large-Ne", "sensitivity", "rm")
+    assert r["verdict"] == "holds"
+    curve = r["figure"]["data"]["targets"]["Random-mates-unrelated.derived[0]"]
+    assert curve["own"] == 400 and curve["own_verdict"] == "holds"
+    assert curve["trips_between"] is not None and curve["trips_between"][0] > curve["trips_between"][1]
+    assert curve["margin"] > 1
+    drivers = [p["driver"] for p in sorted(curve["points"], key=lambda p: p["value"])]
+    assert all(d is not None and d > 0 for d in drivers)          # 1/(2 N_e), measured
+    assert drivers == sorted(drivers, reverse=True)
+    assert find(slice_run[2], "Random-mates-unrelated", "derived", "rm")["verdict"] == "holds"
+
+
+def rejudge(slice_run, plan, tmp_path):
+    out = slice_run[0] / "run"
+    p = tmp_path / "plan.json"
+    p.write_text(json.dumps(plan))
+    res = tmp_path / "results.jsonl"
+    code = cli.main(["check", "judge", str(p), "--requirements", str(out / "requirements.json"),
+                     "--measurements", str(out / "measurements.jsonl"), "-o", str(res)])
+    return code, [json.loads(x) for x in res.read_text().splitlines()]
+
+
+def test_check_judge_reproduces_check_run(slice_run, tmp_path):
+    code, results = rejudge(slice_run, json.loads(FIXTURE.read_text()), tmp_path)
+    assert code == slice_run[1]
+    strip = lambda rs: [{k: v for k, v in r.items() if k != "provenance"} for r in rs]
+    assert strip(results) == strip(slice_run[2])
+
+
+def test_wrong_right_sides_flip_the_slice(slice_run, tmp_path):
+    plan = json.loads(FIXTURE.read_text())
+    items = {it["label"]: it for it in plan["items"]}
+    items["eq:rhog-t"]["rhs"] = {"type": "sym", "name": "rho_y"}         # drops V_A / V_Y
+    items["Random-mates-unrelated"]["checks"]["derived"][0]["rhs"] = {"expr": "0.05"}
+    code, results = rejudge(slice_run, plan, tmp_path)
+    r = find(results, "eq:rhog-t", "derived", "am_from_rm")
+    assert r["verdict"] == "violated" and r["diagnosis"] == "discrepancy"
+    assert find(results, "Random-mates-unrelated", "derived", "rm")["verdict"] == "violated"
+    assert find(results, "Large-Ne", "sensitivity", "rm")["verdict"] == "violated"
+    assert code == 1
+
+
+def test_check_plan_lists_the_studies(tmp_path):
+    out = tmp_path / "req.json"
+    assert cli.main(["check", "plan", str(FIXTURE), "-o", str(out)]) == 0
+    req = json.loads(out.read_text())
+    studies, profile = E.requirements_from_dict(req)
+    assert profile == "toy"
+    main = [s for s in studies if s.sweep is None]
+    assert sorted({s.scenario for s in main}) == ["am_from_rm", "rm"]
+    sweep = [s for s in studies if s.sweep is not None]
+    assert len(sweep) == 6 * 3
+    assert sorted({s.spec["population"]["founders"]["n"] for s in sweep}) == [25, 50, 100, 200, 400, 800]
