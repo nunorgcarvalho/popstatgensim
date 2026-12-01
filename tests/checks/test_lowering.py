@@ -36,6 +36,10 @@ SYMBOLS = [
     {"id": "pi", "tex": "pi_{ij}", "indices": {"i": "individual", "j": "individual"}, "bindings": {"psgs": "pi_hat"}},
     {"id": "Th", "tex": "Th_{ij}", "indices": {"i": "individual", "j": "individual"},
      "bindings": {"psgs": "Theta_hat"}},
+    {"id": "n_cp", "tex": "nc_{ij}", "indices": {"i": "individual", "j": "individual"},
+     "bindings": {"psgs": "n_cpaths"}},
+    {"id": "cp_len", "tex": "cl_{ij}", "indices": {"i": "individual", "j": "individual"},
+     "bindings": {"psgs": "cpath_length"}},
     {"id": "Th_uv", "tex": "Th^{(uv)}_{ij}", "indices": {"u": "origin", "v": "origin", "i": "individual",
                                                          "j": "individual"},
      "bindings": {"psgs": "Theta_hat_{u}{v}"}},
@@ -931,3 +935,69 @@ def test_the_theoretical_kappa_is_read_once_per_population_where_the_realized_on
     for st in eng.requirements():
         texts_ = {qformat(m["quantity"]) for m in st.spec["measurements"]}
         assert ("kappa_theory" in texts_) != bool(st.roles[0].draws)      # only on the population's own study
+
+
+# -- the claim's index options and the plan's relation sets ---------------------------------------
+
+def test_an_identity_honors_the_claims_where_members_and_base_generation():
+    """The claim's ``where``, ``members`` and ``base_generation`` restrict the units of every request
+    of its identity (the maximum of the difference and the scale), as ``pairs`` does."""
+    lw = low(S("Th", i="i", j="j"), num(0.1875), {"(i, j)": "maternal_half_siblings"},
+             where="max_mrcas_violated + unrelated_mates_violated == 0", members="anchored",
+             base_generation=1)
+    want = ("pairs=maternal_half_siblings, members=anchored, "
+            "where=max_mrcas_violated + unrelated_mates_violated == 0, base_generation=1)")
+    assert qformat(lw.identity["diff"].request) == f"max(abs(Theta_hat - 0.1875); {want}"
+    assert qformat(lw.identity["scale"].request) == f"rms(0.1875; {want}"
+    # a claim without them is unchanged
+    lw = low(S("Th", i="i", j="j"), num(0.1875), {"(i, j)": "maternal_half_siblings"})
+    assert qformat(lw.identity["diff"].request) == "max(abs(Theta_hat - 0.1875); pairs=maternal_half_siblings)"
+    # a conditional claim over pairs reads them too
+    lw = low(stat("mean", mul(S("y", i="i"), S("y", i="j")), given=[S("pi", i="i", j="j")]),
+             mul(num(0.5), S("pi", i="i", j="j")), {"(i, j)": "close_family"}, base_generation=2)
+    assert "base_generation=2" in qformat(lw.slope.request)
+
+
+def test_the_identity_form_of_a_claim_is_restricted_by_where_when_measured():
+    """End to end on a hand-built pedigree: the identity is exact on the pairs the claim keeps (the
+    well-behaved ones) and not on the pairs it drops."""
+    from popstatgensim import quantities as Q
+    from popstatgensim.population.pedigree import Pedigree
+
+    from quantities.test_unrelated_mates_violated import RELATED_COUPLE
+
+    ped = Pedigree.from_spec(RELATED_COUPLE)
+    sib = ped.index(["c1", "c2", "e1", "e2", "w1", "w2", "d1", "d2"])
+    texts_ = {}
+    for name, opts in (("all", {}), ("kept", {"where": "max_mrcas_violated + unrelated_mates_violated == 0"})):
+        lw = low(S("Th", i="i", j="j"),
+                 mul(num(0.25), S("n_cp", i="i", j="j"),
+                     ex.Op("pow", (num(2), ex.Op("neg", (S("cp_len", i="i", j="j"),))))),
+                 {"(i, j)": "full_siblings"}, **opts, members="both")
+        texts_[name] = qformat(lw.identity["diff"].request)
+    allv = Q.measure(ped, texts_["all"], sib)
+    kept = Q.measure(ped, texts_["kept"], sib)
+    assert allv.value > 1e-3                    # the inbred pairs break the path formula
+    assert kept.value == pytest.approx(0, abs=1e-12) and kept.n_units == 2   # (w1, w2) and (d1, d2)
+
+
+def test_a_plan_relation_set_in_an_expression_pairs_option_is_written_out():
+    """``pairs=<plan set>`` inside a statistic of an expression claim reaches the quantity API as the
+    set's relations (the plan's sets are not the registry's)."""
+    tree = ex.parse("max(abs(Theta_hat - 0.5 * 2 ** (-d_deg)); pairs=degree_classes, "
+                    "where=max_mrcas_violated == 0, members=anchored, base_generation=1)")
+    p = plan([claim("deg", 1, tree, num(0), tolerance={"abs": 1e-9})])
+    p["relation_sets"] = {"degree_classes": ["full_siblings", "avuncular"],
+                          "more_classes": ["degree_classes", "first_cousins"]}
+    eng, res, fake = run(p, lambda text, on, spec, rng: {"value": 0.0, "se_method": "none"})
+    seen = {t for t, _, _ in fake.seen}
+    assert any("pairs=full_siblings+avuncular," in t for t in seen), seen
+    assert not any("degree_classes" in t for t in seen)
+    assert result(res, "deg").verdict.value in ("holds", "violated")
+    # a set of sets, and a set beside a relation
+    tree = ex.parse("mean(Theta_hat; pairs=more_classes+mates)")
+    p2 = plan([claim("deg2", 1, tree, num(0), tolerance={"abs": 0.01})])
+    p2["relation_sets"] = p["relation_sets"]
+    _, _, fake = run(p2, lambda text, on, spec, rng: {"value": 0.0, "se_method": "none"})
+    assert {t for t, _, _ in fake.seen} == {
+        "mean(Theta_hat; pairs=full_siblings+avuncular+first_cousins+mates)"}

@@ -17,7 +17,7 @@ from population.figure_pedigrees import (DOUBLE_HALF_COUSINS, FIGURES, FRACTIONA
                                          IBD_COUSINS, PATH_EXAMPLE, STEP_SIB)
 
 PAIR_VARIABLES = ("d_mu", "d_lin", "d_deg", "d_deg_kinship", "n_mrca", "t_hat", "cpath_length",
-                  "max_mrcas_violated", "n_cpaths", "Theta_hat_cpaths",
+                  "max_mrcas_violated", "unrelated_mates_violated", "n_cpaths", "Theta_hat_cpaths",
                   "Theta_hat_mm", "Theta_hat_mp", "Theta_hat_pm", "Theta_hat_pp")
 
 

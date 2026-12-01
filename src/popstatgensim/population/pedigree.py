@@ -1311,6 +1311,44 @@ class Pedigree:
         out["violated"] = out["more_than_two"] or no_child or stray
         return out
 
+    def unrelated_mates(self, a: int, b: int, base_generation: int | None = None) -> dict:
+        """The ``Unrelated-mates`` assumption as it bears on one pair.
+
+        The document's assumption is that no mate pair of the pedigree shares a recent common
+        ancestor. For the pair ``(a, b)`` only the couples that shape its coalescence paths
+        matter: the parents of every individual in the pair's recent ancestry from the generation
+        of their MRCAs, ``\\hat t_{ij}``, down to the pair itself (``a`` and ``b`` included, every
+        ancestor of either at or after ``\\hat t_{ij}``). That window holds the MRCAs, so their
+        own parents are in it: an inbred MRCA gives paths sourced above it. A couple outside the
+        window (the parents of an ancestor of an MRCA's parents, or of a non-ancestor) does not
+        change the pair's paths. A couple is related when its members share a recent common
+        ancestor (counting each as its own ancestor, so a parent mated with its own child is
+        related), back to the base generation; an individual at or before the base generation is a
+        founder, so its parents are not looked at. An unrelated pair has no MRCAs, hence no window
+        and no violation.
+
+        Returns
+        -------
+        dict
+            ``n_couples`` (couples in the window), ``n_related`` (of them, related), ``violated``
+            (``n_related > 0``).
+        """
+        a, b = int(a), int(b)
+        base = self._base(base_generation)
+        t_hat, mrcas = self.mrca(a, b, base_generation)
+        if t_hat is None:
+            return {"n_couples": 0, "n_related": 0, "violated": False}
+        window = self.ancestors_or_self(a, base_generation) | self.ancestors_or_self(b, base_generation)
+        couples: set = set()
+        for x in window:
+            if self.generation[x] < t_hat or self.generation[x] <= base:
+                continue
+            m, f = int(self.mother[x]), int(self.father[x])
+            if m >= 0 and f >= 0:
+                couples.add((min(m, f), max(m, f)))
+        n_related = sum(1 for m, f in couples if self.common_ancestors(m, f, base_generation))
+        return {"n_couples": len(couples), "n_related": n_related, "violated": n_related > 0}
+
     def relative_class(self, a: int, b: int, base_generation: int | None = None) -> str:
         """``self``, ``lineal``, ``unrelated``, ``half`` (one MRCA), ``full`` (two) or
         ``many_mrcas`` (more than two), from the MRCAs (the writeup's ``Max-MRCAs`` list). The
