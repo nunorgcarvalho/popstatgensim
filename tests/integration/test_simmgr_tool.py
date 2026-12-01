@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import importlib
+import json
 import os
 import sys
 from pathlib import Path
@@ -472,3 +473,38 @@ def test_simmgr_expands_a_sheet_of_trait_redraw_and_export_studies(simmgr):
         assert [s.collection_path for s in exp.studies] == [s["digest"] for s in studies]
         assert [s.spec_digest for s in exp.studies] == [s["digest"] for s in studies]
         assert [s.plan.complete for s in exp.studies] == [s["spec"] for s in studies]
+
+
+def test_a_written_sheet_of_founder_redraw_studies_expands_from_the_file(simmgr, tmp_path):
+    # simmgr applies a set's overrides in file order, and ``draws.founders`` needs ``redraw``
+    # first: a sheet written with sorted keys cannot expand, so write_sheet keeps the order.
+    # The sheet id is a digest of the content, so the order does not change it.
+    import subprocess
+
+    from popstatgensim.checks.executors import SimmgrExecutor
+
+    tr = [trait("y"), trait("z", 0.3)]
+    sch = [{"generations": 3}]  # nothing drives mating, so the founders may be redrawn
+    plain = complete(study(traits=tr, schedule=sch))
+    founders = complete(study(traits=tr, schedule=sch, redraw=["founders"], draws={"founders": 1}))
+    both = complete(study(traits=tr, schedule=sch, redraw=["founders", "traits"],
+                          draws={"founders": 2, "traits": 1}))
+    assert "redraw_traits" in both
+    studies = [{"digest": digest(c), "spec": c, "roles": []} for c in (plain, founders, both)]
+    req = {"schema": "psgs.requirements/1", "plan": "ef" * 32, "profile": "toy", "studies": studies}
+    path = SimmgrExecutor.write_sheet(req, tmp_path / "sheet.json")
+    keys = list(json.loads(path.read_text())["sets"][1]["override"])
+    assert keys.index("redraw") < keys.index("draws")
+    sheet = simmgr["sheet"].load_sheet(path)
+    exp = simmgr["sheet"].expand_sheet(sheet)
+    assert [s.spec_digest for s in exp.studies] == [s["digest"] for s in studies]
+    assert exp.sheet_id == simmgr["sheet"].sheet_id(SimmgrExecutor.sheet(req))
+    # and through simmgr's own command line, reading the file
+    root = os.environ.get("SIMMGR_SRC", "/n/groups/price/nuno/simmgr")
+    src = str(Path(__import__("popstatgensim").__file__).parents[1])
+    env = {**os.environ, "PYTHONPATH": os.pathsep.join([root, src])}
+    r = subprocess.run([sys.executable, "-m", "simmgr.cli", "expand-sheet", "--sheet", str(path),
+                        "--dry-run", "--list"], env=env, capture_output=True, text=True, cwd=tmp_path)
+    assert r.returncode == 0, r.stdout + r.stderr
+    for s in studies:
+        assert s["digest"] in r.stdout
