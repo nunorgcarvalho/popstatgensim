@@ -810,7 +810,7 @@ class Population:
             "mating": self._initial["mating"],
             "structure": self._initial["structure"],
             "deme_map": self._initial["deme_map"],
-            "seed": self.seed,
+            "seed": self._seed_spec(),
             "schedule": [dict(p) for p in self.schedule],
             "added_traits": [dict(a) for a in self.added_traits],
             "storage": self.storage,
@@ -820,16 +820,25 @@ class Population:
             "pedigree": self._initial.get("pedigree"),
         }).to_dict()
 
+    def _seed_spec(self) -> dict:
+        """The seed as a spec writes it: ``{project, replicate, value}``. A population built from
+        a spec keeps the shape that spec had; any other has a plain integer seed."""
+        kept = self._initial.get("seed_spec")
+        if kept is not None and kept.get("value") == self.seed:
+            return dict(kept)
+        return {"project": None, "replicate": None, "value": self.seed}
+
     @classmethod
     def from_spec(cls, spec: Mapping) -> "Population":
-        """Rebuild a population from a population spec (`study.PopulationSpec` or its dict, with
-        an integer ``seed``): construct it, then run every phase of ``schedule`` and add every
+        """Rebuild a population from a population spec (`study.PopulationSpec` or its dict; its
+        ``seed`` is ``{project, replicate, value}`` or an integer, and ``value`` is what the
+        streams use): construct it, then run every phase of ``schedule`` and add every
         trait of ``added_traits`` after its ``after`` phases (null: after the last)."""
         from ..study.spec import PopulationSpec
 
         ps = spec if isinstance(spec, PopulationSpec) else PopulationSpec.from_dict(spec)
         options = dict(genome=ps.genome.build(), founders=ps.founders, traits=ps.traits,
-                       mating=ps.mating, structure=ps.structure, seed=ps.seed,
+                       mating=ps.mating, structure=ps.structure, seed=ps.seed.value,
                        storage=ps.storage, storage_options=ps.storage_options or None,
                        deme_map=ps.deme_map, keep_genotypes=ps.keep_genotypes,
                        founder_draw=ps.founder_draw)
@@ -837,6 +846,7 @@ class Population:
             pop = cls(**options)
         else:
             pop = cls.from_pedigree(ps.pedigree, **options)
+        pop._initial["seed_spec"] = ps.seed.to_dict()
         n = len(ps.schedule)
 
         def add(i: int) -> None:

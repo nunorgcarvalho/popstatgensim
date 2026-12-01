@@ -186,7 +186,7 @@ def test_profiles_may_change_sizes_not_structure():
 def test_completed_specs_are_written_for_each_profile(plan_dict):
     rm = plan_dict["scenarios"]["rm"]
     assert rm["kind"] == "simulation" and rm["replicates"] == 4 and set(rm["profiles"]) == {"toy", "full"}
-    assert isinstance(rm["profiles"]["toy"]["population"]["seed"], int)
+    assert isinstance(rm["profiles"]["toy"]["population"]["seed"]["value"], int)
     assert rm["profiles"]["toy"]["population"]["genome"]["n_sites"] == 100
     assert rm["profiles"]["full"]["population"]["genome"]["n_sites"] == 2000
     fig = plan_dict["scenarios"]["fig_step_sib"]
