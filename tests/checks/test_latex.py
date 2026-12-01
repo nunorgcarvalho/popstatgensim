@@ -8,6 +8,8 @@ from pathlib import Path
 import numpy as np
 import pytest
 
+from helpers.psgw_doc import real_tex_text
+
 from popstatgensim.checks.core.expr import (Labeled, Sum, Sym, evaluate, from_json, parse,
                                             to_json, to_text)
 from popstatgensim.checks.core.latex import (LatexError, MacroTable, SymbolTable, lex,
@@ -18,7 +20,6 @@ yaml = pytest.importorskip("yaml")
 FIXTURES = Path(__file__).parent / "fixtures"
 REPO = Path(__file__).parents[2]
 PSGW = Path("/n/groups/price/nuno/popstatgenwriteups")
-PSGW_TEX = PSGW / "writeups/statistical_genetics/relative_covariance/relative_covariance.tex"
 
 
 def _load_table() -> SymbolTable:
@@ -71,9 +72,9 @@ def test_fixture_quotes_the_inventory_verbatim():
             assert e["latex"].replace("|", "\\|") in inventory, e["id"]
 
 
-@pytest.mark.skipif(not PSGW_TEX.exists(), reason="popstatgenwriteups is not on this machine")
 def test_fixture_quotes_the_tex_verbatim():
-    tex = _norm(PSGW_TEX.read_text())
+    # the pinned commit's text (helpers/psgw_doc.py), not the live checkout, which moves
+    tex = _norm(real_tex_text())
     for e in RESULTS:
         if e.get("source") == "tex":
             assert _norm(e["latex"]) in tex, e["id"]
