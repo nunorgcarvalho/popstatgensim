@@ -58,7 +58,7 @@ Measurements
 Records
 -------
 ``records`` names the expensive intermediates that estimators share (integration design 3.7):
-``{kind: grm | sumstats | ld_scores | ld_blocks, on: {cohort: <name>}, args: {...}}``; the
+``{kind: grm | grm_partition | sumstats | ld_scores | ld_blocks, on: {cohort: <name>}, args: {...}}``; the
 arguments of each kind are in `quantities.estimators`. An estimator measurement
 (``quantity: estimator.greml``, ...) must be ``on: {cohort: <name>}`` and its record arguments
 (``grms``, ``sumstats``, ``ld``, ...) name records of this section. Two records with the same
@@ -78,7 +78,7 @@ from ..traits.architecture import Architecture, Correlation, Trait
 from .genome import GenomeSpec
 
 __all__ = ["POPULATION_SCHEMA", "STUDY_SCHEMA", "PhaseSpec", "AddedTrait", "PopulationSpec",
-           "UnrelatedSpec", "CohortSpec", "RecordSpec", "GrmRecord", "SumstatsRecord",
+           "UnrelatedSpec", "CohortSpec", "RecordSpec", "GrmRecord", "GrmPartitionRecord", "SumstatsRecord",
            "LdScoresRecord", "LdBlocksRecord", "MeasurementSpec", "ToolSpec", "StudySpec",
            "effective_phases", "n_generations"]
 
@@ -270,8 +270,8 @@ def _is_int(x) -> bool:
 
 
 class RecordSpec(Spec, abstract=True):
-    """One named record of a cohort; the kinds are `GrmRecord`, `SumstatsRecord`,
-    `LdScoresRecord` and `LdBlocksRecord` (``kind: grm`` and so on in dicts)."""
+    """One named record of a cohort; the kinds are `GrmRecord`, `GrmPartitionRecord`,
+    `SumstatsRecord`, `LdScoresRecord` and `LdBlocksRecord` (``kind: grm`` and so on in dicts)."""
 
     on: dict[str, Any]
     args: dict[str, Any] = field(default_factory=dict)
@@ -286,6 +286,12 @@ class RecordSpec(Spec, abstract=True):
 
 class GrmRecord(RecordSpec, kind="grm"):
     """A relationship matrix (args: component, sites, alpha, label, depth)."""
+
+
+class GrmPartitionRecord(RecordSpec, kind="grm_partition"):
+    """One GRM per class of a SNP partition (args: partition (required), names, rest, alpha,
+    prefix, ld_window_cm, block_size); ``estimator.greml`` fits them with their SNP counts and
+    reports ``enrichment[<class>]``."""
 
 
 class SumstatsRecord(RecordSpec, kind="sumstats"):

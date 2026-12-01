@@ -8,12 +8,13 @@ lazily so that reading and completing specs does not load the simulator.
 from .canonical import canonical_json, digest
 from .complete import BEHAVIOR, complete, complete_population, derive_seed
 from .genome import GenomeSpec
-from .spec import (AddedTrait, CohortSpec, GrmRecord, LdBlocksRecord, LdScoresRecord,
+from .spec import (AddedTrait, CohortSpec, GrmPartitionRecord, GrmRecord,
+                   LdBlocksRecord, LdScoresRecord,
                    MeasurementSpec, PhaseSpec, PopulationSpec, RecordSpec, StudySpec,
                    SumstatsRecord, ToolSpec, UnrelatedSpec, effective_phases, n_generations)
 
 __all__ = ["AddedTrait", "BEHAVIOR", "CohortSpec", "GenomeSpec", "MeasurementSpec", "PhaseSpec",
-           "PopulationSpec", "RecordSpec", "GrmRecord", "SumstatsRecord", "LdScoresRecord",
+           "PopulationSpec", "RecordSpec", "GrmRecord", "GrmPartitionRecord", "SumstatsRecord", "LdScoresRecord",
            "LdBlocksRecord", "StudyResult", "StudySpec", "ToolSpec", "UnrelatedSpec",
            "canonical_json", "complete", "complete_population", "derive_seed", "digest",
            "effective_phases", "n_generations", "run_study"]
