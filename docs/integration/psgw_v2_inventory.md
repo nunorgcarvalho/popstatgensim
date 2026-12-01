@@ -281,3 +281,623 @@ the in-force document.
 
 Counts for Part 1: 119 numbered symbols and terms in the in-force text (S1-S119), 5 in the
 do-not-edit draft (M1-M5), 10 notation clashes.
+
+---
+
+## Part 2. Assumptions and approximations
+
+### 2.0 How to read this part
+
+- **34 boxes** in the in-force text: **31 assumptions** (`\begin{assumption}`) and
+  **3 approximations** (`\begin{approximation}`), numbered `A1`-`A34` in document order. The
+  tag is the box id exactly as written (rendered `[<id>]`). The statement is the box body,
+  verbatim; `Related` and `Justification` are the box's `\related{...}` and
+  `\justification{...}`.
+- **Scope rule** (L48, L100): a box is in force from its line to the end of the document
+  unless "explicitly withdrawn or replaced". The document does that only **twice**:
+  `No-mutation` is replaced by `No-recent-mutation` (L696: "This lets us replace
+  \approximationid{No-mutation} with a much weaker form"), and `Random-mating` is revoked at
+  L1470 ("We now explicitly revoke the \assumptionid{Random-mating} assumption."). Every
+  other box is, by the rule, in force to L2048, including several the text later says AM
+  "breaks" (section 2.3 below).
+- **Type** (the user's three kinds): **S** structural (a true/false property of the
+  simulation's specification), **D** derived (a measured quantity against a tolerance),
+  **Sens** sensitivity (justified only through downstream approximations; checked by sweeping
+  a parameter). Most boxes get more than one: the first letter is the primary check.
+- **psgs check** names what psgs exposes today for that check; "spec" means a field of the
+  `Population` spec (`pop.spec()`).
+
+### 2.1 The boxes
+
+#### A1 `[Additive-phenotype]` assumption, "Additive phenotype"
+- **Statement** (L214-L230): "The phenotype is the sum of a \textbf{genetic value} and an
+  \textbf{environmental value}," `y_i \;:=\; g_i + e_i` "where $g$ is a centered function of
+  genetic information only," `g_i \;:=\; f_g(\Ginfo_i) - \E\big[f_g(\Ginfo_i)\big]` "and $e$
+  is a centered function of environmental information only:"
+  `e_i \;:=\; f_e(\Einfo_i) - \E\big[f_e(\Einfo_i)\big]`
+- **Related**: "no gene--environment interaction (GxE)."
+- **Introduced** `sec:pheno-form` L214. **Revoked**: never.
+- **Type**: S. True of a trait whose components split into genetic ones reading only the
+  individual's own genotype (`Additive`, `Dominance`) and environmental ones reading no
+  genotype (`Noise`, `Group`, `Field`, `Covariate` on a non-genetic attribute), with no
+  `Interaction` between the two groups, no `Causal` from an environmental source into a
+  genetic one or vice versa, no `link` (a `Threshold` link makes `y` non-additive), and no
+  `ParentalGenetic` or `Transmission` (these read other individuals' genomes or phenotypes,
+  so the "environmental" part would contain genetic information of relatives). Centering: psgs
+  centers genetic values on `p0`, not on `\E[f_g]`; the expectation-level centering is exact
+  only at `p_k = p0` (Part 5, V1).
+- **psgs check**: spec inspection of `Architecture` components (no function yet); `Truth.share`
+  lists each component's variance share.
+
+#### A2 `[GE-indep-within]` assumption, "Gene--environment independence within individuals"
+- **Statement** (L232-L236): "An individual's environmental value is independent of their own
+  genetic value:" `g_i \perp e_i`
+- **Related**: "no gene--environment correlation within an individual, no population
+  stratification under strong population structure, implied by
+  \assumptionid{GE-joint-indep-within} (Section~\ref{sec:rm-cov-geno-effects})."
+- **Introduced** L232. **Revoked**: never. Section 3 relies on it (L1664, L1675).
+- **Type**: S then D. Structural when no environmental component is loaded on genetics
+  (`Group(..., corr_with=...)`), on deme (when demes differ in allele frequency: `Group(by="deme")`,
+  `Field`, `Covariate("deme")` with `Structured` founders or a `Structure`), or on parental
+  genotype or phenotype. Derived: `Corr(g_i, e_i)` across individuals of one generation within
+  a tolerance from its sampling error (`am_quantities(...).corr_g_e` exists). Independence is
+  stronger than zero correlation; a derived check can test only moments (for example
+  `Corr(g, e)`, `Corr(g^2, e)`, `Corr(g, e^2)`), so name which.
+- **Concrete comparisons**: per generation; within each deme and pooled across demes (pooled
+  correlation is what stratification creates); in founders vs later generations.
+
+#### A3 `[GE-indep-across]` assumption, "Gene--environment independence across individuals"
+- **Statement** (L238-L242): "One individual's genetic value is independent of another
+  individual's environmental value:" `g_i \perp e_j \ \ (i \neq j) .`
+- **Related**: "no indirect (e.g., parental) genetic effects, implied by
+  \assumptionid{GE-joint-indep-across} (Section~\ref{sec:rm-cov-geno-effects})."
+- **Introduced** L238. **Revoked**: never. L1584 says AM "breaks" it (section 2.3).
+- **Type**: S then D. A broad, all-pairs statement. Structural part: no `ParentalGenetic`,
+  `Transmission`, `Group(by="sibship"|"mother"|"father")` loaded on genetics, deme-linked
+  environment with structure, and `Mating(assortment=None)` (AM correlates `g_i` with `e_j` for
+  mates and their relatives, L1583-L1585). Derived part: the comparisons below.
+- **Concrete comparisons** (the user's "brothers, cousins, mates" question): for each relative
+  class `R`, estimate `Corr(g_i, e_j)` over ordered pairs `(i, j)` in `R` (both orders, since
+  the class may be asymmetric, e.g. parent-offspring) and compare with 0:
+  self excluded; mates (`spouses`, per matching round); parent-offspring and offspring-parent
+  separately; full siblings; maternal and paternal half siblings; grandparent-grandchild;
+  avuncular and half-avuncular; first and half first cousins; second cousins; step siblings;
+  parents of spouses (in-laws); random unrelated pairs of the same generation; random pairs
+  across generations; same-deme vs different-deme unrelated pairs. Report per class with its
+  pair count and a standard error that allows for overlapping pairs (a sibship of three gives
+  three pairs). psgs has every class enumerator (`population/relatives.py`, `enumerate_class`)
+  but `relative_covariance` correlates a value with the **same** value across the pair; a
+  cross-value pair statistic (`g_i` with `e_j`) does not exist (Part 5, G5).
+
+#### A4 `[Env-indep]` assumption, "Independent environments"
+- **Statement** (L244-L248): "The environmental value is independent across individuals,
+  including relatives:" `e_i \perp e_j \ \ (i \neq j).`
+- **Related**: "no shared environment (e.g., household effects, population stratification), no
+  cultural transmission, no IGEs."
+- **Introduced** L244. **Revoked**: never. L1586 says AM breaks it for mates.
+- **Type**: S then D. Structural: the only environmental components are `Noise` (fresh
+  independent draws), no `Group`, `Field`, `Transmission`, no deme covariate, and no
+  assortment (mates' `e` become correlated, L1586). Derived: `Corr(e_i, e_j)` per relative
+  class, the same class list as A3 (here the value is the same on both sides, so
+  `relative_covariance(cohort, trait, kinds, values=(<e label>,))` would do it once an
+  aggregate environmental label exists; today `e` must be formed as `y - A_total`, Part 5, G4).
+
+#### A5 `[Biallelic]` assumption, "Biallelic variants only"
+- **Statement** (L255-L259): "The genetic value depends on an individual's genetic information
+  only through their alleles at $M \in \mathbb{Z}_{>0}$ biallelic variants:"
+  `f_g(\Ginfo_i) \;=\; f_g\Big(\big\{G_{ik}^{(m)}, G_{ik}^{(p)}\big\}_{k=1}^{M}\Big) .`
+- **Related**: "no contribution from multiallelic variants (e.g., structural variants or
+  copy-number variation)." Prose after the box (L261-L263) admits it is violated in practice
+  and announces a future approximation (not yet boxed).
+- **Introduced** L255. **Revoked**: never.
+- **Type**: S. Always true in psgs (alleles are 0/1; genetic components read only site alleles).
+
+#### A6 `[Additivity]` assumption, "Additive genetic value"
+- **Statement** (L266-L272): "An individual's genetic value is the sum of each variant's
+  effect, $f_g^{(k)}$:" `f_g(\Ginfo_i) \;=\; \sum_{k=1}^{M} f_g^{(k)}(G_{ik}^{(m)},G_{ik}^{(p)})`
+- **Related**: "no gene-gene interactions (e.g., epistasis)."
+- **Introduced** L266. **Revoked**: never.
+- **Type**: S. True when the genetic components are `Additive` and/or `Dominance` (both are
+  sums over sites) with no `Interaction` between genetic components.
+
+#### A7 `[Linearity]` assumption, "Linear variant effects"
+- **Statement** (L280-L286): "Each variant's contribution to the genetic value is a linear
+  function of the individual's genotype at that variant:"
+  `f_g^{(k)}\big(G_{ik}^{(m)}, G_{ik}^{(p)}\big) \;=\; \beta_k\, G_{ik} .`
+- **Related**: "no dominance, no parent-of-origin effects, no cis-vs-trans GxG distinction."
+- **Introduced** L280. **Revoked**: never.
+- **Type**: S. True when the trait has `Additive` components only (no `Dominance`); psgs has no
+  parent-of-origin genetic component.
+
+#### A8 `[Effects-env-constant]` assumption, "Effect sizes are constant across environment"
+- **Statement** (L342-L346): "The effect size of a variant, $\beta_k$, is constant across all
+  environmental values, $e_i$, in a population. We do not impose this constraint on
+  environments not found in the population."
+- **Related**: "no gene--environment interaction (GxE)."
+- **Introduced** `sec:effect-sizes` L342. **Revoked**: never.
+- **Type**: S. True when there is no `Interaction` between a genetic and an environmental
+  component (psgs per-allele effects are one vector for the whole population).
+
+#### A9 `[Effects-first-moment-zero]` assumption, "Effect sizes are mean-zero"
+- **Statement** (L361-L366): "The expected effect size of each variant is zero:"
+  `\E[\beta_k] \;=\; 0 .` "This follows from assuming that trait-increasing alleles are randomly
+  chosen to be the alternate vs reference allele, thus resulting in $\E[\delta_k]=0$, which is
+  independent of $\Binfo_k$."
+- **Related**: "the infinitesimal / random-effects model, symmetric effects."
+- **Introduced** L361. **Revoked**: never.
+- **Type**: S then D. Structural: the `Additive` effect distribution is symmetric about 0
+  (`"normal"`, `"laplace"`, `"equal_symmetric"`, a normal scale `"mixture"`); `dist="equal"`
+  (`beta = 1` everywhere, `traits/effects.py`) violates it. Derived: mean of `b` over causal
+  sites vs 0 with its standard error, and the sign balance; across replicate effect draws if
+  the expectation is read over realizations rather than over variants (Part 5, V5).
+
+#### A10 `[Discrete-generations]` assumption, "Discrete, non-overlapping generations"
+- **Statement** (L431-L435): "The population is partitioned into generations indexed by $t \in
+  \mathbb{Z}$, and every individual mates within their own generation. Offspring produced from
+  such a mating are of generation $t+1$."
+- **Related**: "no overlapping generations, no mating across generations, sequential
+  generations between parent-offspring pairs."
+- **Introduced** `sec:pedpath` L431. **Revoked**: never.
+- **Type**: S. Always true in psgs (design section 1: overlapping generations are not a goal;
+  each `Individuals.append` adds one generation, parents from the previous one).
+
+#### A11 `[No-mating-loops]` assumption, "The mating graph is a forest"
+- **Statement** (L441-L447): "A \emph{cycle} in the mating graph is a run of edges that returns
+  to its starting node without visiting any other node twice. A graph with no cycles is a
+  \emph{forest}, and each of its connected components is a \emph{tree}. We assume the mating
+  graph is a forest. As a consequence, two nodes in the same tree are joined by exactly one run
+  of edges that visits no node twice, and two nodes in different trees are joined by none."
+- **Related**: none.
+- **Introduced** L441. **Revoked**: never.
+- **Type**: S then D. Structural: `Mating(forbid_cycles=True)` (the default) or
+  `Partners.monogamous()` (a matching has no cycles). Derived: `Pedigree.is_mating_forest()`
+  exists. Note psgs repairs a constraint violation by swapping, else drops the pair and
+  reports it in diagnostics, so a check should also read the dropped-pair count.
+
+#### A12 `[Constant-freq]` assumption, "Constant allele frequencies"
+- **Statement** (L540-L544): "The allele frequency $p_k$ of each variant is the same in every
+  generation:" `\E\big[G_{ik}^{(u)}\big] \;=\; p_k \qquad \text{for every individual } i
+  \text{ of every generation} .`
+- **Related**: "no selection, no mutations, no migration, no drift (i.e., infinite population
+  size)."
+- **Introduced** `sec:transmission` L540. **Revoked**: never (L1504 restates it for Section 3;
+  L1612 uses it for `D^{(t)}_{kk} = p_k q_k`).
+- **Type**: S + Sens + D. As written it is an expectation statement; neutral drift leaves
+  `\E[G]` unchanged in expectation but moves realized frequencies, and the realized frequency
+  is what reaches `V_A` (the document's own "Future changes" list, L176-L179, says exactly
+  this and leaves it open). Structural: no `fertility=`, no assortment-driven fertility, no
+  mutation (psgs has none), no migration between demes with different frequencies. Derived:
+  per-generation realized frequency vs `p0` (`am_quantities(..., drift=True).drift`), and
+  heterozygosity deflation `\sum 2 p_t q_t / \sum 2 p_0 q_0`. Sensitivity: sweep `N` (and
+  number of generations) and show the downstream quantities (`V_A`, `\rho_g`) converge to the
+  `p_k`-fixed predictions. Which reading the check enforces is a decision (Part 5, V1, V2).
+
+#### A13 `[No-mutation]` approximation, "No mutations"
+- **Statement** (L549-L553): "Every transmitted allele is an exact copy of the parental allele
+  it was inherited from; i.e., no de novo mutations occur."
+- **Justification**: "Empirically, mutation rates are very low: on the order of $10^{-8}$ per
+  base pair per generation in humans."
+- **Introduced** `sec:transmission-alleles` L549. **Replaced** at L696-L702 by A16
+  (`No-recent-mutation`); not in force after L696.
+- **Type**: S. Always true in psgs (no mutation model).
+
+#### A14 `[Segregation]` assumption, "Segregation"
+- **Statement** (L557-L564): "Individual $i$'s allele inherited from parent $u(i)$ is one of the
+  two alleles of $u(i)$:" `x^{(u)}_{ik} \;:=\; T^{(u)}_{ik}\, x^{(m)}_{u(i),k} \;+\; \big(1 -
+  T^{(u)}_{ik}\big)\, x^{(p)}_{u(i),k}` "where $T^{(u)}_{ik} \in \{0,1\}$ is an indicator
+  variable for whether the maternally-inherited ($1$) or paternally-inherited ($0$) allele of
+  parent $u(i)$ was transmitted to $i$."
+- **Related**: "Mendel's law of segregation."
+- **Introduced** L557. **Revoked**: never.
+- **Type**: S. Always true in psgs (gametes copy parental strands). A cheap derived self-test is
+  possible: offspring haplotype equals the parent's haplotype `strand` at every site.
+
+#### A15 `[Independent-assortment]` assumption, "Independent assortment"
+- **Statement** (L568-L573): "Every transmission indicator is an independent uniform Bernoulli
+  trial:" `T^{(u)}_{ik} \sim \mathrm{Bernoulli}(\tfrac12),` "independently across variants
+  $k$, parents $u$ and offspring $i$, and independently of every allele except those it passes
+  on (the offspring's, and their descendants')."
+- **Related**: "Mendel's law of independent assortment, no physical linkage (every pair of
+  variants recombines with probability $\tfrac12$), independent meioses across offspring, no
+  meiotic drive."
+- **Introduced** L568. **Revoked**: never (L566 `\toself`: "At some point I want to develop this
+  more carefully to account for linkage."; L1504 restates it for Section 3).
+- **Type**: S then D. Structural: `GenomeMap.unlinked_sites(...)` / `unlinked=True` (every
+  site assorts freely). A linked map (`uniform`, `human_like`) violates "independently across
+  variants" for sites on one chromosome. Derived: per-meiosis mean of `T` over sites (0.5),
+  correlation of `T` between sites (0 for unlinked), independence of `T` from parental alleles.
+
+#### A16 `[No-recent-mutation]` assumption, "No mutations since the baseline generation"
+- **Statement** (L698-L702): "Every transmission into a generation $t \geq t_B$ copies the
+  parental allele exactly. I.e., no de novo mutation occurs on any path of the recent
+  coalescence graph."
+- **Related**: "recent IBD implies IBS."
+- **Introduced** `sec:coalescence` L698, replacing A13. **Revoked**: never.
+- **Type**: S. Always true in psgs. Derived self-test: every allele pair with equal `origin`
+  has equal allele state.
+
+#### A17 `[Outbred-founders]` assumption, "Founder alleles are not IBD with each other"
+- **Statement** (L709-L712): "No two distinct alleles of the baseline generation $t_B$ (called
+  founder alleles) are IBD, whether they belong to the same individual or to different
+  individuals."
+- **Related**: "non-inbred founders; founders unrelated to each other; together with
+  \assumptionid{Unrelated-mates} (Section~\ref{sec:ibd-well-behaved}), makes a pedigree
+  outbred."
+- **Introduced** L709. **Revoked**: never.
+- **Type**: S. True by definition in psgs when `t_B` is psgs's generation 0 ("IBD since the
+  founders"; founder haplotypes are distinct ids). For `t_B > 0` it is a pedigree property
+  (no two alleles of generation `t_B` share an `origin`), derivable. Note the different
+  thing L762 attaches to this id: founder alleles "completely uncorrelated with every other
+  founder allele", which is a statement about allele **states** (linkage equilibrium, HWE, no
+  structure among founders), not IBD (implicit assumption I3 below).
+
+#### A18 `[Unrelated-mates]` assumption, "Unrelated mates"
+- **Statement** (L956-L959): "No mate pairs in the pedigree share a recent common ancestor."
+- **Related**: "no inbreeding; outbred pedigree; together with \assumptionid{Outbred-founders}
+  (Section~\ref{sec:coalescence}), makes a pedigree outbred."
+- **Introduced** `sec:ibd-well-behaved` L956. **Revoked**: never. **Conflicts** with A22-A23
+  (section 2.3, C1).
+- **Type**: D + S + Sens. Derived: the fraction of mate pairs with nonzero pedigree kinship
+  traced back to `t_B` (`Pedigree.kinship(mother, father, base_generation=t_B)`), and the
+  realized version (any IBD between mates since `t_B`); exact truth needs tracing to the
+  founders. Structural: `Mating(avoid_relatives=d)` forbids only kinship `>= 2^{-(d+1)}`, so it
+  guarantees the assumption only within `d`-degree; in a closed finite population mates
+  eventually share ancestors. Sensitivity: sweep `N` and generations.
+
+#### A19 `[Max-MRCAs]` assumption, "At most two most recent common ancestors"
+- **Statement** (L963-L974): "Any two individuals $i$ and $j$ have at most two MRCAs. If they
+  have two MRCAs, each of $i$ and $j$ must have an ancestor who is a child of both MRCAs. The
+  number of MRCAs, $\|\widehat{\mathcal{A}}_{ij}\|$, is therefore:" 0 "if $i$ and $j$ are
+  unrelated"; 1 "if they are \textbf{half-relatives} or lineal relatives"; 2 "if they are
+  \textbf{full-relatives}." "Every other recent common ancestor of $i$ and $j$ must be an
+  ancestor of one of their MRCAs."
+- **Related**: "no double relatives (e.g., double first cousins)."
+- **Introduced** L963. **Revoked**: never.
+- **Type**: D + Sens. A pedigree property over **all pairs** (or all pairs in a cohort).
+  Derived: for each pair (or each pair in the relative classes being analyzed), compute the
+  MRCA set and check the three clauses; report the fraction violating, by class. psgs has
+  `Pedigree.ancestors` but no MRCA function (Part 5, G3). The badly-behaved examples of
+  Appendix C (`fig:double-half-cousins`, `fig:fractional-degree`) are exactly the violations
+  to count. Sensitivity: sweep `N` and multi-mate partner models (`Partners(q=...)`).
+
+#### A20 `[Constant-fitness]` assumption, "Likelihood of mating is constant across individuals"
+- **Statement** (L1149-L1153): "The probability of an individual mating (and producing
+  offspring, i.e., their \textbf{fitness}) is independent of their phenotype, genetics, and
+  environment. Note that this still allows the choice of whom someone mates with to be
+  dependent on those factors."
+- **Related**: "no selection, randomly selected mating pool."
+- **Introduced** `sec:random-mating` (2.1.1, after the do-not-edit block) L1149. **Revoked**:
+  never.
+- **Type**: S then D. Structural: `Offspring(fertility=None)` and an offspring model whose
+  count does not depend on the pair's values (`equal`, `poisson`, `pmf`); a partner model that
+  does not exclude individuals by value. psgs's sex-balanced quota and round sizes
+  `q[k] x min(n_f, n_m)` leave some individuals unmated when sexes are unequal; that is random
+  with respect to values. Derived: correlation between number of offspring (and number of mates)
+  and `y`, `g`, `e` in the parental generation, against 0.
+
+#### A21 `[Random-mating]` assumption, "Random mating"
+- **Statement** (L1159-L1167): "The probability of two individuals mating with each other is
+  constant across all pairs of mating individuals. Using $\mathcal{M}$ to denote the set of all
+  individuals in a generation that mate:" `\Pr\big[\dmu_{ij} = 1 \;\big|\; i, j \in
+  \mathcal{M}\big] \ \text{ is the same for every pair } i \neq j .` "Under monogamy, this
+  probability is $(\|\mathcal{M}\| - 1)^{-1}$. We also assume the distribution of the number of
+  offspring per mate pair is identical for all mate pairs."
+- **Related**: "no population structure, no assortative mating, no migration, no modeling of
+  sex."
+- **Introduced** `sec:rm-random-mating` L1159. **Revoked** at L1470 (start of Section 3),
+  replaced by A33 (`Primary-AM`).
+- **Type**: S then D. Structural: `Mating(assortment=None)`, one deme (or panmictic structure),
+  `avoid_relatives=None`, identical offspring distribution for all pairs. psgs only pairs a
+  female with a male, so "every pair $i \neq j$" holds only within opposite-sex pairs
+  (Part 5, V4). Derived: mate correlations of `y`, `g`, and of deme labels and ancestry,
+  against 0 (`mate_correlations`).
+
+#### A22 `[Large-Ne]` assumption, "Large effective population size"
+- **Statement** (L1185-L1190): "Define the \textbf{effective population size}, $N_e \in
+  \R_{>0}$, as half the inverse of the probability of two alleles chosen at random from
+  different individuals of the same generation being IBD, such that:"
+  `\E\big[\IBD(x^{(u)}_{ik}, x^{(v)}_{jk})\big] \;=\; \frac{1}{2 N_e} \qquad (i \neq j) .` "We
+  assume $N_e$ is large for the purposes of downstream approximations."
+- **Related**: "no population bottleneck."
+- **Introduced** L1185. **Revoked**: never.
+- **Type**: Sens (the defining example of the user's third kind). "Large" has no threshold; it
+  is justified only by A23, the second `\approx` of `eq:additive-variance-effects` (L1335-L1336)
+  and `eq:var-x`. Check: sweep population size `N` (psgs has no `N_e` parameter; the spec sets
+  deme sizes) and plot each downstream approximation's error against the realized `1/(2N_e)`.
+  Measuring `N_e` itself needs the realized IBD probability between random distinct members
+  of a generation, since `t_B` (Part 5, G2).
+
+#### A23 `[Random-mates-unrelated]` approximation, "Random mates are approximately unrelated"
+- **Statement** (L1192-L1197): "Random mating results in roughly unrelated mates and therefore
+  outbred offspring:" `\Cov[x^{(m)}_{ik}, x^{(p)}_{ik}] \;=\; p_k q_k \E[ f_{ik}] \;=\;
+  \frac{p_k q_k}{2 N_e} \;\approx\; 0 .`
+- **Justification**: "Two alleles chosen at random from different individuals have a $\frac{1}{2
+  N_e}$ probability of being IBD. The offspring of a randomly-mated pair
+  (\assumptionid{Random-mating}) effectively inherits two such alleles from the preceding
+  generation, so $\E[ f_{ik}] = \frac{1}{2 N_e}$, which is small given a large enough $N_e$
+  (\assumptionid{Large-Ne})."
+- **Introduced** L1192. **Revoked**: never, although its justification cites `Random-mating`,
+  which is revoked at L1470.
+- **Type**: D + Sens. Derived: realized mean `f_{ik}` (from `origin`) and
+  `D_{k/k} = \Cov[x^{(m)}, x^{(p)}]` per site (`am_quantities` gives `mean_a_kk`,
+  `max_abs_a_kk`) against 0, and against `p_k q_k / (2N_e)`; sensitivity in `N`.
+
+#### A24 `[GE-joint-indep-within]` assumption, "Genotype--environment independence within individuals"
+- **Statement** (L1231-L1235): "An individual's environmental value is jointly independent of
+  their own genotypes and alleles and effect sizes:" `\big(\mathbf{G}_i, \mathbf{G}^{(u)}_i,
+  \bbeta\big) \;\perp\; e_i .`
+- **Related**: "no gene--environment correlation within individuals, no population
+  stratification, implies \assumptionid{GE-indep-within} (Section~\ref{sec:pheno-form})."
+- **Introduced** `sec:rm-cov-geno-effects` L1231. **Revoked**: never; L1637 says it "still
+  holds under assortative mating because an individual's own environmental value is drawn
+  independently of their genetics."
+- **Type**: S then D. As A2, but at site level: derived check is `Corr(x_{ik}, e_i)` (and per
+  allele `Corr(x^{(u)}_{ik}, e_i)`) for every site, a multiple-testing summary (e.g. the
+  distribution of site-level z-scores against N(0,1), or `\sum_k \beta_k \Cov[x_{ik}, e_i]`).
+
+#### A25 `[GE-joint-indep-across]` assumption, "Genotype--environment independence across individuals"
+- **Statement** (L1237-L1241): "An individual's environmental value is jointly independent of
+  another individual's genotypes and alleles and effect sizes:" `\big(\mathbf{G}_j,
+  \mathbf{G}^{(u)}_j, \bbeta\big) \;\perp\; e_i \ \ (i \neq j) .`
+- **Related**: "no gene--environment correlation across individuals, no indirect (e.g.,
+  parental) genetic effects, no population stratification, implies
+  \assumptionid{GE-indep-across} (Section~\ref{sec:pheno-form})."
+- **Introduced** L1237. **Revoked**: never. L1584 says AM breaks it.
+- **Type**: S then D. As A3 at site level, per relative class: `Corr(x_{jk}, e_i)` summarized
+  over sites, for each class in the A3 list. Note (Part 5, Q2) that `eq:cov-geno-effects`
+  needs more than this pairwise statement: `e_i` independent of the whole genotype matrix
+  `\bX` jointly, and `e_i \perp e_j` conditional on `\bX`.
+
+#### A26 `[Effects-second-moment-var-constant]` assumption, "Squared effect sizes scale with allele frequency"
+- **Statement** (L1265-L1269): "Averaged over variants with the same allele frequency, the
+  squared effect size is a constant, $\sigma_\beta^2 \in \R_{>0}$, scaled by a power, $\alpha
+  \in \R$, of the allele-frequency term used to standardize genotypes, $2p_k q_k$:"
+  `\E\big[\beta_k^2 \mid p_k\big] \;=\; \E\big[\fbeta(\Binfo_k) \mid p_k\big] \;=\;
+  \sigma_\beta^2 \, \big[2p_k q_k\big]^{\alpha} .`
+- **Related**: "the infinitesimal / random-effects model."
+- **Introduced** `sec:effect-size-dist` L1265. **Revoked**: never.
+- **Type**: S then D. Structural: psgs draws `Var(b_j) \propto [2 p_{0j} (1 - p_{0j})]^\alpha`
+  (`Additive(alpha=...)`), with frequency `p0`, not `p_k`. `maf_min > 0` makes causal status
+  depend on frequency (`E[\beta^2 \mid p]` then has a step), and `n_causal < M` keeps the form
+  only if causal sites are chosen independently of frequency. Derived: regress `\log \beta_k^2`
+  (or binned mean `\beta_k^2`) on `\log 2p_kq_k`; slope = `\alpha`.
+
+#### A27 `[Effects-second-moment-covar]` assumption, "Effect sizes are uncorrelated across variants"
+- **Statement** (L1275-L1279): "In conjunction with \assumptionid{Effects-first-moment-zero}, the
+  effect sizes of two different variants have zero expected cross-product:"
+  `\E[\beta_k \beta_{k'} \mid p_k, p_{k'}] \;=\; 0 \qquad (k \neq k') .`
+- **Related**: "the infinitesimal / random-effects model, whose effects are drawn independently
+  across variants."
+- **Introduced** L1275. **Revoked**: never.
+- **Type**: S then D. Structural: effects drawn independently per site (psgs does; `correlate`
+  only couples components or traits, not sites). Derived: mean of `\beta_k\beta_{k'}` over site
+  pairs (or across replicate draws) against 0.
+
+#### A28 `[Effects-genotype-independence]` assumption, "Effect sizes are independent of genotypes"
+- **Statement** (L1285-L1289): "Conditioning on the genotypes leaves the first and second
+  moments of effect sizes unchanged, beyond the allele frequencies the genotypes reveal:"
+  `\E[\beta_k \mid \bX] \;=\; \E[\beta_k \mid p_k], \qquad \E[\beta_k \beta_{k'} \mid \bX]
+  \;=\; \E[\beta_k \beta_{k'} \mid p_k, p_{k'}]`
+- **Related**: "no assortative mating, no selection, no population stratification." Prose
+  L1281-L1283: "Any form of non-random mating or selection that is downstream of effect sizes
+  violates this assumption; later sections of this document explicitly try to model this
+  relationship."
+- **Introduced** L1285. **Revoked**: never (Section 3 never mentions it; RESTRUCTURE.md calls
+  its failure under AM "the $\beta$-leak").
+- **Type**: S then D. Structural: effects drawn from `p0` only and no assortment, fertility or
+  structure that depends on the trait. Derived (hard, see Part 5): genotypes predict effects
+  under AM through cross-site covariance with the sign of `\beta_k\beta_l`; test by
+  regressing the realized genotype covariance between sites (`D_{kl}`, `D_{k/l}`, or
+  `\Cov[x_k, x_l]`) on `\beta_k\beta_l` across site pairs (slope 0 under the assumption), and
+  by correlating `\beta_k` with site-level summaries of `\bX` (heterozygosity deviation,
+  frequency change).
+
+#### A29 `[Effects-alpha-minus-one]` assumption, "Standardized effect sizes have the same variance"
+- **Statement** (L1310-L1315): "The allele-frequency exponent of
+  \assumptionid{Effects-second-moment-var-constant} is $\alpha = -1$:" `\E\big[\beta_k^2 \mid
+  p_k\big] \;=\; \sigma_\beta^2 \, \big[2p_k q_k\big]^{-1} .` "Equivalently, every variant has
+  the same expected squared \emph{standardized} effect size
+  (Equation~\eqref{eq:standardized-effect}), $\E[\tilde{\beta}_k^2 \mid p_k] = \sigma_\beta^2$."
+- **Related**: "equal per-standardized-allele effect variance across variants."
+- **Introduced** L1310. **Revoked**: never.
+- **Type**: S (`Additive(alpha=-1)`, the psgs default) then D (as A26 with slope `-1`).
+
+#### A30 `[Many-variants]` approximation, "The additive variance is close to its expectation"
+- **Statement** (L1343-L1355): "With many causal variants, the additive variance is close to
+  its expectation:" `V_A \;\approx\; \E[V_A] \;\approx\; M\sigma_\beta^2 , \qquad \text{so that}
+  \qquad \sigma_\beta^2 \;\approx\; \frac{V_A}{M} .`
+- **Justification** (L1346-L1353, verbatim): "Given the population's
+  genotypes, $V_A = \sum_{k}\sum_{k'} \beta_k \beta_{k'} \Cov[x_{ik}, x_{ik'} \mid \bX]$.
+  Averaging over variants removes the off-diagonal terms and keeps the $M$ diagonal terms, each
+  with expectation $\E[\beta_k^2 \mid p_k] \Var[x_{ik} \mid \bX] \approx \sigma_\beta^2$. If
+  standardized effect sizes are distributed with a kurtosis $\kappa :=
+  \E[\tilde{\beta}_k^4]/\sigma_\beta^4$, then variance around this expectation itself is:"
+  `\frac{\Var\big[V_A \mid \bX\big]}{\E\big[V_A \mid \bX\big]^2} \;\approx\; \frac{\kappa - 3 +
+  2\bar{\ell}}{M}, \qquad \bar{\ell} \;:=\; \frac{1}{M}\sum_{k}\sum_{k'} \Corr[x_{ik}, x_{ik'}
+  \mid \bX]^2 ,` "where $\bar{\ell}$ is the average, across variants, of a variant's summed
+  squared genotype correlations with every variant (i.e., the mean linkage disequilibrium (LD)
+  score, discussed more later). As the number of variants, $M$, grows relative to their average
+  LD ($\bar{\ell}$) and to the kurtosis of effect sizes ($\kappa$), this variance goes to zero,
+  making the approximation $V_A \approx \E[V_A \mid \bX]$ more accurate. For reference, normally
+  distributed effect sizes have a kurtosis of $\kappa = 3$."
+- **Related**: "the infinitesimal model."
+- **Introduced** L1343. **Revoked**: never (its justification assumes random mating, L1341).
+- **Type**: D + Sens. Derived: relative error `V_A / (M\sigma_\beta^2) - 1` per replicate, and
+  its replicate variance against `(\kappa - 3 + 2\bar\ell)/M` (the justification is itself a
+  checkable prediction, Part 3 R60). With `calibrate="realized"` psgs forces `V_A` in the
+  founders to `var`, which makes the founder check an identity; use `"none"` or `"genic"`.
+  Sensitivity: sweep `M` (`n_causal`), effect distribution (`\kappa`) and LD (`Copying`
+  founders).
+
+#### A31 `[Kinship-screened]` assumption, "Genotypic similarity screens off kinship"
+- **Statement** (L1411-L1415): "Given the genotypic similarity, the coefficient of kinship
+  conveys no further information about the phenotypic cross-product:" `\E\big[y_i y_j \mid
+  A_{ij}, \Theta_{ij}\big] \;=\; \E\big[y_i y_j \mid A_{ij}\big] .`
+- **Related**: "no shared environment among relatives, no indirect (e.g., parental) genetic
+  effects, no effect sizes that depend on relatedness."
+- **Introduced** `sec:rm-kinship` L1411. **Revoked**: never.
+- **Type**: D (hard). Regress `y_i y_j` on `A_{ij}` and realized `\Theta_{ij}` jointly over
+  pairs with a range of both (relatives plus unrelated pairs); the `\Theta` coefficient should be
+  0. `A_{ij}` and `\Theta_{ij}` are collinear in relatives, so power needs pairs where they
+  disagree (distant relatives, many sites). Structural part: the same spec conditions as A3-A4.
+
+#### A32 `[Degree-screened]` assumption, "Kinship screens off genetic degree"
+- **Statement** (L1439-L1443): "Given the coefficient of kinship, the genetic degree conveys no
+  further information about the phenotypic cross-product:" `\E\big[y_i y_j \mid \Theta_{ij},
+  \ddeg_{ij}\big] \;=\; \E\big[y_i y_j \mid \Theta_{ij}\big] .`
+- **Related**: "no shared environment among relatives, no indirect (e.g., parental) genetic
+  effects, no effect sizes that depend on relative pedigree position."
+- **Introduced** `sec:rm-degree` L1439. **Revoked**: never.
+- **Type**: D. Within bins of realized `\Theta_{ij}`, compare mean `y_i y_j` across degrees
+  (e.g. full siblings vs parent-offspring at `\Theta = 1/4`, or half siblings vs grandparents vs
+  avuncular at degree 2); the bin means should not differ by degree.
+
+#### A33 `[Primary-AM]` assumption, "Primary assortative mating"
+- **Statement** (L1473-L1477): "Mating is non-random such that the phenotypes of two mates, $m$
+  and $p$, are correlated for some trait at the time of mating:" `\Corr[\,y_m, y_p\,] =
+  \rho_y .`
+- **Related**: "primary phenotypic assortment, as opposed to social homogamy (matching on a
+  shared environment) or genetic homogamy (matching on genotype directly)"
+- **Introduced** `sec:am-model` L1473, replacing A21. **Revoked**: never. Prose that the
+  derivations need but the box does not state: L1478 "any other correlations between mates'
+  values emerge from their association with the phenotype" (I5), L1500 "$\rho_y$ does not change
+  across generations", L1603 mothers and fathers exchangeable (I6).
+- **Type**: S then D. Structural: `Mating(assortment=Assortment(on=<trait>, r=...))` with the
+  trait's observed value `y` (not `"trait.component"`, not `female_on`/`male_on` cross-trait),
+  the same `r` in every `run`. Derived: realized `\rho_y` per generation and per matching round
+  (`mate_correlations`) vs the nominal `r` and vs constancy across generations; the rank-matching
+  mechanism hits `r` only approximately (psgw `simulation/README.md`), so the design must say
+  whether `\rho_y` is the spec value or the measured one (D-0009 in thesisMgr says measured).
+
+#### A34 `[No-convergence]` assumption, "No phenotypic convergence after mating"
+- **Statement** (L1489-L1492): "The correlation in mates' phenotypic values does not change
+  after mating."
+- **Related**: "no cultural transmission or IGEs between mates."
+- **Introduced** L1489. **Revoked**: never.
+- **Type**: S. True in psgs: a trait value is evaluated once, at birth, and never updated, and no
+  component reads a mate's value.
+
+### 2.2 In-force timeline
+
+The scope rule makes "assumptions in force at line L" mechanical: every box with
+`introduced < L` that is not replaced or revoked before `L`.
+
+| ID | Tag | Kind | Introduced | Ends | Primary type |
+|---|---|---|---|---|---|
+| A1 | Additive-phenotype | assumption | L214 | | S |
+| A2 | GE-indep-within | assumption | L232 | | S, D |
+| A3 | GE-indep-across | assumption | L238 | | S, D (broad) |
+| A4 | Env-indep | assumption | L244 | | S, D (broad) |
+| A5 | Biallelic | assumption | L255 | | S |
+| A6 | Additivity | assumption | L266 | | S |
+| A7 | Linearity | assumption | L280 | | S |
+| A8 | Effects-env-constant | assumption | L342 | | S |
+| A9 | Effects-first-moment-zero | assumption | L361 | | S, D |
+| A10 | Discrete-generations | assumption | L431 | | S |
+| A11 | No-mating-loops | assumption | L441 | | S, D |
+| A12 | Constant-freq | assumption | L540 | | S, Sens, D |
+| A13 | No-mutation | approximation | L549 | replaced L696 by A16 | S |
+| A14 | Segregation | assumption | L557 | | S |
+| A15 | Independent-assortment | assumption | L568 | | S, D |
+| A16 | No-recent-mutation | assumption | L698 | | S |
+| A17 | Outbred-founders | assumption | L709 | | S |
+| A18 | Unrelated-mates | assumption | L956 | | D, Sens |
+| A19 | Max-MRCAs | assumption | L963 | | D, Sens (broad) |
+| A20 | Constant-fitness | assumption | L1149 | | S, D |
+| A21 | Random-mating | assumption | L1159 | revoked L1470, replaced by A33 | S, D |
+| A22 | Large-Ne | assumption | L1185 | | Sens |
+| A23 | Random-mates-unrelated | approximation | L1192 | | D, Sens |
+| A24 | GE-joint-indep-within | assumption | L1231 | | S, D |
+| A25 | GE-joint-indep-across | assumption | L1237 | | S, D (broad) |
+| A26 | Effects-second-moment-var-constant | assumption | L1265 | | S, D |
+| A27 | Effects-second-moment-covar | assumption | L1275 | | S, D |
+| A28 | Effects-genotype-independence | assumption | L1285 | | S, D |
+| A29 | Effects-alpha-minus-one | assumption | L1310 | | S, D |
+| A30 | Many-variants | approximation | L1343 | | D, Sens |
+| A31 | Kinship-screened | assumption | L1411 | | D |
+| A32 | Degree-screened | assumption | L1439 | | D |
+| A33 | Primary-AM | assumption | L1473 | | S, D |
+| A34 | No-convergence | assumption | L1489 | | S |
+
+Counts by primary (first-listed) type: **S 27** (A1-A17, A20, A21, A24-A29, A33, A34),
+**D 6** (A18, A19, A23, A30, A31, A32), **Sens 1** (A22). Boxes with a sensitivity component
+at all: **6** (A12, A18, A19, A22, A23, A30). Boxes with a derived component at all: **22**.
+Boxes that are true by construction in every psgs simulation (no spec choice can break them):
+**7** (A5, A10, A13, A14, A16, A17 at `t_B = 0`, A34); A6 joins them unless an `Interaction`
+between genetic components is declared. Broad all-pairs boxes that need per-relative-class
+comparisons: A3, A4, A19, A25; A31 and A32 are pair-level regressions.
+
+### 2.3 Conflicts in the document's own assumptions
+
+- **C1. `Unrelated-mates` vs `Large-Ne` / `Random-mates-unrelated`.** A18 is an exact
+  assumption from L956 and is never revoked, so by the scope rule it holds at L1182; with A17
+  it makes every `f_{ik} = 0`. Yet L1182-L1183 say "We could simply assume
+  \assumptionid{Unrelated-mates}, which would mean that mates are unrelated ... However, we'll be
+  more thorough and instead establish that random mating approximately results in
+  \assumptionid{Unrelated-mates}", and A23 states `\E[f_{ik}] = \frac{1}{2 N_e} > 0`, which
+  contradicts A18. Either A18 (and probably A19) was meant to be scoped to
+  `sec:ibd-well-behaved`, or A23 is the justification of A18 and A18 should be an
+  approximation. A verification report must pick one; under the literal rule, every check after
+  L1192 tests both an exact-zero and a `1/(2N_e)` claim about the same quantity.
+- **C2. "Breaks" is not "revokes".** Section 3 says AM "breaks \assumptionid{GE-indep-across}
+  and \assumptionid{GE-joint-indep-across}" (L1584) and "breaking \assumptionid{Env-indep}"
+  (L1586) but revokes only `Random-mating` (L1470). Under the literal scope rule A3, A4, A25 stay
+  in force through Section 3, together with the boxes whose `Related` or justification ties them
+  to random mating and that Section 3 never mentions: A23 (justification cites the revoked A21),
+  A28 (`Related`: "no assortative mating"; prose L1282 says non-random mating violates it), A30
+  (justification "under random mating", L1341), A31, A32. Results derived under them (all of
+  Section 2) are not re-derived for AM. The checker needs a rule: treat "breaks" as an implicit
+  revocation, or report these as in force and expect them to fail under AM.
+- **C3. `Constant-freq` vs a finite `N_e`.** A12's `Related` says "no drift (i.e., infinite
+  population size)", while A22 defines a finite `N_e` and A23 uses it. As stated, A12 is about
+  `\E[G^{(u)}_{ik}]`, which neutral drift leaves unchanged; realized frequencies still drift and
+  heterozygosity falls. The two readings give different checks (Part 5, V1-V2); the document's
+  own to-do list (L176-L179) flags this.
+- **C4. `Outbred-founders` cited for a stronger claim.** L762: "we use centered alleles, $x$, and
+  treat each founder allele as having its own independent effect that is completely uncorrelated
+  with every other founder allele (\assumptionid{Outbred-founders})". A17 says founder alleles
+  are not IBD; it says nothing about allele **states** being uncorrelated (implicit I3), which
+  fails for structured founders, founders with LD (`Copying`), or founders drawn from an AM
+  equilibrium.
+- **C5. Two operational meanings of `\VAo`.** `eq:additive-variance` defines `V_A` as the
+  realized variance of `g` (S31); `tab:am-pair-within` and L1661 use `\VAo = \sum_k 2 p_k q_k
+  \beta_k^2` (the genic variance); A30 uses `V_A \approx M\sigma_\beta^2`. They agree only under
+  I2 (Hardy-Weinberg and linkage equilibrium at `t = 0`) and A30. psgs reports both
+  (`Truth.var_A`, `Truth.genic`), so the checker must be told which is meant where.
+- **C6. Genetic degree.** `eq:genetic-degree` defines `\ddeg` as a path length under a
+  well-behaved pedigree (integer); Appendix A (L1802) and `fig:fractional-degree` use
+  `-\log_2 \widehat\pi_{ij}` for any pedigree (non-integer, 1.42 in the figure). Consistent
+  when A18-A19 hold; the general definition is the appendix's.
+- **C7. Typos and naming found while reading** (reported, not edited): L1461 writes
+  `$\ddeg \in Pinfo$` (missing backslash, renders "Pinfo" as italic letters); L1464 places
+  `\bbeta \in \Binfo` while the style guide (L150) and RESTRUCTURE.md say parameters are not
+  information; `\Binfo` is "functional" at L348 and "biological" at L403 and L1070.
+
+### 2.4 Implicit assumptions and unboxed approximations
+
+The derivations use the following without a box. Each is a candidate for a box (the user's
+call) and, either way, a check the verifier needs.
+
+| ID | Claim the text relies on (verbatim where it exists) | Where | Used by | Type and check |
+|---|---|---|---|---|
+| I1 | Which randomness an `\E[\cdot]` averages over: "while effect sizes and functional properties are fixed, they will often be treated as if they are random variables. The randomness we're modeling is driven by our uncertainty in distinguishing individual variants." `V_A` is `\Var[g_i \mid \Ginfo, \bbeta]`, "of a random individual $i$ from the population". | L371-L374, L377-L381 | every moment in the document | decision (Part 5, V5): over individuals of one population, over sites, or over replicate populations |
+| I2 | The base generation is in Hardy-Weinberg and linkage equilibrium: `tab:am-pair-within` has `\Var[x_{ik}] = 2p_kq_k` and zero cross-variant covariance, because "the mates are themselves the offspring of random mating" | L1548 | `tab:am-pair-within`, `tab:am-pair-between`, `\VAo` as genic | S (`founders.Independent`, unlinked map, random-mating burn-in) then D: base-generation `D_{k/k}` and off-diagonal `D_{kl}`, `D_{k/l}` against 0 |
+| I3 | Founder alleles have uncorrelated states (L762, see C4); `eq:ibd-founder` divides by `p_k q_k` | L762, L784 | `eq:ibd-founder`, `eq:allele-kinship`, `tab:ibd-one-gen` | S: unstructured `Independent` founders, one deme |
+| I4 | Non-IBD allele pairs have zero expected cross-product: "\assumptionid{Random-mating} ensures that the individuals along those non-overlapping transmission chains are chosen roughly at random from the population, meaning the alleles transmitted along each chain are uncorrelated. Therefore, without knowledge of genotypes, non-IBD allele pairs have an expected cross-product of $0$." (v1 boxed this as `Non-IBD-indep`) | L1382-L1384 | `eq:allele-cross-ibd`, `eq:grm-kinship`, `eq:cov-kinship`, `eq:cov-degree` | D: mean `x^{(u)}_{ik} x^{(v)}_{jk}` over allele pairs with `\Theta^{(uv)}_{ijk} = 0`, per relative class, against 0 |
+| I5 | Under AM all cross-mate covariance passes through the phenotype: "any other correlations between mates' values emerge from their association with the phenotype"; "every chain between a variable $w_m$ of one mate and a variable $z_p$ of the other crosses the co-path edge once" | L1478, L1549 | `eq:leg-rule`, `tab:am-pair-between`, `eq:rhog-t` | D: the cross-mate covariance matrix of (alleles, `g`, `e`, `y`) is rank one, `\Cov[w_m, y_m] \Cov[y_p, z_p] \rho_y / V_Y` (psgw `simulation/pair_structure.py` did this for v1) |
+| I6 | Mothers and fathers are exchangeable: "Since mothers and fathers are exchangeable under \assumptionid{Primary-AM}, swapping $m$ and $p$ does not change the covariance" | L1603 | `eq:D-nongametic`, `eq:x-from-D`, `eq:gamma-from-D` | D: `\Cov[x^{(m)}_{ik}, x^{(p)}_{il}]` vs `\Cov[x^{(p)}_{ik}, x^{(m)}_{il}]`; sex-specific means and variances of `y` among mates. psgs's mechanism is asymmetric (females ranked by the index, males by `r` x index + noise) |
+| I7 | `\rho_y` is fixed across generations: "$\rho_y$ does not change across generations as the \assumptionid{Primary-AM} assumption must hold for a fixed strength" | L1500 | all `(t)` results | S (same `r` every run) then D (realized `\rho_y` per generation) |
+| I8 | `V_E` is generation-invariant (no `(t)` on `V_E`; `\VYt = \VAt + V_E`) | L1664, macros.sty L77 | `eq:hsq-t` | S (`Noise(var=...)`, no environmental component that depends on genetics or parents) then D (`V_E` per generation) |
+| I9 | The population mean genetic value is near zero: "the following approximation assumes that the population's mean genetic value, $\E[g_i \mid \bX, \bbeta]$, is approximately zero. Because we assume \assumptionid{Large-Ne}, realized allele frequencies are close enough to their expectation" | L1335-L1336 | `eq:additive-variance-effects` | unboxed approximation; D + Sens: per-generation mean of `A_total` against 0 (psgs centers on `p0`, so it measures drift) |
+| I10 | "for $M$ genotyped variants, which include all causal variants for the trait of interest" | L1227 | Section 2.2-2.4 | S: the analyzed site set contains every causal site |
+| I11 | The AM process starts at `t = 0` from a randomly mating population | L1498 | Section 3 | S: `pop.run(n_rm)` then `pop.run(n, mating=Mating(assortment=...))` |
+| I12 | "For clarity, we temporarily assume there are only two variants in the genome." (lifted at L1578: "We also generalize from two variants to $M$ variants") | L1510-L1578 | `fig:am-pair`, two tables | S, scoped; the only explicitly temporary assumption |
+| I13 | `\widehat\Theta` stands in for the realized value: "We treat this expected IBD state as an estimate of the realized variant-specific IBD state." | L793 | Section 1.6.4 on | no check needed; affects what "given the pedigree" means in Part 3 |
+
+Unboxed `\approx` steps (each inherits the boxes it cites): `eq:var-x` last line (A23);
+L1211 `\Var[\tilde{x}_{ik}] \approx 1` (A23); `eq:additive-variance-effects` third line (I9)
+and last line (`eq:var-x`, A29); `eq:cov-geno-va` last line (A30); `eq:cov-grm` (A30);
+`eq:cov-kinship` third line and `eq:cov-degree` third line (inherit `eq:cov-grm`).
+
+Part 2 counts: 34 boxes (31 assumptions, 3 approximations), 2 explicit end-of-scope events,
+7 conflicts (C1-C7), 13 implicit assumptions (I1-I13), 8 unboxed `\approx` steps.
