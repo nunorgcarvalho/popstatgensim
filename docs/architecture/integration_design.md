@@ -1588,8 +1588,11 @@ are applied. The types come from `for`: **sampled units** are individuals and pa
   coefficients within each replicate, weighting each site by its number of units times the
   variance of the regressor there (which reproduces the pooled slope up to the per-site
   intercepts); the combined coefficients are judged once, never site by site, since thousands
-  of labels judged separately can reach no verdict. A claim whose regressor has no spread
-  within any site waits for the pooled request and reports that. Origin labels (at most four)
+  of labels judged separately can reach no verdict. A regressor made only of site-level
+  symbols is fitted across sites, on the per-site means of the response. A regressor that
+  reads both people and sites asks for both sets of requests, and the judge uses the
+  within-site fit where the regressor has spread within sites and the across-site fit (site
+  means on site means) where it has none, saying which. Origin labels (at most four)
   and generations stay labels.
 - A conditional variance of a centered symbol is the conditional mean of its square:
   `\Var[a \mid b] = c` is lowered as `\E[a^2 \mid b] = c`; of a symbol that is not centered
@@ -1659,7 +1662,12 @@ replicates):
   error that number over the square root of twice the draws less one: the claim holds when it
   is credibly below the tolerance, and is violated when credibly above. A leaf that does not
   change with the draw (a spec parameter, a quantity of the genotypes at level `traits`) is
-  read once per population.
+  read once per population. This form applies only when the claim compares a quantity with a
+  moment of that same quantity. Any other leaf outside the operators that changes with the
+  draw is replaced by its mean over the draws, and the result says so. A parameter of the
+  distribution that is drawn from (the kurtosis of the effect sizes in the `Many-variants`
+  justification) is neither: it is the distribution's own value, bound to the spec and read
+  once, not the value realized in a draw.
 - **A unit-level argument** (`\E[g_i g_j \mid \bX]`, one value per pair): the mean over draws
   for each pair cannot be formed, because unit-level values never leave a draw. It is not
   needed: the other side is fixed across the draws, a regression coefficient is linear in the
