@@ -6,7 +6,7 @@ genotypes were dropped, and a ``redraw`` the study declares must be possible. Th
 
 * **the measurements**: a request that reads genomes (`quantities.reads`: genotypes, haplotypes,
   transmission records, origins) needs the generations it is evaluated at, and their parents'
-  generation when it reads the parents too; a record (GRM, summary statistics, ...) needs the
+  generation when it reads the parents too; a record (GRM, summary statistics, ...) or a bundle export needs the
   generations of its cohort;
 * **``redraw: [traits]``**: the traits that leave the population node are computed afterwards
   from the stored alleles, at the generations where they are measured (a request that reads trait
@@ -89,7 +89,7 @@ def _measured(m: Mapping, cohorts: Mapping, n_gen: int) -> set[int]:
 def needed_generations(study: Mapping, redrawn: Iterable[Trait] = ()) -> dict[str, Any]:
     """The generations whose genotypes the study needs, and why.
 
-    ``study`` has ``population``, ``cohorts``, ``records`` and ``measurements`` (complete or not,
+    ``study`` has ``population``, ``cohorts``, ``records``, ``exports`` and ``measurements`` (complete or not,
     with canonical quantities); ``redrawn`` are the traits that will be computed after the run
     (those the ``traits`` node adds, when the study redraws traits). Returns ``{"generations":
     sorted list, "measured": sorted list of the generations where trait values are read}``.
@@ -113,6 +113,12 @@ def needed_generations(study: Mapping, redrawn: Iterable[Trait] = ()) -> dict[st
     for rec in (study.get("records") or {}).values():
         c = (rec.get("on") or {}).get("cohort")
         if c in cohorts:
+            gens = _cohort_generations(c, cohorts, n_gen)
+            need |= gens
+            measured |= gens
+    for e in study.get("exports") or ():
+        c = e.get("cohort") if isinstance(e, Mapping) else None
+        if c in cohorts:                   # a bundle holds the genotypes and the phenotypes
             gens = _cohort_generations(c, cohorts, n_gen)
             need |= gens
             measured |= gens
