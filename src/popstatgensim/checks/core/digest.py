@@ -51,6 +51,19 @@ def _strip(x: Any, top: bool = False) -> Any:
     return x
 
 
+def _without_titles(item: Mapping[str, Any]) -> Mapping[str, Any]:
+    """The item without the ``title`` of its sensitivity block(s): a name for people to read, which
+    changes nothing a record measured, so renaming a sweep does not make its records stale."""
+    checks = item.get("checks")
+    blocks = checks.get("sensitivity") if isinstance(checks, Mapping) else None
+    if blocks is None:
+        return item
+    plain = [{k: v for k, v in b.items() if k != "title"} if isinstance(b, Mapping) else b
+             for b in (blocks if isinstance(blocks, list) else [blocks])]
+    return {**item, "checks": {**checks, "sensitivity": plain if isinstance(blocks, list) else plain[0]}}
+
+
 def item_digest(item: Mapping[str, Any]) -> str:
-    """SHA-256 of the canonical JSON of a compiled plan item without its positions."""
-    return sha256(canonical(_strip(item, top=True)))
+    """SHA-256 of the canonical JSON of a compiled plan item without its positions (and without a
+    sweep's ``title``)."""
+    return sha256(canonical(_strip(_without_titles(item), top=True)))
