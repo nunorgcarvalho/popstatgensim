@@ -165,6 +165,18 @@ def test_by_scenario_and_counts():
     assert ass["by_scenario"] == {"a": "violated", "b": "holds", "c": "unchecked"}
 
 
+def test_design_only_keeps_the_design_verdicts_of_unjudged_scenarios_apart():
+    it = {**item("assumption"), "structural": {"a": {"verdict": "holds"}, "u1": {"verdict": "holds"},
+                                              "u2": {"verdict": "violated"}, "u3": {"verdict": "not_evaluated"},
+                                              "u4": {"verdict": "assumed"}}}
+    r = roll(it, [rec("X", "assumption", "structural", "spec", scenario="a")], [exp("a", "spec", "structural")])
+    assert r["by_scenario"] == {"a": "holds"}
+    # every design verdict is either in by_scenario or in design_only, never both, never dropped
+    assert r["design_only"] == {"u1": "holds", "u2": "violated"}
+    assert not set(r["design_only"]) & set(r["by_scenario"])
+    assert roll(item(), [rec("X")], [exp()])["design_only"] == {}
+
+
 # -- toy runs: nothing simulated counts as evidence (7.7) --------------------------------------
 
 def test_a_toy_simulation_does_not_count_but_previews():

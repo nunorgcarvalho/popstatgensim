@@ -842,7 +842,7 @@ YAML or `sync.lock`.
     "expected": [{"scenario", "method", "check"}],        # what a complete run contains
     "rollup":   {"state": "...", "preview_state": "..." | null, "evidence": ["simulation", ...],
                  "counts": {verdict: n}, "flags": [...], "stale": false | true | "unknown",
-                 "by_scenario": {scenario: status}},
+                 "by_scenario": {scenario: status}, "design_only": {scenario: verdict}},
     "records":  [ ... ]                                   # see below
    }, ...
  ],
@@ -881,7 +881,10 @@ digest equals the item's.
 profile (symbolic, exact). When the run is not evidential, `preview_state` is the same rule over
 all records, for the toy display of 7.7.
 
-For an assumption, `by_scenario` is the report's status per scenario, and `state` is `attention`
+For an assumption, `by_scenario` is the report's status per scenario where the item is judged in this
+run (4.5), and `design_only` is the design's own verdict (`structural`: `holds`, `by_construction` or
+`violated`) in every other scenario of the plan, kept apart so that a count over `by_scenario` and a
+list of design verdicts cannot disagree without saying why. `state` is `attention`
 (an unexpected violation, a conflict between design and measurement, or an error),
 `inconclusive`, `not_run` (it has measured checks and none has run), or `as_expected`.
 
