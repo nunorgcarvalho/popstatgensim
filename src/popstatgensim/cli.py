@@ -224,7 +224,10 @@ def _check_judge(args) -> int:
         print("note: the plan differs from the one the requirements were made from; studies are "
               "matched to checks by scenario and sweep name, and a request the plan no longer "
               "makes is not judged", file=sys.stderr)
-    results = eng.judge(_read_jsonl(args.measurements), studies)       # records and error lines
+    from .checks.executors import unwrap_result_row
+
+    # records and error lines, or simmgr's result rows (`simmgr export-results`) around them
+    results = eng.judge([unwrap_result_row(r) for r in _read_jsonl(args.measurements)], studies)
     if args.output in (None, "-"):
         from .checks.core.records import to_json
 
