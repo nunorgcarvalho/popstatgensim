@@ -203,6 +203,10 @@ class CheckResult:
     (``replicates - 1``; None with one replicate, where ``quantile`` is ``confidence_z`` and the
     flag ``single_replicate`` is set). ``se_within`` is the within-run standard error beside a
     replicate spread, a diagnostic that never replaces ``se``;
+    ``reverse_slope`` and ``slope_product`` are set for a ``regression`` claim whose two sides are
+    realized statistics with independent noise: the slope of the reverse regression and the product
+    of the two slopes (the mean over replicates); the flag ``attenuation_risk`` marks two slopes
+    and a product below 1, and then a ``violated`` verdict is reported ``inconclusive`` (4.3);
     ``replicates_needed`` is the replicates that would resolve an inconclusive result (the largest
     over the rows, which keep their own). A sensitivity result carries ``sweep``::
 
@@ -235,6 +239,8 @@ class CheckResult:
     quantile: float | None = None               # the Student multiplier q of the interval d ± q s
     df: int | None = None                       # its degrees of freedom (None: normal, q = z)
     se_within: Any = None                       # within-run SE, a diagnostic beside the spread
+    reverse_slope: float | None = None          # regression with noise on both sides: slope of the reverse fit
+    slope_product: float | None = None          # and the product of the two slopes (flag attenuation_risk)
     replicates: int | None = None
     replicates_needed: int | None = None
     error_scale: float | None = None
