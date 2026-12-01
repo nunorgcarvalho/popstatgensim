@@ -61,6 +61,22 @@ def _verdict_class(v: Any) -> str:
     return "v-" + (v if isinstance(v, str) and v.isidentifier() else "none")
 
 
+TICK_CHARS = 10                      # characters of an x tick label before it is cut
+
+
+def _label_text(label: Any) -> str:
+    """A tick label as plain text: a multi-part label (a list or tuple) joins its parts with ", "."""
+    if isinstance(label, (list, tuple)):
+        return ", ".join(str(x) for x in label)
+    return str(label)
+
+
+def _shorten(text: str, limit: int = TICK_CHARS) -> str:
+    """Cut ``text`` to ``limit`` characters (the last an ellipsis). Cut the plain text, then escape it:
+    cutting the escaped text can end inside an entity (``&#x27;`` -> ``&#``) and print it raw."""
+    return text if len(text) <= limit else text[:limit - 1] + "\u2026"
+
+
 def band_plot(labels: Sequence[Any], deviation: Any, se: Any, band: Any, z: Any, verdicts: Any,
               title: str = "deviation within its tolerance band") -> str:
     """Deviation per label as a point with a q-SE bar (q the interval's multiplier), over the tolerance band (shaded)."""
@@ -94,8 +110,9 @@ def band_plot(labels: Sequence[Any], deviation: Any, se: Any, band: Any, z: Any,
                            f'y1="{_p(y(d - zz * s))}" y2="{_p(y(d + zz * s))}"/>')
             out.append(f'<circle class="pt {_verdict_class(ver[i])}" cx="{_p(cx)}" cy="{_p(y(d))}" r="3.2"/>')
         if i % step == 0:
-            lab = escape(str(labels[i] if i < len(labels) else ""))[:10]
-            out.append(f'<text class="tk" x="{_p(cx)}" y="{H - 10}" text-anchor="middle">{lab}</text>')
+            full = _label_text(labels[i] if i < len(labels) else "")
+            out.append(f'<text class="tk" x="{_p(cx)}" y="{H - 10}" text-anchor="middle">'
+                       f'<title>{escape(full)}</title>{escape(_shorten(full))}</text>')
     return _svg("".join(out), title)
 
 
