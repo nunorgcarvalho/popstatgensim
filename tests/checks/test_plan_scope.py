@@ -178,7 +178,7 @@ def test_constructor_validation():
 def full_plan(conventions=None):
     p = build(conventions)
     p.scenarios["rm"] = Scenario("rm", "simulation", {"toy": {"n": 10}, "full": {"n": 1000}}, 4)
-    p.scenarios["fig"] = Scenario("fig", "pedigree")
+    p.scenarios["fig"] = Scenario("fig", "pedigree", spec={"schema": "psgs.pedigree/1", "individuals": []})
     p.symbols.append(Symbol("V_A", r"\VAt", {"t": "generation"}, {"psgs": "var(g)", "pathmgr": {"symbol": "V_A"}}, {"generation": "t"}))
     expr = {"type": "stat", "stat": "var", "args": [{"type": "sym", "id": "g"}]}
     p.claims.append(Claim("eq:var", A(1250, "label", "eq:var"), "=", expr, {"type": "num", "value": 1}, {"t": "generations"},
@@ -262,3 +262,53 @@ def test_core_imports_only_stdlib_numpy_and_siblings():
                 continue
             for t in tops:
                 assert t in stdlib or t in ("numpy", "__future__"), f"{mod.__name__} imports {t}"
+
+
+PED = {"schema": "psgs.pedigree/1", "individuals": [{"id": "a", "generation": 0}], "matings": []}
+PM = {"schema": "pathmgr.path_model/1", "family": "g_level", "stage": "unrolled",
+      "pedigree": {"scenario": "fig"}, "mating": {"copath": None}}
+
+
+def test_scenario_kinds_round_trip_and_spec_for():
+    p = Plan()
+    p.scenarios["rm"] = Scenario("rm", "simulation", {"toy": {"n": 10}, "full": {"n": 1000}}, 4)
+    p.scenarios["fig"] = Scenario("fig", "pedigree", spec=PED, description="d")
+    p.scenarios["pm"] = Scenario("pm", "path_model", spec=PM)
+    d = json.loads(p.to_json())["scenarios"]
+    assert d["fig"] == {"kind": "pedigree", "spec": PED, "description": "d"}
+    assert set(d["pm"]) == {"kind", "spec"}
+    q = Plan.from_json(p.to_json())
+    assert q.scenarios["rm"].spec_for("toy") == {"n": 10} and q.scenarios["rm"].replicates == 4
+    assert q.scenarios["fig"].spec_for("toy") == PED == q.scenarios["fig"].spec_for("full")
+    assert q.scenarios["pm"].spec_for("full") == PM
+    assert q.to_json() == p.to_json()
+    with pytest.raises(KeyError):
+        q.scenarios["rm"].spec_for("huge")
+
+
+@pytest.mark.parametrize("kind", ["pedigree", "path_model"])
+def test_exact_scenarios_reject_sizes(kind):
+    for extra in ({"profiles": {"toy": {}}}, {"replicates": 3}):
+        with pytest.raises(ValueError):
+            Scenario.from_dict("s", {"kind": kind, "spec": {}, **extra})
+    with pytest.raises(ValueError):
+        Scenario.from_dict("s", {"kind": kind})
+    with pytest.raises(ValueError):
+        Scenario("s", kind, replicates=2, spec={})
+    with pytest.raises(ValueError):
+        Scenario.from_dict("s", {"kind": "simulation", "spec": {}})
+    with pytest.raises(ValueError):
+        Scenario("s", "bogus")
+
+
+def test_structural_round_trip_and_validation():
+    st = {"fig": {"verdict": "by_construction", "because": ["x"]}, "pm": {"verdict": "assumed", "because": []}}
+    p = Plan(assumptions=[Assumption("a", A(1), structural=st, checks={"path_model": "assumed"})],
+             scenarios={"fig": Scenario("fig", "pedigree", spec=PED), "pm": Scenario("pm", "path_model", spec=PM)})
+    q = Plan.from_json(p.to_json())
+    assert q.assumption("a").structural == st and q.assumption("a").checks == {"path_model": "assumed"}
+    assert q.to_json() == p.to_json()
+    with pytest.raises(ValueError):
+        Assumption("b", A(1), structural={"fig": {"verdict": "maybe"}})
+    bad = Plan(assumptions=[Assumption("a", A(1), structural=st)])
+    assert any("structural names unknown scenario" in e for e in bad.validate())

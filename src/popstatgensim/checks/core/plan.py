@@ -22,8 +22,7 @@ Compiled plan JSON (`schema: psgs.plan/1`, binding for pathMgr and the report)
      "document": {...}, "conventions": {...}, "tolerance": {...}, "relation_sets": {...},
      "symbols": [{"id", "tex", "indices": {}, "bindings": {"psgs": ..., "pathmgr": {...},
                   "spec": ...}, "on": {}}],
-     "scenarios": {name: {"kind": "simulation" | "pedigree", "profiles": {"toy": spec,
-                   "full": spec}, "replicates": n}},
+     "scenarios": {name: <scenario>},
      "items": [...]}        # in document order
 
 Every item has "position", "section", "kind" ("claim" | "assumption"), "label" (its id), "anchor"
@@ -39,6 +38,29 @@ Assumption items add "assumption_kind" (assumption | approximation | implicit), 
 "start" (position), "ends" ({"kind": never | revoked_at | replaced_by | until, "anchor"?, "id"?,
 "position"} where "position" is the resolved end, null for never), "conditional_ends",
 "checks", "justifies", "expect" ({scenario: holds | violated}), "excluded".
+
+Scenarios have one of three kinds (`SCENARIO_KINDS`):
+    simulation   {"kind": "simulation", "profiles": {"toy": spec, "full": spec}, "replicates": n,
+                  "description"?}                       # sized: a spec per profile
+    pedigree     {"kind": "pedigree", "spec": {...}, "description"?}
+    path_model   {"kind": "path_model", "spec": {...}, "description"?}
+The two exact kinds have no sizes: validation rejects "profiles" and "replicates" on them.
+`Scenario.spec_for(profile)` returns the profile's spec for a simulation and `spec` for an exact kind.
+Both exact specs are stored opaque by this model. Their shapes:
+    pedigree spec   {"schema": "psgs.pedigree/1",
+                     "individuals": [{"id", "generation", "mother"?, "father"?}],
+                     "matings"?: [[id, id]]}
+    path_model spec {"schema": "pathmgr.path_model/1", "family": g_level | allele_motif | text,
+                     "stage": unrolled | equilibrium,
+                     "pedigree": {"relation": name} | {"scenario": name},
+                     "individuals", "generations_before",
+                     "mating": {"copath": {"on", "correlation", "hold"}} | {"copath": null},
+                     "n_variants", "n_children", "parameters", "basis", "text"}
+
+An assumption item may also carry "structural": {scenario_name: {"verdict": holds | violated |
+by_construction | assumed | not_evaluated, "because": [...]}}, written by the compiler and carried
+and round-tripped by this model. Its "checks" may include "path_model": a predicate or the string
+"assumed".
 
 Readers are lenient on unknown keys and strict on the ones above.
 """
@@ -59,7 +81,9 @@ END_KINDS = ("never", "revoked_at", "replaced_by", "until")
 RELATIONS = ("=", "≈", "!=", "<", ">")
 CLAIM_METHODS = ("simulation", "pedigree", "self", "symbolic")
 STATUSES = ("active", "todo", "skip")
-SCENARIO_KINDS = ("simulation", "pedigree")
+SCENARIO_KINDS = ("simulation", "pedigree", "path_model")
+EXACT_SCENARIO_KINDS = ("pedigree", "path_model")      # no sizes: one `spec`, no profiles or replicates
+STRUCTURAL_VERDICTS = ("holds", "violated", "by_construction", "assumed", "not_evaluated")
 
 # Section 5.6. A plan's `conventions` override these key by key.
 DEFAULT_CONVENTIONS: dict[str, str] = {
@@ -185,6 +209,7 @@ class Assumption:
     checks: dict[str, Any] = field(default_factory=dict)     # structural / derived / sensitivity
     justifies: list[str] = field(default_factory=list)
     expect: dict[str, str] = field(default_factory=dict)     # scenario -> holds | violated
+    structural: dict[str, Any] = field(default_factory=dict)  # scenario -> {"verdict", "because"}
     scope_as_of: Anchor | None = None
     section: str | None = None
     quote: str | None = None
@@ -200,6 +225,11 @@ class Assumption:
         for sc, v in self.expect.items():
             if v not in ("holds", "violated"):
                 raise ValueError(f"assumption {self.id}: expect[{sc}] must be holds or violated")
+        for sc, v in self.structural.items():
+            verdict = v.get("verdict") if isinstance(v, Mapping) else None
+            if verdict not in STRUCTURAL_VERDICTS:
+                raise ValueError(f"assumption {self.id}: structural[{sc}] verdict must be one of "
+                                 f"{STRUCTURAL_VERDICTS}")
 
     @property
     def start(self) -> float | None:
@@ -216,6 +246,7 @@ class Assumption:
             "checks": jsonable(self.checks),
             "justifies": list(self.justifies),
             "expect": dict(self.expect),
+            "structural": jsonable(self.structural),
             "excluded": self.excluded,
         })
         return d
@@ -233,6 +264,7 @@ class Assumption:
             checks=dict(d.get("checks") or {}),
             justifies=list(d.get("justifies") or []),
             expect=dict(d.get("expect") or {}),
+            structural=dict(d.get("structural") or {}),
             scope_as_of=_pos_anchor(sa),
             section=d.get("section"),
             quote=d.get("quote"),
@@ -330,28 +362,64 @@ class Claim:
 
 @dataclass
 class Scenario:
-    """A named simulation spec sheet with profiles, or a named hand-built pedigree."""
+    """A named scenario: a sized simulation (profiles), or an exact pedigree or path model (one spec)."""
 
     name: str
     kind: str = "simulation"
-    profiles: dict[str, Any] = field(default_factory=dict)   # {"toy": spec, "full": spec}
-    replicates: int = 1
+    profiles: dict[str, Any] = field(default_factory=dict)   # simulation only: {"toy": spec, "full": spec}
+    replicates: int | None = None                            # simulation only (defaults to 1)
     description: str = ""
+    spec: dict[str, Any] | None = None                       # pedigree and path_model only
 
     def __post_init__(self) -> None:
         if self.kind not in SCENARIO_KINDS:
             raise ValueError(f"scenario {self.name}: kind {self.kind!r} not in {SCENARIO_KINDS}")
+        if self.kind in EXACT_SCENARIO_KINDS:
+            if self.profiles or self.replicates is not None:
+                raise ValueError(f"scenario {self.name}: kind {self.kind!r} is exact and takes no "
+                                 "profiles or replicates")
+            if self.spec is None:
+                raise ValueError(f"scenario {self.name}: kind {self.kind!r} needs a spec")
+        else:
+            if self.spec is not None:
+                raise ValueError(f"scenario {self.name}: kind {self.kind!r} takes profiles, not a spec")
+            if self.replicates is None:
+                self.replicates = 1
+
+    @property
+    def exact(self) -> bool:
+        return self.kind in EXACT_SCENARIO_KINDS
+
+    def spec_for(self, profile: str) -> Any:
+        """The spec to run: the profile's for a simulation, `spec` for an exact kind."""
+        if self.exact:
+            return self.spec
+        if profile not in self.profiles:
+            raise KeyError(f"scenario {self.name}: no profile {profile!r}")
+        return self.profiles[profile]
 
     def to_dict(self) -> dict[str, Any]:
-        d = {"kind": self.kind, "profiles": jsonable(self.profiles), "replicates": self.replicates}
+        if self.exact:
+            d: dict[str, Any] = {"kind": self.kind, "spec": jsonable(self.spec)}
+        else:
+            d = {"kind": self.kind, "profiles": jsonable(self.profiles), "replicates": self.replicates}
         if self.description:
             d["description"] = self.description
         return d
 
     @classmethod
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> "Scenario":
-        return cls(name, d.get("kind", "simulation"), dict(d.get("profiles") or {}),
-                   d.get("replicates", 1), d.get("description", ""))
+        kind = d.get("kind", "simulation")
+        if kind in EXACT_SCENARIO_KINDS:
+            bad = [k for k in ("profiles", "replicates") if k in d]
+            if bad:
+                raise ValueError(f"scenario {name}: kind {kind!r} must not have {bad}")
+            return cls(name, kind, description=d.get("description", ""),
+                       spec=dict(_req(d, "spec", f"scenario {name}")))
+        if "spec" in d:
+            raise ValueError(f"scenario {name}: kind {kind!r} must not have 'spec'")
+        return cls(name, kind, dict(d.get("profiles") or {}), d.get("replicates", 1),
+                   d.get("description", ""))
 
 
 @dataclass
@@ -510,6 +578,9 @@ class Plan:
             for sc in a.expect:
                 if sc not in self.scenarios:
                     errs.append(f"{a.id}: expect names unknown scenario {sc!r}")
+            for sc in a.structural:
+                if sc not in self.scenarios:
+                    errs.append(f"{a.id}: structural names unknown scenario {sc!r}")
         for c in self.claims:
             for r in c.rests_on:
                 if r not in aids:
