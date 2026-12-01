@@ -1,0 +1,229 @@
+"""Record types: Estimate, Measurement, CheckResult and the Verdict vocabulary.
+
+Integration design sections 3.5 and 4.6. Every record has a plain-JSON form (`to_dict`,
+`from_dict`, `to_json`, `from_json`) that round trips exactly. Standard library and numpy only.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+from dataclasses import dataclass, field, fields
+from enum import Enum
+from typing import Any, Mapping
+
+import numpy as np
+
+MEASUREMENT_SCHEMA = "psgs.measurement/1"
+CHECK_RESULT_SCHEMA = "psgs.check_result/1"
+
+
+class Verdict(str, Enum):
+    """Outcome of a check (section 4.6)."""
+
+    HOLDS = "holds"
+    VIOLATED = "violated"
+    INCONCLUSIVE = "inconclusive"
+    BY_CONSTRUCTION = "by_construction"
+    NOT_APPLICABLE = "not_applicable"
+    NOT_RUN = "not_run"
+    ERROR = "error"
+
+
+class Method(str, Enum):
+    """How a result was obtained (section 4.6; the claim methods of 4.5 plus `spec`)."""
+
+    SPEC = "spec"
+    SIMULATION = "simulation"
+    PEDIGREE = "pedigree"
+    SELF = "self"
+    SYMBOLIC = "symbolic"
+
+
+class Diagnosis(str, Enum):
+    """What a claim's outcome says about the assumptions it rests on (section 4.5)."""
+
+    CONFIRMED = "confirmed"
+    HOLDS_DESPITE = "holds_despite"
+    EXPLAINED = "explained"
+    DISCREPANCY = "discrepancy"
+
+
+class CheckKind(str, Enum):
+    STRUCTURAL = "structural"
+    DERIVED = "derived"
+    SENSITIVITY = "sensitivity"
+
+
+class SubjectType(str, Enum):
+    CLAIM = "claim"
+    ASSUMPTION = "assumption"
+
+
+def jsonable(x: Any) -> Any:
+    """Convert numpy scalars and arrays, tuples and enums to plain JSON types, recursively.
+
+    Non-finite floats become strings ("nan", "inf", "-inf") because strict JSON has no
+    literal for them; `float()` reads them back.
+    """
+    if isinstance(x, Enum):
+        return x.value
+    if isinstance(x, np.ndarray):
+        return jsonable(x.tolist())
+    if isinstance(x, np.generic):
+        return jsonable(x.item())
+    if isinstance(x, float):
+        return x if math.isfinite(x) else str(x)
+    if isinstance(x, (str, int, bool)) or x is None:
+        return x
+    if isinstance(x, Mapping):
+        return {str(k): jsonable(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [jsonable(v) for v in x]
+    if hasattr(x, "to_dict"):
+        return x.to_dict()
+    raise TypeError(f"not JSON serializable: {type(x).__name__}")
+
+
+def check_keys(cls: type, d: Mapping[str, Any], extra: tuple[str, ...] = ()) -> None:
+    """Raise if `d` has a key that `cls` does not define (a typo must not pass silently)."""
+    allowed = {f.name for f in fields(cls)} | set(extra)
+    unknown = set(d) - allowed
+    if unknown:
+        raise ValueError(f"{cls.__name__}: unknown field(s) {sorted(unknown)}")
+
+
+def _enum(cls: type[Enum], value: Any, what: str) -> Enum:
+    try:
+        return cls(value)
+    except ValueError:
+        raise ValueError(f"{what}: {value!r} is not one of {[e.value for e in cls]}") from None
+
+
+@dataclass
+class Estimate:
+    """A statistic with its sampling uncertainty (section 3.4). Scalars or per-label lists."""
+
+    value: Any
+    se: Any = None
+    se_method: str | None = None
+    n_units: Any = None
+    n_groups: Any = None
+
+    def to_dict(self) -> dict[str, Any]:
+        return {f.name: jsonable(getattr(self, f.name)) for f in fields(self)}
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> "Estimate":
+        check_keys(cls, d)
+        return cls(**d)
+
+
+@dataclass
+class Measurement:
+    """One quantity request evaluated on one cohort (section 3.5).
+
+    `quantity` is the request in its JSON form; `value` and `se` are scalars, or lists indexed by
+    `index["labels"]`. Large values go to a sidecar file named in `sidecar`.
+    """
+
+    id: str
+    quantity: dict[str, Any]
+    value: Any
+    on: dict[str, Any] = field(default_factory=dict)
+    index: dict[str, Any] | None = None
+    se: Any = None
+    se_method: str | None = None
+    n_units: Any = None
+    n_groups: Any = None
+    sidecar: dict[str, str] | None = None
+    provenance: dict[str, Any] = field(default_factory=dict)
+    schema: str = MEASUREMENT_SCHEMA
+
+    def __post_init__(self) -> None:
+        if self.schema != MEASUREMENT_SCHEMA:
+            raise ValueError(f"unsupported measurement schema {self.schema!r}")
+
+    @property
+    def estimate(self) -> Estimate:
+        return Estimate(self.value, self.se, self.se_method, self.n_units, self.n_groups)
+
+    def to_dict(self) -> dict[str, Any]:
+        d = {"schema": self.schema}
+        d.update({f.name: jsonable(getattr(self, f.name)) for f in fields(self) if f.name != "schema"})
+        return d
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> "Measurement":
+        check_keys(cls, d)
+        return cls(**d)
+
+
+@dataclass
+class CheckResult:
+    """The result record of a check (section 4.6). pathMgr writes the same record."""
+
+    subject: dict[str, str]                     # {"type": "claim" | "assumption", "id": ...}
+    check: CheckKind
+    method: Method
+    verdict: Verdict
+    scenario: str | None = None
+    profile: str | None = None
+    flags: list[str] = field(default_factory=list)
+    diagnosis: Diagnosis | None = None
+    lhs: Any = None
+    rhs: Any = None
+    deviation: Any = None
+    se: Any = None
+    z: Any = None
+    tolerance: dict[str, Any] | None = None
+    confidence_z: float | None = None
+    replicates: int | None = None
+    in_force: list[str] = field(default_factory=list)
+    rests_on: dict[str, str] = field(default_factory=dict)   # assumption id -> its verdict string
+    table: list[Any] = field(default_factory=list)
+    figure: dict[str, Any] | None = None
+    messages: list[str] = field(default_factory=list)
+    reason: str | None = None                   # required with `not_applicable`
+    provenance: dict[str, Any] = field(default_factory=dict)
+    schema: str = CHECK_RESULT_SCHEMA
+
+    def __post_init__(self) -> None:
+        if self.schema != CHECK_RESULT_SCHEMA:
+            raise ValueError(f"unsupported check result schema {self.schema!r}")
+        self.check = _enum(CheckKind, self.check, "check")
+        self.method = _enum(Method, self.method, "method")
+        self.verdict = _enum(Verdict, self.verdict, "verdict")
+        if self.diagnosis is not None:
+            self.diagnosis = _enum(Diagnosis, self.diagnosis, "diagnosis")
+        st = self.subject.get("type")
+        if st not in {e.value for e in SubjectType} or not self.subject.get("id"):
+            raise ValueError(f"subject must be {{'type': claim|assumption, 'id': ...}}, got {self.subject!r}")
+        if self.verdict is Verdict.NOT_APPLICABLE and not self.reason:
+            raise ValueError("a not_applicable result needs a reason")
+
+    def to_dict(self) -> dict[str, Any]:
+        d = {"schema": self.schema}
+        d.update({f.name: jsonable(getattr(self, f.name)) for f in fields(self) if f.name != "schema"})
+        return d
+
+    @classmethod
+    def from_dict(cls, d: Mapping[str, Any]) -> "CheckResult":
+        check_keys(cls, d)
+        return cls(**d)
+
+
+def to_json(record: Any, **kwargs: Any) -> str:
+    """Serialize any record (or list of records) to a JSON string."""
+    return json.dumps(jsonable(record), allow_nan=False, **kwargs)
+
+
+def from_json(text: str) -> Measurement | CheckResult:
+    """Read one record, choosing the type from its `schema` field."""
+    d = json.loads(text)
+    schema = d.get("schema")
+    if schema == MEASUREMENT_SCHEMA:
+        return Measurement.from_dict(d)
+    if schema == CHECK_RESULT_SCHEMA:
+        return CheckResult.from_dict(d)
+    raise ValueError(f"unknown record schema {schema!r}")
