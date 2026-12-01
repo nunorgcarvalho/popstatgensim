@@ -727,3 +727,15 @@ def test_replicates_may_be_given_per_profile():
         Scenario.from_dict("sc", {**sc, "replicates": {"toy": 2}})
     with pytest.raises(ValueError, match="of profile full"):
         Scenario.from_dict("sc", {**sc, "replicates": {"toy": 2, "full": {"population": 0}}})
+
+
+def test_a_statistic_as_written_in_a_lowered_claim_reads_the_generation_letter_of_on():
+    """R90's form: `var(g_perp)` written as text, `on: {generation: t+1}`, against a site sum per t."""
+    c = claim("r90", 1, ex.Stat("var", (ex.Sym("g_perp"),), (), ()),
+              ssum("k", mul(ex.Op("pow", (S("beta"), num(2))), S("D", t="t"))),
+              for_={"t": "generations"}, options={"on": {"generation": "t+1"}})
+    eng = E.Engine(plan([c]), "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None
+    lf = chk.leaves["var(g_perp)"]
+    assert lf.on == {"generation": "each"} and lf.dims == {"generation": "t"} and lf.shift == {"t": 1}

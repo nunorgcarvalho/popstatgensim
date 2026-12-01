@@ -328,3 +328,32 @@ def test_display_markup_is_dropped():
     chain = parse_chain(src, TABLE)
     assert [to_text(s) for s in chain.sides] == ["V_E", "var(e[i=i])", "var(e[i=i])"]
     assert chain.qualifier is None
+
+
+# -- translation-update findings (design 5.8): site letters and whole-term sum templates --------------
+
+SMALL = [
+    {"tex": "p_{k}", "id": "p", "indices": {"k": "site"}},
+    {"tex": "q_{k}", "id": "q", "indices": {"k": "site"}},
+    {"tex": "\\beta_{k}", "id": "beta", "indices": {"k": "site"}},
+    {"tex": "y_{j}", "id": "y", "indices": {"j": "individual"}},
+    {"tex": "D^{(t)}_{k/l}", "id": "D", "indices": {"t": "generation", "k": "site", "l": "site"}},
+    {"tex": "\\sum_{l} \\beta_l\\,D^{(t)}_{k/l}", "id": "Dbeta", "indices": {"t": "generation", "k": "site"}},
+]
+
+
+def test_a_letter_in_a_site_slot_is_a_site_whatever_it_is_elsewhere():
+    """`j` is an individual placeholder of another template; in `p_j` it fills a site slot."""
+    table = SymbolTable(SMALL)
+    tree = parse_latex(r"\sum_j 2 p_j q_j", table)
+    assert to_text(tree) == "sum_over(j, 2*p[k=j]*q[k=j]; over=site)"
+    assert to_text(parse_latex(r"y_j", table)) == "y[j=j]"
+
+
+def test_a_whole_term_template_with_a_sum_matches_inside_a_display():
+    table = SymbolTable(SMALL)
+    assert to_text(parse_latex(r"\sum_{l} \beta_l\,D^{(t+1)}_{k/l}", table)) == "Dbeta[t=t+1, k=k]"
+    tree = parse_latex(r"\tfrac12 \sum_{l} \beta_l\,D^{(t)}_{k/l} + \beta_k", table)
+    assert "Dbeta[t=t, k=k]" in to_text(tree) and "sum_over" not in to_text(tree)
+    # a sum written otherwise is parsed as a sum
+    assert to_text(parse_latex(r"\sum_{j} \beta_j\,D^{(t)}_{k/j}", table)).startswith("sum_over(j,")

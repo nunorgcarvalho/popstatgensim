@@ -1030,14 +1030,21 @@ class Engine:
         measured at every generation, as the dimension that letter names, with the offset as a
         shift of the labels. For a lowered claim, a leaf with no generation of its own is measured
         at every generation when ``for`` has one generation letter. Returns ``(on, dims, shift)``."""
-        on: dict = {}
-        dims: dict = {}
-        shift: dict = {}
         own = (chk.options.get("on_symbol") or {}).get(sym.id)
         base = dict(own) if own else dict(sym.on or {})
         if not own:
             for k, v in (chk.options.get("on") or {}).items():
                 base.setdefault(k, v)
+        return self._resolve_on(base, chk)
+
+    def _resolve_on(self, base: Mapping, chk: Check) -> tuple[dict, dict, dict]:
+        """``(on, dims, shift)`` of an ``on`` as written: a generation letter (``t``, or ``t+1``) is
+        every generation, the dimension that letter names, with the offset as a shift of the
+        labels; for a lowered claim, no generation is every generation of its one generation
+        letter."""
+        on: dict = {}
+        dims: dict = {}
+        shift: dict = {}
         for k, v in base.items():
             m = _OFFSET.match(v) if isinstance(v, str) else None
             if k == "generation" and isinstance(v, str) and _LETTER.match(v):
@@ -1058,6 +1065,9 @@ class Engine:
 
     def _leaf(self, node: ex.Node, chk: Check) -> Leaf:
         if isinstance(node, (ex.Stat, ex.Call)):
+            if chk.form is not None:           # a lowered claim reads a generation letter in `on`
+                on, dims, shift = self._resolve_on(chk.options.get("on") or {}, chk)
+                return self._stat_leaf(node, chk, on, dims, shift=shift)
             return self._stat_leaf(node, chk, dict(chk.options.get("on") or {}), {})
         if not isinstance(node, ex.Sym):
             raise EngineError(f"not a leaf: {node!r}")
