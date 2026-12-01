@@ -375,15 +375,17 @@ class Cohort:
     @overload
     def gwas(self, trait: str, *, component: str | None = None,
              design: Literal["population", "sib_difference"] = "population", covariates=None,
-             pcs: int = 0, sites=None, block_size: int | None = None) -> "SumStats": ...
+             pcs: int = 0, sites=None, block_size: int | None = None,
+             backend: str = "falconer", n_threads: int = 1) -> "SumStats": ...
 
     @overload
     def gwas(self, trait: str, *, component: str | None = None, design: Literal["trio"],
-             covariates=None, pcs: int = 0, sites=None,
-             block_size: int | None = None) -> "TrioSumStats": ...
+             covariates=None, pcs: int = 0, sites=None, block_size: int | None = None,
+             backend: str = "falconer", n_threads: int = 1) -> "TrioSumStats": ...
 
     def gwas(self, trait: str, *, component: str | None = None, design: str = "population",
-             covariates=None, pcs: int = 0, sites=None, block_size: int | None = None):
+             covariates=None, pcs: int = 0, sites=None, block_size: int | None = None,
+             backend: str = "falconer", n_threads: int = 1):
         """Per-site association of a trait (`cohort.gwas`), with the family design filled in.
 
         Parameters
@@ -396,6 +398,12 @@ class Cohort:
             parents' genotypes.
         covariates, pcs : see `design`
         sites : global site indices, optional (default all)
+        block_size : sites per block of the native backend
+        backend : {"falconer", "native", "auto"}
+            Falconer's kernel on the packed genotypes (default; Falconer is optional and a
+            missing install raises `OptionalDependencyError`), the numpy reference, or Falconer
+            when installed and numpy otherwise. Same results to about 1e-13.
+        n_threads : threads of Falconer's kernel
         """
         from .gwas import gwas
 
@@ -408,11 +416,13 @@ class Cohort:
             X = kept.design(covariates, pcs=pcs)
             return gwas(kept.view(sites), kept.phenotype(trait, component), covariates=X,
                         design="trio", mother=GenotypeView(store, mo, sites),
-                        father=GenotypeView(store, fa, sites), trait=label, block_size=block_size)
+                        father=GenotypeView(store, fa, sites), trait=label, block_size=block_size,
+                        backend=backend, n_threads=n_threads)
         X = self.design(covariates, pcs=pcs)
         family = self.family("sibship") if design == "sib_difference" else None
         return gwas(self.view(sites), self.phenotype(trait, component), covariates=X,
-                    design=design, family=family, trait=label, block_size=block_size)
+                    design=design, family=family, trait=label, block_size=block_size,
+                    backend=backend, n_threads=n_threads)
 
     def ld_scores(self, *, window_cm: float = 1.0, annot=None, annot_names=None,
                   backend: str = "auto", n_threads: int = 1, sites=None,

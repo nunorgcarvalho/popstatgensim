@@ -761,7 +761,7 @@ Analysis functions take a `GenotypeView` (or a cohort) and return plain records:
 
 ```python
 grm(view, *, alpha=-1.0, loco=False, dtype=np.float64) -> GRM            # K = X Xᵀ / m (alpha = −1), (n, n)
-gwas(view, y, *, covariates=None, design="population") -> SumStats       # designs: "population", "sib_difference", "trio"
+gwas(view, y, *, covariates=None, design="population", backend="falconer") -> SumStats   # designs: "population", "sib_difference", "trio"
 ld_scores(view, *, window_cm=1.0, annot=None) -> LDScores                # unbiased r² sums in a cM window
 ld_blocks(view, *, block_cm=1.0 | boundaries=...) -> LDBlocks            # dense within-block correlation matrices
 pca(view, k=10, method="auto") -> PCAResult
@@ -791,7 +791,10 @@ pedigree kinship matrix, tracing kinship only `ceil((1 - log2 max_kinship) / 2)`
 the cohort (`None` for exact). `with_parents()` keeps members whose two parents still have
 genotypes. `gwas(trait, component=None, design=..., covariates=None, pcs=0, sites=None)`:
 `"sib_difference"` gets full-sibship labels from the pedigree, `"trio"` the members with parents
-and their parents' views. `ld_scores(..., backend="auto"|"falconer"|"native")` routes to
+and their parents' views. `gwas(..., backend="falconer"|"native"|"auto")` runs Falconer's kernel on
+the packed genotypes by default (a trio analysis packs each distinct individual once; Falconer
+is optional, so a missing install raises `OptionalDependencyError`) and keeps the numpy pass as
+the reference (`"native"`); the two agree to about 1e-13. `ld_scores(..., backend="auto"|"falconer"|"native")` routes to
 Falconer when installed, else to the native streaming implementation, and returns the same record
 either way, in Falconer's (LDSC's) convention: sites without a score (monomorphic) are left out
 and `m_common` counts MAF > 5% computed as Falconer does (the native `cohort.ld_scores` function

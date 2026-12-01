@@ -160,6 +160,34 @@ def test_gwas_designs_forward_with_family_information(pop):
         pop.cohort(generation=0).gwas("edu", design="trio")
 
 
+def _records(r):
+    return [r.direct, r.parental] if hasattr(r, "parental") else [r]
+
+
+@pytest.mark.skipif(not falconer_available(), reason="Falconer is not installed")
+@pytest.mark.parametrize("generations", [None, [-2, -1]])
+@pytest.mark.parametrize("design", ["population", "sib_difference", "trio"])
+def test_gwas_backends_agree(pop, design, generations):
+    """The default (Falconer) and the native backend give the same record. With two generations
+    in the cohort, the parents of the offspring are rows of the cohort themselves."""
+    c = pop.cohort() if generations is None else pop.cohort(generations=generations)
+    a = c.gwas("edu", design=design, covariates="deme", backend="native")
+    b = c.gwas("edu", design=design, covariates="deme")
+    d = c.gwas("edu", design=design, covariates="deme", backend="auto", n_threads=2)
+    assert type(a) is type(b) is type(d)
+    for other in (b, d):
+        for u, w in zip(_records(a), _records(other)):
+            np.testing.assert_array_equal(np.isnan(u.beta), np.isnan(w.beta))
+            np.testing.assert_allclose(u.beta, w.beta, rtol=1e-9, atol=1e-12, equal_nan=True)
+            np.testing.assert_allclose(u.se, w.se, rtol=1e-9, atol=1e-12, equal_nan=True)
+            np.testing.assert_allclose(u.freq, w.freq, rtol=1e-12)
+            np.testing.assert_array_equal(u.n, w.n)
+            assert u.design == w.design and u.trait == w.trait
+            np.testing.assert_array_equal(u.site, w.site)
+    if design == "trio":
+        np.testing.assert_allclose(a.cov, b.cov, rtol=1e-9, atol=1e-14, equal_nan=True)
+
+
 def test_rdr_grms_against_a_dense_reference():
     pop = small_population(n=60, sites=300, demes=1, generations=1)
     c = pop.cohort()

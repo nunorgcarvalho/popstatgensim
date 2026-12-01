@@ -59,8 +59,10 @@ pip install -e .
 pip install -e "<popstatgensim>[estimators]"   # pandas, h5py
 ```
 
-Everything else works without Falconer. `ld_scores` falls back to a native implementation, and
-the estimators raise `OptionalDependencyError` with this instruction. Cap threads on shared
+Everything else works without Falconer. `ld_scores` falls back to a native implementation when
+asked (`backend="auto"` or `"native"`), `gwas` likewise (it runs Falconer's kernel by default,
+`backend="native"` is the numpy reference), and the estimators and the default backends raise
+`OptionalDependencyError` with this instruction. Cap threads on shared
 machines with `NUMBA_NUM_THREADS`, `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS`.
 
 ## Example

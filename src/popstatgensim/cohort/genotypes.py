@@ -368,18 +368,27 @@ class GenotypeView:
         Allele ``"A"`` (the counted allele) is A1: dosage 2 -> ``00``, 1 -> ``10``, 0 -> ``11``;
         individual ``i`` of a site occupies bits ``2*(i % 4)`` and ``2*(i % 4)+1`` of byte
         ``i // 4``; padding individuals in the last byte are ``00``. There are no missing calls.
-        Prepend ``b"\\x6c\\x1b\\x01"`` to write a .bed file. Built by streaming over site blocks.
+        Prepend ``b"\\x6c\\x1b\\x01"`` to write a .bed file. Built by streaming over site blocks
+        (``block_size`` sites, default 256, small enough for the working arrays to stay in cache):
+        each block is coded and packed along the individuals while still ``(n, w)``, and only the
+        four-times smaller packed block is transposed.
         """
         n, m = self.n, self.m
         nb = (n + 3) // 4
         out = np.empty((m, nb), dtype=np.uint8)
-        w = default_block_size(n, 2) if block_size is None else int(block_size)
+        w = 256 if block_size is None else int(block_size)
         for a in range(0, m, w):
             b = min(m, a + w)
-            code = np.zeros((b - a, 4 * nb), dtype=np.uint8)
-            code[:, :n] = _BED_CODE[self._decode(a, b).T]
-            out[a:b] = (code[:, 0::4] | (code[:, 1::4] << 2) | (code[:, 2::4] << 4)
-                        | (code[:, 3::4] << 6))
+            x = self._decode(a, b)
+            code = np.zeros((4 * nb, b - a), dtype=np.uint8)
+            c = code[:n]
+            np.bitwise_xor(x, 3, out=c)              # 0, 1, 2 -> 3, 2, 1 ...
+            c -= x == 2                              # ... and 2 -> 0 (the .bed code of A1 A1)
+            c = code.reshape(nb, 4, b - a)
+            p = c[:, 0] | (c[:, 1] << 2)
+            p |= c[:, 2] << 4
+            p |= c[:, 3] << 6
+            out[a:b] = p.T
         return out
 
 
