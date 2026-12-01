@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 from popstatgensim.checks.core import expr as E
-from popstatgensim.checks.core.expr import (Call, ExprError, Labeled, Num, Op, Stat, Sum, Sym,
+from popstatgensim.checks.core.expr import (Call, ExprError, Labeled, Num, Op, Stat, Sym,
                                             evaluate, from_json, parse, to_json, to_text)
 
 CORE = Path(E.__file__).parent
