@@ -508,6 +508,27 @@ def test_an_ensemble_mean_averages_the_draws_and_populations_are_the_replicates(
     assert result(res, "en").verdict.value == "violated"
 
 
+def test_an_ensemble_whose_draws_are_identical_is_an_error():
+    # backstop (design 2.3): whatever the cause, a draw-level leaf with exactly zero spread across
+    # the draws of a population says nothing about the claim
+    p = ensemble_plan(stat("mean", S("V_A")), num(0.5), {"population": 3, "traits": 4})
+
+    def world(spread):
+        def fn(text, on, spec, rng):
+            d = (spec.get("draws") or {}).get("traits", 0)
+            if text == "var(g)":
+                return {"value": 0.5 + spread * d, "se": 0.01, "se_method": "analytic"}
+            return {"value": 0.5, "se": 0.0, "se_method": "exact"}
+        return fn
+
+    _, res, _ = run(p, world(0.0))
+    rec = result(res, "en")
+    assert rec.verdict.value == "error"
+    assert "identical (zero spread" in " ".join(rec.messages)
+    _, res, _ = run(p, world(1e-12))                    # any spread at all is not this error
+    assert result(res, "en").verdict.value != "error"
+
+
 def test_an_ensemble_variance_from_one_population_is_inconclusive():
     p = ensemble_plan(stat("var", S("V_A")), num(0.5), {"population": 1, "traits": 3})
     _, res, _ = run(p, lambda text, on, spec, rng: {"value": 0.5, "se": 0.01, "se_method": "analytic"})

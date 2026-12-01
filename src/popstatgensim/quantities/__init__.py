@@ -27,13 +27,13 @@ enumerate the parents of origin ``m`` and ``p``) and `names` (``reserved_name``)
 
 from . import bundles, estimators, origins, pedigree_vars, site, transmission
 from .context import QuantityContext
-from .evaluate import evaluate, measure, needs, reads, values
+from .evaluate import evaluate, measure, needs, reads, trait_reads, values
 from .grammar import STATISTICS, canonical, format, parse
 from .names import is_reserved_name, reserved_name
 from .registry import FUNCTIONS, quantity
 from .variables import VARIABLES, variable, variable_names
 
-__all__ = ["QuantityContext", "evaluate", "measure", "needs", "reads", "values", "parse", "format",
+__all__ = ["QuantityContext", "evaluate", "measure", "needs", "reads", "trait_reads", "values", "parse", "format",
            "canonical", "STATISTICS", "FUNCTIONS", "VARIABLES", "quantity", "variable", "variable_names",
            "bundles", "estimators", "origins", "pedigree_vars", "site", "transmission",
            "is_reserved_name", "reserved_name"]

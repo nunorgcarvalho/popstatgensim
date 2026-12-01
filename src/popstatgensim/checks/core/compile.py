@@ -2034,11 +2034,14 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
                  complete: Callable[[dict], dict] | None = None,
                  structural: Evaluator | None = None, path_model: Evaluator | None = None,
                  lower: Callable[[Plan, Claim, Any], Any] | None = None,
+                 claim_traits: Callable[[Plan, Claim, Any], Iterable[str]] | None = None,
                  commit: str | None = None, dimensionless: Iterable[str] = ()) -> dict[str, Any]:
     """Compile a translation and its document into the plan JSON (``psgs.plan/1``).
 
     ``complete``, ``structural`` and ``path_model`` are the functions of the module docstring;
-    ``commit`` is the document's commit, recorded in ``document``. Raises :class:`CompileError`
+    ``claim_traits(plan, claim, spec)`` names the traits a claim reads in a complete spec (for the
+    check of a claim at replicate level ``traits``); ``commit`` is the document's commit, recorded
+    in ``document``. Raises :class:`CompileError`
     (with the sync report in ``.report``) when the report has an error.
     """
     an = analyze(translation, tex, dimensionless)
@@ -2067,11 +2070,11 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
         if built is not None:
             scenarios[name] = built
 
-    _check_redraw_scenarios(an.claims, expanded, scenarios, complete, c)
     plan = Plan(assumptions=an.assumptions, claims=an.claims, scenarios=scenarios,
                 symbols=_plan_symbols(translation, an.tool_defs), conventions=translation.conventions,
                 tolerance=dict(translation.document.get("tolerance") or {}),
                 relation_sets=relation_sets)
+    _check_redraw_scenarios(plan, expanded, complete, claim_traits, c)
     if lower is not None:
         _validate_lowering(plan, scenarios, lower, c)
     report = SyncReport(_in_document_order(c.findings), an.coverage)
@@ -2113,24 +2116,42 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
     return d
 
 
-def _check_redraw_scenarios(claims, raw: Mapping[str, Mapping[str, Any]], built: Mapping[str, Scenario],
-                            complete: Callable[[dict], dict], c: "_Collector") -> None:
+def _check_redraw_scenarios(plan: Plan, raw: Mapping[str, Mapping[str, Any]],
+                            complete: Callable[[dict], dict],
+                            claim_traits: Callable[[Plan, Claim, Any], Iterable[str]] | None,
+                            c: "_Collector") -> None:
     """A claim whose ``replicate_level`` is ``traits`` redraws the effects on fixed genomes, which
-    the engine asks of the tool as ``redraw: [traits]``: a scenario whose trait drives mating or
-    fertility (or whose effects are correlated with one that does) cannot give that, so the claim
-    is refused here with the tool's explanation instead of failing when it runs (design 2.3)."""
-    for cl in claims:
+    the engine asks of the tool as ``redraw: [traits]`` (design 2.3). The tool redraws the traits
+    that can leave the population node and leaves the others (a trait that drives mating or
+    fertility, or is correlated with one that does). Two refusals follow, here instead of when the
+    claim runs: a scenario in which no trait can be redrawn (the tool's own explanation), and a
+    claim that reads, in one of its scenarios, a trait the redraw leaves fixed (it names the trait:
+    the ensemble over its draws would have no spread, or measure the wrong thing)."""
+    scenarios = plan.scenarios
+    for cl in plan.claims:
         if cl.status != "active" or cl.replicate_level != "traits":
             continue
         for sc in cl.scenarios:
-            if sc not in built or built[sc].kind != "simulation":
+            if sc not in scenarios or scenarios[sc].kind != "simulation":
                 continue
             for profile, sheet in (raw[sc].get("profiles") or {}).items():
                 try:
-                    complete({**copy.deepcopy(dict(sheet)), "redraw": ["traits"]})
+                    done = complete({**copy.deepcopy(dict(sheet)), "redraw": ["traits"]})
                 except Exception as err:                      # the callable's own error types
                     c.bad(f"claim {cl.id}", f"replicate_level traits cannot be used on scenario {sc} "
                           f"(profile {profile}): {err}")
+                    break
+                if claim_traits is None:
+                    continue
+                covered = set(done.get("redraw_traits") or ())
+                fixed = sorted(set(claim_traits(plan, cl, done)) - covered)
+                if fixed:
+                    c.bad(f"claim {cl.id}", f"replicate_level traits reads {', '.join(fixed)} in scenario "
+                          f"{sc} (profile {profile}), which the redraw does not cover: a trait that "
+                          "stays in the population node (it drives mating or fertility, or its effects "
+                          "are correlated with those of a trait that does) or has no random effects is "
+                          "the same in every draw, so a claim about it needs replicate populations "
+                          "(replicate_level: population) instead")
                     break
 
 

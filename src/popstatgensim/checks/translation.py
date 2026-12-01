@@ -17,6 +17,8 @@ functions compile needs (``study.complete`` and the two predicate evaluators).
 
 from __future__ import annotations
 
+import re
+from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
@@ -100,7 +102,60 @@ def evaluators() -> dict[str, Any]:
         "structural": lambda pred, spec: predicates.evaluate(pred, spec).to_dict(),
         "path_model": lambda pred, spec: predicates.evaluate_plain(pred, spec).to_dict(),
         "lower": lowering.lower_claim,
+        "claim_traits": claim_traits,
     }
+
+
+def claim_traits(plan: Any, claim: Any, spec: Mapping[str, Any]) -> set[str]:
+    """The traits of ``spec`` (a complete study spec) that the requests of a claim read, by the
+    engine's own lowering (none for a claim the lowering does not take, or refuses)."""
+    from ..quantities import trait_reads
+    from . import lowering
+    from .core import expr as ex
+
+    pop = spec.get("population") or {}
+    names = [t["name"] for t in (pop.get("traits") or {}).get("traits") or ()]
+    names += [a["trait"]["name"] for a in pop.get("added_traits") or ()]
+    try:
+        lw = lowering.lower_claim(plan, claim, spec)
+    except Exception:                                  # not lowerable: the lowering check says so
+        return set()
+    if lw is None:
+        return set()
+    found: list[Any] = []
+    syms: list[Any] = []
+
+    def collect(x: Any) -> None:
+        if isinstance(x, lowering.Request):
+            found.append(x)
+        elif isinstance(x, ex.Node):
+            syms.extend(n for n in ex.walk(x) if isinstance(n, ex.Sym))
+        elif isinstance(x, Mapping):
+            for v in x.values():
+                collect(v)
+        elif isinstance(x, (list, tuple)):
+            for v in x:
+                collect(v)
+
+    for f in ("lhs", "rhs", "scale", "leaves", "identity", "ensemble", "slope", "sds", "regressors"):
+        collect(getattr(lw, f))
+    out: set[str] = set()
+    bindings = {s.id: s.bindings.get("psgs") for s in plan.symbols}
+    texts = [r.request for r in found]
+    for sym in syms:
+        if sym.trait in names:
+            out.add(sym.trait)
+        if isinstance(bindings.get(sym.name), str):
+            texts.append(bindings[sym.name])
+    for text in texts:
+        try:
+            out |= trait_reads(text, names)
+        except (ValueError, KeyError, TypeError):
+            # arithmetic over statistics (``var(y.g) / var(z.g)``) is not one request: read the
+            # words; an invalid request is reported when it runs
+            if isinstance(text, str):
+                out |= {n for n in names if re.search(rf"(?<![\w.]){re.escape(n)}(?![\w])|\b{re.escape(n)}\.", text)}
+    return out
 
 
 def sync_directory(directory, tex_path=None, lock_path=None) -> SyncReport:

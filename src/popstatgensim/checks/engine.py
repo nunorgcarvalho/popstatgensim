@@ -2238,7 +2238,24 @@ class Engine:
             for k, lf in ens.items():
                 penv = {pk: self._leaf_value(p, ms, run, chk) for pk, p in lf.parts.items()}
                 draws[k].append(self._evaluate(lf.tree, penv))
+        self._refuse_identical_draws(chk, draws)
         return base, draws
+
+    @staticmethod
+    def _refuse_identical_draws(chk: Check, draws: Mapping[str, Sequence]) -> None:
+        """Backstop of the ensemble forms (design 2.3): a draw-level leaf whose value is exactly the
+        same in every draw of a population has no spread, whatever the cause (a redraw that changed
+        nothing the claim reads, a trait that stayed in the population node), and an ensemble over
+        it would hold or fail for no reason about the claim; it is an ``error``."""
+        for k, vals in draws.items():
+            if len(vals) < 2:
+                continue
+            first = np.asarray(vals[0].values, dtype=float)
+            if all(np.array_equal(first, np.asarray(v.values, dtype=float), equal_nan=True)
+                   for v in vals[1:]):
+                raise _Verdict("error", f"the {len(vals)} {chk.level} draws of {k} are identical (zero "
+                               "spread across the draws of a population): the redraw changed nothing "
+                               "this claim reads, so an ensemble over it says nothing about the claim")
 
     @staticmethod
     def _ensemble_moments(ens: Mapping[str, Leaf], draws: Mapping[str, list]) -> dict:
@@ -2287,6 +2304,9 @@ class Engine:
                 continue
             base, draws = self._ensemble_reads(chk, runs, ens)
             moments = self._ensemble_moments(ens, draws)
+            self._refuse_identical_draws(chk, {k: [self._leaf_value(lf, self._by_study.get(run.digest, {}),
+                                                                    run, chk)[0] for run in runs]
+                                               for k, lf in varying.items()})
             for run in runs:
                 ms = self._by_study.get(run.digest, {})
                 env = {**base, **moments,
