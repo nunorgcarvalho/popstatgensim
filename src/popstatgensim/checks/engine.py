@@ -117,10 +117,10 @@ import numpy as np
 from . import executors as _executors
 from .core import expr as ex
 from .core import judge as J
-from .core.plan import Plan
-from .core.records import CheckResult, Measurement
+from .core.plan import DEFAULT_CONVENTIONS, Plan
+from .core.records import MEASUREMENT_ERROR_SCHEMA, CheckResult, Measurement, MeasurementError
 
-__all__ = ["Engine", "EngineError", "Study", "REQUIREMENTS_SCHEMA", "exit_status",
+__all__ = ["Engine", "EngineError", "Study", "Role", "REQUIREMENTS_SCHEMA", "exit_status",
            "requirements_to_dict", "requirements_from_dict", "set_path", "get_path"]
 
 REQUIREMENTS_SCHEMA = "psgs.requirements/1"
@@ -231,6 +231,9 @@ class Leaf:
     path: str | None = None                    # spec binding
     text: str | None = None                    # unit: variable text for a request
     relations: tuple[str, ...] = ()            # pairs the request ranges over
+    shown: str = ""                            # the request as people read it (messages)
+    nominal: str | None = None                 # spec path of the symbol's nominal value (row)
+    symbol: str | None = None                  # the symbol's id, if the leaf is one
 
 
 @dataclass
@@ -246,10 +249,17 @@ class Check:
     options: dict
     for_: dict
     method: str = "simulation"
+    scenario: str = ""
     problem: _Verdict | None = None
     leaves: dict = field(default_factory=dict)     # leaf key -> Leaf
     extra: dict = field(default_factory=dict)      # conditional: request ids
     predicted_zero: bool = False
+    dimensionless: bool = False                    # the left side's statistic has no units
+
+    @property
+    def target_id(self) -> str:
+        """How a sweep names this check as a target."""
+        return self.subject["id"] if self.subject["type"] == "claim" else self.key
 
     @property
     def replicates(self) -> int | None:
@@ -263,30 +273,68 @@ class Check:
 
 
 @dataclass
-class Study:
-    """One study to run: a complete spec, its digest, and what it is for."""
+class Role:
+    """What one run of a study is for: a replicate of a scenario, or of one value of a sweep
+    (``sweep = {"check": <sensitivity check name>, "value": <value of the first parameter>}``)."""
 
-    id: str
     scenario: str
     replicate: int
-    spec: dict
-    sweep: dict | None = None                  # {"assumption", "index", "value"}
+    sweep: dict | None = None
 
     def to_dict(self) -> dict:
-        return {"id": self.id, "scenario": self.scenario, "replicate": self.replicate,
-                "sweep": self.sweep, "spec": self.spec}
+        return {"scenario": self.scenario, "replicate": self.replicate, "sweep": self.sweep}
+
+    @classmethod
+    def from_dict(cls, d: Mapping) -> "Role":
+        return cls(d["scenario"], int(d["replicate"]), d.get("sweep"))
+
+
+@dataclass
+class Sweep:
+    """A sensitivity block run in one scenario; ``name`` is how a requirements role names it."""
+
+    aid: str
+    block: dict
+    scenario: str
+    name: str
+
+
+@dataclass
+class Study:
+    """One study to run: a complete spec, its digest (the full sha256 of its canonical text, which
+    is ``provenance["study"]`` of every record it yields), and the roles it serves. A study that
+    serves several roles (two scenarios or sweep values that need the same population and the
+    same quantities) is run once."""
+
+    digest: str
+    spec: dict
+    roles: list[Role] = field(default_factory=list)
+
+    def to_dict(self) -> dict:
+        return {"digest": self.digest, "spec": self.spec, "roles": [r.to_dict() for r in self.roles]}
 
     @classmethod
     def from_dict(cls, d: Mapping) -> "Study":
-        return cls(d["id"], d["scenario"], int(d["replicate"]), dict(d["spec"]), d.get("sweep"))
+        return cls(d["digest"], dict(d["spec"]), [Role.from_dict(r) for r in d.get("roles", [])])
 
 
-def requirements_to_dict(studies: Sequence[Study], profile: str) -> dict:
-    return {"schema": REQUIREMENTS_SCHEMA, "profile": profile,
+@dataclass
+class _Run:
+    """One replicate of a scenario (or sweep value) as the judge sees it: a study in a role."""
+
+    digest: str
+    spec: dict
+    replicate: int
+
+
+def requirements_to_dict(studies: Sequence[Study], profile: str, plan_digest: str | None = None) -> dict:
+    """The requirements file (``psgs.requirements/1``): the studies to run and what each is for."""
+    return {"schema": REQUIREMENTS_SCHEMA, "plan": plan_digest, "profile": profile,
             "studies": [s.to_dict() for s in studies]}
 
 
 def requirements_from_dict(d: Mapping) -> tuple[list[Study], str]:
+    """``(studies, profile)`` of a requirements file (its ``plan`` digest is ``d["plan"]``)."""
     if d.get("schema") != REQUIREMENTS_SCHEMA:
         raise EngineError(f"unsupported requirements schema {d.get('schema')!r}")
     return [Study.from_dict(s) for s in d.get("studies", [])], d.get("profile", "toy")
@@ -329,11 +377,19 @@ def _canonical_on(on: Mapping) -> str:
     return canonical_json(dict(on)) if on else ""
 
 
-def _rid(request: dict, on: Mapping) -> str:
+def _request_text(request: dict, on: Mapping) -> str:
+    """A request as people read it: the quantity text, and where it is measured."""
     from ..quantities import format as qformat
 
-    text = qformat(request)
-    return text + (f" @ {_canonical_on(on)}" if on else "")
+    return qformat(request) + (f" @ {_canonical_on(on)}" if on else "")
+
+
+def _rid(request: dict, on: Mapping) -> str:
+    """The id of a measurement: a short digest of the canonical request and its ``on``, so it is
+    the same whichever check asks for it and simmgr can share the measure node."""
+    from ..study import digest
+
+    return digest({"quantity": request, "on": dict(on)})[:16]
 
 
 # ------------------------------------------------------------------------------------------
@@ -351,13 +407,24 @@ class Engine:
         self.profile = profile
         self.policy = J.tolerance_policy(self.plan.tolerance)
         self.z = float(self.policy["z"])
+        self.conventions = {**DEFAULT_CONVENTIONS, **(self.plan.conventions or {})}
         self.symbols = {s.id: s for s in self.plan.symbols}
         self.items = {it.get("label"): it for it in self.raw.get("items", [])}
         self.relation_sets = self._relation_sets()
         self.sim = {n for n, s in self.plan.scenarios.items() if s.kind == "simulation"}
         self._specs: dict[str, dict] = {}
         self._structural_cache: dict = {}
+        self._shown: dict[str, str] = {}            # measurement id -> the request as read
+        self._drops: dict[str, dict] = {}           # labels without units, noted while judging
+        self._origins: dict[str, int] = {}
         self._build()
+
+    @property
+    def plan_digest(self) -> str:
+        """The full sha256 of the canonical compiled plan (what a requirements file names)."""
+        from ..study import digest
+
+        return digest(self.raw)
 
     # -- plan reading ------------------------------------------------------------------------
 
@@ -386,6 +453,25 @@ class Engine:
 
             self._specs[name] = complete(self.plan.scenarios[name].spec_for(self.profile))
         return self._specs[name]
+
+    def origin(self, scenario: str) -> int:
+        """``t0`` of a scenario: the generation of the document's ``t = 0`` (so the generation of
+        document time ``t`` is ``t + t0``). From ``generation_origin``: ``{generation: g}`` is
+        ``g``; ``{phase: k}`` is the generation that first mates under schedule phase ``k``,
+        the number of generations of the phases before it."""
+        if scenario not in self._origins:
+            go = self.plan.scenarios[scenario].generation_origin or {"generation": 0}
+            if "generation" in go:
+                t0 = int(go["generation"])
+            else:
+                k = int(go["phase"])
+                schedule = (self.scenario_spec(scenario)["population"].get("schedule") or [])
+                if k > len(schedule):
+                    raise EngineError(f"scenario {scenario}: generation_origin phase {k} is not a "
+                                      f"phase of its {len(schedule)}-phase schedule")
+                t0 = sum(int(ph.get("generations", 0)) for ph in schedule[:k])
+            self._origins[scenario] = t0
+        return self._origins[scenario]
 
     def in_force(self, claim_id: str) -> list[dict]:
         """A claim's in-force entries, normalized to ``{"id", "status", "except_pairs",
@@ -428,7 +514,7 @@ class Engine:
                         {"type": "claim", "id": c.id}, "derived", methods[0], "not_applicable",
                         reason="the claim lists no simulation scenario"))
                 for s in sims:
-                    chk = self._claim_check(c, "self" if "self" in methods else "simulation")
+                    chk = self._claim_check(c, "self" if "self" in methods else "simulation", s)
                     self.claim_runs.append((chk, s))
                     for e in self.in_force(c.id):
                         if e["id"] in self.relevant:
@@ -457,16 +543,18 @@ class Engine:
                         self.relevant[a.id] |= {s for s in b.get("scenarios", []) if s in self.sim}
         # derived checks of assumptions, per relevant scenario
         self.assumption_runs: list[tuple[Check, str]] = []
-        self.sweeps: list[tuple[str, dict, str]] = []          # (assumption, block, scenario)
+        self.sweeps: list[Sweep] = []
         targets_needed: dict[str, set[str]] = {}
         for a in self.plan.assumptions:
             if a.status != "active" or a.excluded:
                 continue
             sens = a.checks.get("sensitivity")
-            for block in (sens if isinstance(sens, list) else [sens] if sens else []):
+            blocks = sens if isinstance(sens, list) else [sens] if sens else []
+            for n, block in enumerate(blocks):
+                name = f"{a.id}.sensitivity" + (f"[{n}]" if len(blocks) > 1 else "")
                 scen = [s for s in block.get("scenarios", sorted(self.relevant[a.id])) if s in self.sim]
                 for s in scen:
-                    self.sweeps.append((a.id, dict(block), s))
+                    self.sweeps.append(Sweep(a.id, dict(block), s, name))
                     for t in block.get("targets", []):
                         targets_needed.setdefault(s, set()).add(t)
         for a in self.plan.assumptions:
@@ -476,7 +564,7 @@ class Engine:
             scen |= {s for s, ts in targets_needed.items() if any(self._target_assumption(t) == a.id for t in ts)}
             for k, entry in enumerate(self._derived_entries(a)):
                 for s in sorted(scen):
-                    self.assumption_runs.append((self._assumption_check(a, k, entry), s))
+                    self.assumption_runs.append((self._assumption_check(a, k, entry, s), s))
         self.target_claims = {(t, s) for s, ts in targets_needed.items() for t in ts
                               if self._target_assumption(t) is None}
         for t, s in sorted(self.target_claims):
@@ -486,7 +574,7 @@ class Engine:
                 except KeyError:
                     raise EngineError(f"sweep target {t!r} is neither an assumption's derived "
                                       "check nor a claim") from None
-                self.claim_runs.append((self._claim_check(claim, "simulation"), s))
+                self.claim_runs.append((self._claim_check(claim, "simulation", s), s))
 
     def _target_assumption(self, target: str) -> str | None:
         m = re.match(r"^(.+)\.derived(\[\d+\])?$", target)
@@ -501,19 +589,19 @@ class Engine:
             return []
         return [dict(x) for x in (d if isinstance(d, list) else [d])]
 
-    def _claim_check(self, c, method: str) -> Check:
+    def _claim_check(self, c, method: str, scenario: str) -> Check:
         opts = dict(c.options)
         chk = Check(f"claim {c.id}", {"type": "claim", "id": c.id}, c.relation, None, None,
-                    dict(c.tolerance) or None, opts, dict(c.for_), method)
+                    dict(c.tolerance) or None, opts, dict(c.for_), method, scenario)
         self._prepare(chk, c.lhs, c.rhs)
         return chk
 
-    def _assumption_check(self, a, k: int, entry: dict) -> Check:
+    def _assumption_check(self, a, k: int, entry: dict, scenario: str) -> Check:
         opts = {kk: v for kk, v in entry.items()
                 if kk not in ("lhs", "rhs", "relation", "tolerance", "scenarios", "for")}
         chk = Check(f"{a.id}.derived[{k}]", {"type": "assumption", "id": a.id},
                     entry.get("relation", "≈" if a.kind == "approximation" else "="), None, None,
-                    entry.get("tolerance"), opts, dict(entry.get("for") or {}))
+                    entry.get("tolerance"), opts, dict(entry.get("for") or {}), scenario=scenario)
         self._prepare(chk, entry.get("lhs"), entry.get("rhs"))
         return chk
 
@@ -529,12 +617,9 @@ class Engine:
             chk.problem = _Verdict("error", f"unknown relation {chk.relation!r}")
             return
         try:
-            tol = chk.tolerance or J.default_tolerance(self.policy, chk.relation, chk.predicted_zero,
-                                                       chk.method)
-            if chk.options.get("aggregate") != "regression" and chk.options.get("mode") != "conditional":
-                J.band(tol, 1.0, 1.0)
-            chk.tolerance = tol
+            chk.dimensionless = self._dimensionless(chk.lhs)
             if self._conditional(chk):
+                self._set_tolerance(chk)
                 self._prepare_conditional(chk)
                 return
             for node in [*_stat_leaves(chk.lhs), *_stat_leaves(chk.rhs)]:
@@ -545,6 +630,7 @@ class Engine:
                         raise _Verdict("error", f"{key} is a variable of individuals or pairs, not "
                                        "a quantity; use it inside a statistic or a conditional claim")
                     chk.leaves[key] = lf
+            self._set_tolerance(chk)               # after the leaves: an unbound symbol comes first
             for name in ("error_scale",):
                 if chk.options.get(name):
                     t = _tree(chk.options[name], f"{chk.key}.{name}")
@@ -565,6 +651,46 @@ class Engine:
             chk.problem = v
         except (J.JudgeError, EngineError, ex.ExprError, ValueError) as e:
             chk.problem = _Verdict("error", str(e))
+
+    def _set_tolerance(self, chk: Check) -> None:
+        """The tolerance the check is judged with (`judge.resolve_tolerance`): the entry's own, or
+        the plan's policy; a regression's ``{slope, intercept}`` and a conditional claim's width
+        are used as written."""
+        special = chk.options.get("aggregate") == "regression" or self._conditional(chk)
+        if chk.tolerance and special:
+            return
+        chk.tolerance = J.resolve_tolerance(self.policy, chk.tolerance, chk.relation,
+                                            chk.predicted_zero, chk.dimensionless, chk.method)
+        if not special:
+            J.band(chk.tolerance, 1.0, 1.0)
+
+    def _dimensionless(self, node: ex.Node) -> bool:
+        """Whether a left side's top-level statistic has no units: a ``corr`` or ``fraction``, or
+        a registered function declared dimensionless (the symbol it is bound to counts too)."""
+        from ..quantities import FUNCTIONS
+        from ..quantities import parse as qparse
+
+        def stat_of(name: str) -> bool:
+            if name in ("corr", "fraction"):
+                return True
+            return bool(getattr(FUNCTIONS.get(name), "dimensionless", False))
+
+        if isinstance(node, ex.Stat):
+            return stat_of(node.stat)
+        if isinstance(node, ex.Call):
+            return stat_of(node.name)
+        if isinstance(node, ex.Sym):
+            sym = self.symbols.get(node.name)
+            text = None if sym is None else sym.bindings.get("psgs")
+            if sym is None:
+                return stat_of(node.name)
+            if not isinstance(text, str):
+                return False
+            try:
+                return stat_of(qparse(text.strip())["stat"] if "(" in text else text.strip())
+            except ValueError:
+                return False
+        return False
 
     # -- leaves ------------------------------------------------------------------------------
 
@@ -592,11 +718,15 @@ class Engine:
             if len(names) > 1 or any(n in self.relation_sets for n in names):
                 letter = self._relation_letter(chk)
                 dims.setdefault("relation", letter or "relation")
-        if not on:
-            on = dict(DEFAULT_ON)
+        on = dict(on) if on else dict(DEFAULT_ON)
+        g = on.get("generation")
+        if isinstance(g, int) and not isinstance(g, bool) and g >= 0 and chk.scenario:
+            on["generation"] = g + self.origin(chk.scenario)    # document time to generation
         if on.get("generation") == "each":
             dims.setdefault("generation", self._for_letter(chk, _GEN_TYPES) or "generation")
-        return Leaf("measured", _rid(q, on), q, dict(on), dims, select, relations=rels)
+        rid = _rid(q, on)
+        shown = self._shown.setdefault(rid, _request_text(q, on))
+        return Leaf("measured", rid, q, dict(on), dims, select, relations=rels, shown=shown)
 
     def _leaf(self, node: ex.Node, chk: Check) -> Leaf:
         if isinstance(node, (ex.Stat, ex.Call)):
@@ -630,7 +760,7 @@ class Engine:
         if psgs is None:
             if spec is None:
                 raise _Verdict("not_applicable", f"symbol {sym.id!r} has no psgs binding")
-            return Leaf("spec", path=str(spec))
+            return Leaf("spec", path=str(spec), symbol=sym.id)
         text = str(psgs).strip()
         from ..quantities import FUNCTIONS, STATISTICS, VARIABLES
 
@@ -657,7 +787,11 @@ class Engine:
                 on[k] = v
         for k, v in (chk.options.get("on") or {}).items():
             on.setdefault(k, v)
-        return self._request(request, on, chk, dims, {})
+        lf = self._request(request, on, chk, dims, {})
+        lf.symbol = sym.id
+        if spec is not None:                   # bound to both: psgs measures it, the spec's value
+            lf.nominal = str(spec)             # is reported beside it as `nominal`
+        return lf
 
     # -- conditional claims ------------------------------------------------------------------
 
@@ -764,8 +898,10 @@ class Engine:
         spec["population"]["seed"] = {"project": int(project), "replicate": int(replicate)}
         return spec
 
-    def _study(self, base: dict, requests: Iterable[tuple[str, dict, dict]], replicate: int,
-               scenario: str, sweep: dict | None = None) -> Study:
+    def _study(self, base: dict, requests: Iterable[tuple[str, dict, dict]], replicate: int
+               ) -> tuple[str, dict]:
+        """``(digest, complete spec)`` of ``base`` at a replicate, measuring ``requests`` (sorted by
+        id, so the same needs give the same study)."""
         from ..study import complete, digest
 
         spec = self._seeded(copy.deepcopy(base), replicate)
@@ -773,14 +909,21 @@ class Engine:
         seen: dict[str, dict] = {}
         for rid, q, on in requests:
             seen.setdefault(rid, {"id": rid, "quantity": q, "on": dict(on)})
-        spec["measurements"] = list(seen.values())
+        spec["measurements"] = [seen[k] for k in sorted(seen)]
         spec = complete(spec)
-        return Study(digest(spec), scenario, replicate, spec, sweep)
+        return digest(spec), spec
 
     def requirements(self) -> list[Study]:
         """Every study to run: per simulation scenario with checks, its replicates; per sweep,
-        its values times its replicates."""
-        studies: list[Study] = []
+        its values times its replicates. A study that serves several roles appears once."""
+        studies: dict[str, Study] = {}
+
+        def add(base: dict, reqs, replicate: int, role: Role) -> None:
+            sid, spec = self._study(base, reqs, replicate)
+            st = studies.setdefault(sid, Study(sid, spec))
+            if role not in st.roles:
+                st.roles.append(role)
+
         for s in sorted(self.sim):
             checks = self.checks_in(s)
             if not checks:
@@ -788,27 +931,26 @@ class Engine:
             reqs = [r for c in checks for r in c.requests()]
             base = self.scenario_spec(s)
             for r in range(self._replicates(s)):
-                studies.append(self._study(base, reqs, r, s))
-        for aid, block, s in self.sweeps:
+                add(base, reqs, r, Role(s, r))
+        for sw in self.sweeps:
             try:
-                values, paths = self._sweep_values(block)
+                values, paths = self._sweep_values(sw.block)
             except EngineError:
                 continue                       # reported when judged
-            targets = self._targets(block, s)
+            targets = self._targets(sw.block, sw.scenario)
             reqs = [r for c in targets for r in c.requests()]
-            drv = self._driver(block, s)
+            drv = self._driver(sw.block, sw.scenario)
             if drv is not None:
                 reqs += drv.requests()
-            base = self.scenario_spec(s)
-            R = int(block.get("replicates") or self._replicates(s))
+            base = self.scenario_spec(sw.scenario)
+            R = int(sw.block.get("replicates") or self._replicates(sw.scenario))
             for k in range(len(values)):
                 spec = copy.deepcopy(base)
                 for p in paths:
-                    set_path(spec, p, block["parameter"][p][k])
+                    set_path(spec, p, sw.block["parameter"][p][k])
                 for r in range(R):
-                    studies.append(self._study(spec, reqs, r, s,
-                                               {"assumption": aid, "index": k, "value": values[k]}))
-        return studies
+                    add(spec, reqs, r, Role(sw.scenario, r, {"check": sw.name, "value": values[k]}))
+        return list(studies.values())
 
     def _sweep_values(self, block: Mapping) -> tuple[list, list[str]]:
         param = block.get("parameter")
@@ -837,8 +979,8 @@ class Engine:
     def _driver(self, block: Mapping, scenario: str) -> Check | None:
         if not block.get("driver"):
             return None
-        chk = Check(f"driver", {"type": "assumption", "id": "driver"}, "=", None, None,
-                    {"abs": 0.0}, {}, {})
+        chk = Check("driver", {"type": "assumption", "id": "driver"}, "=", None, None,
+                    {"abs": 0.0}, {}, {}, scenario=scenario)
         self._prepare(chk, block["driver"], 0)
         return chk if chk.problem is None else None
 
@@ -848,31 +990,58 @@ class Engine:
         """Requirements, executor (default: `LocalExecutor`), judge."""
         executor = executor if executor is not None else _executors.LocalExecutor()
         studies = self.requirements()
-        records = executor.run([s.spec for s in studies])
-        self.measurements = records
-        return self.judge(records, studies, getattr(executor, "errors", []))
+        out = executor.run([s.spec for s in studies])
+        self.measurements = out.records
+        return self.judge(out, studies)
 
     # -- judging -----------------------------------------------------------------------------
 
-    def judge(self, records: Iterable[Measurement | Mapping], studies: Sequence[Study] | None = None,
-              errors: Sequence[Mapping] = ()) -> list[CheckResult]:
-        """Result records from measurement records (pure given the records)."""
+    def judge(self, records: Any, studies: Sequence[Study] | None = None,
+              errors: Iterable[Mapping | MeasurementError] = ()) -> list[CheckResult]:
+        """Result records from what the executor returned (pure given it).
+
+        ``records`` is an executor's `RunResult`, or an iterable of measurement records and
+        ``psgs.measurement_error/1`` lines (as dicts or objects: the contents of a measurements
+        file); ``errors`` adds error lines given separately. For each requested measurement a
+        record is judged, an error line makes the check an ``error``, and neither makes it
+        ``not_run``."""
         studies = list(studies) if studies is not None else self.requirements()
+        if hasattr(records, "records") and hasattr(records, "errors"):
+            errors = [*records.errors, *errors]
+            records = records.records
         by_study: dict[str, dict[str, Measurement]] = {}
+        errs = list(errors)
         for m in records:
+            if isinstance(m, MeasurementError) or (isinstance(m, Mapping) and m.get("schema") ==
+                                                   MEASUREMENT_ERROR_SCHEMA):
+                errs.append(m)
+                continue
             m = m if isinstance(m, Measurement) else Measurement.from_dict(m)
             sid = (m.provenance or {}).get("study")
             by_study.setdefault(sid, {})[m.id] = m
-        self._errors = {(e.get("study"), e.get("id")): e.get("error") for e in errors}
-        self._study_index = {s.id: s for s in studies}
-        main: dict[str, list[Study]] = {}
-        swept: dict[tuple[str, str], dict[int, list[Study]]] = {}
-        for s in studies:
-            if s.sweep is None:
-                main.setdefault(s.scenario, []).append(s)
-            else:
-                swept.setdefault((s.sweep["assumption"], s.scenario), {}).setdefault(
-                    s.sweep["index"], []).append(s)
+        self._errors = {}
+        for e in errs:
+            e = e.to_dict() if isinstance(e, MeasurementError) else e
+            self._errors[(e.get("study"), e.get("id"))] = e.get("error")
+        sweeps = {(sw.name, sw.scenario): sw for sw in self.sweeps}
+        main: dict[str, list[_Run]] = {}
+        swept: dict[tuple[str, str], dict[int, list[_Run]]] = {}
+        for st in studies:
+            for role in st.roles:
+                run = _Run(st.digest, st.spec, role.replicate)
+                if role.sweep is None:
+                    main.setdefault(role.scenario, []).append(run)
+                    continue
+                sw = sweeps.get((role.sweep["check"], role.scenario))
+                if sw is None:
+                    continue
+                try:
+                    k = self._sweep_values(sw.block)[0].index(role.sweep["value"])
+                except (EngineError, ValueError):
+                    continue
+                swept.setdefault((sw.name, sw.scenario), {}).setdefault(k, []).append(run)
+        for runs in [*main.values(), *(r for d in swept.values() for r in d.values())]:
+            runs.sort(key=lambda r: r.replicate)
         self._by_study = by_study
         results: list[CheckResult] = list(self.records_fixed)
 
@@ -888,9 +1057,9 @@ class Engine:
         # sensitivity
         self._sensitivity: dict[tuple[str, str], str] = {}
         sens_records = []
-        for aid, block, s in self.sweeps:
-            rec = self._judge_sweep(aid, block, s, main.get(s, []), swept.get((aid, s), {}))
-            self._sensitivity[(aid, s)] = rec.verdict.value
+        for sw in self.sweeps:
+            rec = self._judge_sweep(sw, main.get(sw.scenario, []), swept.get((sw.name, sw.scenario), {}))
+            self._sensitivity[(sw.aid, sw.scenario)] = rec.verdict.value
             sens_records.append(rec)
         # structural
         struct_records = []
@@ -901,6 +1070,20 @@ class Engine:
                 rec = self._structural_record(a, s)
                 if rec is not None:
                     struct_records.append(rec)
+        # the spec guarantees an assumption and a measured check of it is violated
+        for a in self.plan.assumptions:
+            if a.status != "active" or a.excluded:
+                continue
+            for s in sorted(self.relevant[a.id]):
+                sv = self.structural_verdict(a.id, s)
+                if sv is None or not J.structural_measured_conflict(
+                        sv["verdict"], [r["verdict"] for r in self._derived.get((a.id, s), [])],
+                        self._sensitivity.get((a.id, s))):
+                    continue
+                for rec in [*struct_records, *derived_records, *sens_records]:
+                    if (rec.subject["id"], rec.scenario) == (a.id, s) and (
+                            rec.check.value == "structural" or rec.verdict.value == "violated"):
+                        rec.flags.append("structural_measured_conflict")
         # assumption expectations on derived and sensitivity records
         for rec in [*derived_records, *sens_records]:
             self._expectation_flags(rec)
@@ -981,7 +1164,7 @@ class Engine:
         if v == "not_applicable":
             reason = "; ".join(str(b.get("reason", b)) for b in sv["because"]) or "no reason given"
         rec = CheckResult({"type": "assumption", "id": a.id}, "structural", "spec", v,
-                          scenario=scenario, profile=self.profile, table=list(sv["because"]),
+                          scenario=scenario, profile=self.profile, because=list(sv["because"]),
                           reason=reason,
                           messages=[f"{b.get('path', '')}: {b.get('reason', '')}".strip(": ")
                                     for b in sv["because"] if isinstance(b, Mapping)],
@@ -1009,25 +1192,29 @@ class Engine:
 
     # -- one check ---------------------------------------------------------------------------
 
-    def _values(self, chk: Check, studies: Sequence[Study]) -> tuple[list, list]:
+    def _values(self, chk: Check, studies: Sequence[_Run]) -> tuple[list, list]:
         """Per replicate: (env mapping leaf key -> (Labeled value, Labeled se or None), study)."""
         envs, used = [], []
         for st in studies:
-            ms = self._by_study.get(st.id, {})
+            ms = self._by_study.get(st.digest, {})
             env = {}
             for key, lf in chk.leaves.items():
-                env[key] = self._leaf_value(lf, ms, st)
+                env[key] = self._leaf_value(lf, ms, st, chk)
             envs.append(env)
             used.append(st)
         return envs, used
 
-    def _missing(self, rid: str, st: Study) -> _Verdict:
-        err = self._errors.get((st.id, rid))
+    def _missing(self, rid: str, st: _Run) -> _Verdict:
+        """A requested measurement with no record: an error line says why (``error``); with none
+        either the check was not run (``not_run``)."""
+        shown = self._shown.get(rid, rid)
+        err = self._errors.get((st.digest, rid))
         if err:
-            return _Verdict("error", f"{rid}: {err}")
-        return _Verdict("error", f"no measurement record for {rid} (replicate {st.replicate})")
+            return _Verdict("error", f"{shown}: {err}")
+        return _Verdict("not_run", f"neither a measurement nor an error was returned for {shown} "
+                                   f"(replicate {st.replicate})")
 
-    def _leaf_value(self, lf: Leaf, ms: Mapping[str, Measurement], st: Study):
+    def _leaf_value(self, lf: Leaf, ms: Mapping[str, Measurement], st: _Run, chk: Check):
         if lf.kind == "spec":
             try:
                 v = get_path(st.spec, lf.path)
@@ -1037,7 +1224,8 @@ class Engine:
         m = ms.get(lf.rid)
         if m is None:
             raise self._missing(lf.rid, st)
-        return _labeled(m, lf)
+        return _labeled(m, lf, self.origin(chk.scenario) if chk.scenario else 0, self._drops,
+                        lf.shown)
 
     def _bind(self, node: ex.Sym, val: ex.Labeled) -> ex.Labeled:
         for letter, bound in node.indices:
@@ -1096,9 +1284,10 @@ class Engine:
             return base.unary(lambda a: np.zeros_like(a, dtype=float))
         return total.unary(np.sqrt)
 
-    def _judge_check(self, chk: Check, scenario: str, studies: Sequence[Study],
+    def _judge_check(self, chk: Check, scenario: str, studies: Sequence[_Run],
                      excluded: set[str] = frozenset()) -> dict:
         """Judge one check on a scenario's replicate studies. Returns a result dict."""
+        self._drops: dict[str, dict] = {}
         if chk.problem is not None:
             return {"verdict": chk.problem.verdict, "reason": chk.problem.reason, "messages": []}
         if not studies:
@@ -1141,7 +1330,7 @@ class Engine:
         if wse is not None:
             W = _flatten(wse, dims, labels)
         rel_dims = [d for d in dims if d == "relation" or d == self._relation_letter(chk)]
-        res: dict[str, Any] = {"dims": dims, "studies": [s.id for s in used], "messages": []}
+        res: dict[str, Any] = {"dims": dims, "studies": [s.digest for s in used], "messages": []}
         if not dims:
             d, s, Rn = J.deviation(L[:, 0], R[:, 0], None if W is None else float(W[0]))
             tol = float(J.band(chk.tolerance, R[:, 0].mean(), None if S is None else S[:, 0].mean()))
@@ -1164,10 +1353,17 @@ class Engine:
             out = J.judge_indexed(L, R, labels, relation=chk.relation, tolerance=chk.tolerance,
                                   z=self.z, aggregate=agg, scale=S, within_se=W,
                                   minimum=float(chk.options.get("min", 0.0)), excluded=excl)
+            gen_pos = self._generation_position(chk, dims)
+            t0 = self.origin(chk.scenario) if chk.scenario else 0
             for row in out["rows"]:
+                if "label" not in row:                 # a coefficient row (regression)
+                    continue
                 row["label"] = _plain_label(row["label"])
+                if gen_pos is not None:                # the table shows document time; the
+                    lab = _as_tuple(row["label"])      # absolute generation stays in the row
+                    row["generation"] = lab[gen_pos] + t0
             res.update(verdict=out["verdict"], flags=list(out["flags"]), deviation=out["deviation"],
-                       se=out["se"], band=out["tolerance"], confidence_z=out["z"],
+                       se=out["se"], band=out["band"], confidence_z=out["z"],
                        lhs=out["lhs"], rhs=out["rhs"], replicates=L.shape[0],
                        replicates_needed=out["replicates_needed"], rows=out["rows"],
                        messages=list(out["messages"]))
@@ -1176,11 +1372,18 @@ class Engine:
             kind = "scatter" if agg == "regression" else (
                 "series" if dims and dims[0] in ("generation", self._for_letter(chk, _GEN_TYPES))
                 and len(dims) == 1 else "forest")
-            res["figure"] = {"kind": kind, "data": {
-                "dims": dims, "labels": [_plain_label(x) for x in labels],
-                "lhs": L.mean(axis=0).tolist(), "rhs": R.mean(axis=0).tolist(),
-                "rows": [{k: r.get(k) for k in ("label", "deviation", "se", "tolerance", "verdict")}
-                         for r in out["rows"]]}}
+            data = {"dims": dims, "labels": [_plain_label(x) for x in labels],
+                    "lhs": L.mean(axis=0).tolist(), "rhs": R.mean(axis=0).tolist(),
+                    "confidence_z": out["z"]}
+            if agg == "each":                          # one interval per label
+                data.update({k: [r[k] for r in out["rows"]] for k in ("deviation", "se", "band",
+                                                                     "verdict")})
+            res["figure"] = {"kind": kind, "data": data}
+        nominal = self._nominal(chk, used)
+        if nominal:
+            res["nominal"] = nominal
+            for row in res["rows"]:
+                row["nominal"] = dict(nominal)
         res["rel_dims"] = rel_dims
         if res.get("verdict") == "inconclusive" and res.get("replicates_needed"):
             res["messages"].append(f"about {res['replicates_needed']} replicates would resolve it "
@@ -1191,11 +1394,34 @@ class Engine:
         if err_scale is not None:
             vals = [float(np.nanmean(np.asarray(e.values, dtype=float))) for e in err_scale]
             res["error_scale"] = float(np.mean(vals))
-            res["messages"].append(f"expected error scale {chk.options['error_scale']}: "
-                                   f"{res['error_scale']:.4g}")
+        if self._drops:
+            res["messages"].append("not judged, no units: " + "; ".join(
+                f"{shown} at {'/'.join(map(str, d['levels']))} "
+                + ", ".join(str(l[0] if len(l) == 1 else list(l)) for l in sorted(d["labels"], key=str))
+                for shown, d in sorted(self._drops.items())))
         return res
 
-    def _judge_conditional(self, chk: Check, studies: Sequence[Study]) -> dict:
+    def _generation_position(self, chk: Check, dims: Sequence[str]) -> int | None:
+        """Where the generation dimension of a check's labels is, if it has one."""
+        names = {"generation", self._for_letter(chk, _GEN_TYPES)} - {None}
+        hits = [k for k, d in enumerate(dims) if d in names]
+        return hits[0] if hits else None
+
+    def _nominal(self, chk: Check, used: Sequence[_Run]) -> dict[str, float]:
+        """The spec's value of every symbol that is measured and also bound to a spec parameter
+        (the measured one is used; the nominal one is reported beside it), mean over replicates."""
+        out: dict[str, float] = {}
+        for key, lf in chk.leaves.items():
+            if lf.nominal is None:
+                continue
+            try:
+                out[lf.symbol or key] = float(np.mean([float(get_path(st.spec, lf.nominal))
+                                                       for st in used]))
+            except (EngineError, TypeError, ValueError):
+                continue
+        return out
+
+    def _judge_conditional(self, chk: Check, studies: Sequence[_Run]) -> dict:
         values: dict[str, list] = {"slope": [], "intercept": []}
         regs = chk.extra["regressors"]
         for a in regs[1:]:
@@ -1203,7 +1429,7 @@ class Engine:
         ses: dict[str, float] = {}
         used = []
         for st in studies:
-            ms = self._by_study.get(st.id, {})
+            ms = self._by_study.get(st.digest, {})
             sl = ms.get(chk.extra["slope"])
             if sl is None:
                 raise self._missing(chk.extra["slope"], st)
@@ -1213,7 +1439,7 @@ class Engine:
                 if m is None:
                     raise self._missing(rid, st)
                 sds.append(float(np.asarray(m.value, dtype=float).ravel()[0]))
-            env = {k: self._leaf_value(lf, ms, st) for k, lf in chk.leaves.items()}
+            env = {k: self._leaf_value(lf, ms, st, chk) for k, lf in chk.leaves.items()}
             c = self._evaluate(chk.extra["scale"], env)
             if c.dims:
                 raise _Verdict("error", "the scalar factor of a conditional claim must be a scalar")
@@ -1238,10 +1464,13 @@ class Engine:
                 "confidence_z": rows[0]["confidence_z"], "lhs": rows[0]["value"], "rhs": 1.0,
                 "replicates": len(used), "rows": rows, "dims": [], "rel_dims": [],
                 "replicates_needed": max(needs) if verdict == "inconclusive" and needs else None,
-                "studies": [s.id for s in used],
+                "studies": [s.digest for s in used],
                 "messages": [f"conditional: slope of {regs[0]} over the scalar factor against 1; "
                              "intercept and extra regressors, standardized, against 0"],
-                "figure": {"kind": "forest", "data": {"rows": rows}}}
+                "figure": {"kind": "forest", "data": {
+                    "dims": ["coefficient"], "labels": [r["coefficient"] for r in rows],
+                    "confidence_z": rows[0]["confidence_z"],
+                    **{k: [r[k] for r in rows] for k in ("deviation", "se", "band", "verdict")}}}}
 
     # -- records -----------------------------------------------------------------------------
 
@@ -1249,21 +1478,17 @@ class Engine:
         v = res["verdict"]
         reason = res.get("reason") if v == "not_applicable" else None
         msgs = list(res.get("messages") or [])
-        if v == "error" and res.get("reason"):
+        if v in ("error", "not_run") and res.get("reason"):
             msgs.insert(0, res["reason"])
-        tol = dict(chk.tolerance) if chk.tolerance else None
-        if tol is not None and res.get("band") is not None:
-            tol["band"] = res["band"]
-        table = [dict(r) for r in res.get("rows") or []]
-        if res.get("error_scale") is not None:
-            for r in table:
-                r["error_scale"] = res["error_scale"]
         return CheckResult(
             dict(chk.subject), kind, chk.method, v, scenario=scenario, profile=self.profile,
             flags=list(res.get("flags") or []), lhs=res.get("lhs"), rhs=res.get("rhs"),
-            deviation=res.get("deviation"), se=res.get("se"), z=res.get("z"), tolerance=tol,
+            deviation=res.get("deviation"), se=res.get("se"), z=res.get("z"),
+            tolerance=dict(chk.tolerance) if chk.tolerance else None, band=res.get("band"),
             confidence_z=res.get("confidence_z"), replicates=res.get("replicates"),
-            table=table, figure=res.get("figure"), messages=msgs, reason=reason,
+            replicates_needed=res.get("replicates_needed"), error_scale=res.get("error_scale"),
+            table=[dict(r) for r in res.get("rows") or []], figure=res.get("figure"),
+            messages=msgs, reason=reason,
             provenance={"studies": list(res.get("studies") or []), "tool": _tool(),
                         "check": chk.key})
 
@@ -1353,8 +1578,9 @@ class Engine:
 
     # -- sweeps ------------------------------------------------------------------------------
 
-    def _judge_sweep(self, aid: str, block: Mapping, scenario: str, main: Sequence[Study],
-                     swept: Mapping[int, list[Study]]) -> CheckResult:
+    def _judge_sweep(self, sw: Sweep, main: Sequence[_Run],
+                     swept: Mapping[int, list[_Run]]) -> CheckResult:
+        aid, block, scenario = sw.aid, sw.block, sw.scenario
         subject = {"type": "assumption", "id": aid}
         try:
             values, paths = self._sweep_values(block)
@@ -1371,7 +1597,7 @@ class Engine:
         except EngineError:
             own = None
         driver = self._driver(block, scenario)
-        table, curves, own_verdicts, msgs = [], {}, [], []
+        table, curves, own_verdicts, msgs, needs = [], [], [], [], []
         for t in targets:
             pts = []
             for k, val in enumerate(values):
@@ -1388,31 +1614,50 @@ class Engine:
                         drv = float(np.mean(dres))
                     except (_Verdict, ex.ExprError):
                         drv = None
-                row = {"target": t.key, "value": val, "driver": drv, "verdict": res["verdict"],
-                       "deviation": dev, "se": res.get("se") if not isinstance(res.get("se"), list) else None,
-                       "tolerance": tol, "replicates": res.get("replicates")}
+                se = res.get("se") if not isinstance(res.get("se"), list) else None
+                row = {"target": t.target_id, "value": val, "driver": drv, "verdict": res["verdict"],
+                       "deviation": dev, "se": se, "band": tol, "replicates": res.get("replicates")}
                 pts.append(row)
                 table.append(row)
+                if res.get("replicates_needed"):
+                    needs.append(res["replicates_needed"])
             trip = J.tripping_point(values, pts, own if isinstance(own, (int, float)) else None)
             own_res = self._judge_check(t, scenario, main)
             own_verdicts.append(own_res["verdict"])
-            curves[t.key] = {**trip, "own": own, "own_verdict": own_res["verdict"],
-                             "points": [{k: p[k] for k in ("value", "driver", "deviation",
-                                                           "tolerance", "verdict")} for p in pts]}
+            curves.append({
+                "id": t.target_id, "own_verdict": own_res["verdict"],
+                "trips_between": trip["trips_between"], "trips_at": trip["trips_at"],
+                "trips_at_driver": trip["trips_at_driver"], "margin": trip["margin"],
+                "tripped": trip["tripped"], "range": trip["range"],
+                "curve": [{k: p[k] for k in ("value", "driver", "deviation", "se", "verdict")}
+                          for p in pts],
+                "_points": pts})
             margin = trip.get("margin")
-            msgs.append(f"{t.key}: {trip['message']}"
+            msgs.append(f"{t.target_id}: {trip['message']}"
                         + (f"; this scenario uses {own} (margin {margin:.3g})" if margin else ""))
         verdict = J.worst(own_verdicts) if own_verdicts else "not_run"
         if verdict not in ("holds", "violated", "inconclusive", "error", "not_run"):
             verdict = "inconclusive"
-        return CheckResult(subject, "sensitivity", "simulation", verdict, scenario=scenario,
-                           profile=self.profile, replicates=int(block.get("replicates") or 0) or None,
-                           table=table, messages=msgs,
-                           figure={"kind": "sweep", "data": {"parameter": paths, "values": values,
-                                                             "driver": block.get("driver"),
-                                                             "targets": curves}},
-                           provenance={"studies": sorted({s.id for ss in swept.values() for s in ss}),
-                                       "tool": _tool()})
+        axis = "driver" if driver is not None and all(
+            p["driver"] is not None for c in curves for p in c["_points"]) else "value"
+        figure = {"kind": "sweep", "data": {
+            "axis": axis, "own": own,
+            "targets": [{"id": c["id"], "trips_at": c["trips_at_driver"] if axis == "driver"
+                         else c["trips_at"],
+                         "points": [{"x": p[axis], "deviation": p["deviation"], "se": p["se"],
+                                     "band": p["band"], "verdict": p["verdict"]}
+                                    for p in c["_points"]]} for c in curves]}}
+        for c in curves:
+            del c["_points"]
+        return CheckResult(
+            subject, "sensitivity", "simulation", verdict, scenario=scenario, profile=self.profile,
+            replicates=int(block.get("replicates") or 0) or None,
+            replicates_needed=max(needs) if verdict == "inconclusive" and needs else None,
+            table=table, messages=msgs, figure=figure,
+            sweep={"parameter": {p: list(block["parameter"][p]) for p in paths},
+                   "driver": block.get("driver"), "own": own, "targets": curves},
+            provenance={"studies": sorted({s.digest for ss in swept.values() for s in ss}),
+                        "tool": _tool(), "check": sw.name})
 
 
 # ------------------------------------------------------------------------------------------
@@ -1459,27 +1704,55 @@ def _plain_label(label: Any) -> Any:
     return label
 
 
-def _labeled(m: Measurement, lf: Leaf) -> tuple[ex.Labeled, ex.Labeled | None]:
-    """A record's value (and standard error) as labeled arrays, dimensions named per the leaf."""
+def _where(on: Mapping | None) -> str:
+    g = (on or {}).get("generation")
+    if g is None:
+        return "its cohort" if (on or {}).get("cohort") else "the latest generation"
+    if g == -1:
+        return "the latest generation"
+    return "every generation" if g == "each" else f"generation {g}"
+
+
+def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
+             shown: str | None = None) -> tuple[ex.Labeled, ex.Labeled | None]:
+    """A record's value (and standard error) as labeled arrays, dimensions named per the leaf.
+
+    Labels with no units (value null, or ``n_units`` 0) are left out and noted in ``drops`` (request
+    text -> labels); a record with none left is an ``error`` naming the request and generation.
+    The labels of the generation dimension become document time, ``t = generation - t0``."""
+    shown = shown or lf.shown or m.id
     se_none = m.se_method in (None, "none") or m.se is None
     if m.index is None:
+        if m.value is None or _units(m.n_units, 1)[0] == 0:
+            raise _Verdict("error", f"{shown}: no units at {_where(m.on)}, so it has no value")
         v = float(m.value)
         if not math.isfinite(v):
-            raise _Verdict("error", f"{m.id}: the value is not finite")
+            raise _Verdict("error", f"{shown}: the value is not finite")
         se = None if se_none else ex.Labeled.of(float(m.se))
         return ex.Labeled.of(v), se
     names = m.index["name"]
     labels = m.index["labels"]
-    values = np.asarray(m.value, dtype=float)
+    raw = list(m.value)
+    values = np.asarray([np.nan if x is None else x for x in raw], dtype=float)
     ses = np.asarray(m.se if not se_none else [np.nan] * values.size, dtype=float)
+    units = _units(m.n_units, values.size)
     if isinstance(names, str):
         names, labels = [names], [[x] for x in labels]
     levels = list(names)
-    keep = np.isfinite(values)
+    empty = np.array([x is None for x in raw]) | (units == 0)
+    if empty.any() and drops is not None:
+        d = drops.setdefault(shown, {"levels": levels, "labels": set()})
+        d["labels"].update(tuple(l) for l, e in zip(labels, empty) if e)
+    if empty.all():
+        where = ", ".join(str(l[0] if len(l) == 1 else list(l)) for l in map(tuple, labels[:6]))
+        raise _Verdict("error", f"{shown}: no units at any {'/'.join(levels)} ({where}"
+                       f"{', ...' if len(labels) > 6 else ''}), so it has no value")
+    keep = ~empty
     labels = [tuple(l) for l, k in zip(labels, keep) if k]
     values, ses = values[keep], ses[keep]
-    if not len(values):
-        raise _Verdict("error", f"{m.id}: no finite value")
+    if not np.isfinite(values).all():
+        bad = [l for l, v in zip(labels, values) if not math.isfinite(v)]
+        raise _Verdict("error", f"{shown}: the value is not finite at {bad[:3]}")
     sel = dict(lf.select)
     if "*" in sel:
         if len(levels) != 1:
@@ -1489,7 +1762,7 @@ def _labeled(m: Measurement, lf: Leaf) -> tuple[ex.Labeled, ex.Labeled | None]:
         pos = levels.index(lev)
         mask = [str(l[pos]) == str(lab) for l in labels]
         if not any(mask):
-            raise _Verdict("error", f"{m.id}: no label {lab!r} in {lev}")
+            raise _Verdict("error", f"{shown}: no label {lab!r} in {lev}")
         labels = [tuple(x for i, x in enumerate(l) if i != pos) for l, k in zip(labels, mask) if k]
         values, ses = values[np.asarray(mask)], ses[np.asarray(mask)]
         levels.pop(pos)
@@ -1505,9 +1778,19 @@ def _labeled(m: Measurement, lf: Leaf) -> tuple[ex.Labeled, ex.Labeled | None]:
     for l, v, s in zip(labels, values, ses):
         ix = tuple(pos[i][l[i]] for i in range(len(levels)))
         arr[ix], sarr[ix] = v, s
-    lab = {d: np.asarray(u) for d, u in zip(dims, uniq)}
+    gen = lf.dims.get("generation")
+    lab = {d: np.asarray([x - t0 for x in u] if (d == gen and t0) else u)
+           for d, u in zip(dims, uniq)}
     val = ex.Labeled(arr, dims, lab)
     return val, (None if se_none else ex.Labeled(sarr, dims, lab))
+
+
+def _units(n_units: Any, size: int) -> np.ndarray:
+    """A record's ``n_units`` as one count per label (None: unknown, taken as positive)."""
+    if n_units is None:
+        return np.ones(size)
+    return np.broadcast_to(np.asarray([np.nan if x is None else x for x in np.atleast_1d(n_units)],
+                                      dtype=float), (size,)) if np.size(n_units) in (1, size) else np.ones(size)
 
 
 def _stack(lhs: list, rhs: list, scale: list | None):

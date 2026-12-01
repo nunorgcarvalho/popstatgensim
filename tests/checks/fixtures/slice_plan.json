@@ -2,7 +2,7 @@
   "schema": "psgs.plan/1",
   "document": {"tex": "relative_covariance.tex", "note": "hand-written plan for the vertical slice (design section 10)"},
   "conventions": {},
-  "tolerance": {"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05}, "correlation": {"abs": 0.01}},
+  "tolerance": {"z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05}, "zero": {"abs": 0.01}},
   "relation_sets": {},
   "symbols": [
     {"id": "rho_g", "tex": "\\rhogt", "indices": {}, "bindings": {"psgs": "corr(g[i], g[j]; pairs=mates)"}, "on": {"generation": "t"}},
@@ -43,7 +43,8 @@
                                 "seed": {"project": 8},
                                 "schedule": [{"generations": 2}, {"generations": 10, "mating": {"assortment": {"on": "y", "r": 0.5}}}]}}
       },
-      "replicates": 3
+      "replicates": 3,
+      "generation_origin": {"phase": 1}
     }
   },
   "items": [
@@ -67,7 +68,7 @@
      "scope_as_of": null, "assumption_kind": "approximation", "statement": "Random mates are unrelated.",
      "start": 3, "ends": {"kind": "never"}, "conditional_ends": [], "partial_ends": [], "provisional": null,
      "checks": {"derived": [{"lhs": {"expr": "mean(Theta_hat; pairs=mates, members=parents)"},
-                             "rhs": {"expr": "0"}, "on": {"generation": -1}}]},
+                             "rhs": {"expr": "0"}, "tolerance": {"abs": 0.01}, "on": {"generation": -1}}]},
      "justifies": [], "expect": {"rm": "holds"}, "structural": {}, "excluded": false},
     {"position": 21, "section": "sec:am", "kind": "assumption", "label": "Primary-AM",
      "anchor": {"kind": "box", "value": "Primary-AM"}, "quote": null, "status": "active", "reason": null,
@@ -82,7 +83,7 @@
      "rhs": {"type": "op", "op": "mul", "args": [{"type": "sym", "name": "rho_y"},
              {"type": "op", "op": "div", "args": [{"type": "sym", "name": "V_A"}, {"type": "sym", "name": "V_Y"}]}]},
      "for": {"t": "generations"}, "scenarios": ["am_from_rm"], "rests_on": ["Primary-AM"],
-     "methods": ["simulation", "symbolic"], "tolerance": {}, "options": {"generations": {"from": 2}},
+     "methods": ["simulation", "symbolic"], "tolerance": {}, "options": {"generations": {"from": 0}},
      "in_force": [
        {"id": "Large-Ne", "status": "active", "except_pairs": [], "structural": {}},
        {"id": "Random-mates-unrelated", "status": "active", "except_pairs": [], "structural": {}},

@@ -34,9 +34,11 @@ def find(results, sid, check, scenario):
 def test_the_slice_runs_and_writes_its_files(slice_run):
     out, code, results = slice_run
     run = out / "run"
-    for name in ("requirements.json", "measurements.jsonl", "errors.jsonl", "results.jsonl"):
+    for name in ("requirements.json", "measurements.jsonl", "results.jsonl"):
         assert (run / name).exists()
-    assert (run / "errors.jsonl").read_text() == ""
+    assert not (run / "errors.jsonl").exists()               # error lines go beside the records
+    lines = [json.loads(x) for x in (run / "measurements.jsonl").read_text().splitlines()]
+    assert lines and all(x["schema"] == "psgs.measurement/1" for x in lines)    # none unserved
     assert code == 0
     assert all(r["schema"] == "psgs.check_result/1" for r in results)
 
@@ -50,7 +52,13 @@ def test_structural_random_mating(slice_run):
 def test_claim_rhog(slice_run):
     r = find(slice_run[2], "eq:rhog-t", "derived", "am_from_rm")
     assert r["verdict"] in ("holds", "inconclusive")
-    assert [row["label"] for row in r["table"]] == [2, 3, 4]
+    # the table shows document time (t = 0 is the first assortatively mated generation, generation
+    # 2 here: generation_origin {phase: 1}); the absolute generation stays in the row
+    assert [row["label"] for row in r["table"]] == [0, 1, 2]
+    assert [row["generation"] for row in r["table"]] == [2, 3, 4]
+    assert r["figure"]["data"]["labels"] == [0, 1, 2]
+    assert len(r["band"]) == 3 and r["tolerance"] == {"rel": 0.02}
+    assert all(row["nominal"] == {"rho_y": 0.5} for row in r["table"])   # bound to psgs and spec
     assert r["rests_on"] == {"Primary-AM": "holds"}
     assert r["replicates"] == 3 and r["figure"]["kind"] == "series"
     if r["verdict"] == "inconclusive":
@@ -60,11 +68,15 @@ def test_claim_rhog(slice_run):
 def test_sweep_large_ne(slice_run):
     r = find(slice_run[2], "Large-Ne", "sensitivity", "rm")
     assert r["verdict"] == "holds"
-    curve = r["figure"]["data"]["targets"]["Random-mates-unrelated.derived[0]"]
-    assert curve["own"] == 400 and curve["own_verdict"] == "holds"
+    assert r["sweep"]["own"] == 400
+    (curve,) = r["sweep"]["targets"]
+    assert curve["id"] == "Random-mates-unrelated.derived[0]" and curve["own_verdict"] == "holds"
     assert curve["trips_between"] is not None and curve["trips_between"][0] > curve["trips_between"][1]
     assert curve["margin"] > 1
-    drivers = [p["driver"] for p in sorted(curve["points"], key=lambda p: p["value"])]
+    by_value = {p["value"]: p["driver"] for p in curve["curve"]}
+    a, b = curve["trips_between"]                       # the driver at the crossing lies between
+    assert min(by_value[a], by_value[b]) < curve["trips_at_driver"] < max(by_value[a], by_value[b])
+    drivers = [p["driver"] for p in sorted(curve["curve"], key=lambda p: p["value"])]
     assert all(d is not None and d > 0 for d in drivers)          # 1/(2 N_e), measured
     assert drivers == sorted(drivers, reverse=True)
     assert find(slice_run[2], "Random-mates-unrelated", "derived", "rm")["verdict"] == "holds"
@@ -105,9 +117,13 @@ def test_check_plan_lists_the_studies(tmp_path):
     assert cli.main(["check", "plan", str(FIXTURE), "-o", str(out)]) == 0
     req = json.loads(out.read_text())
     studies, profile = E.requirements_from_dict(req)
-    assert profile == "toy"
-    main = [s for s in studies if s.sweep is None]
-    assert sorted({s.scenario for s in main}) == ["am_from_rm", "rm"]
-    sweep = [s for s in studies if s.sweep is not None]
+    assert profile == "toy" and req["plan"] == E.Engine(json.loads(FIXTURE.read_text())).plan_digest
+    assert all(len(s.digest) == 64 for s in studies)           # the full sha256 of the complete spec
+    roles = [r for s in studies for r in s.roles]
+    main = [r for r in roles if r.sweep is None]
+    assert sorted({r.scenario for r in main}) == ["am_from_rm", "rm"]
+    sweep = [(s, r) for s in studies for r in s.roles if r.sweep is not None]
     assert len(sweep) == 6 * 3
-    assert sorted({s.spec["population"]["founders"]["n"] for s in sweep}) == [25, 50, 100, 200, 400, 800]
+    assert {r.sweep["check"] for _, r in sweep} == {"Large-Ne.sensitivity"}
+    assert sorted({s.spec["population"]["founders"]["n"] for s, _ in sweep}) == [25, 50, 100, 200, 400, 800]
+    assert sorted({r.sweep["value"] for _, r in sweep}) == [25, 50, 100, 200, 400, 800]

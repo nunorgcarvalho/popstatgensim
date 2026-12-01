@@ -10,7 +10,8 @@ import numpy as np
 import pytest
 
 from popstatgensim.checks import engine as E
-from popstatgensim.checks.core.records import Measurement
+from popstatgensim.checks.core.records import Measurement, MeasurementError
+from popstatgensim.checks.executors import RunResult
 from popstatgensim.quantities import format as qformat
 from popstatgensim.study import digest
 
@@ -95,26 +96,28 @@ class Fake:
     """Answers each requested quantity with ``fn(text, on, spec, rng)`` -> dict of Measurement
     fields (``value``, ``se``, ``se_method``, ``index``), or None for an error."""
 
-    def __init__(self, fn):
+    def __init__(self, fn, silent=()):
         self.fn = fn
-        self.errors = []
         self.seen = []
+        self.silent = silent                 # request texts for which nothing at all is returned
 
     def run(self, studies):
-        out = []
+        out, errors = [], []
         for spec in studies:
             sid = digest(spec)
             rng = np.random.default_rng(spec["population"]["seed"] % (2 ** 32))
             for m in spec["measurements"]:
                 text = qformat(m["quantity"])
                 self.seen.append((text, m["on"]))
+                if text in self.silent:
+                    continue
                 rec = self.fn(text, m["on"], spec, rng)
                 if rec is None:
-                    self.errors.append({"study": sid, "id": m["id"], "error": "cannot serve it"})
+                    errors.append(MeasurementError(sid, m["id"], "cannot serve it"))
                     continue
                 out.append(Measurement(id=m["id"], quantity=m["quantity"], on=m["on"],
                                        provenance={"study": sid}, **rec))
-        return out
+        return RunResult(out, errors)
 
 
 GENS = [0, 1, 2, 3]
@@ -180,7 +183,7 @@ def test_requirements_one_study_per_replicate_holding_every_request():
              {"sc": scenario(replicates=3)})
     eng = E.Engine(p)
     studies = eng.requirements()
-    assert len(studies) == 3 and len({s.id for s in studies}) == 3
+    assert len(studies) == 3 and len({s.digest for s in studies}) == 3
     assert len({s.spec["population"]["seed"] for s in studies}) == 3
     texts = {m["quantity"] if isinstance(m["quantity"], str) else qformat(m["quantity"])
              for m in studies[0].spec["measurements"]}
@@ -189,7 +192,7 @@ def test_requirements_one_study_per_replicate_holding_every_request():
     assert all(m["on"] == {"generation": "each"} for m in studies[0].spec["measurements"])
     d = E.requirements_to_dict(studies, "toy")
     back, prof = E.requirements_from_dict(d)
-    assert prof == "toy" and [s.id for s in back] == [s.id for s in studies]
+    assert prof == "toy" and [s.digest for s in back] == [s.digest for s in studies]
 
 
 def test_claim_replicates_option_raises_the_count():
@@ -332,10 +335,9 @@ def test_one_replicate_without_errors_is_inconclusive():
 
 def test_statistic_leaves_and_select():
     def fn(text, on, spec, rng):
-        if text.startswith("hw_departure"):
-            return {"value": [0.1, 0.002 + rng.normal(0, 1e-4), 0.5],
-                    "index": {"name": "component", "labels": ["sum_beta2_a", "mean_a_kk", "max_abs_a_kk"]},
-                    "se": None, "se_method": "none"}
+        if text.startswith("x_perp_var"):
+            return {"value": [0.1, 0.002 + rng.normal(0, 1e-4)],
+                    "index": {"name": "side", "labels": ["m", "p"]}, "se": None, "se_method": "none"}
         if text == "mean(Theta_hat; pairs=mates, members=parents)":
             assert on == {"generation": -1}
             return {"value": 0.001 + rng.normal(0, 1e-4), "se": 0.0, "se_method": "exact"}
@@ -343,13 +345,13 @@ def test_statistic_leaves_and_select():
 
     a = assumption("R", 1, kind="approximation", expect={"sc": "holds"}, checks={"derived": [
         {"lhs": {"expr": "mean(Theta_hat; pairs=mates, members=parents)"}, "rhs": {"expr": "0"},
-         "on": {"generation": -1}},
-        {"lhs": {"expr": "hw_departure(; trait=y, select=mean_a_kk)"}, "rhs": {"expr": "0"}}]})
+         "tolerance": {"abs": 0.01}, "on": {"generation": -1}},
+        {"lhs": {"expr": "x_perp_var(; select=p)"}, "rhs": {"expr": "0"}, "tolerance": {"abs": 0.01}}]})
     _, res, fake = run(plan([a]), fn)
     rs = by(res, "R", "derived")
     assert [r.verdict.value for r in rs] == ["holds", "holds"]
-    assert rs[0].tolerance["abs"] == 0.01                   # the plan's zero band
-    assert ("hw_departure(; trait=y)", {"generation": -1}) in fake.seen     # select= is the engine's, not sent
+    assert rs[0].tolerance == {"abs": 0.01}
+    assert ("x_perp_var", {"generation": -1}) in fake.seen     # select= is the engine's, not sent
 
 
 # -- per-relation scope (D-0034) -------------------------------------------------------------------
@@ -470,7 +472,8 @@ def sweep_plan(driver=None):
         blk["driver"] = driver
     big = assumption("Big", 1, checks={"sensitivity": blk}, expect={"sc": "holds"})
     r = assumption("R", 2, kind="approximation", checks={"derived": [
-        {"lhs": {"expr": "mean(Theta_hat; pairs=mates)"}, "rhs": {"expr": "0"}}]})
+        {"lhs": {"expr": "mean(Theta_hat; pairs=mates)"}, "rhs": {"expr": "0"},
+         "tolerance": {"abs": 0.01}}]})
     return plan([big, r], {"sc": scenario(n=400, replicates=3)})
 
 
@@ -478,10 +481,22 @@ def test_sweep_trips_between_and_margin():
     eng, res, fake = run(sweep_plan("1/(2*count(y))"), sweep_world(lambda n: 0.8 / n))
     s = by(res, "Big", "sensitivity")
     assert s.verdict.value == "holds"
-    curve = s.figure["data"]["targets"]["R.derived[0]"]
-    assert curve["trips_between"] == [100, 50]
-    assert 50 < curve["trips_at"] < 100 and curve["margin"] == pytest.approx(400 / curve["trips_at"])
+    assert s.sweep["parameter"] == {"population.founders.n": [25, 50, 100, 200, 400]}
+    assert s.sweep["driver"] == "1/(2*count(y))" and s.sweep["own"] == 400
+    (target,) = s.sweep["targets"]
+    assert target["id"] == "R.derived[0]" and target["own_verdict"] == "holds"
+    assert target["trips_between"] == [100, 50]
+    assert 50 < target["trips_at"] < 100 and target["margin"] == pytest.approx(400 / target["trips_at"])
+    # the driver, 1/(2 N), interpolated where the tolerance trips
+    assert target["trips_at_driver"] == pytest.approx(1 / (2 * target["trips_at"]))
+    assert [(c["value"], c["verdict"]) for c in target["curve"]][:2] == [(25, "violated"), (50, "violated")]
+    assert [c["driver"] for c in target["curve"]] == pytest.approx([1 / 50, 1 / 100, 1 / 200, 1 / 400, 1 / 800])
+    assert set(target["curve"][0]) == {"value", "driver", "deviation", "se", "verdict"}
     assert [row["driver"] for row in s.table] == pytest.approx([1 / 50, 1 / 100, 1 / 200, 1 / 400, 1 / 800])
+    assert s.figure["kind"] == "sweep" and s.figure["data"]["axis"] == "driver"
+    pts = s.figure["data"]["targets"][0]["points"]
+    assert [p["x"] for p in pts] == pytest.approx([1 / 50, 1 / 100, 1 / 200, 1 / 400, 1 / 800])
+    assert all(k in pts[0] for k in ("deviation", "se", "band", "verdict"))
     assert len(eng.requirements()) == 3 + 5 * 3
     assert any("margin" in m for m in s.messages)
 
@@ -551,8 +566,386 @@ def test_judge_is_pure_on_stored_records():
     eng = E.Engine(p)
     studies = eng.requirements()
     recs = Fake(am_world()).run([s.spec for s in studies])
-    stored = [m.to_dict() for m in recs]
+    stored = [m.to_dict() for m in recs.records]
     a = E.Engine(p).judge(stored, studies)
     b = E.Engine(p).judge(stored, studies)
     assert [x.to_dict() for x in a] == [x.to_dict() for x in b]
     assert by(a, "c").verdict.value == "holds"
+
+
+# -- the tolerance of a check predicted to be zero (ruling 1) --------------------------------------
+
+def zero_world(value=0.001):
+    def fn(text, on, spec, rng):
+        return {"value": value + rng.normal(0, 1e-4), "se": 0.0, "se_method": "exact"}
+    return fn
+
+
+def zero_claim(lhs_text, tolerance=None, options=None, **kw):
+    return claim("z", 1, {"expr": lhs_text}, num(0), tolerance=tolerance, options=options or {}, **kw)
+
+
+def test_zero_band_applies_directly_to_a_corr_or_fraction():
+    for text in ("corr(y[i], y[j]; pairs=mates)", "fraction(y > 0)"):
+        _, res, _ = run(plan([zero_claim(text)]), zero_world())
+        r = by(res, "z")
+        assert r.verdict.value == "holds" and r.tolerance == {"abs": 0.01} and r.band == 0.01
+
+
+def test_zero_band_of_another_statistic_needs_a_scale():
+    _, res, _ = run(plan([zero_claim("mean(y)")]), zero_world())
+    r = by(res, "z")
+    assert r.verdict.value == "error"
+    assert "not dimensionless" in r.messages[0] and "tolerance: {of:" in r.messages[0]
+
+
+def test_zero_band_times_the_scale_flips_with_the_scale():
+    def fn(text, on, spec, rng):
+        value = {"mean(y)": 0.001, "var(y)": 1.0}[text]
+        return {"value": value + rng.normal(0, 1e-5), "se": 0.0, "se_method": "exact"}
+
+    p = plan([zero_claim("mean(y)", tolerance={"of": "var(y)"})])
+    _, res, _ = run(p, fn)
+    r = by(res, "z")
+    assert r.verdict.value == "holds" and r.tolerance == {"rel": 0.01, "of": "var(y)"}
+    assert r.band == pytest.approx(0.01, rel=1e-3)                  # zero.abs * var(y) = 0.01 * 1
+    p = plan([zero_claim("mean(y)", tolerance={"of": "var(y)"})], tolerance={"zero": {"abs": 0.0005}})
+    _, res, _ = run(p, fn)
+    assert by(res, "z").verdict.value == "violated"                 # the plan's own zero, 0.0005 band
+
+
+def test_zero_band_of_a_registered_function_declared_dimensionless(monkeypatch):
+    from types import SimpleNamespace
+
+    from popstatgensim.quantities import FUNCTIONS
+
+    fake = SimpleNamespace(**{**vars(FUNCTIONS["N_e"]), "dimensionless": True})
+    monkeypatch.setitem(FUNCTIONS, "N_e", fake)
+    call = {"type": "call", "name": "N_e", "args": [], "options": {}}
+    _, res, _ = run(plan([claim("z", 1, call, num(0))]), zero_world())
+    assert by(res, "z").tolerance == {"abs": 0.01} and by(res, "z").verdict.value == "holds"
+    monkeypatch.setitem(FUNCTIONS, "N_e", SimpleNamespace(**{**vars(fake), "dimensionless": False}))
+    _, res, _ = run(plan([claim("z", 1, call, num(0))]), zero_world())
+    assert by(res, "z").verdict.value == "error"
+
+
+def test_the_old_correlation_key_is_an_error():
+    with pytest.raises(Exception, match="unknown key 'correlation'"):
+        E.Engine(plan([], tolerance={"correlation": {"abs": 0.01}}))
+
+
+# -- the result record's fields (ruling 2) ----------------------------------------------------------
+
+def test_result_carries_band_error_scale_and_replicates_needed_at_top_level():
+    def fn(text, on, spec, rng):
+        if text == "var(g)":
+            return {"value": 0.5 + rng.normal(0, 0.05), "se": 0.01, "se_method": "analytic"}
+        return {"value": 100.0, "se": 0.0, "se_method": "exact"}
+
+    p = plan([claim("c", 1, sym("V_A0"), num(0.5), relation="≈", tolerance={"abs": 0.03},
+                    options={"error_scale": "1/(2*count(y))"})])
+    _, res, _ = run(p, fn)
+    r = by(res, "c")
+    assert r.tolerance == {"abs": 0.03} and r.band == 0.03          # the rule; the half-width
+    assert r.error_scale == pytest.approx(0.005) and "error_scale" not in r.table[0]
+    assert r.verdict.value == "inconclusive"
+    assert r.replicates_needed and r.replicates_needed == r.table[0]["replicates_needed"]
+    assert r.sweep is None and r.because == []
+
+
+def test_replicates_needed_is_the_max_over_the_rows():
+    p = plan([claim("c", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"},
+                    tolerance={"abs": 0.005})])
+    _, res, _ = run(p, am_world(noise=0.02))
+    r = by(res, "c")
+    needs = [row["replicates_needed"] for row in r.table if row["replicates_needed"]]
+    assert len(needs) > 1 and r.replicates_needed == max(needs)
+    assert isinstance(r.band, list) and len(r.band) == len(r.table)
+
+
+def test_structural_result_has_its_reasons_in_because():
+    pred = {"named": "mating.is_random", "args": {"phase": "all"}}
+    a = assumption("A", 0.5, checks={"structural": pred}, expect={"sc": "violated"})
+    res = E.Engine(plan([a], {"sc": scenario(assort=0.5)})).judge([], [])      # no simulation needed
+    r = by(res, "A", "structural")
+    assert r.verdict.value == "violated" and r.because and r.table == []
+    assert all("reason" in b for b in r.because)
+
+
+# -- the executor's result and error lines (ruling 3) ----------------------------------------------
+
+def test_an_error_line_is_an_error_and_nothing_at_all_is_not_run():
+    p = plan([claim("c", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"})])
+    _, res, _ = run_with(p, Fake(am_world(), silent=("var(y)",)))
+    r = by(res, "c")
+    assert r.verdict.value == "not_run"
+    assert "var(y)" in r.messages[0] and "neither a measurement nor an error" in r.messages[0]
+    _, res, _ = run(p, lambda text, on, spec, rng: None if text == "var(y)" else am_world()(text, on, spec, rng))
+    r = by(res, "c")
+    assert r.verdict.value == "error" and "var(y)" in r.messages[0] and "cannot serve it" in r.messages[0]
+
+
+def run_with(p, fake):
+    eng = E.Engine(p)
+    return eng, eng.run(fake), fake
+
+
+def test_judge_reads_records_and_error_lines_from_one_stream():
+    import json
+
+    p = plan([claim("c", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"}, tolerance={"abs": 0.01})])
+    eng = E.Engine(p)
+    studies = eng.requirements()
+    out = Fake(am_world(), silent=("var(y)",)).run([s.spec for s in studies])
+    lines = [json.loads(json.dumps(m.to_dict())) for m in out.records]
+    assert by(eng.judge(lines, studies), "c").verdict.value == "not_run"
+    rid = next(m["id"] for m in studies[0].spec["measurements"] if m["quantity"]["stat"] == "var"
+               and m["quantity"]["args"] == ["y"])
+    err = [{"schema": "psgs.measurement_error/1", "study": s.digest, "id": rid, "error": "no data"}
+           for s in studies]
+    r = by(E.Engine(p).judge(lines + err, studies), "c")
+    assert r.verdict.value == "error" and "no data" in r.messages[0]
+    r = by(E.Engine(p).judge(lines, studies, errors=[MeasurementError(**{k: e[k] for k in
+                                                                   ("study", "id", "error")}) for e in err]), "c")
+    assert r.verdict.value == "error"
+
+
+def test_the_executor_result_is_not_mutated_between_runs():
+    from popstatgensim.checks.executors import LocalExecutor
+
+    assert not hasattr(LocalExecutor(), "errors")
+    r = RunResult()
+    assert r.records == [] and r.errors == []
+
+
+# -- requirements: roles, digests and content ids (ruling 4) -----------------------------------------
+
+def test_measurement_ids_come_from_the_request_not_from_the_check():
+    c1 = claim("c1", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"})
+    c2 = claim("c2", 2, sym("V_A"), num(0.5), for_={"t": "generations"}, tolerance={"abs": 0.1})
+    both = E.Engine(plan([c1, c2])).requirements()
+    one = E.Engine(plan([c2])).requirements()
+    ids = lambda st: {m["quantity"]["stat"] + str(m["quantity"]["args"]): m["id"]
+                      for m in st.spec["measurements"]}
+    assert ids(one[0])["var['g']"] == ids(both[0])["var['g']"]       # the same whichever check asks
+    all_ids = [m["id"] for m in both[0].spec["measurements"]]
+    assert len(all_ids) == len(set(all_ids)) == 4 and all(len(i) == 16 for i in all_ids)
+    assert all_ids == sorted(all_ids)
+    # two checks asking for var(g) share one measurement
+    d = claim("d", 3, sym("V_A"), num(0.6), for_={"t": "generations"}, tolerance={"abs": 0.1})
+    assert len(E.Engine(plan([c2, d])).requirements()[0].spec["measurements"]) == 1
+
+
+def test_one_study_serves_several_roles_and_is_run_once():
+    from popstatgensim.study import digest
+
+    c = claim("c", 1, sym("V_A"), num(0.5), for_={"t": "generations"}, tolerance={"abs": 0.1},
+              scenarios=("a", "b"))
+    p = plan([c], {"a": scenario(replicates=2), "b": scenario(replicates=2)})
+    studies = E.Engine(p).requirements()
+    assert len(studies) == 2                                         # identical specs: shared
+    assert all(len(s.digest) == 64 and s.digest == digest(s.spec) for s in studies)
+    assert sorted((r.scenario, r.replicate) for s in studies for r in s.roles) == [
+        ("a", 0), ("a", 1), ("b", 0), ("b", 1)]
+    fake = Fake(lambda text, on, spec, rng: {"value": 0.5, "se": 0.01, "se_method": "analytic"})
+    E.Engine(p).run(fake)
+    assert len(fake.seen) == 2                                       # one measurement, run once each
+    d = E.requirements_to_dict(studies, "toy", "p" * 64)
+    assert d["schema"] == "psgs.requirements/1" and d["plan"] == "p" * 64
+    assert set(d["studies"][0]) == {"digest", "spec", "roles"}
+    assert d["studies"][0]["roles"][0] == {"scenario": "a", "replicate": 0, "sweep": None}
+    back, _ = E.requirements_from_dict(d)
+    assert [(s.digest, [(r.scenario, r.replicate) for r in s.roles]) for s in back] == [
+        (s.digest, [(r.scenario, r.replicate) for r in s.roles]) for s in studies]
+
+
+def test_provenance_study_of_a_local_run_is_the_digest_of_the_complete_spec(tmp_path):
+    from popstatgensim.checks.executors import LocalExecutor
+    from popstatgensim.study import digest
+
+    spec = {"schema": "psgs.study/1", **sheet(n=30), "measurements": [
+        {"id": "m", "quantity": "var(y)", "on": {"generation": -1}}]}
+    out = LocalExecutor().run([spec])
+    assert out.errors == [] and len(out.records) == 1
+    from popstatgensim.study import complete
+
+    assert out.records[0].provenance["study"] == digest(complete(spec))
+
+
+# -- labels without units (ruling 5) -----------------------------------------------------------------
+
+def with_units(values, units, labels=GENS):
+    return {"value": list(values), "n_units": list(units), "se": [0.01] * len(values),
+            "se_method": "jackknife", "index": {"name": "generation", "labels": list(labels)}}
+
+
+def test_a_default_on_is_the_latest_generation():
+    seen = []
+
+    def fn(text, on, spec, rng):
+        seen.append(on)
+        return {"value": 0.0, "se": 0.0, "se_method": "exact"}
+
+    run(plan([claim("c", 1, {"expr": "corr(y[i], y[j]; pairs=mates)"}, num(0))]), fn)
+    assert seen and all(on == {"generation": -1} for on in seen)
+
+
+def test_labels_without_units_are_dropped_with_one_message():
+    def fn(text, on, spec, rng):
+        if text == "var(g)":                     # null with n_units 0: no mate pairs at the last
+            return with_units([0.5, 0.5, 0.5, None], [100, 100, 100, 0])   # generation
+        return with_units([0.5, 0.5, 0.5, 0.5], [100] * 4)
+
+    p = plan([claim("c", 1, sym("V_A"), sym("V_Y"), for_={"t": "generations"},
+                    tolerance={"abs": 0.1}, relation="≈")])
+    _, res, _ = run(p, fn)
+    r = by(res, "c")
+    assert r.verdict.value == "holds" and [row["label"] for row in r.table] == [0, 1, 2]
+    notes = [m for m in r.messages if "no units" in m]
+    assert len(notes) == 1 and "var(g)" in notes[0] and "3" in notes[0]
+
+
+def test_a_check_all_of_whose_labels_have_no_units_is_an_error_naming_request_and_generation():
+    def fn(text, on, spec, rng):
+        return with_units([None] * 4, [0] * 4)
+
+    p = plan([claim("c", 1, sym("V_A"), num(0.5), for_={"t": "generations"})])
+    _, res, _ = run(p, fn)
+    r = by(res, "c")
+    assert r.verdict.value == "error"
+    assert "var(g)" in r.messages[0] and "no units" in r.messages[0] and "generation" in r.messages[0]
+    for g in GENS:
+        assert str(g) in r.messages[0]
+
+    def scalar(text, on, spec, rng):
+        return {"value": None, "n_units": 0, "se": None, "se_method": "none"}
+
+    _, res, _ = run(plan([claim("s", 1, {"expr": "var(g)"}, num(0.5))]), scalar)
+    m = by(res, "s").messages[0]
+    assert by(res, "s").verdict.value == "error" and "var(g)" in m and "latest generation" in m
+
+
+def test_a_nan_value_with_units_is_not_silently_dropped():
+    def fn(text, on, spec, rng):
+        return with_units([0.5, float("nan"), 0.5, 0.5], [100] * 4)
+
+    _, res, _ = run(plan([claim("c", 1, sym("V_A"), num(0.5), for_={"t": "generations"})]), fn)
+    assert by(res, "c").verdict.value == "error" and "not finite" in by(res, "c").messages[0]
+
+
+# -- document time (ruling 6) -------------------------------------------------------------------------
+
+def origin_plan(origin=None):
+    sc = scenario(assort=0.5)                    # phases: 1 random-mating generation, then 3 of AM
+    if origin is not None:
+        sc["generation_origin"] = origin
+    c = claim("c", 1, sym("rho_g"), RHOG_RHS, for_={"t": "generations"}, tolerance={"abs": 0.01},
+              options={"generations": {"from": 0}})
+    d = claim("d", 2, sym("V_A0"), num(0.5), tolerance={"abs": 0.01})     # V_A0 is on generation 0
+    return plan([c, d], {"sc": sc})
+
+
+@pytest.mark.parametrize("origin,t0", [(None, 0), ({"generation": 2}, 2), ({"phase": 1}, 1),
+                                       ({"phase": 0}, 0)])
+def test_document_time_is_converted_to_generations(origin, t0):
+    eng, res, fake = run(origin_plan(origin), am_world())
+    assert eng.origin("sc") == t0
+    r = by(res, "c")
+    # the table shows document time; the absolute generation stays in the row; records keep absolute labels
+    assert [row["label"] for row in r.table] == [g - t0 for g in GENS if g - t0 >= 0]
+    assert [row["generation"] for row in r.table] == [g for g in GENS if g - t0 >= 0]
+    assert r.figure["data"]["labels"] == [row["label"] for row in r.table]
+    assert ("var(g)", {"generation": t0}) in fake.seen           # t = 0 is generation t0
+    assert r.verdict.value == "holds"
+
+
+def test_index_bindings_and_the_generations_option_are_in_document_time():
+    sc = scenario(assort=0.5)
+    sc["generation_origin"] = {"phase": 1}                      # t0 = 1: t = 0 is generation 1
+    c = claim("c", 1, sym("V_A", indices={"t": "0"}), num(0.52), tolerance={"abs": 0.01})
+    _, res, _ = run(plan([c], {"sc": sc}), am_world())
+    assert by(res, "c").verdict.value == "holds" and by(res, "c").lhs == pytest.approx(0.52, abs=1e-3)
+    c = claim("c", 1, sym("V_A"), num(0.0), for_={"t": "generations"}, options={"generations": [0, 1]},
+              relation=">")
+    _, res, _ = run(plan([c], {"sc": sc}), am_world())
+    assert [row["generation"] for row in by(res, "c").table] == [1, 2]
+
+
+def test_a_phase_origin_outside_the_schedule_is_an_error():
+    sc = scenario()
+    sc["generation_origin"] = {"phase": 4}
+    c = claim("c", 1, sym("V_A0"), num(0.5))
+    _, res, _ = run(plan([c], {"sc": sc}), am_world())
+    assert by(res, "c").verdict.value == "error" and "phase 4" in by(res, "c").messages[0]
+
+
+# -- assumption status and the structural/measured conflict (ruling 7) ---------------------------------
+
+def status_world(corr, noise=1e-4):
+    def fn(text, on, spec, rng):
+        if text.startswith("corr(y[i]"):
+            return {"value": corr + rng.normal(0, noise), "se": 0.01, "se_method": "analytic"}
+        return {"value": 0.5, "se": 0.0, "se_method": "exact"}
+    return fn
+
+
+def status_plan(assort=None, expect=None):
+    a = assumption("A", 0.5, checks={
+        "structural": {"named": "mating.is_random", "args": {"phase": "all"}},
+        "derived": [{"lhs": {"expr": "corr(y[i], y[j]; pairs=mates)"}, "rhs": {"expr": "0"}}]},
+        expect=expect or {"sc": "holds"})
+    c = claim("c", 1, {"expr": "var(g)"}, num(0.5), rests_on=["A"], tolerance={"abs": 0.1})
+    return plan([a, c], {"sc": scenario(assort=assort)})
+
+
+def test_structural_holds_and_measured_violated_is_a_flagged_conflict_and_violated():
+    _, res, _ = run(status_plan(), status_world(0.3))
+    assert by(res, "A", "structural").verdict.value == "holds"
+    d = by(res, "A", "derived")
+    assert d.verdict.value == "violated"
+    assert "structural_measured_conflict" in d.flags
+    assert "structural_measured_conflict" in by(res, "A", "structural").flags
+    assert by(res, "c").rests_on == {"A": "violated"}            # the measurement wins
+
+
+def test_no_conflict_when_they_agree():
+    _, res, _ = run(status_plan(), status_world(0.0))
+    for r in (by(res, "A", "structural"), by(res, "A", "derived")):
+        assert "structural_measured_conflict" not in r.flags
+    assert by(res, "c").rests_on == {"A": "holds"}
+
+
+def test_structural_violated_with_an_inconclusive_measurement_is_inconclusive():
+    _, res, _ = run(status_plan(assort=0.5, expect={"sc": "violated"}), status_world(0.0, noise=0.2))
+    assert by(res, "A", "structural").verdict.value == "violated"
+    assert by(res, "A", "derived").verdict.value == "inconclusive"
+    assert by(res, "c").rests_on == {"A": "inconclusive"}
+
+
+def test_structural_violated_and_measured_violated_agree_and_is_not_a_conflict():
+    _, res, _ = run(status_plan(assort=0.5, expect={"sc": "violated"}), status_world(0.3))
+    assert by(res, "A", "derived").flags.count("structural_measured_conflict") == 0
+    assert by(res, "c").rests_on == {"A": "violated"}
+
+
+def test_measured_holds_wins_over_a_structural_violation():
+    _, res, _ = run(status_plan(assort=0.5, expect={"sc": "violated"}), status_world(0.0))
+    assert by(res, "c").rests_on == {"A": "holds"}
+
+
+# -- a symbol bound to both psgs and spec (ruling 8) -------------------------------------------------
+
+def test_a_symbol_bound_to_psgs_and_spec_uses_psgs_and_reports_the_spec_as_nominal():
+    both = {"id": "rho_yn", "tex": r"\rho_y", "bindings": {
+        "psgs": "corr(y[i], y[j]; pairs=mates)", "spec": "population.schedule[-1].mating.assortment.r"}}
+
+    def fn(text, on, spec, rng):
+        assert text == "corr(y[i], y[j]; pairs=mates)"
+        return {"value": 0.4 + rng.normal(0, 1e-4), "se": 0.0, "se_method": "exact"}
+
+    p = plan([claim("c", 1, sym("rho_yn"), num(0.4), tolerance={"abs": 0.01})],
+             {"sc": scenario(assort=0.5)}, symbols=[*SYMBOLS, both])
+    _, res, _ = run(p, fn)
+    r = by(res, "c")
+    assert r.verdict.value == "holds" and r.lhs == pytest.approx(0.4, abs=1e-3)   # psgs's 0.4, not the spec's 0.5
+    assert r.table[0]["nominal"] == {"rho_yn": 0.5}

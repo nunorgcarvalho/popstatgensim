@@ -153,7 +153,8 @@ def resolve_tolerance(policy: Mapping[str, Any], entry: Mapping[str, Any] | None
     An entry's own tolerance is used as written, except ``{"of": scale}`` alone, which takes the
     width of the policy entry that would apply (``zero.abs`` or ``rel``) times the scale. With no
     entry the policy applies; a predicted-zero check whose left side is not dimensionless then
-    has no band (``zero.abs`` is in units of the left side) and raises `JudgeError`."""
+    has no band (``zero.abs`` is in units of the left side) and raises `JudgeError` (for ``=``, ``≈``
+    and ``!=``; a sign claim ``>`` or ``<`` uses no band)."""
     if method == "self":
         return _check_tolerance(entry, "tolerance") if entry else dict(_SELF_TOLERANCE)
     base = default_tolerance(policy, relation, predicted_zero)
@@ -162,7 +163,7 @@ def resolve_tolerance(policy: Mapping[str, Any], entry: Mapping[str, Any] | None
             return _check_tolerance(entry, "tolerance")
         width = base["rel"] if "rel" in base else base["abs"]
         return {"rel": float(width), "of": entry["of"]}
-    if predicted_zero and not dimensionless:
+    if predicted_zero and not dimensionless and relation in ("=", "≈", "!="):   # > and < use no band
         raise JudgeError(
             f"the right side is predicted to be zero and the left side is not dimensionless (a corr "
             f"or a fraction), so the policy's zero band of {policy['zero']} has no units to apply "

@@ -22,11 +22,12 @@ describes (read only) and lists what fell out of step; it exits 1 when a finding
 ``--strict`` also for a coverage warning. ``check compile`` writes the compiled plan JSON.
 
 ``check plan`` writes the studies a compiled plan needs at a profile (`checks.engine`,
-``psgs.requirements/1``: each study's complete spec, digest, scenario, replicate and sweep value).
+``psgs.requirements/1``: the plan's digest and, per study, its complete spec, its digest and the
+roles it serves: scenario, replicate and sweep value).
 ``check run`` plans, runs the studies with the local executor and judges them, writing
-``requirements.json``, ``measurements.jsonl``, ``errors.jsonl`` (requests that could not be
-served) and ``results.jsonl`` into ``--out``. ``check judge`` judges stored measurement records
-(for example exported by simmgr) against the requirements they were run from. Both print counts
+``requirements.json``, ``measurements.jsonl`` (the records, and a ``psgs.measurement_error/1`` line
+for each request that could not be served) and ``results.jsonl`` into ``--out``. ``check judge`` judges stored measurement records
+(for example exported by simmgr, with its error lines) against the requirements they were run from. Both print counts
 by verdict and exit 1 when a result is an error, a diagnosis a discrepancy, or an assumption
 violated where the plan expected it to hold (``--strict``: also when a result is inconclusive).
 """
@@ -57,8 +58,11 @@ def read_sheet(path: str) -> dict:
     except ImportError:
         raise SpecError(f"{path}: reading YAML needs PyYAML, which is not installed; give JSON "
                         "or install PyYAML") from None
+    from .checks.translation import yaml_loader
+
     try:
-        return yaml.safe_load(text)
+        # YAML 1.2 booleans (only true and false): `assortment: {on: y}` must not become {True: y}
+        return yaml.load(text, Loader=yaml_loader())  # noqa: S506 (a safe loader)
     except yaml.YAMLError as e:
         raise SpecError(f"{path}: not valid YAML ({e})") from None
 
@@ -152,7 +156,7 @@ def _summarize(results) -> str:
     for r in results:
         d = r.diagnosis.value if r.diagnosis is not None else None
         notable = (r.verdict.value in ("error", "inconclusive", "violated") or d == "discrepancy"
-                   or "unexpected_violation" in r.flags)
+                   or "unexpected_violation" in r.flags or "structural_measured_conflict" in r.flags)
         if notable:
             why = r.reason or (r.messages[0] if r.messages else "")
             lines.append(f"  {r.subject['type']} {r.subject['id']} [{r.check.value}, "
@@ -175,7 +179,7 @@ def _check_plan(args) -> int:
     from .checks.engine import requirements_to_dict
 
     eng = _check_engine(args)
-    text = json.dumps(requirements_to_dict(eng.requirements(), args.profile), indent=1)
+    text = json.dumps(requirements_to_dict(eng.requirements(), args.profile, eng.plan_digest), indent=1)
     if args.output in (None, "-"):
         print(text)
     else:
@@ -194,15 +198,14 @@ def _check_run(args) -> int:
     eng = _check_engine(args)
     studies = eng.requirements()
     (out / "requirements.json").write_text(
-        json.dumps(requirements_to_dict(studies, args.profile), indent=1) + "\n", encoding="utf-8")
-    ex = LocalExecutor(jobs=args.jobs)
-    records = ex.run([s.spec for s in studies])
-    _write_jsonl(out / "measurements.jsonl", records)
-    _write_jsonl(out / "errors.jsonl", ex.errors)
-    results = eng.judge(records, studies, ex.errors)
+        json.dumps(requirements_to_dict(studies, args.profile, eng.plan_digest), indent=1) + "\n",
+        encoding="utf-8")
+    run = LocalExecutor(jobs=args.jobs).run([s.spec for s in studies])
+    _write_jsonl(out / "measurements.jsonl", [*run.records, *run.errors])   # errors beside records
+    results = eng.judge(run, studies)
     _write_jsonl(out / "results.jsonl", results)
-    print(f"{len(studies)} studies, {len(records)} measurement records, {len(results)} results "
-          f"-> {out}", file=sys.stderr)
+    print(f"{len(studies)} studies, {len(run.records)} measurement records, {len(run.errors)} "
+          f"errors, {len(results)} results -> {out}", file=sys.stderr)
     print(_summarize(results))
     return exit_status(results, strict=args.strict)
 
@@ -210,14 +213,18 @@ def _check_run(args) -> int:
 def _check_judge(args) -> int:
     from .checks.engine import EngineError, exit_status, requirements_from_dict
 
+    req = read_sheet(args.requirements)
     try:
-        studies, profile = requirements_from_dict(read_sheet(args.requirements))
+        studies, profile = requirements_from_dict(req)
     except (EngineError, KeyError) as e:
         raise SpecError(f"{args.requirements}: {e}") from None
     args.profile = profile
     eng = _check_engine(args)
-    errors = _read_jsonl(args.errors or [])
-    results = eng.judge(_read_jsonl(args.measurements), studies, errors)
+    if req.get("plan") not in (None, eng.plan_digest):
+        print("note: the plan differs from the one the requirements were made from; studies are "
+              "matched to checks by scenario and sweep name, and a request the plan no longer "
+              "makes is not judged", file=sys.stderr)
+    results = eng.judge(_read_jsonl(args.measurements), studies)       # records and error lines
     if args.output in (None, "-"):
         from .checks.core.records import to_json
 
@@ -247,8 +254,8 @@ def _add_check_engine_commands(cs) -> None:
     ju = cs.add_parser("judge", help="judge stored measurement records")
     ju.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
     ju.add_argument("--requirements", required=True, help="requirements.json the studies came from")
-    ju.add_argument("--measurements", nargs="+", required=True, help="measurement records (JSON lines)")
-    ju.add_argument("--errors", nargs="*", help="requests the executor could not serve (JSON lines)")
+    ju.add_argument("--measurements", nargs="+", required=True,
+                    help="measurement records and error lines (JSON lines)")
     ju.add_argument("-o", "--output", help="results file (JSON lines; default: standard output)")
     ju.add_argument("--strict", action="store_true", help="an inconclusive result fails too")
     ju.set_defaults(func=_check_judge)

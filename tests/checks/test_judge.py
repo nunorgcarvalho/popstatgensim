@@ -333,3 +333,10 @@ def test_structural_measured_conflict():
 ])
 def test_diagnosis_table(verdict, statuses, expected, out):
     assert J.diagnose(verdict, statuses, expected) == out
+
+
+def test_a_sign_claim_needs_no_zero_scale():
+    p = J.tolerance_policy(None)
+    assert J.resolve_tolerance(p, None, ">", True, dimensionless=False) == {"abs": 0.01}
+    with pytest.raises(J.JudgeError):
+        J.resolve_tolerance(p, None, "!=", True, dimensionless=False)
