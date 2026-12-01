@@ -170,7 +170,8 @@ def figure_svg(fig: Any) -> str:
             return sweep_plot(data)
         if kind == "interval":
             return band_plot([""], data.get("deviation"), data.get("se"), data.get("band"),
-                             _mult(data), None, "deviation within its tolerance band")
+                             _mult(data), None, "deviation within its tolerance band"
+                             if data.get("band") is not None else "deviation (a sign or inequality: no band)")
         if kind in ("series", "forest") and "deviation" in data:
             labels = data.get("labels") or []
             return band_plot(labels, data.get("deviation"), data.get("se"), data.get("band"),

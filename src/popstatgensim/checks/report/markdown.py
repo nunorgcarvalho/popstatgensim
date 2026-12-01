@@ -18,6 +18,16 @@ def _v(x: Any) -> str:
     return fmt(x)
 
 
+def replicates_text(r: Any) -> str:
+    """``6``, or ``2 populations x 10 traits draws`` for a scenario with draws."""
+    if isinstance(r, dict):
+        if set(r) == {"population"}:
+            return str(r["population"])
+        return " x ".join(f"{v} {'populations' if k == 'population' else k + ' draws'}"
+                          for k, v in r.items())
+    return "-" if r is None else str(r)
+
+
 def render_markdown(model: Model, title: str = "Verification report") -> str:
     p, cov, cnt, att, conv = (model.provenance(), model.coverage(), model.counts(),
                               model.attention(), model.conventions())
@@ -27,6 +37,14 @@ def render_markdown(model: Model, title: str = "Verification report") -> str:
             f"- tools: {', '.join(p['tools']) or '-'}", f"- profile: {', '.join(p['profiles']) or '-'}",
             "- replicates: " + ("; ".join(f"{k} {', '.join(str(x) for x in v)}" for k, v in p["replicates"].items()) or "-"),
             "- seeds: " + ("; ".join(f"{s['scenario']}/{s['profile']} {s['seed']}" for s in p["seeds"]) or "-")]
+    out += ["", "## Scenarios", "", "| scenario | profile | individuals | sites | generations | replicates |",
+            "|---|---|---|---|---|---|"]
+    for x in model.scenario_sizes():
+        if x["profile"] is None:
+            out.append(f"| {x['scenario']} | {x['kind']} | - | - | - | - |")
+            continue
+        out.append(f"| {x['scenario']} | {x['profile']} | {_v(x['individuals'])} | {_v(x['sites'])} | "
+                   f"{_v(x['generations'])} | {replicates_text(x['replicates'])} |")
     out += ["", "## Coverage", ""]
     out += [f"- {k.replace('_', ' ')}: {_v(v)}" for k, v in cov["counts"].items()]
     out += [f"- {x['kind']} `{x['label']}` {x['status']}: {x['reason'] or ''}".rstrip() for x in cov["not_active"]]
@@ -39,6 +57,7 @@ def render_markdown(model: Model, title: str = "Verification report") -> str:
     out.append("| all | " + " | ".join(str(cnt["by_verdict"][v]) for v in verdicts) + f" | {cnt['total']} |")
     titles = {"discrepancy": "Discrepancies", "unexpected_violation": "Unexpected violations",
               "structural_measured_conflict": "Structural verdict and measurement disagree",
+              "vacuous": "Checks that cannot fail (vacuous)",
               "inconclusive": "Inconclusive", "error": "Errors"}
     for key, title_ in titles.items():
         lst = att[key]
@@ -48,7 +67,8 @@ def render_markdown(model: Model, title: str = "Verification report") -> str:
         if not lst:
             out.append("none")
         for x in lst:
-            line = f"- `{x['id']}` [{x['check']}, {x['method']}, {x['scenario'] or '-'}]: {x['verdict']}"
+            rel = f", {x['relation']}" if x.get("relation") else ""
+            line = f"- `{x['id']}` [{x['check']}, {x['method']}{rel}, {x['scenario'] or '-'}]: {x['verdict']}"
             if key == "inconclusive":
                 line += (f", needs {_v(x['replicates_needed'])} replicates" if x["replicates_needed"] is not None
                          else ", replicates needed not stated")

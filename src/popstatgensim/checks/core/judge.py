@@ -42,9 +42,10 @@ Rules, as implemented (each has a test that flips its verdict with a wrong right
    The within-run standard error, where the engine has one beside a replicate spread, is
    reported as ``se_within``, a diagnostic that never replaces the spread.
 3. **Sign and inequality** (``>``, ``<``, ``!=``; ``min`` defaults to 0). ``>``: ``holds`` when
-   ``d - z s > min``, ``violated`` when ``d + z s < min``. ``<`` mirrors it. ``!=``: ``holds``
+   ``d - q s > min``, ``violated`` when ``d + q s < min``. ``<`` mirrors it. ``!=``: ``holds``
    when the interval excludes ``[-min, min]``, ``violated`` when it lies inside the tolerance
-   band (the difference is credibly negligible), else ``inconclusive``.
+   band (the difference is credibly negligible), else ``inconclusive``. These results carry
+   ``band`` None: the deviation is judged against ``min``, not as a distance from equality.
 4. **Indexed sides** (:func:`judge_indexed`; ``aggregate``):
    ``each`` judges every label with the confidence widened by Bonferroni for the number of labels; the
    overall verdict is the worst (``violated`` > ``inconclusive`` > ``holds``).
@@ -97,8 +98,12 @@ __all__ = [
     "bonferroni_z", "student_quantile", "deviation", "judge_interval", "judge_indexed", "judge_coefficients",
     "regression_coefficients", "tripping_point", "assumption_status", "structural_measured_conflict",
     "diagnose", "worst",
-    "SEVERITY",
+    "SEVERITY", "INEQUALITIES",
 ]
+
+#: Sign and inequality relations: judged against ``min``, not against a band (rule 3); their
+#: results carry ``band`` null (design 4.6).
+INEQUALITIES = (">", "<", "!=")
 
 DEFAULT_POLICY: dict[str, Any] = {**DEFAULT_TOLERANCE, "z": float(DEFAULT_TOLERANCE["z"])}
 _TOL_KEYS = ("abs", "rel", "of")
@@ -388,10 +393,12 @@ def judge_interval(d: float, s: float | None, tol: float, z: float, relation: st
         df = replicates - 1
     q = student_quantile(z, df)
     if s is None or not math.isfinite(s):
-        return Judgement("inconclusive", d, None, tol, z, q=q, df=df, se_within=se_within,
+        return Judgement("inconclusive", d, None, None if relation in INEQUALITIES else tol, z, q=q,
+                         df=df, se_within=se_within,
                          messages=["no standard error: more than one replicate is needed"])
     lo, hi = d - q * s, d + q * s
-    j = Judgement("inconclusive", d, s, tol, z, q=q, df=df, se_within=se_within)
+    j = Judgement("inconclusive", d, s, None if relation in INEQUALITIES else tol, z, q=q, df=df,
+                  se_within=se_within)
     if df is None:
         j.flags.append("single_replicate")
     need = lambda gap: _needed(replicates, s, z, gap)
@@ -544,7 +551,7 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
                    se_within=None if diag is None else [float(x) for x in diag],
                    lhs=[r["lhs"] for r in rows], rhs=[r["rhs"] for r in rows],
                    deviation=[r["deviation"] for r in rows], se=[r["se"] for r in rows],
-                   band=[r["band"] for r in rows])
+                   band=None if relation in INEQUALITIES else [r["band"] for r in rows])
         if verdict == "holds" and any("nonzero_deviation" in r["flags"] for r in rows
                                       if "not_in_force" not in r["flags"]):
             out["flags"].append("nonzero_deviation")
@@ -579,7 +586,7 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
                            minimum=minimum, replicates=R, se_within=wse)
         out.update(verdict=j.verdict, flags=j.flags, messages=j.messages,
                    replicates_needed=j.replicates_needed, z=z, q=j.q, se_within=wse,
-                   deviation=d, se=s, band=tol,
+                   deviation=d, se=s, band=j.band,
                    lhs=float(l_r.mean()), rhs=float(r_r.mean()),
                    rows=[{"label": lab, "lhs": float(L_[:, k].mean()), "rhs": float(R_[:, k].mean()),
                           "flags": ["not_in_force"] if excluded[k] else []}

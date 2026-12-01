@@ -131,11 +131,13 @@ class Model:
     def attention(self) -> dict[str, list[dict]]:
         """The results the top of the report names, each as a small dictionary of record fields."""
         lists: dict[str, list[dict]] = {"discrepancy": [], "unexpected_violation": [],
-                                        "structural_measured_conflict": [], "inconclusive": [], "error": []}
+                                        "structural_measured_conflict": [], "vacuous": [],
+                                        "inconclusive": [], "error": []}
         for r in sorted(self.records, key=self._doc_key):
             entry = {
                 "type": r["subject"]["type"], "id": r["subject"]["id"], "check": r.get("check"),
-                "method": r.get("method"), "scenario": r.get("scenario"), "verdict": r.get("verdict"),
+                "method": r.get("method"), "relation": r.get("relation"), "scenario": r.get("scenario"),
+                "verdict": r.get("verdict"),
                 "replicates": r.get("replicates"), "replicates_needed": r.get("replicates_needed"),
                 "message": next((m for m in (r.get("messages") or []) if isinstance(m, str)), None),
                 "anchor": self.item_ids.get((r["subject"]["type"], r["subject"]["id"])),
@@ -146,6 +148,8 @@ class Model:
                 lists["unexpected_violation"].append(entry)
             if is_flag(r, "structural_measured_conflict"):
                 lists["structural_measured_conflict"].append(entry)
+            if is_flag(r, "vacuous"):            # a check that cannot fail: listed apart (4.5)
+                lists["vacuous"].append(entry)
             if r.get("verdict") == "inconclusive":
                 lists["inconclusive"].append(entry)
             if r.get("verdict") == "error":
@@ -187,6 +191,40 @@ class Model:
             "seeds": seeds,
         }
 
+    def scenario_sizes(self) -> list[dict[str, Any]]:
+        """Per simulation scenario and profile of the records: its individuals (the founders'
+        ``n``), sites, generations (founders included) and replicates, read from the plan.
+        Exact scenarios (pedigrees, path models) have no sizes and are listed by kind."""
+        from ...study.spec import n_generations
+        from ..core.plan import Scenario
+
+        profiles = sorted({str(r["profile"]) for r in self.records if r.get("profile")}) or ["toy"]
+        out = []
+        for name in self.scenario_order:
+            sc = (self.plan.get("scenarios") or {})[name]
+            kind = sc.get("kind", "simulation")
+            if kind != "simulation":
+                out.append({"scenario": name, "kind": kind, "profile": None})
+                continue
+            for prof in profiles:
+                spec = (sc.get("profiles") or {}).get(prof)
+                if not isinstance(spec, dict):
+                    continue
+                pop = spec.get("population") or {}
+                row: dict[str, Any] = {"scenario": name, "kind": kind, "profile": prof,
+                                       "individuals": (pop.get("founders") or {}).get("n"),
+                                       "sites": (pop.get("genome") or {}).get("n_sites")}
+                try:
+                    row["generations"] = n_generations(pop)
+                except (KeyError, TypeError, ValueError):
+                    row["generations"] = None
+                try:
+                    row["replicates"] = Scenario.from_dict(name, sc).counts(prof)
+                except (KeyError, TypeError, ValueError):
+                    row["replicates"] = sc.get("replicates")
+                out.append(row)
+        return out
+
     def coverage(self) -> dict[str, Any]:
         cov = dict(self.document.get("coverage") or {})
         not_active = [{"kind": it.get("kind"), "label": it.get("label"), "status": it.get("status"),
@@ -200,6 +238,7 @@ class Model:
                 "notes": self.document.get("notes") or {}}
 
     def summary(self) -> dict[str, Any]:
-        return {"provenance": self.provenance(), "coverage": self.coverage(), "counts": self.counts(),
+        return {"provenance": self.provenance(), "scenarios": self.scenario_sizes(),
+                "coverage": self.coverage(), "counts": self.counts(),
                 "attention": self.attention(), "conventions": self.conventions(),
                 "skipped_lines": {k: v for k, v in sorted(self.skipped.items())}}

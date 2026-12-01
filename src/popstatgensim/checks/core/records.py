@@ -189,8 +189,13 @@ class MeasurementError:
 class CheckResult:
     """The result record of a check (section 4.6). pathMgr writes the same record.
 
-    ``tolerance`` is the rule applied (``{"abs": a}``, ``{"rel": r}`` or ``{"rel": r, "of": expr}``);
-    ``band`` is the half-width it came to, a number or a list over the labels of ``table``.
+    ``relation`` is the relation that was judged (``=``, ``≈``, ``!=``, ``<``, ``>``) and ``min``
+    the margin of a sign or inequality claim (design 4.6). ``tolerance`` is the rule applied
+    (``{"abs": a}``, ``{"rel": r}`` or ``{"rel": r, "of": expr}``; none for ``<`` and ``>``, which
+    use no band, and for ``!=`` the band inside which the difference is credibly negligible);
+    ``band`` is the half-width it came to, a number or a list over the labels of ``table``, and
+    null for a sign or inequality result, so that "0.49 against 0" under ``!=`` is not read as a
+    failed equality.
     ``because`` lists the reasons behind a structural verdict (``{"path", "reason"}``);
     ``error_scale`` is the expected error an approximation states for itself, measured;
     ``confidence_z`` is the confidence the plan states; the interval is ``deviation ± quantile * se``
@@ -215,6 +220,8 @@ class CheckResult:
     verdict: Verdict
     scenario: str | None = None
     profile: str | None = None
+    relation: str | None = None                 # the relation judged: =, ≈, !=, <, > (derived checks)
+    min: float | None = None                    # the margin of a sign or inequality claim
     flags: list[str] = field(default_factory=list)
     diagnosis: Diagnosis | None = None
     lhs: Any = None
@@ -233,7 +240,7 @@ class CheckResult:
     error_scale: float | None = None
     because: list[Any] = field(default_factory=list)
     sweep: dict[str, Any] | None = None
-    in_force: list[str] = field(default_factory=list)
+    in_force: list[Any] = field(default_factory=list)   # claims: {id, status, except_pairs, applies}
     rests_on: dict[str, str] = field(default_factory=dict)   # assumption id -> its verdict string
     table: list[Any] = field(default_factory=list)
     figure: dict[str, Any] | None = None

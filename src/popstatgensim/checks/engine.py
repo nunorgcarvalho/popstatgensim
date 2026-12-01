@@ -34,9 +34,12 @@ What is judged, per simulation scenario ``S`` of the plan
 - **Sensitivity** (``check: sensitivity``): every sensitivity block of a relevant assumption
   (or of the scenarios the block names).
 
-An assumption is *relevant* in ``S`` when ``S`` is in its ``expect``, or when it is in force at
-(or rested on by) a claim judged in ``S``, or when its check block names ``S`` in
-``scenarios``.
+An assumption is *relevant* in ``S`` (design 4.5, "where an assumption is judged") when it is in
+force at the position of a claim judged in ``S``, or when its entry names ``S`` (``expect``, or a
+check block's ``scenarios``); a claim's ``rests_on`` alone does not bring it in. A violation is
+``expected_violation`` where ``expect`` says so, ``unexpected_violation`` where the plan needs the
+assumption to hold (its entry names ``S``, or an admissible claim brings it in), and
+``violation_study`` where the only claims that bring it in run in ``S`` as violation studies.
 
 Expressions and quantities
 --------------------------
@@ -154,6 +157,13 @@ largest of its rows'. A structural result lists its reasons in ``because``. A se
 ``error`` (an error line for the request) or ``not_run`` (neither a record nor an error line).
 ``provenance.studies`` lists the digests of the studies judged.
 
+A record names the ``relation`` it judged, and a sign or inequality result its ``min`` and no
+``band`` (design 4.6). A check that cannot fail is flagged ``vacuous`` (design 4.5, `_vacuous`): its
+two sides come down to the same requests, or (an equality, method other than ``self``) the two sides
+are equal to rounding in every replicate and label. It gets no ``confirmed`` (nor ``holds_despite``),
+and an assumption's vacuous measured check does not count toward its status. An assumption's derived
+check may say ``method: self`` (a test of the simulator, judged to floating point).
+
 Statuses (`judge.assumption_status`) and diagnoses (`judge.diagnose`) are the judge's rules. When
 the spec guarantees an assumption and a measured check of it is violated, the records carry the
 flag ``structural_measured_conflict`` (the report lists it with the discrepancies).
@@ -187,6 +197,7 @@ DEFAULT_ON = {"generation": -1}
 _LETTER = re.compile(r"^[A-Za-z][A-Za-z0-9]*'*$")
 _OFFSET = re.compile(r"^([A-Za-z][A-Za-z0-9]*'*)\s*([+-])\s*(\d+)$")
 _GEN_TYPES = ("generation", "generations")
+_SITE_TYPES = ("site", "sites")
 
 
 class EngineError(ValueError):
@@ -593,13 +604,17 @@ class Engine:
         self.claim_runs: list[tuple[Check, str]] = []        # (check, scenario)
         self.records_fixed: list[CheckResult] = []           # verdicts known without running
         self.relevant: dict[str, set[str]] = {a.id: set() for a in self.plan.assumptions}
+        # (assumption, scenario) -> the claims run there at whose position it is in force; and the
+        # pairs its own entry names (expect, a check block's scenarios)
+        self.brought_in: dict[tuple[str, str], list[str]] = {}
+        self.named: set[tuple[str, str]] = set()
         for c in self.plan.claims:
             if c.status != "active":
                 continue
             if c.kind == "qualitative":
                 self.records_fixed.append(CheckResult(
                     {"type": "claim", "id": c.id}, "derived", "simulation", "not_applicable",
-                    reason="a qualitative claim is not checkable until it is given an operational form"))
+                    relation=c.relation, reason="a qualitative claim is not checkable until it is given an operational form"))
                 continue
             methods = [m for m in c.methods if m in ("simulation", "self")]
             if methods:
@@ -607,22 +622,23 @@ class Engine:
                 if not sims:
                     self.records_fixed.append(CheckResult(
                         {"type": "claim", "id": c.id}, "derived", methods[0], "not_applicable",
-                        reason="the claim lists no simulation scenario"))
+                        relation=c.relation, reason="the claim lists no simulation scenario"))
                 for s in sims:
                     chk = self._claim_check(c, "self" if "self" in methods else "simulation", s)
                     self.claim_runs.append((chk, s))
+                    # design 4.5: an assumption is judged in a scenario for the claims at whose
+                    # position it is in force and that run there (not for a claim that only
+                    # cites it in rests_on from outside its scope)
                     for e in self.in_force(c.id):
-                        if e["id"] in self.relevant:
+                        if e["id"] in self.relevant and e["status"] == "active":
                             self.relevant[e["id"]].add(s)
-                    for r in c.rests_on:
-                        if r in self.relevant:
-                            self.relevant[r].add(s)
+                            self.brought_in.setdefault((e["id"], s), []).append(c.id)
             if "pedigree" in c.methods:
                 for s in c.scenarios:
                     if self.plan.scenarios.get(s) is not None and self.plan.scenarios[s].kind == "pedigree":
                         self.records_fixed.append(CheckResult(
                             {"type": "claim", "id": c.id}, "derived", "pedigree", "not_run",
-                            scenario=s, messages=["exact evaluation on a figure pedigree waits for "
+                            scenario=s, relation=c.relation, messages=["exact evaluation on a figure pedigree waits for "
                                                   "quantities to build a pedigree from its spec (Q4)"]))
         for a in self.plan.assumptions:
             if a.status != "active" or a.excluded:
@@ -630,12 +646,15 @@ class Engine:
             for s in a.expect:
                 if s in self.sim:
                     self.relevant[a.id].add(s)
+                    self.named.add((a.id, s))
             for kind in ("structural", "derived", "sensitivity"):
                 block = a.checks.get(kind)
                 blocks = block if isinstance(block, list) else [block]
                 for b in blocks:
                     if isinstance(b, Mapping):
-                        self.relevant[a.id] |= {s for s in b.get("scenarios", []) if s in self.sim}
+                        named = {s for s in b.get("scenarios", []) if s in self.sim}
+                        self.relevant[a.id] |= named
+                        self.named |= {(a.id, s) for s in named}
         # derived checks of assumptions, per relevant scenario
         self.assumption_runs: list[tuple[Check, str]] = []
         self.sweeps: list[Sweep] = []
@@ -657,8 +676,14 @@ class Engine:
                 continue
             scen = set(self.relevant[a.id])
             scen |= {s for s, ts in targets_needed.items() if any(self._target_assumption(t) == a.id for t in ts)}
+            targets = {s for s, ts in targets_needed.items()
+                       if f"{a.id}.derived" in ts or any(self._target_assumption(t) == a.id for t in ts)}
             for k, entry in enumerate(self._derived_entries(a)):
-                for s in sorted(scen):
+                # an entry that names its scenarios (a screening check that needs relatives of
+                # unrelated founders) runs there, and where a sweep targets it, only
+                own = entry.get("scenarios")
+                where = scen if not own else ({s for s in own if s in self.sim} | targets)
+                for s in sorted(where):
                     self.assumption_runs.append((self._assumption_check(a, k, entry, s), s))
         self.target_claims = {(t, s) for s, ts in targets_needed.items() for t in ts
                               if self._target_assumption(t) is None}
@@ -693,10 +718,18 @@ class Engine:
 
     def _assumption_check(self, a, k: int, entry: dict, scenario: str) -> Check:
         opts = {kk: v for kk, v in entry.items()
-                if kk not in ("lhs", "rhs", "relation", "tolerance", "scenarios", "for")}
+                if kk not in ("lhs", "rhs", "relation", "tolerance", "scenarios", "for", "method")}
+        # `method: self` marks a derived check of something true by construction (a test of the
+        # simulator, such as no transmission that mismatches the parents' alleles): judged to
+        # floating point, and exempt from the zero-deviation test of a vacuous check (design 4.5)
+        method = entry.get("method", "simulation")
         chk = Check(f"{a.id}.derived[{k}]", {"type": "assumption", "id": a.id},
                     entry.get("relation", "≈" if a.kind == "approximation" else "="), None, None,
-                    entry.get("tolerance"), opts, dict(entry.get("for") or {}), scenario=scenario)
+                    entry.get("tolerance"), opts, dict(entry.get("for") or {}),
+                    method if method in ("simulation", "self") else "simulation", scenario=scenario)
+        if method not in ("simulation", "self"):
+            chk.problem = _Verdict("error", f"a derived check's method is simulation or self, not {method!r}")
+            return chk
         self._prepare(chk, entry.get("lhs"), entry.get("rhs"))
         return chk
 
@@ -740,7 +773,7 @@ class Engine:
                     for node in _stat_leaves(t):
                         key = ex.to_text(node)
                         if key not in chk.leaves:
-                            chk.leaves[key] = self._leaf(node, chk)
+                            chk.leaves[key] = self._scale_leaf(node, chk, name)
                     chk.extra[name] = t
             of = (chk.tolerance or {}).get("of")
             if of:
@@ -748,7 +781,7 @@ class Engine:
                 for node in _stat_leaves(t):
                     key = ex.to_text(node)
                     if key not in chk.leaves:
-                        chk.leaves[key] = self._leaf(node, chk)
+                        chk.leaves[key] = self._scale_leaf(node, chk, "tolerance.of")
                 chk.extra["of"] = t
         except _Verdict as v:
             chk.problem = v
@@ -800,13 +833,34 @@ class Engine:
             cache[key] = new
         return cache[key]
 
+    def _scale_leaf(self, node: ex.Node, chk: Check, what: str) -> Leaf:
+        """A leaf of a tolerance's scale or an error scale: a quantity, never a variable of
+        individuals or pairs (which no request would measure: the toy run's R1 centered means
+        were ``not_run`` with an empty request for ``p`` in ``of: sqrt(p*q)``)."""
+        lf = self._leaf(node, chk)
+        if lf.kind == "unit":
+            raise _Verdict("error", f"{what}: {ex.to_text(node)} is a variable of individuals, pairs "
+                           "or sites, not a quantity; give the scale as a statistic, or index it by "
+                           "the claim's letters so that it is lowered with the sides")
+        return lf
+
     def _lowered_leaf(self, req: "_lowering.Request", chk: Check) -> Leaf:
         return self._request(dict(req.request), dict(req.on), chk, dict(req.dims), {}, req.shift)
 
     def _prepare_lowered(self, chk: Check) -> None:
+        # the scale of a relative tolerance and an approximation's error scale are population
+        # expressions in the claim's letters too (`sqrt(p*q)` per site): lowered with the sides,
+        # so a site parameter in them is a request, not a variable that nothing measures
+        extra = {}
+        of = (chk.tolerance or {}).get("of")
+        if of:
+            extra["tolerance.of"] = _tree(of, f"{chk.key}.tolerance.of")
+        if chk.options.get("error_scale"):
+            extra["error_scale"] = _tree(chk.options["error_scale"], f"{chk.key}.error_scale")
         low = _lowering.lower(chk.lhs, chk.rhs, relation=chk.relation, for_=chk.for_,
                               options=chk.options, symbols=self.symbols,
-                              relation_sets=self.relation_sets, spec_value=self._spec_value(chk))
+                              relation_sets=self.relation_sets, spec_value=self._spec_value(chk),
+                              extra=extra)
         chk.form = low.form
         chk.level = low.level
         chk.spec_paths = tuple(low.spec_paths)
@@ -865,22 +919,19 @@ class Engine:
                                    "quantity; use it inside a moment operator")
                 chk.leaves[key] = lf
         self._set_tolerance(chk)
-        for name in ("error_scale",):
-            if chk.options.get(name):
-                t = _tree(chk.options[name], f"{chk.key}.{name}")
-                for node in _stat_leaves(t):
-                    key = ex.to_text(node)
-                    if key not in chk.leaves:
-                        chk.leaves[key] = self._leaf(node, chk)
-                chk.extra[name] = t
-        of = (chk.tolerance or {}).get("of")
-        if of:
-            t = _tree(of, f"{chk.key}.tolerance.of")
+        for name, key_ in (("error_scale", "error_scale"), ("of", "tolerance.of")):
+            t = low.extra.get(key_)
+            if t is None:
+                continue
             for node in _stat_leaves(t):
                 key = ex.to_text(node)
-                if key not in chk.leaves:
-                    chk.leaves[key] = self._leaf(node, chk)
-            chk.extra["of"] = t
+                if key in chk.leaves:
+                    continue
+                if key in low.leaves:
+                    chk.leaves[key] = self._lowered_leaf(low.leaves[key], chk)
+                else:
+                    chk.leaves[key] = self._scale_leaf(node, chk, name)
+            chk.extra[name] = t
         if low.ensemble:                           # leaves outside the moments that change per draw
             self._classify_draw_leaves(chk)
 
@@ -1009,6 +1060,13 @@ class Engine:
         if on.get("generation") == "each":
             dims.setdefault("generation", self._for_letter(chk, _GEN_TYPES) or "generation")
             on["generation"] = self._judged_generations(chk, dims["generation"], shift or {})
+        if chk.form is not None and "site" not in dims:
+            # a lowered claim with one site letter: every request's sites are that letter, whether
+            # its symbol names the slot (gamma_k) or not (p, mean(f_site; by=site)); otherwise
+            # the two would be different dimensions and the sides a cross product of them
+            site = self._for_letter(chk, _SITE_TYPES)
+            if site is not None:
+                dims["site"] = site
         rid = _rid(q, on)
         shown = self._shown.setdefault(rid, _request_text(q, on))
         return Leaf("measured", rid, q, dict(on), dims, select, relations=rels, shown=shown,
@@ -1507,14 +1565,21 @@ class Engine:
                     if (rec.subject["id"], rec.scenario) == (a.id, s) and (
                             rec.check.value == "structural" or rec.verdict.value == "violated"):
                         rec.flags.append("structural_measured_conflict")
-        # assumption expectations on derived and sensitivity records
-        for rec in [*derived_records, *sens_records]:
-            self._expectation_flags(rec)
         # claims
         claim_records = []
         for chk, s in self.claim_runs:
             res = self._judge_check(chk, s, main.get(s, []))
             claim_records.append(self._claim_record(chk, s, res))
+        # assumption expectations, once it is known which claims run as violation studies
+        studies_of = {}
+        for rec in claim_records:
+            studies_of.setdefault((rec.subject["id"], rec.scenario), []).append(
+                "violation_study" in rec.flags)
+        self._needed = {}
+        for (aid, s), claims in self.brought_in.items():
+            self._needed[(aid, s)] = any(not all(studies_of.get((c, s), [True])) for c in claims)
+        for rec in [*struct_records, *derived_records, *sens_records]:
+            self._expectation_flags(rec)
         return results + struct_records + derived_records + sens_records + claim_records
 
     def _expectation_flags(self, rec: CheckResult) -> None:
@@ -1524,12 +1589,26 @@ class Engine:
             a = self.plan.assumption(rec.subject["id"])
         except KeyError:
             return
-        exp = a.expect.get(rec.scenario, "holds")
+        exp = a.expect.get(rec.scenario)
         v = rec.verdict.value
         if v == "violated":
-            rec.flags.append("expected_violation" if exp == "violated" else "unexpected_violation")
+            if exp == "violated":
+                rec.flags.append("expected_violation")
+            elif self._needs(a.id, rec.scenario):
+                rec.flags.append("unexpected_violation")
+            else:
+                rec.flags.append("violation_study")
         elif v in ("holds", "by_construction") and exp == "violated":
             rec.flags.append("expected_violation_not_seen")
+
+    def _needs(self, aid: str, scenario: str) -> bool:
+        """Whether the plan needs an assumption to hold in a scenario (design 4.5): its entry
+        names the scenario (``expect``, a check block's ``scenarios``), or a claim at whose position
+        it is in force runs there and is admissible (not a violation study). When the only claims
+        that bring it in run there as violation studies, its violation is part of the study."""
+        if (aid, scenario) in self.named:
+            return True
+        return bool(getattr(self, "_needed", {}).get((aid, scenario), False))
 
     # -- structural --------------------------------------------------------------------------
 
@@ -1592,7 +1671,6 @@ class Engine:
                           messages=[f"{b.get('path', '')}: {b.get('reason', '')}".strip(": ")
                                     for b in sv["because"] if isinstance(b, Mapping)],
                           figure=None)
-        self._expectation_flags(rec)
         return rec
 
     # -- relations ---------------------------------------------------------------------------
@@ -1630,6 +1708,9 @@ class Engine:
     def _missing(self, rid: str, st: _Run) -> _Verdict:
         """A requested measurement with no record: an error line says why (``error``); with none
         either the check was not run (``not_run``)."""
+        if not rid:                            # a leaf that asked for nothing: a bug, said plainly
+            return _Verdict("error", "a leaf of the check has no request (an internal error of the "
+                                     "engine: please report it)")
         shown = self._shown.get(rid, rid)
         err = self._errors.get((st.digest, rid))
         if err:
@@ -1839,6 +1920,9 @@ class Engine:
                        messages=list(out["messages"]))
             if isinstance(out["deviation"], (int, float)) and out.get("se"):
                 res["z"] = out["deviation"] / out["se"]
+            if out["verdict"] == "not_applicable":       # every row is out of force (D-0034)
+                res["reason"] = ("the assumption is not in force for any relation of this check at the "
+                                 "claims judged here; its rows are information only")
             kind = "scatter" if agg == "regression" else (
                 "series" if dims and dims[0] in ("generation", self._for_letter(chk, _GEN_TYPES))
                 and len(dims) == 1 else "forest")
@@ -1864,12 +1948,55 @@ class Engine:
         if err_scale is not None:
             vals = [float(np.nanmean(np.asarray(e.values, dtype=float))) for e in err_scale]
             res["error_scale"] = float(np.mean(vals))
+        vacuous = self._vacuous(chk, L, R)
+        if vacuous:
+            res["flags"].append("vacuous")
+            res["messages"].append(vacuous)
         if self._drops:
             res["messages"].append("not judged, no units: " + "; ".join(
                 f"{shown} at {'/'.join(map(str, d['levels']))} "
                 + ", ".join(str(l[0] if len(l) == 1 else list(l)) for l in sorted(d["labels"], key=str))
                 for shown, d in sorted(self._drops.items())))
         return res
+
+    #: Two sides equal to this relative precision in every replicate and label are equal by
+    #: construction (rounding apart): the check cannot fail (design 4.5, `vacuous`).
+    VACUOUS_RTOL = 1e-12
+
+    def _side_requests(self, chk: Check, tree: ex.Node) -> set:
+        """What a side of a check comes down to: its measured requests (with the labels' shift,
+        the selected label and the symbol's index bindings, which make one request two different
+        quantities) and its spec values."""
+        out = set()
+        for node in _stat_leaves(tree):
+            lf = chk.leaves.get(ex.to_text(node))
+            if lf is None:
+                continue
+            bind = tuple(node.indices) if isinstance(node, ex.Sym) else ()
+            if lf.kind == "spec":
+                out.add(("spec", lf.path, bind))
+                continue
+            for m in _measured(lf):
+                out.add((m.rid, lf.stat, tuple(sorted(m.shift.items())),
+                         tuple(sorted(m.select.items())), bind))
+        return out
+
+    def _vacuous(self, chk: Check, L: np.ndarray, R: np.ndarray) -> str | None:
+        """Why a check cannot fail, or None (design 4.5): its two sides come down to the same
+        requests (a measured quantity compared with itself; any method and relation), or, for an
+        equality judged by a method other than ``self``, the two sides are equal to rounding in every
+        replicate and label (a quantity that cannot vary in the scenario, or sides equal by
+        construction there). A zero deviation under ``!=``, ``<`` or ``>`` is a failure, not a pass,
+        so the second test is for ``=`` and ``≈`` only."""
+        if chk.lhs is not None and chk.rhs is not None:
+            left, right = self._side_requests(chk, chk.lhs), self._side_requests(chk, chk.rhs)
+            if left and left == right:
+                return ("vacuous: the two sides come down to the same requests (a measured quantity "
+                        "compared with itself), so the check cannot fail")
+        if chk.method != "self" and chk.relation in ("=", "≈") and L.size and np.isclose(L, R, rtol=self.VACUOUS_RTOL, atol=0.0).all():
+            return ("vacuous: the two sides are equal to rounding in every replicate and label (the "
+                    "deviation is zero with no spread), so in this scenario the check cannot fail")
+        return None
 
     def _generation_position(self, chk: Check, dims: Sequence[str]) -> int | None:
         """Where the generation dimension of a check's labels is, if it has one."""
@@ -2451,23 +2578,33 @@ class Engine:
         for k, lab in enumerate(labels):
             lo, hi = cv[k] - q * se[k], cv[k] + q * se[k]
             verdict = "holds" if hi <= width else "violated" if lo > width else "inconclusive"
-            rows.append({"label": None if lab is None else _plain_label(lab), "deviation": float(cv[k]),
+            rows.append({"label": None if lab is None else _plain_label(lab), "lhs": float(cv[k]), "rhs": 0.0,
+                         "deviation": float(cv[k]),
                          "se": float(se[k]), "band": width, "confidence_z": zz, "quantile": q, "df": df,
-                         "interval": [float(lo), float(hi)], "verdict": verdict})
+                         "interval": [float(lo), float(hi)], "verdict": verdict,
+                         "mean_lhs": float(np.mean(L[:, k])), "mean_rhs": float(np.mean(R[:, k]))})
         verdict = J.worst([r["verdict"] for r in rows])
         lead = max(range(len(rows)), key=lambda k: rows[k]["deviation"])
         what = "relative deviation" if "rel" in tol else "deviation"
         n_pop = len([1 for runs in groups.values() if len(runs) >= 2])
-        return {"verdict": verdict, "flags": [], "deviation": rows[lead]["deviation"],
-                "se": rows[lead]["se"], "band": width, "confidence_z": zz, "quantile": q, "df": df,
-                "lhs": float(np.mean(L[:, lead])), "rhs": float(np.mean(R[:, lead])),
+        # the record shows what was judged (the toy run's R40 showed the two sides' means, equal by
+        # construction, beside a violated verdict): `lhs` is the root mean square relative
+        # deviation, against 0 within the band; the sides' means stay in the rows as information
+        lead_row = rows[lead]
+        return {"verdict": verdict, "flags": [], "deviation": lead_row["deviation"],
+                "se": lead_row["se"], "band": width, "confidence_z": zz, "quantile": q, "df": df,
+                "lhs": lead_row["deviation"], "rhs": 0.0,
                 "replicates": n_pop, "rows": rows, "dims": dims, "rel_dims": [],
                 "studies": [s.digest for s in used],
                 "messages": [f"a quantity against its expectation over the {chk.level} draws: the "
                              f"root mean square over {len(used)} draws of {n_pop} population(s) of the "
                              f"{what} (for V ≈ E[V], the coefficient of variation of V) against the "
                              f"tolerance, standard error over sqrt(2 x {df}) (design 5.8); the "
-                             "leaves that change with the draw are read in every draw"],
+                             "leaves that change with the draw are read in every draw",
+                             f"judged: {what} {lead_row['deviation']:.4g} (root mean square over the "
+                             f"draws) against the band {width:.4g}; the means of the two sides "
+                             f"({lead_row['mean_lhs']:.6g} and {lead_row['mean_rhs']:.6g}) agree by "
+                             "construction and are not what is judged"],
                 "figure": {"kind": "forest" if dims else "interval", "data": {
                     "dims": dims, "labels": [r["label"] for r in rows],
                     "deviation": [r["deviation"] for r in rows], "se": [r["se"] for r in rows],
@@ -2481,23 +2618,41 @@ class Engine:
         msgs = list(res.get("messages") or [])
         if v in ("error", "not_run") and res.get("reason"):
             msgs.insert(0, res["reason"])
+        # design 4.6: the relation judged, and for a sign or inequality claim its margin `min` and
+        # no band (a deviation of 0.49 under != is not a failed equality); `<` and `>` apply no
+        # tolerance at all
+        ineq = chk.relation in J.INEQUALITIES
+        tolerance = dict(chk.tolerance) if chk.tolerance and chk.relation != "<" \
+            and chk.relation != ">" else None
+        figure = res.get("figure")
+        rows = [dict(r) for r in res.get("rows") or []]
+        if ineq:
+            if isinstance(figure, Mapping) and isinstance(figure.get("data"), Mapping) \
+                    and "band" in figure["data"]:
+                figure = {**figure, "data": {**figure["data"], "band": None}}
+            for r in rows:
+                if "band" in r:
+                    r["band"] = None
         return CheckResult(
             dict(chk.subject), kind, chk.method, v, scenario=scenario, profile=self.profile,
+            relation=chk.relation, min=float(chk.options.get("min", 0.0)) if ineq else None,
             flags=list(res.get("flags") or []), lhs=res.get("lhs"), rhs=res.get("rhs"),
             deviation=res.get("deviation"), se=res.get("se"), z=res.get("z"),
-            tolerance=dict(chk.tolerance) if chk.tolerance else None, band=res.get("band"),
+            tolerance=tolerance, band=None if ineq else res.get("band"),
             confidence_z=res.get("confidence_z"), quantile=res.get("quantile"), df=res.get("df"),
             se_within=res.get("se_within"), replicates=res.get("replicates"),
             replicates_needed=res.get("replicates_needed"), error_scale=res.get("error_scale"),
-            table=[dict(r) for r in res.get("rows") or []], figure=res.get("figure"),
+            table=rows, figure=figure,
             messages=msgs, reason=reason,
             provenance={"studies": list(res.get("studies") or []), "tool": _tool(),
-                        "check": chk.key})
+                        "code": _code(), "check": chk.key})
 
     def _status(self, aid: str, scenario: str, entry: Mapping | None, except_pairs: set[str]) -> str:
         sv = self.structural_verdict(aid, scenario, entry)
         derived = []
         for res in self._derived.get((aid, scenario), []):
+            if "vacuous" in (res.get("flags") or []):
+                continue                       # a check that cannot fail is no evidence (4.5)
             derived.append(_verdict_without(res, except_pairs))
         return J.assumption_status(None if sv is None else sv["verdict"], derived,
                                    self._sensitivity.get((aid, scenario)),
@@ -2539,11 +2694,17 @@ class Engine:
         expected = {aid: self.plan.assumption(aid).expect.get(scenario, "holds")
                     for aid in claim.rests_on if aid in self.relevant}
         record_refs = set().union(*(refs_of(r) for r in rows)) if (rel_dims and rows) else refs_all
-        rec.in_force = [aid for aid in entries if applies(aid, record_refs)]
+        # design 4.5: every assumption in force at the claim's position, partial ends included, as
+        # {id, status, except_pairs, applies}; `applies` is false when every relation the result
+        # refers to is among the pairs it no longer holds for
+        applicable = [aid for aid in entries if applies(aid, record_refs)]
+        rec.in_force = [{"id": aid, "status": entries[aid]["status"],
+                         "except_pairs": list(entries[aid]["except_pairs"]),
+                         "applies": aid in applicable} for aid in entries]
         rec.rests_on = statuses(record_refs)
         # admissibility: an applicable in-force assumption violated structurally
         broken = []
-        for aid in rec.in_force:
+        for aid in applicable:
             sv = self.structural_verdict(aid, scenario, entries[aid])
             if sv is not None and sv["verdict"] == "violated":
                 broken.append(aid)
@@ -2573,6 +2734,12 @@ class Engine:
             d, flags = J.diagnose(rec.verdict.value, rec.rests_on, expected)
             rec.diagnosis = d
         rec.flags.extend(f for f in flags if f not in rec.flags)
+        if "vacuous" in rec.flags:             # a check that cannot fail confirms nothing (4.5)
+            if rec.diagnosis in ("confirmed", "holds_despite"):
+                rec.diagnosis = None
+            for row in rows:
+                if row.get("diagnosis") in ("confirmed", "holds_despite"):
+                    row["diagnosis"] = None
         if rec.diagnosis is not None:
             from .core.records import Diagnosis
 
@@ -2674,6 +2841,12 @@ def _tool() -> str:
     return f"popstatgensim {__version__}"
 
 
+def _code() -> str:
+    from .codeversion import code_version
+
+    return code_version()
+
+
 def _rename(val: ex.Labeled, old: str, new: str) -> ex.Labeled:
     tmp = val.rename({old: "\0tmp"})
     return tmp.rename({"\0tmp": new})
@@ -2727,8 +2900,12 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
     shown = shown or lf.shown or m.id
     se_none = m.se_method in (None, "none") or m.se is None
     if m.index is None:
-        if m.value is None or _units(m.n_units, 1)[0] == 0:
+        if _units(m.n_units, 1)[0] == 0:
             raise _Verdict("error", f"{shown}: no units at {_where(m.on)}, so it has no value")
+        n = _known_units(m.n_units, 1)[0]
+        if m.value is None or (n > 0 and _is_nan(m.value)):
+            raise _Verdict("error", f"{shown}: no value at {_where(m.on)}" + (
+                f" although it has {_count(n)} units: {DEGENERATE}" if n > 0 else ""))
         v = float(m.value)
         if finite and not math.isfinite(v):
             raise _Verdict("error", f"{shown}: the value is not finite")
@@ -2743,7 +2920,18 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
     if isinstance(names, str):
         names, labels = [names], [[x] for x in labels]
     levels = list(names)
-    empty = (np.array([x is None for x in raw]) & finite) | (units == 0)   # finite=False keeps NaN
+    null = np.array([x is None for x in raw], dtype=bool)
+    known = _known_units(m.n_units, values.size)
+    degenerate = (null | np.isnan(values)) & (known > 0)      # null, or NaN ("nan" in a file)
+    if finite and degenerate.any():
+        # a value the quantity could not give although it had units (a slope with a regressor that
+        # does not vary, a variance of a response with no finite value): never a label to drop
+        bad = [list(l) if len(l) > 1 else l[0] for l, d in zip(map(tuple, labels), degenerate) if d]
+        raise _Verdict("error", f"{shown}: no value at {len(bad)} of {values.size} "
+                       f"{'/'.join(levels)} labels "
+                       f"({', '.join(map(str, bad[:4]))}{', ...' if len(bad) > 4 else ''}) although "
+                       f"they have units: {DEGENERATE}")
+    empty = (null & finite) | (units == 0)   # finite=False keeps NaN
     if empty.any() and drops is not None:
         d = drops.setdefault(shown, {"levels": levels, "labels": set()})
         d["labels"].update(tuple(l) for l, e in zip(labels, empty) if e)
@@ -2789,6 +2977,33 @@ def _labeled(m: Measurement, lf: Leaf, t0: int = 0, drops: dict | None = None,
     return val, (None if se_none else ex.Labeled(sarr, dims, lab))
 
 
+#: Why a quantity with units has no value (design 3.5, with the quantities' null for a degenerate
+#: statistic): the check is an error naming the request, never a label silently dropped.
+DEGENERATE = ("the statistic is undefined there (a regressor or a variable with no spread, or no "
+              "finite value to average), so the check cannot be judged")
+
+
+def _count(n: float) -> str:
+    return str(int(n)) if float(n).is_integer() else str(n)
+
+
+def _is_nan(x: Any) -> bool:
+    try:
+        return math.isnan(float(x))
+    except (TypeError, ValueError):
+        return False
+
+
+def _known_units(n_units: Any, size: int) -> np.ndarray:
+    """A record's ``n_units`` per label where it is stated, NaN where it is not."""
+    if n_units is None:
+        return np.full(size, np.nan)
+    if np.size(n_units) not in (1, size):
+        return np.full(size, np.nan)
+    return np.broadcast_to(np.asarray([np.nan if x is None else x for x in np.atleast_1d(n_units)],
+                                      dtype=float), (size,))
+
+
 def _units(n_units: Any, size: int) -> np.ndarray:
     """A record's ``n_units`` as one count per label (None: unknown, taken as positive)."""
     if n_units is None:
@@ -2811,6 +3026,12 @@ def _stack(lhs: list, rhs: list, scale: list | None):
         R = np.array([[v.item()] for v in rhs])
         S = None if scale is None else np.array([[v.item()] for v in scale])
         return [], [None], L, R, S
+    dl = {d for v in lhs for d in v.dims}
+    dr = {d for v in rhs for d in v.dims}
+    if dl and dr and not dl & dr:
+        raise _Verdict("error", f"the left side is indexed by {sorted(dl)} and the right side by "
+                       f"{sorted(dr)}, with no index in common: the sides would be compared over "
+                       "every combination of the two, which no claim means")
     common = {}
     for d in dims:
         sets = [set(v.labels[d].tolist()) for v in allv if d in v.dims]

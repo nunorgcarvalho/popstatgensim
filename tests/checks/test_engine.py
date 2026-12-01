@@ -232,7 +232,7 @@ def test_claim_over_generations_holds_and_is_confirmed():
     assert r.verdict.value == "holds" and r.diagnosis.value == "confirmed"
     assert [row["label"] for row in r.table] == GENS
     assert r.figure["kind"] == "series" and r.rests_on == {"A": "holds"}
-    assert r.in_force == ["A"]
+    assert r.in_force == [{"id": "A", "status": "active", "except_pairs": [], "applies": True}]
 
 
 def test_claim_with_a_wrong_rhs_is_a_discrepancy():
@@ -247,7 +247,12 @@ def test_claim_with_a_wrong_rhs_is_a_discrepancy():
 
 def test_violated_rests_on_explains_and_expected_flag():
     pred = {"named": "mating.is_random", "args": {"phase": "all"}}
-    for expect, flag in (({}, False), ({"sc": "violated"}, True)):
+    # design 4.5: with no expectation, the only claim bringing A in runs as a violation study (A
+    # itself breaks it), so A's violation is part of the study; an entry that says A must hold in
+    # the scenario makes it unexpected
+    for expect, flag, rec_flag, code in (({}, False, "violation_study", 0),
+                                         ({"sc": "holds"}, False, "unexpected_violation", 1),
+                                         ({"sc": "violated"}, True, "expected_violation", 0)):
         a = assumption("A", 0.5, checks={"structural": pred}, expect=expect)
         p = plan([a, claim("c", 1, sym("rho_g"), sym("rho_y"), for_={"t": "generations"},
                            rests_on=["A"], tolerance={"abs": 0.01})],
@@ -258,8 +263,8 @@ def test_violated_rests_on_explains_and_expected_flag():
         assert "violation_study" in r.flags
         s = by(res, "A", "structural")
         assert s.verdict.value == "violated"
-        assert ("expected_violation" if flag else "unexpected_violation") in s.flags
-        assert E.exit_status(res) == (0 if flag else 1)
+        assert rec_flag in s.flags
+        assert E.exit_status(res) == code
 
 
 def test_structural_measured_conflict_fails_the_exit_status():
@@ -434,6 +439,22 @@ def test_partial_end_makes_the_assumption_not_apply_to_those_pairs():
     assert crow["full_siblings"]["rests_on"] == {"GE": "holds"}
     assert c.diagnosis.value == "discrepancy"
     assert any("not in force for the pairs mates" in m for m in c.messages)
+    # the record lists the partially revoked assumption with its pairs, not drop it (item 6 of the
+    # toy run's triage)
+    assert c.in_force == [{"id": "GE", "status": "active", "except_pairs": ["mates"], "applies": True}]
+
+
+def test_an_assumption_out_of_force_for_every_relation_of_a_claim_is_listed_as_not_applying():
+    p = relation_plan(["mates", "full_siblings", "parent_offspring"])
+    _, res, _ = run(p, relation_world())
+    c = by(res, "c")
+    entry = c.in_force[0]
+    assert entry["id"] == "GE" and entry["applies"] is False
+    assert set(entry["except_pairs"]) >= {"mates", "full_siblings", "parent_offspring"}
+    from popstatgensim.checks.report import build_report
+
+    html = build_report(p, [r.to_dict() for r in res])["index.html"]
+    assert "<s>GE <em>except" in html and "not in force here" in html
 
 
 def test_partial_end_with_the_claim_holding_for_mates():
@@ -863,7 +884,7 @@ def test_a_nan_value_with_units_is_not_silently_dropped():
         return with_units([0.5, float("nan"), 0.5, 0.5], [100] * 4)
 
     _, res, _ = run(plan([claim("c", 1, sym("V_A"), num(0.5), for_={"t": "generations"})]), fn)
-    assert by(res, "c").verdict.value == "error" and "not finite" in by(res, "c").messages[0]
+    assert by(res, "c").verdict.value == "error" and "although they have units" in by(res, "c").messages[0]
 
 
 # -- document time (ruling 6) -------------------------------------------------------------------------

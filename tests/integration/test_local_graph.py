@@ -245,3 +245,30 @@ def test_a_draw_that_changes_nothing_is_an_error_not_a_copy():
     s2["measurements"] = s2["measurements"][:2]
     got = LocalExecutor().run([s2])
     assert len(got.errors) == 2 and "draws.cohort = 1 has no effect" in got.errors[0].error
+
+
+def test_a_population_is_freed_once_no_remaining_study_uses_it(monkeypatch):
+    """Toy-run triage (item 14): when the next lineage's population is built, the previous
+    populations are not only out of the runner's cache but unreachable (nothing else, such as a
+    grafted population or a quantity cache, keeps them)."""
+    import gc
+    import weakref
+
+    from popstatgensim.integration import local as L
+
+    refs, alive_at_build = [], []
+    real = L.NodeRunner._ensure
+
+    def ensure(self, n):
+        fresh = n.id not in self._done
+        if fresh and n.kind == "population":
+            gc.collect()
+            alive_at_build.append(sum(r() is not None for r in refs))
+        real(self, n)
+        if fresh and n.kind == "population" and n.id in self._cache:
+            refs.append(weakref.ref(self._cache[n.id]))
+
+    monkeypatch.setattr(L.NodeRunner, "_ensure", ensure)
+    LocalExecutor().run([{**draws_study(traits=t), "population": {**plain_study()["population"], "seed": r}}
+                         for r in range(3) for t in range(3)])
+    assert len(refs) == 3 and alive_at_build == [0, 0, 0]

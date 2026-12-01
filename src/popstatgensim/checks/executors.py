@@ -105,18 +105,30 @@ def run_one(study: Mapping[str, Any]) -> tuple[list[dict[str, Any]], list[dict[s
             errors.append({"study": sid, "id": req.get("id"), "error": f"{type(e).__name__}: {e}"})
             continue
         for m in ms:                       # an estimator gives one record per estimate
-            m.provenance = {**m.provenance, "study": sid, "tool": _tool()}
+            m.provenance = {**m.provenance, "study": sid, "tool": _tool(), "code": _code()}
             records.append(m.to_dict())
     return records, errors
 
 
+def _code() -> str:
+    from .codeversion import code_version
+
+    return code_version()
+
+
 def _run_group(studies: list[dict]):
     """Run studies that share nodes in one `NodeRunner` (in a worker process): plain data in and
-    out, with the runner's statistics."""
+    out, with the runner's statistics. Every record names the code this process ran
+    (``provenance["code"]``, `codeversion.code_version`)."""
     from ..integration.local import NodeRunner
 
+    code = _code()
     runner = NodeRunner()
-    return runner.run(studies), runner.stats
+    out = runner.run(studies)
+    for recs, _ in out:
+        for r in recs:
+            r["provenance"] = {**(r.get("provenance") or {}), "code": code}
+    return out, runner.stats
 
 
 def _add_stats(total: dict, one: Mapping[str, Any]) -> None:

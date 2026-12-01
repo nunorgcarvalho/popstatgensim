@@ -82,6 +82,19 @@ def tolerance_text(t: Any) -> str:
     return ", ".join(parts)
 
 
+def relation_text(relation: Any, minimum: Any = None) -> str | None:
+    """The relation a result judged, as people read it: ``left = right``, ``left > right + min``
+    (design 4.6: a sign or inequality claim is judged against ``min``, not a band)."""
+    if not relation:
+        return None
+    r = str(relation)
+    if r in (">", "<", "!=") and minimum:
+        m = fv(minimum)
+        return {">": f"left - right > {m}", "<": f"left - right < -{m}",
+                "!=": f"|left - right| > {m}"}[r]
+    return f"left {r} right"
+
+
 def badge(verdict: Any) -> str:
     v = str(verdict)
     cls = v if v.isidentifier() else "none"
@@ -179,10 +192,12 @@ def panel(rec: dict, show_method: bool = True) -> str:
             else:
                 li.append(f"<li>{e(b)}</li>")
         parts.append(f'<ul class="because">{"".join(li)}</ul>')
-    nums = [("left", rec.get("lhs")), ("right", rec.get("rhs")), ("deviation", rec.get("deviation")),
+    rel = rec.get("relation")
+    nums = [("relation", relation_text(rel, rec.get("min"))),
+            ("left", rec.get("lhs")), ("right", rec.get("rhs")), ("deviation", rec.get("deviation")),
             ("SE", rec.get("se")), ("SE within run", rec.get("se_within")), ("z", rec.get("z")), ("band", rec.get("band")),
             ("replicates", rec.get("replicates")), ("error scale", rec.get("error_scale"))]
-    cells = [f"<dt>{k}</dt><dd>{fv(v)}</dd>" for k, v in nums if v is not None]
+    cells = [f"<dt>{k}</dt><dd>{e(v) if isinstance(v, str) else fv(v)}</dd>" for k, v in nums if v is not None]
     if rec.get("tolerance"):
         cells.append(f"<dt>tolerance</dt><dd>{tolerance_text(rec['tolerance'])}</dd>")
     if rec.get("confidence_z") is not None:
@@ -213,14 +228,27 @@ def chips(model: Model, rec: dict) -> str:
     """The assumptions in force at a claim, in this scenario, colored by their status there; the
     ones the claim rests on are marked."""
     rests = rec.get("rests_on") if isinstance(rec.get("rests_on"), dict) else {}
-    ids = list(rec.get("in_force") or [])
+    # an entry is an id (older records, pathMgr) or {id, status, except_pairs, applies} (design 4.5)
+    entries = {}
+    for x in rec.get("in_force") or []:
+        if isinstance(x, dict):
+            entries[str(x.get("id"))] = x
+        else:
+            entries[str(x)] = {"id": str(x)}
+    ids = list(entries)
     ids += [k for k in sorted(rests) if k not in ids]
     out = []
     for a in ids:
         a = str(a)
         status = rests.get(a) or model.status(a, rec.get("scenario"))
         anchor = model.item_ids.get(("assumption", a))
+        ent = entries.get(a) or {}
         label = e(a)
+        if ent.get("except_pairs"):
+            label += f' <em>except {e(", ".join(map(str, ent["except_pairs"])))}</em>'
+        if ent.get("applies") is False:
+            status = "not in force here"
+            label = f"<s>{label}</s>"
         inner = f'<a href="#{anchor}">{label}</a>' if anchor else label
         rest = " rests" if a in rests else ""
         out.append(f'<span class="chip c-{e(status) if str(status).isidentifier() else "none"}{rest}" '
@@ -362,6 +390,7 @@ ATTENTION_TITLES = {
     "discrepancy": "Discrepancies",
     "unexpected_violation": "Unexpected violations",
     "structural_measured_conflict": "Structural verdict and measurement disagree",
+    "vacuous": "Checks that cannot fail (vacuous)",
     "inconclusive": "Inconclusive",
     "error": "Errors",
 }
@@ -387,7 +416,8 @@ def attention_html(model: Model) -> str:
                         if x["replicates_needed"] is not None else ' <span class="meta">replicates needed not stated</span>')
             msg = f' <span class="meta">{e(x["message"])}</span>' if x["message"] and key != "inconclusive" else ""
             name = f'<a href="#{x["anchor"]}"><code>{e(x["id"])}</code></a>' if x["anchor"] else f'<code>{e(x["id"])}</code>'
-            li.append(f'<li>{name} {tag(x["check"], "check")} {tag(x["method"], "method")} '
+            rel = f' {tag(x["relation"], "rel")}' if x.get("relation") else ""
+            li.append(f'<li>{name} {tag(x["check"], "check")} {tag(x["method"], "method")}{rel} '
                       f'<code>{e(x["scenario"] or "-")}</code> {badge(x["verdict"])}{need}{msg}</li>')
         out.append("<ul>" + "".join(li) + "</ul></div>")
     return "".join(out)
@@ -403,6 +433,23 @@ def provenance_html(model: Model) -> str:
             ("seeds", ", ".join(f"<code>{e(s['scenario'])}</code>/{e(s['profile'])} {e(s['seed'])}" for s in p["seeds"]) or "-"),
             ("record schemas", ", ".join(e(s) for s in p["record_schemas"]) or "-")]
     return '<dl class="kv wide">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>"
+
+
+def scenarios_html(model: Model) -> str:
+    """Each scenario's sizes, so that a reader knows how small a toy run was."""
+    from .markdown import replicates_text
+
+    rows = []
+    for x in model.scenario_sizes():
+        if x["profile"] is None:
+            rows.append(f"<tr><th><code>{e(x['scenario'])}</code></th><td colspan=\"5\">{e(x['kind'])}</td></tr>")
+            continue
+        rows.append(f"<tr><th><code>{e(x['scenario'])}</code></th><td>{e(x['profile'])}</td>"
+                    f"<td>{fv(x['individuals'])}</td><td>{fv(x['sites'])}</td>"
+                    f"<td>{fv(x['generations'])}</td><td>{e(replicates_text(x['replicates']))}</td></tr>")
+    return ('<div class="scroll"><table class="counts"><thead><tr><th>scenario</th><th>profile</th>'
+            '<th>individuals</th><th>sites</th><th>generations</th><th>replicates</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
 
 
 def coverage_html(model: Model) -> str:
@@ -548,6 +595,7 @@ def render_page(model: Model, macros: dict[str, str] | None = None, title: str =
     parts = [head_html(macros or {}, title), '<body><main id="report">', f"<h1>{e(title)}</h1>"]
     parts.append('<section class="top" id="top">')
     parts.append(f'<div class="box"><h3>What was checked</h3>{provenance_html(model)}</div>')
+    parts.append(f'<div class="box"><h3>Scenarios</h3>{scenarios_html(model)}</div>')
     parts.append(f'<div class="box"><h3>Coverage</h3>{coverage_html(model)}</div>')
     parts.append(f'<div class="box"><h3>Results by method and verdict</h3>{count_table(model)}</div>')
     parts.append(f'<div class="box"><h3>Needs attention</h3>{attention_html(model)}</div>')

@@ -827,6 +827,12 @@ def test_v_a_against_its_expectation_at_a_cv_of_0_109_is_judged_against_the_appr
     rec = result(run(p, world)[1], "en")
     assert rec.verdict.value == "violated", rec.messages
     assert rec.band == pytest.approx(0.05) and rec.deviation == pytest.approx(0.109, rel=0.3)
+    # the record shows what was judged: the coefficient of variation against 0 within the band, not
+    # the means of V_A and E[V_A], which agree by construction (the toy run's R40 showed those two
+    # equal numbers beside its `violated`)
+    assert rec.lhs == rec.deviation and rec.rhs == 0.0
+    assert rec.table[0]["mean_lhs"] == pytest.approx(rec.table[0]["mean_rhs"])
+    assert any(m.startswith("judged: relative deviation") for m in rec.messages)
     p = ensemble_plan(S("V_A"), stat("mean", S("V_A")), {"population": 2, "traits": 4})
     assert result(run(p, world)[1], "en").verdict.value == "inconclusive"
     p["items"][0]["tolerance"] = {"rel": 0.5}

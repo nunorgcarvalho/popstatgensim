@@ -205,6 +205,9 @@ def _check_run(args) -> int:
     if out.exists() and any(out.iterdir()) and not args.overwrite:
         raise FileExistsError(f"{out} is not empty; pass --overwrite to replace it")
     out.mkdir(parents=True, exist_ok=True)
+    from .checks.codeversion import CodeChanged, check_unchanged, code_version
+
+    start = code_version(refresh=True)                # the tree as the run starts
     eng = _check_engine(args)
     studies = eng.requirements()
     (out / "requirements.json").write_text(
@@ -212,6 +215,11 @@ def _check_run(args) -> int:
         encoding="utf-8")
     run = LocalExecutor(jobs=args.jobs).run([s.spec for s in studies])
     _write_jsonl(out / "measurements.jsonl", [*run.records, *run.errors])   # errors beside records
+    try:                                              # one run, one version of the code
+        check_unchanged(start, run.records)
+    except CodeChanged as e:
+        raise SpecError(f"check run: {e}; the measurements are in {out / 'measurements.jsonl'}, "
+                        "no results were judged") from None
     results = eng.judge(run, studies)
     _write_jsonl(out / "results.jsonl", results)
     print(f"{len(studies)} studies, {len(run.records)} measurement records, {len(run.errors)} "
