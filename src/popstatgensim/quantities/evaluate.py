@@ -237,7 +237,11 @@ def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
     by = Expr(opts["by"]) if "by" in opts else None
     by_site = by is not None and by.text == "site"
     p = float(opts.get("p", 0.5))
-    if "over" in opts:
+    pooled = opts.get("over") == site.POOLED
+    if pooled and by is not None:
+        raise ValueError("over=units_and_sites gives one value over every (unit, site) cell: by= "
+                         "does not apply (by=site is one value per site, without over)")
+    if "over" in opts and not pooled:
         if by_site:
             raise ValueError("over=sites and by=site cannot be combined")
         levels, rows = site.over_sites(ctx, stat, args, where, by, opts, output_labels(
@@ -261,7 +265,7 @@ def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
     outer = [r for e in exprs for r in e.outer_refs]
     bad = next((r for r in outer if VARIABLES.get(r.name) is not None
                 and VARIABLES[r.name].unit in SITE_UNITS), None)
-    if bad is not None and not by_site:
+    if bad is not None and not by_site and not pooled:
         raise ValueError(f"{bad.text()} is a {VARIABLES[bad.name].unit}-level variable: ask for one "
                          "value per site with by=site, or use over=sites")
     for units in unit_sets:
@@ -276,6 +280,11 @@ def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
             method = "exact"
         else:
             method = "jackknife" if units.kind == "pair" else "analytic"
+        if pooled:
+            res.rows.extend((lab, _no_units(e)) for lab, e in site.pooled_rows(
+                ctx, frame, stat, args, where, opts, opts.get("se", "jackknife"),
+                out_labels, ((units.label,) if rel_level else ())))
+            continue
         if by_site:
             res.rows.extend((lab, _no_units(e)) for lab, e in site.by_site_rows(
                 ctx, frame, stat, args, where, refs, opts, method, p, out_labels,

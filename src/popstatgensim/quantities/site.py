@@ -38,6 +38,15 @@ Index sets
 ----------
 ``by=site``
     one value per site of ``sites`` for a statistic of individuals (or of pairs).
+``over=units_and_sites``
+    one value over every (unit, site) cell, for a statistic of individuals or pairs whose
+    expression varies over sites as well (``slope(x_perp**2 ~ p*q*(1 - f_hat[mother]);
+    over=units_and_sites)``): a regressor that varies only across sites, or only across units,
+    is fitted once. Statistics: mean, var, sd, rms, cov, corr, sum, count, fraction, slope
+    (any number of regressors). Sites stream in blocks; per-group moment sums are accumulated
+    (`pooled_rows`), so nothing larger than one block of cells exists. The standard error is the
+    delete-one-group jackknife (``jackknife``, default; ``none``). ``n_units`` is the number of
+    cells. ``where`` selects cells; ``by`` is refused.
 ``over=sites``
     the units are the sites: ``sum(2*p*q*beta**2; over=sites, sites=causal)``. Only ``site``
     variables may appear. The standard error is ``exact`` when every variable is a parameter,
@@ -75,7 +84,7 @@ from ..checks.core.records import Estimate
 from ..core.errors import MissingDataError
 from .grammar import role_paths
 from .registry import quantity
-from .statistics import compute
+from .statistics import MOMENT_STATISTICS, compute, compute_from_group_sums
 from .variables import VARIABLES, resolve_individual, variable
 
 __all__ = ["MAX_BLOCK_CELLS", "MAX_MATRIX_ENTRIES", "SITE_MASKS", "site_mask", "resolve_sites",
@@ -866,4 +875,85 @@ def by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p, out_label
             for k in range(vals.size):
                 lab = prefix + (int(sb[j]),) + ((out_labels[k],) if out_labels else ())
                 rows.append((lab, Estimate(float(vals[k]), float(ses[k]), meth, n_units, G)))
+    return rows
+
+
+#: Value of ``over`` that asks for one statistic over every (unit, site) cell.
+POOLED = "units_and_sites"
+
+
+def pooled_rows(ctx, frame, stat, args, where, opts, method, out_labels, prefix):
+    """Statistic ``stat`` over every (unit, site) cell of a frame's rows and the request's sites
+    (``over=units_and_sites``): one value, not one per site.
+
+    The cells are never held at once. Sites stream in blocks of at most `MAX_BLOCK_CELLS`
+    cells; from each block, the sums of the columns (deviations from a fixed shift, for
+    numerical stability), of their cross products and the cell counts are added to per-group
+    totals (the frame's jackknife groups: the couple a person is born to). The value comes from
+    the totals; the standard error is the delete-one-group jackknife from the same totals, so
+    the dependence of cells within a person, between linked sites and between relatives is
+    respected. ``where`` selects cells. Returns the ``(labels, Estimate)`` rows; ``n_units``
+    is the number of cells (pairs times sites for a pair statistic, each pair once)."""
+    if stat not in MOMENT_STATISTICS:
+        raise ValueError(f"{stat} is not available over units_and_sites; pooled statistics are "
+                         f"{list(MOMENT_STATISTICS)}")
+    if method not in ("jackknife", "none"):
+        raise ValueError(f"over=units_and_sites has se=jackknife (the default) or none, not "
+                         f"{method!r}: cells of one person or family are not independent, so "
+                         "there is no analytic error")
+    n = frame.n_rows
+    sites = resolve_sites(ctx, opts.get("trait"), opts.get("sites"), opts)
+    if sites.size == 0:
+        raise ValueError("over=units_and_sites over no sites")
+    k = len(args)
+    _, gi = np.unique(frame.groups, return_inverse=True)
+    gi = gi.reshape(-1)
+    G = int(gi.max()) + 1 if n else 0
+    n_g, s_g, S_g = np.zeros(G), np.zeros((G, k)), np.zeros((G, k, k))
+    shift = np.zeros(k)
+    have_shift = False
+    full: dict = {}
+    W = _width(n * (2 if frame.units.kind == "pair" else 1))
+
+    def reduce(kind, inner):
+        return reduce_sites(ctx, frame, kind, inner, opts)[:, None]
+
+    transform = stat in ("fraction", "count") and k > 0
+    for a0 in range(0, sites.size, W):
+        w = min(W, sites.size - a0)
+        res = _block_resolver(ctx, frame, sites, a0, w, opts, full)
+        keep = (np.ones((n, w), dtype=bool) if where is None
+                else np.broadcast_to(where.evaluate(res, reduce), (n, w)) != 0)
+        if not keep.any():
+            continue
+        Z = []
+        for a in args:
+            z = np.broadcast_to(a.evaluate(res, reduce), (n, w))
+            if np.isnan(z[keep]).any():
+                raise MissingDataError(f"{a.text} is undefined for some cells "
+                                       "(individuals without recorded parents?)")
+            z = (z != 0).astype(np.float64) if transform else z.astype(np.float64)
+            if not have_shift:
+                shift[len(Z)] = z[keep].mean()
+            Z.append(np.where(keep, z - shift[len(Z)], 0.0))
+        have_shift = True
+        kf = keep.astype(np.float64)
+        n_g += np.bincount(gi, weights=kf.sum(axis=1), minlength=G)
+        for a in range(k):
+            s_g[:, a] += np.bincount(gi, weights=Z[a].sum(axis=1), minlength=G)
+            for b in range(a, k):
+                r = np.bincount(gi, weights=np.einsum("nw,nw->n", Z[a], Z[b]), minlength=G)
+                S_g[:, a, b] += r
+                if b != a:
+                    S_g[:, b, a] += r
+    vals, ses, meth, G_out = compute_from_group_sums(stat, n_g, s_g, S_g, shift, se_method=method)
+    cells = n_g.sum()
+    if frame.doubled:
+        cells /= 2.0
+        if stat in ("count", "sum"):
+            vals, ses = vals / 2.0, ses / 2.0              # each pair once, both orders averaged
+    rows = []
+    for j in range(vals.size):
+        lab = prefix + ((out_labels[j],) if out_labels else ())
+        rows.append((lab, Estimate(float(vals[j]), float(ses[j]), meth, int(round(cells)), G_out)))
     return rows
