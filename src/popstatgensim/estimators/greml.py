@@ -65,6 +65,29 @@ def _diagnostics(res: Any, labels: Sequence[str], individuals: np.ndarray | None
     return d
 
 
+def _partition_set(fg, grms, mats, labels, snp_counts, n_threads):
+    """A Falconer ``GRMSet`` of GRMs that partition the SNPs: each matrix ``K_k`` goes in
+    unnormalized (``m_k K_k = Z_k Z_k'``) with ``wt = m_k``, so the model is ``var_k K_k`` and
+    Falconer reports enrichment."""
+    if not isinstance(mats, list):
+        raise ValueError("snp_counts= needs GRM records or matrices, not a GRMSet")
+    if len(mats) < 2:
+        raise ValueError("snp_counts= needs at least two GRMs (one per class of the partition)")
+    if isinstance(snp_counts, str):
+        if snp_counts != "n_sites":
+            raise ValueError("snp_counts is a sequence of counts or 'n_sites'")
+        items = [grms] if isinstance(grms, (GRM, np.ndarray)) else list(grms)
+        if not all(isinstance(g, GRM) for g in items):
+            raise ValueError("snp_counts='n_sites' needs GRM records")
+        counts = [float(g.n_sites) for g in items]
+    else:
+        counts = [float(c) for c in snp_counts]
+    if len(counts) != len(mats) or not all(c > 0 for c in counts):
+        raise ValueError("snp_counts needs one positive count per GRM")
+    return fg.GRMSet.from_arrays([np.asarray(K) * c for K, c in zip(mats, counts)], wt=counts,
+                                 names=labels, n_threads=n_threads)
+
+
 # --------------------------------------------------------------------------------------------
 # greml
 # --------------------------------------------------------------------------------------------
@@ -78,13 +101,15 @@ def greml(
     traits: Sequence[str] | None = None,
     truth: Mapping[str, float] | None = None,
     components: Sequence[str] | str | None = None,
+    snp_counts: Sequence[float] | str | None = None,
     **options: Any,
 ) -> EstimateResult:
     """REML variance components of one or several GRMs, by :func:`falconer.greml.fit`.
 
     Also ``greml(cohort, trait, components=("snp",), covariates=None, pcs=0, truth=None,
     ...)``: the relationship matrices are built from a `Cohort` (components ``"snp"``,
-    ``"ibd"``, ``"pedigree"``, ``"rdr"``; see :mod:`popstatgensim.estimators._cohort`;
+    ``"ibd"``, ``"pedigree"``, ``"rdr"``, and ``"snp_partition"`` with ``partition=``, which reports
+    enrichment; see :mod:`popstatgensim.estimators._cohort`;
     ``depth=`` sets the generations of ancestry the ``"pedigree"`` matrix traces), the
     phenotype is the cohort's ``trait`` (or ``"trait.component"``), ``covariates`` may name
     attributes (``"deme"``, ``"sex"``, ...; see `Cohort.design`) and ``pcs`` adds principal
@@ -114,6 +139,11 @@ def greml(
         appear in the parameter names only when T > 1.
     truth : dict of str to float, optional
         True values under this module's parameter names, for ``compare()``.
+    snp_counts : sequence of float or ``"n_sites"``, optional
+        Declare the GRMs a partition of the SNPs with these SNP counts (``"n_sites"``: the
+        records' own counts); they go to Falconer unnormalized with the counts as weights, so
+        ``enrichment[<label>]`` is reported. Each variance is still that of its unit-diagonal
+        GRM.
     **options
         Passed to :func:`falconer.greml.fit` (``solver``, ``double``, ``init``, ``max_iter``,
         ``tol``, ``n_probes``, ``seed``, ``prevalence``, ``rw``, ``covariate_names``,
@@ -153,11 +183,13 @@ def greml(
 
     if is_cohort(y):
         return on_cohort(greml, y, grms, components, covariates=covariates, truth=truth,
-                         n_threads=n_threads, **options)
+                         n_threads=n_threads, pass_counts=True, **options)
     if components is not None:
         raise TypeError("components= is used with greml(cohort, trait, ...)")
     fg = falconer("greml")
     mats, labels, individuals = grm_inputs(grms, names)
+    if snp_counts is not None:
+        mats = _partition_set(fg, grms, mats, labels, snp_counts, n_threads)
     y = np.asarray(y, dtype=np.float64)
     if y.ndim not in (1, 2):
         raise ValueError(f"y must be (n,) or (n, T), got shape {y.shape}")
