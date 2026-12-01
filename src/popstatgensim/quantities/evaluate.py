@@ -37,7 +37,8 @@ import numpy as np
 from ..checks.core.records import Estimate, Measurement
 from . import site
 from .context import QuantityContext
-from .grammar import PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format, parse
+from . import origins
+from .grammar import ORIGIN_ROLES, PAIR_ROLES, PARENT_ROLES, STATISTICS, Expr, canonical, format, parse
 from .registry import FUNCTIONS
 from .statistics import check_arity, compute, output_labels
 from .units import individual_units, pair_units
@@ -97,6 +98,9 @@ class _Frame:
         ctx, u, opts = self.ctx, self.units, self.options
         trait = ref.trait if ref.trait is not None else opts.get("trait")
         v = VARIABLES.get(ref.name)
+        if ref.role in ORIGIN_ROLES:
+            raise ValueError(f"{ref.text()}: the origin letter {ref.role} needs a request that "
+                             "enumerates it (a variable named with it, such as x_u)")
         if u.kind == "pair":
             if ref.role is None:
                 if v is None or v.unit != "pair":
@@ -113,11 +117,20 @@ class _Frame:
         ids = self.roles[ref.role]
         return resolve_individual(ctx, ref.name, trait, ids, opts)
 
+    def reduce_sites(self, kind: str, inner) -> np.ndarray:
+        """``sum_sites`` / ``mean_sites`` of ``inner`` for the rows (see `site.reduce_sites`)."""
+        key = ("__reduce__", kind, inner.text)
+        if key not in self.cache:
+            self.cache[key] = site.reduce_sites(self.ctx, self, kind, inner, self.options)
+        return self.cache[key]
+
     def build(self, refs, symmetrize: bool) -> None:
         ctx, u = self.ctx, self.units
         if u.kind == "individual":
             ids = u.ids
             used = {r.role for r in refs} & set(PARENT_ROLES)
+            if any(VARIABLES.get(r.name) is not None and VARIABLES[r.name].parents for r in refs):
+                used |= set(PARENT_ROLES)
             par = ctx.parents(ids)
             if used:
                 ok = np.ones(ids.size, dtype=bool)
@@ -149,7 +162,7 @@ def _exact(refs, units) -> bool:
     return all(VARIABLES.get(r.name) is not None and VARIABLES[r.name].exact for r in refs)
 
 
-def _algebra(ctx, q: dict) -> _Result:
+def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
     stat = q["stat"]
     if "component" in q:
         raise ValueError(f"component= selects one output of a function with several; {stat} is "
@@ -157,6 +170,13 @@ def _algebra(ctx, q: dict) -> _Result:
     args = [Expr(a) for a in q["args"]]
     check_arity(stat, len(args))
     opts = {k: v for k, v in q.items() if k not in ("stat", "args")}
+    if origin:
+        opts["_origin"] = origin                      # read by Theta_uv and IBS_uv (origins)
+    if stat == "each" and "over" not in opts:
+        raise ValueError("each returns one value per unit and is allowed only where the units are "
+                         "not people: each(expr; over=sites). It is refused over individuals and "
+                         "pairs, so that no unit-level value of a person or a pair leaves the "
+                         "engine")
     where = Expr(opts["where"]) if "where" in opts else None
     by = Expr(opts["by"]) if "by" in opts else None
     by_site = by is not None and by.text == "site"
@@ -182,7 +202,8 @@ def _algebra(ctx, q: dict) -> _Result:
     levels = (["relation"] if rel_level else []) + ([by.text] if by else []) \
         + (["coefficient"] if out_labels else [])
     res = _Result(levels)
-    bad = next((r for r in refs if VARIABLES.get(r.name) is not None
+    outer = [r for e in exprs for r in e.outer_refs]
+    bad = next((r for r in outer if VARIABLES.get(r.name) is not None
                 and VARIABLES[r.name].unit in SITE_UNITS), None)
     if bad is not None and not by_site:
         raise ValueError(f"{bad.text()} is a {VARIABLES[bad.name].unit}-level variable: ask for one "
@@ -202,12 +223,13 @@ def _algebra(ctx, q: dict) -> _Result:
                 ctx, frame, stat, args, where, refs, opts, method, p, out_labels,
                 ((units.label,) if rel_level else ())))
             continue
-        Z = (np.column_stack([np.broadcast_to(a.evaluate(frame.resolve), (n,)) for a in args])
+        red = frame.reduce_sites
+        Z = (np.column_stack([np.broadcast_to(a.evaluate(frame.resolve, red), (n,)) for a in args])
              if args else np.zeros((n, 0)))
         keep = np.ones(n, dtype=bool)
         if where is not None:
-            keep = np.broadcast_to(where.evaluate(frame.resolve), (n,)) != 0
-        by_vals = (np.broadcast_to(by.evaluate(frame.resolve), (n,)) if by is not None else None)
+            keep = np.broadcast_to(where.evaluate(frame.resolve, red), (n,)) != 0
+        by_vals = (np.broadcast_to(by.evaluate(frame.resolve, red), (n,)) if by is not None else None)
         if by_vals is not None:
             if np.isnan(by_vals[keep]).any():
                 raise ValueError(f"by={by.text} is undefined for some units")
@@ -249,9 +271,23 @@ def _function(ctx, q: dict) -> _Result:
     return res
 
 
+def _enumerated(ctx, q: dict, letters: tuple[str, ...]) -> _Result:
+    """An algebra request with origin letters: one evaluation per assignment of the letters over
+    ``m`` and ``p``, the rows joined under the index levels ``origin`` (one letter) or
+    ``origin_u`` and ``origin_v`` (`quantities.origins`)."""
+    res = None
+    for labels, assign, q2 in origins.expand(q, letters):
+        part = _algebra(ctx, q2, assign)
+        if res is None:
+            res = _Result(origins.origin_levels(letters) + part.levels)
+        res.rows.extend((labels + lab, e) for lab, e in part.rows)
+    return res
+
+
 def _evaluate_one(ctx, q: dict) -> _Result:
     if q["stat"] in STATISTICS:
-        return _algebra(ctx, q)
+        letters = origins.request_letters(q)
+        return _enumerated(ctx, q, letters) if letters else _algebra(ctx, q)
     if q["stat"] in FUNCTIONS:
         return _function(ctx, q)
     raise ValueError(f"unknown statistic or function {q['stat']!r}; statistics are "
@@ -388,7 +424,7 @@ def values(source, expr: str, ids=None, *, trait: str | None = None) -> np.ndarr
         if any(r.role == role for r in e.refs):
             if (par[:, k] < 0).any():
                 raise ValueError(f"{expr!r} reads the {role} of individuals without one recorded")
-    return np.broadcast_to(e.evaluate(frame.resolve), (ctx.ids.size,)).copy()
+    return np.broadcast_to(e.evaluate(frame.resolve, frame.reduce_sites), (ctx.ids.size,)).copy()
 
 
 def needs(request) -> set[str]:
@@ -401,9 +437,9 @@ def needs(request) -> set[str]:
     exprs = [Expr(a) for a in q["args"]] + [Expr(q[k]) for k in ("where", "by") if k in q]
     for e in exprs:
         for r in e.refs:
-            v = VARIABLES.get(r.name)
+            v = origins.lookup(r.name)
             out |= set(v.needs) if v is not None else {"values"}
-            if r.role in PARENT_ROLES:
+            if r.role in PARENT_ROLES or r.role in ORIGIN_ROLES:
                 out.add("pedigree")
     if "pairs" in q:
         out.add("pedigree")

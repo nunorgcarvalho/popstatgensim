@@ -58,26 +58,35 @@ class Variable:
     exact: bool = False
     per_trait: bool = False
     doc: str = ""
+    #: origin letters the variable's name carries and reads from the request's origin binding
+    #: (``Theta_uv``: ``("u", "v")``); see `quantities.origins`.
+    origin: tuple[str, ...] = ()
+    #: the variable is undefined for an individual without both parents recorded: a statistic
+    #: that reads it uses only the individuals that have them (like ``v[mother]``).
+    parents: bool = False
 
 
 #: Units of variables. ``genotype`` (individual and site) and ``site`` variables are served by
 #: `quantities.site`: ``fn(ctx, trait, ids, sites, options) -> (len(ids), len(sites))`` and
-#: ``fn(ctx, trait, sites, options) -> (len(sites),)``.
-UNITS = ("individual", "pair", "genotype", "site")
-SITE_UNITS = ("genotype", "site")
+#: ``fn(ctx, trait, sites, options) -> (len(sites),)``. ``pair_site`` (pair and site) variables
+#: are ``fn(ctx, a, b, sites, options) -> (len(a), len(sites))``.
+UNITS = ("individual", "pair", "genotype", "site", "pair_site")
+SITE_UNITS = ("genotype", "site", "pair_site")
 
 #: Every registered variable, by name.
 VARIABLES: dict[str, Variable] = {}
 
 
 def variable(name: str, *, unit: str = "individual", needs: tuple[str, ...] = (),
-             exact: bool = False, per_trait: bool = False):
+             exact: bool = False, per_trait: bool = False, origin: tuple[str, ...] = (),
+             parents: bool = False):
     """Register a variable.
 
     An ``individual`` variable is ``fn(ctx, trait, ids, options) -> (len(ids),) float64``; a
     ``pair`` variable is ``fn(ctx, a, b, relation, options) -> (len(a),) float64`` with
     ``relation`` the relation name the pairs come from (None for a path signature).
-    ``per_trait`` variables receive the resolved trait name; others receive None.
+    ``per_trait`` variables receive the resolved trait name; others receive None. ``origin``
+    and ``parents`` are described on `Variable`.
     """
     if unit not in UNITS:
         raise ValueError(f"unit is one of {UNITS}")
@@ -86,7 +95,7 @@ def variable(name: str, *, unit: str = "individual", needs: tuple[str, ...] = ()
         if name in VARIABLES:
             raise ValueError(f"variable {name!r} is already registered")
         VARIABLES[name] = Variable(name, unit, fn, tuple(needs), exact, per_trait,
-                                   (fn.__doc__ or "").strip())
+                                   (fn.__doc__ or "").strip(), tuple(origin), parents)
         return fn
 
     return deco

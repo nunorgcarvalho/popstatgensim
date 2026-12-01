@@ -21,16 +21,19 @@ standard errors), `registry` (registered functions, `quantity`), `context`
 `evaluate` (`evaluate`, `measure`, `values`, `needs`), `site` (site-level variables,
 ``by=site``, ``over=sites``, ``sites=``), `bundles` (the named bundles that replace
 ``cohort.measure``'s measuring functions), `transmission` (transmission and IBD quantities),
-`pedigree_vars` (pedigree distances, MRCAs and coalescence paths).
+`pedigree_vars` (pedigree distances, MRCAs and coalescence paths), `origins` (requests that
+enumerate the parents of origin ``m`` and ``p``) and `names` (``reserved_name``).
 """
 
-from . import bundles, estimators, pedigree_vars, site, transmission
+from . import bundles, estimators, origins, pedigree_vars, site, transmission
 from .context import QuantityContext
 from .evaluate import evaluate, measure, needs, values
 from .grammar import STATISTICS, canonical, format, parse
+from .names import is_reserved_name, reserved_name
 from .registry import FUNCTIONS, quantity
 from .variables import VARIABLES, variable, variable_names
 
 __all__ = ["QuantityContext", "evaluate", "measure", "needs", "values", "parse", "format",
            "canonical", "STATISTICS", "FUNCTIONS", "VARIABLES", "quantity", "variable", "variable_names",
-           "bundles", "estimators", "pedigree_vars", "site", "transmission"]
+           "bundles", "estimators", "origins", "pedigree_vars", "site", "transmission",
+           "is_reserved_name", "reserved_name"]

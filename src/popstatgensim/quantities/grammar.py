@@ -18,10 +18,18 @@ Grammar
     arguments  := expr ("," expr)*  |  expr "~" term ("+" term)*      (the second for slope)
     options    := key "=" value ("," key "=" value)*
     expr       := numbers, variables, + - * / **, unary -, log log2 exp sqrt abs,
+                  sum_sites(expr), mean_sites(expr),
                   comparisons (< <= > >= == !=), and / or / not, parentheses
     variable   := [trait "."] name ["[" role "]"]
     role       := i | j                                  (pair statistics)
                 | mother | father                         (individual statistics)
+                | u | v                                   (the parent on an origin side)
+
+``sum_sites(e)`` and ``mean_sites(e)`` reduce an individual-and-site expression ``e`` over the
+``sites`` of the request to one value per individual (or pair); they are evaluated by streaming
+blocks of sites and cannot be nested (`quantities.site`). ``u`` and ``v`` are origin letters:
+a variable named with them (``x_u``, ``Theta_uv``) or a role ``[u]`` makes the request
+enumerate the letters over the parents of origin ``m`` and ``p`` (`quantities.origins`).
 
 A ``term`` of ``slope`` is one regressor: ``slope(y ~ a + b)`` has two, ``slope(y ~ (a + b))``
 one. Option values are a number, ``true`` / ``false``, a name, a quoted string, a list
@@ -53,14 +61,22 @@ from typing import Any
 import numpy as np
 
 __all__ = ["parse", "format", "canonical", "Expr", "VarRef", "parse_expr", "parse_pairs",
-           "PAIR_ROLES", "PARENT_ROLES", "FUNCTIONS", "OPTIONS"]
+           "PAIR_ROLES", "PARENT_ROLES", "ORIGIN_ROLES", "FUNCTIONS", "SITE_REDUCTIONS",
+           "OPTIONS"]
 
 #: Roles of the two members of a pair, and of an individual's parents.
 PAIR_ROLES = ("i", "j")
 PARENT_ROLES = ("mother", "father")
+#: Origin letters used as a role: ``x_m[u]`` reads the parent on side ``u`` (the mother for
+#: ``u = m``, the father for ``u = p``) once the request is expanded over the origins.
+ORIGIN_ROLES = ("u", "v")
 
 #: Elementwise functions allowed in expressions.
 FUNCTIONS = {"log": np.log, "log2": np.log2, "exp": np.exp, "sqrt": np.sqrt, "abs": np.abs}
+
+#: Expression functions that reduce an individual-and-site expression over the sites (evaluated
+#: by the frame that serves the expression, in streaming blocks; see `quantities.site`).
+SITE_REDUCTIONS = ("sum_sites", "mean_sites")
 
 #: Options of the algebra's statistics (registered functions take their own keywords, plus
 #: ``component``, which selects one output of a function with several; the value of
@@ -147,8 +163,9 @@ def _varref(node: ast.AST, text: str) -> VarRef:
     role = None
     if isinstance(node, ast.Subscript):
         sl = node.slice
-        if not isinstance(sl, ast.Name) or sl.id not in PAIR_ROLES + PARENT_ROLES:
-            raise ValueError(f"a role is one of {PAIR_ROLES + PARENT_ROLES}; in {text!r}")
+        if not isinstance(sl, ast.Name) or sl.id not in PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES:
+            raise ValueError(f"a role is one of {PAIR_ROLES + PARENT_ROLES + ORIGIN_ROLES}; "
+                             f"in {text!r}")
         role, node = sl.id, node.value
     if isinstance(node, ast.Name):
         return VarRef(node.id, None, role)
@@ -157,33 +174,44 @@ def _varref(node: ast.AST, text: str) -> VarRef:
     raise ValueError(f"a variable is [trait.]name[role]; in {text!r}")
 
 
-def _check(node: ast.AST, text: str, refs: list[VarRef]) -> None:
-    """Walk an expression tree, rejecting anything outside the whitelist."""
+def _check(node: ast.AST, text: str, refs: list[VarRef], outer: list[VarRef] | None) -> None:
+    """Walk an expression tree, rejecting anything outside the whitelist. ``refs`` collects every
+    variable reference; ``outer`` (None inside a site reduction) those outside any
+    ``sum_sites`` / ``mean_sites``."""
     if isinstance(node, ast.Expression):
-        return _check(node.body, text, refs)
+        return _check(node.body, text, refs, outer)
     if isinstance(node, ast.Constant):
         if isinstance(node.value, bool) or not isinstance(node.value, (int, float)):
             raise ValueError(f"only numeric constants are allowed in {text!r}")
         return None
     if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)):
-        refs.append(_varref(node, text))
+        ref = _varref(node, text)
+        refs.append(ref)
+        if outer is not None:
+            outer.append(ref)
         return None
     if isinstance(node, ast.BinOp) and type(node.op) in _BINOPS:
-        _check(node.left, text, refs)
-        return _check(node.right, text, refs)
+        _check(node.left, text, refs, outer)
+        return _check(node.right, text, refs, outer)
     if isinstance(node, ast.UnaryOp) and isinstance(node.op, (ast.USub, ast.UAdd, ast.Not)):
-        return _check(node.operand, text, refs)
+        return _check(node.operand, text, refs, outer)
     if isinstance(node, ast.Compare) and all(type(o) in _CMPOPS for o in node.ops):
         for x in (node.left, *node.comparators):
-            _check(x, text, refs)
+            _check(x, text, refs, outer)
         return None
     if isinstance(node, ast.BoolOp):
         for x in node.values:
-            _check(x, text, refs)
+            _check(x, text, refs, outer)
         return None
-    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
-            and node.func.id in FUNCTIONS and not node.keywords and len(node.args) == 1):
-        return _check(node.args[0], text, refs)
+    if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name) and not node.keywords
+            and len(node.args) == 1):
+        if node.func.id in FUNCTIONS:
+            return _check(node.args[0], text, refs, outer)
+        if node.func.id in SITE_REDUCTIONS:
+            if outer is None:
+                raise ValueError(f"{node.func.id} cannot be nested inside a site reduction "
+                                 f"(in {text!r})")
+            return _check(node.args[0], text, refs, None)
     raise ValueError(f"not allowed in an expression: {ast.unparse(node)!r} (in {text!r})")
 
 
@@ -200,10 +228,13 @@ class Expr:
         except SyntaxError as e:
             raise ValueError(f"cannot parse expression {src!r}: {e.msg}") from None
         refs: list[VarRef] = []
-        _check(tree, src, refs)
+        outer: list[VarRef] = []
+        _check(tree, src, refs, outer)
         self.tree = tree
         self.text = ast.unparse(tree)
+        #: every variable reference, and those outside any ``sum_sites`` / ``mean_sites``
         self.refs = tuple(dict.fromkeys(refs))
+        self.outer_refs = tuple(dict.fromkeys(outer))
 
     def __repr__(self) -> str:
         return f"Expr({self.text!r})"
@@ -214,44 +245,54 @@ class Expr:
     def __hash__(self) -> int:
         return hash(self.text)
 
-    def evaluate(self, resolve) -> np.ndarray:
-        """Evaluate with ``resolve(VarRef) -> array`` (all arrays of the same length)."""
-        return np.asarray(self._eval(self.tree.body, resolve), dtype=np.float64)
+    def evaluate(self, resolve, reduce=None) -> np.ndarray:
+        """Evaluate with ``resolve(VarRef) -> array`` (all arrays of the same length).
 
-    def _eval(self, node, resolve):
+        ``reduce(kind, expr) -> array`` serves ``sum_sites`` / ``mean_sites`` (``kind`` is
+        ``"sum"`` or ``"mean"``, ``expr`` the `Expr` inside); without it they are refused."""
+        return np.asarray(self._eval(self.tree.body, resolve, reduce), dtype=np.float64)
+
+    def _eval(self, node, resolve, reduce=None):
         if isinstance(node, ast.Constant):
             return float(node.value)
         if isinstance(node, (ast.Name, ast.Attribute, ast.Subscript)):
             return resolve(_varref(node, self.text))
         if isinstance(node, ast.BinOp):
             with np.errstate(divide="ignore", invalid="ignore"):
-                return _BINOPS[type(node.op)](self._eval(node.left, resolve),
-                                              self._eval(node.right, resolve))
+                return _BINOPS[type(node.op)](self._eval(node.left, resolve, reduce),
+                                              self._eval(node.right, resolve, reduce))
         if isinstance(node, ast.UnaryOp):
-            v = self._eval(node.operand, resolve)
+            v = self._eval(node.operand, resolve, reduce)
             if isinstance(node.op, ast.USub):
                 return -v
             if isinstance(node.op, ast.Not):
                 return (np.asarray(v) == 0).astype(np.float64)
             return v
         if isinstance(node, ast.Compare):
-            left = self._eval(node.left, resolve)
+            left = self._eval(node.left, resolve, reduce)
             out = True
             for op, right_node in zip(node.ops, node.comparators):
-                right = self._eval(right_node, resolve)
+                right = self._eval(right_node, resolve, reduce)
                 out = np.logical_and(out, _CMPOPS[type(op)](left, right))
                 left = right
             return np.asarray(out, dtype=np.float64)
         if isinstance(node, ast.BoolOp):
-            vals = [np.asarray(self._eval(x, resolve)) != 0 for x in node.values]
+            vals = [np.asarray(self._eval(x, resolve, reduce)) != 0 for x in node.values]
             f = np.logical_and if isinstance(node.op, ast.And) else np.logical_or
             out = vals[0]
             for v in vals[1:]:
                 out = f(out, v)
             return out.astype(np.float64)
         if isinstance(node, ast.Call):
+            if node.func.id in SITE_REDUCTIONS:
+                if reduce is None:
+                    raise ValueError(f"{node.func.id} needs individuals or pairs as the units "
+                                     "(it reduces over the sites of each); it cannot be used "
+                                     "with over=sites")
+                inner = Expr(ast.unparse(node.args[0]))
+                return reduce("sum" if node.func.id == "sum_sites" else "mean", inner)
             with np.errstate(divide="ignore", invalid="ignore"):
-                return FUNCTIONS[node.func.id](self._eval(node.args[0], resolve))
+                return FUNCTIONS[node.func.id](self._eval(node.args[0], resolve, reduce))
         raise AssertionError(node)                         # unreachable after _check
 
 
@@ -364,7 +405,8 @@ def _canonical_option(key: str, value: Any, *, algebra: bool) -> Any:
 # -- requests ----------------------------------------------------------------------------------
 
 #: Statistics of the algebra; any other name is a registered function.
-STATISTICS = ("mean", "var", "sd", "cov", "corr", "sum", "count", "fraction", "quantile", "slope")
+STATISTICS = ("mean", "var", "sd", "rms", "max", "min", "cov", "corr", "sum", "count", "fraction",
+              "quantile", "slope", "each")
 
 
 def _parse_options(text: str, full: str, *, algebra: bool) -> dict:
