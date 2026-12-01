@@ -134,6 +134,12 @@ manifest, never pickles) and PLINK/GCTA export are specified in section 9 of the
 document. They are being finished on a separate branch. Until then, `pop.spec()` and
 `Population.from_spec()` reproduce a simulation exactly from its JSON configuration.
 
+Three kinds of redraw hold the rest of a simulation fixed: `pop.add_trait(..., draw_key=k)` redraws a
+trait's effects on the same genomes, `pop.redraw_founders(k)` draws new founder alleles under the
+same pedigree and transmissions, and `Population.from_pedigree(spec, ...)` builds a population on a
+designed `psgs.pedigree/1` pedigree (inbred parents, double cousins). All three are fields of the
+population spec (`draw_key`, `founder_draw`, `pedigree`).
+
 A whole study (population, schedule of mating phases, cohorts, measurements) can be written as a
 spec sheet with only the fields you care about; `python -m popstatgensim complete sheet.json`
 writes the complete spec (every default written, every seed resolved) and
