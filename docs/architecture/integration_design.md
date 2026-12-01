@@ -272,6 +272,27 @@ with explicit keys (`seed_key`), never a second seed, so a cohort is reproducibl
 population's seed. simmgr sets `replicate` when it expands replicates; nothing else in simmgr
 knows about seeds.
 
+**Completion keeps shapes.** Every path a sheet may set must exist in the completion, because
+that is how a sheet's paths are checked. So `complete` never replaces a structure by a value;
+it adds. The completed seed is `{project, replicate, value}`: `value` is the resolved integer,
+recomputed from `project` and `replicate` whenever `project` is not null, and taken as given
+when the sheet wrote a plain integer (stored as `{project: null, replicate: null, value: n}`).
+A replicate index set on a seed that was given as a plain integer is an error. Overrides
+(profiles, axes, replicates) are always applied to the base **as written** and the result is
+completed once; the completion of the base serves only to check that a path exists. Applying
+an override to a completed spec would leave resolved values stale (a causal count resolved
+from a fraction, after the number of sites changed).
+
+**Draws below the population.** The study has one top-level field
+`draws: {traits: 0, cohort: 0}`, so that each kind has a single path for its replicate index.
+`draws.traits = r` gives every trait of the `traits` node its `r`-th effect draw on the same
+genomes (0 is the draw the trait would have had if declared at construction);
+`draws.cohort = r` gives every sampled cohort its `r`-th sample. The index is combined with
+each entry's own `draw_key` or `seed_key`, which keep distinguishing entries within a study. A
+node's spec contains the draw only when the node has something random to draw: a cohort
+without a sampling step and a trait with explicit effects are unchanged by it, and stay shared
+across replicates.
+
 **Sheet-level layering** (shared by psgs's sweeps and simmgr's sheets; twenty lines of code in
 each, on purpose not shared):
 
@@ -854,18 +875,21 @@ each entry of a claim's in-force list is `{"id", "status", "except_pairs"}`, whe
   which the assumption is out of force are reported as information ("not in force for these
   pairs since ..."), never as a violation.
 
-**The status of an assumption in a scenario** combines its checks. The structural predicate is
-a guarantee: "violated" there means "not guaranteed by the spec", and it settles the status
-only when nothing was measured.
+**The status of an assumption in a scenario** combines its checks, and which check decides
+is stated by the entry: `decided_by: structural | measured`. The two kinds of evidence are not
+symmetric. A measured violation violates the assumption whatever else holds; a measured
+"holds" speaks only for what was measured, which is often a part of the statement (a few
+moments, a few relations).
 
-1. No derived or sensitivity check: the status is the structural verdict (`by_construction`,
-   and `assumed` on a path model, count as holding).
-2. Otherwise a conclusive measured verdict wins (the worst, if several); failing that, `holds`
-   if the structural predicate holds; failing that, `inconclusive` if a measured check was
-   inconclusive, else `not_evaluated`.
-3. The flag `structural_measured_conflict` marks an assumption whose structural predicate holds
-   while a measured check is violated: a wrong predicate or a simulator bug. It is listed with
-   the discrepancies and fails `check judge` (section 4.6).
+| `decided_by` | meaning | status |
+|---|---|---|
+| `structural` (the default when the entry has a structural predicate) | the predicate is the assumption in the simulator's terms; measured checks corroborate it | `violated` if the predicate is violated or any measured check is; else `holds` if the predicate holds (`by_construction`, and `assumed` on a path model, count as holding); else `not_evaluated`. A measured "holds" never clears a structural violation |
+| `measured` (the default when the entry has no structural predicate; to be stated when the measured checks cover the whole statement, as for `Unrelated-mates`) | the measured checks are the assumption; the predicate, if there is one, is only a guarantee | `violated` if any measured check is; else `holds` if every measured check holds, or if the predicate holds; else `inconclusive` if a measured check is inconclusive; else `not_evaluated` |
+
+In both modes the flag `structural_measured_conflict` marks an assumption whose structural
+predicate holds while a measured check is violated: a wrong predicate or a simulator bug. It
+is listed with the discrepancies and fails `check judge` (section 4.6). Rows of a
+relation-indexed check for pairs where the assumption is out of force do not count.
 
 **How a claim is judged in a scenario.**
 
@@ -1479,7 +1503,8 @@ class Tool(Protocol):
         # KindInfo(schema, behavior, cost="light"|"heavy", packing="group"|"one_per_job",
         #          replicate_path=<where a replicate index goes in the spec, or None>)
     def complete(self, study: dict) -> dict: ...
-        # validate and fill every default; idempotent (section 2.3)
+        # validate and fill every default; idempotent, and it keeps shapes: every path a
+        # sheet may set exists in the completion (section 2.3)
     def plan(self, study: dict) -> list[NodeRequest]: ...
         # NodeRequest(local_name, kind, spec, inputs={input_name: local_name})
     def run(self, kind: str, spec: dict, inputs: dict[str, Artifact], out: Path,
@@ -1524,9 +1549,10 @@ sets:
 
 - Expansion is generic: apply the profile, walk the sets (a nested set inherits and
   overrides), take products and zips of axes, apply replicates. A replicate count is given per
-  kind and goes where the kind's `replicate_path` says (for a population, the seed's
-  `replicate`; for `traits`, the effect-draw key; for a cohort, the sampling key). Each result
-  is passed to `tool.complete`, then `tool.plan`.
+  kind and goes where the kind's `replicate_path` says: one path per kind (for psgs,
+  `population.seed.replicate`, `draws.traits`, `draws.cohort`; section 2.3). Overrides are
+  applied to the sheet's base as written; each result is passed to `tool.complete` once, then
+  to `tool.plan`.
 - The expansion is stored as an immutable file (`sheets/<id>/studies.jsonl`: collection path,
   axis values, replicate indices, complete spec digest, node ids), which is what today's
   manifest is. A sheet can be expanded again after the tool changes; nodes whose identity did
