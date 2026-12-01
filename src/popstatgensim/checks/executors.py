@@ -132,7 +132,7 @@ class LocalExecutor:
 # -- simmgr: sheets out, result rows in ------------------------------------------------------------
 
 RESULT_SCHEMA = "simmgr.result/1"
-_STUDY_KEYS = ("population", "cohorts", "records", "measurements")
+_STUDY_KEYS = ("population", "draws", "cohorts", "records", "measurements")
 
 
 class SimmgrExecutorError(ValueError):
@@ -213,7 +213,7 @@ class SimmgrExecutor:
                 raise SimmgrExecutorError(f"study {s['digest']}: its spec completes to another "
                                           "digest; make the requirements again")
             if set(spec) - {"schema", "tool", *_STUDY_KEYS}:
-                raise SimmgrExecutorError("a study with fields beyond population, cohorts, "
+                raise SimmgrExecutorError("a study with fields beyond population, draws, cohorts, "
                                           "records and measurements cannot be a set of a sheet")
             sets.append({"name": digest(spec), "description": _roles_text(s.get("roles")),
                          "override": {k: spec[k] for k in _STUDY_KEYS}, "_spec": spec})

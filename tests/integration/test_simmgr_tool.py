@@ -3,7 +3,8 @@
 Every node runs through ``helpers.protocol_driver`` (a minimal driver of the protocol, no simmgr,
 no Slurm). The cross-test against simmgr's own identity code runs when simmgr's v2 sources are
 importable (the environment variable ``SIMMGR_SRC`` names the directory that holds the ``simmgr``
-package; the default is ``/n/groups/price/nuno/simmgr``) and is skipped otherwise.
+package, for example a read-only ``git archive v2 simmgr`` export; the default is
+``/n/groups/price/nuno/simmgr``, which is on ``main`` and may be too old) and is skipped otherwise.
 """
 
 from __future__ import annotations
@@ -169,7 +170,87 @@ def test_kinds_declare_what_simmgr_needs():
     assert all(v["behavior"] == BEHAVIOR[n] and v["schema"].startswith("psgs.") for n, v in k.items())
     assert k["population"]["packing"] == k["estimate"]["packing"] == "one_per_job"
     assert k["population"]["replicate_path"] == "population.seed.replicate"
+    assert k["traits"]["replicate_path"] == "draws.traits"
+    assert k["cohort"]["replicate_path"] == "draws.cohort"
+    assert BEHAVIOR["population"] == 2                    # complete specs changed shape (seed)
     assert tool.features("population", complete(study())["population"])["n_founders"] == 80
+
+
+# -- draws: replicates below the population ------------------------------------------------------------
+
+def with_draws(**draws):
+    return study(draws=draws)
+
+
+def test_draws_enter_the_spec_of_a_node_only_when_it_has_something_random():
+    c = tool.complete(with_draws(traits=2, cohort=3))
+    nodes = {p.local: p for p in plan_nodes(tool, c)}
+    assert nodes["traits"].spec["draw"] == 2                     # z has effects to draw
+    assert nodes["cohort:s"].spec["draw"] == 3                   # a sample of 40
+    assert "draw" not in nodes["cohort:all"].spec                # a census of the latest generation
+    assert "draw" not in nodes["pop"].spec and "draws" not in nodes["pop"].spec
+    # a trait with explicit effects has nothing to redraw
+    z = trait("z", 0.3)
+    del z["components"][0]["n_causal"]
+    z["components"][0]["effects"] = [0.1] * 100
+    c = tool.complete(study(traits=[trait("y"), z], draws={"traits": 2}))
+    assert "draw" not in {p.local: p for p in plan_nodes(tool, c)}["traits"].spec
+
+
+def test_replicates_of_traits_share_the_population_and_cohorts_and_differ_in_effects(tmp_path):
+    ids, pops = {}, {}
+    d = Driver(tool, tmp_path)
+    for r in (0, 1, 2):
+        c = tool.complete(with_draws(traits=r))
+        ids[r] = d.run(c)
+        pops[r] = graft(d.load(d.artifact(ids[r]["pop"])), d.load(d.artifact(ids[r]["traits"])))
+    assert ids[0]["pop"] == ids[1]["pop"] == ids[2]["pop"]
+    assert ids[0]["cohort:s"] == ids[1]["cohort:s"] == ids[2]["cohort:s"]
+    assert len({ids[r]["traits"] for r in ids}) == 3
+    effects = [pops[r].architecture.effects("z.A")[1] for r in ids]
+    assert not np.array_equal(effects[0], effects[1]) and not np.array_equal(effects[1], effects[2])
+    # the population (and so the driving trait y) does not change; draw 0 is the unkeyed draw
+    np.testing.assert_array_equal(pops[0].values.get("y"), pops[1].values.get("y"))
+    unsplit = Population.from_spec(complete(study())["population"])
+    np.testing.assert_array_equal(pops[0].values.get("z"), unsplit.values.get("z"))
+
+
+def test_run_study_with_a_traits_draw_equals_the_traits_node(tmp_path):
+    from popstatgensim.study import run_study
+
+    c = tool.complete(with_draws(traits=1))
+    d = Driver(tool, tmp_path)
+    ids = d.run(c)
+    node = graft(d.load(d.artifact(ids["pop"])), d.load(d.artifact(ids["traits"])))
+    local = run_study(c, measure=False).population
+    np.testing.assert_array_equal(local.values.get("z"), node.values.get("z"))
+    base = run_study(tool.complete(study()), measure=False).population
+    assert not np.array_equal(local.values.get("z"), base.values.get("z"))
+    np.testing.assert_array_equal(local.values.get("y"), base.values.get("y"))
+
+
+def test_replicates_of_cohort_give_other_samples_of_the_same_population(tmp_path):
+    from popstatgensim.study import run_study
+
+    d = Driver(tool, tmp_path)
+    got = {}
+    for r in (0, 1):
+        c = tool.complete(with_draws(cohort=r))
+        ids = d.run(c)
+        got[r] = (ids, d.load(d.artifact(ids["cohort:s"])), run_study(c, measure=False))
+    assert got[0][0]["pop"] == got[1][0]["pop"] and got[0][0]["cohort:all"] == got[1][0]["cohort:all"]
+    assert got[0][0]["cohort:s"] != got[1][0]["cohort:s"]
+    assert not np.array_equal(got[0][1], got[1][1]) and len(got[0][1]) == 40
+    for r in (0, 1):                                   # the node and the local run agree
+        np.testing.assert_array_equal(got[r][1], got[r][2].cohorts["s"].idx)
+
+
+def test_the_draw_combines_with_the_entrys_own_key():
+    from popstatgensim.study import combine_draw
+
+    assert combine_draw(None, 0) is None and combine_draw(4, 0) == 4
+    keys = {combine_draw(k, r) for k in (None, 0, 1, 2) for r in (1, 2, 3)}
+    assert len(keys) == 12 and all(k >= 2**32 for k in keys)
 
 
 # -- values: the split study equals the unsplit one --------------------------------------------------
@@ -333,3 +414,27 @@ def test_simmgr_expands_our_sheet_to_one_study_per_digest(simmgr):
     # the three replicates differ in the seed only: their cohorts' nodes differ, but a study
     # repeated would share every node
     assert len({n.id for n in exp.nodes if n.kind == "population"}) == 3
+
+
+def test_simmgr_expands_replicates_of_population_traits_and_cohort(simmgr):
+    # the sheet sets population.seed.project (project_seed_path), population.seed.replicate,
+    # draws.traits and draws.cohort: every path must exist in our completion
+    base = study()
+    del base["population"]["seed"]
+    sheet = {"schema": "simmgr.sheet/1", "tool": "popstatgensim.integration.simmgr:tool",
+             "project_seed": 7, "project_seed_path": "population.seed.project", "base": base,
+             "replicates": {"population": 2, "traits": 3, "cohort": 2}}
+    exp = simmgr["sheet"].expand_sheet(sheet)
+    assert len(exp.studies) == 2 * 3 * 2
+    seeds = {(c.plan.complete["population"]["seed"]["replicate"],
+              c.plan.complete["draws"]["traits"], c.plan.complete["draws"]["cohort"])
+             for c in exp.studies}
+    assert seeds == {(p, t, c) for p in range(2) for t in range(3) for c in range(2)}
+    assert {c.plan.complete["population"]["seed"]["project"] for c in exp.studies} == {7}
+    count = {}
+    for n in exp.nodes:
+        count[n.kind] = count.get(n.kind, 0) + 1
+    # traits and cohort replicates share the population node of their replicate; the census
+    # cohort is shared across draws too
+    assert count["population"] == 2 and count["traits"] == 2 * 3
+    assert count["cohort"] == 2 * (1 + 2) and count["measure"] >= 2 * 3

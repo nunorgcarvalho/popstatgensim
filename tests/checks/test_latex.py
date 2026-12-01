@@ -283,7 +283,7 @@ def test_runaway_macro_is_an_error():
     (r"x^{\perp}", "undeclared-symbol", ""),
     (r"\beta_{k+1}", "undeclared-symbol", ""),     # offsets only for generations
     (r"\gamma^{(u)}_k", "undeclared-symbol", ""),  # an origin letter is not a generation
-    (r"y_q", "undeclared-symbol", ""),             # q is not a declared individual literal
+    (r"y_k", "undeclared-symbol", ""),             # k is a site letter, not an individual
     (r"\beta_k^{(t)}", "undeclared-symbol", ""),  # a parenthesized label is not a power
 ])
 def test_rejections(src, reason, fragment):
@@ -291,6 +291,13 @@ def test_rejections(src, reason, fragment):
         parse_latex(src, TABLE)
     assert err.value.reason == reason
     assert fragment in str(err.value)
+
+
+def test_any_other_single_letter_may_name_an_individual_and_the_compiler_checks_it_is_bound():
+    # design 5.8: the parse accepts the letter; "bound by for, declared in individuals, or an
+    # accessor" is the compiler's rule (tests/checks/test_ensemble_claims.py)
+    assert sides("y_q") == ["y[i=q]"]
+    assert sides("y_{m(i)}") == ["y[i=m(i)]"]
 
 
 def test_ambiguous_templates_are_reported():

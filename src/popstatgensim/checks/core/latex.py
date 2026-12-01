@@ -776,8 +776,9 @@ class SymbolTable:
 
         Accepted: a placeholder letter of the same type (primes allowed: ``k'``); for a
         generation, that letter with an integer offset (``t+1``); a literal declared for the
-        type (``literals={"origin": ["m", "p"]}``); digits for sites, generations and
-        individuals; and, for an individual, a parent of one (``m(i)``, ``u(i)``: an origin
+        type (``literals={"origin": ["m", "p"]}``); for an individual, any single letter that is not
+        a placeholder letter of another type (whether it is bound is the compiler's check); digits for
+        sites, generations and individuals; and, for an individual, a parent of one (``m(i)``, ``u(i)``: an origin
         letter or literal applied to an individual letter).
         """
         if kind is None:
@@ -791,6 +792,11 @@ class SymbolTable:
                 return False
             if letter in self.letters_by_type.get(kind, ()):
                 return True
+            if kind == "individual" and not sign:
+                # Any other single letter may name an individual (a relative the claim declares in
+                # `individuals`, or an index `for` binds): whether it is bound is the compiler's
+                # check (design 5.8, "letters are bound, never implied"), so that the error says so.
+                return not any(letter in ls for k, ls in self.letters_by_type.items() if k != kind)
             return not primes and not sign and letter in self.literals.get(kind, ())
         m = re.fullmatch(r"([A-Za-z])\(([A-Za-z])'*\)", value)
         if m and kind == "individual":

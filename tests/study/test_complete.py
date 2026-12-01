@@ -39,7 +39,7 @@ def test_complete_writes_every_field_and_the_tool_block():
     assert p["schedule"] == [{"generations": 2, "mating": None, "structure": None,
                               "deme_map": None}]
     assert c["cohorts"] == {} and c["measurements"] == []
-    assert isinstance(p["seed"], int) and p["storage"] == "dense"
+    assert isinstance(p["seed"]["value"], int) and p["storage"] == "dense"
 
 
 def test_complete_writes_the_defaults_of_every_nested_spec():
@@ -104,7 +104,7 @@ def test_a_changed_field_changes_the_complete_spec():
 def test_an_integer_seed_is_kept():
     s = minimal()
     s["population"]["seed"] = 12345
-    assert complete(s)["population"]["seed"] == 12345
+    assert complete(s)["population"]["seed"] == {"project": None, "replicate": None, "value": 12345}
 
 
 def test_seed_pair_is_resolved_from_project_replicate_and_the_population():
@@ -112,7 +112,7 @@ def test_seed_pair_is_resolved_from_project_replicate_and_the_population():
         s = minimal()
         s["population"]["seed"] = {"project": project, "replicate": replicate}
         s["population"].update(change)
-        return complete(s)["population"]["seed"]
+        return complete(s)["population"]["seed"]["value"]
 
     a = seed(1, 0)
     assert a == seed(1, 0)                                  # deterministic
@@ -145,13 +145,53 @@ def test_seed_pair_resolution_ignores_how_the_population_is_spelled():
 
 
 @pytest.mark.parametrize("seed, message", [
-    (-1, "must be >= 0"), (True, "expected an int"), ("7", "expected an int"),
+    (-1, "int >= 0"), (True, "expected an int"), ("7", "expected an int"),
     ({"project": 1, "rep": 0}, "unknown key 'rep'"), ({"project": -1}, "project"),
     ({"replicate": 1.5}, "replicate"), ({"project": True}, "project")])
 def test_bad_seeds_are_refused_with_a_location(seed, message):
     s = minimal()
     s["population"]["seed"] = seed
     with pytest.raises(SpecError, match=message):
+        complete(s)
+
+
+def test_the_completed_seed_keeps_its_shape_and_is_recomputed_from_project_and_replicate():
+    s = minimal()
+    s["population"]["seed"] = {"project": 2, "replicate": 3}
+    c = complete(s)
+    seed = c["population"]["seed"]
+    assert set(seed) == {"project", "replicate", "value"} and seed["project"] == 2
+    assert complete(c) == c                                       # idempotent
+    stale = copy.deepcopy(c)
+    stale["population"]["seed"]["value"] = 7                      # a stale value is recomputed
+    assert complete(stale)["population"]["seed"] == seed
+    again = copy.deepcopy(c)
+    again["population"]["seed"]["replicate"] = 4                  # a replicate set on a completion
+    assert complete(again)["population"]["seed"]["value"] != seed["value"]
+
+
+def test_a_replicate_on_a_plain_integer_seed_is_an_error():
+    s = minimal()
+    s["population"]["seed"] = 9
+    c = complete(s)
+    assert c["population"]["seed"] == {"project": None, "replicate": None, "value": 9}
+    assert complete(c) == c
+    c["population"]["seed"]["replicate"] = 1
+    with pytest.raises(SpecError, match="plain integer"):
+        complete(c)
+
+
+def test_draws_default_to_zero_and_are_validated():
+    assert complete(minimal())["draws"] == {"founders": 0, "traits": 0, "cohort": 0}
+    s = minimal()
+    s["draws"] = {"traits": 2}
+    c = complete(s)
+    assert c["draws"] == {"founders": 0, "traits": 2, "cohort": 0} and complete(c) == c
+    s["draws"] = {"cohort": -1}
+    with pytest.raises(SpecError, match="cohort"):
+        complete(s)
+    s["draws"] = {"cohorts": 1}
+    with pytest.raises(SpecError, match="unknown key"):
         complete(s)
 
 
@@ -258,7 +298,7 @@ def test_the_same_complete_spec_gives_identical_arrays(name):
     a = Population.from_spec(c["population"])
     b = Population.from_spec(through_json(c)["population"])
     same_population(a, b)
-    assert a.seed == b.seed == c["population"]["seed"]
+    assert a.seed == b.seed == c["population"]["seed"]["value"]
 
 
 def test_a_different_replicate_gives_different_arrays():

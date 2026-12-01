@@ -198,3 +198,48 @@ def test_python_dash_m_runs_the_command_line(tmp_path):
 def test_study_result_type():
     r = run_study(minimal())
     assert isinstance(r, StudyResult) and r.cohorts == {} and r.measurements == []
+
+
+# -- draws.founders -------------------------------------------------------------------------------
+
+def _founder_sheet(draw=None, assortment=False):
+    s = traited()
+    s["population"]["schedule"] = [{"generations": 3}] if not assortment else s["population"]["schedule"]
+    s["population"]["seed"] = 5
+    s["population"]["keep_genotypes"] = "all"
+    if draw is not None:
+        s["draws"] = {"founders": draw}
+    return s
+
+
+def _pedigree(pop):
+    ind = pop.individuals
+    return [np.asarray(getattr(ind, c)) for c in ("generation", "sex", "mother", "father", "union")]
+
+
+def test_a_founder_draw_redraws_the_alleles_and_keeps_pedigree_and_transmissions():
+    base = run_study(_founder_sheet(), measure=False).population
+    zero = run_study(_founder_sheet(0), measure=False).population
+    one = run_study(_founder_sheet(1), measure=False).population
+    two = run_study(_founder_sheet(2), measure=False).population
+    haps = lambda p: p.genome.haplotypes(slice(0, p.individuals.n))     # noqa: E731
+    np.testing.assert_array_equal(haps(zero), haps(base))               # draw 0 is the unkeyed draw
+    for other in (one, two):
+        for a, b in zip(_pedigree(other), _pedigree(base)):
+            np.testing.assert_array_equal(a, b)
+        for g in range(1, base.n_generations):
+            assert other.genome.transmission(g) == base.genome.transmission(g)
+    assert not np.array_equal(haps(one), haps(base))
+    assert not np.array_equal(haps(one)[:one.individuals.generation_sizes[0]],
+                              haps(two)[:two.individuals.generation_sizes[0]])
+    again = run_study(_founder_sheet(1), measure=False).population
+    np.testing.assert_array_equal(haps(again), haps(one))
+    # the founders' alleles are the only thing that moved: the population seed is not touched
+    assert run_study(_founder_sheet(1), measure=False).spec["population"]["seed"] \
+        == complete(_founder_sheet())["population"]["seed"]
+
+
+def test_a_founder_draw_is_refused_while_a_trait_drives_mating():
+    with pytest.raises(SpecError, match=r"draws.founders = 1: y drives mating"):
+        run_study(_founder_sheet(1, assortment=True), measure=False)
+    run_study(_founder_sheet(0, assortment=True), measure=False)         # draw 0 is the plain study

@@ -15,7 +15,7 @@ rm:
             components:
             - {kind: additive, var: 0.5}
             - {kind: noise, var: 0.5}
-        seed: {project: 7}
+        seed: {project: 9}
         schedule:
         - {generations: 4}
     full:
@@ -29,7 +29,7 @@ rm:
             components:
             - {kind: additive, var: 0.5}
             - {kind: noise, var: 0.5}
-        seed: {project: 7}
+        seed: {project: 9}
         schedule:
         - {generations: 4}
 am_from_rm:
@@ -49,7 +49,7 @@ am_from_rm:
             components:
             - {kind: additive, var: 0.5}
             - {kind: noise, var: 0.5}
-        seed: {project: 8}
+        seed: {project: 10}
         schedule:
         - {generations: 2}
         - generations: 3
@@ -66,7 +66,7 @@ am_from_rm:
             components:
             - {kind: additive, var: 0.5}
             - {kind: noise, var: 0.5}
-        seed: {project: 8}
+        seed: {project: 10}
         schedule:
         - {generations: 2}
         - generations: 10

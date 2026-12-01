@@ -1,14 +1,17 @@
 """`complete`: a study sheet in, the complete spec out (integration design section 2.3).
 
-The complete spec has every field written (defaults included), every seed an integer, and
+The complete spec has every field written (defaults included), every seed resolved, and
 nothing that depends on anything but itself and the behavior versions it records. It is
 **idempotent** (``complete(complete(s)) == complete(s)``) and what simmgr hashes.
 
 What `complete` decides, beyond writing defaults:
 
-* **The seed.** A sheet gives ``seed: <int>`` (kept) or ``seed: {project: p, replicate: r}``
-  (``{project: 0, replicate: 0}`` when the sheet says nothing). The pair becomes
-  ``H(p, r, digest of the completed population spec without its seed)``: the first 53 bits of
+* **The seed.** Completion keeps shapes: the completed ``population.seed`` is ``{project,
+  replicate, value}``. A sheet gives ``seed: <int>`` (kept, stored as ``{project: null, replicate:
+  null, value: n}``) or ``seed: {project: p, replicate: r}`` (``{project: 0, replicate: 0}`` when
+  the sheet says nothing); a replicate set on a plain-integer seed is an error. ``value`` of the
+  pair is ``H(p, r, digest of the completed population spec without its seed)``, recomputed
+  whenever ``project`` is not null: the first 53 bits of
   the sha256 of the canonical JSON ``{"population": <digest>, "project": p, "replicate": r}``.
   Two different populations never share a stream, and a replicate index means the same
   everywhere. The digest is taken after defaults are written, so a sheet that spells a default
@@ -22,6 +25,8 @@ What `complete` decides, beyond writing defaults:
   ``schema``, ``matings``).
 * **The tool block** ``tool: {name, behavior}`` with the behavior version of each node kind
   (`BEHAVIOR`); a sheet that already carries a different block is refused.
+
+* **Draws.** ``draws: {founders: 0, traits: 0, cohort: 0}`` is written when missing (see `study.spec`).
 
 Seeds of cohorts (``seed_key``) default to 0 and are keys into the population's streams, not
 seeds. Quantity requests are stored in their canonical form (`quantities.canonical`), so
@@ -44,7 +49,7 @@ __all__ = ["BEHAVIOR", "complete", "complete_population", "derive_seed"]
 
 #: Behavior version per node kind: bump a kind's number by hand when the same complete spec
 #: would produce different output (a changed random stream, a fixed bug in a kernel).
-BEHAVIOR: dict[str, int] = {"population": 1, "traits": 1, "cohort": 1, "records": 1,
+BEHAVIOR: dict[str, int] = {"population": 2, "traits": 1, "cohort": 1, "records": 1,
                             "measure": 1, "estimate": 1, "export": 1}
 
 _SEED_BITS = 53
@@ -58,30 +63,41 @@ def derive_seed(project: int, replicate: int, population_digest: str) -> int:
     return int.from_bytes(h[:8], "big") >> (64 - _SEED_BITS)
 
 
+def _count(v, where: str) -> int:
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 or not float(v).is_integer():
+        raise SpecError(f"{where}: expected an int >= 0, got {v!r}")
+    return int(v)
+
+
 def _seed_parts(seed) -> tuple[int | None, tuple[int, int] | None]:
-    """``(integer seed, None)`` or ``(None, (project, replicate))``."""
+    """``(value, None)`` for a seed that is kept, ``(None, (project, replicate))`` for one that
+    is derived. A plain integer, ``{value: n}`` and ``{project: null, replicate: null, value: n}``
+    are kept; a seed with a ``project`` (or one that says nothing) is derived and any ``value`` it
+    carries is ignored, so completing again gives the same seed."""
     if seed is None:
         return None, (0, 0)
     if isinstance(seed, bool):
         raise SpecError(f"population.seed: expected an int or {{project, replicate}}, got {seed!r}")
-    if isinstance(seed, int) or (isinstance(seed, float) and float(seed).is_integer()):
-        if seed < 0:
-            raise SpecError(f"population.seed: must be >= 0, got {seed}")
-        return int(seed), None
-    if isinstance(seed, Mapping):
-        extra = set(seed) - {"project", "replicate"}
-        if extra:
-            raise SpecError(f"population.seed: unknown key {sorted(extra)[0]!r}; expected "
-                            "'project' and 'replicate'")
-        parts = []
-        for key in ("project", "replicate"):
-            v = seed.get(key, 0)
-            if isinstance(v, bool) or not isinstance(v, (int, float)) or v < 0 \
-                    or not float(v).is_integer():
-                raise SpecError(f"population.seed.{key}: expected an int >= 0, got {v!r}")
-            parts.append(int(v))
-        return None, (parts[0], parts[1])
-    raise SpecError(f"population.seed: expected an int or {{project, replicate}}, got {seed!r}")
+    if isinstance(seed, (int, float)):
+        return _count(seed, "population.seed"), None
+    if not isinstance(seed, Mapping):
+        raise SpecError(f"population.seed: expected an int or {{project, replicate}}, got {seed!r}")
+    extra = set(seed) - {"project", "replicate", "value"}
+    if extra:
+        raise SpecError(f"population.seed: unknown key {sorted(extra)[0]!r}; expected "
+                        "'project', 'replicate' and 'value'")
+    project, replicate, value = (seed.get(k) for k in ("project", "replicate", "value"))
+    if project is None and ("project" in seed or value is not None):
+        # a plain integer seed: there is nothing to replicate
+        if value is None:
+            raise SpecError("population.seed: give a project (with a replicate) or a value")
+        if replicate is not None:
+            raise SpecError("population.seed.replicate: set on a seed that was given as a plain "
+                            "integer, which cannot be replicated; give the seed as "
+                            "{project, replicate} instead")
+        return _count(value, "population.seed.value"), None
+    return None, (0 if project is None else _count(project, "population.seed.project"),
+                  0 if replicate is None else _count(replicate, "population.seed.replicate"))
 
 
 def complete_population(population: Mapping | PopulationSpec) -> dict:
@@ -102,7 +118,9 @@ def complete_population(population: Mapping | PopulationSpec) -> dict:
         from ..simulation.designed import read_pedigree
 
         pop["pedigree"] = read_pedigree(pop["pedigree"]).to_dict()
-    pop["seed"] = 0 if seed is None else seed
+    # the value of a derived seed is filled in below, once the population is complete
+    pop["seed"] = {"project": None if pair is None else pair[0],
+                   "replicate": None if pair is None else pair[1], "value": seed or 0}
     spec = PopulationSpec.from_dict(pop, _loc="population")
     if spec.storage == "auto":
         spec = spec.replace(storage="dense" if spec.genome.unlinked else "mosaic")
@@ -115,7 +133,8 @@ def complete_population(population: Mapping | PopulationSpec) -> dict:
 
         node = split_traits(out).population
         without = {k: v for k, v in node.items() if k != "seed"}
-        out["seed"] = derive_seed(*pair, digest(without))
+        out["seed"] = {"project": pair[0], "replicate": pair[1],
+                       "value": derive_seed(*pair, digest(without))}
     return PopulationSpec.from_dict(out).to_dict()
 
 
@@ -131,8 +150,8 @@ def _canonical_measurement(m):
 
 
 def complete(sheet: Mapping | StudySpec) -> dict:
-    """The complete spec of a study sheet: plain JSON, every default written, every seed an
-    integer, idempotent. Raises `SpecError` (with the location) for anything invalid."""
+    """The complete spec of a study sheet: plain JSON, every default written, every seed
+    resolved (``{project, replicate, value}``), idempotent. Raises `SpecError` (with the location) for anything invalid."""
     d: dict[str, Any] = copy.deepcopy(sheet.to_dict() if isinstance(sheet, Spec) else dict(sheet))
     if d.get("schema", STUDY_SCHEMA) != STUDY_SCHEMA:
         raise SpecError(f"schema: {d['schema']!r} is not {STUDY_SCHEMA!r}; this version cannot "

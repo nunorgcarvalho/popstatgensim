@@ -423,7 +423,7 @@ def test_spec_round_trip_through_json_reproduces_the_population():
             deme_map=np.array([[1.0, 0.0, 0.0], [0.0, 0.5, 0.5]]),
             mating=psg.Mating(partners=psg.Partners(q=(1.0, 0.2))))
     spec = json.loads(json.dumps(pop.spec()))
-    assert spec["seed"] == 11 and spec["schema"] == "psgs.population/1"
+    assert spec["seed"] == {"project": None, "replicate": None, "value": 11} and spec["schema"] == "psgs.population/1"
     assert [ph["generations"] for ph in spec["schedule"]] == [2, 1]
     assert [a["trait"]["name"] for a in spec["added_traits"]] == ["h"]
     assert spec["added_traits"][0]["after"] == 1          # added between the two runs
