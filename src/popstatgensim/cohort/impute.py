@@ -52,6 +52,7 @@ class ParentalImputation:
     error : dict or None
         `matrix_error` of the imputation against the true sums, over the members whose two
         parents still have genotypes (``n_evaluated`` of them); None if none or not requested.
+        NaN rows of the imputation are not scored; ``error["coverage"]`` is the scored fraction.
     n_evaluated : int
     """
 
@@ -86,7 +87,8 @@ class ParentalImputation:
             lines.append(f"  against true parents (n={self.n_evaluated}): rmse={e['rmse']:.4f} "
                          f"bias={e['bias']:+.4f} corr={e['corr']:.4f} "
                          f"mean_row_corr={e['mean_row_corr']:.4f} "
-                         f"mean_col_corr={e['mean_col_corr']:.4f}")
+                         f"mean_col_corr={e['mean_col_corr']:.4f} "
+                         f"coverage={e['coverage']:.3f}")
         for k, v in self.diagnostics.items():
             lines.append(f"  {k}: {v}")
         return "\n".join(lines)
@@ -100,20 +102,38 @@ def _safe_corr(x: np.ndarray, y: np.ndarray) -> float:
     return float(xc @ yc / math.sqrt(xs * ys))
 
 
-def _axis_corr(a: np.ndarray, b: np.ndarray) -> np.ndarray:
-    """Pearson correlation of matching rows of two (r, c) arrays (NaN for a constant row)."""
-    ac = a - a.mean(axis=1, keepdims=True)
-    bc = b - b.mean(axis=1, keepdims=True)
+def _axis_corr(a: np.ndarray, b: np.ndarray, ok: np.ndarray | None = None) -> np.ndarray:
+    """Pearson correlation of matching rows of two (r, c) arrays (NaN for a constant row).
+
+    ``ok`` (boolean, same shape) restricts each row to its True entries; a row with fewer than
+    two of them is NaN. With ``ok=None`` every entry is used.
+    """
+    if ok is None:
+        ac = a - a.mean(axis=1, keepdims=True)
+        bc = b - b.mean(axis=1, keepdims=True)
+    else:
+        cnt = ok.sum(axis=1, keepdims=True)
+        safe = np.maximum(cnt, 1)
+        a0, b0 = np.where(ok, a, 0.0), np.where(ok, b, 0.0)
+        ac = np.where(ok, a - a0.sum(axis=1, keepdims=True) / safe, 0.0)
+        bc = np.where(ok, b - b0.sum(axis=1, keepdims=True) / safe, 0.0)
     num = (ac * bc).sum(axis=1)
     den = np.sqrt((ac * ac).sum(axis=1) * (bc * bc).sum(axis=1))
     out = np.full(a.shape[0], np.nan)
-    ok = den > 1e-12
-    out[ok] = num[ok] / den[ok]
+    good = den > 1e-12
+    if ok is not None:
+        good &= ok.sum(axis=1) >= 2
+    out[good] = num[good] / den[good]
     return out
 
 
 def matrix_error(true: np.ndarray, imputed: np.ndarray) -> dict:
     """Error summary of an imputed matrix against the truth (the alpha's ``summarize_matrix_error``).
+
+    NaN-safe: an entry is scored only if both ``true`` and ``imputed`` are finite there (rows a
+    method could not impute are NaN). The statistics are over the scored entries, and the
+    coverage keys report how much was left out, so that imputing fewer rows cannot look better.
+    With no NaN the statistics are identical to the plain all-entries ones.
 
     Parameters
     ----------
@@ -123,29 +143,47 @@ def matrix_error(true: np.ndarray, imputed: np.ndarray) -> dict:
     -------
     dict
         ``mse``, ``rmse``, ``mae``, ``bias`` (mean of imputed - true), ``corr`` (over all
-        entries), ``mean_row_corr`` / ``median_row_corr`` (per individual, across sites),
-        ``mean_col_corr`` / ``median_col_corr`` (per site, across individuals), and the numbers
-        of defined row and column correlations.
+        scored entries), ``mean_row_corr`` / ``median_row_corr`` (per individual, across its
+        scored sites), ``mean_col_corr`` / ``median_col_corr`` (per site, across its scored
+        individuals), and the numbers of defined row and column correlations. Coverage:
+        ``n_entries`` (r * c), ``n_scored``, ``coverage`` (``n_scored / n_entries``, NaN if
+        empty), ``n_rows`` / ``n_rows_scored`` (rows with at least one scored entry) and
+        ``row_coverage``. With nothing scored the statistics are NaN.
     """
     t = np.asarray(true, dtype=np.float64)
     m = np.asarray(imputed, dtype=np.float64)
     if t.ndim != 2 or t.shape != m.shape:
         raise ValueError(f"true {t.shape} and imputed {m.shape} must be 2-d of the same shape")
-    d = m - t
-    rc = _axis_corr(t, m)
-    cc = _axis_corr(t.T, m.T)
+    ok = np.isfinite(t) & np.isfinite(m)
+    n_scored = int(ok.sum())
+    full = n_scored == ok.size
+    mask = None if full else ok
+    n_rows_scored = int(ok.any(axis=1).sum())
+    cov = {"n_entries": int(ok.size), "n_scored": n_scored,
+           "coverage": n_scored / ok.size if ok.size else math.nan,
+           "n_rows": int(t.shape[0]), "n_rows_scored": n_rows_scored,
+           "row_coverage": n_rows_scored / t.shape[0] if t.shape[0] else math.nan}
 
     def stat(fn, x):
         x = x[np.isfinite(x)]
         return float(fn(x)) if x.size else math.nan
 
+    if n_scored == 0:
+        nan = math.nan
+        return {"mse": nan, "rmse": nan, "mae": nan, "bias": nan, "corr": nan,
+                "mean_row_corr": nan, "median_row_corr": nan, "mean_col_corr": nan,
+                "median_col_corr": nan, "n_defined_row_corr": 0, "n_defined_col_corr": 0, **cov}
+    rc = _axis_corr(t, m, mask)
+    cc = _axis_corr(t.T, m.T, None if mask is None else mask.T)
+    d = (m - t) if full else (m - t)[ok]
+    corr = _safe_corr(t.ravel(), m.ravel()) if full else _safe_corr(t[ok], m[ok])
     mse = float(np.mean(d * d))
     return {"mse": mse, "rmse": math.sqrt(mse), "mae": float(np.mean(np.abs(d))),
-            "bias": float(np.mean(d)), "corr": _safe_corr(t.ravel(), m.ravel()),
+            "bias": float(np.mean(d)), "corr": corr,
             "mean_row_corr": stat(np.mean, rc), "median_row_corr": stat(np.median, rc),
             "mean_col_corr": stat(np.mean, cc), "median_col_corr": stat(np.median, cc),
             "n_defined_row_corr": int(np.isfinite(rc).sum()),
-            "n_defined_col_corr": int(np.isfinite(cc).sum())}
+            "n_defined_col_corr": int(np.isfinite(cc).sum()), **cov}
 
 
 def _sibs(cohort, view, x: np.ndarray) -> tuple[np.ndarray, dict]:
