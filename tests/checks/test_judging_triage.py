@@ -467,3 +467,18 @@ def test_a_derived_check_that_names_its_scenarios_runs_only_there():
     assert eng.relevant["Screened"] == {"sc", "other"}
     assert [s for _, s in eng.assumption_runs] == ["other"]
     assert [r.scenario for r in res if r.subject["id"] == "Screened"] == ["other"]
+
+
+def test_the_quantities_null_slope_is_an_error_naming_the_request_end_to_end():
+    """With the real executor: a regressor with no spread (f_hat of an outbred generation) makes the
+    quantities return null coefficients with their unit count, and the judge an error naming it."""
+    def check(text):
+        c = claim("s", 1, ex.parse(text), ex.Num(0.0), tolerance={"abs": 0.5},
+                  options={"on": {"generation": 1}})
+        sc = {"kind": "simulation", "profiles": {"toy": sheet()}, "replicates": 2}
+        return result(E.Engine(plan([c], scenarios={"sc": sc}), "toy").run(), "s")
+
+    rec = check("slope(y ~ f_hat; select=f_hat)")
+    assert rec.verdict.value == "error"
+    assert rec.messages[0].startswith('slope(y ~ f_hat) @ {"generation":1}: no value at 2 of 2 coefficient')
+    assert check("slope(y ~ g; select=g)").verdict.value != "error"
