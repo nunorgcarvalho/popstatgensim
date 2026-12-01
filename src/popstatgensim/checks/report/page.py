@@ -435,6 +435,23 @@ def provenance_html(model: Model) -> str:
     return '<dl class="kv wide">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>"
 
 
+def scenarios_html(model: Model) -> str:
+    """Each scenario's sizes, so that a reader knows how small a toy run was."""
+    from .markdown import replicates_text
+
+    rows = []
+    for x in model.scenario_sizes():
+        if x["profile"] is None:
+            rows.append(f"<tr><th><code>{e(x['scenario'])}</code></th><td colspan=\"5\">{e(x['kind'])}</td></tr>")
+            continue
+        rows.append(f"<tr><th><code>{e(x['scenario'])}</code></th><td>{e(x['profile'])}</td>"
+                    f"<td>{fv(x['individuals'])}</td><td>{fv(x['sites'])}</td>"
+                    f"<td>{fv(x['generations'])}</td><td>{e(replicates_text(x['replicates']))}</td></tr>")
+    return ('<div class="scroll"><table class="counts"><thead><tr><th>scenario</th><th>profile</th>'
+            '<th>individuals</th><th>sites</th><th>generations</th><th>replicates</th></tr></thead>'
+            f'<tbody>{"".join(rows)}</tbody></table></div>')
+
+
 def coverage_html(model: Model) -> str:
     cov = model.coverage()
     cells = "".join(f"<dt>{e(k.replace('_', ' '))}</dt><dd>{fv(v)}</dd>" for k, v in cov["counts"].items())
@@ -578,6 +595,7 @@ def render_page(model: Model, macros: dict[str, str] | None = None, title: str =
     parts = [head_html(macros or {}, title), '<body><main id="report">', f"<h1>{e(title)}</h1>"]
     parts.append('<section class="top" id="top">')
     parts.append(f'<div class="box"><h3>What was checked</h3>{provenance_html(model)}</div>')
+    parts.append(f'<div class="box"><h3>Scenarios</h3>{scenarios_html(model)}</div>')
     parts.append(f'<div class="box"><h3>Coverage</h3>{coverage_html(model)}</div>')
     parts.append(f'<div class="box"><h3>Results by method and verdict</h3>{count_table(model)}</div>')
     parts.append(f'<div class="box"><h3>Needs attention</h3>{attention_html(model)}</div>')

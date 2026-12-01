@@ -482,3 +482,24 @@ def test_the_quantities_null_slope_is_an_error_naming_the_request_end_to_end():
     assert rec.verdict.value == "error"
     assert rec.messages[0].startswith('slope(y ~ f_hat) @ {"generation":1}: no value at 2 of 2 coefficient')
     assert check("slope(y ~ g; select=g)").verdict.value != "error"
+
+
+# -- the report states each scenario's sizes (item 13) -------------------------------------------------
+
+def test_the_report_states_each_scenarios_sizes_at_the_top():
+    from popstatgensim.checks.report import build_report
+
+    c = claim("eq", 1, S("V_A"), ex.Num(0.5))
+    scen = {"sc": {"kind": "simulation", "profiles": {"toy": sheet()}, "replicates": 4},
+            "drawn": {"kind": "simulation", "profiles": {"toy": sheet()},
+                      "replicates": {"population": 2, "traits": 10}},
+            "fig": {"kind": "pedigree", "spec": {"schema": "psgs.pedigree/1", "individuals": []}}}
+    p = plan([c], scenarios=scen)
+    _, res, _ = run(p, scalar_world({"var(g)": 0.5}))
+    files = build_report(p, [r.to_dict() for r in res])
+    md = files["report.md"]
+    assert md.index("## Scenarios") < md.index("## Results")
+    assert f"| sc | toy | 100 | {N_SITES} | 4 | 4 |" in md
+    assert "| drawn | toy | 100 | 8 | 4 | 2 populations x 10 traits draws |" in md
+    assert "| fig | pedigree | - | - | - | - |" in md
+    assert "<h3>Scenarios</h3>" in files["index.html"]
