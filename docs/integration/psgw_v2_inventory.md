@@ -52,9 +52,11 @@ Read-only inventory: nothing in psgw was edited, built, staged or committed.
 
 ## Conventions of this inventory
 
-- LaTeX in backticks is copied verbatim from the source (macros unexpanded); a `|` inside a
-  table cell is escaped as `\|`. Text in quotation marks is verbatim prose. Everything else is
-  my description, in American English.
+- LaTeX in backticks is copied from the source with macros unexpanded; a `|` inside a table
+  cell is escaped as `\|`. Box statements (Part 2) and definitions (Part 1) are verbatim. In
+  Part 3, multi-line displays are condensed to the claim being checked: intermediate lines and
+  `\;` spacing are dropped, never changed. Text in quotation marks is verbatim prose from the
+  `.tex` unless another file is named. Everything else is my description, in American English.
 - **Kind** vocabulary: *info category* (a calligraphic letter, "all information of a kind");
   *individual RV* (one value per individual); *allele RV* (per individual, variant and
   parent-of-origin); *genotype RV* (per individual and variant); *site parameter* (per variant,
@@ -194,7 +196,7 @@ IDs `S<n>` are referenced from Parts 3 and 5.
 | S87 | `\widehat{\mathcal{A}}_{ij}`, MRCAs | | "the set of generation-$\hat{t}_{ij}$ common ancestors of $i$ and $j$"; `\{j\}` if `j` is an ancestor of `i`; `\widehat{\mathcal{A}}_{ii} = \{i\}` | set (pedigree) | L961-L962 | no (derivable) |
 | S88 | half-relatives; full-relatives | | `\|\widehat{\mathcal{A}}_{ij}\|` = 1 for "\textbf{half-relatives} or lineal relatives", 2 for "\textbf{full-relatives}" (inside Max-MRCAs) | pair class | L969-L970 | partial: named classes in `population/relatives.py` (full/half siblings, cousins, avuncular, ...) |
 | S89 | transmission-state vector `(u_{\hat{t}_{ij}}, \dots, u_{t_i})` | | "Each entry $u_t$ is the transmission state of the meiosis inherited by the generation-$t$ individual on the chain" | pedigree object | L980-L982 | no |
-| S90 | `\|\Cpath(i,j)\|` | | `\|\Cpath(i,j)\| \;:=\; (t_i - \hat{t}_{ij}) + (t_j - \hat{t}_{ij})` "for all $\Cpath(i,j) \in \Cset(i,j)$" | pair, pedigree | `eq:cpath-length` L1025-L1028 | no |
+| S90 | `\|\Cpath(i,j)\|` | | `\|\Cpath(i,j)\| \;:=\; (t_i - \hat{t}_{ij}) + (t_j - \hat{t}_{ij})` `\qquad \text{for all } \Cpath(i,j) \in \Cset(i,j)` | pair, pedigree | `eq:cpath-length` L1025-L1028 | no |
 | S91 | `\ddeg_{ij}`, genetic degree | `\ddeg` = `d^{(\Theta)}` | `\|\Cpath(i,j)\| - 1` (full-relatives), `\|\Cpath(i,j)\|` (half or lineal), `\infty` (unrelated); `\ddeg_{ij} \in \R_{\geq 0} \cup \{\infty\}`; also `\ddeg_{ij} \;=\; -\log_2\!\big(\widehat\Theta_{ij}\big) - 1 \;=\; -\log_2 (\widehat\pi_{ij})`. Appendix A (L1802) defines it as "$-\log_2 \widehat\pi_{ij}$", and `fig:fractional-degree` gives a non-integer value | pair, pedigree | `eq:genetic-degree` L1037-L1045, `eq:degree-kinship` L1051-L1054 | derivable: `-log2(2 * Pedigree.kinship)` |
 | S92 | `\widehat\pi_{ij}` | | `\widehat\pi_{ij} = 2\widehat\Theta_{ij}` | pair, pedigree | L1050 | yes: `2 * Pedigree.kinship` |
 
@@ -237,7 +239,7 @@ the in-force document.
 | S104 | `\rho_y`, strength of assortative mating | | `\Corr[\,y_m, y_p\,] = \rho_y` (in Primary-AM); "it is referred to as the \emph{strength} of assortative mating"; "$\rho_y$ does not change across generations" | population parameter (generation-invariant) | L1475, L1482, L1500 | spec `Assortment(on=trait, r=...)`; realized: `mate_correlations(...).rho_y` (pooled and per round) |
 | S105 | `\rho_g` | | "the induced correlation between mates' genetic values: $ \Corr[\,g_m, g_p\,] = \rho_g $" | generation parameter | L1480-L1481 | yes: `mate_correlations(...).rho_g` (of `A_total`) |
 | S106 | convergence | | "two mates' phenotypic values become more similar after mating" | term | L1484 | n/a (values are fixed at birth) |
-| S107 | `(t)`, `(\mathrm{eq})` superscripts; `\rhogt`, `\VAt` | `\rhogt`, `\VAt`, `\VAeq`, ... | "Parameters that are time-varying due to the dynamics of assortative mating will contain a $(t)$ superscript"; equilibrium "denote[d] ... using the superscript $(\mathrm{eq})$"; AM starts at `t=0` from a randomly mating population | generation parameter | L1498-L1501 | yes per generation: `am_quantities(pop, trait, generation=g)`, `compare_trajectory` |
+| S107 | `(t)`, `(\mathrm{eq})` superscripts; `\rhogt`, `\VAt` | `\rhogt`, `\VAt`, `\VAeq`, ... | "Parameters that are time-varying due to the dynamics of assortative mating will contain a $(t)$ superscript"; "We will then solve for equilibrium and denote its respective parameters using the superscript $(\mathrm{eq})$."; AM starts at `t=0` from a randomly mating population | generation parameter | L1498-L1501 | yes per generation: `am_quantities(pop, trait, generation=g)`, `compare_trajectory` |
 | S108 | `\VAo`, `\VYo`, `\hsqo` | `\VAo` = `V_A^{(0)}` | used from `tab:am-pair-within` on; not defined in prose (macros.sty: "additive variance in the base population"); L1661: "Compared with $\VAo = \sum_k 2 p_k q_k \beta_k^2$" | population parameter | L1537, L1587, L1661 | yes: generation-0 `V_A` or `Truth.genic` at `p0` (which one is a decision, Part 5, V3) |
 | S109 | co-path | | "the \emph{co-path} edge in a path diagram, which is used to convey matching between variables"; Appendix B: "covariance attributable to \emph{matching}" | path-diagram edge | L1512, L1885 | n/a (pathMgr) |
 | S110 | `D^{(t)}_{k/l}`, non-gametic disequilibrium coefficient | | `D^{(t)}_{k/l} \;:=\; \Cov\big[x^{(m)}_{ik},\, x^{(p)}_{il}\big]`; "Since mothers and fathers are exchangeable under \assumptionid{Primary-AM}, swapping $m$ and $p$ does not change the covariance" | site-pair generation parameter | `eq:D-nongametic` L1599-L1603 | partial: `am_quantities` gives the diagonal summaries `sum_beta2_a`, `mean_a_kk`, `max_abs_a_kk` (from the maternal-paternal allele covariance at causal sites, standardized); off-diagonal `k \neq l`: derivable from haplotypes, no function |
@@ -588,7 +590,7 @@ do-not-edit draft (M1-M5), 10 notation clashes.
   replaced by A33 (`Primary-AM`).
 - **Type**: S then D. Structural: `Mating(assortment=None)`, one deme (or panmictic structure),
   `avoid_relatives=None`, identical offspring distribution for all pairs. psgs only pairs a
-  female with a male, so "every pair $i \neq j$" holds only within opposite-sex pairs
+  female with a male, so "the same for every pair" `i \neq j` holds only within opposite-sex pairs
   (Part 5, V4). Derived: mate correlations of `y`, `g`, and of deme labels and ancestry,
   against 0 (`mate_correlations`).
 
@@ -941,7 +943,7 @@ sub-labels separately where they are separately labeled).
 
 ### 3.2 Results
 
-| ID | Result (verbatim) | Where | Regime | Rests on | Symbols | Kind | psgs today |
+| ID | Result (source LaTeX, condensed) | Where | Regime | Rests on | Symbols | Kind | psgs today |
 |---|---|---|---|---|---|---|---|
 | R1 | "$\E[G_{ik}] = 2 p_k$"; `\Var[G_{ik}^{(u)}] = p_k q_k`; "$\E[x_{ik}^{(u)}] = \E[x_{ik}] = 0$ and an unchanged variance" | L298-L307 | any | A12 | S15, S18-S21 | sim, per site and generation | derivable (`allele_freq`, haplotypes; against `p0`) |
 | R2 | "Standardized alleles always have a variance of $\Var[\tilde{x}_{ik}^{(u)}] = \tfrac12$." | L315 | any | A12 | S22 | sim | derivable (with `p0`, not the in-sample `p` of `GenotypeView`) |
@@ -1179,8 +1181,7 @@ R18, R21, R27-R48, R55-R60. Every Section 2 result (R29-R47) is in that set.
    with the scope conflict C1.
 4. **A3, A4, A25** (gene-environment and environment independence across all pairs). The
    user's own example: independence, not just correlation, for every pair of individuals; the
-   concrete version is a per-relative-class grid of cross-value statistics (A3 lists 15
-   classes) that psgs cannot compute yet (G4, G5), and under AM they are known to fail while
+   concrete version is a per-relative-class grid of cross-value statistics (A3 lists 18 comparisons) that psgs cannot compute yet (G4, G5), and under AM they are known to fail while
    still in force by the scope rule (C2).
 5. **A22 `Large-Ne`.** Purely a sensitivity assumption: no threshold (V7), defined through a
    probability psgs does not measure (G2), implicitly generation-dependent, and justified only
