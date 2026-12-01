@@ -231,3 +231,23 @@ def test_component_selects_one_estimate_row():
     assert one.value == pytest.approx(next(r for r in rows if r.id.endswith(":h2[snp]")).value)
     with pytest.raises(ValueError, match="no component"):
         Q.evaluate(pop, c, [{**req, "args": {**req["args"], "component": "nope"}}])
+
+# -- partitioned GRM record ------------------------------------------------------------------------
+# (the study sheet's RecordSpec table, in study/spec.py, does not know this kind yet; the record
+# store and the estimators do)
+
+@needs_falconer
+def test_grm_partition_record_gives_enrichment_rows():
+    pop = run_study(sheet(), measure=False).population
+    c = pop.cohort(generations=[-1])
+    store = RecordStore(pop, {"all": c}, {"parts": {"kind": "grm_partition", "on": {"cohort": "all"},
+                                                    "args": {"partition": "maf2"}}})
+    ctx = QuantityContext(pop, c)
+    attach_records(ctx, store)
+    rows = Q.evaluate(pop, c, [{"id": "g", "quantity": "estimator.greml",
+                                "args": {"trait": "y", "grms": ["parts"]}}], context=ctx)
+    enr = [r for r in rows if r.id.startswith("g:enrichment[")]
+    assert len(enr) == 2 and all(r.provenance["truth"] is not None for r in enr)
+    assert store.n_built["grm_partition"] == 1
+    with pytest.raises(ValueError, match="needs args.partition"):
+        RecordStore(None, specs={"p": {"kind": "grm_partition", "args": {}}})

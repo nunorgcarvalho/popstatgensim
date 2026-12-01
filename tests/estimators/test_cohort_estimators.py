@@ -28,7 +28,7 @@ def pop():
 
 def test_inputs_build_each_component(pop):
     c = pop.cohort(generations=[-2, -1])
-    used, y, grms, X, comps, msgs = cohort_inputs(c, "y", ("snp", "ibd", "pedigree"), "sex")
+    used, y, grms, X, comps, msgs, _ = cohort_inputs(c, "y", ("snp", "ibd", "pedigree"), "sex")
     assert used is c and comps == ("snp", "ibd", "pedigree") and msgs == []
     np.testing.assert_array_equal(y, c.phenotype("y"))
     assert [g.label for g in grms] == ["snp", "ibd", "pedigree"]
@@ -38,7 +38,7 @@ def test_inputs_build_each_component(pop):
     np.testing.assert_allclose(grms[2].K, 2 * c.pedigree_kinship().toarray())
     np.testing.assert_array_equal(X[:, 0], c.attr("sex"))
     whole = pop.cohort(generations=[0, 1])
-    used, y, grms, _, _, msgs = cohort_inputs(whole, "z.A", "rdr")
+    used, y, grms, _, _, msgs, _ = cohort_inputs(whole, "z.A", "rdr")
     assert used.generations == [1] and [g.label for g in grms] == ["o", "p", "op"]
     assert "300 of 600 members lack parents" in msgs[0]
     np.testing.assert_array_equal(y, used.phenotype("z", "A"))
@@ -110,8 +110,8 @@ def test_pedigree_depth_bounds_the_ancestry_traced():
     with pytest.raises(ValueError, match="depth"):
         pedigree_base(c, 0)
     pop.add_trait("y", psg.Additive(var=0.5, n_causal=50), psg.Noise(var=0.5))
-    _, _, (shallow,), _, _, _ = cohort_inputs(c, "y", "pedigree")
-    _, _, (deep,), _, _, _ = cohort_inputs(c, "y", "pedigree", depth=6)
+    _, _, (shallow,), _, _, _, _ = cohort_inputs(c, "y", "pedigree")
+    _, _, (deep,), _, _, _, _ = cohort_inputs(c, "y", "pedigree", depth=6)
     np.testing.assert_allclose(shallow.K, 2 * c.pedigree_kinship(base_generation=2).toarray())
     np.testing.assert_allclose(deep.K, 2 * c.pedigree_kinship().toarray())
     assert np.count_nonzero(shallow.K) < np.count_nonzero(deep.K)    # deeper ties set to zero

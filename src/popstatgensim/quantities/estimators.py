@@ -38,6 +38,10 @@ kind           args (all optional unless marked)
                ``label`` (default the component; ``rdr`` gives ``o``, ``p``, ``op``),
                ``depth`` (``pedigree``)
 ``sumstats``   ``trait`` (required), ``design``, ``covariates``, ``pcs``, ``sites``
+``grm_partition``  ``partition`` (required: a preset name such as ``maf3`` or ``ld_quartiles``, or
+               ``[kind, spec]`` as in `cohort.partition.PARTITION_PRESETS`), ``names``, ``rest``,
+               ``alpha``, ``prefix``, ``ld_window_cm``, ``block_size``; one GRM per class,
+               which ``estimator.greml`` fits with their SNP counts (enrichment)
 ``ld_scores``  ``window_cm``, ``backend``, ``sites``
 ``ld_blocks``  ``sites``, ``block_cm``, ``boundaries``, ``max_sites``
 =============  =====================================================================
@@ -66,10 +70,11 @@ from .registry import quantity
 __all__ = ["RECORD_KINDS", "RecordStore", "attach_records", "record_store", "measurements",
            "estimate_rows"]
 
-RECORD_KINDS = ("grm", "sumstats", "ld_scores", "ld_blocks")
+RECORD_KINDS = ("grm", "grm_partition", "sumstats", "ld_scores", "ld_blocks")
 
 _ARGS = {
     "grm": {"component", "sites", "alpha", "label", "depth", "block_size"},
+    "grm_partition": {"partition", "names", "rest", "alpha", "prefix", "ld_window_cm", "block_size"},
     "sumstats": {"trait", "design", "covariates", "pcs", "sites", "block_size"},
     "ld_scores": {"window_cm", "backend", "sites", "block_size"},
     "ld_blocks": {"sites", "block_cm", "boundaries", "max_sites"},
@@ -103,6 +108,9 @@ def _normalize(spec: Mapping, where: str) -> dict:
     bad = set(args) - _ARGS[kind]
     if bad:
         raise ValueError(f"{where}: a {kind} record takes {sorted(_ARGS[kind])}; got {sorted(bad)}")
+    if kind == "grm_partition" and "partition" not in args:
+        raise ValueError(f"{where}: a grm_partition record needs args.partition (a preset name or "
+                         "[kind, spec]; a per-site label array is a Python-API argument)")
     if kind == "sumstats" and "trait" not in args:
         raise ValueError(f"{where}: a sumstats record needs args.trait")
     if kind == "grm" and args.get("component", "snp") not in _GRM_COMPONENTS:
@@ -191,8 +199,9 @@ class RecordStore:
         os.makedirs(out, exist_ok=True)
         paths = []
         for key, rec in self._built.items():
-            for r in (rec if isinstance(rec, list) else [rec]):
-                suffix = f"_{r.label}" if isinstance(rec, list) else ""
+            multi = isinstance(rec, list) or hasattr(rec, "grms")      # rdr list, GRMPartition
+            for r in (rec if multi else [rec]):
+                suffix = f"_{r.label}" if multi else ""
                 path = os.path.join(os.fspath(out), f"{key}{suffix}.npz")
                 r.save(path)
                 paths.append(path)
@@ -224,6 +233,15 @@ def _build_grm(cohort, a: dict):
     return mats
 
 
+def _build_grm_partition(cohort, a: dict):
+    spec = a["partition"]
+    if isinstance(spec, list):
+        spec = tuple(spec)
+    opts = {k: a[k] for k in ("names", "rest", "alpha", "prefix", "ld_window_cm", "block_size")
+            if k in a}
+    return cohort.grm_partition(spec, **opts)
+
+
 def _build_sumstats(cohort, a: dict):
     t, _, c = a["trait"].partition(".")
     return cohort.gwas(t, component=c or None, design=a.get("design", "population"),
@@ -242,7 +260,7 @@ def _build_ld_blocks(cohort, a: dict):
     return cohort.ld_blocks(sites=sites, **a)
 
 
-_BUILDERS = {"grm": _build_grm, "sumstats": _build_sumstats, "ld_scores": _build_ld_scores,
+_BUILDERS = {"grm": _build_grm, "grm_partition": _build_grm_partition, "sumstats": _build_sumstats, "ld_scores": _build_ld_scores,
              "ld_blocks": _build_ld_blocks}
 
 
@@ -268,6 +286,7 @@ class _Used:
 
     def __init__(self, ctx) -> None:
         self.ctx, self.store, self.used = ctx, record_store(ctx), {}
+        self.partition = None
 
     def get(self, arg: str, ref):
         name, _ = self.store.spec(ref)
@@ -282,9 +301,17 @@ class _Used:
         out, comps = [], []
         for ref in refs:
             _, spec = self.store.spec(ref)
-            if spec["kind"] != "grm":
+            if spec["kind"] not in ("grm", "grm_partition"):
                 raise ValueError(f"grms takes grm records; {ref!r} is a {spec['kind']} record")
             rec = self.get("grms", ref)
+            if spec["kind"] == "grm_partition":
+                if len(refs) > 1:
+                    raise ValueError("a grm_partition record stands alone: enrichment needs GRMs "
+                                     "that partition the SNPs")
+                self.partition = rec
+                comps.append("snp_partition")
+                out.extend(rec)
+                continue
             comps.append(spec["args"].get("component", "snp"))
             out.extend(rec if isinstance(rec, list) else [rec])
         return out, comps
@@ -318,7 +345,7 @@ def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth):
     X = coh.design(covariates, pcs=int(pcs))
     labels = [g.label for g in mats]
     if truth is None:
-        truth = cohort_truth(coh, trait, tuple(dict.fromkeys(comps)), labels)
+        truth = cohort_truth(coh, trait, tuple(dict.fromkeys(comps)), labels, used.partition)
     elif truth is False:
         truth = None
     return coh, y, mats, X, truth, comps
@@ -339,6 +366,8 @@ def greml(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None,
 
     used = _Used(ctx)
     coh, y, mats, X, truth, _ = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs, truth)
+    if used.partition is not None:
+        options.setdefault("snp_counts", "n_sites")
     res = fit(y, mats, covariates=X, truth=truth, **options)
     return _finish(res, used, trait=trait, n_cohort=int(coh.n))
 
