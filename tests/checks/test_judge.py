@@ -289,30 +289,53 @@ def test_tripping_point_flips_when_the_target_is_wrong():
 
 # -- rules 7 and 8: status and diagnosis ----------------------------------------------------------
 
-def test_assumption_status_without_a_measured_check_is_the_structural_verdict():
+def test_assumption_status_defaults_to_the_mode_the_evidence_implies():
     for s in ("holds", "by_construction", "assumed"):
         assert J.assumption_status(s) == "holds"
     assert J.assumption_status("violated") == "violated"
     assert J.assumption_status(None) == "not_evaluated"
     assert J.assumption_status("not_evaluated") == "not_evaluated"
     assert J.assumption_status("violated", ["not_run", "error"]) == "violated"   # nothing measured
+    assert J.assumption_status(None, ["holds"]) == "holds"                      # no predicate: measured
 
 
-def test_assumption_status_a_conclusive_measured_verdict_wins():
-    assert J.assumption_status("violated", ["holds"]) == "holds"
-    assert J.assumption_status("holds", ["violated"]) == "violated"
-    assert J.assumption_status("by_construction", [], "violated") == "violated"   # sensitivity
-    assert J.assumption_status(None, ["holds", "violated", "inconclusive"]) == "violated"
-    assert J.assumption_status("violated", ["inconclusive", "holds"]) == "holds"
+def test_assumption_status_structural_mode():
+    st = lambda s, d=(), sens=None: J.assumption_status(s, d, sens, "structural")   # noqa: E731
+    assert st("holds", ["holds"]) == "holds"
+    assert st("holds", ["violated"]) == "violated"
+    assert st("by_construction", [], "violated") == "violated"                  # sensitivity
+    assert st("violated", ["holds"]) == "violated"        # a measured holds never clears it
+    assert st("violated", ["holds", "holds"]) == "violated"
+    assert st("holds", ["inconclusive"]) == "holds"
+    assert st("assumed", []) == "holds"
+    assert st("not_evaluated", ["holds"]) == "not_evaluated"   # measured checks only corroborate
+    assert st(None, ["holds"]) == "not_evaluated"
+    assert st(None, ["violated"]) == "violated"
 
 
-def test_assumption_status_otherwise_structural_holds_then_inconclusive():
-    assert J.assumption_status("holds", ["inconclusive"]) == "holds"
-    assert J.assumption_status("assumed", ["inconclusive"]) == "holds"
-    assert J.assumption_status("violated", ["inconclusive"]) == "inconclusive"
-    assert J.assumption_status(None, ["inconclusive"]) == "inconclusive"
-    assert J.assumption_status("not_evaluated", ["inconclusive"]) == "inconclusive"
-    assert J.assumption_status("violated", [], "inconclusive") == "inconclusive"
+def test_assumption_status_measured_mode():
+    me = lambda s, d=(), sens=None: J.assumption_status(s, d, sens, "measured")   # noqa: E731
+    assert me("holds", ["violated"]) == "violated"
+    assert me(None, ["holds", "violated", "inconclusive"]) == "violated"
+    assert me("violated", ["holds"]) == "holds"           # the checks cover the whole statement
+    assert me(None, ["holds", "holds"]) == "holds"
+    assert me("holds", ["inconclusive"]) == "holds"       # the predicate is a guarantee
+    assert me("assumed", ["inconclusive"]) == "holds"
+    assert me("violated", ["inconclusive"]) == "inconclusive"
+    assert me(None, ["inconclusive", "holds"]) == "inconclusive"
+    assert me("violated", [], "inconclusive") == "inconclusive"
+    assert me("violated", []) == "not_evaluated"
+    assert me(None, []) == "not_evaluated"
+    with pytest.raises(J.JudgeError):
+        J.assumption_status("holds", [], None, "both")
+
+
+def test_assumption_status_part_of_a_box_measured():
+    # a derived check covering only part of the statement: the structural mode keeps its verdict
+    # when the part holds, the measured mode takes the part as the whole.
+    assert J.assumption_status("violated", ["holds"], None, "structural") == "violated"
+    assert J.assumption_status("violated", ["holds"], None, "measured") == "holds"
+    assert J.assumption_status("holds", ["holds"], None, "structural") == "holds"
 
 
 def test_structural_measured_conflict():

@@ -47,7 +47,10 @@ requests (`quantities`):
   its ``on`` says where it is measured, and a generation given as a letter of the claim's
   ``for`` (``on: {generation: t}``) is measured at every generation, the dimension named by
   that letter. A ``spec`` binding (and no ``psgs`` one) reads the complete spec of each study.
-  A symbol with neither binding makes the check ``not_applicable``. The symbol's index
+  A symbol with neither binding makes the check ``not_applicable``; a ``status: todo`` symbol
+  makes it ``not_run`` ("waiting for symbol <id>: <reason>"). A ``psgs`` binding that is arithmetic
+  over statistics (``var(g) / var(y)``) is requested leaf by leaf, with the symbol's ``on``, and
+  the arithmetic is done on each replicate's values (error propagated to first order). The symbol's index
   bindings are applied to its dimensions: a letter renames (``t`` to ``s``), a number selects
   (``t = 0``), ``t+1`` / ``t-1`` shift.
 - a bare name that is not in the symbol table is a registered function with no options
@@ -1595,7 +1598,8 @@ class Engine:
         for res in self._derived.get((aid, scenario), []):
             derived.append(_verdict_without(res, except_pairs))
         return J.assumption_status(None if sv is None else sv["verdict"], derived,
-                                   self._sensitivity.get((aid, scenario)))
+                                   self._sensitivity.get((aid, scenario)),
+                                   self.plan.assumption(aid).decided_by)
 
     def _claim_record(self, chk: Check, scenario: str, res: dict) -> CheckResult:
         rec = self._record(chk, scenario, res)

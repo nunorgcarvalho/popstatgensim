@@ -41,7 +41,8 @@ def assumption(label, pos, checks=None, expect=None, **kw):
             "reason": None, "scope_as_of": None, "assumption_kind": kw.get("kind", "assumption"),
             "statement": "", "start": pos, "ends": kw.get("ends", {"kind": "never"}),
             "conditional_ends": [], "checks": checks or {}, "justifies": [],
-            "expect": expect or {}, "structural": kw.get("structural", {}), "excluded": False}
+            "expect": expect or {}, "structural": kw.get("structural", {}), "excluded": False,
+            "decided_by": kw.get("decided_by")}
 
 
 def claim(label, pos, lhs, rhs, *, relation="=", scenarios=("sc",), rests_on=(), methods=("simulation",),
@@ -898,11 +899,11 @@ def status_world(corr, noise=1e-4):
     return fn
 
 
-def status_plan(assort=None, expect=None):
+def status_plan(assort=None, expect=None, decided_by=None):
     a = assumption("A", 0.5, checks={
         "structural": {"named": "mating.is_random", "args": {"phase": "all"}},
         "derived": [{"lhs": {"expr": "corr(y[i], y[j]; pairs=mates)"}, "rhs": {"expr": "0"}}]},
-        expect=expect or {"sc": "holds"})
+        expect=expect or {"sc": "holds"}, decided_by=decided_by)
     c = claim("c", 1, {"expr": "var(g)"}, num(0.5), rests_on=["A"], tolerance={"abs": 0.1})
     return plan([a, c], {"sc": scenario(assort=assort)})
 
@@ -924,10 +925,16 @@ def test_no_conflict_when_they_agree():
     assert by(res, "c").rests_on == {"A": "holds"}
 
 
-def test_structural_violated_with_an_inconclusive_measurement_is_inconclusive():
+def test_structural_mode_keeps_a_structural_violation_whatever_is_measured():
     _, res, _ = run(status_plan(assort=0.5, expect={"sc": "violated"}), status_world(0.0, noise=0.2))
     assert by(res, "A", "structural").verdict.value == "violated"
     assert by(res, "A", "derived").verdict.value == "inconclusive"
+    assert by(res, "c").rests_on == {"A": "violated"}
+
+
+def test_measured_mode_with_an_inconclusive_measurement_is_inconclusive():
+    p = status_plan(assort=0.5, expect={"sc": "violated"}, decided_by="measured")
+    _, res, _ = run(p, status_world(0.0, noise=0.2))
     assert by(res, "c").rests_on == {"A": "inconclusive"}
 
 
@@ -937,8 +944,11 @@ def test_structural_violated_and_measured_violated_agree_and_is_not_a_conflict()
     assert by(res, "c").rests_on == {"A": "violated"}
 
 
-def test_measured_holds_wins_over_a_structural_violation():
+def test_measured_holds_does_not_clear_a_structural_violation_unless_decided_by_measured():
     _, res, _ = run(status_plan(assort=0.5, expect={"sc": "violated"}), status_world(0.0))
+    assert by(res, "c").rests_on == {"A": "violated"}
+    p = status_plan(assort=0.5, expect={"sc": "violated"}, decided_by="measured")
+    _, res, _ = run(p, status_world(0.0))
     assert by(res, "c").rests_on == {"A": "holds"}
 
 
@@ -958,3 +968,45 @@ def test_a_symbol_bound_to_psgs_and_spec_uses_psgs_and_reports_the_spec_as_nomin
     r = by(res, "c")
     assert r.verdict.value == "holds" and r.lhs == pytest.approx(0.4, abs=1e-3)   # psgs's 0.4, not the spec's 0.5
     assert r.table[0]["nominal"] == {"rho_yn": 0.5}
+
+
+# -- todo symbols and expression bindings ------------------------------------------------------------
+
+def test_a_claim_using_a_todo_symbol_is_not_run_and_names_it():
+    todo = {"id": "H2", "tex": "h", "bindings": {}, "status": "todo", "reason": "psgs has no such quantity"}
+    p = plan([claim("c", 1, sym("H2"), num(0.5), tolerance={"abs": 0.1})], symbols=[*SYMBOLS, todo])
+    _, res, fake = run(p, status_world(0.0))
+    r = by(res, "c")
+    assert r.verdict.value == "not_run"
+    assert "waiting for symbol H2: psgs has no such quantity" in r.messages[0]
+    assert fake.seen == []                                   # nothing is requested for it
+
+
+def test_an_active_symbol_without_a_binding_for_the_tool_stays_not_applicable():
+    p = plan([claim("c", 1, sym("nobind"), num(0.5), tolerance={"abs": 0.1})])
+    _, res, _ = run(p, status_world(0.0))
+    assert by(res, "c").verdict.value == "not_applicable"
+
+
+def test_an_arithmetic_psgs_binding_requests_each_statistic_and_divides_per_replicate():
+    h2 = {"id": "h2", "tex": "h", "bindings": {"psgs": "var(g) / var(y)"}}
+    def fn(text, on, spec, rng):
+        v = {"var(g)": 0.3, "var(y)": 0.6}[text]
+        return {"value": v * (1 + rng.normal(0, 1e-6)), "se": 0.0, "se_method": "exact"}
+
+    p = plan([claim("c", 1, sym("h2"), num(0.5), tolerance={"abs": 0.01})], symbols=[*SYMBOLS, h2])
+    eng, res, fake = run(p, fn)
+    r = by(res, "c")
+    assert r.verdict.value == "holds" and r.lhs == pytest.approx(0.5, abs=1e-4)
+    reqs = {q[1]["stat"] + "(" + ",".join(q[1]["args"]) + ")" for q in eng.checks_in("sc")[0].requests()}
+    assert reqs == {"var(g)", "var(y)"}
+
+
+def test_an_expression_binding_uses_the_symbols_on_for_its_generation_dimension():
+    h2 = {"id": "h2", "tex": "h", "bindings": {"psgs": "var(g) / var(y)"}, "on": {"generation": "t"}}
+    p = plan([claim("c", 1, sym("h2", indices={"t": "t"}), num(0.5), for_={"t": "generations"},
+                    tolerance={"abs": 0.01})], symbols=[*SYMBOLS, h2])
+    eng = E.Engine(p)
+    leaf = next(iter(eng.checks_in("sc")[0].leaves.values()))
+    assert leaf.kind == "expr" and {x.on.get("generation") for x in leaf.parts.values()} == {"each"}
+    assert all(x.dims == {"generation": "t"} for x in leaf.parts.values())

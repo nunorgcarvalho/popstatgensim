@@ -30,7 +30,15 @@ Plain data, one key per file of section 5.1::
 and ``size_of: <index type>`` for a symbol that is the size of an index set (``M: size_of
 site``, so ``\\sum_{k=1}^{M}`` is the whole set of sites). The ``literals`` block names the
 letters that stand for a fixed value of an index type (origins ``m`` and ``p``; individuals
-``m``, ``p``, ``o``) and is passed to ``SymbolTable(literals=...)``.
+``m``, ``p``, ``o``) and is passed to ``SymbolTable(literals=...)``. Documentary keys: ``kind``
+(free text) and ``ref`` (inventory ids), copied into the plan for the report's table of notation.
+``status: todo`` with a ``reason`` marks a symbol that cannot be evaluated yet (the engine reports
+a claim using it ``not_run``; the coverage counts it). ``define`` is the document's LaTeX
+(``'\\frac{V_A}{V_Y}'``) or ``{expr: 'rho_y / V_Y'}`` over symbol ids: the compiler substitutes
+its tree wherever the symbol occurs in a claim or a derived check (the placeholders of the
+symbol's template replaced by what the occurrence binds them to; the defined symbol's own ``on``
+is not used, the symbols inside carry theirs); a cycle is an error, and a symbol has bindings or
+``define``, not both.
 
 *Assumption entries* (section 5.5) are anchored by ``box: <id>`` (kind, id and statement come
 from the document), or by ``implicit: <id>`` with an anchor of ``quote``/``label``/``section``
@@ -41,7 +49,8 @@ conventions, ``ends``, which may be ``never``), ``partial_ends`` (a list of ``{r
 until: <anchor>, pairs: [relation or relation-set, ...], when?: {convention: value}}``: the
 assumption stays in force but no longer for pairs of those relations; see :mod:`.plan`),
 ``provisional`` (a reason: the entry stands only until the user rules or writes more),
-``scope_as_of``, ``justifies``, ``expect``, and ``checks`` with ``structural`` (a predicate over
+``decided_by`` (``structural`` or ``measured``: which evidence decides the status; ``structural``
+when the entry has a ``structural`` or ``path_model`` check, else ``measured``), ``scope_as_of``, ``justifies``, ``expect``, and ``checks`` with ``structural`` (a predicate over
 a simulation spec, or a list of clauses ``{pairs: all | [relations], predicate: ...}``),
 ``path_model`` (the same over a path model; a predicate may be the string ``assumed``),
 ``derived`` and ``sensitivity`` (passed through; the ``{expr: ...}`` sides of a derived check are
@@ -138,7 +147,7 @@ RELATION_SETS_TYPES = {"generations": "generation", "sites": "site", "individual
 
 _ASSUMPTION_KEYS = {"box", "implicit", "id", "label", "quote", "near", "section", "kind", "statement",
                     "status", "reason", "ends", "conditional_ends", "scope_as_of", "justifies",
-                    "checks", "expect", "note", "provisional", "partial_ends"}
+                    "checks", "expect", "note", "provisional", "partial_ends", "decided_by"}
 _OPTION_KEYS = ("aggregate", "mode", "where", "also", "given", "replicates", "replicate_level")
 _CLAIM_KEYS = {"regressor", "label", "quote", "near", "box", "section", "id", "relation", "lhs", "rhs", "latex",
                "sides", "for", "scenarios", "rests_on", "methods", "kind", "tolerance", "options",
@@ -1008,7 +1017,8 @@ def _analyze_assumptions(t: Translation, tex: TexDoc, c: _Collector):
                 expect=dict(e.get("expect") or {}), scope_as_of=scope_as_of,
                 section=tex.section_name(loc.pos) if loc is not None else None,
                 quote=loc.text if loc is not None else None, status=status, reason=e.get("reason"),
-                excluded=excluded, provisional=e.get("provisional"))
+                excluded=excluded, provisional=e.get("provisional"),
+                decided_by=e.get("decided_by"))
         except ValueError as err:
             c.bad(subject, str(err))
             continue

@@ -54,12 +54,14 @@ Rules, as implemented (each has a test that flips its verdict with a wrong right
    ``trips_at_driver`` is the measured driver interpolated at that crossing; ``margin`` is the
    own value over ``trips_at``. The walk starts at the end that holds (at the end nearest the own
    value, in log scale, when both or neither do).
-7. **Assumption status** (:func:`assumption_status`). With no measured check (a derived or
-   sensitivity check with a verdict of ``holds``, ``violated`` or ``inconclusive``) the status is
-   the structural verdict (``by_construction`` and ``assumed`` count as ``holds``;
-   ``not_evaluated`` without one). Otherwise a conclusive measured verdict wins (``violated`` if
-   any is); else a structural ``holds`` gives ``holds``; else ``inconclusive``. So a structural
-   ``violated`` with an inconclusive measurement is ``inconclusive``. When the structural verdict
+7. **Assumption status** (:func:`assumption_status`, design 4.5). The entry's ``decided_by`` picks
+   the mode. ``structural``: ``violated`` if the predicate or any measured check (a derived or
+   sensitivity check with a verdict of ``holds``, ``violated`` or ``inconclusive``) is violated,
+   else ``holds`` if the predicate holds (``by_construction`` and ``assumed`` count as holding),
+   else ``not_evaluated``; a measured ``holds`` never clears a structural violation.
+   ``measured``: ``violated`` if any measured check is, else ``holds`` if every measured check
+   that ran holds (at least one) or the predicate holds, else ``inconclusive`` if any is, else
+   ``not_evaluated``. When the structural verdict
    holds and a measured check is violated, :func:`structural_measured_conflict` is true and the
    engine flags it: the spec and the simulation disagree.
 8. **Diagnosis** (:func:`diagnose`, design section 4.5, as pathMgr's): over the assumptions the
@@ -591,20 +593,26 @@ def _measured(derived: Sequence[str | None], sensitivity: str | None) -> list[st
 
 
 def assumption_status(structural: str | None = None, derived: Sequence[str | None] = (),
-                      sensitivity: str | None = None) -> str:
+                      sensitivity: str | None = None, decided_by: str | None = None) -> str:
     """The status of an assumption in a scenario (rule 7): ``holds``, ``violated``,
-    ``inconclusive`` or ``not_evaluated``."""
+    ``inconclusive`` or ``not_evaluated``. ``decided_by`` is ``structural`` (the predicate is the
+    assumption; the default when there is a structural verdict) or ``measured`` (the measured
+    checks are the assumption; the default when there is none)."""
     measured = _measured(derived, sensitivity)
-    if not measured:
-        if structural in _HOLDING:
-            return "holds"
-        return "violated" if structural == "violated" else "not_evaluated"
-    conclusive = [v for v in measured if v != "inconclusive"]
-    if conclusive:
-        return "violated" if "violated" in conclusive else "holds"
-    if structural in _HOLDING:
+    has_structural = structural is not None and structural != "not_evaluated"
+    if decided_by is None:
+        decided_by = "structural" if has_structural else "measured"
+    if decided_by not in ("structural", "measured"):
+        raise JudgeError(f"decided_by must be structural or measured, got {decided_by!r}")
+    if decided_by == "structural":
+        if structural == "violated" or "violated" in measured:
+            return "violated"          # a measured holds never clears a structural violation
+        return "holds" if structural in _HOLDING else "not_evaluated"
+    if "violated" in measured:
+        return "violated"
+    if structural in _HOLDING or (measured and all(v == "holds" for v in measured)):
         return "holds"
-    return "inconclusive"
+    return "inconclusive" if "inconclusive" in measured else "not_evaluated"
 
 
 def structural_measured_conflict(structural: str | None, derived: Sequence[str | None] = (),

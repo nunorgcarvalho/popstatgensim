@@ -269,12 +269,20 @@ class Assumption:
     reason: str | None = None
     excluded: bool = False       # never in force (for example inside a do-not-edit block)
     provisional: str | None = None   # why this entry stands only until the user rules or writes more
+    decided_by: str | None = None    # "structural" | "measured": which evidence decides the status
+                                     # (None: structural when the entry has a predicate, else measured)
 
     def __post_init__(self) -> None:
         if self.kind not in ASSUMPTION_KINDS:
             raise ValueError(f"assumption {self.id}: kind {self.kind!r} not in {ASSUMPTION_KINDS}")
         if self.status not in STATUSES:
             raise ValueError(f"assumption {self.id}: status {self.status!r} not in {STATUSES}")
+        if self.decided_by is None:
+            self.decided_by = "structural" if (
+                self.checks.get("structural") or self.checks.get("path_model")) else "measured"
+        if self.decided_by not in ("structural", "measured"):
+            raise ValueError(f"assumption {self.id}: decided_by {self.decided_by!r} is not "
+                             "structural or measured")
         if self.ends.pairs is not None:
             raise ValueError(f"assumption {self.id}: `ends` is for the whole domain; use partial_ends "
                              "for an end restricted to pairs")
@@ -309,6 +317,7 @@ class Assumption:
             "structural": jsonable(self.structural),
             "excluded": self.excluded,
             "provisional": self.provisional,
+            "decided_by": self.decided_by,
         })
         return d
 
@@ -334,6 +343,7 @@ class Assumption:
             reason=d.get("reason"),
             excluded=bool(d.get("excluded", False)),
             provisional=d.get("provisional"),
+            decided_by=d.get("decided_by"),
         )
 
 
