@@ -455,10 +455,13 @@ def test_conditional_claim_flips():
     rhs = op("mul", sym("VA_scalar"), sym("pi"))
     c = claim("c", 1, lhs, rhs, options={"mode": "conditional", "pairs": "close_family"},
               tolerance={"rel": 0.05})
-    eng, res, fake = run(plan([c]), conditional_world())
+    # 8 replicates: with 4 the Student quantile is 9.2 and the intercept's spread (about 0.005 over
+    # the standardized scale) is too wide to settle either way (design 4.3)
+    many = {"sc": scenario(replicates=8)}
+    eng, res, fake = run(plan([c], many), conditional_world())
     assert by(res, "c").verdict.value == "holds"
     assert any(t.startswith("slope(y[i] * y[j] ~ pi_hat; pairs=close_family)") for t, _ in fake.seen)
-    _, res, _ = run(plan([c]), conditional_world(scale=1.5))
+    _, res, _ = run(plan([c], many), conditional_world(scale=1.5))
     assert by(res, "c").verdict.value == "violated"
 
 

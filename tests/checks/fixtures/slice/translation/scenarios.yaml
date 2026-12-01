@@ -2,7 +2,7 @@
 rm:
   kind: simulation
   description: random mating, unlinked sites, y = A + E
-  replicates: 3
+  replicates: 8
   profiles:
     toy:
       schema: psgs.study/1
@@ -35,7 +35,7 @@ rm:
 am_from_rm:
   kind: simulation
   description: two random-mating generations, then primary assortative mating on y
-  replicates: 3
+  replicates: 8
   generation_origin: {phase: 1}
   profiles:
     toy:

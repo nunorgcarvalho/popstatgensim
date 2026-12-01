@@ -77,7 +77,14 @@ def test_claim_rhog(slice_run):
     assert len(r["band"]) == 3 and r["tolerance"] == {"rel": 0.02}
     assert all(row["nominal"] == {"rho_y": 0.5} for row in r["table"])   # bound to psgs and spec
     assert r["rests_on"] == {"Primary-AM": "holds"}
-    assert r["replicates"] == 3 and r["figure"]["kind"] == "series"
+    # the toy profile runs 8 replicates (design 4.3: with 3 the Student quantile is 19 and nothing
+    # short of an enormous deviation is conclusive); the interval is d +- q s with q on 7 df at
+    # the Bonferroni-adjusted confidence (3 labels), the adjustment first and the quantile after
+    assert r["replicates"] == 8 and r["figure"]["kind"] == "series"
+    assert r["df"] == 7 and abs(r["quantile"] - 5.507) < 1e-3
+    assert abs(r["confidence_z"] - 3.3200752) < 1e-6       # z = 3 widened for the 3 labels (Bonferroni)
+    assert all(row["df"] == 7 and row["se_within"] is not None for row in r["table"])
+    assert "single_replicate" not in r["flags"]
     if r["verdict"] == "inconclusive":
         assert any("replicates would resolve it" in m for m in r["messages"])
 
@@ -92,7 +99,8 @@ def test_sweep_large_ne(slice_run):
     assert curve["margin"] > 1
     by_value = {p["value"]: p["driver"] for p in curve["curve"]}
     a, b = curve["trips_between"]                       # the driver at the crossing lies between
-    assert min(by_value[a], by_value[b]) <= curve["trips_at_driver"] <= max(by_value[a], by_value[b])
+    lo, hi = sorted((by_value[a], by_value[b]))
+    assert lo * (1 - 1e-9) <= curve["trips_at_driver"] <= hi * (1 + 1e-9)       # floating-point slack
     drivers = [p["driver"] for p in sorted(curve["curve"], key=lambda p: p["value"])]
     assert all(d is not None and d > 0 for d in drivers)          # 1/(2 N_e), measured
     assert drivers == sorted(drivers, reverse=True)
@@ -140,7 +148,7 @@ def test_check_plan_lists_the_studies(FIXTURE, tmp_path):
     main = [r for r in roles if r.sweep is None]
     assert sorted({r.scenario for r in main}) == ["am_from_rm", "rm"]
     sweep = [(s, r) for s in studies for r in s.roles if r.sweep is not None]
-    assert len(sweep) == 6 * 3
+    assert len(sweep) == 6 * 8              # 6 values times the sweep's 8 replicates
     assert {r.sweep["check"] for _, r in sweep} == {"Large-Ne.sensitivity"}
     assert sorted({s.spec["population"]["founders"]["n"] for s, _ in sweep}) == [25, 50, 100, 200, 400, 800]
     assert sorted({r.sweep["value"] for _, r in sweep}) == [25, 50, 100, 200, 400, 800]
