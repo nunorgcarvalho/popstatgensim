@@ -756,7 +756,7 @@ class Engine:
                     for node in _stat_leaves(t):
                         key = ex.to_text(node)
                         if key not in chk.leaves:
-                            chk.leaves[key] = self._leaf(node, chk)
+                            chk.leaves[key] = self._scale_leaf(node, chk, name)
                     chk.extra[name] = t
             of = (chk.tolerance or {}).get("of")
             if of:
@@ -764,7 +764,7 @@ class Engine:
                 for node in _stat_leaves(t):
                     key = ex.to_text(node)
                     if key not in chk.leaves:
-                        chk.leaves[key] = self._leaf(node, chk)
+                        chk.leaves[key] = self._scale_leaf(node, chk, "tolerance.of")
                 chk.extra["of"] = t
         except _Verdict as v:
             chk.problem = v
@@ -816,13 +816,34 @@ class Engine:
             cache[key] = new
         return cache[key]
 
+    def _scale_leaf(self, node: ex.Node, chk: Check, what: str) -> Leaf:
+        """A leaf of a tolerance's scale or an error scale: a quantity, never a variable of
+        individuals or pairs (which no request would measure: the toy run's R1 centered means
+        were ``not_run`` with an empty request for ``p`` in ``of: sqrt(p*q)``)."""
+        lf = self._leaf(node, chk)
+        if lf.kind == "unit":
+            raise _Verdict("error", f"{what}: {ex.to_text(node)} is a variable of individuals, pairs "
+                           "or sites, not a quantity; give the scale as a statistic, or index it by "
+                           "the claim's letters so that it is lowered with the sides")
+        return lf
+
     def _lowered_leaf(self, req: "_lowering.Request", chk: Check) -> Leaf:
         return self._request(dict(req.request), dict(req.on), chk, dict(req.dims), {}, req.shift)
 
     def _prepare_lowered(self, chk: Check) -> None:
+        # the scale of a relative tolerance and an approximation's error scale are population
+        # expressions in the claim's letters too (`sqrt(p*q)` per site): lowered with the sides,
+        # so a site parameter in them is a request, not a variable that nothing measures
+        extra = {}
+        of = (chk.tolerance or {}).get("of")
+        if of:
+            extra["tolerance.of"] = _tree(of, f"{chk.key}.tolerance.of")
+        if chk.options.get("error_scale"):
+            extra["error_scale"] = _tree(chk.options["error_scale"], f"{chk.key}.error_scale")
         low = _lowering.lower(chk.lhs, chk.rhs, relation=chk.relation, for_=chk.for_,
                               options=chk.options, symbols=self.symbols,
-                              relation_sets=self.relation_sets, spec_value=self._spec_value(chk))
+                              relation_sets=self.relation_sets, spec_value=self._spec_value(chk),
+                              extra=extra)
         chk.form = low.form
         chk.level = low.level
         chk.spec_paths = tuple(low.spec_paths)
@@ -881,22 +902,19 @@ class Engine:
                                    "quantity; use it inside a moment operator")
                 chk.leaves[key] = lf
         self._set_tolerance(chk)
-        for name in ("error_scale",):
-            if chk.options.get(name):
-                t = _tree(chk.options[name], f"{chk.key}.{name}")
-                for node in _stat_leaves(t):
-                    key = ex.to_text(node)
-                    if key not in chk.leaves:
-                        chk.leaves[key] = self._leaf(node, chk)
-                chk.extra[name] = t
-        of = (chk.tolerance or {}).get("of")
-        if of:
-            t = _tree(of, f"{chk.key}.tolerance.of")
+        for name, key_ in (("error_scale", "error_scale"), ("of", "tolerance.of")):
+            t = low.extra.get(key_)
+            if t is None:
+                continue
             for node in _stat_leaves(t):
                 key = ex.to_text(node)
-                if key not in chk.leaves:
-                    chk.leaves[key] = self._leaf(node, chk)
-            chk.extra["of"] = t
+                if key in chk.leaves:
+                    continue
+                if key in low.leaves:
+                    chk.leaves[key] = self._lowered_leaf(low.leaves[key], chk)
+                else:
+                    chk.leaves[key] = self._scale_leaf(node, chk, name)
+            chk.extra[name] = t
         if low.ensemble:                           # leaves outside the moments that change per draw
             self._classify_draw_leaves(chk)
 
@@ -1653,6 +1671,9 @@ class Engine:
     def _missing(self, rid: str, st: _Run) -> _Verdict:
         """A requested measurement with no record: an error line says why (``error``); with none
         either the check was not run (``not_run``)."""
+        if not rid:                            # a leaf that asked for nothing: a bug, said plainly
+            return _Verdict("error", "a leaf of the check has no request (an internal error of the "
+                                     "engine: please report it)")
         shown = self._shown.get(rid, rid)
         err = self._errors.get((st.digest, rid))
         if err:

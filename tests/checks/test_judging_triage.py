@@ -363,3 +363,51 @@ def test_a_nan_with_units_read_back_from_a_file_is_the_same_error():
     _, res, _ = run(plan([c]), degenerate_world(vals, [50] * N_SITES))
     rec = result(res, "gk")
     assert rec.verdict.value == "error" and "although they have units" in rec.messages[0]
+
+
+# -- the scale of a tolerance in a lowered claim (item 4) --------------------------------------------
+
+def centered_mean_claim(scale="sqrt(p*q)"):
+    """R1/centered-allele-mean: E[x_allele] = 0 per origin and site, within 1% of sqrt(p q)."""
+    return claim("r1", 1, ex.Stat("mean", (S("x_allele", u="u", i="i", k="k"),), (), ()), ex.Num(0),
+                 for_={"u": "origins", "i": "individuals", "k": "sites"},
+                 tolerance={"of": scale, "rel": 0.01}, options={"aggregate": "mean"})
+
+
+def centered_world(offset=0.0):
+    pq = np.linspace(0.05, 0.25, N_SITES)
+
+    def fn(text, on, spec, rng):
+        if text == "mean(x_u; by=site)":
+            labels, values = [], []
+            for o in "mp":
+                for k in range(N_SITES):
+                    labels.append([o, k])
+                    values.append(offset * np.sqrt(pq[k]) + rng.normal(0, 1e-4))
+            return {"value": values, "se": [1e-3] * len(values), "se_method": "analytic",
+                    "index": {"name": ["origin", "site"], "labels": labels}}
+        if text == "each(sqrt(p * q); over=sites)":
+            return per_site(np.sqrt(pq), se=0.0)
+        raise AssertionError(text)
+    return fn
+
+
+def test_a_site_parameter_in_the_scale_of_a_tolerance_is_lowered_with_the_sides():
+    """Before, `p` and `q` in `of: sqrt(p*q)` were variables nothing measured, and the claim was
+    `not_run` with "neither a measurement nor an error was returned for  (replicate 0)"."""
+    c = centered_mean_claim()
+    _, res, fake = run(plan([c]), centered_world())
+    rec = result(res, "r1")
+    assert ("each(sqrt(p * q); over=sites)", {"generation": -1}) in fake.seen
+    assert rec.verdict.value == "holds", rec.messages
+    # a mean off by 5% of the scale flips it (D-0022)
+    _, res, _ = run(plan([c]), centered_world(offset=0.05))
+    assert result(res, "r1").verdict.value == "violated"
+
+
+def test_a_variable_in_the_scale_of_a_plain_check_is_an_error_at_once():
+    c = claim("v", 1, S("V_A"), ex.Num(0.0), tolerance={"of": "y", "rel": 0.01})
+    _, res, _ = run(plan([c]), scalar_world({"var(g)": 0.0}))
+    rec = result(res, "v")
+    assert rec.verdict.value == "error"
+    assert "tolerance.of: y is a variable" in rec.messages[0]

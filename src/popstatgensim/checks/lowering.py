@@ -171,6 +171,7 @@ class Lowered:
     site_combine: str | None = None
     pooled_sites: bool = False
     site_means: list = field(default_factory=list)
+    extra: dict = field(default_factory=dict)
 
 
 # ------------------------------------------------------------------------------------------
@@ -1107,8 +1108,14 @@ def has_bare_site_symbol(node: ex.Node, symbols: Mapping[str, Any]) -> bool:
 def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
           options: Mapping[str, Any], symbols: Mapping[str, Any],
           relation_sets: Mapping[str, Sequence[str]],
-          spec_value: Callable[[str], Any] | None = None) -> Lowered:
-    """Lower a claim's two sides (see the module notes). Raises `Refusal`."""
+          spec_value: Callable[[str], Any] | None = None,
+          extra: Mapping[str, ex.Node] | None = None) -> Lowered:
+    """Lower a claim's two sides (see the module notes). Raises `Refusal`.
+
+    ``extra`` names further population expressions of the check, lowered like a side of a
+    population claim (with the same letters and requests): the scale of a relative tolerance
+    (``tolerance.of``, ``sqrt(p*q)`` per site) and an approximation's ``error_scale``. They come
+    back in ``Lowered.extra``."""
     ctx = Context(for_, options, symbols, relation_sets, spec_value)
     lw = _Lowerer(ctx, relation, options.get("on") or {})
     level = options.get("replicate_level") or "population"
@@ -1149,8 +1156,15 @@ def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
                        spec_paths=tuple(sorted(ctx.spec_paths)))
     L = lw.population(lhs)
     R = lw.population(rhs)
+    more = {}
+    for name, tree in (extra or {}).items():
+        tree = fill_site_slots(write_out_origins(tree), lw)
+        if lw.unit_dependent(tree):
+            raise _err(f"{name} {ex.to_text(tree)} depends on a sampled unit; it must be a population "
+                       "quantity (wrap unit-level symbols in a moment operator)")
+        more[name] = lw.population(tree)
     return Lowered("population", lhs=L, rhs=R, leaves=lw.leaves, relations=relations,
-                   spec_paths=tuple(sorted(ctx.spec_paths)))
+                   spec_paths=tuple(sorted(ctx.spec_paths)), extra=more)
 
 
 def _constant(lw: "_Lowerer", node: ex.Node) -> bool:
