@@ -15,6 +15,8 @@ What `complete` decides, beyond writing defaults:
   and one that relies on it get the same seed.
 * **Storage.** ``storage: auto`` becomes ``dense`` for an unlinked map and ``mosaic`` otherwise.
 * **Added traits.** ``after: null`` becomes the number of phases in the schedule.
+* **The pedigree** of a designed population is written in its normalized form (string ids,
+  ``schema``, ``matings``).
 * **The tool block** ``tool: {name, behavior}`` with the behavior version of each node kind
   (`BEHAVIOR`); a sheet that already carries a different block is refused.
 
@@ -93,6 +95,10 @@ def complete_population(population: Mapping | PopulationSpec) -> dict:
         pop["added_traits"] = [({**a, "after": n_phases}
                                 if isinstance(a, Mapping) and a.get("after") is None else a)
                                for a in added]
+    if pop.get("pedigree") is not None:
+        from ..simulation.designed import read_pedigree
+
+        pop["pedigree"] = read_pedigree(pop["pedigree"]).to_dict()
     pop["seed"] = 0 if seed is None else seed
     spec = PopulationSpec.from_dict(pop, _loc="population")
     if spec.storage == "auto":

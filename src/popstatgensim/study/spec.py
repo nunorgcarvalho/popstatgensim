@@ -31,6 +31,16 @@ Phases
 and stays in force for later phases; ``null`` means unchanged. `effective_phases` gives the mating
 and structure in force during each phase, for readers that need them.
 
+Redraws and designed pedigrees
+------------------------------
+``added_traits[i].draw_key`` keys the draw of that trait's effects (two keys, two independent
+effect draws on the same genomes). ``founder_draw`` keys the founders' stream: two populations
+that differ only in it have independent founder alleles on the same transmissions (and the same
+pedigree unless mating reads trait values). ``pedigree`` (a ``psgs.pedigree/1`` spec) replaces
+the random mating of the first generations by the given matings: the founders are the
+pedigree's founders and each later generation is made as the pedigree says, with the usual
+transmission streams; the ``schedule`` then runs from its last generation.
+
 Cohorts
 -------
 A cohort is a set of individuals. ``from`` names the cohort it refines (none: the whole
@@ -95,15 +105,23 @@ class AddedTrait(Spec):
 
     ``after`` is the number of phases already run, ``0`` to ``len(schedule)``; ``null`` (sheets
     only) means after the last phase, which `complete` writes out.
+
+    ``draw_key`` keys the draw of the trait's effects: the same trait with two keys has two
+    independent effect draws on the same genomes (the genomes never depend on an added trait that
+    does not drive mating). ``null`` is the unkeyed draw, the effects the trait would have had if
+    declared with the population.
     """
 
     trait: Trait
     correlations: tuple[Correlation, ...] = ()
     after: int | None = None
+    draw_key: int | None = None
 
     def validate(self):
         if self.after is not None and self.after < 0:
             raise ValueError(f"after must be >= 0, got {self.after}")
+        if self.draw_key is not None and self.draw_key < 0:
+            raise ValueError(f"draw_key must be >= 0, got {self.draw_key}")
 
 
 def _check_deme_map(deme_map) -> None:
@@ -139,9 +157,17 @@ class PopulationSpec(Spec):
     storage: Literal["auto", "mosaic", "dense"] = "auto"
     storage_options: dict[str, Any] = field(default_factory=dict)
     keep_genotypes: int | Literal["all"] | None = None
+    founder_draw: int | None = None
+    pedigree: Any = None
 
     def validate(self):
         _check_deme_map(self.deme_map)
+        if self.founder_draw is not None and self.founder_draw < 0:
+            raise ValueError(f"founder_draw must be >= 0, got {self.founder_draw}")
+        if self.pedigree is not None:
+            from ..simulation.designed import read_pedigree
+
+            read_pedigree(self.pedigree)
         if self.seed < 0:
             raise ValueError(f"seed must be >= 0, got {self.seed}")
         if self.keep_genotypes is not None and self.keep_genotypes != "all" \
@@ -160,7 +186,7 @@ class PopulationSpec(Spec):
     @property
     def n_generations(self) -> int:
         """Generations after the run, founders included."""
-        return 1 + sum(p.generations for p in self.schedule)
+        return n_generations(self.to_dict())
 
 
 class UnrelatedSpec(Spec):
@@ -349,7 +375,14 @@ def _check_estimator(i: int, m: "MeasurementSpec", records: Mapping) -> None:
 
 def n_generations(population: Mapping) -> int:
     """Generations after the whole schedule has run, founders included, from a population dict."""
-    return 1 + sum(int(p["generations"]) for p in population.get("schedule") or ())
+    ped = population.get("pedigree")
+    if ped is not None:
+        from ..simulation.designed import read_pedigree
+
+        base = read_pedigree(ped).n_generations
+    else:
+        base = 1
+    return base + sum(int(p["generations"]) for p in population.get("schedule") or ())
 
 
 def effective_phases(population: Mapping) -> list[dict]:
@@ -363,7 +396,7 @@ def effective_phases(population: Mapping) -> list[dict]:
     or one deme apply).
     """
     mating, structure = population.get("mating"), population.get("structure")
-    out, g = [], 1
+    out, g = [], n_generations({**population, "schedule": ()})
     for ph in population.get("schedule") or ():
         if ph.get("mating") is not None:
             mating = ph["mating"]
