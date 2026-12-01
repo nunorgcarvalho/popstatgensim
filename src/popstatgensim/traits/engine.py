@@ -599,7 +599,7 @@ class RealizedArchitecture:
 
     # --- growing ------------------------------------------------------------------------------
 
-    def add_trait(self, trait, correlations=(), *, map, founders, streams) -> None:
+    def add_trait(self, trait, correlations=(), *, map, founders, streams, draw_key=None) -> None:
         """Add a trait to the realized architecture, in place (``Population.add_trait``).
 
         The new trait is appended last (it may read every existing trait); ``correlations``
@@ -607,6 +607,10 @@ class RealizedArchitecture:
         component's effects are already in use. Effects and field features are drawn from
         their own named streams, so the existing traits' parameters are unchanged (checked),
         and the frozen parameters, persistent group draws and diagnostics carry over.
+
+        ``draw_key`` (an int >= 0, default None) keys the new trait's effect and field draws:
+        the same trait added with two keys has two independent draws of its effects on the same
+        genomes. None is the unkeyed stream, the draw the trait would have had at construction.
         """
         from .architecture import Correlation, Trait
 
@@ -624,7 +628,8 @@ class RealizedArchitecture:
                                      "only correlate its own components")
         spec = Architecture(traits=self.spec.traits + (trait,),
                             correlations=self.spec.correlations + cors)
-        new = realize(spec, map, founders, streams, coords=self.coords)
+        new = realize(spec, map, founders, streams, coords=self.coords,
+                      draw_keys=None if draw_key is None else {trait.name: draw_key})
         for lab, (sites, b) in self._effects.items():
             s2, b2 = new._effects[lab]
             if not (np.array_equal(sites, s2) and np.array_equal(b, b2)):
@@ -723,8 +728,17 @@ def _reference(founders) -> tuple[np.ndarray, object]:
     return _read_only(p0), getattr(founders, "haplotypes", None)
 
 
-def realize(arch: Architecture, map, founders, streams, coords=None) -> RealizedArchitecture:
-    """Sample an architecture's effects and field features (see :meth:`Architecture.realize`)."""
+def realize(arch: Architecture, map, founders, streams, coords=None,
+            draw_keys=None) -> RealizedArchitecture:
+    """Sample an architecture's effects and field features (see :meth:`Architecture.realize`).
+
+    ``draw_keys`` maps a trait name to an int >= 0 that keys the streams of that trait's effect
+    sets and fields (`Streams.get(name, key)`); a trait without an entry uses the unkeyed stream.
+    """
+    draw_keys = dict(draw_keys or {})
+    unknown = sorted(set(draw_keys) - set(arch.trait_names))
+    if unknown:
+        raise ValueError(f"draw_keys names unknown traits {unknown}")
     check_architecture(arch.traits, arch.correlations, strict=True)
     spec = Architecture(traits=arch.traits, correlations=arch.correlations)  # unaffected by later builds
     p0, haplotypes = _reference(founders)
@@ -742,7 +756,9 @@ def realize(arch: Architecture, map, founders, streams, coords=None) -> Realized
         if len(comps) == 1 and comps[0].effects is not None:
             effects[cset.members[0]] = explicit_effects(comps[0], cset.members[0], p0, haplotypes)
         else:
-            effects.update(sample_set(cset, comps, p0, streams.get(cset.stream), haplotypes))
+            key = draw_keys.get(parse_ref(cset.members[0])[0])
+            rng = streams.get(cset.stream) if key is None else streams.get(cset.stream, key)
+            effects.update(sample_set(cset, comps, p0, rng, haplotypes))
     effects = {lab: effects[lab] for lab in spec.labels() if lab in effects}  # declaration order
     fields = {}
     for t in spec.traits:
@@ -756,5 +772,8 @@ def realize(arch: Architecture, map, founders, streams, coords=None) -> Realized
                     dim = coords.shape[1]
                 else:
                     dim = len(c.attributes)
-                fields[label] = c.draw_features(streams.get(f"field:{label}"), dim)
+                key = draw_keys.get(t.name)
+                rng = streams.get(f"field:{label}") if key is None \
+                    else streams.get(f"field:{label}", key)
+                fields[label] = c.draw_features(rng, dim)
     return RealizedArchitecture(spec, p0, effects, fields, coords)
