@@ -1,0 +1,81 @@
+\documentclass{article}
+\begin{document}
+\setcounter{section}{-1}
+\section{About this document}
+Assumptions hold for all subsequent text except when revoked.
+
+\section{Base model}\label{sec:base}
+\subsection{Phenotypes}\label{sec:pheno}
+\begin{assumption}{Additive}{Additive phenotype}
+The phenotype is a sum of a genetic value and an environmental value,
+\begin{equation}\label{eq:y}
+  y_i \;:=\; g_i + e_i
+\end{equation}
+\related{no gene--environment interaction.}
+\end{assumption}
+
+\begin{assumption}{GE-within}{Independence within individuals}
+$$ g_i \perp e_i $$
+\related{no gene--environment correlation.}
+\end{assumption}
+
+\begin{assumption}{Env-indep}{Independent environments}
+Environments are independent across individuals.
+\related{no assortative mating.}
+\end{assumption}
+
+\begin{assumption}{Effects-indep}{Effect sizes are independent of genotypes}
+Effect sizes do not depend on genotypes.
+\related{no assortative mating, no selection.}
+\end{assumption}
+
+\begin{approximation}{Large-N}{Large population}
+Mates are approximately unrelated.
+\justification{Two random alleles are rarely IBD (\assumptionid{Additive}).}
+\related{no bottleneck.}
+\end{approximation}
+
+\subsection{Variance}\label{sec:var}
+Under \assumptionid{Additive} and \assumptionid{GE-within}, the genetic value is
+\begin{equation}\label{eq:g}
+  g_i \;=\; \sum_{k=1}^{M} \beta_k\, x_{ik}
+\end{equation}
+and the variances add:
+\begin{equation}\label{eq:vy}
+\begin{aligned}
+  V_Y^{(t)} \;&=\; V_A^{(t)} + V_E
+\end{aligned}
+\end{equation}
+Standardized alleles always have a variance of $\Var[x_{ik}] = 1$.
+We define the centered phenotype:
+\begin{equation}\label{eq:centered}
+  y_i := y_i - \E[y_i]
+\end{equation}
+For clarity, we temporarily assume there are only two variants in the genome.
+\begin{figure}
+  \caption{A pedigree.}\label{fig:ped}
+\end{figure}
+We now generalize from two variants to $M$ variants.
+
+\section{Random mating}\label{sec:rm}
+\begin{assumption}{Random-mating}{Random mating}
+Mates are paired at random.
+\related{no assortative mating, no selection.}
+\end{assumption}
+
+\toagent{Do not edit below this comment until told otherwise. Not necessarily accurate.}
+\subsection{Draft mating model}
+All populations require a mating model.
+\begin{equation}\label{eq:draft}
+  m = 1
+\end{equation}
+\toagent{You may edit below this comment again.}
+
+\section{Assortative mating}\label{sec:am}
+We now explicitly revoke the \assumptionid{Random-mating} assumption.
+Mates' environments become correlated, breaking \assumptionid{Env-indep} for mates.
+The phenotypic variance is nevertheless unchanged:
+\begin{equation}\label{eq:vy-am}
+  V_Y^{(t)} \;=\; V_A^{(t)} + V_E
+\end{equation}
+\end{document}

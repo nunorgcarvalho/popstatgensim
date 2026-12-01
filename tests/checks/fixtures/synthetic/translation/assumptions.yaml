@@ -1,0 +1,49 @@
+- box: Additive
+  checks:
+    structural: {named: trait.is_additive_phenotype}
+    path_model: assumed
+- box: GE-within
+  checks:
+    structural: {named: trait.env_independent_of_genetics}
+- box: Env-indep
+  expect: {am_from_rm: violated}
+  partial_ends:
+    - revoked_at: {quote: 'breaking \assumptionid{Env-indep} for mates'}
+      pairs: [mates]
+      when: {breaks: revokes}
+  checks:
+    structural:
+      - {pairs: all, predicate: {named: trait.environment_independent}}
+      - {pairs: [mates], predicate: {named: mating.no_assortment, args: {phase: all}}}
+    derived:
+      - lhs: {expr: 'corr(e[i], e[j]; pairs=mates+close_family)'}
+        rhs: {expr: '0'}
+        tolerance: {abs: 0.01}
+- box: Effects-indep
+  ends: {revoked_at: {quote: 'We now explicitly revoke the \assumptionid{Random-mating} assumption.'}}
+  provisional: its related text says no assortative mating, so it is revoked with Random-mating until the text says what holds under assortative mating
+  checks:
+    structural:
+      all:
+        - {named: effects.from_reference_frequency}
+        - {named: mating.no_assortment, args: {phase: all}}
+- box: Large-N
+  checks:
+    derived:
+      - lhs: {expr: 'mean(x_m * x_p; by=site)'}
+        rhs: {expr: '0'}
+        tolerance: {rel: 0.01, of: 'p*q'}
+    sensitivity:
+      parameter: {population.founders.n: [250, 500, 1000]}
+      driver: '1/(2*N_e)'
+- box: Random-mating
+  justifies: [Large-N]
+  expect: {am_from_rm: violated}
+  ends: {revoked_at: {quote: 'We now explicitly revoke the \assumptionid{Random-mating} assumption.'}}
+  checks:
+    structural: {named: mating.is_random, args: {phase: all}}
+    path_model: {path: mating.copath, is_null: true}
+- implicit: Two-variants
+  quote: 'For clarity, we temporarily assume there are only two variants in the genome.'
+  statement: The genome has only two variants (temporary).
+  ends: {until: {quote: 'We now generalize from two variants to $M$ variants'}}

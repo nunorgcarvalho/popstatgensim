@@ -1,0 +1,8 @@
+# A small translation of synthetic.tex: every kind of anchor and every sync finding can be
+# triggered from it (the tests edit copies of the document and of these entries).
+tex: ../synthetic.tex
+conventions: {breaks: revokes, well_behaved_scope: document}
+relation_sets:
+  close_family: [full_siblings, half_siblings, parent_offspring]
+notes:
+  Random-mating: Random mating and random mating between the sexes are equivalent (D-0035).

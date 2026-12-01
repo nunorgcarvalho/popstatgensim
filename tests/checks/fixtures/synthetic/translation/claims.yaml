@@ -1,0 +1,45 @@
+claims:
+  - label: eq:g
+    lhs: 'g_i'
+    rhs: '\sum_{k=1}^{M} \beta_k\, x_{ik}'
+    for: {i: individuals}
+    scenarios: [rm]
+    rests_on: [Additive, GE-within]
+    methods: [simulation, self]
+  - label: eq:vy
+    lhs: 'V_Y^{(t)}'
+    rhs: 'V_A^{(t)} + V_E'
+    for: {t: generations}
+    scenarios: [am_from_rm]
+    rests_on: [Additive, GE-within, Env-indep]
+    methods: [simulation, symbolic]
+  - label: eq:vy-am
+    lhs: 'V_Y^{(t)}'
+    rhs: 'V_A^{(t)} + V_E'
+    for: {t: generations}
+    scenarios: [am_from_rm]
+    rests_on: [Additive, GE-within, Env-indep, Random-mating]
+    methods: [simulation]
+  - id: g-by-relation
+    label: eq:g
+    lhs: 'g_i'
+    rhs: '\sum_{k=1}^{M} \beta_k\, x_{ik}'
+    for: {i: individuals, R: close_family}
+    scenarios: [rm, relation_motif]
+    rests_on: [Additive, GE-within]
+    methods: [symbolic]
+  - id: var-x
+    quote: 'Standardized alleles always have a variance of $\Var[x_{ik}] = 1$.'
+    lhs: {expr: 'var(x_m / sqrt(2*p*q); by=site)'}
+    rhs: {expr: '1'}
+    scenarios: [rm]
+    methods: [simulation]
+    aggregate: mean
+  - section: Variance
+    id: variance-qualitative
+    kind: qualitative
+    reason: no operational form yet
+  - label: fig:ped
+    status: skip
+    reason: a figure of definitions
+definitions: [eq:centered]

@@ -1,0 +1,27 @@
+# Fixture translation of relative_covariance.tex as of psgw commit f0d1518 (the document is read through tests/helpers/psgw_doc.py, never copied).
+tex: relative_covariance.tex   # the user's document in popstatgenwriteups (never copied here)
+macros: ../psgw_macros.sty
+conventions:
+  p_k: reference_frequency
+  constant_freq: realized
+  V_A0: genic
+  expectation: within_population
+  M: all_sites
+  breaks: revokes          # D-0033: a break is a revocation, partial where the text names the pairs
+  well_behaved_scope: document   # D-0033: Unrelated-mates and Max-MRCAs hold for the whole document
+  independence: first_moments
+  rho_y: measured
+tolerance: {z: 3, exact: {rel: 0.02}, approx: {rel: 0.05}, zero: {abs: 0.01}}
+relation_sets:
+  close_family: [full_siblings, half_siblings, parent_offspring]
+notes:
+  Random-mating: >-
+    Random mating and random mating between the sexes (sex-stratified pairing) are treated as
+    equivalent (D-0035): the box holds for a simulation that pairs females with males at random.
+  Random-mates-unrelated: >-
+    Justified by Large-Ne and Random-mating; it shows that Random-mating suffices for
+    Unrelated-mates, which keeps its own derived check and still holds under assortative mating
+    (D-0033). It is not in conflict with Unrelated-mates.
+  Env-indep: >-
+    Revoked for mate pairs at the sentence that names it (D-0033); the text likely means the mates'
+    ancestors too, which the entry does not yet say.

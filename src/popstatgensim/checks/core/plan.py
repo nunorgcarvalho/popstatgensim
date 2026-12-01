@@ -21,7 +21,7 @@ Compiled plan JSON (`schema: psgs.plan/1`, binding for pathMgr and the report)
     {"schema": "psgs.plan/1",
      "document": {...}, "conventions": {...}, "tolerance": {...}, "relation_sets": {...},
      "symbols": [{"id", "tex", "indices": {}, "bindings": {"psgs": ..., "pathmgr": {...},
-                  "spec": ...}, "on": {}}],
+                  "spec": ...}, "on": {}, "size_of"?: <index type>}],
      "scenarios": {name: <scenario>},
      "items": [...]}        # in document order
 
@@ -41,7 +41,12 @@ Assumption items add "assumption_kind" (assumption | approximation | implicit), 
 
 Scenarios have one of three kinds (`SCENARIO_KINDS`):
     simulation   {"kind": "simulation", "profiles": {"toy": spec, "full": spec}, "replicates": n,
-                  "description"?}                       # sized: a spec per profile
+                  "generation_origin": {"phase": k} | {"generation": g}, "description"?}
+                                                        # sized: a spec per profile. The document's
+                                                        # t = 0 is the generation that first mates under
+                                                        # schedule phase k (0-based), or generation g;
+                                                        # default {"generation": 0}. A profile may
+                                                        # change sizes, never structure.
     pedigree     {"kind": "pedigree", "spec": {...}, "description"?}
     path_model   {"kind": "path_model", "spec": {...}, "description"?}
 The two exact kinds have no sizes: validation rejects "profiles" and "replicates" on them.
@@ -57,6 +62,25 @@ Both exact specs are stored opaque by this model. Their shapes:
                      "mating": {"copath": {"on", "correlation", "hold"}} | {"copath": null},
                      "n_variants", "n_children", "parameters", "basis", "text"}
 
+Partial revocation. An assumption keeps its single `ends` (the whole domain) and may also have
+`partial_ends`, a list of ends each restricted to pairs: `{"kind": "revoked_at" | "until",
+"anchor": {...}, "pairs": ["mates"], "position": <where it takes effect>, "when"?: {convention:
+value}}`, where `pairs` names relations of the psgs registry or relation sets of `relation_sets`.
+Several at different anchors are allowed; the domain only shrinks. An end with `when` applies only
+when the plan's conventions match, and `partial_ends` in the compiled plan lists the ones that
+apply. In-force stays a function of position: every `in_force` entry is `{"id", "status",
+"except_pairs": [...]}`, the union, with set names expanded to relation names, of the partial ends
+located before the item (`Plan.except_pairs`); empty means in force for all pairs, and a claim
+about pairs of a listed relation does not rest on that assumption. The compiler adds to the
+`in_force` entries of a claim item `"structural": {scenario: {"verdict", "because"}}` for the
+scenarios the item lists: the assumption's verdict at that position, with the clauses of its
+structural check dropped whose pairs lie entirely inside `except_pairs` (see `compile`); the
+assumption item's own `structural` stays the verdict over the full domain. An assumption item may
+also carry `"provisional": <reason>` (null when settled): the entry stands only until the user
+rules or writes more. `"ends"` shows the end that applies under the plan's conventions. Items of
+kind `definition` (a labeled display that only defines something) may follow the others; this
+reader ignores them. `tolerance` is written with the defaults of `DEFAULT_TOLERANCE` filled in.
+
 An assumption item may also carry "structural": {scenario_name: {"verdict": holds | violated |
 by_construction | assumed | not_evaluated, "because": [...]}}, written by the compiler and carried
 and round-tripped by this model. Its "checks" may include "path_model": a predicate or the string
@@ -70,7 +94,7 @@ from __future__ import annotations
 import json
 import math
 from dataclasses import dataclass, field
-from typing import Any, Mapping
+from typing import Any, Mapping, Sequence
 
 from .records import jsonable
 
@@ -85,14 +109,25 @@ SCENARIO_KINDS = ("simulation", "pedigree", "path_model")
 EXACT_SCENARIO_KINDS = ("pedigree", "path_model")      # no sizes: one `spec`, no profiles or replicates
 STRUCTURAL_VERDICTS = ("holds", "violated", "by_construction", "assumed", "not_evaluated")
 
-# Section 5.6. A plan's `conventions` override these key by key.
+# Section 5.6. A plan's `conventions` override these key by key. The user's rulings of 2026-11-30
+# (D-0032 to D-0036): "breaks" is a revocation, and Unrelated-mates and Max-MRCAs apply to the
+# whole document.
+#: Default tolerances (user ruling D-0032, design U3): decisions at `z` standard errors; exact
+#: claims within 2% of the predicted value; approximations 5%; quantities predicted to be zero
+#: 0.01 in absolute terms, which applies directly only to a dimensionless left side (a `corr` or
+#: `fraction`, or a registered function declared dimensionless); any other predicted-zero check
+#: gives a scale, `tolerance: {of: <expr>}`, and its band is `zero.abs` times that scale.
+#: A plan's `tolerance` overrides these key by key.
+DEFAULT_TOLERANCE: dict[str, Any] = {
+    "z": 3, "exact": {"rel": 0.02}, "approx": {"rel": 0.05}, "zero": {"abs": 0.01}}
+
 DEFAULT_CONVENTIONS: dict[str, str] = {
     "p_k": "reference_frequency",
     "constant_freq": "realized",
     "V_A0": "genic",
     "expectation": "within_population",
     "M": "all_sites",
-    "breaks": "in_force",
+    "breaks": "revokes",
     "well_behaved_scope": "document",
     "independence": "first_moments",
     "rho_y": "measured",
@@ -141,8 +176,18 @@ class End:
     kind: str = "never"
     anchor: Anchor | None = None
     id: str | None = None
+    pairs: list[str] | None = None       # a partial end: only for pairs of these relations or sets
+    when: dict[str, str] | None = None   # a partial end that applies only under these conventions
 
     def __post_init__(self) -> None:
+        if self.pairs is not None:
+            if self.kind not in ("revoked_at", "until"):
+                raise ValueError(f"pairs only goes with revoked_at or until, not {self.kind}")
+            if not self.pairs or not all(isinstance(r, str) and r for r in self.pairs):
+                raise ValueError("pairs must be a non-empty list of relation or relation-set names")
+            self.pairs = list(self.pairs)
+        if self.when is not None and self.pairs is None:
+            raise ValueError("`when` on an end is only for a partial end (one with pairs)")
         if self.kind not in END_KINDS:
             raise ValueError(f"end kind {self.kind!r} is not one of {END_KINDS}")
         if self.kind in ("revoked_at", "until") and self.anchor is None:
@@ -156,6 +201,10 @@ class End:
             d["anchor"] = self.anchor.to_dict()
         if self.id is not None:
             d["id"] = self.id
+        if self.pairs is not None:
+            d["pairs"] = list(self.pairs)
+        if self.when is not None:
+            d["when"] = dict(self.when)
         if position is not None:
             d["position"] = position
         return d
@@ -163,7 +212,9 @@ class End:
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "End":
         a = d.get("anchor")
-        return cls(d.get("kind", "never"), Anchor.from_dict(a) if a else None, d.get("id"))
+        fp = d.get("pairs")
+        return cls(d.get("kind", "never"), Anchor.from_dict(a) if a else None, d.get("id"),
+                   list(fp) if fp is not None else None, d.get("when"))
 
 
 @dataclass
@@ -206,6 +257,7 @@ class Assumption:
     statement: str = ""
     ends: End = field(default_factory=End)
     conditional_ends: list[ConditionalEnd] = field(default_factory=list)
+    partial_ends: list[End] = field(default_factory=list)    # revocations for some pairs only
     checks: dict[str, Any] = field(default_factory=dict)     # structural / derived / sensitivity
     justifies: list[str] = field(default_factory=list)
     expect: dict[str, str] = field(default_factory=dict)     # scenario -> holds | violated
@@ -216,12 +268,19 @@ class Assumption:
     status: str = "active"
     reason: str | None = None
     excluded: bool = False       # never in force (for example inside a do-not-edit block)
+    provisional: str | None = None   # why this entry stands only until the user rules or writes more
 
     def __post_init__(self) -> None:
         if self.kind not in ASSUMPTION_KINDS:
             raise ValueError(f"assumption {self.id}: kind {self.kind!r} not in {ASSUMPTION_KINDS}")
         if self.status not in STATUSES:
             raise ValueError(f"assumption {self.id}: status {self.status!r} not in {STATUSES}")
+        if self.ends.pairs is not None:
+            raise ValueError(f"assumption {self.id}: `ends` is for the whole domain; use partial_ends "
+                             "for an end restricted to pairs")
+        for pe in self.partial_ends:
+            if pe.pairs is None or pe.kind not in ("revoked_at", "until"):
+                raise ValueError(f"assumption {self.id}: a partial end is revoked_at or until with `pairs`")
         for sc, v in self.expect.items():
             if v not in ("holds", "violated"):
                 raise ValueError(f"assumption {self.id}: expect[{sc}] must be holds or violated")
@@ -241,13 +300,15 @@ class Assumption:
             "assumption_kind": self.kind,
             "statement": self.statement,
             "start": self.anchor.pos,
-            "ends": self.ends.to_dict(_finite(plan.end_position(self))),
+            "ends": plan.effective_end(self).to_dict(_finite(plan.end_position(self))),
             "conditional_ends": [c.to_dict() for c in self.conditional_ends],
+            "partial_ends": [e.to_dict(e.anchor.pos) for e in plan.active_partial_ends(self)],
             "checks": jsonable(self.checks),
             "justifies": list(self.justifies),
             "expect": dict(self.expect),
             "structural": jsonable(self.structural),
             "excluded": self.excluded,
+            "provisional": self.provisional,
         })
         return d
 
@@ -261,6 +322,7 @@ class Assumption:
             statement=d.get("statement", "") or "",
             ends=End.from_dict(d["ends"]) if d.get("ends") else End(),
             conditional_ends=[ConditionalEnd.from_dict(c) for c in d.get("conditional_ends", [])],
+            partial_ends=[End.from_dict(e) for e in d.get("partial_ends", [])],
             checks=dict(d.get("checks") or {}),
             justifies=list(d.get("justifies") or []),
             expect=dict(d.get("expect") or {}),
@@ -271,6 +333,7 @@ class Assumption:
             status=d.get("status", "active"),
             reason=d.get("reason"),
             excluded=bool(d.get("excluded", False)),
+            provisional=d.get("provisional"),
         )
 
 
@@ -370,14 +433,15 @@ class Scenario:
     replicates: int | None = None                            # simulation only (defaults to 1)
     description: str = ""
     spec: dict[str, Any] | None = None                       # pedigree and path_model only
+    generation_origin: dict[str, int] | None = None          # simulation only (defaults to generation 0)
 
     def __post_init__(self) -> None:
         if self.kind not in SCENARIO_KINDS:
             raise ValueError(f"scenario {self.name}: kind {self.kind!r} not in {SCENARIO_KINDS}")
         if self.kind in EXACT_SCENARIO_KINDS:
-            if self.profiles or self.replicates is not None:
+            if self.profiles or self.replicates is not None or self.generation_origin is not None:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} is exact and takes no "
-                                 "profiles or replicates")
+                                 "profiles, replicates or generation_origin")
             if self.spec is None:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} needs a spec")
         else:
@@ -385,6 +449,13 @@ class Scenario:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} takes profiles, not a spec")
             if self.replicates is None:
                 self.replicates = 1
+            go = self.generation_origin if self.generation_origin is not None else {"generation": 0}
+            if not isinstance(go, Mapping) or len(go) != 1 or next(iter(go)) not in ("phase", "generation") \
+                    or isinstance(next(iter(go.values())), bool) \
+                    or not isinstance(next(iter(go.values())), int) or next(iter(go.values())) < 0:
+                raise ValueError(f"scenario {self.name}: generation_origin is {{phase: k}} or "
+                                 f"{{generation: g}} with a non-negative integer, got {go!r}")
+            self.generation_origin = dict(go)
 
     @property
     def exact(self) -> bool:
@@ -402,7 +473,8 @@ class Scenario:
         if self.exact:
             d: dict[str, Any] = {"kind": self.kind, "spec": jsonable(self.spec)}
         else:
-            d = {"kind": self.kind, "profiles": jsonable(self.profiles), "replicates": self.replicates}
+            d = {"kind": self.kind, "profiles": jsonable(self.profiles), "replicates": self.replicates,
+                 "generation_origin": dict(self.generation_origin)}
         if self.description:
             d["description"] = self.description
         return d
@@ -411,7 +483,7 @@ class Scenario:
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> "Scenario":
         kind = d.get("kind", "simulation")
         if kind in EXACT_SCENARIO_KINDS:
-            bad = [k for k in ("profiles", "replicates") if k in d]
+            bad = [k for k in ("profiles", "replicates", "generation_origin") if k in d]
             if bad:
                 raise ValueError(f"scenario {name}: kind {kind!r} must not have {bad}")
             return cls(name, kind, description=d.get("description", ""),
@@ -419,7 +491,7 @@ class Scenario:
         if "spec" in d:
             raise ValueError(f"scenario {name}: kind {kind!r} must not have 'spec'")
         return cls(name, kind, dict(d.get("profiles") or {}), d.get("replicates", 1),
-                   d.get("description", ""))
+                   d.get("description", ""), generation_origin=d.get("generation_origin"))
 
 
 @dataclass
@@ -431,15 +503,19 @@ class Symbol:
     indices: dict[str, str] = field(default_factory=dict)
     bindings: dict[str, Any] = field(default_factory=dict)
     on: dict[str, Any] = field(default_factory=dict)
+    size_of: str | None = None       # an index type, for a symbol that is the size of that index set
 
     def to_dict(self) -> dict[str, Any]:
-        return {"id": self.id, "tex": self.tex, "indices": dict(self.indices),
-                "bindings": jsonable(self.bindings), "on": jsonable(self.on)}
+        d = {"id": self.id, "tex": self.tex, "indices": dict(self.indices),
+             "bindings": jsonable(self.bindings), "on": jsonable(self.on)}
+        if self.size_of is not None:
+            d["size_of"] = self.size_of
+        return d
 
     @classmethod
     def from_dict(cls, d: Mapping[str, Any]) -> "Symbol":
         return cls(_req(d, "id", "symbol"), _req(d, "tex", "symbol"), dict(d.get("indices") or {}),
-                   dict(d.get("bindings") or {}), dict(d.get("on") or {}))
+                   dict(d.get("bindings") or {}), dict(d.get("on") or {}), d.get("size_of"))
 
 
 @dataclass
@@ -480,7 +556,7 @@ class Plan:
             if it.scope_as_of is not None:
                 yield it.scope_as_of
         for a in self.assumptions:
-            for e in [a.ends, *(c.ends for c in a.conditional_ends)]:
+            for e in [a.ends, *(c.ends for c in a.conditional_ends), *a.partial_ends]:
                 if e.anchor is not None:
                     yield e.anchor
 
@@ -520,6 +596,31 @@ class Plan:
             raise ValueError(f"assumption {a.id}: end position is unresolved")
         return pos
 
+    def active_partial_ends(self, a: Assumption) -> list[End]:
+        """The partial ends of `a` that apply under this plan's conventions."""
+        return [e for e in a.partial_ends
+                if all(self.convention(k) == v for k, v in (e.when or {}).items())]
+
+    def expand_pairs(self, names: Sequence[str]) -> list[str]:
+        """Relation names for a list of relation or relation-set names (sets are expanded from
+        `relation_sets`), without repeats, in order."""
+        out: list[str] = []
+        for n in names:
+            for r in self.relation_sets.get(n, [n]):
+                if r not in out:
+                    out.append(r)
+        return out
+
+    def except_pairs(self, a: Assumption, pos: float) -> list[str]:
+        """The relations for which `a`, in force at `pos`, has been revoked by partial ends located
+        before `pos`: their union, set names expanded. Empty means in force for all pairs; a claim
+        about pairs of a listed relation does not rest on `a`. The domain only shrinks."""
+        names: list[str] = []
+        for e in self.active_partial_ends(a):
+            if e.anchor is not None and e.anchor.pos is not None and pos > e.anchor.pos:
+                names.extend(e.pairs)
+        return self.expand_pairs(names)
+
     def interval(self, a: Assumption) -> tuple[float, float]:
         if a.start is None:
             raise ValueError(f"assumption {a.id}: start position is unresolved")
@@ -555,7 +656,9 @@ class Plan:
             lo, hi = self.interval(a)
             e = self.effective_end(a)
             rows.append({"id": a.id, "kind": a.kind, "start": lo, "end": _finite(hi),
-                         "end_kind": e.kind, "excluded": a.excluded})
+                         "end_kind": e.kind, "excluded": a.excluded,
+                         "partial_ends": [{"pairs": self.expand_pairs(pe.pairs), "from": pe.anchor.pos}
+                                          for pe in self.active_partial_ends(a)]})
         return rows
 
     # ---- validation ---------------------------------------------------------------------
@@ -594,6 +697,10 @@ class Plan:
                     lo, hi = self.interval(a)
                     if hi <= lo:
                         errs.append(f"{a.id}: ends at {hi} which is not after its start {lo}")
+                    for pe in a.partial_ends:
+                        if pe.anchor.pos <= lo:
+                            errs.append(f"{a.id}: its partial end is at {pe.anchor.pos}, not after its "
+                                        f"start {lo}")
             except (ValueError, KeyError) as e:  # unresolved positions
                 errs.append(str(e))
         return errs
@@ -605,7 +712,9 @@ class Plan:
         rows = []
         for it in [*self.assumptions, *self.claims]:
             d = it._item_dict(self)
-            d["in_force"] = [{"id": a.id, "status": a.status} for a in self.in_force_for(it)]
+            pos = self.position_of(it)
+            d["in_force"] = [{"id": a.id, "status": a.status, "except_pairs": self.except_pairs(a, pos)}
+                             for a in self.in_force_for(it)]
             rows.append(d)
         order = {id(r): i for i, r in enumerate(rows)}
         return sorted(rows, key=lambda r: (r["position"], order[id(r)]))
@@ -618,7 +727,7 @@ class Plan:
             "schema": PLAN_SCHEMA,
             "document": jsonable(self.document),
             "conventions": {**DEFAULT_CONVENTIONS, **jsonable(self.conventions)},
-            "tolerance": jsonable(self.tolerance),
+            "tolerance": {**DEFAULT_TOLERANCE, **jsonable(self.tolerance)},
             "relation_sets": jsonable(self.relation_sets),
             "symbols": [s.to_dict() for s in self.symbols],
             "scenarios": {n: s.to_dict() for n, s in self.scenarios.items()},

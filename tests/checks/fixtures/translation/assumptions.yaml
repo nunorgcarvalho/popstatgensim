@@ -1,0 +1,209 @@
+# Fixture translation of the assumption and approximation boxes of relative_covariance.tex (psgw f0d1518).
+# Structural predicates are the ones of psgw_v2_structural_predicates.json; ends are the document's own.
+
+- box: Additive-phenotype
+  checks:
+    structural: {named: trait.is_additive_phenotype}
+    path_model: assumed
+- box: GE-indep-within
+  checks:
+    structural: {named: trait.env_independent_of_genetics}
+- box: GE-indep-across
+  expect: {am_from_rm: violated}
+  partial_ends:
+  - revoked_at: {quote: 'which breaks \assumptionid{GE-indep-across} and \assumptionid{GE-joint-indep-across}'}
+    pairs: [mates]
+    when: {breaks: revokes}
+  checks:
+    structural:
+    - pairs: all
+      predicate: {named: trait.env_independent_of_genetics}
+    - pairs: [mates]
+      predicate:
+        named: mating.no_assortment
+        args: {phase: all}
+    derived:
+    - lhs: {expr: 'corr(g[i], e[j]; pairs=mates+close_family+unrelated)'}
+      rhs: {expr: '0'}
+      tolerance: {abs: 0.01}
+- box: Env-indep
+  expect: {am_from_rm: violated}
+  partial_ends:
+  - revoked_at: {quote: 'breaking \assumptionid{Env-indep}'}
+    pairs: [mates]
+    when: {breaks: revokes}
+  checks:
+    structural:
+    - pairs: all
+      predicate: {named: trait.environment_independent}
+    - pairs: [mates]
+      predicate:
+        named: mating.no_assortment
+        args: {phase: all}
+    derived:
+    - lhs: {expr: 'corr(e[i], e[j]; pairs=mates+close_family+unrelated)'}
+      rhs: {expr: '0'}
+      tolerance: {abs: 0.01}
+- box: Biallelic
+  checks:
+    structural: {capability: multiallelic}
+- box: Additivity
+  checks:
+    structural: {named: trait.genetic_value_additive}
+- box: Linearity
+  checks:
+    structural: {named: trait.linear_in_genotype}
+- box: Effects-env-constant
+  checks:
+    structural: {named: trait.no_gxe}
+- box: Effects-first-moment-zero
+  checks:
+    structural: {named: effects.symmetric}
+- box: Discrete-generations
+  checks:
+    structural: {capability: overlapping_generations}
+- box: No-mating-loops
+  checks:
+    structural:
+      named: mating.no_cycles
+      args: {phase: all}
+- box: Constant-freq
+  checks:
+    structural:
+      all:
+      - {capability: mutation}
+      - named: mating.no_selection
+        args: {phase: all}
+      - named: structure.no_migration_between_differing_demes
+        args: {phase: all}
+- box: No-mutation
+  ends: {replaced_by: No-recent-mutation}
+  checks:
+    structural: {capability: mutation}
+- box: Segregation
+  checks:
+    structural:
+      all:
+      - {capability: ploidy, equals: 2}
+      - {capability: meiotic_drive}
+      - {capability: mutation}
+- box: Independent-assortment
+  checks:
+    structural: {named: genome.is_unlinked}
+- box: No-recent-mutation
+  checks:
+    structural: {capability: mutation}
+- box: Outbred-founders
+  checks:
+    structural:
+      named: founders.alleles_not_ibd
+      args: {t_B: 0}
+- box: Unrelated-mates
+  conditional_ends:
+  - when: {well_behaved_scope: section}
+    ends:
+      until: {section_end: 'sec:base-model'}
+  checks:
+    derived:
+    - lhs: {expr: fraction(Theta > 0; pairs=mates)}
+      rhs: {expr: '0'}
+      tolerance: {abs: 0.01}
+- box: Max-MRCAs
+  conditional_ends:
+  - when: {well_behaved_scope: section}
+    ends:
+      until: {section_end: 'sec:base-model'}
+- box: Constant-fitness
+  checks:
+    structural: {phase: all, path: mating.offspring.fertility, is_null: true}
+- box: Random-mating
+  justifies: [Random-mates-unrelated]
+  expect: {am_from_rm: violated}
+  ends:
+    revoked_at: {quote: 'We now explicitly revoke the \assumptionid{Random-mating} assumption.'}
+  checks:
+    structural:
+      named: mating.is_random
+      args: {phase: all}
+    path_model: {path: mating.copath, is_null: true}
+- box: Large-Ne
+  justifies: [Random-mates-unrelated]
+  checks:
+    sensitivity:
+      parameter:
+        population.founders.n: [250, 500, 1000, 2000, 5000, 20000]
+      driver: 1/(2*N_e)
+      replicates: 20
+      targets: [Random-mates-unrelated.derived, 'eq:var-x']
+- box: Random-mates-unrelated
+  checks:
+    derived:
+    - lhs: {expr: mean(x_m * x_p; by=site)}
+      rhs: {expr: '0'}
+      tolerance: {rel: 0.01, of: p*q}
+      error_scale: p*q/(2*N_e)
+      aggregate: mean
+- box: GE-joint-indep-within
+  checks:
+    structural: {named: trait.env_independent_of_genetics}
+- box: GE-joint-indep-across
+  expect: {am_from_rm: violated}
+  partial_ends:
+  - revoked_at: {quote: 'which breaks \assumptionid{GE-indep-across} and \assumptionid{GE-joint-indep-across}'}
+    pairs: [mates]
+    when: {breaks: revokes}
+  checks:
+    structural:
+    - pairs: all
+      predicate: {named: trait.env_independent_of_genetics}
+    - pairs: [mates]
+      predicate:
+        named: mating.no_assortment
+        args: {phase: all}
+    derived:
+    - lhs: {expr: 'corr(g[i], e[j]; pairs=mates+close_family+unrelated)'}
+      rhs: {expr: '0'}
+      tolerance: {abs: 0.01}
+- box: Effects-second-moment-var-constant
+  checks:
+    structural: {named: effects.frequency_form}
+- box: Effects-second-moment-covar
+  checks:
+    structural: {named: effects.independent_across_sites}
+- box: Effects-genotype-independence
+  ends:
+    revoked_at: {quote: 'We now explicitly revoke the \assumptionid{Random-mating} assumption.'}
+  provisional: its related text says no assortative mating, so it is revoked with Random-mating until section
+    3 states what holds under assortative mating
+  checks:
+    structural:
+      all:
+      - {named: effects.from_reference_frequency}
+      - named: mating.no_assortment
+        args: {phase: all}
+      - named: mating.no_selection
+        args: {phase: all}
+- box: Effects-alpha-minus-one
+  checks:
+    structural:
+      named: effects.frequency_form
+      args: {alpha: -1}
+- {box: Many-variants}
+- {box: Kinship-screened}
+- {box: Degree-screened}
+- box: Primary-AM
+  checks:
+    structural:
+      all:
+      - named: mating.is_primary_am
+        args: {phase: last}
+      - {named: mating.assortment_constant}
+- box: No-convergence
+  checks:
+    structural: {capability: values_change_after_birth}
+- implicit: Two-variants
+  quote: 'For clarity, we temporarily assume there are only two variants in the genome.'
+  statement: 'The genome has only two variants (temporary, section 3.1).'
+  ends: {until: {quote: 'We also generalize from two variants to $M$ variants'}}
+- implicit: I5
+  quote: 'any other correlations between mates'' values emerge from their association with the phenotype'

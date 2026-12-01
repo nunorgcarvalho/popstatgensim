@@ -1,0 +1,96 @@
+# Symbol table of the fixture translation: the entries of psgw_symbols.yaml under `symbols:`, the
+# index literals as a mapping (a `literals` block, passed to SymbolTable), and per-tool bindings
+# for the symbols of the fixture claims. `M` is the size of the set of sites (`size_of`).
+literals: {origin: [m, p], individual: [m, p, o]}
+symbols:
+  # Symbol table for the LaTeX front-end tests: the symbols of relative_covariance.tex that the
+  # fixture results (psgw_results.yaml) use, written in the document's own LaTeX with its macros
+  # unexpanded. Only `tex`, `id`, `indices` and `size_of` matter to the parser; the real table,
+  # with per-tool bindings, is task W1's `verification/symbols.yaml`. Ids follow the shared
+  # vocabulary of section 1.3 of docs/architecture/integration_design.md where it names one.
+
+  # individual values
+  - {tex: 'y_{i}', id: y, indices: {i: individual}}
+  - {tex: 'g_{i}', id: g, indices: {i: individual}}
+  - {tex: 'e_{i}', id: e, indices: {i: individual}}
+  - {tex: 'g^{\perp}_{i}', id: g_perp, indices: {i: individual}}
+  - {tex: 'f_{i}', id: f, indices: {i: individual}}
+  - {tex: '\widehat{f}_{i}', id: f_hat, indices: {i: individual}}
+  - {tex: 't_{i}', id: t_birth, indices: {i: individual}}
+  - {tex: 't', id: t}
+
+  # genotypes and alleles
+  - {tex: 'G_{ik}', id: G, indices: {i: individual, k: site}}
+  - {tex: 'G^{(u)}_{ik}', id: G_allele, indices: {u: origin, i: individual, k: site}}
+  - {tex: 'x_{ik}', id: x, indices: {i: individual, k: site}}
+  - {tex: 'x^{(u)}_{ik}', id: x_allele, indices: {u: origin, i: individual, k: site}}
+  - {tex: '\tilde{x}_{ik}', id: x_std, indices: {i: individual, k: site}}
+  - {tex: '\tilde{x}^{(u)}_{ik}', id: x_allele_std, indices: {u: origin, i: individual, k: site}}
+  - {tex: '\mathring{x}^{(u)}_{ik}', id: x_founder, indices: {u: origin, i: individual, k: site}}
+  - {tex: 'x^{\perp}_{ik}', id: x_perp, indices: {i: individual, k: site}}
+  - {tex: 'x^{\perp(u)}_{ik}', id: x_perp_allele, indices: {u: origin, i: individual, k: site}}
+  - {tex: 'x^{\perp\,(t)}_{ik}', id: x_perp, indices: {t: generation, i: individual, k: site}}
+  - {tex: 'x^{\perp(u)\,(t)}_{ik}', id: x_perp_allele,
+     indices: {u: origin, t: generation, i: individual, k: site}}
+  - {tex: '\mathring{x}^{\perp(u)}_{ik}', id: x_perp_founder,
+     indices: {u: origin, i: individual, k: site}}
+  - {tex: 'T^{(u)}_{ik}', id: T, indices: {u: origin, i: individual, k: site}}
+  - {tex: 'f_{ik}', id: f_site, indices: {i: individual, k: site}}
+
+  # site parameters
+  - {tex: 'p_{k}', id: p, indices: {k: site}}
+  - {tex: 'q_{k}', id: q, indices: {k: site}}
+  - {tex: '\beta_{k}', id: beta, indices: {k: site}, psgs: beta, pathmgr: {symbol: beta_k}}
+  - {tex: '\tilde{\beta}_{k}', id: beta_std, indices: {k: site}}
+  - {tex: '\gamma^{(t)}_{k}', id: gamma, indices: {t: generation, k: site}}
+  - {tex: 'D^{(t)}_{kl}', id: D_gametic, indices: {t: generation, k: site, l: site}}
+  - {tex: 'D^{(t)}_{k/l}', id: D_nongametic, indices: {t: generation, k: site, l: site}}
+  - {tex: 'M', id: M, size_of: site}
+
+  # pairs
+  - {tex: '\Theta_{ij}', id: Theta, indices: {i: individual, j: individual}}
+  - tex: ['\Theta^{(uv)}_{ijk}', '\IBD(x^{(u)}_{ik}, x^{(v)}_{jk})']
+    id: Theta_uv
+    indices: {u: origin, v: origin, i: individual, j: individual, k: site}
+  - {tex: '\widehat\Theta_{ij}', id: Theta_hat, indices: {i: individual, j: individual}}
+  - {tex: '\widehat\Theta^{(uv)}_{ij}', id: Theta_uv_hat,
+     indices: {u: origin, v: origin, i: individual, j: individual}}
+  - {tex: '\pi_{ij}', id: pi, indices: {i: individual, j: individual}}
+  - {tex: '\widehat\pi_{ij}', id: pi_hat, indices: {i: individual, j: individual}}
+  - {tex: 'A_{ij}', id: A, indices: {i: individual, j: individual}}
+  - {tex: '\ddeg_{ij}', id: d_deg, indices: {i: individual, j: individual}}
+  - {tex: '\dlin_{ij}', id: d_lin, indices: {i: individual, j: individual}}
+  - {tex: '\IBS(G^{(u)}_{ik}, G^{(v)}_{jk})', id: IBS,
+     indices: {u: origin, v: origin, i: individual, j: individual, k: site}}
+  - {tex: '|\mathcal{M}|', id: n_mating_pool}
+
+  # population and trait parameters
+  - {tex: 'N_e', id: N_e, psgs: N_e}
+  - {tex: 'V_A', id: V_A}
+  - {tex: '\VAt', id: V_A, indices: {t: generation}, psgs: 'var(g)', pathmgr: {symbol: V_A, generation: t}}
+  - {tex: '\VAo', id: V_A0}
+  - {tex: 'V_E', id: V_E}
+  - {tex: 'V_Y', id: V_Y}
+  - {tex: '\VYt', id: V_Y, indices: {t: generation}}
+  - {tex: '\VYo', id: V_Y0}
+  - {tex: '\hsqt', id: h2, indices: {t: generation}}
+  - {tex: '\hsqo', id: h2_0}
+  - {tex: '\rho_y', id: rho_y, psgs: 'corr(y[i], y[j]; pairs=mates)', spec: 'population.schedule[-1].mating.assortment.r'}
+  - {tex: '\rhogt', id: rho_g, indices: {t: generation}}
+  - {tex: '\rhogo', id: rho_g0}
+  - {tex: '\varbeta', id: sigma2_beta}
+  - {tex: '\alpha', id: alpha}
+  - {tex: '\kappa', id: kappa}
+  - {tex: '\bar{\ell}', id: mean_ld_score}
+
+  # information conditioned on
+  - {tex: '\Iinfo_{ij}', id: I_info, indices: {i: individual, j: individual}}
+  - {tex: '\bX', id: X_matrix}
+  - {tex: '\bbeta', id: beta_vector}
+  - {tex: '\Pinfo', id: P_info}
+  - {tex: '\Tinfo', id: T_info}
+
+  # Index literals: letters that stand for a fixed value of an index type rather than a
+  # placeholder (passed to SymbolTable as `literals`): the parents of origin m and p, and the
+  # members of a mating triple (m, p, and their offspring o).
+

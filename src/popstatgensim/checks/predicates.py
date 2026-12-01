@@ -58,7 +58,7 @@ from ..core.capability import capabilities
 from ..study.spec import effective_phases
 from .core.records import Verdict
 
-__all__ = ["Outcome", "PredicateError", "evaluate", "holds", "named", "named_predicates",
+__all__ = ["Outcome", "PredicateError", "evaluate", "evaluate_plain", "holds", "named", "named_predicates",
            "study_view", "phase_views", "CAPABILITY_RULES"]
 
 
@@ -276,6 +276,27 @@ def named_predicates() -> list[str]:
 def evaluate(predicate: Mapping, spec: Mapping) -> Outcome:
     """Evaluate a predicate (plain data, see the module notes) on a complete spec."""
     return _eval(predicate, study_view(spec), "", {}, top=True)
+
+
+def evaluate_plain(predicate: Mapping, spec: Mapping) -> Outcome:
+    """Evaluate path predicates and combinators on a spec **as it is**, without the study view.
+
+    For a spec that is not a study spec (the path-model spec of design section 7). Only the
+    leaf ``path`` and ``every``/``some`` predicates and ``all``/``any``/``not`` make sense here;
+    ``phase``, ``capability`` and ``named`` predicates read a study spec and are not available.
+    """
+    for key in ("phase", "named"):
+        if _mentions(predicate, key):
+            raise PredicateError(f"a {key!r} predicate reads a study spec; use `evaluate` for one")
+    return _eval(predicate, spec, "", {})
+
+
+def _mentions(pred: Any, key: str) -> bool:
+    if isinstance(pred, Mapping):
+        return key in pred or any(_mentions(v, key) for v in pred.values())
+    if isinstance(pred, (list, tuple)):
+        return any(_mentions(v, key) for v in pred)
+    return False
 
 
 def holds(predicate: Mapping, spec: Mapping) -> bool:
