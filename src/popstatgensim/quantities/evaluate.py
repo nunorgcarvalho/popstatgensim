@@ -45,7 +45,7 @@ from .statistics import check_arity, compute, output_labels
 from .units import individual_units, pair_units
 from .variables import SITE_UNITS, VARIABLES, is_data_name, resolve_individual
 
-__all__ = ["evaluate", "measure", "needs", "values"]
+__all__ = ["evaluate", "measure", "needs", "reads", "values"]
 
 _PASS_THROUGH = ("trait", "base_generation")
 
@@ -519,3 +519,34 @@ def needs(request) -> set[str]:
     if q.get("sites") in ("causal", "noncausal"):
         out.add("effects")
     return out
+
+
+def reads(request) -> dict[str, Any]:
+    """What a request reads, for the retention of a dense store (integration design, section 2.3).
+
+    Returns ``{"needs": set, "genomes": bool, "parents": bool, "traits": bool}``:
+
+    * ``needs`` is `needs` (the variables' and functions' declarations);
+    * ``genomes``: it reads the alleles (``genotypes``, ``haplotypes``), the transmission records
+      or the origins of the individuals of its generations, so a dense store has to keep them;
+    * ``parents``: it also reads the same of their parents' generation, because a variable
+      declares ``parents=True``, a function declares ``parents=True`` or a variable is read at a
+      parent or origin role (``x[mother]``);
+    * ``traits``: it reads trait values or effects.
+    """
+    _, q, _ = _normalize(request)
+    need = needs(request)
+    parents = False
+    if q["stat"] in FUNCTIONS:
+        parents = FUNCTIONS[q["stat"]].parents
+    else:
+        for text in [*q["args"], *(q[k] for k in ("where", "by") if k in q)]:
+            for r in Expr(text).refs:
+                v = origins.lookup(r.name)
+                if v is not None and v.parents:
+                    parents = True
+                if any(c in PARENT_ROLES or c in ORIGIN_ROLES for p in role_paths(r.role) for c in p):
+                    parents = True
+    genomes = bool(need & {"genotypes", "haplotypes", "transmission", "origin"})
+    return {"needs": need, "genomes": genomes, "parents": parents and genomes,
+            "traits": bool(need & {"values", "effects"})}

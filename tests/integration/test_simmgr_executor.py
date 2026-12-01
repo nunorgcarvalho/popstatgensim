@@ -60,7 +60,7 @@ def test_the_sheet_has_one_set_per_study_digest_and_keeps_the_roles(slice_files)
     assert [s["name"] for s in sheet["sets"]] == [s["digest"] for s in req["studies"]]
     assert sheet["base"] == req["studies"][0]["spec"]
     for st, s in zip(sheet["sets"], req["studies"]):
-        assert st["override"] == {k: s["spec"][k] for k in ("population", "draws", "cohorts", "records",
+        assert st["override"] == {k: s["spec"][k] for k in ("population", "draws", "redraw", "cohorts", "records",
                                                             "measurements")}
         assert all(r["scenario"] in st["description"] for r in s["roles"])
     assert any("sweep" in st["description"] for st in sheet["sets"])
