@@ -698,3 +698,14 @@ def test_the_generations_option_asks_only_for_the_generations_judged():
     ons = {qformat(q): on for _, q, on in next(ck for ck, _ in eng.claim_runs).requests()}
     assert ons["var(x_perp; by=site)"] == {"generation": [3]}
     assert ons["each(p * q; over=sites)"] == {"generation": [2, 3]}
+
+
+def test_the_text_route_leaves_site_slots_unnamed_inside_a_site_sum_and_beside_named_indices():
+    # sum_over(k, beta**2; over=site): a bare site symbol inside the sum is at the sum's index
+    lw = low(S("V_A"), ssum("k", ex.Op("pow", (S("beta"), num(2)))), {})
+    assert texts(lw) == ["sum(beta ** 2; over=sites)"]
+    # D[t=t+1] with `for: {t, k}`: the site slot it does not name is the claim's site letter
+    lw = low(S("D", t="t+1"), mul(S("p", k="k"), S("q", k="k")), {"t": "generations", "k": "sites"})
+    leaves = list(lw.leaves.values())
+    assert qformat(leaves[0].request) == "each(D_nongametic; over=sites)"
+    assert leaves[0].dims == {"generation": "t", "site": "k"} and leaves[0].shift == {"t": 1}

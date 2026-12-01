@@ -870,34 +870,17 @@ def cond_tex(rhs_tex="V_A A_{ij}"):
                COV_DISPLAY.replace("V_A A_{ij}", rhs_tex) + "We define the centered phenotype:")
 
 
-def test_a_conditional_claim_factors_into_scalars_times_one_unit_level_expression():
-    t = conditional("V_A A_{ij}")
-    d = compile_plan(t, cond_tex(), **EVAL)
-    c = items(d)["cov-grm"]
-    assert ex.to_text(ex.from_json(c["options"]["regressor"])) == "A[i=i, j=j]" or c["options"]["regressor"]["name"] == "A"
-    assert c["options"]["regressor"]["type"] == "sym" and c["options"]["regressor"]["name"] == "A"
-    assert c["options"]["scale"]["name"] == "V_A"
-    assert c["lhs"]["type"] == "stat" and c["lhs"]["stat"] == "mean" and len(c["lhs"]["given"]) == 1
+def test_the_compile_step_stores_no_regressor_or_scale_of_its_own():
+    """Design 5.8, one implementation: the engine's lowering decides regressor and scale; compile
+    writes neither (the lhs keeps its given)."""
+    for rhs in ("V_A A_{ij}", "V_A", "V_A (g_i + e_i)", "V_A g_i g_j"):
+        c = items(compile_plan(conditional(rhs), cond_tex(rhs), **EVAL))["cov-grm"]
+        assert "regressor" not in c["options"] and "scale" not in c["options"]
+        assert c["lhs"]["type"] == "stat" and c["lhs"]["stat"] == "mean" and len(c["lhs"]["given"]) == 1
 
 
-def test_a_scalar_right_side_has_no_regressor():
-    c = items(compile_plan(conditional("V_A"), cond_tex("V_A"), **EVAL))["cov-grm"]
-    assert c["options"]["regressor"] is None and c["options"]["scale"]["name"] == "V_A"
-
-
-def test_a_sum_is_one_unit_level_factor():
-    t = conditional("V_A (g_i + e_i)")
-    c = items(compile_plan(t, cond_tex("V_A (g_i + e_i)"), **EVAL))["cov-grm"]
-    assert c["options"]["regressor"]["type"] == "op" and c["options"]["regressor"]["op"] == "add"
-
-
-def test_two_unit_level_factors_need_an_explicit_regressor():
+def test_an_entrys_own_regressor_is_parsed_bound_and_kept():
     t = conditional("V_A g_i g_j")
-    msg = " | ".join(f.message for f in sync(t, cond_tex("V_A g_i g_j")).of_kind("bad_entry"))
-    assert "must factor into scalar quantities times one unit-level expression" in msg
-    assert "2 unit-level factors" in msg and "give an explicit `regressor:`" in msg
-    with pytest.raises(CompileError):
-        compile_plan(t, cond_tex("V_A g_i g_j"), **EVAL)
     t.claims[-1]["regressor"] = "g_i g_j"
     d = compile_plan(t, cond_tex("V_A g_i g_j"), **EVAL)
     assert items(d)["cov-grm"]["options"]["regressor"]["op"] == "mul"
@@ -905,6 +888,34 @@ def test_two_unit_level_factors_need_an_explicit_regressor():
     assert not sync(t, cond_tex("V_A g_i g_j")).of_kind("bad_entry")
     t.claims[-1]["regressor"] = "g_i g_k"                                      # an unbound letter
     assert sync(t, cond_tex("V_A g_i g_j")).of_kind("unparsable_equation")
+
+
+def bound(t: Translation) -> Translation:
+    """The conditional claim's symbols bound for psgs (y, the pedigree kinship pi_hat, var(g))."""
+    for e in t.symbols:
+        if e["id"] in ("y", "g", "e"):
+            e["psgs"] = e["id"]
+        elif e["id"] == "A":
+            e["psgs"] = "pi_hat"
+        elif e["id"] == "V_A" and "indices" not in e:
+            e["psgs"] = "var(g)"
+    return t
+
+
+def test_the_compile_step_validates_a_claim_with_the_engines_lowering():
+    """A claim the lowering refuses with `error` is an `unlowerable_claim` (the same message the
+    engine would report); compile without the lowering passed in does not look."""
+    t = bound(conditional("V_A A_{ij}"))
+    t.claims[-1]["for"] = {"(i, j)": "full_siblings"}       # pedigree kinship constant in one relation
+    t.claims[-1]["methods"] = ["simulation"]
+    with pytest.raises(CompileError) as e:
+        compile_plan(t, cond_tex(), **EVAL)
+    (f,) = e.value.report.of_kind("unlowerable_claim")
+    assert f.severity == "error" and f.subject == "claim cov-grm" and "constant over" in f.message
+    plain = {k: v for k, v in EVAL.items() if k != "lower"}
+    compile_plan(t, cond_tex(), **plain)
+    t.claims[-1]["for"] = {"(i, j)": "close_family"}        # pooled over a relation set: lowered
+    compile_plan(bound(t), cond_tex(), **EVAL)
 
 
 # -- symbol keys: kind, ref, status, define; assumption decided_by ----------------------------------

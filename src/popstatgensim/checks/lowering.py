@@ -1093,8 +1093,8 @@ def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
     level = options.get("replicate_level") or "population"
     if options.get("over") == "sites":
         lw.sites_are_units = True
-    lhs = write_out_origins(lhs)
-    rhs = write_out_origins(rhs)
+    lhs = fill_site_slots(write_out_origins(lhs), lw)
+    rhs = fill_site_slots(write_out_origins(rhs), lw)
     lw._individual_letters(lhs)                 # every individual letter is bound (refused first)
     lw._individual_letters(rhs)
     # sites are the units when an operator's argument involves no individual
@@ -1194,6 +1194,86 @@ def _conditional_lowered(lw: "_Lowerer", c: dict, level: str, relations: tuple) 
                    scale=c["scale"], pooled=c["pooled"], leaves=lw.leaves, level=level,
                    relations=relations, spec_paths=tuple(sorted(lw.ctx.spec_paths)),
                    site_combine=c["site_combine"], pooled_sites=c["pooled_sites"])
+
+
+_UNIT_FOR = ("individuals", "sites", "site", "origins", "origin")
+
+
+def lowered_route(lhs: ex.Node, rhs: ex.Node, for_: Mapping[str, Any], options: Mapping[str, Any],
+                  symbols: Mapping[str, Any]) -> bool:
+    """Whether a claim is lowered by this module (design 5.8): its trees index a symbol by letters,
+    its ``for`` names units, sites or origins, or it has a replicate level. A claim in the plain
+    text route (statistics as written, ``mode: conditional`` with ``pairs``) keeps the engine's own
+    reading."""
+    if (options.get("replicate_level") or "population") != "population":
+        return True
+    if any(str(k).startswith("(") or str(v) in _UNIT_FOR for k, v in (for_ or {}).items()):
+        return True
+    if any(isinstance(n, ex.Sym) and n.indices for side in (lhs, rhs) for n in ex.walk(side)):
+        return True
+    conditional = options.get("mode") == "conditional" or (isinstance(lhs, ex.Stat) and bool(lhs.given))
+    return not conditional and any(has_bare_site_symbol(side, symbols) for side in (lhs, rhs))
+
+
+def lower_claim(plan: Any, claim: Any, spec: Mapping[str, Any] | None = None) -> Lowered | None:
+    """Lower one claim of a `plan.Plan` as the engine does, for the compile step to validate it
+    (design 5.8: one implementation). ``spec`` is a complete spec the claim runs on, for the spec
+    values inlined into unit-level expressions. Returns None for a claim in the plain text route;
+    raises `Refusal`."""
+    from ..population.relations import RELATION_SETS
+
+    def tree(side: Any) -> ex.Node:
+        t = side if isinstance(side, ex.Node) else ex.from_json(side)
+        return plan.substitute_for("psgs", t)
+
+    lhs, rhs = tree(claim.lhs), tree(claim.rhs)
+    symbols = {s.id: s for s in plan.symbols}
+    options = dict(claim.options or {})
+    if not lowered_route(lhs, rhs, claim.for_, options, symbols):
+        return None
+    sets = {k: tuple(v) for k, v in RELATION_SETS.items()}
+    sets.update({k: tuple(v) for k, v in (plan.relation_sets or {}).items()})
+
+    def spec_value(path: str) -> Any:
+        if spec is None:
+            raise KeyError(path)
+        from .engine import get_path, EngineError
+
+        try:
+            return get_path(spec, path)
+        except EngineError as e:
+            raise KeyError(str(e)) from None
+
+    return lower(lhs, rhs, relation=claim.relation, for_=claim.for_, options=options,
+                 symbols=symbols, relation_sets=sets, spec_value=spec_value)
+
+
+def fill_site_slots(node: ex.Node, lw: "_Lowerer", sums: tuple[str, ...] = ()) -> ex.Node:
+    """The site slots a symbol of the plain text route leaves unnamed, filled: inside a sum over
+    sites a bare site symbol is its value at the sum's index (``sum_over(k, beta**2 * D; over=site)``),
+    and a symbol that names some of its indices but not its site (``gamma[t=t-1]``) is at the
+    claim's site letter when ``for`` has exactly one."""
+    if isinstance(node, ex.Sum):
+        inner = (*sums, node.index) if node.over in ("site", None) else sums
+        return ex.Sum(node.index, fill_site_slots(node.body, lw, inner), node.lower, node.upper,
+                      node.excluding, node.over)
+    if isinstance(node, ex.Sym):
+        sym = lw.syms.entry(node)
+        if sym is None or node.name.startswith("__q"):
+            return node
+        given = dict(node.indices)
+        missing = [k for k, t in (sym.indices or {}).items() if t == "site" and k not in given]
+        if not missing or len(missing) > 1:
+            return node
+        site_for = [k for k, t in lw.ctx.types.items() if t == "site"]
+        if sums:
+            letter = sums[-1]
+        elif given and len(site_for) == 1:
+            letter = site_for[0]
+        else:
+            return node
+        return ex.Sym(node.name, (*node.indices, (missing[0], letter)), node.role, node.trait)
+    return _map(node, lambda n: fill_site_slots(n, lw, sums))
 
 
 def _lower_ensemble(lw: _Lowerer, lhs: ex.Node, rhs: ex.Node, level: str, relation: str,

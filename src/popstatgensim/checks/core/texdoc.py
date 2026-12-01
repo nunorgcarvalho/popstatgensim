@@ -681,12 +681,14 @@ def parse_anchor(d: Mapping[str, Any]) -> dict[str, Any]:
 #: and ``possible_scope_event`` are the ones that follow a changing document and need the sync
 #: lock, except the last), then two additions that make a translation unusable (an equation
 #: outside the supported subset, a malformed entry).
-FAIL_KINDS = ("stale_anchor", "changed_equation", "unknown_symbol", "unparsable_equation", "bad_entry")
+FAIL_KINDS = ("stale_anchor", "changed_equation", "unknown_symbol", "unparsable_equation", "bad_entry",
+              "unlowerable_claim")
 WARN_KINDS = ("untranslated_box", "unclassified_display", "changed_statement")
 NOTE_KINDS = ("missing_rests_on", "reordered", "possible_scope_event", "do_not_edit")
 ALL_KINDS = ("stale_anchor", "untranslated_box", "unclassified_display", "changed_equation",
              "changed_statement", "unknown_symbol", "missing_rests_on", "reordered",
-             "possible_scope_event", "do_not_edit", "unparsable_equation", "bad_entry")
+             "possible_scope_event", "do_not_edit", "unparsable_equation", "bad_entry",
+             "unlowerable_claim")
 
 
 @dataclass(frozen=True)

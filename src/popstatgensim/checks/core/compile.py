@@ -1757,42 +1757,61 @@ def _factors(node: Node) -> list[Node]:
 
 
 def _conditional_options(e, subject, loc, rhs: Node, free, literals, slots, table, c, options) -> None:
-    """A conditional claim ``E[a | b] = c`` is judged by regressing ``a`` on the unit-level
-    factor of ``c``: ``c`` must factor into scalar quantities times one unit-level expression,
-    else the entry names the ``regressor`` itself."""
+    """A conditional claim ``E[a | b] = c`` is judged by regressing ``a`` on the unit-level factors
+    of ``c``; the engine's lowering decides them (design 5.8: one implementation, and the compile
+    step stores nothing the engine would recompute). An entry's own ``regressor:`` is the stated
+    escape for a right side the rule does not read as meant: it is parsed and bound here and
+    written to ``options.regressor``, which the lowering honors."""
     given = e.get("regressor")
-    if given is not None:
+    if given is None:
+        return
+    try:
+        if isinstance(given, Mapping) and set(given) == {"expr"}:
+            tree = ex.parse(str(given["expr"]))
+        elif isinstance(given, str) and table is not None:
+            results, relations, _ = parse_sides(given, table)
+            if relations or len(results) != 1 or results[0].error is not None:
+                raise ExprError(str(results[0].error) if results and results[0].error else
+                                "give one expression")
+            tree = results[0].tree
+        else:
+            raise ExprError("`regressor` is the document's LaTeX or {expr: ...}")
+    except ExprError as err:
+        c.add("unparsable_equation", subject, f"regressor: {err}", loc.pos)
+        return
+    tree, errs = bind_tree(substitute_definitions(tree, c.defs), free, literals, slots)
+    for msg in errs:
+        c.add("unparsable_equation", subject, f"regressor: {msg}", loc.pos)
+    if not errs:
+        options["regressor"] = ex.to_json(tree)
+
+
+def _validate_lowering(plan: Plan, scenarios: Mapping[str, Scenario], lower: Callable, c: "_Collector"
+                       ) -> None:
+    """Every active quantitative claim that psgs runs (methods ``simulation``, ``self``,
+    ``pedigree``) is lowered by the engine's own lowering (passed in as ``lower(plan, claim,
+    spec)``, design 5.8): a claim it refuses with ``error`` is an ``unlowerable_claim``. A claim it
+    reports ``not_applicable`` or ``not_run`` (a symbol with no psgs binding, or waiting on a
+    quantity) compiles. ``spec`` is the toy profile of the first simulation scenario the claim
+    lists, for spec values inlined into unit-level expressions."""
+    for cl in plan.claims:
+        if cl.status != "active" or cl.kind != "quantitative" or cl.lhs is None or cl.rhs is None:
+            continue
+        if not set(cl.methods) & {"simulation", "self", "pedigree"}:
+            continue
+        spec = None
+        for name in cl.scenarios:
+            sc = scenarios.get(name)
+            if sc is not None and sc.kind == "simulation" and sc.profiles:
+                spec = sc.profiles.get("toy") or next(iter(sc.profiles.values()))
+                break
         try:
-            if isinstance(given, Mapping) and set(given) == {"expr"}:
-                tree = ex.parse(str(given["expr"]))
-            elif isinstance(given, str) and table is not None:
-                results, relations, _ = parse_sides(given, table)
-                if relations or len(results) != 1 or results[0].error is not None:
-                    raise ExprError(str(results[0].error) if results and results[0].error else
-                                    "give one expression")
-                tree = results[0].tree
-            else:
-                raise ExprError("`regressor` is the document's LaTeX or {expr: ...}")
-        except ExprError as err:
-            c.add("unparsable_equation", subject, f"regressor: {err}", loc.pos)
-            return
-        tree, errs = bind_tree(substitute_definitions(tree, c.defs), free, literals, slots)
-        for msg in errs:
-            c.add("unparsable_equation", subject, f"regressor: {msg}", loc.pos)
-        if not errs:
-            options["regressor"] = ex.to_json(tree)
-        return
-    scalars, units = [], []
-    lits: set[str] = set()                  # no letter is a fixed individual (design 5.8)
-    for f in _factors(rhs):                                   # rhs is already substituted
-        (units if _unit_level(f, frozenset(), lits, slots) else scalars).append(f)
-    if len(units) > 1:
-        c.bad(subject, "a conditional claim's right side must factor into scalar quantities times one "
-              f"unit-level expression, but has {len(units)} unit-level factors "
-              f"({', '.join(ex.to_text(u) for u in units)}); give an explicit `regressor:`")
-        return
-    options["regressor"] = ex.to_json(units[0]) if units else None
-    options["scale"] = ex.to_json(ex.mul(*scalars)) if scalars else None
+            lower(plan, cl, spec)
+        except Exception as err:                       # the lowering's Refusal, or a bug it hit
+            verdict = getattr(err, "verdict", "error")
+            if verdict == "error":
+                c.add("unlowerable_claim", f"claim {cl.id}", str(getattr(err, "reason", err)),
+                      cl.anchor.pos)
 
 
 def _short(s: str, n: int = 70) -> str:
@@ -2009,6 +2028,7 @@ def _verdict_at(evaluated: Sequence[tuple[Any, dict[str, Any]]], except_pairs: S
 def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str, *,
                  complete: Callable[[dict], dict] | None = None,
                  structural: Evaluator | None = None, path_model: Evaluator | None = None,
+                 lower: Callable[[Plan, Claim, Any], Any] | None = None,
                  commit: str | None = None, dimensionless: Iterable[str] = ()) -> dict[str, Any]:
     """Compile a translation and its document into the plan JSON (``psgs.plan/1``).
 
@@ -2046,6 +2066,8 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
                 symbols=_plan_symbols(translation, an.tool_defs), conventions=translation.conventions,
                 tolerance=dict(translation.document.get("tolerance") or {}),
                 relation_sets=relation_sets)
+    if lower is not None:
+        _validate_lowering(plan, scenarios, lower, c)
     report = SyncReport(_in_document_order(c.findings), an.coverage)
     if report.errors:
         raise CompileError("the translation has errors:\n" + report.format(), report)

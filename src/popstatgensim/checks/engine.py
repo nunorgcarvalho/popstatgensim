@@ -747,22 +747,9 @@ class Engine:
 
     # -- design 5.8: claims lowered from their letters -----------------------------------------
 
-    _UNIT_FOR = ("individuals", "sites", "site", "origins", "origin")
-
     def _lowered_route(self, chk: Check) -> bool:
-        """Whether a check is lowered by `checks.lowering` (design 5.8): its trees index a symbol by
-        letters, its ``for`` names units, sites or origins, or it has a replicate level. Checks in the
-        plain text route (statistics as written, ``mode: conditional`` with ``pairs``) keep the
-        engine's own reading."""
-        if (chk.options.get("replicate_level") or "population") != "population":
-            return True
-        if any(str(k).startswith("(") or str(v) in self._UNIT_FOR for k, v in chk.for_.items()):
-            return True
-        if any(isinstance(n, ex.Sym) and n.indices for side in (chk.lhs, chk.rhs)
-               for n in ex.walk(side)):
-            return True
-        return not self._conditional(chk) and any(
-            _lowering.has_bare_site_symbol(side, self.symbols) for side in (chk.lhs, chk.rhs))
+        """Whether a check is lowered by `checks.lowering` (`lowering.lowered_route`)."""
+        return _lowering.lowered_route(chk.lhs, chk.rhs, chk.for_, chk.options, self.symbols)
 
     def _spec_value(self, chk: Check):
         """A spec scalar inside a unit-level expression is read from the complete spec the check's
