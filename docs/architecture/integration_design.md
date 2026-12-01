@@ -602,7 +602,10 @@ report
 - **Executors.** `Executor.run(studies: list[dict])` returns an object with `records` (the
   measurements) and `errors` (`{study, id, error}` for each request that could not be served;
   section 3.5). `LocalExecutor(jobs=n)` runs complete study specs in this process or a process
-  pool: this is psgs standing alone. `SimmgrExecutor` is two-phase: `check plan` writes a
+  pool: this is psgs standing alone. It runs the same node graph simmgr would (section 6.1),
+  keeping finished nodes in memory by identity, so studies that share a population simulate it
+  once: a `traits` draw costs a redraw of effects on the stored genomes, a `founders` draw a
+  redraw of founder alleles on the stored transmissions, and neither a new simulation. `SimmgrExecutor` is two-phase: `check plan` writes a
   simmgr sheet, simmgr runs it on Slurm, `check judge --results <file>` reads the exported
   records. It writes and reads files and does not import simmgr.
 - **Requirements.** `check plan` also writes what it asked for (`schema: psgs.requirements/1`):
@@ -1530,8 +1533,40 @@ are applied. The types come from `for`: **sampled units** are individuals and pa
   similarity). For population claims and identities a relation set keeps meaning one result
   per relation. A pooled fit weights each relation by its number of pairs; the result's table
   gives the pair count per relation so that a fit carried by one relation is visible.
-- A claim whose sides differ (one depends on a sampled unit, the other does not) is a compile
-  error that says to wrap the unit-level side in a moment operator.
+- A claim whose sides differ (one depends on a sampled unit, the other is a population
+  quantity) is a compile error that says to wrap the unit-level side in a moment operator. A
+  plain number is not a population quantity: a unit-level side against a constant is an
+  identity over units ("the kinship of every such pair is 3/16"). An identity that contains a
+  moment operator or a population quantity inside a unit-level expression is refused.
+- An identity `=` holds when `max|lhs - rhs|` is at most `1e-9` times `rms(rhs)` (in absolute
+  terms when `rms(rhs)` is 0).
+- **Conditional claims pool over all their units**, sites included. When the units are people
+  or pairs at sites, a regressor may vary only across sites (`p_k q_k`) or only across pairs,
+  and a fit made site by site is then undefined or uninformative. The request is one
+  regression over the whole unit set, computed by accumulating moments while streaming the
+  sites. Until the quantity API offers that, the engine may fit per site and combine the
+  coefficients within each replicate, weighting each site by its number of units times the
+  variance of the regressor there (which reproduces the pooled slope up to the per-site
+  intercepts); the combined coefficients are judged once, never site by site, since thousands
+  of labels judged separately can reach no verdict. A claim whose regressor has no spread
+  within any site waits for the pooled request and reports that. Origin labels (at most four)
+  and generations stay labels.
+- A conditional variance of a centered symbol is the conditional mean of its square:
+  `\Var[a \mid b] = c` is lowered as `\E[a^2 \mid b] = c`; of a symbol that is not centered
+  it is refused.
+- Whatever the compile step knows about pedigree quantities being constant within a relation
+  comes from the variable registry (the variables that need only the pedigree), not from a
+  list of names; and the judge reports a regressor with no spread in the fitted index set as
+  an error naming the request, whatever the compile step thought.
+- **One implementation of this section.** The engine's lowering is the only code that decides
+  regressor, scale and form; the compile step calls it to validate a claim, and stores nothing
+  that the engine would recompute. A `regressor:` written in the entry is the exception: it is
+  the stated escape for a right side with several unit-level factors, and it is honored.
+- A symbol bound to a spec parameter that occurs inside a unit-level expression is replaced by
+  its value **for each study, from that study's complete spec**, so that a sweep over the
+  parameter changes the request.
+- A claim over generations asks only for the generations it judges: with the `generations`
+  option, those (and their shifts for `t+1`, `t-1`); without it, all of them.
 - An identity over units is how the `self` method runs, and how exact pedigree claims run on
   the pairs of a relation. Its requests reduce inside the quantity engine, so no value of an
   individual or a pair is exported.
@@ -1566,12 +1601,25 @@ replicates):
 - The claim's **outermost** moment operators are then moments over the draws of that level;
   operators inside them reduce over units as usual. The scenario supplies the draws through its
   replicate counts per level (`replicates: {population: 3, traits: 100}`), which the engine
-  turns into studies that differ only in `draws.traits` or `draws.founders` (section 2.3).
+  turns into studies that differ only in `draws.traits` or `draws.founders` (section 2.3). The
+  counts may differ by profile (`replicates: {toy: {population: 2, traits: 10, founders: 2},
+  full: {population: 6, traits: 100, founders: 5}}`). A draw study carries only the requests of
+  the claims at its level; draw 0 is the population's own study.
 - **A population-level argument** (`V_A`, itself a variance over individuals): each draw gives
-  one number; the ensemble mean or variance is computed by the judge over the draws of one
-  population, and populations are the replicates. With a single population the standard error
-  of an ensemble mean is the spread over its draws; an ensemble variance from one population
-  has no standard error and is `inconclusive` unless the scenario has several populations.
+  one number; the ensemble mean or variance (denominator one less than the number of draws) is
+  computed by the judge over the draws of one population, and populations are the replicates.
+  With a single population the standard error of an ensemble mean is the spread over its
+  draws; an ensemble variance from one population has no standard error and is `inconclusive`
+  unless the scenario has several populations.
+- **A quantity against its own expectation** (`V_A ≈ \E[V_A]`): a leaf outside the ensemble
+  operators that itself changes from draw to draw is read in every draw, and the claim says
+  that a typical draw is close to the expectation. Its mean deviation over draws is zero by
+  construction and is not what is judged. The judged number is the root mean square over the
+  draws of the relative deviation (the coefficient of variation of the quantity), with standard
+  error that number over the square root of twice the draws less one: the claim holds when it
+  is credibly below the tolerance, and is violated when credibly above. A leaf that does not
+  change with the draw (a spec parameter, a quantity of the genotypes at level `traits`) is
+  read once per population.
 - **A unit-level argument** (`\E[g_i g_j \mid \bX]`, one value per pair): the mean over draws
   for each pair cannot be formed, because unit-level values never leave a draw. It is not
   needed: the other side is fixed across the draws, a regression coefficient is linear in the
