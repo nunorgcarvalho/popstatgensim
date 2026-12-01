@@ -74,6 +74,7 @@ on a quantity) and a message naming what to change.
 
 from __future__ import annotations
 
+import json
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Mapping, Sequence
@@ -639,14 +640,37 @@ class _Lowerer:
         self.leaves[key] = req
         return ex.Sym(key)
 
+    def measured_on(self, node: ex.Node) -> dict:
+        """Where the symbols of ``node`` are measured (design 5.8), in order of precedence: the
+        claim's ``on_symbol`` entry for a symbol, the symbol's own ``on``, the claim's ``on``. A
+        request is measured in one place, so symbols that name different places are an error; a
+        symbol with no place of its own takes the others' (a site parameter beside ``gamma``)."""
+        by_symbol = self.ctx.options.get("on_symbol") or {}
+        places: dict[str, dict] = {}
+        for n in ex.walk(node):
+            if not isinstance(n, ex.Sym):
+                continue
+            sym = self.syms.entry(n)
+            if sym is None:
+                continue
+            own = by_symbol.get(sym.id) or getattr(sym, "on", None)
+            if own:
+                places[sym.id] = {**self.on, **own} if not by_symbol.get(sym.id) else dict(own)
+        distinct = {json.dumps(p, sort_keys=True, default=str) for p in places.values()}
+        if len(distinct) > 1:
+            raise _err(f"{ex.to_text(node)}: its symbols are measured in different places "
+                       f"({', '.join(sorted(distinct))}); one request is measured in one place")
+        return dict(next(iter(places.values()))) if places else dict(self.on)
+
     def generation(self, node: ex.Node) -> tuple[dict, dict, dict]:
         """``(on, dims, shift)`` of a request from the generation slots of the symbols in it, else
-        the claim's ``on``, else every generation when ``for`` has one generation letter."""
+        where its symbols are measured (`measured_on`: the claim's ``on_symbol``, the symbol's
+        ``on``, the claim's ``on``), else every generation when ``for`` has one generation letter."""
         values = set()
         for n in ex.walk(node):
             if isinstance(n, ex.Sym):
                 values.update(self.syms.generation_values(n))
-        on = dict(self.on)
+        on = self.measured_on(node)
         dims: dict = {}
         shift: dict = {}
         if len(values) > 1:
@@ -885,8 +909,11 @@ class _Lowerer:
 
     def _each(self, node: ex.Node) -> ex.Sym:
         sites = self._site_letters(node)
-        if not sites and all(not n.indices for n in ex.walk(node) if isinstance(n, ex.Sym)):
-            # the text route (`2*p*q` beside `var(x; by=site)`): the label is the record's `site`
+        if not sites and all(self.syms.slot_type(n, k) == "generation"
+                             for n in ex.walk(node) if isinstance(n, ex.Sym) for k, _ in n.indices):
+            # the text route (`2*p*q` beside `var(x; by=site)`): the label is the record's `site`. A
+            # generation selector (`gamma[t=t+1]`) does not make it a site letter: it is read by
+            # `generation`, as a letter, an offset (a shift of the labels) or a number
             on, dims, shift = self.generation(node)
             req = {"stat": "each", "args": [self.text(self.unit(node, None))], "over": "sites"}
             self._sites(req)
@@ -1156,6 +1183,7 @@ def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
                        spec_paths=tuple(sorted(ctx.spec_paths)))
     L = lw.population(lhs)
     R = lw.population(rhs)
+    _check_site_dimensions(lw, L, R)
     more = {}
     for name, tree in (extra or {}).items():
         tree = fill_site_slots(write_out_origins(tree), lw)
@@ -1165,6 +1193,41 @@ def lower(lhs: ex.Node, rhs: ex.Node, *, relation: str, for_: Mapping[str, Any],
         more[name] = lw.population(tree)
     return Lowered("population", lhs=L, rhs=R, leaves=lw.leaves, relations=relations,
                    spec_paths=tuple(sorted(ctx.spec_paths)), extra=more)
+
+
+def _per_site(req: Request) -> bool:
+    """Whether a request has one value per site: ``each(...; over=sites)``, or a moment taken
+    ``by=site``. A scalar ``sum(...; over=sites)`` or a moment over sites as units does not."""
+    r = req.request
+    return r.get("stat") == "each" or "site" in str(r.get("by", "")).split(",")
+
+
+def _check_site_dimensions(lw: "_Lowerer", lhs: ex.Node, rhs: ex.Node) -> None:
+    """A side measured per site against a side of measured scalars would be compared as an outer
+    product of the two (every site against the one value, so a regression over them has no
+    spread on one side); that is a mismatch of the claim, not a claim. A number or a spec value on
+    the other side is fine, and so is a scalar ``sum(...; over=sites)`` inside a side."""
+    def kinds(node: ex.Node) -> tuple[bool, bool]:
+        per_site = scalar = False
+        for n in ex.walk(node):
+            if not isinstance(n, ex.Sym):
+                continue
+            if n.name in lw.leaves:
+                if _per_site(lw.leaves[n.name]):
+                    per_site = True
+                else:
+                    scalar = True
+            elif not n.name.startswith("__q") and lw.syms.kind(n) in ("population", "site"):
+                scalar = True                   # a measured quantity of one value (V_A)
+        return per_site, scalar
+    (ls, lq), (rs, rq) = kinds(lhs), kinds(rhs)
+    for (a_site, _), (b_site, b_scalar), a_side, b_side in (
+            ((ls, lq), (rs, rq), "left", "right"), ((rs, rq), (ls, lq), "right", "left")):
+        if a_site and not b_site and b_scalar:
+            raise _err(f"the {a_side} side has one value per site and the {b_side} side one value "
+                       f"per replicate (no site index): they would be compared over every site "
+                       "against the one value. Index the right side by the site letter, or sum "
+                       "the per-site side over the sites")
 
 
 def _constant(lw: "_Lowerer", node: ex.Node) -> bool:
