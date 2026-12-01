@@ -339,13 +339,14 @@ class AMMeasurements:
     h2 : float
         ``V_A / V_Y`` (absorbs the realized genetic-environmental covariance).
     V_E : float
-        ``Var(y - g)``: everything that is not the additive value of the own genotype
-        (parental genetic effects, transmission, groups, noise).
+        ``Var(e)``, ``e = latent - g`` (``Var(y - g)`` for a trait without a link): everything
+        that is not the additive value of the own genotype (parental genetic effects,
+        transmission, groups, noise).
     h2_cov_free : float
         ``V_A / (V_A + V_E)``, the writeup's definition under its ``GE-indep`` assumption
         (prefer it when feeding the predictions).
     corr_g_e : float
-        ``Corr(g, y - g)``, what ``GE-indep`` assumes to be zero.
+        ``Corr(g, e)``, what ``GE-indep`` assumes to be zero.
     rho_y, rho_g : float or None
         Pooled mate correlations of ``y`` and ``g`` (None for the founders).
     rho_y_by_round : dict or None
@@ -432,7 +433,8 @@ def _ratio(a: float, b: float) -> float:
 
 def am_quantities(pop, trait: str, *, generation: int = -1, individuals=None,
                   hw_departure: bool = True, drift: bool = True) -> AMMeasurements:
-    """Measure every quantity the AM equilibrium predictions need (`cohort.measure.compare_to_theory`).
+    """Measure every quantity the AM equilibrium predictions need
+    (`cohort.measure.compare_to_theory`).
 
     Parameters
     ----------

@@ -84,6 +84,9 @@ class QuantityContext:
 
     def trait(self, name: str | None, *, required: bool = True) -> str | None:
         """The trait a variable refers to: ``name``, else the population's only trait."""
+        if self.pop is None:
+            raise MissingDataError("trait values are not available from a bare Pedigree "
+                                   "(exact pedigree mode serves pedigree variables only)")
         if name is None and self.has_values:
             names = self.architecture.trait_names
             if len(names) == 1:
