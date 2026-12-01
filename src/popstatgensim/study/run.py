@@ -162,8 +162,9 @@ def _founder_key(population: Mapping, draw: int) -> int:
 
 
 def _population(parsed: StudySpec):
-    """The study's population. With ``draws.traits > 0`` the traits that do not drive mating are
-    added after the run with the r-th draw (as the ``traits`` node of simmgr does); otherwise
+    """The study's population. With ``draws.traits > 0`` (which `complete` allows only under
+    ``redraw: [traits]``, with the retention resolved for it) the traits that do not drive mating
+    are added after the run with the r-th draw (as the ``traits`` node of simmgr does); otherwise
     every trait is declared with the population."""
     from ..simulation.population import Population
 
@@ -178,13 +179,13 @@ def _population(parsed: StudySpec):
         return Population.from_spec(PopulationSpec.from_dict(population))
     from ..integration.split import split_traits
 
-    split = split_traits(population)
+    split = split_traits(population, redraw_traits=True)
     pop = Population.from_spec(PopulationSpec.from_dict(split.population))
     for a in split.added:
         at = AddedTrait.from_dict(a)
         pop.add_trait(at.trait.name, *at.trait.components, link=at.trait.link,
                       correlate=[(c.a, c.b, c.r) for c in at.correlations],
-                      draw_key=combine_draw(at.draw_key, r))
+                      draw_key=combine_draw(at.draw_key, r), warn_skipped=False)
     return pop
 
 

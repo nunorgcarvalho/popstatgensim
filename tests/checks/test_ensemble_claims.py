@@ -367,3 +367,22 @@ def test_a_skipped_entry_with_a_reason_is_kept_without_sides_and_is_not_parsed()
     it = items(d)["linear"]
     assert it["status"] == "skip" and "linearity of expectation" in it["reason"]
     assert it["lhs"] is None and it["rhs"] is None
+
+
+# -- a traits claim needs a scenario whose traits can be redrawn (design 2.3) ---------------------------------
+
+def test_a_traits_claim_on_a_scenario_whose_trait_drives_mating_is_refused_at_compile():
+    t = level_translation("traits", {"population": 3, "traits": 5})
+    for profile in t.scenarios["rm"]["profiles"].values():
+        profile["population"]["schedule"] = [{"generations": 1}, {
+            "generations": 3, "mating": {"assortment": {"on": "y", "r": 0.4}}}]
+    with pytest.raises(CompileError) as e:
+        compile_plan(t, tex_with(COV), **EVAL)
+    msg = str(e.value)
+    assert "claim cov" in msg and "replicate_level traits cannot be used on scenario rm" in msg
+    assert "y (it drives mating)" in msg and "replicate_level: population" in msg
+    # the same claim at the population level is not affected
+    t = level_translation(None, 4)
+    for profile in t.scenarios["rm"]["profiles"].values():
+        profile["population"]["schedule"] = [{"generations": 4, "mating": {"assortment": {"on": "y", "r": 0.4}}}]
+    compile_plan(t, tex_with(COV), **EVAL)

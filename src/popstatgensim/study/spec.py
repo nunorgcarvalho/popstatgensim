@@ -19,6 +19,7 @@ which every field is present and every seed has its resolved integer ``value``.
         - {generations: 2}
         - {generations: 10, mating: {assortment: {on: y, r: 0.4}}}
     draws:     {founders: 0, traits: 0, cohort: 0}  # replicate indices below the population
+    redraw:    [traits]                             # the levels the study must be able to redraw
     cohorts:
       latest: {generations: [-1]}
       sample: {from: latest, n: 5000}
@@ -50,6 +51,14 @@ draw on the same genomes, and ``draws.cohort = r`` gives every sampled cohort it
 0 is the draw an entry has without ``draws`` (the unkeyed effect draw, equal to declaring the trait
 at construction; ``seed_key`` as written). The index is combined with each entry's own
 ``draw_key`` or ``seed_key`` by `combine_draw`, which keeps distinguishing entries within a study.
+
+``redraw`` lists the levels (``traits``, ``founders``) the study must be able to redraw. It is a
+property of the scenario, the same in every study of it whatever its draw index, so that draw 0
+and draw 7 have the same population node; a ``draws`` index other than 0 for a level that is not
+listed is refused when the study is completed. ``redraw: [traits]`` moves every trait that can
+leave the population node to the ``traits`` node and makes `study.complete` resolve the dense
+store's retention to the generations the measured traits need (see `study.retention`); it is
+refused while a trait to be redrawn drives mating or fertility.
 
 Redraws and designed pedigrees
 ------------------------------
@@ -107,7 +116,7 @@ __all__ = ["POPULATION_SCHEMA", "STUDY_SCHEMA", "PhaseSpec", "AddedTrait", "Seed
            "combine_draw", "added_trait_is_random", "cohort_is_random", "PopulationSpec",
            "UnrelatedSpec", "CohortSpec", "RecordSpec", "GrmRecord", "GrmPartitionRecord", "SumstatsRecord",
            "LdScoresRecord", "LdBlocksRecord", "MeasurementSpec", "ToolSpec", "StudySpec",
-           "effective_phases", "n_generations"]
+           "effective_phases", "n_generations", "REDRAW_LEVELS"]
 
 STUDY_SCHEMA = "psgs.study/1"
 POPULATION_SCHEMA = "psgs.population/1"
@@ -170,6 +179,10 @@ class SeedSpec(Spec):
                 raise ValueError(f"{k} must be >= 0, got {v}")
         if (self.project is None) != (self.replicate is None):
             raise ValueError("project and replicate are both set or both null")
+
+
+#: The levels a study can declare it must be able to redraw (``StudySpec.redraw``).
+REDRAW_LEVELS = ("traits", "founders")
 
 
 class DrawsSpec(Spec):
@@ -423,12 +436,17 @@ class StudySpec(Spec):
     schema: Literal["psgs.study/1"] = STUDY_SCHEMA
     population: PopulationSpec
     draws: DrawsSpec = field(default_factory=DrawsSpec)
+    redraw: tuple[str, ...] = ()
     cohorts: dict[str, CohortSpec] = field(default_factory=dict)
     records: dict[str, RecordSpec] = field(default_factory=dict)
     measurements: tuple[MeasurementSpec, ...] = ()
     tool: ToolSpec | None = None
 
     def validate(self):
+        bad = [r for r in self.redraw if r not in REDRAW_LEVELS]
+        if bad or len(set(self.redraw)) != len(self.redraw):
+            raise ValueError(f"redraw lists each of {list(REDRAW_LEVELS)} at most once, got "
+                             f"{list(self.redraw)}")
         for name, c in self.cohorts.items():
             if not name:
                 raise ValueError("a cohort name must be non-empty")

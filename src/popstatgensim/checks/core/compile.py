@@ -2067,6 +2067,7 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
         if built is not None:
             scenarios[name] = built
 
+    _check_redraw_scenarios(an.claims, expanded, scenarios, complete, c)
     plan = Plan(assumptions=an.assumptions, claims=an.claims, scenarios=scenarios,
                 symbols=_plan_symbols(translation, an.tool_defs), conventions=translation.conventions,
                 tolerance=dict(translation.document.get("tolerance") or {}),
@@ -2110,6 +2111,27 @@ def compile_plan(translation: Translation | Mapping[str, Any], tex: TexDoc | str
         "scope_as_of": None, "in_force": []} for df in an.definitions)
     d["items"].sort(key=lambda it: it["position"])
     return d
+
+
+def _check_redraw_scenarios(claims, raw: Mapping[str, Mapping[str, Any]], built: Mapping[str, Scenario],
+                            complete: Callable[[dict], dict], c: "_Collector") -> None:
+    """A claim whose ``replicate_level`` is ``traits`` redraws the effects on fixed genomes, which
+    the engine asks of the tool as ``redraw: [traits]``: a scenario whose trait drives mating or
+    fertility (or whose effects are correlated with one that does) cannot give that, so the claim
+    is refused here with the tool's explanation instead of failing when it runs (design 2.3)."""
+    for cl in claims:
+        if cl.status != "active" or cl.replicate_level != "traits":
+            continue
+        for sc in cl.scenarios:
+            if sc not in built or built[sc].kind != "simulation":
+                continue
+            for profile, sheet in (raw[sc].get("profiles") or {}).items():
+                try:
+                    complete({**copy.deepcopy(dict(sheet)), "redraw": ["traits"]})
+                except Exception as err:                      # the callable's own error types
+                    c.bad(f"claim {cl.id}", f"replicate_level traits cannot be used on scenario {sc} "
+                          f"(profile {profile}): {err}")
+                    break
 
 
 def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], dict],

@@ -26,7 +26,18 @@ What `complete` decides, beyond writing defaults:
 * **The tool block** ``tool: {name, behavior}`` with the behavior version of each node kind
   (`BEHAVIOR`); a sheet that already carries a different block is refused.
 
-* **Draws.** ``draws: {founders: 0, traits: 0, cohort: 0}`` is written when missing (see `study.spec`).
+* **Draws and redraws.** ``draws: {founders: 0, traits: 0, cohort: 0}`` and ``redraw: []`` are
+  written when missing (see `study.spec`). A ``draws`` index other than 0 for a level that is not in
+  ``redraw`` is refused (a draw must never be silently without effect); ``redraw: [traits]`` is refused
+  while a trait to be redrawn drives mating or fertility, or its effects are correlated with those of
+  a trait that does (the genomes would then depend on the effects), and ``redraw: [founders]`` while
+  a trait drives mating (the pedigree would change with the founders).
+* **Retention.** For a dense store ``population.keep_genotypes`` is resolved from what the study asks
+  of it (`study.retention`): the generations its measurements read, and under ``redraw: [traits]``
+  those the moved traits need. A value the sheet gives may ask for more and is refused when it asks for
+  less. Completing a spec that was completed before (``completed=True``, or it carries a ``tool``
+  block) raises a smaller value to the needs instead, which is how more measurements are added to
+  a scenario's completion.
 
 Seeds of cohorts (``seed_key``) default to 0 and are keys into the population's streams, not
 seeds. Quantity requests are stored in their canonical form (`quantities.canonical`), so
@@ -43,7 +54,8 @@ from ..core.errors import SpecError
 from ..core.spec import Spec
 from ..quantities.grammar import canonical as canonical_quantity
 from .canonical import canonical_json, digest
-from .spec import POPULATION_SCHEMA, STUDY_SCHEMA, PopulationSpec, StudySpec
+from .retention import resolve_keep
+from .spec import POPULATION_SCHEMA, STUDY_SCHEMA, AddedTrait, PopulationSpec, StudySpec, added_trait_is_random
 
 __all__ = ["BEHAVIOR", "complete", "complete_population", "derive_seed"]
 
@@ -131,8 +143,11 @@ def complete_population(population: Mapping | PopulationSpec) -> dict:
         # seed and share one population node in simmgr (`integration.split`).
         from ..integration.split import split_traits
 
-        node = split_traits(out).population
+        # Nor is the retention (what the study asks of the population changes it, not the
+        # pedigree), so the split ignores it too.
+        node = split_traits(out, redraw_traits=True).population
         without = {k: v for k, v in node.items() if k != "seed"}
+        without["keep_genotypes"] = None
         out["seed"] = {"project": pair[0], "replicate": pair[1],
                        "value": derive_seed(*pair, digest(without))}
     return PopulationSpec.from_dict(out).to_dict()
@@ -149,9 +164,58 @@ def _canonical_measurement(m):
         raise SpecError(f"measurements[{m.get('id')!r}].quantity: {e}") from e
 
 
-def complete(sheet: Mapping | StudySpec) -> dict:
+def _check_redraws(out: dict) -> list:
+    """Refuse a draw that cannot take effect and a redraw that has no meaning (see the module
+    notes); returns the traits that will be computed after the population (those of the ``traits``
+    node), which the retention depends on."""
+    from ..integration.split import _driving, split_traits
+    from ..traits.architecture import Trait
+
+    pop, redraw = out["population"], out["redraw"]
+    for level in ("traits", "founders"):
+        if out["draws"][level] and level not in redraw:
+            raise SpecError(f"draws.{level} = {out['draws'][level]}: the study does not say it redraws "
+                            f"the {level}; add `redraw: [{level}]` to the study (the same in every study "
+                            "of the scenario, so that all draws share their population)")
+    if "founders" in redraw:
+        names = [t["name"] for t in (pop.get("traits") or {}).get("traits") or ()]
+        names += [a["trait"]["name"] for a in pop.get("added_traits") or ()]
+        driving = sorted(_driving(pop, names))
+        if driving:
+            raise SpecError(f"redraw: [founders] but {', '.join(driving)} drives mating or fertility: "
+                            "redrawing the founders would make a different pedigree, and a founder "
+                            "redraw holds the pedigree and the transmissions fixed")
+    if "traits" not in redraw:
+        return []
+    split = split_traits(pop, redraw_traits=True)
+    by_name = {t["name"]: Trait.from_dict(t) for t in (pop.get("traits") or {}).get("traits") or ()}
+    stuck = []
+    for n in split.stayed:
+        # correlated effects are drawn together, so such a trait has something to redraw
+        if split.why[n].startswith("its effects are correlated") or _random(by_name[n].to_dict()):
+            stuck.append(f"{n} ({split.why[n]})")
+    stuck += [f"{a['trait']['name']} (it was added before the last phase)"
+              for a in split.kept_added if added_trait_is_random(a)]
+    if stuck:
+        raise SpecError("redraw: [traits] but " + "; ".join(stuck) + " cannot leave the population: the "
+                        "genomes then depend on its effects, so there is no redrawing the effects on "
+                        "fixed genomes; a claim of this scenario needs replicate populations "
+                        "(replicate_level: population) instead")
+    return [AddedTrait.from_dict(a).trait for a in split.added]
+
+
+def _random(trait: dict) -> bool:
+    """Whether the effect draw of a declared trait (dict) has anything random in it."""
+    return added_trait_is_random({"trait": trait, "draw_key": None})
+
+
+def complete(sheet: Mapping | StudySpec, *, completed: bool | None = None) -> dict:
     """The complete spec of a study sheet: plain JSON, every default written, every seed
-    resolved (``{project, replicate, value}``), idempotent. Raises `SpecError` (with the location) for anything invalid."""
+    resolved (``{project, replicate, value}``), idempotent. Raises `SpecError` (with the location) for anything invalid.
+
+    ``completed`` says whether ``sheet`` is itself a completion (so its ``keep_genotypes`` is a
+    resolved value that more measurements may raise, not a request); by default it is when the
+    sheet carries a ``tool`` block."""
     d: dict[str, Any] = copy.deepcopy(sheet.to_dict() if isinstance(sheet, Spec) else dict(sheet))
     if d.get("schema", STUDY_SCHEMA) != STUDY_SCHEMA:
         raise SpecError(f"schema: {d['schema']!r} is not {STUDY_SCHEMA!r}; this version cannot "
@@ -165,7 +229,13 @@ def complete(sheet: Mapping | StudySpec) -> dict:
             raise SpecError(f"tool: the spec was completed by {tool!r}, but this version is "
                             f"popstatgensim with behavior {BEHAVIOR}; complete it again from "
                             "the sheet it came from")
+    was_completed = tool is not None if completed is None else completed
     d["population"] = complete_population(d["population"])
     d["measurements"] = [_canonical_measurement(m) for m in d.get("measurements") or ()]
     d["tool"] = {"name": "popstatgensim", "behavior": dict(BEHAVIOR)}
-    return StudySpec.from_dict(d).to_dict()
+    if isinstance(d.get("redraw"), (list, tuple)) and all(isinstance(r, str) for r in d["redraw"]):
+        d["redraw"] = sorted(set(d["redraw"]))
+    out = StudySpec.from_dict(d).to_dict()
+    redrawn = _check_redraws(out)
+    out["population"] = resolve_keep(out["population"], out, redrawn, completed=was_completed)
+    return StudySpec.from_dict(out).to_dict()

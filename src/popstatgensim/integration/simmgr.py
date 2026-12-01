@@ -34,7 +34,9 @@ derived cohort refines), ``traits`` and ``record:<name>``.
 
 Sharing is content addressing, nothing declared: two studies with the same population spec
 share the population node; studies that differ only in non-driving traits share it too, because
-`integration.split.split_traits` moves those traits to the ``traits`` node. A cohort does not
+`integration.split.split_traits` moves those traits to the ``traits`` node (always when the study
+says ``redraw: [traits]``, which `study.complete` also resolves the retention for; a sheet states
+``redraw`` in its base, and a ``draws.traits`` index without it is refused). A cohort does not
 depend on trait values (its members come from the population's streams), so it is shared
 across different traits as well.
 
@@ -333,7 +335,7 @@ class PsgsTool:
         from .split import split_traits
 
         study = self.complete(study)
-        split = split_traits(study["population"])
+        split = split_traits(study["population"], redraw_traits="traits" in study["redraw"])
         reqs: list[dict[str, Any]] = []
 
         def add(local, kind, spec, **inputs):
@@ -521,7 +523,7 @@ class PsgsTool:
                 raise ValueError("a traits node adds traits after the last phase only")
             pop.add_trait(at.trait.name, *at.trait.components, link=at.trait.link,
                           correlate=[(c.a, c.b, c.r) for c in at.correlations],
-                          draw_key=combine_draw(at.draw_key, draw))
+                          draw_key=combine_draw(at.draw_key, draw), warn_skipped=False)
             names.append(at.trait.name)
         n = pop.individuals.n
         columns = {t: {comp: np.array(col[:n]) for comp, col in pop.values._cols[t].items()}

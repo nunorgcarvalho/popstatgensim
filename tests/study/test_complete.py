@@ -185,6 +185,9 @@ def test_draws_default_to_zero_and_are_validated():
     assert complete(minimal())["draws"] == {"founders": 0, "traits": 0, "cohort": 0}
     s = minimal()
     s["draws"] = {"traits": 2}
+    with pytest.raises(SpecError, match=r"draws.traits = 2: .*add `redraw: \[traits\]`"):
+        complete(s)
+    s["redraw"] = ["traits"]
     c = complete(s)
     assert c["draws"] == {"founders": 0, "traits": 2, "cohort": 0} and complete(c) == c
     s["draws"] = {"cohort": -1}
