@@ -13,6 +13,7 @@ are `popstatgensim.quantities`); parental-genotype imputation (``impute_parental
 from .cohort import Cohort
 from .genotypes import GenotypeView
 from .grm import dgrm, grm, rdr_grms
+from .partition import GRMPartition, grm_partition
 from .gwas import TrioSumStats, gwas
 from .impute import ParentalImputation, impute_parental, matrix_error
 from .ld import ld_blocks, ld_scores
@@ -20,7 +21,7 @@ from .measure import TheoryComparison, TrajectoryComparison, compare_to_theory, 
 from .pca import PCAResult, pca
 from .records import GRM, LDBlocks, LDScores, SumStats, intersect, load, site_names
 
-__all__ = ["Cohort", "rdr_grms", "GRM", "LDBlocks", "LDScores", "SumStats", "intersect", "load", "site_names",
+__all__ = ["Cohort", "rdr_grms", "grm_partition", "GRMPartition", "GRM", "LDBlocks", "LDScores", "SumStats", "intersect", "load", "site_names",
            "GenotypeView", "grm", "gwas", "TrioSumStats", "ld_scores", "ld_blocks", "pca",
            "PCAResult", "dgrm", "ParentalImputation", "impute_parental", "matrix_error",
            "TheoryComparison", "TrajectoryComparison", "compare_to_theory", "compare_trajectory"]
