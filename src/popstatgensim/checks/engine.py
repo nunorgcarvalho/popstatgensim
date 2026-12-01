@@ -96,6 +96,24 @@ unit-level expression ``U`` (leaves bound to variables). The engine requests
 replicate the coefficient of ``U`` divided by ``C`` against 1, and the intercept and each
 ``also`` coefficient, standardized by ``C * sd(U)`` (times ``sd`` of the regressor), against 0.
 
+Claims lowered by their letters (design 5.8)
+--------------------------------------------
+A check whose trees index a symbol by letters (the LaTeX route), whose ``for`` names units, sites
+or origins, or that has a ``replicate_level`` is lowered by `checks.lowering`: a **population
+claim** is judged as above on its rewritten sides (operators, ``each(...; over=sites)`` and site sums
+as requests); an **identity over units** requests ``max(abs(lhs - rhs))`` and ``rms(rhs)`` (and
+``rms(lhs - rhs)`` for ``≈``) and holds when, in every replicate and label, the ratio is within
+floating-point tolerance (`Engine.IDENTITY_TOLERANCE`) for ``=`` or the approximation's relative
+tolerance for ``≈``, with no standard error; a **conditional claim** requests ``slope`` and ``sd``
+over its index set (a relation set pooled with ``pool=true`` unless ``pool: false``) and is judged per
+label of the fit (origins, sites, generations), the confidence widened over labels and coefficients.
+A claim at ``replicate_level`` ``traits`` or ``founders`` has its requests measured in every draw of
+that level as well (`requirements` adds the studies ``{draws: {level: d}}``, ``d >= 1``, with roles
+carrying ``draws``; draw 0 is the population's own study): an ensemble moment of a population quantity
+is the mean or variance over the draws of each population, and a unit-level one is a conditional fit
+within each draw, averaged over the draws. Populations are the replicates; with one population the
+draws are (an ensemble variance is then ``inconclusive``).
+
 Scope per relation (D-0034)
 ---------------------------
 A compiled claim's ``in_force`` entries are ``{"id", "status", "except_pairs": [relations],

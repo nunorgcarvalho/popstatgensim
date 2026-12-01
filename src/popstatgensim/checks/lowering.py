@@ -794,7 +794,7 @@ class _Lowerer:
             site = next(iter(sites))
         if indiv:
             if self.ctx.pair is not None:
-                opts["pairs"] = self.ctx.relation
+                opts["pairs"] = self._pairs_text(self.ctx.relation)
                 if self._is_set(self.ctx.relation):
                     if pool:
                         opts["pool"] = True
@@ -813,6 +813,20 @@ class _Lowerer:
             if self.ctx.sites_option is not None:
                 opts["sites"] = self.ctx.sites_option
         return opts, dims, site
+
+    def _pairs_text(self, relation: str) -> str:
+        """``pairs=`` for the quantity API: a relation set the plan defines (not the registry's) is
+        written out as its relations joined by ``+``, which the quantity API reads."""
+        from ..population.relations import RELATION_SETS
+
+        def expand(name: str) -> list[str]:
+            if name in RELATION_SETS or name not in self.ctx.relation_sets:
+                return [name]
+            return [r for n in self.ctx.relation_sets[name] for r in expand(str(n).strip())]
+
+        names = [r.strip() for r in str(relation).split("+")]
+        out = list(dict.fromkeys(r for n in names for r in expand(n)))
+        return "+".join(out)
 
     def _is_set(self, relation: str | None) -> bool:
         if relation is None:
