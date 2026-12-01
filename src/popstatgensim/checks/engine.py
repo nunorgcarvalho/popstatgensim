@@ -143,6 +143,7 @@ from typing import Any, Iterable, Mapping, Sequence
 import numpy as np
 
 from . import executors as _executors
+from . import lowering as _lowering
 from .core import expr as ex
 from .core import judge as J
 from .core.plan import DEFAULT_CONVENTIONS, Plan
@@ -264,6 +265,8 @@ class Leaf:
     symbol: str | None = None                  # the symbol's id, if the leaf is one
     tree: Any = None                           # expr: the binding's expression tree
     parts: dict = field(default_factory=dict)  # expr: statistic leaf key -> Leaf, the tree's leaves
+    shift: dict = field(default_factory=dict)  # dimension -> offset of the record's labels (t+1)
+    stat: str | None = None                    # ensemble: mean | var | sd over the draws
 
 
 def _measured(lf: "Leaf") -> Iterable["Leaf"]:
@@ -271,7 +274,7 @@ def _measured(lf: "Leaf") -> Iterable["Leaf"]:
     of an expression binding."""
     if lf.kind == "measured":
         yield lf
-    elif lf.kind == "expr":
+    elif lf.kind in ("expr", "ensemble"):
         for part in lf.parts.values():
             yield from _measured(part)
 
@@ -295,6 +298,8 @@ class Check:
     extra: dict = field(default_factory=dict)      # conditional: request ids
     predicted_zero: bool = False
     dimensionless: bool = False                    # the left side's statistic has no units
+    level: str = "population"                      # replicate level of its outermost moments
+    form: str | None = None                        # design 5.8: population | identity | conditional
 
     @property
     def target_id(self) -> str:
@@ -320,13 +325,17 @@ class Role:
     scenario: str
     replicate: int
     sweep: dict | None = None
+    draws: dict | None = None       # {level: d} for a draw below the population (design 5.8)
 
     def to_dict(self) -> dict:
-        return {"scenario": self.scenario, "replicate": self.replicate, "sweep": self.sweep}
+        d = {"scenario": self.scenario, "replicate": self.replicate, "sweep": self.sweep}
+        if self.draws:
+            d["draws"] = dict(self.draws)
+        return d
 
     @classmethod
     def from_dict(cls, d: Mapping) -> "Role":
-        return cls(d["scenario"], int(d["replicate"]), d.get("sweep"))
+        return cls(d["scenario"], int(d["replicate"]), d.get("sweep"), dict(d.get("draws") or {}) or None)
 
 
 @dataclass
@@ -365,6 +374,7 @@ class _Run:
     digest: str
     spec: dict
     replicate: int
+    draws: dict = field(default_factory=dict)
 
 
 def requirements_to_dict(studies: Sequence[Study], profile: str, plan_digest: str | None = None) -> dict:
@@ -658,6 +668,9 @@ class Engine:
             return
         try:
             chk.dimensionless = self._dimensionless(chk.lhs)
+            if self._lowered_route(chk):
+                self._prepare_lowered(chk)
+                return
             if self._conditional(chk):
                 self._set_tolerance(chk)
                 self._prepare_conditional(chk)
@@ -689,8 +702,117 @@ class Engine:
                 chk.extra["of"] = t
         except _Verdict as v:
             chk.problem = v
+        except _lowering.Refusal as r:
+            chk.problem = _Verdict(r.verdict, r.reason)
         except (J.JudgeError, EngineError, ex.ExprError, ValueError) as e:
             chk.problem = _Verdict("error", str(e))
+
+    # -- design 5.8: claims lowered from their letters -----------------------------------------
+
+    _UNIT_FOR = ("individuals", "sites", "site", "origins", "origin")
+
+    def _lowered_route(self, chk: Check) -> bool:
+        """Whether a check is lowered by `checks.lowering` (design 5.8): its trees index a symbol by
+        letters, its ``for`` names units, sites or origins, or it has a replicate level. Checks in the
+        plain text route (statistics as written, ``mode: conditional`` with ``pairs``) keep the
+        engine's own reading."""
+        if (chk.options.get("replicate_level") or "population") != "population":
+            return True
+        if any(str(k).startswith("(") or str(v) in self._UNIT_FOR for k, v in chk.for_.items()):
+            return True
+        return any(isinstance(n, ex.Sym) and n.indices for side in (chk.lhs, chk.rhs)
+                   for n in ex.walk(side))
+
+    def _spec_value(self, chk: Check):
+        def value(path: str) -> Any:
+            if not chk.scenario:
+                raise KeyError(path)
+            try:
+                return get_path(self.scenario_spec(chk.scenario), path)
+            except EngineError as e:
+                raise KeyError(str(e)) from None
+        return value
+
+    def _lowered_leaf(self, req: "_lowering.Request", chk: Check) -> Leaf:
+        lf = self._request(dict(req.request), dict(req.on), chk, dict(req.dims), {})
+        lf.shift = dict(req.shift)
+        return lf
+
+    def _prepare_lowered(self, chk: Check) -> None:
+        low = _lowering.lower(chk.lhs, chk.rhs, relation=chk.relation, for_=chk.for_,
+                              options=chk.options, symbols=self.symbols,
+                              relation_sets=self.relation_sets, spec_value=self._spec_value(chk))
+        chk.form = low.form
+        chk.level = low.level
+        if chk.level != "population" and chk.scenario:
+            counts = self.plan.scenarios[chk.scenario].replicate_counts
+            if chk.level not in counts:
+                raise _Verdict("error", f"replicate_level {chk.level}, but scenario {chk.scenario!r} "
+                               f"gives no count for it (`replicates: {{{chk.level}: n}}`)")
+        if low.form == "conditional":
+            self._set_tolerance(chk)
+            for key, req in low.leaves.items():           # placeholders of the scale
+                chk.leaves[key] = self._lowered_leaf(req, chk)
+            sl = self._lowered_leaf(low.slope, chk)
+            sds = [self._lowered_leaf(r, chk) for r in low.sds]
+            for node in _stat_leaves(low.scale):
+                key = ex.to_text(node)
+                if key not in chk.leaves:
+                    chk.leaves[key] = self._leaf(node, chk)
+            reqs = [(lf.rid, lf.request, lf.on) for lf in (sl, *sds)]
+            chk.extra.update(conditional=True, slope=sl.rid, sds=[lf.rid for lf in sds],
+                             slope_leaf=sl, sd_leaves=sds, scale=low.scale, regressors=low.regressors,
+                             requests=reqs, relations=sl.relations, pooled=low.pooled)
+            return
+        if low.form == "identity":
+            self._set_tolerance(chk)
+            ids = {k: self._lowered_leaf(r, chk) for k, r in low.identity.items()}
+            chk.extra.update(identity=ids, requests=[(lf.rid, lf.request, lf.on) for lf in ids.values()],
+                             relations=ids["diff"].relations)
+            return
+        chk.lhs, chk.rhs = low.lhs, low.rhs
+        for node in [*_stat_leaves(chk.lhs), *_stat_leaves(chk.rhs)]:
+            key = ex.to_text(node)
+            if key in chk.leaves:
+                continue
+            if key in low.leaves:
+                chk.leaves[key] = self._lowered_leaf(low.leaves[key], chk)
+            elif key in low.ensemble:
+                stat, tree = low.ensemble[key]
+                parts = {}
+                for n in _stat_leaves(tree):
+                    k2 = ex.to_text(n)
+                    if k2 in parts:
+                        continue
+                    parts[k2] = (self._lowered_leaf(low.leaves[k2], chk) if k2 in low.leaves
+                                 else self._leaf(n, chk))
+                chk.leaves[key] = Leaf("ensemble", tree=tree, parts=parts, stat=stat,
+                                       shown=f"{stat} over the {chk.level} draws of {ex.to_text(tree)}",
+                                       relations=tuple(sorted({r for p in parts.values()
+                                                               for r in p.relations})))
+            else:
+                lf = self._leaf(node, chk)
+                if lf.kind == "unit":
+                    raise _Verdict("error", f"{key} is a variable of individuals or pairs, not a "
+                                   "quantity; use it inside a moment operator")
+                chk.leaves[key] = lf
+        self._set_tolerance(chk)
+        for name in ("error_scale",):
+            if chk.options.get(name):
+                t = _tree(chk.options[name], f"{chk.key}.{name}")
+                for node in _stat_leaves(t):
+                    key = ex.to_text(node)
+                    if key not in chk.leaves:
+                        chk.leaves[key] = self._leaf(node, chk)
+                chk.extra[name] = t
+        of = (chk.tolerance or {}).get("of")
+        if of:
+            t = _tree(of, f"{chk.key}.tolerance.of")
+            for node in _stat_leaves(t):
+                key = ex.to_text(node)
+                if key not in chk.leaves:
+                    chk.leaves[key] = self._leaf(node, chk)
+            chk.extra["of"] = t
 
     def _set_tolerance(self, chk: Check) -> None:
         """The tolerance the check is judged with (`judge.resolve_tolerance`): the entry's own, or
