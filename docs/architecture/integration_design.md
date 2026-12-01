@@ -299,3 +299,187 @@ today pass silently in simmgr).
 - **Large arrays in specs** (explicit `effects`, `FromArrays` founders) are written to a sidecar
   `.npz` and replaced in the spec by `{"$array": <sha256>, "shape": ..., "dtype": ...}` before
   hashing, so specs stay small and identity still covers the data.
+
+## 3. The derived-quantity API **[contract]**
+
+Package `popstatgensim.quantities`. Ground truth only: a derived quantity reads the simulator's
+state (genomes, pedigree, trait values, effects), never an estimate of it. Estimators enter the
+same registry as heavy functions (section 3.7) and are kept apart in reports.
+
+### 3.1 Anatomy of a quantity
+
+A quantity is a **statistic** of one or more **variables**, taken over an **index set**, on a
+**cohort** at a **generation**, and it returns an **estimate with its uncertainty**.
+
+```
+corr( y[i], y[j] ; pairs=mates )          on {generation: each}
+ |      |             |                        |
+ statistic  variables (with roles)  index set   where and when
+```
+
+Every request has two equivalent forms: a short text form, used in spec sheets and translation
+files, and a canonical dict form, which is what records store and what the text form parses to
+(`quantities.parse(text) -> dict`, `quantities.format(dict) -> text`). The grammar is
+`statistic(arguments; options)`; arguments are expressions over variables (`+ - * / **`,
+`log`, `log2`, `sqrt`, `abs`, comparisons), parsed with the same safe parser as section 5.4.
+
+### 3.2 Variables
+
+A variable is a named value per unit. The unit decides which index sets it can be used with.
+
+| unit | variables (psgw symbol in brackets) |
+|---|---|
+| individual | `y` [`y_i`], `g` [`g_i`], `e` [`e_i`], any `component` by name (`A`, `E`, ...), `g_perp` [`g^\perp_i`], `h_m`, `h_p` (the genetic value carried by the maternal and by the paternal haplotype, `g = h_m + h_p`), `f` [`f_i`, realized], `f_hat`, `n_offspring`, `n_mates`, `sex`, `deme`, `generation`, any attribute column |
+| individual and site | `G` [`G_{ik}`], `x` [`x_{ik}`], `x_std`, `G_m`, `G_p`, `x_m`, `x_p` [`x^{(u)}_{ik}`], `T_m`, `T_p` [`T^{(u)}_{ik}`, in psgw's coding], `x_perp`, `x_perp_m`, `x_perp_p`, `f_site` [`f_{ik}`] |
+| site | `p` [`p_k`, the reference frequency; see decision V1], `q`, `p_now` (realized in the cohort), `beta`, `beta_std`, `is_causal` |
+| pair | `Theta`, `pi`, `Theta_hat`, `pi_hat`, `A` [`A_{ij}`, at the reference frequency over the chosen sites], `IBS`, `d_deg`, `d_mu`, `d_lin`, `n_mrca` |
+| pair, site and two parents of origin | `Theta_uv` [`\Theta^{(uv)}_{ijk}`] and the allele product `x_u[i]*x_v[j]` |
+
+- **Roles.** In a pair statistic `v[i]` and `v[j]` are the two members, in the relation's
+  stated order (section 3.3). On an individual, `v[mother]` and `v[father]` read the parents'
+  value: `var(g - 0.5*g[mother] - 0.5*g[father])` is the segregation variance, and
+  `slope(x_m ~ x_m[mother] + x_p[mother]; by=site)` is the regression of result R8.
+- **Traits.** A request names its trait (`trait: y`); in a multi-trait expression a variable is
+  qualified (`edu.g`).
+- **Each variable declares what it needs**: trait values, genotypes, haplotypes, founder origin,
+  transmission records, or pedigree to some depth, for which generations. The engine uses this
+  to refuse a request the population cannot serve (with the existing `MissingDataError`) and to
+  schedule requests that must run during the simulation (section 3.6).
+- **Adding a variable** is one decorated function in `quantities/variables.py`; nothing else
+  changes. The gaps G1, G4, G7, G9 and G10 of the psgw inventory are variables to add.
+
+### 3.3 Index sets and relations
+
+| option | meaning |
+|---|---|
+| (none) | the individuals of the cohort |
+| `pairs=<relation or relation set>` | pairs of individuals; a set gives one value per relation |
+| `over=sites` | the units are sites (for site-level expressions such as `sum(2*p*q*beta*gamma; over=sites)`) |
+| `by=site \| generation \| deme \| round \| sex \| <attribute>` | one value per group; the result is a labeled vector |
+| `sites=all \| causal \| <named mask> \| sample(n)` | which sites a genotype-level variable ranges over |
+| `where=<expression>` | keep the units for which it is true (`where=Theta_uv == 0`) |
+| `members=both \| anchored` | for pairs: both members in the cohort (default), or only `j` |
+
+**Relations** live in one registry (`population/relations.py`, replacing the dictionary in
+`population/relatives.py`). An entry has a name, whether it is symmetric, the meaning of the
+roles `i` and `j`, an enumerator over a pedigree, and, where it has one, its path signature.
+
+- Names: `mates`, `parent_offspring`, `mother_offspring`, `father_offspring`,
+  `grandparent_grandchild`, `full_siblings`, `maternal_half_siblings`,
+  `paternal_half_siblings`, `half_siblings`, `step_siblings`, `avuncular`, `half_avuncular`,
+  `first_cousins`, `half_first_cousins`, `first_cousins_once_removed`, `second_cousins`,
+  `parents_of_mates`, `self`, and two sampled relations: `unrelated` (random pairs of one
+  generation with zero pedigree kinship to a stated depth) and `random` (random distinct pairs).
+  Any `PathSignature` is also a relation.
+- Role order: for `mates`, `i` is the female and `j` the male (psgw's `m` and `p`); for lineal
+  relations `i` is the ancestor; for symmetric relations a statistic of two different variables
+  is computed over both orders (double entry) unless `symmetrize=false`.
+- **Relation sets** are the shortcuts the user asked for:
+  `nuclear_family = [mates, parent_offspring, full_siblings]`,
+  `close_family = nuclear_family + [half_siblings, grandparent_grandchild, avuncular,
+  first_cousins]`, `named = ` every named relation above. A plan may define more
+  (`relation_sets:`). `pairs=nuclear_family+unrelated` is the concrete form of "independent
+  across all pairs": one comparison per relation, each with its pair count.
+- Under non-monogamy `mates` is every union, with `by=round` available, because mate
+  correlations are not pooled across matching rounds (D-0013, D-0014).
+
+### 3.4 Statistics and uncertainty
+
+`mean`, `var` (denominator `n`, as psgs's truth does), `sd`, `cov`, `corr`, `sum`, `count`,
+`fraction`, `quantile(p)`, and `slope(y ~ x1 + x2 + ...)`, which returns one labeled value per
+coefficient including the intercept.
+
+Every statistic returns an `Estimate`: `value`, `se`, `se_method`, `n_units`, `n_groups`.
+
+| `se_method` | when |
+|---|---|
+| `analytic` | independent units (individuals of one generation in a large population, sites) |
+| `jackknife` | pair statistics: delete-one-group over families (the union the anchor member was born to), so that overlapping pairs (three siblings are three pairs) do not understate the error |
+| `exact` | pedigree quantities with no sampling (`Theta_hat` of a named relation); `se = 0` |
+| `none` | not available; the judge then requires replicates |
+
+The within-run standard error is a diagnostic. **The judge's standard error is the spread
+across replicates** (D-0015), and values from several generations of one replicate are one
+path, never independent observations (D-0017): a request with `generation: each` yields one
+vector per replicate, and any pooling over generations happens per replicate before replicates
+are compared.
+
+### 3.5 The measurement record
+
+One request evaluated on one cohort gives one `Measurement` (JSON):
+
+```json
+{"schema": "psgs.measurement/1",
+ "id": "rho_y", "quantity": {"stat": "corr", "args": ["y[i]", "y[j]"], "pairs": "mates"},
+ "on": {"cohort": "latest", "generation": 12},
+ "index": {"name": "generation", "labels": [3, 4, 5]},
+ "value": [0.398, 0.401, 0.396], "se": [0.006, 0.006, 0.006], "se_method": "jackknife",
+ "n_units": [10000, 10000, 10000],
+ "provenance": {"node": "a1b2...", "replicate": 0, "tool": "popstatgensim 0.9.0+g56fb258"}}
+```
+
+A scalar has no `index`. Values larger than a few thousand numbers go to a sidecar `.npz` and
+the record holds its path and digest. Records are what executors return, what simmgr stores and
+exports, and the only thing the judge reads.
+
+### 3.6 Evaluation
+
+- `quantities.evaluate(pop, cohort, requests) -> list[Measurement]` evaluates a batch on a
+  `QuantityContext` that caches variables, pair lists, pedigree kinship of pair lists and
+  decoded genotype blocks, so many requests share one pass over the genome.
+- **During or after the run.** A request whose generations still have what it needs after the
+  run is evaluated then. A request that needs genotypes of a generation the store will have
+  dropped is evaluated by a recorder at that generation, generated from the spec. With the
+  mosaic store every generation stays decodable, so this only matters for dense stores.
+- **Site-pair objects** (`D_gametic`, `D_nongametic` for `k != l`) are never materialized over
+  all pairs by default. They are requested in a reduced form (their diagonal; the sums
+  `sum_l beta_l D_{kl}` and `sum_l beta_l D_{k/l}`, which are covariances of an allele with
+  `h_m` and `h_p` and cost one pass) or on `sites=sample(n)`. A request that would build more
+  than a set number of entries fails with a message saying so.
+- **Exact pedigree mode.** `quantities.evaluate` also accepts a bare `Pedigree` (no genomes):
+  pair variables with a hat, distances and counts work; everything else raises. This is what
+  claims of kind `ped` use, on hand-built pedigrees (section 4.5).
+
+### 3.7 Registered functions and estimators
+
+What the algebra cannot express is a registered function:
+
+```python
+@quantity("N_e", units="cohort", needs=("origin",), cost="light")
+def effective_size(ctx, *, n_pairs=200_000, seed_key=0) -> Estimate: ...
+```
+
+The first functions to register come from the psgw inventory's gaps: `N_e` and the realized IBD
+probability between random members of a generation (G2), `max_mrcas_violations` and
+`n_mrca` (G3), `mean_ld_score` over all site pairs (G12), `rank_one_fit` of a cross-mate
+covariance block (I5), `heterozygosity_ratio` (drift), path enumeration with several mating
+chains and `d_mu` (G6).
+
+**Estimators are registered functions with `cost="heavy"`** and a list of the records they
+consume. The existing `estimators/registry.py` merges into this registry. In a study spec:
+
+```yaml
+records:
+  grm_snp: {kind: grm, on: {cohort: sample}, args: {sites: all}}
+measurements:
+  - {id: greml, quantity: estimator.greml, on: {cohort: sample}, args: {trait: y, grms: [grm_snp]}}
+  - {id: he,    quantity: estimator.he,    on: {cohort: sample}, args: {trait: y, grms: [grm_snp]}}
+```
+
+- An estimator returns its `EstimateResult`; each row becomes a `Measurement` named
+  `estimator.greml:h2[snp]`, so estimates and truths sit in one table and a derived check can
+  compare `estimator.greml:h2[snp]` with `var(g)/var(y)` like any two quantities.
+- `records` (GRM, summary statistics, LD Scores, LD blocks) are named so that two estimators
+  on the same sample share one matrix. In simmgr each record and each heavy measurement is its
+  own node (section 6), which is what lets several estimators run in parallel on one stored
+  sample.
+- The psgw translation binds symbols to ground-truth quantities only, as the user specified.
+
+### 3.8 What this replaces in psgs
+
+`cohort/measure.py`'s measuring functions (`mate_correlations`, `segregation_variance`,
+`am_quantities`, `relative_covariance`) become named bundles of requests
+(`quantities.bundles`), keeping their printed tables. Its comparison functions
+(`compare_to_theory`, `compare_trajectory`) and `validation/_common.py`'s `Check` are
+superseded by check plans (section 4) and deleted when the validation scripts are migrated.
+`traits/truth.py` stays as the convenience record it is, computed through the same variables.
