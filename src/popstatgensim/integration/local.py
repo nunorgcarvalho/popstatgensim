@@ -89,6 +89,23 @@ def _plan(tool, spec) -> list[_Node]:
     return out
 
 
+def _refuse_inert_draws(tool, spec, nodes) -> None:
+    """A draw index that changes no node is an error, not a silent copy of draw 0 (it would
+    count as an independent replicate and be none): for each level of ``draws`` that is not 0,
+    the study planned with that index 0 must have other nodes."""
+    from ..core.errors import SpecError
+
+    for level, r in spec["draws"].items():
+        if not r:
+            continue
+        base = _plan(tool, {**spec, "draws": {**spec["draws"], level: 0}})
+        if {n.id for n in base} == {n.id for n in nodes}:
+            raise SpecError(f"draws.{level} = {r} has no effect: the study has the same nodes as "
+                            f"with draws.{level} = 0 (nothing in it is drawn again at that level; "
+                            "for traits, the traits stay in the population node, see "
+                            "integration.split)")
+
+
 class NodeRunner:
     """Run complete study specs through the node graph (see the module notes)."""
 
@@ -109,7 +126,9 @@ class NodeRunner:
         plans: list[list[_Node] | str] = []
         for spec in specs:
             try:
-                plans.append(_plan(self.tool, spec))
+                nodes_of = _plan(self.tool, spec)
+                _refuse_inert_draws(self.tool, spec, nodes_of)
+                plans.append(nodes_of)
             except Exception as e:  # noqa: BLE001 - reported per request
                 plans.append(f"the study could not be run: {type(e).__name__}: {e}")
         nodes: dict[str, _Node] = {}

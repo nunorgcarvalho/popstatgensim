@@ -228,3 +228,18 @@ def test_the_runner_and_simmgr_agree_on_the_node_ids(simmgr):  # noqa: F811
         plan = simmgr["graph"].plan_study(handle, copy.deepcopy(s))
         mine = {n.local: n.id for n in _plan(tool, tool.complete(s))}
         assert dict(plan.by_local) == mine
+
+
+# -- a draw index that has no effect is an error ------------------------------------------------------
+
+def test_a_draw_that_changes_nothing_is_an_error_not_a_copy():
+    s = draws_study(traits=2)
+    s["population"].update(storage="dense", keep_genotypes=None)     # the traits then stay in the population
+    got = LocalExecutor().run([s])
+    assert not got.records and {e.id for e in got.errors} == {"vz", "vy", "vzs", "bad"}
+    assert all("draws.traits = 2 has no effect" in e.error for e in got.errors)
+    s2 = draws_study(cohort=1)
+    s2["cohorts"] = {"all": {"generations": [-1]}, "s": {"from": "all"}}   # nothing sampled
+    s2["measurements"] = s2["measurements"][:2]
+    got = LocalExecutor().run([s2])
+    assert len(got.errors) == 2 and "draws.cohort = 1 has no effect" in got.errors[0].error
