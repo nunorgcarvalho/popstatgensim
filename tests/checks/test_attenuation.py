@@ -9,6 +9,9 @@ requests share their noise."""
 
 from __future__ import annotations
 
+import sys
+from pathlib import Path
+
 import numpy as np
 import pytest
 
@@ -16,6 +19,7 @@ from popstatgensim.checks.core import expr as ex
 from popstatgensim.checks.core import judge as J
 from popstatgensim.checks.core.records import CheckResult
 
+sys.path.insert(0, str(Path(__file__).parent))
 from test_judging_triage import N_SITES, S, claim, plan, per_site, result, run
 
 RHO = 1.0          # noise variance over signal variance, on each side
