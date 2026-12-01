@@ -354,6 +354,50 @@ def test_kappa_is_the_kurtosis_of_standardized_effects(pop, cohort, dense):
     assert 2.0 < kb.value < 4.5                                   # normal effects: about 3
 
 
+def _dist_pop(dist, **extra):
+    arch = psg.Architecture()
+    arch.trait("y", psg.Additive(var=0.6, n_causal=400, dist=dist), psg.Noise(var=0.4))
+    return psg.Population(genome=psg.GenomeMap.uniform(500, n_chrom=2, morgans=2.0),
+                          founders=psg.founders.Independent(n=40), traits=arch,
+                          mating=psg.Mating(), seed=5).run(1)
+
+
+@pytest.mark.parametrize("dist, expected", [
+    ("normal", 3.0), ("laplace", 6.0), ("equal", 1.0), ("equal_symmetric", 1.0),
+    # 3 sum w v^2 / (sum w v)^2: weights 0.9 / 0.1, variances 0.5 / 5.5 (mean variance 1)
+    (("mixture", (0.9, 0.1), (0.5, 5.5)), 3 * (0.9 * 0.25 + 0.1 * 30.25) / 1.0),
+])
+def test_kappa_theory_is_the_kurtosis_of_the_effect_distribution_in_the_spec(dist, expected):
+    from popstatgensim.traits.effects import effect_distribution_kurtosis
+
+    assert effect_distribution_kurtosis(dist) == pytest.approx(expected)
+    pop = _dist_pop(dist)
+    k = Q.measure(pop, "kappa_theory", pop.cohort())
+    assert k.value == pytest.approx(expected) and k.se_method == "exact"
+    # the realized kurtosis keeps its own names and is a draw about the theoretical one
+    r = Q.measure(pop, "kappa_realized", pop.cohort())
+    assert Q.measure(pop, "kappa", pop.cohort()).value == r.value
+
+
+def test_kappa_theory_reads_no_draw_and_the_realized_kappa_does():
+    """Neither the cohort nor the effect draw is read, so a redraw of the effects leaves it alone
+    (one number per population), where the realized kurtosis is redrawn."""
+    assert Q.needs("kappa_theory") == set()
+    assert Q.needs("kappa_realized") == {"effects"} == Q.needs("kappa")
+    assert Q.FUNCTIONS["kappa_theory"].dimensionless and Q.FUNCTIONS["kappa_realized"].dimensionless
+
+
+def test_kappa_theory_refuses_what_has_no_single_drawn_distribution():
+    arch = psg.Architecture()
+    arch.trait("y", psg.Additive(var=0.3, n_causal=50), psg.Additive(var=0.3, n_causal=50, name="B"),
+               psg.Noise(var=0.4))
+    pop = psg.Population(genome=psg.GenomeMap.uniform(200, n_chrom=2, morgans=2.0),
+                         founders=psg.founders.Independent(n=30), traits=arch,
+                         mating=psg.Mating(), seed=5).run(1)
+    with pytest.raises(ValueError, match="2 additive components"):
+        Q.measure(pop, "kappa_theory", pop.cohort())
+
+
 # -- reserved names -------------------------------------------------------------------------------
 
 def test_reserved_name_helper():

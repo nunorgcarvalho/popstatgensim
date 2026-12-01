@@ -43,6 +43,8 @@ SYMBOLS = [
                                                              "j": "individual", "k": "site"},
      "bindings": {"psgs": "Theta_uv"}},
     {"id": "V_A", "tex": "V_A", "bindings": {"psgs": "var(g)"}},
+    {"id": "kappa", "tex": "k_k", "bindings": {"psgs": "kappa"}},
+    {"id": "kappa_th", "tex": "k_t", "bindings": {"psgs": "kappa_theory"}},
     {"id": "VA0", "tex": "V_0", "bindings": {"psgs": "sum(2*p*q*beta**2; over=sites)"}},
     {"id": "M", "tex": "M", "bindings": {"spec": "population.genome.n_sites"}, "size_of": "site"},
     {"id": "alpha", "tex": "a", "bindings": {"spec": "population.alpha"}},
@@ -762,3 +764,164 @@ def test_a_statistic_as_written_in_a_lowered_claim_reads_the_generation_letter_o
     assert chk.problem is None
     lf = chk.leaves["var(g_perp)"]
     assert lf.on == {"generation": "each"} and lf.dims == {"generation": "t"} and lf.shift == {"t": 1}
+
+
+# -- review corrections (design 5.8, ef9036c) --------------------------------------------------------
+
+def draw_world(kappa_cycle=(3.0, 4.0)):
+    """var(g) steps by 0.05 per draw about 0.5; kappa alternates; no noise."""
+    def fn(text, on, spec, rng):
+        d = (spec.get("draws") or {}).get("traits", 0)
+        if text == "var(g)":
+            return {"value": 0.5 + 0.05 * (d - 2), "se": 0.01, "se_method": "analytic"}
+        assert text == "kappa", text
+        return {"value": kappa_cycle[d % len(kappa_cycle)], "se": 0.0, "se_method": "analytic"}
+    return fn
+
+
+def test_a_ratio_of_ensemble_moments_against_a_formula_in_a_redrawn_leaf_is_a_population_claim():
+    """R40/cv's shape: a per-draw kappa is not a moment of the quantity on the other side, so it is
+    replaced by its mean over the draws and the claim is judged per population, not as a quantity
+    against its expectation (design 5.8)."""
+    # Var over the 5 draws of var(g) is 0.00625; the mean of kappa over them is 3.4
+    c = 0.00625 / 3.4
+    p = ensemble_plan(stat("var", S("V_A")), mul(S("kappa"), num(c)), {"population": 2, "traits": 5},
+                      )
+    p["items"][0]["tolerance"] = {"rel": 0.05}
+    eng, res, fake = run(p, draw_world())
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None and chk.per_draw == ()
+    assert chk.leaves["kappa"].kind == "ensemble" and chk.leaves["kappa"].stat == "mean"
+    assert {t for t, _, d in fake.seen if d} == {"var(g)", "kappa"}       # both read in every draw
+    rec = result(res, "en")
+    assert rec.verdict.value == "holds", rec.messages
+    assert rec.deviation == pytest.approx(0.0, abs=1e-9)
+    assert any("replaced by its mean over the draws" in m for m in rec.messages)
+    assert not any("coefficient of variation" in m for m in rec.messages)
+    _, res, _ = run(p, draw_world((3.0, 8.0)))                           # mean 5.0: off by 32%
+    assert result(res, "en").verdict.value == "violated"
+
+
+def test_a_quantity_against_its_own_moment_stays_the_expectation_form():
+    """V_A against E[V_A], with kappa beside it read as a moment of the same draws: only the
+    quantity compared with a moment of itself is judged by its coefficient of variation."""
+    p = ensemble_plan(mul(S("V_A"), S("kappa")), mul(stat("mean", S("V_A")), S("kappa")),
+                      {"population": 2, "traits": 5})
+    eng = E.Engine(p, "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None and chk.per_draw == ("V_A",)
+    assert chk.leaves["kappa"].kind == "ensemble" and chk.leaves["V_A"].kind != "ensemble"
+
+
+def test_v_a_against_its_expectation_at_a_cv_of_0_109_is_judged_against_the_approx_band_of_0_05():
+    """The 200-site toy's coefficient of variation (0.109) is outside the policy's `approx` band
+    (0.05): violated with enough draws to say so, inconclusive with a few, never holds. (An earlier
+    end-to-end run reported `holds` only because its claim carried an explicit `rel: 0.5`.)"""
+    def world(text, on, spec, rng):
+        d = (spec.get("draws") or {}).get("traits", 0)
+        r = np.random.default_rng([spec["population"]["seed"]["value"] % (2 ** 32), d])
+        return {"value": 0.5 * (1 + 0.109 * r.standard_normal()), "se": 0.01, "se_method": "analytic"}
+
+    p = ensemble_plan(S("V_A"), stat("mean", S("V_A")), {"population": 2, "traits": 40})
+    assert E.Engine(p, "toy").claim_runs[0][0].tolerance == {"rel": 0.05}
+    rec = result(run(p, world)[1], "en")
+    assert rec.verdict.value == "violated", rec.messages
+    assert rec.band == pytest.approx(0.05) and rec.deviation == pytest.approx(0.109, rel=0.3)
+    p = ensemble_plan(S("V_A"), stat("mean", S("V_A")), {"population": 2, "traits": 4})
+    assert result(run(p, world)[1], "en").verdict.value == "inconclusive"
+    p["items"][0]["tolerance"] = {"rel": 0.5}
+    assert result(run(p, world)[1], "en").verdict.value == "holds"
+
+
+# -- a regressor that reads both people and sites (design 5.8) -------------------------------------------
+
+def fhat_claim():
+    """E[x_u^2 | f_hat[u]] = 1/2 p_k q_k (1 - f_hat[u]) per origin and site: the regressor mixes a
+    site factor (p_k q_k) with a person's variable."""
+    lhs = stat("var", S("x_allele", u="u", i="i", k="k"), given=[S("f_hat", i="u(i)")])
+    rhs = mul(num(0.5), S("p", k="k"), S("q", k="k"), add(num(1), ex.Op("neg", (S("f_hat", i="u(i)"),))))
+    return claim("fh", 1, lhs, rhs, for_={"u": "origins", "i": "individuals", "k": "sites"})
+
+
+def fhat_world(within_sd, slope=0.5, ybar_factor=1.0, n_sites=4):
+    """``within_sd`` is the regressor's spread inside every site (0: it has none); the site means of
+    the regressor are spread across sites, and the response's means are ``ybar_factor`` times the
+    claimed 0.5 * mean regressor."""
+    ubar = [0.10, 0.15, 0.20, 0.24][:n_sites]
+
+    def fn(text, on, spec, rng):
+        labels, values = [], []
+        if text.startswith("slope("):
+            for o in "mp":
+                role = "mother" if o == "m" else "father"
+                for s in range(n_sites):
+                    labels += [[o, s, "intercept"], [o, s, f"p * q * (1 - f_hat[{role}])"]]
+                    values += [0.0, slope if within_sd else float("nan")]
+            return {"value": values, "se": [1e-3] * len(values), "se_method": "analytic",
+                    "n_units": [100] * len(values),
+                    "index": {"name": ["origin", "site", "coefficient"], "labels": labels}}
+        for o in "mp":
+            for s in range(n_sites):
+                labels.append([o, s])
+                if text.startswith("sd("):
+                    values.append(within_sd)
+                elif text.startswith("mean(x_u"):
+                    values.append(0.5 * ybar_factor * ubar[s] + rng.normal(0, 1e-5))
+                else:
+                    assert text.startswith("mean(p * q"), text
+                    values.append(ubar[s])
+        return {"value": values, "se": [0.0] * len(values), "se_method": "analytic",
+                "index": {"name": ["origin", "site"], "labels": labels}}
+    return fn
+
+
+def test_a_regressor_that_reads_people_and_sites_also_requests_the_per_site_means():
+    eng = E.Engine(plan([fhat_claim()]), "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None
+    texts_ = {qformat(q) for _, q, _ in chk.requests()}
+    assert {"slope(x_u ** 2 ~ p * q * (1 - f_hat[u]); by=site)", "sd(p * q * (1 - f_hat[u]); by=site)",
+            "mean(x_u ** 2; by=site)", "mean(p * q * (1 - f_hat[u]); by=site)"} <= texts_
+    # a regressor made of people alone has no site factor: no site means
+    c = r8_claim()
+    chk = next(ck for ck, _ in E.Engine(plan([c]), "toy").claim_runs)
+    assert not chk.extra["site_mean_leaves"]
+
+
+def test_the_within_site_fit_is_used_where_the_regressor_has_spread_within_sites_and_says_so():
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.05))
+    rec = result(res, "fh")
+    assert rec.verdict.value == "holds", rec.messages
+    assert any("has spread within the sites: within-site fits combined" in m for m in rec.messages)
+    assert not any("across-site" in m for m in rec.messages)
+    # the within-site slopes are off by 30% while the site means agree with the claim: within decides
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.05, slope=0.65))
+    assert result(res, "fh").verdict.value == "violated"
+
+
+def test_the_across_site_fit_of_the_site_means_is_used_where_the_regressor_has_no_spread_within_sites():
+    """With f_hat zero everywhere the regressor is p_k q_k alone: every per-site fit is singular, so
+    the judge fits the per-site means across sites, and says it did."""
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.0))
+    rec = result(res, "fh")
+    assert rec.verdict.value == "holds", rec.messages
+    assert any("no spread within the sites: the across-site fit of the per-site means" in m
+               for m in rec.messages)
+    assert not any("within-site fits combined" in m for m in rec.messages)
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.0, ybar_factor=0.7))
+    assert result(res, "fh").verdict.value == "violated"
+    _, res, _ = run(plan([fhat_claim()], replicates=4), fhat_world(0.0, n_sites=2))
+    assert result(res, "fh").verdict.value == "error"
+
+
+def test_the_theoretical_kappa_is_read_once_per_population_where_the_realized_one_is_redrawn():
+    """kappa_theory reads no draw: beside an ensemble variance it is an ordinary population leaf
+    (no per-draw read, no replacement by a mean), unlike the realized kappa."""
+    p = ensemble_plan(stat("var", S("V_A")), mul(S("kappa_th"), num(0.01)), {"population": 2, "traits": 4})
+    eng = E.Engine(p, "toy")
+    chk = next(ck for ck, _ in eng.claim_runs)
+    assert chk.problem is None and chk.per_draw == () and "draw_means" not in chk.extra
+    assert chk.leaves["kappa_th"].kind == "measured"
+    for st in eng.requirements():
+        texts_ = {qformat(m["quantity"]) for m in st.spec["measurements"]}
+        assert ("kappa_theory" in texts_) != bool(st.roles[0].draws)      # only on the population's own study

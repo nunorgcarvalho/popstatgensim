@@ -31,8 +31,8 @@ import numpy as np
 from .architecture import CorrelatedSet
 from .components.genetic import GeneticComponent
 
-__all__ = ["candidate_sites", "causal_count", "standardized_draws", "frequency_scale",
-           "calibration_factor", "sample_set", "explicit_effects", "founder_variance"]
+__all__ = ["candidate_sites", "causal_count", "standardized_draws", "effect_distribution_kurtosis",
+           "frequency_scale", "calibration_factor", "sample_set", "explicit_effects", "founder_variance"]
 
 #: Bytes of founder dosages decoded at once by `founder_variance`.
 _FOUNDER_BLOCK_BYTES = 2**26
@@ -97,6 +97,25 @@ def standardized_draws(rng: np.random.Generator, m: int, dist, corr: np.ndarray)
     root = vec * np.sqrt(np.clip(lam, 0.0, None))     # corr = root @ root.T
     z = rng.standard_normal((m, k)) @ root.T
     return z if w is None else np.sqrt(w)[:, None] * z
+
+
+def effect_distribution_kurtosis(dist) -> float:
+    """The kurtosis ``E[beta^4] / E[beta^2]^2`` of the standardized draws of an effect distribution
+    (what `standardized_draws` samples), from the spec alone: 3 for ``"normal"``, 6 for
+    ``"laplace"`` (``E[W^2] = 2`` for the ``Exp(1)`` scale), 1 for ``"equal"`` and
+    ``"equal_symmetric"`` (a constant magnitude), and for a mixture ``("mixture", weights,
+    variances)`` ``3 sum_c w_c v_c^2 / (sum_c w_c v_c)^2``."""
+    if dist in ("equal", "equal_symmetric"):
+        return 1.0
+    if dist == "normal":
+        return 3.0
+    if dist == "laplace":
+        return 6.0
+    if isinstance(dist, tuple) and len(dist) == 3 and dist[0] == "mixture":
+        w, v = np.asarray(dist[1], dtype=float), np.asarray(dist[2], dtype=float)
+        w = w / w.sum()
+        return float(3.0 * (w @ v ** 2) / (w @ v) ** 2)
+    raise ValueError(f"no kurtosis for the effect distribution {dist!r}")
 
 
 def frequency_scale(p0: np.ndarray, alpha: float) -> np.ndarray:
