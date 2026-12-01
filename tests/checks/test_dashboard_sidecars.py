@@ -194,6 +194,18 @@ def test_the_attention_table_lists_what_needs_a_look_and_links_to_the_report(pla
     assert cell == {"text": "rm", "status": "attention"}       # a scenario with a violation or an error is marked
 
 
+def test_an_expected_violation_does_not_mark_its_scenario_and_a_long_message_is_cut(plan):
+    records = [rec("eq:rhog-t", verdict="violated", scenario="am_from_rm", flags=["expected_violation"]),
+               rec("eq:rhog-t", verdict="violated", diagnosis="discrepancy", scenario="rm",
+                   messages=["word " * 100])]
+    panel = build_panel(plan, records, updated_at="t")
+    scen = next(t for t in panel["tables"] if t["title"] == "Results by scenario")
+    cells = {(r[0]["text"] if isinstance(r[0], dict) else r[0]): r[0] for r in scen["rows"]}
+    assert cells["am_from_rm"] == "am_from_rm" and cells["rm"] == {"text": "rm", "status": "attention"}
+    att = next(t for t in panel["tables"] if t["title"].startswith("Needs attention"))
+    assert len(att["rows"]) == 1 and len(att["rows"][0][-1]) <= 20 + 160 and att["rows"][0][-1].endswith("...")
+
+
 def test_a_long_attention_list_is_cut_and_says_so(plan):
     records = [rec("eq:rhog-t", verdict="violated", diagnosis="discrepancy", scenario=f"s{i}")
                for i in range(ATTENTION_ROWS + 7)]

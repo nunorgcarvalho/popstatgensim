@@ -48,6 +48,10 @@ from .report.model import Model
 LABELS_SCHEMA = "simmgr.labels/1"
 PANEL_SCHEMA = "simmgr.panel/1"
 ATTENTION_ROWS = 100
+MESSAGE_CHARS = 160
+#: The report's lists (`Model.attention`) that the attention table is made of, and how a row names its list.
+ATTENTION_LISTS = {"discrepancy": "discrepancy", "unexpected_violation": "unexpected violation",
+                   "structural_measured_conflict": "structure and measurement disagree", "error": "error"}
 NEED_ROWS = 20
 #: The columns of the verdict table, in the order the report uses (``not_run`` is not a result).
 VERDICT_COLUMNS = ("holds", "by_construction", "violated", "inconclusive", "not_applicable", "error")
@@ -143,7 +147,14 @@ def _tiles(bundle: Mapping) -> list[dict]:
     return [{k: v for k, v in t.items() if v is not None} for t in tiles]
 
 
+def _flagged_scenarios(model: Model) -> set:
+    """The scenarios with a result that needs attention (the lists of `_attention_table`)."""
+    att = model.attention()
+    return {e["scenario"] for key in ATTENTION_LISTS for e in att[key]}
+
+
 def _verdict_table(model: Model) -> dict:
+    flagged = _flagged_scenarios(model)
     by: dict[Any, dict[str, int]] = {}
     for r in model.records:
         d = by.setdefault(r.get("scenario"), {})
@@ -157,7 +168,7 @@ def _verdict_table(model: Model) -> dict:
     for s in names:
         d = by.get(s, {})
         cell: dict | str = "(no scenario)" if s is None else s
-        if d.get("violated") or d.get("error"):
+        if s in flagged:
             cell = {"text": cell, "status": "attention"}
         rows.append([cell] + [d.get(v, 0) for v in VERDICT_COLUMNS] + [sum(d.values())])
     return {"title": "Results by scenario", "columns": ["scenario", *VERDICT_COLUMNS, "total"], "rows": rows}
@@ -181,12 +192,15 @@ def _state_table(bundle: Mapping) -> dict:
     return {"title": "Items by state", "columns": ["state", "claims", "assumptions"], "rows": rows}
 
 
+def _short(text: str) -> str:
+    text = " ".join(str(text).split())
+    return text if len(text) <= MESSAGE_CHARS else text[:MESSAGE_CHARS - 3].rstrip() + "..."
+
+
 def _attention_table(model: Model, report_href: str | None) -> dict | None:
     att = model.attention()
-    names = {"discrepancy": "discrepancy", "unexpected_violation": "unexpected violation",
-             "structural_measured_conflict": "structure and measurement disagree", "error": "error"}
     merged: dict[tuple, dict] = {}
-    for key, why in names.items():
+    for key, why in ATTENTION_LISTS.items():
         for e in att[key]:
             k = (e["type"], e["id"], e["check"], e["method"], e["scenario"], e["verdict"])
             m = merged.setdefault(k, {"entry": e, "why": []})
@@ -201,7 +215,7 @@ def _attention_table(model: Model, report_href: str | None) -> dict | None:
         else:
             cell = {"text": item, "status": "attention"}
         rows.append([cell, str(e["check"]), str(e["method"]), e["scenario"] or "", str(e["verdict"]),
-                     ", ".join(m["why"]) + (f": {e['message']}" if e.get("message") else "")])
+                     ", ".join(m["why"]) + (": " + _short(e["message"]) if e.get("message") else "")])
     if not rows:
         return None
     total = len(rows)
