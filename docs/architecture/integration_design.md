@@ -699,7 +699,7 @@ freedom at the confidence that the plan's `z` states (`z = 3` is 99.73% two-side
 
 | replicates `R` | 2 | 3 | 5 | 6 | 10 | 20 | 30 | 100 |
 |---|---|---|---|---|---|---|---|---|
-| `q` for `z = 3` | 236 | 19.2 | 6.6 | 5.5 | 4.1 | 3.5 | 3.3 | 3.1 |
+| `q` for `z = 3` | 236 | 19.2 | 6.6 | 5.5 | 4.1 | 3.45 | 3.3 | 3.1 |
 
 No minimum number of replicates is needed beyond this: with two or three, only an enormous
 deviation is conclusive, which is the right behavior, and a toy run is a test of the plumbing,
@@ -968,6 +968,10 @@ suspected error in the document is verified one level down before it is reported
 - `verdict` is one of `holds`, `violated`, `inconclusive`, `by_construction`,
   `not_applicable` (with a reason), `not_run`, `error`. `method` is one of `spec`,
   `simulation`, `pedigree`, `self`, `symbolic`. pathMgr writes the same record.
+- `quantile` is the multiplier of the standard error that was used and `df` its degrees of
+  freedom (section 4.3); `se_within` is the within-run standard error, a diagnostic. A
+  symbolic result adds `instance`, the values of the claim's index letters at which the model
+  evaluated it (section 7).
 - `tolerance` is the rule that was applied and `band` the half-width it came to (a list over
   labels when the result is indexed). `replicates_needed` says, for an inconclusive result,
   roughly how many replicates would resolve it. `error_scale` is the measured value of an
@@ -1387,7 +1391,14 @@ self-contained JSON file (`schema: psgs.plan/1`):
   specs of the pedigree and path-model scenarios (section 4.5). A path-model scenario written
   in `scenarios.yaml` as a template over a relation (`pedigree: {relation: $R}`) is expanded
   here, one concrete scenario per relation of the claim's `for`, named `<template>@<relation>`,
-  so no reader derives a scenario.
+  so no reader derives a scenario. The relation set may be bound either way a claim binds one:
+  `R: <set>`, or the pair form `'(i, j)': <set>`; each relation's instance of the claim is
+  evaluated on its own scenario and the result is labeled by relation.
+- the symbols, **one entry per id**: `tex` is the list of the id's LaTeX templates, `indices`
+  the type of every index letter its templates use (one type per letter), and the bindings and
+  `on` belong to the id. Expression trees refer to symbols by id, so a reader keys the table by
+  id. (A reader meeting an older plan with one entry per template merges entries of one id and
+  fails only if their bindings differ.)
 
 How it is built (`checks/core/compile.py`, `compile_plan(translation, tex, *, complete,
 structural, path_model, commit)`): the translation arrives as plain data and the three things
@@ -1533,7 +1544,10 @@ siblings); or an accessor written in the equation itself (`m(i)`, `u(i)`). A sym
 individual slots filled by two relatives is the pair variable of that pair
 (`\widehat\Theta_{mp}` with the map above is `Theta_hat[mother(i), father(i)]`). An individual
 letter that is none of these is a compile error; no letter means "mates" or anything else by
-itself.
+itself. A letter's meaning is fixed by the type of the slot it fills, so one letter may serve
+in two roles without ambiguity: in `\widehat\Theta^{(mm)}_{ij} = \tfrac12(1 + \widehat{f}_m)`
+with `individuals: {m: 'm(i)'}`, the `m` in the origin slots is the maternal origin and the `m`
+in the individual slot is the mother. The equation is entered as the document writes it.
 
 **Sites as units.** Sites are labels unless a moment operator reduces over them, which it does
 when its argument involves no individual and no pair. They are then the claim's units, and
@@ -1827,16 +1841,47 @@ takes the assumption as given and cannot test it. The compile step evaluates the
 the verdicts into the plan (section 5.7), so pathMgr receives every assumption in force with
 its status in the scenario already attached.
 
-**Evaluating a claim.** Build the model from the scenario's spec. Map each symbol through its
-`pathmgr` binding: `{"symbol": "V_A"}` is a declared symbol; `{"node": "g"}` is a family of
-nodes, and the individual is the symbol's index value (`i`, `j`, `m`, `p`, `o`) resolved
-through `individuals`, so the document's `g_m` is the node `g` of the individual that `m`
-names. Moment operators become `engine.cov`, `var`, `corr` between nodes. Convert both
-expression trees to sympy with the model's own symbol objects and decide by simplifying the
-difference in the scenario's `basis`. An index sum (section 5.7) is expanded over the model's
-index set; sites exist only in an `allele_motif`, so in a `g_level` model a sum over sites is
-`not_applicable` unless the symbol table binds the whole term to a pathMgr symbol (as it does
-`V_A^{(0)}`).
+**Bindings.** A symbol's `pathmgr` binding has one of three forms:
+
+| form | for | meaning |
+|---|---|---|
+| `{"node": "<family>"}` | everything that is a value of a person or an allele: `y`, `g`, `e`, `g_perp`, `x`, `x_allele`, ... | a family of nodes in the shared vocabulary. The symbol's own indices say which node: the individual (resolved through the scenario's `individuals`, including accessors such as `m(i)`, which pathMgr resolves on the model's pedigree), the site and the origin. pathMgr's adapter owns the map from a family and its indices to its node names (and builds a genotype as the sum of its two allele nodes) |
+| `{"symbol": "<name>", "generation": ...}` | parameters: `V_A`, `V_E`, `rho_y`, `beta` | a symbol of the model. `generation` is optional: a number is that generation in document time (`0`), a string is one of the symbol's index letters (`"t"`), `"eq"` is equilibrium |
+| `{"define": <LaTeX or {expr}>}` | a quantity the document defines through others and pathMgr has no object for | the definition, in terms of other symbols, used for this tool only (psgs keeps its own binding): the expected IBD state as the correlation of two founder alleles, the expected kinship as the average of the four, the expected inbreeding coefficient as the kinship of the two alleles of one person |
+
+Quantities of the pedigree as a graph (`d_mu`, the number of coalescence paths, the genetic
+degree) get no `pathmgr` binding: they are not path analysis, and the `pedigree` method checks
+them exactly. A claim about them does not list `symbolic`.
+
+**Evaluating a claim.** Build the model from the scenario's spec. Moment operators become
+`engine.cov`, `var`, `corr` between nodes; a statistic written without an individual (the plain
+form `var(g)`) is read at the individual the scenario maps `i` to, and a pair statistic at `i`
+and `j`, provided its relation is the model's. Convert both expression trees to sympy with the
+model's own symbol objects and decide by simplifying the difference in the scenario's `basis`.
+
+**A model evaluates the instances it contains.** A claim may loop over generations, sites,
+origins or relations; a path model is one pedigree at given generations with a few variants.
+The symbolic method evaluates the claim at every combination of index values that the model
+contains, and its result says which (`"instance": {"t": [0], "k": [1, 2]}`): a symbolic
+`holds` is a proof for those instances and the report prints them. A claim none of whose
+instances the model contains is `not_applicable`. What a model contains:
+
+- generations: the founders of an unrolled `g_level` model are at document time
+  `generations_before`, each later pedigree generation one more; an `allele_motif` has its
+  founders at `t = 0` and their children at `t = 1`; an equilibrium model has only `eq`;
+- sites: the `n_variants` of an `allele_motif`; none in a `g_level` model, where a sum over
+  sites is `not_applicable` unless the symbol table binds the whole term to a symbol (as it
+  does `V_A^{(0)}`);
+- origins: `m` and `p` wherever the model has allele nodes;
+- a `text` model declares what it contains, since its nodes are only names:
+  `"index_sets": {"origin": ["m", "p"], "site": [1]}` and `"nodes": {"<family>": "<name pattern
+  in {individual}, {origin}, {site}>"}`.
+
+**Scale of alleles.** The document's alleles are centered and not standardized
+(`Var[x^{(u)}_{ik}] = p_k q_k`, effect sizes per allele). A path model used for a claim about
+alleles must be on that scale (`"alleles": "unstandardized"` in the spec, the default, with
+`p_k q_k` as symbols); a model built with standardized alleles is `not_applicable` to such a
+claim, never evaluated with `2 p_k q_k` read as 1.
 
 | outcome | verdict |
 |---|---|
@@ -1942,7 +1987,7 @@ sync tool counts them as covered.
 | G12 genome-wide mean LD score | function `mean_ld_score` | Q2 |
 | G13 structural predicates | section 4.2 | C3 |
 | G14 ensembles over replicates | replicate levels (sections 2.3, 6.3) and the judge | C5, S2 |
-| G15 simulation on designed pedigrees | a population option `pedigree:` giving matings explicitly; claims that need it stay `todo` until then | Q5 |
+| G15 simulation on designed pedigrees | a population option `pedigree:` giving matings explicitly (`Population.from_pedigree`, done). A designed pedigree is a handful of people, so a scenario built on one repeats it as many disjoint copies (`copies:`) and statistics are taken over the copies by the person's place in the design (`by=role`, `where=role == ...`) | Q5 |
 | G16 psgs cites v1 labels | `theory/` docstrings re-pointed; v1-only results stay unclaimed until v2 contains them | C8 |
 
 ## 10. Task breakdown
