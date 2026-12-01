@@ -735,3 +735,257 @@ suspected error in the document is verified one level down before it is reported
   assumption is `violated` where the plan expected `holds`, and, with `--strict`, when any
   result is `inconclusive`. Each judge rule has a test that feeds it a wrong right side and
   requires the verdict to flip (D-0022).
+
+## 5. The psgw translation format **[contract]**
+
+The translation is a check plan (section 4) written as YAML files beside the `.tex`, plus what
+ties it to the document: a symbol table and anchors. The `.tex` is input only and is never
+edited by any of this; anything found wrong in it is reported.
+
+### 5.1 Files and location
+
+By the user's ruling (D-0031) the files live inside popstatgenwriteups, beside the document:
+
+```
+writeups/statistical_genetics/relative_covariance/
+  relative_covariance.tex          the document (read only)
+  verification/
+    document.yaml      the .tex it describes, conventions, tolerance policy, relation sets
+    symbols.yaml       the symbol table: psgw symbol -> quantity, per tool
+    assumptions.yaml   one entry per box, plus the assumptions the text relies on without a box
+    claims.yaml        one entry per checkable result
+    scenarios.yaml     the spec sheets and the figure pedigrees
+    Makefile           sync, compile, toy, full, report (calls the psgs and pathMgr command lines)
+    README.md
+```
+
+Generated files (compiled plan, measurement and result records, the report) go to an output
+directory outside the repository, by default under scratch, as that folder's current README
+already requires of heavy artifacts. Another writeup gets its own `verification/` folder; the
+format is not specific to this document.
+
+Branch and commit handling in that repository are the user's to confirm (section 11, U2).
+
+### 5.2 The symbol table
+
+One entry per symbol of the document, in psgw's own LaTeX with macros unexpanded:
+
+```yaml
+- tex: '\beta_{k}'
+  id: beta
+  indices: {k: site}
+  psgs: beta
+  pathmgr: {symbol: beta_k}
+
+- tex: 'x^{(u)}_{ik}'
+  id: x_allele
+  indices: {u: origin, i: individual, k: site}
+  psgs: 'x_{u}'                      # x_m or x_p
+
+- tex: '\VAt'
+  id: V_A
+  psgs: 'var(g)'
+  on: {generation: t}
+  pathmgr: {symbol: V_A, generation: t}
+
+- tex: '\VAo'
+  id: V_A0
+  psgs: 'sum(2*p*q*beta**2; over=sites)'      # convention V_A0: genic (D-0018)
+
+- tex: '\rho_y'
+  id: rho_y
+  psgs: 'corr(y[i], y[j]; pairs=mates)'       # convention rho_y: measured (D-0009)
+  on: {generation: t}
+  spec: 'population.schedule[-1].mating.assortment.r'    # the nominal value, reported beside it
+
+- tex: 'N_e'
+  id: N_e
+  psgs: 'N_e'
+```
+
+- `tex` is a template: the letters named in `indices` are placeholders, so `\beta_{k}` also
+  matches `\beta_l` and `\beta_{k'}`. Index types are `individual`, `site`, `origin`,
+  `generation`, `relation`.
+- Bindings are per tool. `psgs` is a quantity or a variable (section 3). `pathmgr` is a symbol
+  or a node of its model. `spec` is a path in the complete spec, for symbols that are
+  parameters of the simulation. A symbol with no binding for a tool cannot be evaluated by
+  that tool, and a claim using it is `not_applicable` there, with that reason.
+- `id` is the shared vocabulary name (section 1.3). The driver's test that every `psgs`
+  binding resolves in psgs's registry is what keeps the vocabulary shared in fact.
+- The ten notation clashes of the psgw inventory (the several meanings of `\mathcal{M}`, `f`,
+  `T`, `\mu`, the hat) are resolved here, because a template is matched in full: `f_i` and
+  `f_g` are different entries.
+
+### 5.3 Anchors and the sync tool
+
+Every entry is tied to a place in the `.tex` by an **anchor**, never by a line number:
+
+| anchor | resolves to |
+|---|---|
+| `box: Large-Ne` | the `\begin{assumption}{Large-Ne}` or `\begin{approximation}{...}` with that id |
+| `label: eq:rhog-t` | the display carrying `\label{eq:rhog-t}` |
+| `quote: '...'` | a fragment of the source that occurs exactly once (whitespace normalized), optionally `near:` a label |
+| `section: sec:am` | a section heading |
+
+The **order of the document is derived**: `checks/core/texdoc.py` locates every anchor and
+sorts by position. The translation files may be kept in any order; the report and the scope
+computation use the located order. Ends of scope are anchored the same way:
+
+```yaml
+- box: Random-mating
+  ends: {revoked_at: {quote: 'We now explicitly revoke the \assumptionid{Random-mating} assumption.'}}
+- box: No-mutation
+  ends: {replaced_by: No-recent-mutation}
+```
+
+`python -m popstatgensim check sync verification/ --tex relative_covariance.tex` reports:
+
+1. anchors that are missing or ambiguous (an entry gone stale);
+2. boxes in the `.tex` with no entry (a new assumption not yet translated);
+3. labeled displays that are neither a claim, nor listed as a definition, nor skipped;
+4. a claim whose quoted LaTeX no longer occurs inside its anchored display (the equation
+   changed);
+5. symbols used by a claim that the symbol table does not have;
+6. as a suggestion only: an `\assumptionid{X}` cited just before a claim that is missing from
+   the claim's `rests_on`;
+7. entries anchored inside a do-not-edit block, which the document marks as not necessarily
+   accurate: they are treated as not in force.
+
+Items 1, 4 and 5 fail the command; 2 and 3 are coverage warnings (failures with `--strict`).
+The tool ignores comments and `\toagent`, `\toself`, `\todo`, `\question` notes. Because it
+takes the `.tex` path as an argument, it can be pointed at the user's working copy without
+touching it.
+
+Every entry has `status: active | todo | skip` (with a `reason`), so coverage is explicit and
+the report can say how much of the document is translated. This is what keeps the translation
+cheap to update when the `.tex` changes: run `make sync`, fix what it lists, run the toy
+profile (seconds), then the full one.
+
+### 5.4 How an equation in psgw notation is evaluated
+
+A claim quotes the document's LaTeX:
+
+```yaml
+- label: eq:rhog-t
+  relation: '='
+  lhs: '\rhogt'
+  rhs: '\rho_y\,\frac{\VAt}{\VYt}'
+  for: {t: generations}
+  scenarios: [am_from_rm]
+  rests_on: [GE-indep-within, Constant-fitness, Primary-AM, I5]
+  methods: [simulation, symbolic]
+```
+
+1. **Tokenize against the symbol table.** The string is scanned for the longest symbol
+   template that matches at each position; everything else must be algebra. So a leaf is always
+   a declared symbol, and an undeclared one is an error that names it.
+2. **Parse the algebra.** The LaTeX subset is deliberately small: numbers; `+ - \cdot` and
+   juxtaposition; `\frac`, `\tfrac`, `\dfrac`; `^` with a numeric or symbolic exponent;
+   `\sqrt`; `\log_2`; sized delimiters (`\big(`, `\Big[`, `\left(`); spacing commands, which
+   are dropped; `\sum_{k}`, `\sum_{k=1}^{M}` and `\sum_{k \neq l}` over a declared index; and
+   the moment operators `\E[...]`, `\Var[...]`, `\Cov[...,...]`, `\Corr[...,...]`, with
+   `\mid` for conditioning.
+3. **Moment operators become statistics.** `\Var[\,g_i\,]` is `var(g)`; `\Cov[g_i, e_j]` with
+   `for: {(i, j): full_siblings}` is `cov(g[i], e[j]; pairs=full_siblings)`; the roles `m` and
+   `p` on two individuals mean `pairs=mates`. `\E[a \mid b] = c` becomes a conditional claim
+   (section 4.3).
+4. **The result is an expression tree** (`checks/core/expr.py`): numbers, symbols with their
+   indices, operations, sums, statistics. It is stored in the compiled plan as JSON. psgs
+   evaluates it on labeled arrays from the measurement records; pathMgr converts it to sympy.
+
+**The escape hatch.** Where the LaTeX is not worth parsing (a table cell, a caption, a claim
+spread over prose), the side is given as a quantity expression and the LaTeX is kept only as
+the anchor:
+
+```yaml
+- quote: 'Standardized alleles always have a variance of $\Var[\tilde{x}_{ik}^{(u)}] = \tfrac12$.'
+  relation: '='
+  lhs: {expr: 'var(x_m / sqrt(2*p*q); by=site)'}
+  rhs: {expr: '0.5'}
+  aggregate: mean
+```
+
+The compiled plan does not distinguish the two routes: both are trees.
+
+### 5.5 Assumption entries
+
+```yaml
+- box: Large-Ne
+  kind: assumption
+  justifies: [Random-mates-unrelated]
+  checks:
+    sensitivity:
+      parameter: {population.founders.n: [250, 500, 1000, 2000, 5000, 20000]}
+      driver: '1/(2*N_e)'
+      replicates: 20
+      targets: [Random-mates-unrelated.derived, eq:var-x]
+
+- box: Random-mates-unrelated
+  kind: approximation
+  checks:
+    derived:
+      - lhs: {expr: 'mean(x_m * x_p; by=site)'}      # D_{k/k}
+        rhs: {expr: '0'}
+        tolerance: {rel: 0.01, of: 'p*q'}
+        error_scale: 'p*q/(2*N_e)'
+        aggregate: mean
+
+- box: GE-indep-across
+  checks:
+    structural: {all: [{named: trait.no_indirect_effects, trait: y}, {named: mating.is_random, phase: all}]}
+    derived:
+      - lhs: {expr: 'corr(g[i], e[j]; pairs=close_family+unrelated)'}
+        rhs: {expr: '0'}
+        tolerance: {abs: 0.01}
+  expect: {am_from_rm: violated}        # the text says assortative mating breaks it
+
+- implicit: I5
+  quote: 'any other correlations between mates'' values emerge from their association with the phenotype'
+  statement: 'Under primary assortative mating, all covariance between mates passes through the phenotype.'
+  checks:
+    derived:
+      - lhs: {expr: 'rank_one_fit(values=[g, e, y]; pairs=mates)'}
+        rhs: {expr: '1'}
+```
+
+A box's id and statement come from the `.tex` through its anchor; the entry adds only what the
+document does not contain: the kind of check, the predicate, the quantities, the tolerance.
+
+### 5.6 Conventions: the user's rulings as data
+
+`document.yaml` holds, in one place, every reading of the document that a check depends on:
+
+```yaml
+tex: ../relative_covariance.tex
+conventions:
+  p_k: reference_frequency        # V1
+  constant_freq: realized         # V2
+  V_A0: genic                     # V3, D-0018
+  expectation: within_population  # V5
+  M: all_sites                    # V6
+  breaks: in_force                # V11: in_force | revokes
+  well_behaved_scope: document    # V10: document | section
+  independence: first_moments     # V12
+  rho_y: measured                 # V13, D-0009
+tolerance: {z: 3, exact: {rel: 0.02}, approx: {rel: 0.05}, correlation: {abs: 0.01}}
+relation_sets: {}
+```
+
+Symbol bindings and scope rules read these values, so a ruling by the user changes one line and
+a recompile, not the entries. Section 11 gives the default for each and what each alternative
+does.
+
+### 5.7 The compiled plan
+
+`python -m popstatgensim check compile verification/ --tex ... -o plan.json` writes one
+self-contained JSON file (`schema: psgs.plan/1`):
+
+- the document (path, digest of the `.tex`, the psgw commit) and the conventions;
+- every item in document order with its position, section, kind, quoted statement or equation;
+- for every claim: both sides as expression trees, the symbols with their per-tool bindings,
+  the set in force, `rests_on`, methods, tolerances;
+- for every assumption: its interval of force, its checks, its expectations per scenario;
+- the scenarios, already completed (section 2.3) for each profile, and the figure pedigrees.
+
+Everything downstream reads only this file: the psgs engine, the pathMgr evaluator and the
+report. Neither pathMgr nor the report parses LaTeX or YAML or recomputes scope.
