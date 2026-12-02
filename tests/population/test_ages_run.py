@@ -167,3 +167,52 @@ def test_context_sources():
     with pytest.raises(ValueError, match="without"):
         MatingContext(individuals=ind, sex=[0, 1, 0, 1], mating_deme=np.zeros(4, int),
                       sizes=[4], generation=1, streams=Streams(1), sources={"a.b": np.zeros(4)})
+
+
+# -- couple-level birth-year term (BirthYearModel.couple_sd) --------------------------------------
+
+
+def test_couple_sd_validation():
+    with pytest.raises(ValueError, match="forward"):
+        BirthYearModel(couple_sd=2.0)
+    with pytest.raises(ValueError, match="couple_sd"):
+        BirthYearModel(method="forward", couple_sd=-1.0)
+    with pytest.raises(ValueError, match="couple_sd"):
+        BirthYearModel(method="forward", couple_sd=6.0)
+    m = BirthYearModel.realistic_couples()
+    assert m.method == "forward" and m.couple_sd == 4.3
+
+
+def test_couple_sd_zero_is_default():
+    a = _run(n=600, generations=4)
+    b = _run(n=600, generations=4, birth_years=BirthYearModel(method="forward", couple_sd=0.0))
+    assert np.array_equal(a.individuals.attrs["birth_year"], b.individuals.attrs["birth_year"])
+
+
+def test_couple_term_narrows_couples_keeps_siblings_and_gaps():
+    off = _run(n=3000, generations=5, seed=3)
+    on = _run(n=3000, generations=5, seed=3, birth_years=BirthYearModel.realistic_couples())
+
+    def couple_sd(pop):
+        u, y = pop.unions, np.asarray(pop.individuals.attrs["birth_year"])
+        keep = np.asarray(u.n_offspring) > 0
+        return (y[np.asarray(u.mother)[keep]] - y[np.asarray(u.father)[keep]]).std()
+    so, sn = age_gap_stats(off), age_gap_stats(on)
+    assert couple_sd(on) < 0.6 * couple_sd(off)
+    assert sn["sibling_sd"] == pytest.approx(so["sibling_sd"], rel=0.02)
+    assert sn["parent_sd"] == pytest.approx(so["parent_sd"], rel=0.1)
+    assert sn["mother_mean"] == pytest.approx(28.0, abs=0.1)
+    assert _slope(on) < _slope(off)                       # the price: slope away from 0
+    sd = _sd_by_generation(on)
+    assert sd.max() / sd.min() < 1.3                      # stationary
+
+
+def test_couple_term_posthoc_forward():
+    # random mating cannot meet the gap spread with a large term (the preset is for age-matched
+    # mating), so a moderate one here
+    pop = _run(r=None, n=1500, generations=4, birth_years=None)
+    from popstatgensim.population import assign_birth_years
+    by = assign_birth_years(pop, BirthYearModel(method="forward", couple_sd=2.0), store=False)
+    st = age_gap_stats(pop, by.year)
+    assert st["sibling_sd"] == pytest.approx(4.95, rel=0.02)
+    assert st["parent_sd"] == pytest.approx(6.1, rel=0.02)
