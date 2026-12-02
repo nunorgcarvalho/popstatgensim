@@ -8,6 +8,7 @@ lists (``sample_list``).
     ==========================  ===========================================================
     ``"fid"``, ``"iid"``        the sample's ids
     ``"sex"``                   sex in the output's `sex_coding` (required when used)
+    ``"sex:<coding>"``          sex in the named coding (``"sex:omop"``), whatever the output's
     ``"year_of_birth"``         year of birth (`ExportContext.birth_years`)
     ``"age"``                   age in whole years at measurement: by default ``age_year``
                                 (option, default 2010) minus the birth year; ``age_hook``
@@ -51,14 +52,15 @@ from pathlib import Path
 import numpy as np
 
 from ..core.errors import MissingDataError
+from .coding import sex_coding as sex_coding_of
 from .ages import ages_at_measurement, birth_dates
 from .tables import write_delimited
 from .writers import writer
 
 __all__ = ["write_table", "write_pedigree", "write_sample_list", "SOURCES"]
 
-SOURCES = ("fid", "iid", "sex", "year_of_birth", "month_of_birth", "day_of_birth", "birth_date",
-           "age", "trait:", "pc:", "attr:", "const:")
+SOURCES = ("fid", "iid", "sex", "sex:", "year_of_birth", "month_of_birth", "day_of_birth",
+           "birth_date", "age", "trait:", "pc:", "attr:", "const:")
 
 _SEPS = {"\t", ",", " "}
 
@@ -91,6 +93,8 @@ def _column(ctx, source: str, sex_coding, missing: str, age_year: int, age_hook=
         return s.fid
     if source == "iid":
         return s.iid
+    if source.startswith("sex:"):        # a sex column in a coding of its own (e.g. "sex:omop")
+        return sex_coding_of(source[4:]).encode(s.sex, missing)
     if source == "sex":
         if sex_coding is None:
             raise ValueError("a 'sex' column needs the output's sex_coding (e.g. 'ukb' or "

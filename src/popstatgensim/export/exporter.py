@@ -116,8 +116,9 @@ def export_cohort(cohort, root, layout, *, seed: int, sites=None, truth_root=Non
         The samples to export (with genotypes).
     root : path
         The release-like tree (created; must not exist or be empty unless ``overwrite``).
-    layout : Layout or dict
-        The target layout (`Layout.from_dict` for a dict).
+    layout : Layout, dict or str
+        The target layout (`Layout.from_dict` for a dict; a preset name such as ``"ukb_like"``
+        for that preset's defaults, see `popstatgensim.export.presets`).
     seed : int
         Seed of every draw of the export: ids, alleles, variant ids, missingness, birth years.
         The same cohort, layout and seed give byte-identical files (``export.json`` differs
@@ -133,6 +134,10 @@ def export_cohort(cohort, root, layout, *, seed: int, sites=None, truth_root=Non
     -------
     ExportResult
     """
+    from .presets import PRESETS, preset
+
+    if isinstance(layout, str):
+        layout = preset(layout)
     layout = layout if isinstance(layout, Layout) else Layout.from_dict(layout)
     root = Path(os.fspath(root)).absolute()
     truth_root = (Path(os.fspath(truth_root)) if truth_root is not None
@@ -181,6 +186,8 @@ def export_cohort(cohort, root, layout, *, seed: int, sites=None, truth_root=Non
         "generations": sorted(set(np.asarray(cohort.attr("generation")).tolist())),
         "files": files,
     }
+    if layout.name in PRESETS:      # which conventions are public, from h2est, or placeholders
+        manifest["conventions"] = [c.to_dict() for c in PRESETS[layout.name].conventions]
     mpath = truth_root / "export.json"
     with open(mpath, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=1)
