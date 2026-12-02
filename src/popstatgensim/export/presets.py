@@ -37,7 +37,7 @@ from dataclasses import asdict, dataclass
 from .layout import IdScheme, Layout, Missingness, Output, VariantScheme
 
 __all__ = ["Convention", "Preset", "PRESETS", "preset", "preset_names", "conventions",
-           "ukb_like", "aou_like", "finngen_like", "estonia_like"]
+           "conventions_markdown", "ukb_like", "aou_like", "finngen_like", "estonia_like"]
 
 STATUSES = ("public", "h2est", "placeholder")
 
@@ -419,3 +419,12 @@ def conventions(name: str) -> tuple[Convention, ...]:
     if name not in PRESETS:
         raise KeyError(f"no preset {name!r}; presets: {preset_names()}")
     return PRESETS[name].conventions
+
+
+def conventions_markdown(name: str) -> str:
+    """The conventions of preset ``name`` as a Markdown table (what the preset docs show)."""
+    rows = ["| Convention | Value used | Status | Source |", "| --- | --- | --- | --- |"]
+    for c in conventions(name):
+        cell = lambda t: t.replace("|", "\\|")  # noqa: E731
+        rows.append(f"| {cell(c.item)} | {cell(c.value)} | {c.status} | {cell(c.source)} |")
+    return "\n".join(rows) + "\n"

@@ -404,3 +404,14 @@ def test_every_preset_runs_on_the_small_cohort(cohort, tmp_path):
         assert r.files and (r.truth_root / "export.json").exists()
         assert [c["status"] for c in r.manifest["conventions"]] == \
             [c.status for c in PRESETS[name].conventions]
+
+
+def test_docs_match_the_conventions():
+    """docs/architecture/export_presets.md shows exactly what conventions() says."""
+    from pathlib import Path
+
+    from popstatgensim.export.presets import conventions_markdown
+
+    doc = (Path(__file__).resolve().parents[2] / "docs/architecture/export_presets.md").read_text()
+    for name in preset_names():
+        assert conventions_markdown(name) in doc, f"{name}: regenerate the docs table"
