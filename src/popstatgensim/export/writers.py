@@ -59,7 +59,13 @@ __all__ = ["KINDS", "BUILTIN", "Writer", "WriterInfo", "writer", "resolve_writer
 KINDS = ("genotypes", "samples", "variants", "pairs", "segments", "other")
 
 #: Built-in writer names -> ``"module:function"`` (modules relative to ``popstatgensim.export``).
-BUILTIN: dict[str, str] = {}
+BUILTIN: dict[str, str] = {
+    "plink1": ".plink:write_plink1",
+    "plink2": ".plink:write_plink2",
+    "table": ".sample_files:write_table",
+    "pedigree": ".sample_files:write_pedigree",
+    "sample_list": ".sample_files:write_sample_list",
+}
 
 
 class Writer(Protocol):
