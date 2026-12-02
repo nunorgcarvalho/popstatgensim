@@ -2164,14 +2164,18 @@ class Engine:
     def _draw_request(cls, lf: "Leaf") -> bool:
         """Whether a measured leaf is a statistic of one draw of the effects: ``over=sites`` of
         parameters (all exact), at least one of them a drawn effect (``beta``, ``beta_std``,
-        ``delta``), and a statistic that is not a count or an ``each``. Its ``se`` of 0 says the
+        ``delta``), and a statistic that is not a count or an ``each``; or a function of the drawn
+        effects (``M_e``, ``kappa_realized``). Its ``se`` of 0 says the
         draw is measured exactly, not that the draw has no noise: a claim about the distribution
         the effects come from (a zero mean, a variance, a slope on the frequency) has the redraw
         as its noise, which a single replicate does not sample (design 4.3, one replicate)."""
-        from ..quantities import VARIABLES
+        from ..quantities import FUNCTIONS, VARIABLES
         from ..quantities.grammar import Expr
 
         q = lf.request or {}
+        fn = FUNCTIONS.get(q.get("stat"))
+        if fn is not None:                                # ``M_e``, ``kappa_realized``: of the draw
+            return "effects" in fn.needs
         if q.get("over") != "sites" or q.get("stat") in (None, "each", "count"):
             return False
         try:

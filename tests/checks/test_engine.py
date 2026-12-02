@@ -425,6 +425,21 @@ def test_a_relation_between_two_statistics_of_the_same_draw_stays_exact():
     assert by(res, "m").verdict.value == "holds"
 
 
+def test_one_replicate_function_of_the_effects_draw_against_a_number_is_inconclusive():
+    # Large-Me: M_e > min, exact for the one draw; kappa_theory reads no draw and stays exact
+    me = {"type": "call", "name": "M_e", "args": [], "options": {}}
+    c = claim("m", 1, me, num(100), relation=">")
+    _, res, _ = run(plan([c], {"sc": scenario(replicates=1)}), effects_world())
+    assert by(res, "m").verdict.value == "inconclusive"
+    _, res, _ = run(plan([c], {"sc": scenario(replicates=6)}), effects_world())
+    assert by(res, "m").verdict.value == "holds"            # replicates: judged as before (se 0)
+    kt = {"type": "call", "name": "kappa_theory", "args": [], "options": {}}
+    c = claim("k", 1, kt, num(1.0), relation=">")
+    fn = lambda text, on, spec, rng: {"value": 3.0, "se": 0.0, "se_method": "exact"}
+    _, res, _ = run(plan([c], {"sc": scenario(replicates=1)}), fn)
+    assert by(res, "k").verdict.value == "holds"
+
+
 def test_one_replicate_exact_regression_of_an_effects_draw_is_inconclusive():
     # R37: E[beta_k^2 | p_k] = var_A / M (2 p_k q_k)^-1, judged by the fit over the sites of one draw
     k = {"indices": {"k": "k"}}
