@@ -9,7 +9,12 @@ lists (``sample_list``).
     ``"fid"``, ``"iid"``        the sample's ids
     ``"sex"``                   sex in the output's `sex_coding` (required when used)
     ``"year_of_birth"``         year of birth (`ExportContext.birth_years`)
-    ``"age"``                   ``age_year`` (option, default 2010) minus the birth year
+    ``"age"``                   age in whole years at measurement: by default ``age_year``
+                                (option, default 2010) minus the birth year; ``age_hook``
+                                (option) replaces it (see `popstatgensim.export.ages`)
+    ``"month_of_birth"``,       month 1-12 and day 1-28 of birth, and ``YYYY-MM-DD``
+    ``"day_of_birth"``,         (`ages.birth_dates`)
+    ``"birth_date"``
     ``"trait:<ref>"``           a trait's observed value (``"y"``) or a stored component
                                 (``"y.additive"``)
     ``"pc:<k>"``                the k-th genotype principal component (1-based)
@@ -46,12 +51,14 @@ from pathlib import Path
 import numpy as np
 
 from ..core.errors import MissingDataError
+from .ages import ages_at_measurement, birth_dates
 from .tables import write_delimited
 from .writers import writer
 
 __all__ = ["write_table", "write_pedigree", "write_sample_list", "SOURCES"]
 
-SOURCES = ("fid", "iid", "sex", "year_of_birth", "age", "trait:", "pc:", "attr:", "const:")
+SOURCES = ("fid", "iid", "sex", "year_of_birth", "month_of_birth", "day_of_birth", "birth_date",
+           "age", "trait:", "pc:", "attr:", "const:")
 
 _SEPS = {"\t", ",", " "}
 
@@ -76,7 +83,7 @@ def _missing_mask(ctx, source: str, rate: float) -> np.ndarray:
     return ctx.rng("missing_values", zlib.crc32(source.encode())).random(ctx.n) < rate
 
 
-def _column(ctx, source: str, sex_coding, missing: str, age_year: int):
+def _column(ctx, source: str, sex_coding, missing: str, age_year: int, age_hook=None):
     """(n,) values of ``source`` with injected missingness (NaN / None)."""
     miss = ctx.layout.missingness
     s = ctx.samples
@@ -89,9 +96,18 @@ def _column(ctx, source: str, sex_coding, missing: str, age_year: int):
             raise ValueError("a 'sex' column needs the output's sex_coding (e.g. 'ukb' or "
                              "'plink'); there is no default")
         return sex_coding.encode(s.sex, missing)
-    if source in ("year_of_birth", "age"):
-        v = ctx.birth_years.astype(np.float64)
-        v = v if source == "year_of_birth" else age_year - v
+    if source in ("year_of_birth", "age", "month_of_birth", "day_of_birth", "birth_date"):
+        if source == "age":
+            v = ages_at_measurement(ctx, age_year, age_hook)
+        elif source == "year_of_birth":
+            v = ctx.birth_years.astype(np.float64)
+        elif source == "birth_date":
+            month, day = birth_dates(ctx)
+            v = np.array([f"{y:04d}-{m:02d}-{d:02d}" for y, m, d in
+                          zip(ctx.birth_years.tolist(), month.tolist(), day.tolist())],
+                         dtype=object)
+        else:
+            v = birth_dates(ctx)[0 if source == "month_of_birth" else 1].astype(np.float64)
         rate = miss.covariate
     else:
         kind, _, arg = source.partition(":")
@@ -125,7 +141,8 @@ def _column(ctx, source: str, sex_coding, missing: str, age_year: int):
         else:
             v = v.astype(object)
             v[mask] = None
-    if v.dtype.kind == "f" and source in ("year_of_birth", "age"):
+    if v.dtype.kind == "f" and source in ("year_of_birth", "age", "month_of_birth",
+                                          "day_of_birth"):
         v = np.array([None if not np.isfinite(x) else int(x) for x in v.tolist()], dtype=object)
     return v
 
@@ -134,7 +151,7 @@ def _column(ctx, source: str, sex_coding, missing: str, age_year: int):
 def write_table(ctx, path, *, chrom=None, sex_coding=None, columns: dict | None = None,
                 sep: str = "\t", header: bool = True, missing: str | None = None,
                 rows: str = "released", float_format: str | None = None,
-                age_year: int = 2010) -> list[Path]:
+                age_year: int = 2010, age_hook: str | None = None) -> list[Path]:
     """Write a per-sample table (see the module notes)."""
     if not columns:
         raise ValueError("a table needs columns={header: source, ...}")
@@ -146,7 +163,7 @@ def write_table(ctx, path, *, chrom=None, sex_coding=None, columns: dict | None 
     if sex_coding is not None and not uses_sex:
         raise ValueError("sex_coding is set but the table has no 'sex' column")
     keep = _rows(ctx, rows)
-    cols = {h: np.asarray(_column(ctx, src, sex_coding, missing, int(age_year)))[keep]
+    cols = {h: np.asarray(_column(ctx, src, sex_coding, missing, int(age_year), age_hook))[keep]
             for h, src in columns.items()}
     return [write_delimited(path, cols, sep=sep, header=header, missing=missing,
                             float_format=float_format)]

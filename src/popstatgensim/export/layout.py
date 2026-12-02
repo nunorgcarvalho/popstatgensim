@@ -50,6 +50,9 @@ class IdScheme(Spec):
         exported parents); ``"zero"``: FID ``0`` for everyone.
     family_prefix : str
         Prefix of ``"family"`` FIDs.
+    pad : int
+        Zero-pad the numeric part of every IID to this many digits (``"prefixed"`` style only;
+        0: no padding), e.g. ``prefix="FG", pad=8`` gives ``FG00000042``.
     withdrawn : int
         Number of exported samples, chosen at random, that appear in genotype files under
         negative placeholder ids (``-1``, ``-2``, ... as both FID and IID) and in no table, as
@@ -61,6 +64,7 @@ class IdScheme(Spec):
     digits: int = 7
     fid: Literal["iid", "family", "zero"] = "iid"
     family_prefix: str = "F"
+    pad: int = 0
     withdrawn: int = 0
 
     def validate(self) -> None:
@@ -68,6 +72,10 @@ class IdScheme(Spec):
         _id_token(self.family_prefix, "family_prefix", allow_empty=False)
         if not 1 <= self.digits <= 18:
             raise ValueError(f"digits must be in 1..18, got {self.digits}")
+        if not 0 <= self.pad <= 18:
+            raise ValueError(f"pad must be in 0..18, got {self.pad}")
+        if self.pad and self.style != "prefixed":
+            raise ValueError("pad applies to the 'prefixed' id style only")
         if self.withdrawn < 0:
             raise ValueError(f"withdrawn must be >= 0, got {self.withdrawn}")
 
