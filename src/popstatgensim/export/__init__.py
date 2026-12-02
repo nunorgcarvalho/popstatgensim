@@ -22,6 +22,13 @@ Pieces
   sidecar.
 * `export_cohort` (`exporter`): runs a layout's outputs and writes the truth sidecar and
   manifest.
+
+Built-in writers: PLINK 1/2 genotypes (``plink1``, ``plink2``; `plink`), per-sample tables,
+pedigrees and sample lists (``table``, ``pedigree``, ``sample_list``; `sample_files`), KING
+relatedness (``king.kin0``, ``king.seg``, ``king.segments``; `king`), IBD segments
+(``hapibd.ibd``, ``ibd.segments``; `ibd`) and the truth of relationships (``relatives.truth``;
+`relatives`). The relatedness writers share one exact-IBD computation per export (`evidence`)
+and record how each file was made in the sidecar's ``evidence_profile.json``.
 """
 
 from .coding import (MissingCodes, PLINK_SEX, SEX_CODINGS, SexCoding, UKB_SEX, UNKNOWN_SEX,
