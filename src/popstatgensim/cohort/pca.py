@@ -94,6 +94,17 @@ class PCAResult:
         """(k,) share of ``trace(K)`` explained by each component."""
         return self.values / self.trace
 
+    def plot(self, color=None, **options):
+        """Scatter plot of the scores (`plotting.plot_pca`); returns the matplotlib figure.
+
+        ``color`` is one value per row (group labels or a continuous value); the options are
+        those of `plotting.plot_pca` (``pcs=(1, 2)`` or a list of pairs, ``label``, ``kind``,
+        ``ax``, ...). ``Cohort.plot_pca`` fills ``color`` from the cohort.
+        """
+        from ..plotting.pca import plot_pca
+
+        return plot_pca(self, color, **options)
+
 
 def _fix_signs(U: np.ndarray, V: np.ndarray) -> None:
     """Flip column pairs so each column of ``U`` has its largest-magnitude entry positive."""

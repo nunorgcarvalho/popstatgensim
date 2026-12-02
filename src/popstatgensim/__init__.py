@@ -33,6 +33,7 @@ Traits: `Architecture`, `Trait`, `Threshold`, and the components `Additive`, `Do
 Mating: `Mating`, `Assortment`, `Partners`, `Offspring`.
 Analysis and estimation: the subpackages `cohort` (records and analysis functions),
 `estimators` (Falconer wrappers, `EstimateResult`) and `theory` (closed-form expectations).
+Plots: the subpackage `plotting` (``cohort.plot_pca("generation")``; needs matplotlib).
 Capabilities: `capabilities()`, what the simulator can do at all.
 Errors: `PopStatGenError`, `SpecError`, `PedigreeError`, `MissingDataError`,
 `OptionalDependencyError`.
@@ -47,7 +48,7 @@ __version__ = "0.2.0b0"
 
 #: Subpackages reachable as attributes (``psg.founders``, ``psg.estimators``, ...).
 _SUBPACKAGES = ("core", "genome", "founders", "population", "mating", "traits", "simulation",
-                "cohort", "estimators", "theory", "io", "quantities")
+                "cohort", "estimators", "theory", "io", "quantities", "plotting")
 
 #: Public name -> subpackage that defines it.
 _NAMES = {
@@ -103,8 +104,8 @@ def __dir__() -> list[str]:
 
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
-    from . import (cohort, core, estimators, founders, genome, mating, population, quantities,
-                   simulation, theory, traits)
+    from . import (cohort, core, estimators, founders, genome, mating, plotting, population,
+                   quantities, simulation, theory, traits)
     from .cohort import Cohort
     from .core import (MissingDataError, OptionalDependencyError, PedigreeError, PopStatGenError,
                        SpecError, Streams, capabilities)
