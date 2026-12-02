@@ -3,10 +3,14 @@
 import numpy as np
 import pytest
 from helpers.cohort_data import small_pop
+from helpers.populations import falconer_available
 
 from popstatgensim.cohort.genotypes import GenotypeView
 from popstatgensim.cohort.pca import pca
+from popstatgensim.core import OptionalDependencyError
 from popstatgensim.genome import FounderHaplotypes, GenomeMap, MosaicStore
+
+needs_falconer = pytest.mark.skipif(not falconer_available(), reason="Falconer is not installed")
 
 
 @pytest.fixture(scope="module")
@@ -32,7 +36,7 @@ def aligned(a, b):
 
 def test_exact(view):
     U, ev, V, tr = dense(view, 5)
-    res = pca(view, 5, method="exact", block_size=37)
+    res = pca(view, 5, method="exact", block_size=37, backend="native")
     assert res.method == "exact" and res.vectors.shape == (view.n, 5)
     np.testing.assert_allclose(res.values, ev, rtol=1e-10)
     np.testing.assert_allclose(res.vectors, aligned(res.vectors, U), atol=1e-8)
@@ -65,32 +69,81 @@ def structured():
 def test_randomized(structured):
     view = structured
     U, ev, V, tr = dense(view, 2)
-    res = pca(view, 2, method="randomized", rng=np.random.default_rng(3))
+    res = pca(view, 2, method="randomized", rng=np.random.default_rng(3), backend="native")
     assert res.method == "randomized"
     np.testing.assert_allclose(res.values, ev, rtol=1e-5)
     np.testing.assert_allclose(res.vectors, aligned(res.vectors, U), atol=1e-3)
     np.testing.assert_allclose(res.loadings, aligned(res.loadings, V), atol=1e-3)
-    more = pca(view, 2, method="randomized", n_iter=12, rng=np.random.default_rng(3))
+    more = pca(view, 2, method="randomized", n_iter=12, rng=np.random.default_rng(3),
+               backend="native")
     np.testing.assert_allclose(more.values, ev, rtol=1e-10)
     np.testing.assert_allclose(res.trace, tr, rtol=1e-12)
     assert 0 < res.explained.sum() < 1
-    again = pca(view, 2, method="randomized", rng=np.random.default_rng(3))
+    again = pca(view, 2, method="randomized", rng=np.random.default_rng(3), backend="native")
     np.testing.assert_array_equal(again.vectors, res.vectors)
-    ex = pca(view, 2, method="exact")
+    ex = pca(view, 2, method="exact", backend="native")
     np.testing.assert_allclose(res.vectors, ex.vectors, atol=1e-3)     # same sign convention
 
 
 def test_randomized_full_rank_is_exact(view):
     """With k + oversample >= n the range finder captures everything."""
     U, ev, _, _ = dense(view, 3)
-    res = pca(view, 3, method="randomized", oversample=view.n, n_iter=0)
+    res = pca(view, 3, method="randomized", oversample=view.n, n_iter=0, backend="native")
     np.testing.assert_allclose(res.values, ev, rtol=1e-9)
     np.testing.assert_allclose(res.vectors, aligned(res.vectors, U), atol=1e-8)
 
 
 def test_auto_and_validation(view):
-    assert pca(view, 2).method == "exact"
-    with pytest.raises(ValueError):
-        pca(view, 0)
-    with pytest.raises(ValueError):
-        pca(view, 2, method="power")
+    assert pca(view, 2, backend="native").method == "exact"
+    for backend in ("native", pytest.param("falconer", marks=needs_falconer)):
+        with pytest.raises(ValueError):
+            pca(view, 0, backend=backend)
+        with pytest.raises(ValueError):
+            pca(view, 2, method="power", backend=backend)
+
+
+@needs_falconer
+def test_falconer_exact_equals_native_and_dense(view):
+    U, ev, V, tr = dense(view, 5)
+    res = pca(view, 5, method="exact")
+    nat = pca(view, 5, method="exact", backend="native")
+    assert res.method == "exact" and res.vectors.shape == (view.n, 5) and res.loadings.shape == (view.m, 5)
+    np.testing.assert_allclose(res.values, ev, rtol=1e-10)
+    np.testing.assert_allclose(res.vectors, nat.vectors, atol=1e-9)       # signs included
+    np.testing.assert_allclose(res.loadings, nat.loadings, atol=1e-9)
+    np.testing.assert_allclose(res.scores, nat.scores, atol=1e-9)
+    np.testing.assert_allclose(res.trace, tr, rtol=1e-12)
+    assert res.n_sites == nat.n_sites
+    np.testing.assert_array_equal(res.individuals, view.individuals)
+    np.testing.assert_array_equal(res.sites, view.sites)
+    assert pca(view, 2).method == "exact"                                 # auto: small
+
+
+@needs_falconer
+def test_falconer_randomized_converges_where_native_defaults_do_not(structured):
+    """Residual-gated block Krylov: structure and the within-group components are accurate."""
+    view = structured
+    U, ev, V, tr = dense(view, 6)
+    res = pca(view, 6, method="randomized", tol=1e-8, max_iter=60, rng=np.random.default_rng(3))
+    assert res.method == "randomized"
+    np.testing.assert_allclose(res.values, ev, rtol=1e-8)
+    np.testing.assert_allclose(res.vectors[:, :2], aligned(res.vectors, U)[:, :2], atol=1e-6)
+    np.testing.assert_allclose(res.trace, tr, rtol=1e-12)
+    again = pca(view, 6, method="randomized", tol=1e-8, max_iter=60, rng=np.random.default_rng(3))
+    np.testing.assert_array_equal(again.vectors, res.vectors)
+
+
+@needs_falconer
+def test_falconer_rejects_native_only_options_and_native_accepts_them(view):
+    with pytest.raises(ValueError, match="native"):
+        pca(view, 2, method="randomized", n_iter=2)
+    with pytest.raises(ValueError, match="native"):
+        pca(view, 2, oversample=5)
+    assert pca(view, 2, method="randomized", n_iter=2, oversample=5, backend="native").k == 2
+
+
+def test_missing_falconer(view, monkeypatch):
+    monkeypatch.setitem(__import__("sys").modules, "falconer", None)
+    with pytest.raises(OptionalDependencyError, match="Falconer"):
+        pca(view, 2)
+    assert pca(view, 2, backend="auto").method == "exact"

@@ -486,6 +486,99 @@ class Cohort:
 
         return pca(self.genotypes, k, **options)
 
+    def plot_pca(self, color_by=None, *, pcs=(1, 2), pca=None, family_by: str = "sibship",
+                 n_families: int = 8, pca_options: dict | None = None, **plot_options):
+        """Scatter plot of the members' genotype principal components, colored by ``color_by``.
+
+        ::
+
+            cohort.plot_pca("generation")                    # ordered: one step per generation
+            cohort.plot_pca("subpopulation", pcs=[(1, 2), (3, 4)])
+            cohort.plot_pca("family")                        # one color per sibship
+            cohort.plot_pca("y")                             # a trait (continuous), or "y.additive"
+            fig = cohort.plot_pca("sex", pcs=(2, 3)); fig.savefig("pca.png")
+
+        Parameters
+        ----------
+        color_by : str, (n,) array, or None
+            ``"generation"`` (ordered groups), ``"subpopulation"`` (alias ``"subpop"``,
+            ``"deme"``; groups named as the population names its demes), ``"family"``
+            (``n_families`` randomly chosen families, by sibship or ``family_by="mother"`` /
+            ``"father"``, in color; everyone else grey), ``"sex"``, any other attribute (``"ancestry_<deme>"``,
+            ``"x"``, continuous) or a trait or component (``"y"``, ``"y.additive"``,
+            continuous). An ``(n,)`` array gives one value per member (text or integers are
+            groups, other numbers continuous; pass ``kind=`` to override). ``None``: plain
+            points.
+        pcs : (int, int) or list of pairs
+            1-based components on the axes; a list of pairs makes one panel each.
+        pca : PCAResult, optional
+            Components of these members already computed (`Cohort.pca`); default: the leading
+            ``max(pcs)`` are computed (`pca_options` go to `cohort.pca`, e.g.
+            ``{"method": "exact"}``).
+        family_by : {"sibship", "mother", "father"}
+            Grouping of ``color_by="family"``.
+        n_families : int
+            Families drawn in color by ``color_by="family"`` (a reproducible random choice among
+            the families with at least two members in the cohort).
+        **plot_options
+            `plotting.plot_pca` options: ``title``, ``label``, ``kind``, ``ax``, ``legend``,
+            ``max_legend``, ``cmap``, ``s``, ``alpha``, ``figsize``, ``equal_aspect``.
+
+        Returns
+        -------
+        matplotlib.figure.Figure
+            Axes are labeled with each component's share of the genotype variance. Needs
+            matplotlib (``pip install 'popstatgensim[plot]'``).
+        """
+        values, label, kind, muted = self._plot_colors(color_by, family_by, n_families)
+        if pca is None:
+            need = int(np.max(np.asarray(pcs)))
+            pca = self.pca(k=need, **(pca_options or {}))
+        elif not np.array_equal(np.asarray(pca.individuals), self.idx):
+            raise ValueError("pca= was computed on other individuals than this cohort's")
+        plot_options.setdefault("label", label)
+        if kind is not None:
+            plot_options.setdefault("kind", kind)
+        if muted is not None:
+            plot_options.setdefault("muted", muted)
+        return pca.plot(values, pcs=pcs, **plot_options)
+
+    def _plot_colors(self, color_by, family_by: str, n_families: int = 8):
+        """``(values, label, kind or None, muted group or None)`` for `plot_pca`'s ``color_by``."""
+        if color_by is None:
+            return None, None, None, None
+        if not isinstance(color_by, str):
+            v = np.asarray(color_by)
+            if v.shape != (self.n,):
+                raise ValueError(f"color_by needs one value per member ({self.n})")
+            return v, None, None, None
+        name = color_by
+        if name == "generation":
+            return self.attr("generation"), "generation", "ordered", None
+        if name in ("subpopulation", "subpop", "deme"):
+            d = self.attr("deme")
+            names = getattr(self.pop, "_deme_names", None)
+            lab = [str(names[k]) if names is not None and 0 <= k < len(names) else f"deme {k}"
+                   for k in d.tolist()]
+            return np.array(lab), "subpopulation", "categorical", None
+        if name == "family":
+            f = self.family(family_by)
+            ids, size = np.unique(f[f >= 0], return_counts=True)
+            multi = ids[size >= 2]
+            shown = set(np.random.default_rng(0).permutation(multi)[:int(n_families)].tolist())
+            lab = np.array([f"{family_by} {k}" if k in shown else "other" for k in f.tolist()])
+            return lab, "family", "categorical", "other"
+        if name == "sex":
+            return self.attr("sex"), "sex", "categorical", None
+        try:
+            v = np.asarray(self.attr(name))
+        except MissingDataError:
+            trait, _, comp = name.partition(".")
+            if not self.pop.values.has(trait, comp or None):
+                raise
+            return self.phenotype(trait, comp or None), name, "continuous", None
+        return v, name, None, None
+
     def ibd_kinship(self):
         """(n, n) sparse realized kinship since the founders, from the mosaics (CSR, cohort
         order); needs a mosaic store."""

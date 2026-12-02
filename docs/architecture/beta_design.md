@@ -780,11 +780,11 @@ class GenotypeView:
 Analysis functions take a `GenotypeView` (or a cohort) and return plain records:
 
 ```python
-grm(view, *, alpha=-1.0, loco=False, dtype=np.float64) -> GRM            # K = X Xᵀ / m (alpha = −1), (n, n)
+grm(view, *, alpha=-1.0, loco=False, dtype=np.float64, backend="falconer") -> GRM   # K = X Xᵀ / m (alpha = −1), (n, n)
 gwas(view, y, *, covariates=None, design="population", backend="falconer") -> SumStats   # designs: "population", "sib_difference", "trio"
 ld_scores(view, *, window_cm=1.0, annot=None) -> LDScores                # unbiased r² sums in a cM window
 ld_blocks(view, *, block_cm=1.0 | boundaries=...) -> LDBlocks            # dense within-block correlation matrices
-pca(view, k=10, method="auto") -> PCAResult
+pca(view, k=10, method="auto", backend="falconer") -> PCAResult
 ibd_kinship(cohort) / pedigree_kinship(cohort) -> sparse matrix          # exact realized and expected relatedness
 
 GRM:       K (n, n), n_sites, individuals, label
@@ -824,6 +824,32 @@ itself keeps every site with l2 = 0 for monomorphic ones). `ibd_kinship()` needs
 standardization (offspring `p_o`, parents `p_par = mean(g)/4`, `Z_p` of variance 2), each with
 unit expected diagonal, so the components are `Var(g_o)`, `Var(g_par)` and `2 Cov(g_o, g_par)`.
 
+**Falconer backends of the relationship matrices and PCA.** `grm` (with `loco=True`),
+`grm_partition`, `rdr_grms`, `dgrm` and `pca` take `backend="falconer"` (the default; Falconer's
+`grm.build`, `grm.rdr`, `grm.dgrm` and `pca.pca` on the packed genotypes, `n_threads=` for its
+kernel), `"native"` (the numpy streaming reference) or `"auto"` (Falconer when installed), as
+`gwas` does; a missing Falconer raises `OptionalDependencyError`. The matrices agree with the
+native ones to single-precision rounding (a few 1e-7 for matrices of unit scale), and the exact
+PCA to about 1e-14 (eigenvalues, vectors with signs, loadings, trace). Details worth knowing:
+the psgs records keep dense `(n, n)` matrices, so each Falconer result (a packed float32 triangle)
+is expanded to the requested `dtype` one matrix at a time; `dgrm` always passes `method`
+explicitly (Falconer's own default is `"between_chroms"`, psgs's `"genome_wide"`), uses the native
+construction when a precomputed `grm=` is given, and its `"between_chroms"` construction
+does not grow with the number of chromosomes (one n x n x n product per chromosome natively);
+the randomized `pca` is Falconer's block Krylov method with a residual stop (`tol=1e-4`,
+`max_iter=50`), which recovers the within-group components that the native range finder with four
+power iterations leaves a few percent off (`oversample=` and `n_iter=` are native-only);
+`block_dtype=` of `grm_matrix` is native-only; with `loco=True` Falconer lists only chromosomes
+with a polymorphic site.
+
+**PCA plots.** `cohort.plot_pca(color_by=None, *, pcs=(1, 2), ...)` (also `PCAResult.plot(color)`
+and `plotting.plot_pca(pca, color)`) scatters principal-component scores with matplotlib and returns
+the `Figure`. `color_by` is `"generation"` (ordered groups, sequential colors), `"subpopulation"`
+(`"deme"`), `"family"` (a random few sibships in color, the rest grey), `"sex"`, any other attribute,
+a trait or component (`"y"`, `"y.additive"`, continuous, colorbar) or an `(n,)` array; `pcs` is a
+pair or a list of pairs (one panel each); axes carry the share of the genotype variance each
+component explains. Plotting lives in `popstatgensim/plotting/` and imports matplotlib only when called.
+
 As implemented (wave 3c, measurement and family tools; plain records with `to_dict()`, `table()`
 and a readable `str()`):
 
@@ -849,7 +875,7 @@ and a readable `str()`):
 - `cohort/impute.py`: `impute_parental(cohort, "sibs" | "freq" | "pcs" | callable)` returns
   `ParentalImputation` (imputed `x_mother + x_father`, `(n, m)`) scored by `matrix_error`
   against the true parents where they still have genotypes.
-- `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms")`, the alpha's
+- `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms", backend=...)`, the alpha's
   `get_DGRM`: the assortative-mating *disequilibrium* relationship matrix (not dominance), from
   the in-sample binomially standardized GRM.
 - `traits.Truth` gains `effects_A[trait] = (sites, b)` (per-allele effects of `g`) and

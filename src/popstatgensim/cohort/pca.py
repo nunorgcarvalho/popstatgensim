@@ -15,6 +15,20 @@ Two methods:
     columns at once: ``2 n_iter + 2`` streaming passes (the first also gives ``trace(K)``), memory ``O((n + m)(k + oversample))``.
 
 ``"auto"`` picks ``"exact"`` when ``n <= EXACT_MAX_N`` and ``"randomized"`` otherwise.
+
+Backends
+--------
+``backend="falconer"`` (the default) runs :func:`falconer.pca.pca` on the packed genotypes: the
+same standardization, eigenvalues, eigenvectors, loadings, trace and sign convention (exact: equal
+to about 1e-14), with genotype products straight from the 2-bit codes (no decoding to floating
+point) and, for the randomized method, a block Krylov iteration that stops when every wanted
+component's residual is below ``tol`` (default 1e-4), instead of a fixed number of power
+iterations: the native randomized method with its default 4 power iterations leaves the
+within-group components of a structured sample off by a few percent, Falconer's does not (see
+`pca`). ``backend="native"`` is the streaming numpy implementation above, the reference Falconer
+is tested against and what needs nothing optional; ``"auto"`` picks Falconer when installed.
+``method="auto"`` is each backend's own rule (native: ``n <= EXACT_MAX_N``; Falconer: the smaller
+side at most 3000).
 """
 
 from __future__ import annotations
@@ -24,7 +38,8 @@ from dataclasses import dataclass
 import numpy as np
 
 from .genotypes import as_view
-from .grm import _symmetrize_upper, _syrk_into
+from .grm import _falconer_geno, _symmetrize_upper, _syrk_into
+from .gwas import _resolve_backend
 
 __all__ = ["pca", "PCAResult", "EXACT_MAX_N"]
 
@@ -79,6 +94,17 @@ class PCAResult:
         """(k,) share of ``trace(K)`` explained by each component."""
         return self.values / self.trace
 
+    def plot(self, color=None, **options):
+        """Scatter plot of the scores (`plotting.plot_pca`); returns the matplotlib figure.
+
+        ``color`` is one value per row (group labels or a continuous value); the options are
+        those of `plotting.plot_pca` (``pcs=(1, 2)`` or a list of pairs, ``label``, ``kind``,
+        ``ax``, ...). ``Cohort.plot_pca`` fills ``color`` from the cohort.
+        """
+        from ..plotting.pca import plot_pca
+
+        return plot_pca(self, color, **options)
+
 
 def _fix_signs(U: np.ndarray, V: np.ndarray) -> None:
     """Flip column pairs so each column of ``U`` has its largest-magnitude entry positive."""
@@ -125,8 +151,10 @@ def _randomized(view, k: int, oversample: int, n_iter: int, rng, block_size):
     return np.ascontiguousarray(U), s[:k], np.ascontiguousarray(Vb[:, :k]), trace
 
 
-def pca(view, k: int = 10, method: str = "auto", *, oversample: int = 10, n_iter: int = 4,
-        rng: np.random.Generator | None = None, block_size: int | None = None) -> PCAResult:
+def pca(view, k: int = 10, method: str = "auto", *, oversample: int | None = None,
+        n_iter: int | None = None, rng: np.random.Generator | None = None,
+        block_size: int | None = None, backend: str = "falconer", tol: float = 1e-4,
+        max_iter: int = 50, n_threads: int = 1) -> PCAResult:
     """Leading ``k`` principal components of a genotype view (or a cohort).
 
     Parameters
@@ -136,26 +164,47 @@ def pca(view, k: int = 10, method: str = "auto", *, oversample: int = 10, n_iter
         Number of components (at most ``min(n, m)``).
     method : {"auto", "exact", "randomized"}
         See the module docstring.
-    oversample, n_iter : int
-        Extra columns and power iterations of the randomized method. Each power iteration
-        costs two streaming passes. The error of a component shrinks like
-        ``(lambda_{k+oversample+1} / lambda_j)^(2 n_iter + 1)``: with 4 iterations, components
-        that stand out of the bulk (population structure) come out to about 6 significant
-        digits; raise ``n_iter`` for more, or use ``"exact"``.
+    oversample, n_iter : int, optional
+        Native backend only (default 10 and 4; passing either with the Falconer backend raises
+        ``ValueError``, use ``tol`` and ``max_iter`` there): extra columns and power iterations
+        of the randomized range finder. Each power iteration costs two streaming passes. The
+        error of a component shrinks like ``(lambda_{k+oversample+1} / lambda_j)^(2 n_iter + 1)``:
+        with 4 iterations, components that stand out of the bulk (population structure) come
+        out to about 6 significant digits, but components within the groups can be off by a few
+        percent; raise ``n_iter`` for more, or use ``"exact"``.
     rng : numpy.random.Generator, optional
         Source of the random test matrix (default ``numpy.random.default_rng(0)``, so results
-        are reproducible).
+        are reproducible). With Falconer, its seed is drawn from ``rng``.
     block_size : int, optional
-        Sites per block.
+        Sites per block (native; for Falconer, of dense decoding only, which a view never uses).
+    backend : {"falconer", "native", "auto"}
+        :func:`falconer.pca.pca` on the packed genotypes (default; needs Falconer, an optional
+        dependency), the numpy reference, or Falconer when installed and numpy otherwise.
+    tol, max_iter : float, int
+        Falconer's randomized method: stop when every one of the ``k`` Ritz pairs has relative
+        residual at most ``tol`` (eigenvalues then accurate to about ``tol²``), or after
+        ``max_iter`` Krylov blocks.
+    n_threads : int
+        Threads of Falconer's kernel and BLAS.
 
     Returns
     -------
     PCAResult
     """
+    backend = _resolve_backend(backend)
     view = as_view(view)
     k = int(k)
     if not 1 <= k <= min(view.n, view.m):
         raise ValueError(f"k must be between 1 and min(n, m) = {min(view.n, view.m)}")
+    if method not in ("auto", "exact", "randomized"):
+        raise ValueError("method must be 'auto', 'exact' or 'randomized'")
+    if backend == "falconer":
+        if oversample is not None or n_iter is not None:
+            raise ValueError("oversample= and n_iter= belong to backend='native'; with Falconer "
+                             "the randomized method is controlled by tol= and max_iter=")
+        return _pca_falconer(view, k, method, rng, tol, max_iter, n_threads)
+    oversample = 10 if oversample is None else oversample
+    n_iter = 4 if n_iter is None else n_iter
     if method == "auto":
         method = "exact" if view.n <= EXACT_MAX_N else "randomized"
     p = view.freq
@@ -173,3 +222,14 @@ def pca(view, k: int = 10, method: str = "auto", *, oversample: int = 10, n_iter
     return PCAResult(vectors=U, values=s ** 2 / m_poly, loadings=V, trace=trace / m_poly,
                      individuals=view.individuals, sites=view.sites, n_sites=m_poly,
                      method=method)
+
+
+def _pca_falconer(view, k, method, rng, tol, max_iter, n_threads) -> PCAResult:
+    from ..estimators._falconer import falconer
+
+    seed = 0 if rng is None else int(rng.integers(2 ** 32))
+    res = falconer("pca").pca(_falconer_geno(view), k, method, tol=tol, max_iter=max_iter,
+                              seed=seed, n_threads=n_threads)
+    return PCAResult(vectors=res.vectors, values=res.values, loadings=res.loadings,
+                     trace=float(res.trace), individuals=view.individuals, sites=view.sites,
+                     n_sites=int(res.n_sites), method=res.method)
