@@ -889,6 +889,9 @@ def by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p, out_label
         return reduce_sites(ctx, frame, kind, inner, opts)[:, None]
 
     rows = []
+    # without `where` every site keeps every row, so n_units is the same at every site: count it
+    # once (np.unique per site was half the time of a by=site request at 20,000 individuals)
+    n_all = int(np.unique(frame.unit_id).size) if where is None else None
     for a0 in range(0, sites.size, _width(n)):
         sb = sites[a0:a0 + _width(n)]
         w = sb.size
@@ -902,7 +905,7 @@ def by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p, out_label
             vals, ses, meth, G = compute(stat, Zj, se_method=method, groups=frame.groups[sel], p=p)
             if frame.doubled and stat in ("count", "sum"):
                 vals, ses = vals / 2.0, ses / 2.0
-            n_units = int(np.unique(frame.unit_id[sel]).size)
+            n_units = n_all if n_all is not None else int(np.unique(frame.unit_id[sel]).size)
             for k in range(vals.size):
                 lab = prefix + (int(sb[j]),) + ((out_labels[k],) if out_labels else ())
                 rows.append((lab, Estimate(float(vals[k]), float(ses[k]), meth, n_units, G)))
