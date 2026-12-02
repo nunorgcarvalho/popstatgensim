@@ -95,10 +95,12 @@ SITE_REDUCTIONS = ("sum_sites", "mean_sites")
 #: Options of the algebra's statistics (registered functions take their own keywords, plus
 #: ``component``, which selects one output of a function with several; the value of
 #: ``component`` is a label as text, e.g. ``h2[snp]``). The value says how the option is
-#: canonicalized.
+#: canonicalized. ``base_generation`` is an integer generation or ``latest-k``, ``k``
+#: generations above the latest generation of the population measured (written unquoted:
+#: ``base_generation=latest-3``; `population.pedigree.canonical_base_generation`).
 OPTIONS = {
     "pairs": "pairs", "pool": "bool", "members": "name", "symmetrize": "bool", "by": "expr", "where": "expr",
-    "trait": "name", "se": "name", "p": "number", "base_generation": "int",
+    "trait": "name", "se": "name", "p": "number", "base_generation": "base",
     "n_pairs": "int", "depth": "int", "seed_key": "int", "over": "name", "sites": "any",
     "component": "label",
 }
@@ -497,13 +499,17 @@ def _format_pairs(items: list) -> str:
 
 
 def _canonical_option(key: str, value: Any, *, algebra: bool) -> Any:
-    kind = OPTIONS.get(key) if (algebra or key == "component") else None
+    kind = OPTIONS.get(key) if (algebra or key in ("component", "base_generation")) else None
     if kind == "label":
         return str(value).strip()
     if kind == "pairs":
         return _format_pairs(parse_pairs(value))
     if kind == "expr":
         return Expr(value).text
+    if kind == "base":
+        from ..population.pedigree import canonical_base_generation
+
+        return canonical_base_generation(value)
     if kind == "bool":
         if isinstance(value, str):
             low = value.strip().lower()
@@ -542,8 +548,10 @@ def _parse_options(text: str, full: str, *, algebra: bool) -> dict:
             raise ValueError(f"option {key!r} given twice in {full!r}")
         if algebra and key not in OPTIONS:
             raise ValueError(f"unknown option {key!r} in {full!r}; options are {sorted(OPTIONS)}")
-        kind = OPTIONS.get(key) if (algebra or key == "component") else None
-        if kind in ("expr", "pairs", "label"):
+        kind = OPTIONS.get(key) if (algebra or key in ("component", "base_generation")) else None
+        if kind == "base" and val.replace(" ", "").startswith("latest"):
+            out[key] = val                                   # latest-k: canonicalized below
+        elif kind in ("expr", "pairs", "label"):
             if kind == "label" and len(val) > 1 and val[0] == val[-1] and val[0] in "'\"":
                 val = val[1:-1]                              # a quoted label
             out[key] = val                                   # canonicalized below
@@ -626,7 +634,7 @@ def _format_value(key: str, v: Any) -> str:
     if isinstance(v, (list, tuple)):
         return "[" + ", ".join(_format_value(key, x) for x in v) + "]"
     if isinstance(v, str):
-        if OPTIONS.get(key) in ("expr", "pairs", "label") or _NAME.match(v) or _SAMPLE.match(v):
+        if OPTIONS.get(key) in ("expr", "pairs", "label", "base") or _NAME.match(v) or _SAMPLE.match(v):
             return v
         return repr(v)
     raise ValueError(f"option {key!r}: cannot write {v!r} in the text form")

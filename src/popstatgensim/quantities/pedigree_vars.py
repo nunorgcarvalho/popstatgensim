@@ -5,7 +5,9 @@ design, section 3.2; inventory gaps G3, G6, G8). All are exact: they are propert
 pedigree, with no sampling, so a statistic of them over an enumerated relation has ``se = 0``.
 They work on a population and on a bare `Pedigree` (exact pedigree mode), and every one that
 traces ancestry takes ``base_generation`` (individuals at or before it are founders, the
-writeup's ``t_B``).
+writeup's ``t_B``): an integer generation, or ``latest-k``, ``k`` generations above the latest
+generation of the population (``base_generation=latest-3``: the great-grandparents of the
+youngest generation are the founders, whatever the number of generations simulated).
 
 ==================  ===========================================================================
 variable            meaning (psgw symbol)

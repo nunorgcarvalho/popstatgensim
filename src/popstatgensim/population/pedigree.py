@@ -74,11 +74,18 @@ Kinship is the classical pedigree (expected) kinship coefficient, computed exact
 of pairs (:meth:`Pedigree.kinship`) or as a sparse matrix for a set of individuals
 (:meth:`Pedigree.kinship_matrix`), relative to a base generation whose members are treated as
 unrelated and non-inbred.
+
+A base generation (``base_generation``, the writeup's ``t_B``) is absolute, an integer
+generation, or relative to the latest generation of the pedigree: ``"latest"`` or
+``"latest-k"``, ``k`` generations above the youngest (``"latest-3"`` makes the
+great-grandparents of the youngest generation the founders, whatever the pedigree's depth).
+See :func:`resolve_base_generation`.
 """
 
 from __future__ import annotations
 
 import math
+import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
@@ -87,7 +94,47 @@ import numpy as np
 
 from ..theory.relatives import PathSignature, predicted_corr, predicted_cov, signature_name
 
-__all__ = ["Pedigree", "Path", "Chain", "Relationship", "CoalescencePath", "PEDIGREE_SCHEMA"]
+__all__ = ["Pedigree", "Path", "Chain", "Relationship", "CoalescencePath", "PEDIGREE_SCHEMA",
+           "canonical_base_generation", "resolve_base_generation"]
+
+_RELATIVE_BASE = re.compile(r"^latest(?:-([0-9]+))?$")
+
+
+def canonical_base_generation(value: Any) -> int | str | None:
+    """The canonical form of a ``base_generation``: ``None``; an integer (an absolute
+    generation); or ``"latest"`` / ``"latest-k"`` (``k >= 1``), relative to the latest generation
+    of the pedigree it is applied to. Spaces are dropped and ``"latest-0"`` is ``"latest"``.
+    Anything else is a ``ValueError``."""
+    if value is None:
+        return None
+    if isinstance(value, bool):
+        raise ValueError(f"base_generation is an integer or 'latest-k', got {value!r}")
+    if isinstance(value, str):
+        text = "".join(value.split())
+        m = _RELATIVE_BASE.match(text)
+        if m is None:
+            try:
+                return canonical_base_generation(int(text))
+            except ValueError:
+                raise ValueError("base_generation is an integer (a generation) or 'latest-k' "
+                                 f"(k generations above the latest), got {value!r}") from None
+        k = int(m.group(1) or 0)
+        return "latest" if k == 0 else f"latest-{k}"
+    if isinstance(value, (int, np.integer)) or (isinstance(value, float) and value == int(value)):
+        return int(value)
+    raise ValueError(f"base_generation is an integer or 'latest-k', got {value!r}")
+
+
+def resolve_base_generation(value: Any, latest: int) -> int | None:
+    """The absolute base generation of ``value`` (see `canonical_base_generation`): ``None`` and
+    integers unchanged, ``"latest-k"`` -> ``latest - k``, where ``latest`` is the latest
+    (youngest) generation of the pedigree or population it is applied to."""
+    v = canonical_base_generation(value)
+    if not isinstance(v, str):
+        return v
+    m = _RELATIVE_BASE.match(v)
+    return int(latest) - int(m.group(1) or 0)
+
 
 _SEX_CODES = {"F": 0, "f": 0, 0: 0, "M": 1, "m": 1, 1: 1}
 #: Schema tag of a hand-built pedigree spec (integration design, section 4.5).
@@ -1980,12 +2027,18 @@ class Pedigree:
 
     # -- kinship --------------------------------------------------------------------------
 
-    def _base(self, base_generation: int | None) -> int:
+    def _base(self, base_generation: int | str | None) -> int:
         """The generation at or before which everyone is a founder (below every individual
-        when ``base_generation`` is None)."""
+        when ``base_generation`` is None); a relative base (``"latest-k"``) counts back from the
+        latest generation of this pedigree (`resolve_base_generation`)."""
         if base_generation is not None:
-            return int(base_generation)
+            return int(resolve_base_generation(base_generation, self.latest_generation))
         return int(self.generation.min()) - 1 if self.n else -1
+
+    @property
+    def latest_generation(self) -> int:
+        """The latest (youngest) generation of the pedigree; -1 when it is empty."""
+        return int(self.generation.max()) if self.n else -1
 
     def kinship(self, a, b, base_generation: int | None = None) -> np.ndarray:
         """Pedigree (expected) kinship coefficient of each pair ``(a[k], b[k])``.
@@ -2037,6 +2090,7 @@ class Pedigree:
         out = np.zeros(ind.size, dtype=np.float64)
         ok = (self.mother[ind] >= 0) & (self.father[ind] >= 0)
         if base_generation is not None:
+            base_generation = self._base(base_generation)
             ok &= self.generation[ind] > base_generation
         if ok.any():
             out[ok] = self.kinship(self.mother[ind[ok]], self.father[ind[ok]], base_generation)
