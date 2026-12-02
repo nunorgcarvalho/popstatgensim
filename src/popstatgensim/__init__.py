@@ -104,7 +104,7 @@ def __dir__() -> list[str]:
 
 
 if TYPE_CHECKING:  # pragma: no cover - for type checkers and IDEs only
-    from . import (cohort, core, estimators, founders, genome, mating, plotting, population,
+    from . import (cohort, core, estimators, export, founders, genome, mating, plotting, population,
                    quantities, simulation, theory, traits)
     from .cohort import Cohort
     from .core import (MissingDataError, OptionalDependencyError, PedigreeError, PopStatGenError,
