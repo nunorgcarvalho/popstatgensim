@@ -91,7 +91,9 @@ _UKB = (
     _c("<app>, <participants> in file names", "tokens 'A' and 'P' as in the documentation; set "
        "app= and participants= to your own (never put real ones in simulated data)", "public",
        _UKB_DOC),
-    _c(".bim order and variant ids", "marker order defined by the .bim; rsid", "public", _UKB_DOC),
+    _c(".bim order and variant ids", "marker order defined by the .bim; rsid (the real "
+       "release uses the Affymetrix id where there is no rsid: not simulated)", "public",
+       _UKB_DOC),
     _c("sample QC file", "ukb_sqc_v2.txt, space separated, header row, rows in .fam order",
        "public", _UKB_DOC),
     _c("sample QC columns", "genotyping.array, Inferred.Gender, het.missing.outliers, "
@@ -114,7 +116,8 @@ _UKB = (
     _c(".bim centimorgan column", "0", "placeholder"),
     _c("genome build", "GRCh37 positions (build not simulated; positions are the simulated map's)",
        "public", _UKB_DOC),
-    _c("chromosome labels", "1-22 (X, Y, XY, MT not simulated)", "public"),
+    _c("chromosome labels in the .bim", "1-22 (X, Y, XY, MT not simulated); the files are "
+       "named by chromosome number", "placeholder", _UKB_DOC),
     _c("sample id", "eid: random distinct 7-digit integers; FID = IID", "h2est",
        "real_data_conventions_h2est.md section 2"),
     _c("withdrawn participants", "negative placeholder ids (-1, -2, ...) in genotype files, in no "

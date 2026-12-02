@@ -80,7 +80,7 @@ UK Biobank-like: PLINK 1 calls, eid CSV, sample QC, KING rel.
 | genotype calls | PLINK 1 per chromosome: ukb_cal_chr<N>_v2.bed, ukb_snp_chr<N>_v2.bim | public | UK Biobank genetic data description (public, resource 531) |
 | .fam | one .fam for all chromosomes, ukb<app>_cal_v2_s<participants>.fam; its order defines the sample order of every genotype dataset | public | UK Biobank genetic data description (public, resource 531) |
 | <app>, <participants> in file names | tokens 'A' and 'P' as in the documentation; set app= and participants= to your own (never put real ones in simulated data) | public | UK Biobank genetic data description (public, resource 531) |
-| .bim order and variant ids | marker order defined by the .bim; rsid | public | UK Biobank genetic data description (public, resource 531) |
+| .bim order and variant ids | marker order defined by the .bim; rsid (the real release uses the Affymetrix id where there is no rsid: not simulated) | public | UK Biobank genetic data description (public, resource 531) |
 | sample QC file | ukb_sqc_v2.txt, space separated, header row, rows in .fam order | public | UK Biobank genetic data description (public, resource 531) |
 | sample QC columns | genotyping.array, Inferred.Gender, het.missing.outliers, putative.sex.chromosome.aneuploidy, in.kinship.table, excluded.from.kinship.inference, excess.relatives, in.white.British.ancestry.subset, used.in.pca.calculation, PC1-PC40; flags 0/1 | public | UK Biobank genetic data description (public, resource 531) |
 | sample QC values | constants for every flag (all samples white British, used in PCA, no outliers, no aneuploidy, not in the kinship table); genotyping.array UKBB; Inferred.Gender as M/F; PCs are the simulated cohort's own | placeholder |  |
@@ -91,7 +91,7 @@ UK Biobank-like: PLINK 1 calls, eid CSV, sample QC, KING rel.
 | .bim A1/A2 orientation | A1 = in-sample minor allele (as PLINK 1.9 writes) | placeholder |  |
 | .bim centimorgan column | 0 | placeholder |  |
 | genome build | GRCh37 positions (build not simulated; positions are the simulated map's) | public | UK Biobank genetic data description (public, resource 531) |
-| chromosome labels | 1-22 (X, Y, XY, MT not simulated) | public |  |
+| chromosome labels in the .bim | 1-22 (X, Y, XY, MT not simulated); the files are named by chromosome number | placeholder | UK Biobank genetic data description (public, resource 531) |
 | sample id | eid: random distinct 7-digit integers; FID = IID | h2est | real_data_conventions_h2est.md section 2 |
 | withdrawn participants | negative placeholder ids (-1, -2, ...) in genotype files, in no table | h2est | real_data_conventions_h2est.md section 2 |
 | withdrawn list | headerless, one placeholder id per line | placeholder |  |
