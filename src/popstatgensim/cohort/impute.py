@@ -17,6 +17,14 @@ Built-in methods (the alpha's ``Population.impute_Gpar``):
 - ``"pcs"``: ``x_o + 2 p_i`` with an individual-specific frequency
   ``p_i = clip(p + sqrt(2p(1-p)) Z_hat / 2, 0, 1)``, ``Z_hat`` the rank-``k`` principal-component
   reconstruction of the standardized genotypes (``AF_PCs``).
+- ``"falconer:<key>"``: Falconer's family imputer (``falconer.fam_impute``, an optional
+  dependency), through the adapter in `cohort.famimpute`. ``<key>`` is a registry key as
+  ``fam_impute.impute`` takes it (``"uaf_pop"``, ``"lin_eq2:weights=equal"``, ...; the case of
+  the key is kept). The cohort's ancestors (``window`` generations above it) make the family
+  graph; options for ``fam_impute.impute`` go in ``falconer_options``. Members the method
+  does not impute (no known parent, or not covered) are NaN rows, so ``error["coverage"]`` is
+  below 1 and cannot flatter the method. ``"falconer:uaf_pop"`` equals ``"freq"`` on the members
+  that have a known parent. The Falconer result is ``ParentalImputation.detail``.
 - a callable ``fn(cohort, sites) -> (n, m) array`` (or a dict with ``"g_par"`` and optional
   ``"diagnostics"``), so an external imputer (``glaive``) plugs in and gets the same scoring.
 """
@@ -31,6 +39,8 @@ from typing import Callable
 import numpy as np
 
 __all__ = ["ParentalImputation", "impute_parental", "matrix_error"]
+
+_FALCONER = "falconer:"
 
 
 @dataclass(eq=False)
@@ -54,6 +64,9 @@ class ParentalImputation:
         parents still have genotypes (``n_evaluated`` of them); None if none or not requested.
         NaN rows of the imputation are not scored; ``error["coverage"]`` is the scored fraction.
     n_evaluated : int
+    detail : object or None
+        The imputer's own result (a ``falconer.fam_impute.FamImputeResult`` for ``"falconer:..."``
+        methods), not summarized by `to_dict`.
     """
 
     g_par: np.ndarray = field(repr=False)
@@ -63,6 +76,7 @@ class ParentalImputation:
     diagnostics: dict = field(default_factory=dict)
     error: dict | None = None
     n_evaluated: int = 0
+    detail: object | None = field(default=None, repr=False)
 
     def to_dict(self) -> dict:
         """Summary as plain JSON (the matrix itself is left out)."""
@@ -233,13 +247,14 @@ def _pcs(cohort, view, x: np.ndarray, k: int, clip: bool) -> tuple[np.ndarray, d
 
 
 def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pcs: int = 4,
-                    clip: bool = True, evaluate: bool = True) -> ParentalImputation:
+                    clip: bool = True, evaluate: bool = True, window: int | None = 3,
+                    falconer_options: dict | None = None) -> ParentalImputation:
     """Impute the sum of each member's parental genotypes, and score it against the truth.
 
     Parameters
     ----------
     cohort : Cohort
-    method : {"sibs", "freq", "pcs"} or callable
+    method : {"sibs", "freq", "pcs"}, ``"falconer:<key>"`` or callable
         See the module docstring. A callable is called as ``method(cohort, sites)`` with
         ``sites`` the global site indices and must return an ``(n, m)`` array (rows in cohort
         order) or a dict with ``"g_par"`` and optionally ``"diagnostics"``.
@@ -251,6 +266,12 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
         Clip the PC-adjusted frequencies to ``[0, 1]`` (``"pcs"``).
     evaluate : bool
         Score against the true parental sums of the members whose parents still have genotypes.
+    window : int or None
+        ``"falconer:..."`` only: generations of ancestors above the cohort kept in the family
+        graph (default 3; None keeps all).
+    falconer_options : dict, optional
+        ``"falconer:..."`` only: extra keyword arguments of ``falconer.fam_impute.impute``
+        (``targets``, ``mean``, ``ibd="true"`` for true IBD segments, ...).
 
     Returns
     -------
@@ -260,7 +281,17 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
     """
     view = cohort.view(sites)
     sites_arr = np.asarray(view.sites)
-    if callable(method):
+    detail = None
+    if isinstance(method, str) and method.strip().lower().startswith(_FALCONER):
+        from .famimpute import fam_impute_input
+
+        key = method.strip()[len(_FALCONER):].strip()
+        if not key:
+            raise ValueError("method 'falconer:' needs a key, e.g. 'falconer:uaf_pop'")
+        name = _FALCONER + key
+        g_par, diag, detail = fam_impute_input(cohort, sites, window=window).impute_parental(
+            key, options=falconer_options)
+    elif callable(method):
         name = getattr(method, "__name__", "callable")
         res = method(cohort, sites_arr)
         diag = {}
@@ -278,12 +309,13 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
         elif name == "pcs":
             g_par, diag = _pcs(cohort, view, x.astype(np.float64), n_pcs, clip)
         else:
-            raise ValueError(f"method must be 'sibs', 'freq', 'pcs' or a callable, got {method!r}")
+            raise ValueError(f"method must be 'sibs', 'freq', 'pcs', 'falconer:<key>' or a "
+                             f"callable, got {method!r}")
     if g_par.shape != (cohort.n, sites_arr.size):
         raise ValueError(f"the imputed matrix must have shape {(cohort.n, sites_arr.size)}, "
                          f"got {g_par.shape}")
     out = ParentalImputation(g_par=np.ascontiguousarray(g_par), individuals=cohort.idx,
-                             sites=sites_arr, method=name, diagnostics=diag)
+                             sites=sites_arr, method=name, diagnostics=diag, detail=detail)
     if evaluate:
         kept, mo, fa = cohort.with_parents()
         if kept.n:
