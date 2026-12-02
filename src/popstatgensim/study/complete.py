@@ -64,7 +64,7 @@ __all__ = ["BEHAVIOR", "complete", "complete_population", "derive_seed"]
 #: Behavior version per node kind: bump a kind's number by hand when the same complete spec
 #: would produce different output (a changed random stream, a fixed bug in a kernel).
 BEHAVIOR: dict[str, int] = {"population": 2, "traits": 1, "cohort": 1, "records": 1,
-                            "measure": 1, "estimate": 1, "export": 1}
+                            "measure": 2, "estimate": 1, "export": 1}
 
 _SEED_BITS = 53
 
