@@ -203,6 +203,45 @@ def test_N_e_under_random_mating_is_close_to_census():
     assert len(each.value) == 2
 
 
+def test_ibd_member_rows_is_the_all_pairs_mean():
+    """r_i from label counts equals the brute-force mean of Theta over i's pairs, at several
+    baselines, so P = mean(r) is the all-pairs IBD probability."""
+    pop = _pop(n=30, sites=60, generations=4, seed=3)
+    store = pop.genome
+    for g, base in ((4, 3), (4, 0), (3, 1)):
+        ids = pop.cohort(g).idx
+        n = ids.size
+        r = tr.ibd_member_rows(store, ids, None, base)
+        a, b = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+        off = a != b
+        th = tr.theta_site_average(store, ids[a[off]], ids[b[off]], None, base).mean(axis=1)
+        want = np.bincount(a[off], weights=th, minlength=n) / (n - 1)
+        np.testing.assert_allclose(r, want, rtol=0, atol=1e-15)
+        assert r.mean() == pytest.approx(th.mean(), abs=1e-15)
+
+
+def test_N_e_counts_all_pairs():
+    """With two offspring per monogamous pair, the only pairs IBD since the parents' generation
+    are full siblings (one per member, kinship about 1/4): P = 1/(4 (n - 1)), N_e about 2 (n - 1)
+    (twice the census size), now without the noise of sampled pairs. The all-pairs default
+    matches the brute force; ``n_pairs=`` still samples."""
+    pop = _pop(n=400, sites=400, generations=3, seed=11,
+               offspring=psg.Offspring.equal())
+    c = pop.cohort(-1)
+    n = c.idx.size
+    est = Q.measure(pop, "N_e(; n_sites=400)", c)
+    assert est.value == pytest.approx(2 * (n - 1), rel=0.05)
+    assert 0 < est.se < 0.05 * est.value and est.n_units == n
+    r = tr.ibd_member_rows(pop.genome, c.idx, None, 2)
+    assert est.value == pytest.approx(1 / (2 * r.mean()), rel=1e-12)
+    # the writeup's N_e (IBD since the founders) of the parents' generation is the expected
+    # inbreeding of the offspring: deeper than one generation, so smaller
+    parents = Q.measure(pop, "N_e(; n_sites=400, baseline=0)", pop.cohort(-2))
+    assert parents.value < est.value
+    sampled = Q.measure(pop, "N_e(; n_pairs=3000, n_sites=400)", c)
+    assert sampled.n_units == 3000
+
+
 def test_N_e_errors():
     pop = _pop(n=40, sites=50, generations=2)
     with pytest.raises(ValueError, match="one generation"):
