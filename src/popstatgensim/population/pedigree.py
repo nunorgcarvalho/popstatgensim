@@ -1587,6 +1587,19 @@ class Pedigree:
         n_mrca, t_hat, _, _ = self._mrca_sweep(a, b, self._base(base_generation))
         return n_mrca, t_hat
 
+    def mrca_sets(self, a, b, base_generation: int | None = None
+                  ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        """The MRCAs of every pair ``(a[k], b[k])``, as flat arrays.
+
+        Returns ``(n_mrca, t_hat, pair, mrca)``: per pair the number of MRCAs and their
+        generation (``-inf`` when unrelated back to ``base_generation``), and one row per
+        (pair, MRCA), sorted by pair then MRCA. A lineal pair's MRCA is its ancestor member.
+        """
+        a, b = self._pair_args(a, b)
+        n_mrca, t_hat, (pj, mx), _ = self._mrca_sweep(a, b, self._base(base_generation))
+        order = np.lexsort((mx, pj))
+        return n_mrca, t_hat, pj[order], mx[order]
+
     def mrca(self, a: int, b: int, base_generation: int | None = None
              ) -> tuple[int | None, tuple[int, ...]]:
         """Most recent common ancestors of a pair: ``(t_hat, MRCAs)``.
