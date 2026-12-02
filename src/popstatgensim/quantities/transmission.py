@@ -47,14 +47,25 @@ Effective population size ``N_e``
 The writeup defines ``E[IBD(x^{(u)}_{ik}, x^{(v)}_{jk})] = 1/(2 N_e)`` for ``i != j`` (section
 1.3). The estimator is ``N_e = 1 / (2 P)`` where ``P`` is the realized IBD probability between a
 random allele of one and a random allele of another member of a single generation: the mean of
-``Theta^{(uv)}_{ijk}`` over ``n_pairs`` random ordered pairs of distinct individuals of the
-cohort, the four side pairs, and ``n_sites`` random sites, with the baseline ``t_B`` the
-parents' generation by default (``baseline=`` overrides it; a deeper baseline accumulates more
-than one generation of coalescence, so ``P`` grows and ``N_e`` falls, as the definition says it
-must). Under random mating with a constant census size ``N`` and Poisson offspring numbers it is
-close to ``N``; a deterministic offspring number gives more than ``N``. Its standard error is the
-delta-method one from the spread of per-pair means (``se_method = analytic``; pairs overlap in
-individuals, so it is a lower bound).
+``Theta^{(uv)}_{ijk}`` over **all** ordered pairs of distinct members of the cohort, the four side
+pairs and ``n_sites`` random sites, with the baseline ``t_B`` the parents' generation by default
+(``baseline=`` overrides it; a deeper baseline accumulates more than one generation of
+coalescence, so ``P`` grows and ``N_e`` falls, as the definition says it must). All pairs are
+counted at once from the baseline-allele labels: at a site, an allele is IBD with every other
+allele that carries its label, so ``P`` costs one sort per site, ``O(n log n)``, not ``O(n^2)``.
+Under random mating with a constant census size ``N`` and Poisson offspring numbers it is close
+to ``N``; a deterministic offspring number gives more than ``N`` (about ``2N`` for monogamous
+pairs with two offspring each). Its standard error is the delta method on that of ``P``, which is
+a U-statistic over the members: ``2 sd(r_i) / sqrt(n)``, with ``r_i`` member ``i``'s mean IBD
+probability with the others (``se_method = analytic``).
+
+Which ``N_e`` a claim needs: the writeup's IBD is since its baseline ``t_B`` (the founders in a
+simulation, ``baseline=0``), and its ``E[f_i] = 1/(2 N_e)`` (Random-mates-unrelated) reads ``N_e``
+in the *parents'* generation of ``i``. The default (one generation of coalescence) is the
+classical drift ``N_e``; it equals the writeup's only when ``t_B`` is the generation before the
+one measured. ``n_pairs=<int>`` samples that many random ordered pairs instead (the estimator
+before all pairs were counted); at a large census size few sampled pairs are related, and the
+estimate is then very noisy or infinite.
 """
 
 from __future__ import annotations
@@ -66,7 +77,7 @@ from ..core.errors import MissingDataError
 from .registry import quantity
 from .variables import variable
 
-__all__ = ["SITE_ACCESSORS", "MAX_SITES", "allele_origin", "transmission_indicator",
+__all__ = ["SITE_ACCESSORS", "MAX_SITES", "allele_origin", "transmission_indicator", "ibd_member_rows",
            "segregation_residual", "untransmitted", "theta_uv", "theta_site_average", "f_site",
            "realized_f"]
 
@@ -480,15 +491,51 @@ def x_untr_mean(ctx, args, *, n_sites=None, seed_key=0):
             "x_trans_m": _mean_se(tr[:, 0]), "x_trans_p": _mean_se(tr[:, 1])}
 
 
+def ibd_member_rows(store, ids, sites=None, baseline: int = 0) -> np.ndarray:
+    """``(n,)`` ``r_i``: the mean over sites and over the ``4 (n - 1)`` (allele of ``i``, allele of
+    another member) pairs of ``Theta^{(uv)}_{ijk}`` (IBD since ``baseline``), for every member of
+    ``ids`` against all the others. Its mean is the all-pairs IBD probability ``P``.
+
+    At each site the ``2n`` alleles are sorted by baseline-allele label; an allele is IBD with
+    every other allele of its label, less the member's own other allele when that one carries the
+    label too (``f_ik``)."""
+    ids = _ids(store, ids)
+    n = ids.size
+    idx = _site_index(store, sites)
+    if n < 2:
+        raise ValueError("needs at least two individuals")
+    if idx.size == 0:
+        raise ValueError("no sites")
+    tot = np.zeros(n)
+    rows = np.arange(2 * n)[:, None]
+    for block in _blocks(idx, 12 * n):
+        o = allele_origin(store, ids, block, baseline)                 # (n, 2, m)
+        lab = o.reshape(2 * n, -1)
+        order = np.argsort(lab, axis=0, kind="stable")
+        srt = np.take_along_axis(lab, order, axis=0)
+        new = np.ones(srt.shape, dtype=bool)
+        new[1:] = srt[1:] != srt[:-1]
+        start = np.maximum.accumulate(np.where(new, rows, 0), axis=0)
+        last = np.where(np.r_[new[1:], np.ones((1, srt.shape[1]), dtype=bool)], rows, 2 * n)
+        stop = np.minimum.accumulate(last[::-1], axis=0)[::-1]
+        count = np.empty_like(start)
+        np.put_along_axis(count, order, stop - start + 1, axis=0)     # alleles with my label
+        count = count.reshape(n, 2, -1)
+        own = (o[:, 0] == o[:, 1]).astype(np.int64)                    # f_ik
+        tot += (count[:, 0] + count[:, 1] - 2 - 2 * own).sum(axis=1)
+    return tot / (4.0 * (n - 1) * idx.size)
+
+
 @quantity("N_e", needs=("origin",))
-def effective_size(ctx, args, *, n_pairs=5000, n_sites=1000, baseline=None, seed_key=0):
+def effective_size(ctx, args, *, n_pairs=None, n_sites=1000, baseline=None, seed_key=0):
     """Effective population size ``N_e = 1 / (2 P)`` (writeup section 1.3), with ``P`` the
     realized probability that an allele of one and an allele of another, distinct member of
     the cohort's generation are IBD since the baseline generation (default: the generation
-    before the cohort's). ``P`` is the mean of ``Theta^{(uv)}_{ijk}`` over ``n_pairs`` random
-    ordered pairs of distinct individuals, the four ``(u, v)`` and ``n_sites`` random sites.
-    The cohort must lie in one generation. Standard error: delta method from the spread of the
-    per-pair means (``N_e`` is infinite when no pair shares an allele)."""
+    before the cohort's). ``P`` is the mean of ``Theta^{(uv)}_{ijk}`` over all ordered pairs of
+    distinct members (or ``n_pairs`` random ones), the four ``(u, v)`` and ``n_sites`` random
+    sites. The cohort must lie in one generation. Standard error: delta method on that of ``P``,
+    over members (``N_e`` is infinite when no pair shares an allele). See the module notes for
+    the baseline and generation the writeup's ``N_e`` needs."""
     store = _store(ctx)
     gens = np.unique(store.generation_of(ctx.ids))
     if gens.size != 1:
@@ -503,14 +550,21 @@ def effective_size(ctx, args, *, n_pairs=5000, n_sites=1000, baseline=None, seed
     if ids.size < 2:
         raise ValueError("N_e needs at least two individuals")
     _need_genomes(ctx, ids, "N_e")
-    rng = ctx.stream("quantities:N_e", int(seed_key))
-    a = rng.integers(0, ids.size, size=int(n_pairs))
-    b = rng.integers(0, ids.size - 1, size=int(n_pairs))
-    b = np.where(b >= a, b + 1, b)                                   # distinct individuals
     idx = _sample_sites(ctx, n_sites, seed_key)
-    th = theta_site_average(store, ids[a], ids[b], idx, base).mean(axis=1)
-    P = float(th.mean())
-    se_P = float(th.std(ddof=1) / np.sqrt(th.size)) if th.size > 1 else float("nan")
+    if n_pairs is None:
+        r = ibd_member_rows(store, ids, idx, base)
+        P = float(r.mean())
+        se_P = float(2.0 * r.std(ddof=1) / np.sqrt(r.size))
+        n_units = int(ids.size)
+    else:
+        rng = ctx.stream("quantities:N_e", int(seed_key))
+        a = rng.integers(0, ids.size, size=int(n_pairs))
+        b = rng.integers(0, ids.size - 1, size=int(n_pairs))
+        b = np.where(b >= a, b + 1, b)                               # distinct individuals
+        th = theta_site_average(store, ids[a], ids[b], idx, base).mean(axis=1)
+        P = float(th.mean())
+        se_P = float(th.std(ddof=1) / np.sqrt(th.size)) if th.size > 1 else float("nan")
+        n_units = int(th.size)
     if P <= 0:
-        return Estimate(float("inf"), float("nan"), "analytic", int(th.size))
-    return Estimate(1.0 / (2.0 * P), se_P / (2.0 * P * P), "analytic", int(th.size))
+        return Estimate(float("inf"), float("nan"), "analytic", n_units)
+    return Estimate(1.0 / (2.0 * P), se_P / (2.0 * P * P), "analytic", n_units)

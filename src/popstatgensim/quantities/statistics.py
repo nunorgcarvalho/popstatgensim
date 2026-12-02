@@ -11,7 +11,9 @@ Standard errors
               ``sqrt((E[(x-mx)^2 (y-my)^2] - cov^2)/n)``; ``corr`` ``(1 - r^2)/sqrt(n)``
               (bivariate normal); ``sum`` ``sqrt(n var)``; ``fraction``
               ``sqrt(p (1 - p)/n)``; ``quantile`` half the distance between the order
-              statistics one binomial SD either side; ``slope`` ordinary least squares.
+              statistics one binomial SD either side; ``slope`` the HC3 sandwich
+              (heteroscedasticity-consistent, leverage-adjusted; ``nan`` when one unit
+              determines a coefficient).
 ``jackknife`` delete-one-group over the rows' groups (families for pair statistics, so that
               overlapping pairs do not understate the error), for every statistic but
               ``quantile``: ``(G-1)/G sum_g (theta_(g) - mean theta)^2``. The leave-one-out
@@ -183,12 +185,19 @@ def _analytic(stat: str, Z: np.ndarray, value: np.ndarray, p: float) -> np.ndarr
             if n <= k:
                 return np.full(value.shape, np.nan)
             resid = Z[:, 0] - X @ value
-            s2 = float(resid @ resid) / (n - k)
             try:
-                cov = s2 * np.linalg.inv(X.T @ X)
+                XtXi = np.linalg.inv(X.T @ X)
             except np.linalg.LinAlgError:
                 return np.full(value.shape, np.nan)
-            return np.sqrt(np.diag(cov))
+            # HC3 sandwich: each unit's squared residual inflated by its leverage, so that a
+            # coefficient carried by a few units is not judged on the residual variance of the
+            # many others (a regressor that is zero for most units, as f_hat is)
+            h = np.einsum("ij,jk,ik->i", X, XtXi, X)
+            if np.any(h > 1.0 - 1e-10):
+                return np.full(value.shape, np.nan)          # a unit determines a coefficient
+            Xw = X * (resid / (1.0 - h))[:, None]
+            cov = XtXi @ (Xw.T @ Xw) @ XtXi
+            return np.sqrt(np.clip(np.diag(cov), 0.0, None))
     raise ValueError(stat)
 
 

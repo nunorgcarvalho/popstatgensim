@@ -507,6 +507,9 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
                   noisy_sides: bool = False) -> dict[str, Any]:
     """Judge two sides that are vectors over ``labels`` (rule 4).
 
+    ``aggregate``: ``each`` (every label, Bonferroni-widened ``z``), ``mean``, ``rms``,
+    ``regression``, or ``projection`` (`_judge_projection`; needs ``scale``).
+
     ``noisy_sides`` (``regression`` only; design 4.3) says that both sides hold realized
     statistics with independent sampling noise (the engine decides this on the canonical requests).
     The reverse regression is then fitted too and ``reverse_slope`` and ``slope_product`` (the
@@ -615,6 +618,11 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
                          for k, lab in enumerate(labels)],
                    summary={"aggregate": aggregate, **j.row()})
         return out
+    if aggregate == "projection":
+        return _judge_projection(Lk, Sk, L_, labels, excluded, tolerance=tolerance, z=z,
+                                 within_se=None if within_se is None or n_rep > 1 else
+                                 np.asarray(within_se, dtype=float)[keep],
+                                 se_within=None if diag is None else diag[keep], out=out)
     if aggregate == "regression":
         if relation not in ("=", "≈"):
             raise JudgeError(f"aggregate regression needs relation = or ≈, got {relation!r}")
@@ -660,7 +668,82 @@ def judge_indexed(lhs: Any, rhs: Any, labels: Sequence[Any], *, relation: str,
                    replicates_needed=max(needs) if verdict == "inconclusive" and needs else None,
                    summary={"aggregate": "regression", "slope": rows[0], "intercept": rows[1]})
         return out
-    raise JudgeError(f"unknown aggregate {aggregate!r}; one of each, mean, rms, regression")
+    raise JudgeError(f"unknown aggregate {aggregate!r}; one of each, mean, rms, regression, projection")
+
+
+def projection_coefficient(values: np.ndarray, scale: np.ndarray,
+                           within_se: np.ndarray | None = None) -> tuple[float, float | None]:
+    """The least-squares coefficient through the origin of ``values`` on ``scale`` over labels,
+    ``c = sum(v s) / sum(s^2)``, and its standard error. The error is the larger of the one from
+    the scatter of the labels around ``c s`` (``n - 1`` degrees of freedom) and, when per-label
+    standard errors are given, the one propagated from them. The scatter carries whatever moves
+    each label on its own (a random walk of a per-site quantity under drift included), so the error
+    does not assume that a label's values over generations are independent."""
+    v = np.asarray(values, dtype=float)
+    s = np.asarray(scale, dtype=float)
+    ok = np.isfinite(v) & np.isfinite(s)
+    v, s = v[ok], s[ok]
+    sss = float((s ** 2).sum())
+    if v.size < 2 or sss <= 0:
+        raise JudgeError("a projection needs at least 2 labels with a nonzero scale")
+    c = float((v * s).sum() / sss)
+    resid = v - c * s
+    ses = [math.sqrt(float((resid ** 2).sum()) / (v.size - 1) / sss)]
+    if within_se is not None:
+        w = np.asarray(within_se, dtype=float)[ok]
+        if np.isfinite(w).all():
+            ses.append(math.sqrt(float(((w * s) ** 2).sum())) / sss)
+    return c, max(ses)
+
+
+def _judge_projection(L: np.ndarray, S: np.ndarray | None, L_all: np.ndarray, labels: Sequence[Any],
+                      excluded: Sequence[bool], *, tolerance: Mapping[str, Any], z: float,
+                      within_se: np.ndarray | None, se_within: np.ndarray | None,
+                      out: dict[str, Any]) -> dict[str, Any]:
+    """``aggregate: projection`` (design 4.5, the pooled no-trend check): a predicted-zero
+    quantity over labels judged as one coefficient, the projection of the left side on the scale
+    (``tolerance.of``), ``c = sum_k L_k S_k / sum_k S_k^2`` per replicate, against 0. A pattern
+    proportional to the scale (every label moving by the same fraction of itself) gives ``c`` that
+    fraction; changes of single labels that are unrelated to the scale average out. The band is
+    relative: ``rel`` as it stands, and an ``abs`` divided by the root mean square of the scale.
+    With one replicate the standard error is `projection_coefficient`'s; with several, the spread
+    of ``c`` across replicates.
+
+    For the no-trend check the scale is each label's window mean. Noise that is stationary over
+    the window (sampling noise, or sampling LD that decays each generation) leaves ``c`` unbiased,
+    while the value at the window's first generation would not (a site that starts high falls
+    back). A random walk is the exception: a walk that rose has both a higher mean and a positive
+    drift, so ``c`` is biased upward by about the walk's share of the spread of the means; per-site
+    quantities under drift at the scenarios' sizes move far less than their values."""
+    if S is None:
+        raise JudgeError("aggregate projection needs the scale of the tolerance ('of')")
+    n_rep = L.shape[0]
+    cs, ses = [], []
+    for r in range(n_rep):
+        c, s = projection_coefficient(L[r], S[r], within_se if n_rep == 1 else None)
+        cs.append(c), ses.append(s)
+    t = _check_tolerance(tolerance, "tolerance")
+    widths = []
+    if "rel" in t:
+        widths.append(float(t["rel"]))
+    if "abs" in t:
+        rms = float(np.sqrt(np.nanmean(S ** 2)))
+        widths.append(float(t["abs"]) / rms if rms > 0 else math.inf)
+    tol = max(widths)
+    d, s, R = deviation(np.asarray(cs), np.zeros(n_rep), ses[0] if n_rep == 1 else None)
+    sw = ses[0] if n_rep == 1 else _pooled_se(ses)
+    j = judge_interval(d, s, tol, z, "=", replicates=R, se_within=sw)
+    n_lab = int(L.shape[1])
+    out.update(verdict=j.verdict, flags=j.flags, messages=[
+                   f"pooled over {n_lab} labels: the projection of the left side on the scale, as a "
+                   "fraction of it", *j.messages],
+               replicates_needed=j.replicates_needed, z=z, q=j.q, se_within=sw,
+               deviation=d, se=s, band=j.band, lhs=float(np.mean(cs)), rhs=0.0,
+               rows=[{"label": lab, "lhs": float(L_all[:, k].mean()), "rhs": 0.0,
+                      "flags": ["not_in_force"] if excluded[k] else []}
+                     for k, lab in enumerate(labels)],
+               summary={"aggregate": "projection", **j.row()})
+    return out
 
 
 def _pooled_se(ses: Sequence[float]) -> float:

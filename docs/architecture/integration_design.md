@@ -972,6 +972,23 @@ at `eq` in a scenario with no `equilibrium` is a compile error.
   errors and, from three generations on, the one from the residuals of the fit, so that a window too
   short or too noisy to show a trend is `inconclusive` and not a pass. A violated check makes the
   exit status 1.
+- **Pooled over labels.** When the claim that reads the quantity pools its labels (`aggregate:
+  regression`, `mean` or `rms`, typically over sites), its no-trend check is pooled too
+  (`aggregate: projection`): per replicate, `c = sum_k drift_k m_k / sum_k m_k^2`, the projection of
+  the per-label drifts on the per-label window means `m_k`, judged as `c = 0` within the band `rel`
+  (a fraction; an `abs` floor is divided by the root mean square of the `m_k`). An approach to
+  equilibrium moves every site by about the same fraction of its value, whatever its sign, and `c`
+  is that fraction; the movements of single sites average out. With one replicate the standard
+  error of `c` is the larger of the one from the scatter of the drifts around `c m_k` across labels
+  and the one propagated from the per-label errors; with several, the spread of `c` across
+  replicates. The per-label drifts stay in the table. Why: per site the values over a window are
+  not independent (allele frequencies drift, sampling LD decays over generations), so a per-site
+  test whose error comes from the residuals of its own fit, repeated over thousands of sites,
+  finds "trends" at a few of them (the full-size pilot: 3 to 49 of 2,000 sites, task-20261201-185132).
+  The scale is the window mean, not the first generation's value, because the decaying LD makes a
+  site that starts high fall back (a spurious negative `c`); a random walk biases the window-mean
+  scale upward instead, by about its share of the spread of the means, which is small at the
+  scenarios' sizes. A claim judged label by label (`aggregate: each`) keeps one test per label.
 
 - **Constants get no record.** A quantity that is the same in every generation always passes a
   no-trend check, so none is emitted for it. A measured leaf is such a constant when it is a

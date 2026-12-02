@@ -81,7 +81,9 @@ measurement) and reduced in `_reduce_window` to one number per replicate, the wi
 binding that is arithmetic is averaged after the arithmetic); the spread across replicates is
 judged as for any quantity. `_equilibrium_checks` adds one derived record per such quantity, the
 no-trend check: the drift (least-squares slope times the window's span) against 0 within a
-fraction of the window mean, flagged ``equilibrium_trend``.
+fraction of the window mean, flagged ``equilibrium_trend``. For a claim that pools its labels
+(``aggregate`` regression, mean or rms) the check is pooled too (``aggregate: projection``): the
+projection of the per-label drifts on the per-label window means, one test instead of one per site.
 
 Leaves are evaluated per replicate on labeled arrays (`expr.evaluate`). Labels a record gives
 no units (value null, or ``n_units`` 0: a generation with no mate pairs) are dropped from the
@@ -209,6 +211,8 @@ _GEN_TYPES = ("generation", "generations")
 #: The dimension a request over the equilibrium window is indexed by until it is reduced (`_reduce_window`).
 _WINDOW_DIM = "generation"
 _SITE_TYPES = ("site", "sites")
+#: Aggregates of a claim that pool its labels; its no-trend checks are then pooled too (`aggregate: projection`).
+_POOLED_AGGREGATES = ("regression", "mean", "rms")
 
 
 class EngineError(ValueError):
@@ -820,11 +824,22 @@ class Engine:
                 if "rel" in tol:
                     tol["of"] = "eq_scale"
                 name = lf.symbol or key
+                # A claim that pools its labels (a regression or a mean over sites) gets a pooled
+                # no-trend check: the drift's projection on the window mean, as a fraction of it
+                # (`aggregate: projection`). Per site, values over the window are not independent
+                # (allele frequencies drift; sampling LD decays over generations), so a per-site
+                # test with its error from the residuals of the fit, at thousands of sites, finds
+                # "trends" at a few of them; the projection's error comes from the spread across
+                # sites (or replicates) instead.
+                pooled = chk.options.get("aggregate") in _POOLED_AGGREGATES
+                opts = {"aggregate": "projection"} if pooled else {}
+                if pooled:
+                    tol["of"] = "eq_scale"
                 new = Check(f"{chk.key}.equilibrium[{name}]", dict(chk.subject), "=", ex.Sym("eq_trend"),
-                            ex.Num(0), tol, {}, {}, "simulation", s)
+                            ex.Num(0), tol, opts, {}, "simulation", s)
                 new.predicted_zero = True
                 new.leaves = {"eq_trend": dataclasses.replace(lf, reduce="drift"), "eq_scale": lf}
-                if "rel" in tol:
+                if "rel" in tol or pooled:
                     new.extra["of"] = ex.Sym("eq_scale")
                 new.extra["equilibrium"] = {"quantity": lf.shown or key, "window": list(lf.window)}
                 self.eq_runs.append((new, s))
@@ -1711,6 +1726,9 @@ class Engine:
             what = (f"no trend over the equilibrium window t = {win[0]} to {win[-1]} "
                     f"({len(win)} generations) in {chk.extra['equilibrium']['quantity']}: the drift is the "
                     "change of the fitted line over the window")
+            if chk.options.get("aggregate") == "projection" and res.get("dims"):
+                what += (", pooled over the labels as its projection on their window means (a fraction "
+                         "of them)")
             res["messages"] = [what, *(res.get("messages") or [])]
             res["flags"] = ["equilibrium_trend", *(res.get("flags") or [])]
             eq_records.append(self._record(chk, s, res, kind="derived"))
