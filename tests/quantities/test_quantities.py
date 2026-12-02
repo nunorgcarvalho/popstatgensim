@@ -137,8 +137,12 @@ def test_slope_matches_least_squares(pop, cohort):
     assert m.index == {"name": "coefficient", "labels": ["intercept", "g", "e"]}
     m = Q.measure(pop, "slope(y ~ g)", cohort)
     X = np.column_stack([np.ones(ids.size), g])
-    beta, res = np.linalg.lstsq(X, y, rcond=None)[:2]
-    se = np.sqrt(np.diag(res[0] / (ids.size - 2) * np.linalg.inv(X.T @ X)))
+    beta = np.linalg.lstsq(X, y, rcond=None)[0]
+    XtXi = np.linalg.inv(X.T @ X)
+    r = y - X @ beta
+    h = np.einsum("ij,jk,ik->i", X, XtXi, X)
+    Xw = X * (r / (1 - h))[:, None]
+    se = np.sqrt(np.diag(XtXi @ Xw.T @ Xw @ XtXi))                       # HC3 sandwich
     np.testing.assert_allclose(m.value, beta, rtol=1e-9)
     np.testing.assert_allclose(m.se, se, rtol=1e-9)
 
