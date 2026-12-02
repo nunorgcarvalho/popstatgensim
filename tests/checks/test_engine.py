@@ -366,6 +366,119 @@ def test_one_replicate_without_errors_is_inconclusive():
     assert by(res, "c").verdict.value == "inconclusive"
 
 
+# -- one replicate: an exact statistic of one draw of the effects has no noise estimate -------------
+
+def effects_world(value=0.0007, noise=0.0):
+    """Statistics of the drawn effects (exact for the draw), and a pedigree-style exact count."""
+    def fn(text, on, spec, rng):
+        if text.startswith("mean(beta_std") or text.startswith("slope(beta"):
+            if text.startswith("slope("):
+                return {"value": [0.087, 0.92], "index": {"name": "coefficient",
+                        "labels": ["intercept", "(2 * p * q) ** (-1)"]}, "se": [0.0, 0.0],
+                        "se_method": "exact"}
+            return {"value": value + rng.normal(0, noise), "se": 0.0, "se_method": "exact"}
+        if text.startswith("sd("):
+            return {"value": 0.02, "se": 0.0, "se_method": "exact"}
+        if text == "M_e":
+            return {"value": 500.0, "se": 0.0, "se_method": "exact"}
+        if text.startswith("fraction("):
+            return {"value": value, "se": 0.0, "se_method": "exact"}
+        raise AssertionError(text)
+    return fn
+
+
+MEAN_BETA = {"expr": "mean(beta_std; over=sites, sites=causal)"}
+
+
+def test_one_replicate_zero_se_of_an_effects_draw_is_inconclusive_not_violated():
+    # the mean of one draw of the effects is exact for that draw (se 0), but the claim E[beta] = 0
+    # is about the distribution the effects come from: one replicate has no estimate of that noise
+    c = claim("m", 1, MEAN_BETA, num(0), tolerance={"abs": 0.0005})
+    _, res, _ = run(plan([c], {"sc": scenario(replicates=1)}), effects_world())
+    r = by(res, "m")
+    assert r.verdict.value == "inconclusive" and r.se is None and r.replicates == 1
+    assert any("one draw of the effects" in m for m in r.messages)
+    # the same numbers in a quantity that is not a draw of the effects (an exact census) are exact
+    c = claim("m", 1, {"expr": "fraction(y > 0)"}, num(0), tolerance={"abs": 0.0005})
+    _, res, _ = run(plan([c], {"sc": scenario(replicates=1)}), effects_world())
+    assert by(res, "m").verdict.value == "violated"
+
+
+def test_one_replicate_effects_draw_is_inconclusive_when_it_would_have_held():
+    c = claim("m", 1, MEAN_BETA, num(0), tolerance={"abs": 0.01})
+    _, res, _ = run(plan([c], {"sc": scenario(replicates=1)}), effects_world())
+    assert by(res, "m").verdict.value == "inconclusive"     # a holds needs the resolution to fail
+
+
+def test_effects_draw_with_replicates_is_judged_by_their_spread():
+    c = claim("m", 1, MEAN_BETA, num(0), tolerance={"abs": 0.0003})
+    _, res, _ = run(plan([c], {"sc": scenario(replicates=6)}), effects_world(noise=1e-4))
+    r = by(res, "m")
+    assert r.verdict.value == "violated" and r.se > 0 and r.df == 5
+
+
+def test_a_relation_between_two_statistics_of_the_same_draw_stays_exact():
+    # both sides are computed from the effects: a property of the draw, not of its distribution
+    c = claim("m", 1, MEAN_BETA, {"type": "call", "name": "M_e", "args": [], "options": {}},
+              relation="<")
+    _, res, _ = run(plan([c], {"sc": scenario(replicates=1)}), effects_world())
+    assert by(res, "m").verdict.value == "holds"
+
+
+def test_one_replicate_exact_regression_of_an_effects_draw_is_inconclusive():
+    # R37: E[beta_k^2 | p_k] = var_A / M (2 p_k q_k)^-1, judged by the fit over the sites of one draw
+    k = {"indices": {"k": "k"}}
+    lhs = {"type": "stat", "stat": "mean", "args": [op("pow", sym("beta", **k), num(2))],
+           "options": {}, "given": [sym("p", **k)]}
+    rhs = op("mul", op("div", sym("var_A_spec"), sym("M")),
+             op("pow", op("mul", num(2), sym("p", **k), sym("q", **k)), num(-1)))
+    syms = [*SYMBOLS,
+            {"id": "var_A_spec", "tex": ["v"], "indices": {}, "bindings": {
+                "spec": "population.traits.traits[name=y].components[kind=additive].var"}},
+            {"id": "M", "tex": ["M"], "indices": {}, "bindings": {"spec": "population.genome.n_sites"},
+             "size_of": "site"},
+            *[{"id": n, "tex": [n], "indices": {"k": "site"}, "bindings": {"psgs": n}} for n in "pq"],
+            {"id": "beta", "tex": ["b"], "indices": {"k": "site"}, "bindings": {"psgs": "beta"}}]
+    c = claim("r37", 1, lhs, rhs, for_={"k": "sites"})
+    _, res, fake = run(plan([c], {"sc": scenario(replicates=1)}, symbols=syms), effects_world())
+    r = by(res, "r37")
+    assert r.verdict.value == "inconclusive" and r.diagnosis is None, (r.verdict, r.reason, r.messages)
+    assert any("one draw of the effects" in m for m in r.messages)
+    assert all(row["se"] is None for row in r.table)
+
+
+# -- an error scale that cannot be measured costs the scale, not the verdict ----------------------------
+
+def test_a_non_finite_error_scale_leaf_degrades_to_no_error_scale():
+    # N_e is infinite when no sampled pair shares an allele: 1/(2 N_e) is then not an error scale
+    def fn(text, on, spec, rng):
+        if text == "N_e":
+            return {"value": float("inf"), "se": float("nan"), "se_method": "analytic"}
+        return {"value": 0.0003 + rng.normal(0, 1e-5), "se": 1e-5, "se_method": "analytic"}
+
+    c = claim("c", 1, {"expr": "mean(f)"}, num(0), relation="≈", tolerance={"abs": 0.01},
+              options={"error_scale": "1/(2*N_e)"})
+    _, res, _ = run(plan([c]), fn)
+    r = by(res, "c")
+    assert r.verdict.value == "holds" and r.error_scale is None
+    assert any("no error scale reported" in m and "not finite" in m for m in r.messages)
+    # a finite N_e reports it, as before
+    def fn2(text, on, spec, rng):
+        return {"value": 500.0, "se": 1.0, "se_method": "analytic"} if text == "N_e" else fn(text, on, spec, rng)
+
+    _, res, _ = run(plan([c]), fn2)
+    assert by(res, "c").error_scale == pytest.approx(0.001)
+
+
+def test_a_non_finite_leaf_of_a_side_is_still_an_error():
+    def fn(text, on, spec, rng):
+        return {"value": float("inf"), "se": float("nan"), "se_method": "analytic"}
+
+    c = claim("c", 1, {"type": "call", "name": "N_e", "args": [], "options": {}}, num(100.0))
+    _, res, _ = run(plan([c]), fn)
+    assert by(res, "c").verdict.value == "error"
+
+
 # -- the plain text route, select= ---------------------------------------------------------------
 
 def test_statistic_leaves_and_select():
