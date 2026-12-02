@@ -243,3 +243,35 @@ def test_context_variants_and_birth_years(cohort, tmp_path):
         assert (yob[ctx.positions(par[has, k])] <= yob[has] - 18).all()
     last = np.asarray(cohort.attr("generation")) == 2
     assert abs(yob[last].mean() - (1937 + 1970) / 2) <= 0.5
+
+
+def test_context_birth_years_drawn_mixed_and_absent(tmp_path):
+    """Drawn birth years are used (floored) only when every exported sample has one;
+    otherwise the whole export falls back to its own synthetic years."""
+    from popstatgensim.population import assign_birth_years
+
+    pop = small_population(n=40, demes=1, structure=None, sites=60, n_chrom=3, generations=2)
+    coh = pop.cohort(generations=[1, 2])
+    lay = Layout(name="t")
+
+    def years():
+        return ExportContext(coh, lay, tmp_path / "r", tmp_path / "t", seed=5).birth_years
+
+    synthetic = years()                                 # no "birth_year" attribute
+    drawn = assign_birth_years(pop, store=False).year
+    ind = pop.individuals
+    # missing for some: drawn for generation 2 only (the column is NaN elsewhere)
+    ind.add_attr("birth_year", drawn[ind.generation_slice(2)], generation=2)
+    assert np.isnan(np.asarray(ind.attrs["birth_year"])[coh.idx]).any()
+    np.testing.assert_array_equal(years(), synthetic)
+    # NaN for some: every individual drawn, then one exported sample set to NaN
+    partial = drawn.copy()
+    partial[coh.idx[3]] = np.nan
+    ind.add_attr("birth_year", partial)
+    np.testing.assert_array_equal(years(), synthetic)
+    # drawn for every exported sample: floor of the decimal years
+    ind.add_attr("birth_year", drawn)
+    got = years()
+    assert got.dtype == np.int64
+    np.testing.assert_array_equal(got, np.floor(drawn[coh.idx]).astype(np.int64))
+    assert not np.array_equal(got, synthetic)
