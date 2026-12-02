@@ -64,6 +64,22 @@ within a generation by ``mean_father - mean_mother`` (fathers older), which is w
 mean gaps differ with random mating. ``sd_founders`` is not used by the forward draw (founders
 get the stationary spread).
 
+**Couple term.** With age-matched mating the couple's age difference has SD
+``sqrt(2 (1 - r) V)`` (``r`` the mates' correlation, ``V`` the within-generation variance), and
+``Var(gap) = 2 V |slope|`` for a stationary pedigree, so the default draw ties a couple SD of
+about 10 years (real cohorts: 4-6) to a gap SD of 6.1 at slope near 0. ``couple_sd`` ``u`` adds a
+noise shared by each couple, ``c_u = s (d_mother + d_father) + w_u``, ``w_u ~ N(0, u^2)``,
+independent of the parents' years (the children's years and, through them, the next
+generation's deviations carry it). It takes ``u^2`` out of the gap variance that the lineage has
+to explain: with ``sd_interval^2 = u^2 + D^2 / 4`` (``D`` the couple SD at slope 0) a couple SD
+of 5 with gap SD 6.1 and sibling SD 4.95 needs ``u`` about 4.3 (`BirthYearModel.
+realistic_couples`). The trade is that the same identity forces the slope away from 0 (couple
+SD 5 and gap SD 6.1 give ``|slope| = 1.49 (1 - r)``) and shrinks the within-generation spread.
+Siblings share the term, so the sibling spread is untouched. Opt-in (default 0).
+The term is meant for age-matched mating (birth years drawn during the run): under random
+mating (``assign_birth_years`` after a run) a large ``u`` cannot be combined with the gap
+spread and the calibration does not converge, so keep ``u`` moderate there.
+
 Years are continuous (decimal years); a released year of birth is ``floor`` of it, which adds
 the usual rounding variance of 1/12. The whole population is shifted so that the latest
 generation's mean birth year is ``latest_mean``.
@@ -128,6 +144,15 @@ class BirthYearModel(Spec):
         ``method="forward"`` only: the weight ``s`` of each parent's deviation (default None:
         solved from ``sd_interval`` and ``sd_spacing`` so the gap and sibling spreads hold).
         In [0, 1]; the gap slope is ``s - 1``.
+    couple_sd : float
+        ``method="forward"`` only (default 0: off, the draw is unchanged). Standard deviation
+        ``u`` of a noise term shared by each couple that shifts the center of all its children's
+        birth years, independent of the parents' own years (see the module notes). It is part
+        of ``sd_interval`` (which keeps its meaning as the total interval spread, so the
+        parent-child gap spread stays ``sqrt(sd_interval^2 + sd_spacing^2)`` while it can be
+        met) and lets partners be close in age without making the gaps tight: the couple's age
+        difference then has SD about ``2 sqrt(sd_interval^2 - u^2)`` at a gap slope near 0.
+        Needs ``0 <= couple_sd <= sd_interval``. `BirthYearModel.realistic_couples` is a preset.
     """
 
     mean_mother: float = 28.0
@@ -143,6 +168,20 @@ class BirthYearModel(Spec):
     df: float = 5.0
     method: Literal["joint", "forward"] = "joint"
     lineage_weight: float | None = None
+    couple_sd: float = 0.0
+
+    @classmethod
+    def realistic_couples(cls, **kwargs) -> "BirthYearModel":
+        """Preset with realistic spousal age differences: ``method="forward"`` with
+        ``couple_sd=4.3`` (and the other defaults), for use with age-matched mating
+        (``Assortment(r, on="age")``, r about 0.9). It gives a couple age-difference SD of about
+        4-5.4 years (real cohorts: 4-6; r = 0.9 gives 4.0, r = 0.8 gives 5.4) with the
+        parent-child gap SD about 6.0-6.2 and the full-sibling SD 4.95 kept, against a couple SD of
+        about 9.7 for the default draw. The price is a gap slope farther from 0 (-0.24 at
+        r = 0.9, -0.28 at r = 0.8, against -0.04 and -0.08) and a within-generation SD of about
+        9 years (against 22 and 15); see the module notes.
+        ``kwargs`` override any parameter."""
+        return cls(**{"method": "forward", "couple_sd": 4.3, **kwargs})
 
     def validate(self) -> None:
         for name in ("sd_interval", "sd_spacing", "sd_founders"):
@@ -157,6 +196,11 @@ class BirthYearModel(Spec):
                 raise ValueError("lineage_weight needs method='forward'")
             if not 0.0 <= self.lineage_weight <= 1.0:
                 raise ValueError(f"lineage_weight must be in [0, 1], got {self.lineage_weight}")
+        if self.couple_sd != 0.0:
+            if self.method != "forward":
+                raise ValueError("couple_sd needs method='forward'")
+            if not 0.0 <= self.couple_sd <= self.sd_interval:
+                raise ValueError(f"couple_sd must be in [0, sd_interval], got {self.couple_sd}")
         if self.method == "forward" and self.lineage_weight is None and (
                 2.0 * self.sd_interval ** 4 <= self.sd_spacing ** 4):
             raise ValueError("method='forward' needs sd_interval^4 > sd_spacing^4 / 2 to solve "
@@ -330,18 +374,27 @@ def _lineage(model: BirthYearModel, sd_interval: float, sd_spacing: float,
     given ``lineage_weight`` or ``r = 1``) ``sd_founders^2`` is returned."""
     ve, i2 = sd_spacing ** 2, sd_interval ** 2
     k = 1.0 + float(mate_correlation)
+    u2 = float(model.couple_sd) ** 2
     if model.lineage_weight is not None:
         s = float(model.lineage_weight)
+    elif u2 > 0.0:
+        # couple term: the child's deviation carries the shared noise, so its noise variance is
+        # N = ve + u^2 while the gap variance G = i2 + ve is unchanged: G (1 - 2 s^2 k) =
+        # 2 N (1 - s k); at the edge of feasibility (no root) s is the vertex N / (2 G)
+        n2, g2 = ve + u2, i2 + ve
+        s = (n2 * k + np.sqrt(max(n2 * n2 * k * k - 2.0 * g2 * k * (2.0 * n2 - g2), 0.0))) / (
+            2.0 * g2 * k)
+        s = min(s, 1.0)
     elif mate_correlation == 0.0:
         s = (ve + np.sqrt(max(2.0 * i2 * i2 - ve * ve, 0.0))) / (2.0 * (i2 + ve))
     else:
         s = (ve * k + np.sqrt(max(ve * ve * k * k + 2.0 * k * (i2 * i2 - ve * ve), 0.0))) / (
             2.0 * (i2 + ve) * k)
-    V = ve / (1.0 - 2.0 * s * s * k) if 2.0 * s * s * k < 1.0 - 1e-9 else model.sd_founders ** 2
+    V = (ve + u2) / (1.0 - 2.0 * s * s * k) if 2.0 * s * s * k < 1.0 - 1e-9 else model.sd_founders ** 2
     return float(s), float(V)
 
 
-def _forward_years(ind, uni, model, f, z_f, z_e, streams, redraw_cache):
+def _forward_years(ind, uni, model, f, z_f, z_e, streams, redraw_cache, z_w=None):
     """Forward draw with factor values ``f = (mean_mother, mean_father, sd_interval,
     sd_spacing)`` and fixed noise ``z_f`` (founders) and ``z_e`` (spacing, per individual).
     Returns ``(year, center_by_union, rounds, redrawn (n,) bool, n_bad)``."""
@@ -371,6 +424,8 @@ def _forward_years(ind, uni, model, f, z_f, z_e, streams, redraw_cache):
             continue
         m, p = mo[ch], fa[ch]
         lin = s * (d[m] + d[p])
+        if z_w is not None:
+            lin = lin + model.couple_sd * z_w[un[ch]]
         e = sd_s * z_e[ch]
         yr = base[ch] + off[ch] + lin + e
         def bad_of(yr_):
@@ -394,7 +449,7 @@ def _forward_years(ind, uni, model, f, z_f, z_e, streams, redraw_cache):
             bad = bad_of(yr)
         rounds = max(rounds, r)
         nbad += int(bad.sum())
-        d[ch] = s * (d[m] + d[p]) + e
+        d[ch] = lin + e
         cen[ch] = base[ch] + lin
     year = base + off + d
     return year, cen, rounds, redrawn, nbad
@@ -504,6 +559,9 @@ def _run_generation(ind, model: BirthYearModel, g: int, streams: Streams) -> dic
     z0 = _noise(model, streams.get(_RUN_STREAM, g, 0), ch.size)
     union = np.asarray(ind.union)[ch]
     _, uinv, ucnt = np.unique(union, return_inverse=True, return_counts=True)
+    w = np.zeros(ch.size)       # couple term: shared by the children of a union
+    if model.couple_sd > 0:
+        w = model.couple_sd * _noise(model, streams.get(_RUN_STREAM, g, 1000), ucnt.size)[uinv]
     sib_dof = int(ch.size - ucnt.size)
     t_sib = model.sibling_gap_sd()
 
@@ -531,7 +589,7 @@ def _run_generation(ind, model: BirthYearModel, g: int, streams: Streams) -> dic
         """The generation's years with interval and noise spreads ``sd_i``, ``sd_n`` (the same
         noise in every call)."""
         s_, V_ = _lineage(model, sd_i, sd_n, r_used)
-        lin = s_ * (d[m] + d[p])
+        lin = s_ * (d[m] + d[p]) + w
         e = sd_n * z0
         yr = adjust(base + off + lin + e)
         bad = bad_of(yr)
@@ -633,12 +691,14 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
         S = None
         z_f = _noise(model, streams.get("birth_years", 0), ind.n)
         z_e = _noise(model, streams.get("birth_years", 1), ind.n)
+        z_w = (_noise(model, streams.get("birth_years", 2), pop.unions.n)
+               if model.couple_sd > 0 else None)
         cache: dict = {}
         has_child = bool((np.asarray(ind.union) >= 0).any())
 
         def realize(f, x0):
             year, cen, rounds, redrawn, nbad = _forward_years(ind, pop.unions, model, f, z_f, z_e,
-                                                              streams, cache)
+                                                              streams, cache, z_w)
             return year, rounds, redrawn, np.zeros(nbad, dtype=np.int64), cen
         x, rounds, redrawn, bad, cen = realize(fac, None)
         n_ind, kc = ind.n, int(has_child)
