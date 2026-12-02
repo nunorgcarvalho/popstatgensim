@@ -2280,6 +2280,8 @@ class Engine:
             rhs = [_restrict(v, gdim, keep) for v in rhs]
             scale = None if scale is None else [_restrict(v, gdim, keep) for v in scale]
             wse = None if wse is None else _restrict(wse, gdim, keep)
+        if chk.options.get("aggregate") == "mean":
+            lhs, rhs, scale, wse = _mean_unshared(lhs, rhs, scale, wse)
         dims, labels, L, R, S = _stack(lhs, rhs, scale)
         W = None
         if wse is not None:
@@ -3451,6 +3453,44 @@ def _units(n_units: Any, size: int) -> np.ndarray:
         return np.ones(size)
     return np.broadcast_to(np.asarray([np.nan if x is None else x for x in np.atleast_1d(n_units)],
                                       dtype=float), (size,)) if np.size(n_units) in (1, size) else np.ones(size)
+
+
+def _mean_unshared(lhs: list, rhs: list, scale: list | None, wse: "ex.Labeled | None"):
+    """For a check that aggregates by the mean: a dimension on which the replicates share no label
+    (each replicate sampled its own sites or site pairs) cannot be matched across replicates, so
+    every replicate is averaged over it first (over its finite entries) and the per-replicate means
+    are judged. The mean of a deviation is the deviation of the means, so the aggregate is the same
+    statistic; a side without the dimension (a constant) is left as it is. A dimension the
+    replicates do share, wholly or partly, is untouched. The pooled within-run SE is dropped when
+    it carries such a dimension (it is a diagnostic and has no per-replicate form here)."""
+    allv = [*lhs, *rhs, *(scale or [])]
+    if len(lhs) < 2:
+        return lhs, rhs, scale, wse
+    dropped = []
+    for d in dict.fromkeys(d for v in allv for d in v.dims):
+        sets = [set(v.labels[d].tolist()) for v in allv if d in v.dims]
+        if not set.intersection(*sets):
+            dropped.append(d)
+    if not dropped:
+        return lhs, rhs, scale, wse
+
+    def collapse(v: ex.Labeled) -> ex.Labeled:
+        for d in dropped:
+            if d in v.dims:
+                axis = v.dims.index(d)
+                vals = np.asarray(v.values, dtype=float)
+                fin = np.isfinite(vals)
+                n = fin.sum(axis=axis)
+                tot = np.where(fin, vals, 0.0).sum(axis=axis)
+                rest = tuple(x for x in v.dims if x != d)
+                v = ex.Labeled(np.where(n > 0, tot / np.maximum(n, 1), np.nan), rest,
+                               {x: v.labels[x] for x in rest})
+        return v
+
+    if wse is not None and any(d in wse.dims for d in dropped):
+        wse = None
+    return ([collapse(v) for v in lhs], [collapse(v) for v in rhs],
+            None if scale is None else [collapse(v) for v in scale], wse)
 
 
 def _stack(lhs: list, rhs: list, scale: list | None):
