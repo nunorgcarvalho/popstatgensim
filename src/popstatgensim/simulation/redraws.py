@@ -127,6 +127,12 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
         new._evaluate(g)
     if "role" in attrs:                       # the founders' roles (a new column starts at -1)
         new.individuals.add_attr("role", np.asarray(attrs["role"])[:n0], generation=0)
+    if getattr(old, "birth_years", None) is not None:   # years drawn during the run
+        from ..population.ages import BIRTH_YEAR_ATTR
+
+        new.individuals.add_attr(BIRTH_YEAR_ATTR, np.asarray(attrs[BIRTH_YEAR_ATTR])[:n0],
+                                 generation=0)
+        new.birth_years = old.birth_years
     new.schedule = copy.deepcopy(old.schedule)
     new.mating, new.structure = old.mating, old.structure
     new._numbering, new._deme_names = old._numbering, old._deme_names

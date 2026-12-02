@@ -46,10 +46,17 @@ class MatingContext:
         Source of a lazily built pedigree.
     birth_deme : (n,) int, optional
         Recorded in diagnostics only.
+    sources : dict of str to (N,) float array, optional
+        Named per-individual values that are not traits, indexed by global index like the trait
+        values (``N`` at least the largest adult index + 1), readable by :meth:`values_of` under
+        their name. ``Population`` gives ``{"age": ...}`` when it draws birth years during the
+        run (``Population(birth_years=...)``), so ``Assortment(on={"edu": 1.0, "age": 1.0})``
+        can match partners on age. None (default): trait values only.
     """
 
     def __init__(self, *, individuals, sex, mating_deme, sizes, generation: int, streams: Streams,
-                 values=None, pedigree=None, table=None, unions=None, birth_deme=None) -> None:
+                 values=None, pedigree=None, table=None, unions=None, birth_deme=None,
+                 sources=None) -> None:
         self.individuals = np.ascontiguousarray(individuals, dtype=np.int64)
         n = self.individuals.size
         self.sex = np.ascontiguousarray(sex, dtype=np.int8)
@@ -72,11 +79,15 @@ class MatingContext:
         self._table = table
         self._unions = unions
         self.birth_deme = None if birth_deme is None else np.asarray(birth_deme, dtype=np.int32)
+        self.sources = {} if sources is None else dict(sources)
+        for name in self.sources:
+            if not isinstance(name, str) or not name or "." in name:
+                raise ValueError(f"source names must be non-empty strings without '.', got {name!r}")
 
     @classmethod
     def from_tables(cls, individuals, streams: Streams, *, values=None, structure=None,
                     unions=None, parents_generation: int = -1, pedigree=None,
-                    birth_deme=None) -> "MatingContext":
+                    birth_deme=None, sources=None) -> "MatingContext":
         """Context for mating one generation of an :class:`Individuals` table.
 
         The adults are generation ``parents_generation`` (default: the latest). With a
@@ -111,7 +122,7 @@ class MatingContext:
             sizes = np.asarray(structure.sizes)
         return cls(individuals=idx, sex=individuals.sex[rows], mating_deme=mating, sizes=sizes,
                    generation=g, streams=streams, values=values, pedigree=pedigree,
-                   table=individuals, unions=unions, birth_deme=birth)
+                   table=individuals, unions=unions, birth_deme=birth, sources=sources)
 
     @property
     def n(self) -> int:
@@ -133,7 +144,17 @@ class MatingContext:
         return self._pedigree
 
     def values_of(self, source: str) -> np.ndarray:
-        """(n,) float64 values of ``"trait"`` (observed value) or ``"trait.component"`` for the adults."""
+        """(n,) float64 values of ``"trait"`` (observed value) or ``"trait.component"`` for the
+        adults, or of a named source of ``sources`` (e.g. ``"age"``)."""
+        if source in self.sources:
+            if self.values is not None and source in self.values.traits():
+                raise ValueError(f"{source!r} is both a trait and a named source of the mating "
+                                 "context; rename the trait")
+            v = np.asarray(self.sources[source], dtype=np.float64)[self.individuals]
+            bad = ~np.isfinite(v)
+            if bad.any():
+                raise MissingDataError(f"{int(bad.sum())} adults have no finite value of {source!r}")
+            return v
         if self.values is None:
             raise MissingDataError(f"mating reads {source!r}, but the context has no trait values")
         trait, comp = _split_source(source)

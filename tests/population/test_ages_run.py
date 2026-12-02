@@ -1,0 +1,169 @@
+"""Birth years drawn during the run (Population(birth_years=...)) and age-matched mating."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import popstatgensim as psg
+from popstatgensim.mating import Assortment, Mating, MatingContext
+from popstatgensim.core.errors import MissingDataError
+from popstatgensim.core.rng import Streams
+from popstatgensim.population import BirthYearModel, age_gap_stats
+from popstatgensim.population.ages import _lineage
+
+FORWARD = BirthYearModel(method="forward")
+
+
+def _run(r=0.9, n=2000, generations=6, seed=5, on="age", traits=None, **kw):
+    mating = Mating(assortment=None if r is None else Assortment(r=r, on=on))
+    pop = psg.Population(genome=psg.GenomeMap.unlinked_sites(20),
+                         founders=psg.founders.Independent(n=n), seed=seed, mating=mating,
+                         traits=traits, birth_years=kw.pop("birth_years", FORWARD), **kw)
+    return pop.run(generations)
+
+
+def _slope(pop):
+    """Gap of child minus parent on the parent's deviation from its generation's mean year."""
+    ind = pop.individuals
+    year = np.asarray(ind.attrs["birth_year"])
+    gen = np.asarray(ind.generation)
+    mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
+    c = np.flatnonzero(mo >= 0)
+    ch, par = np.r_[c, c], np.r_[mo[c], fa[c]]
+    gmean = np.array([year[gen == g].mean() for g in range(gen.max() + 1)])
+    return np.polyfit(year[par] - gmean[gen[par]], year[ch] - year[par], 1)[0]
+
+
+def _sd_by_generation(pop):
+    ind = pop.individuals
+    year = np.asarray(ind.attrs["birth_year"])
+    gen, sex = np.asarray(ind.generation), np.asarray(ind.sex)
+    out = []
+    for g in range(gen.max() + 1):
+        dev = [year[(gen == g) & (sex == k)] - year[(gen == g) & (sex == k)].mean() for k in (0, 1)]
+        out.append(np.concatenate(dev).std())
+    return np.array(out)
+
+
+@pytest.fixture(scope="module")
+def matched():
+    return _run()
+
+
+def test_lineage_weight_with_mate_correlation():
+    m = FORWARD
+    i2, ve = m.sd_interval ** 2, m.sd_spacing ** 2
+    s0, V0 = _lineage(m, m.sd_interval, m.sd_spacing)
+    assert (s0, V0) == _lineage(m, m.sd_interval, m.sd_spacing, 0.0)
+    for r in (0.3, 0.6, 0.9):
+        s, V = _lineage(m, m.sd_interval, m.sd_spacing, r)
+        k = 1 + r
+        assert V == pytest.approx(2 * s * s * k * V + ve)            # stationary
+        assert 2 * V * (1 - s * k) == pytest.approx(i2 + ve)         # gap spread holds
+        assert 2 * s * s * k < 1
+    slopes = [_lineage(m, m.sd_interval, m.sd_spacing, r)[0] * (1 + r) - 1 for r in (0, .5, .9, .99)]
+    assert np.all(np.diff(slopes) > 0) and -0.02 < slopes[-1] < 0
+
+
+def test_age_matching_flattens_the_gap_slope_with_a_stationary_spread(matched):
+    m = FORWARD
+    st = age_gap_stats(matched)
+    # the average of the two mean gaps is pinned; their difference is the couples' mean age
+    # difference, which has sampling error
+    assert st["mother_mean"] + st["father_mean"] == pytest.approx(m.mean_mother + m.mean_father)
+    assert st["mother_mean"] == pytest.approx(m.mean_mother, abs=0.15)
+    assert st["father_mean"] == pytest.approx(m.mean_father, abs=0.15)
+    assert st["sibling_sd"] == pytest.approx(m.sibling_gap_sd(), rel=0.005)
+    assert st["parent_sd"] == pytest.approx(m.parent_gap("mother")[1], rel=0.05)
+    assert -0.08 < _slope(matched) < 0
+    sd = _sd_by_generation(matched)
+    assert sd.max() / sd.min() < 1.06            # no growth over the generations
+    diag = matched.log[-1]["birth_years"]
+    assert diag["mate_correlation"] == pytest.approx(0.9, abs=0.02)
+    assert diag["sd_stationary"] == pytest.approx(sd[-1], rel=0.06)
+    year = np.asarray(matched.individuals.attrs["birth_year"])
+    assert year[matched.individuals.generation_slice(-1)].mean() == pytest.approx(m.latest_mean)
+
+
+def test_random_mating_with_years_drawn_during_the_run():
+    pop = _run(r=None)
+    assert -0.48 < _slope(pop) < -0.33
+    sd = _sd_by_generation(pop)
+    assert sd.max() / sd.min() < 1.08
+    assert age_gap_stats(pop)["sibling_sd"] == pytest.approx(FORWARD.sibling_gap_sd(), rel=0.005)
+
+
+def test_default_population_is_unchanged():
+    a = psg.Population(genome=psg.GenomeMap.unlinked_sites(20),
+                       founders=psg.founders.Independent(n=200), seed=2).run(2)
+    b = psg.Population(genome=psg.GenomeMap.unlinked_sites(20),
+                       founders=psg.founders.Independent(n=200), seed=2,
+                       birth_years=FORWARD).run(2)
+    assert "birth_year" not in a.individuals.attrs and a.birth_years is None
+    assert "birth_years" not in a.log[-1] and "birth_years" not in a.spec()
+    # random mating: drawing birth years does not touch any other stream
+    np.testing.assert_array_equal(a.individuals.mother, b.individuals.mother)
+    np.testing.assert_array_equal(a.individuals.father, b.individuals.father)
+    assert b.spec()["birth_years"]["method"] == "forward"
+
+
+def test_spec_round_trip_and_save_load(tmp_path):
+    pop = _run(n=300, generations=2)
+    again = psg.Population.from_spec(pop.spec())
+    np.testing.assert_array_equal(again.individuals.attrs["birth_year"],
+                                  pop.individuals.attrs["birth_year"])
+    np.testing.assert_array_equal(again.individuals.father, pop.individuals.father)
+    pop.save(tmp_path / "p")
+    back = psg.Population.load(tmp_path / "p")
+    assert back.birth_years == FORWARD
+    pop.run(1)
+    back.run(1)
+    np.testing.assert_array_equal(back.individuals.attrs["birth_year"],
+                                  pop.individuals.attrs["birth_year"])
+    np.testing.assert_array_equal(back.individuals.father, pop.individuals.father)
+
+
+def test_redraw_founders_keeps_the_years():
+    pop = _run(n=300, generations=2)
+    new = pop.redraw_founders(1)
+    np.testing.assert_array_equal(new.individuals.attrs["birth_year"],
+                                  pop.individuals.attrs["birth_year"])
+    assert new.birth_years == FORWARD
+
+
+def test_composite_index_with_a_trait():
+    traits = psg.Architecture(traits=[psg.Trait(name="y", components=[
+        psg.traits.Additive(var=0.5), psg.traits.Noise(var=0.5)])])
+    pop = _run(r=0.8, n=600, generations=2, on={"y": 1.0, "age": 1.0}, traits=traits)
+    assert pop.log[-1]["birth_years"]["mate_correlation"] > 0.2
+
+
+def test_options_are_validated():
+    with pytest.raises(ValueError, match="forward"):
+        _run(n=50, generations=0, birth_years=BirthYearModel())
+    with pytest.raises(ValueError, match="sd_spacing"):
+        _run(n=50, generations=0, birth_years=BirthYearModel(method="forward", sd_spacing=1.0))
+    with pytest.raises(ValueError, match="designed pedigree"):
+        psg.Population.from_pedigree({"schema": "psgs.pedigree/1"}, psg.GenomeMap.unlinked_sites(5),
+                                     psg.founders.Independent(n=2), birth_years=FORWARD)
+    with pytest.raises(MissingDataError):            # no birth years, so no age to read
+        _run(n=50, generations=1, birth_years=None)
+
+
+def test_context_sources():
+    ind = np.arange(4)
+    ctx = MatingContext(individuals=ind, sex=[0, 1, 0, 1], mating_deme=np.zeros(4, int),
+                        sizes=[4], generation=1, streams=Streams(1),
+                        sources={"age": np.array([30.0, 31.0, 29.0, 35.0])})
+    np.testing.assert_array_equal(ctx.values_of("age"), [30.0, 31.0, 29.0, 35.0])
+    with pytest.raises(MissingDataError):
+        ctx.values_of("edu")
+    bad = MatingContext(individuals=ind, sex=[0, 1, 0, 1], mating_deme=np.zeros(4, int),
+                        sizes=[4], generation=1, streams=Streams(1),
+                        sources={"age": np.array([30.0, np.nan, 29.0, 35.0])})
+    with pytest.raises(MissingDataError, match="finite"):
+        bad.values_of("age")
+    with pytest.raises(ValueError, match="without"):
+        MatingContext(individuals=ind, sex=[0, 1, 0, 1], mating_deme=np.zeros(4, int),
+                      sizes=[4], generation=1, streams=Streams(1), sources={"a.b": np.zeros(4)})

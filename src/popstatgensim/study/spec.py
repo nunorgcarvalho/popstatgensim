@@ -118,6 +118,7 @@ from ..core.errors import SpecError
 from ..core.spec import Spec, field
 from ..founders.base import FounderSpec
 from ..mating.model import Mating
+from ..population.ages import BirthYearModel
 from ..population.structure import Structure
 from ..traits.architecture import Architecture, Correlation, Trait
 from .genome import GenomeSpec
@@ -265,6 +266,10 @@ class PopulationSpec(Spec):
     ``seed`` is a `SeedSpec`; ``from_dict`` also takes a plain integer (``{project: null,
     replicate: null, value: n}``). A sheet's ``{project, replicate}`` has no ``value`` yet and is
     resolved by `study.complete`. ``storage`` is ``"auto"`` only before completion.
+
+    ``birth_years`` (a `BirthYearModel` with ``method: forward``, opt-in) draws birth years during
+    the run and lets mating read ``"age"`` (`Population`); when null it is left out of the dict,
+    so specs without it are unchanged.
     """
 
     schema: Literal["psgs.population/1"] = POPULATION_SCHEMA
@@ -282,9 +287,16 @@ class PopulationSpec(Spec):
     keep_genotypes: int | Literal["all"] | None = None
     founder_draw: int | None = None
     pedigree: Any = None
+    birth_years: BirthYearModel | None = None
 
     def validate(self):
         _check_deme_map(self.deme_map)
+        if self.birth_years is not None:
+            if self.birth_years.method != "forward":
+                raise ValueError("birth_years drawn during the run need method: forward")
+            if self.pedigree is not None:
+                raise ValueError("birth_years drawn during the run are not available on a "
+                                 "designed pedigree")
         if self.founder_draw is not None and self.founder_draw < 0:
             raise ValueError(f"founder_draw must be >= 0, got {self.founder_draw}")
         if self.pedigree is not None:
@@ -309,6 +321,12 @@ class PopulationSpec(Spec):
         if isinstance(data, Mapping) and _is_int(data.get("seed")):
             data = {**data, "seed": {"project": None, "replicate": None, "value": data["seed"]}}
         return super().from_dict(data, _loc=_loc)
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        if out.get("birth_years") is None:
+            out.pop("birth_years", None)
+        return out
 
     @property
     def n_generations(self) -> int:
