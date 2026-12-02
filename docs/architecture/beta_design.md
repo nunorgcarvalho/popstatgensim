@@ -60,12 +60,13 @@ src/popstatgensim/
   genome/       map.py, founders.py, transmission.py, mosaic.py, store.py, kernels.py, ibd.py
   founders/     generators of founder haplotypes: independent sites, structured (Balding-Nichols
                 hierarchy), copying model (LD), coalescent (msprime, optional), from files
-  population/   individuals.py, pedigree.py, relatives.py, structure.py (demes, migration, space)
+  population/   individuals.py, pedigree.py, relatives.py, structure.py (demes, migration, space),
+                ages.py (birth years)
   mating/       mate choice, assortment, fertility, presets
   traits/       architecture.py, components/, effects.py, engine.py, truth.py
   simulation/   population.py (the `Population` orchestrator), history and retention
-  cohort/       cohort.py (who is sampled), genotypes.py (GenotypeView), grm.py, gwas.py, ld.py,
-                pca.py, sumstats.py
+  cohort/       cohort.py (who is sampled), sampling.py (designs), genotypes.py (GenotypeView),
+                grm.py, gwas.py, ld.py, pca.py, sumstats.py, relatedness.py (evidence, truth)
   estimators/   result.py, registry.py, greml.py, ldsc.py, prscs.py, he.py (native)
   theory/       closed-form expectations (AM equilibrium, relative covariances)
   io/           save/load (arrays + JSON manifest), PLINK, GCTA
@@ -745,7 +746,20 @@ unknown sex is never written as a valid code. Global indices, simulated effects 
 go to a sidecar directory outside the release tree (`<root>.truth`: `export.json`,
 `samples.tsv`, `variants.tsv`, and truth tables of writers). Built in: `plink1`, `plink2`,
 `table` (phenotype/covariate tables, e.g. a UKB-style CSV keyed by `eid`), `pedigree`,
-`sample_list`.
+`sample_list`, and the relatedness evidence: `king.kin0` (KING's moment estimators on the
+released genotypes), `king.seg` and `king.segments` (KING `--ibdseg` tables from the exact
+segments), `hapibd.ibd` and `ibd.segments` (segment files), with `relatives.truth` (true pair
+types `u{u}v{v}a{a}` with labels, and the true pedigree) and an `evidence_profile.json` in the
+sidecar recording each evidence file's thresholds and inclusion rule.
+
+**Birth years and sampling designs.** `population.assign_birth_years(pop, BirthYearModel())`
+draws birth years jointly over the pedigree (union centers, sex-specific parental intervals,
+sibling spacing; calibrated so the realized gaps equal the model's) into the attribute
+`birth_year`, which the exporter uses. `cohort.sample_cohort(pop, SamplingDesign)` recruits a
+cohort by birth window and fraction, with optional enrichment of first-degree relatives; presets
+`sparse_window`, `sparse_all_ages`, `dense`. `cohort.relatedness` gives the same evidence in
+memory: all-pairs exact IBD segments, IBD1/IBD2 runs, pair summaries, KING statistics and true
+pair types.
 
 ## 10. Cohorts and analysis **[contract]**
 

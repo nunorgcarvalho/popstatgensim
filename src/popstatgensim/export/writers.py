@@ -65,6 +65,12 @@ BUILTIN: dict[str, str] = {
     "table": ".sample_files:write_table",
     "pedigree": ".sample_files:write_pedigree",
     "sample_list": ".sample_files:write_sample_list",
+    "king.kin0": ".king:write_kin0",
+    "king.seg": ".king:write_seg",
+    "king.segments": ".king:write_segments",
+    "hapibd.ibd": ".ibd:write_hapibd",
+    "ibd.segments": ".ibd:write_segment_table",
+    "relatives.truth": ".relatives:write_truth",
 }
 
 

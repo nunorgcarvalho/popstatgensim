@@ -99,3 +99,89 @@ def overlap_fill(hap, start, end, group_off, out_off, emit_a, emit_b, emit_len):
         g0, g1 = group_off[g], group_off[g + 1]
         active = np.empty(g1 - g0, dtype=np.int64)
         _sweep(hap, start, end, g0, g1, active, emit_a, emit_b, emit_len, out_off[g], True)
+
+
+@njit(cache=True)
+def _sweep_pieces(hap, start, end, g0, g1, active, emit_a, emit_b, emit_s, emit_e, w0, write):
+    """As `_sweep`, emitting each overlap's ``[start, end)`` instead of its length."""
+    na = 0
+    w = w0
+    for s in range(g0, g1):
+        st = start[s]
+        k = 0
+        for t in range(na):
+            r = active[t]
+            if end[r] > st:
+                active[k] = r
+                k += 1
+                if write:
+                    emit_a[w] = hap[r]
+                    emit_b[w] = hap[s]
+                    emit_s[w] = st
+                    emit_e[w] = min(end[r], end[s])
+                w += 1
+        na = k
+        active[na] = s
+        na += 1
+    return w - w0
+
+
+@njit(cache=True, parallel=True)
+def overlap_fill_pieces(hap, start, end, group_off, out_off, emit_a, emit_b, emit_s, emit_e):
+    """Write the overlapping segment pairs counted by `overlap_count`, with their spans."""
+    for g in prange(group_off.shape[0] - 1):
+        g0, g1 = group_off[g], group_off[g + 1]
+        active = np.empty(g1 - g0, dtype=np.int64)
+        _sweep_pieces(hap, start, end, g0, g1, active, emit_a, emit_b, emit_s, emit_e,
+                      out_off[g], True)
+
+
+@njit(cache=True)
+def pair_states(group_off, combo, start, end, out_group, out_s, out_e, out_state):
+    """IBD1/IBD2 runs of each group of haplotype segments (one pair on one chromosome).
+
+    ``combo`` is ``2 * hap_i + hap_j`` of each segment; segments of one haplotype pair never
+    overlap. The state is IBD2 where the haplotypes pair up one to one (combos 0 and 3, or 1
+    and 2) and IBD1 where any other combo is covered. Runs of one state are maximal within the
+    group. Returns the number of runs written.
+    """
+    w = 0
+    for g in range(group_off.shape[0] - 1):
+        g0, g1 = group_off[g], group_off[g + 1]
+        k = g1 - g0
+        pos = np.empty(2 * k, dtype=np.int64)
+        delta = np.empty(2 * k, dtype=np.int64)
+        which = np.empty(2 * k, dtype=np.int64)
+        for q in range(k):
+            pos[2 * q] = start[g0 + q]
+            delta[2 * q] = 1
+            which[2 * q] = combo[g0 + q]
+            pos[2 * q + 1] = end[g0 + q]
+            delta[2 * q + 1] = -1
+            which[2 * q + 1] = combo[g0 + q]
+        order = np.argsort(pos, kind="mergesort")
+        cov = np.zeros(4, dtype=np.int64)
+        cur_state = 0
+        run_start = 0
+        e = 0
+        while e < 2 * k:
+            x = pos[order[e]]
+            while e < 2 * k and pos[order[e]] == x:
+                cov[which[order[e]]] += delta[order[e]]
+                e += 1
+            if (cov[0] > 0 and cov[3] > 0) or (cov[1] > 0 and cov[2] > 0):
+                st = 2
+            elif cov[0] + cov[1] + cov[2] + cov[3] > 0:
+                st = 1
+            else:
+                st = 0
+            if st != cur_state:
+                if cur_state > 0:
+                    out_group[w] = g
+                    out_s[w] = run_start
+                    out_e[w] = x
+                    out_state[w] = cur_state
+                    w += 1
+                cur_state = st
+                run_start = x
+    return w
