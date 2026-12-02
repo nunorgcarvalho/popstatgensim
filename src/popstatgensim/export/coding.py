@@ -24,8 +24,8 @@ import numpy as np
 
 from ..core.spec import Spec
 
-__all__ = ["UNKNOWN_SEX", "SexCoding", "PLINK_SEX", "UKB_SEX", "SEX_CODINGS", "sex_coding",
-           "MissingCodes"]
+__all__ = ["UNKNOWN_SEX", "SexCoding", "PLINK_SEX", "UKB_SEX", "OMOP_SEX", "OMOP_SAB_SEX",
+           "TEXT_SEX", "LETTER_SEX", "SEX_CODINGS", "sex_coding", "MissingCodes"]
 
 #: Exporter-internal code of an unknown sex (known sexes are the package's 0 female, 1 male).
 UNKNOWN_SEX = -1
@@ -116,7 +116,18 @@ PLINK_SEX = SexCoding(name="plink", male="1", female="2", unknown="0")
 #: UK Biobank field 31 style: 1 male, 0 female, unknown = missing value.
 UKB_SEX = SexCoding(name="ukb", male="1", female="0", unknown=None)
 
-SEX_CODINGS = {"plink": PLINK_SEX, "ukb": UKB_SEX}
+#: OMOP ``person.gender_concept_id`` as in All of Us tables: standard concepts 8507 male, 8532
+#: female (OMOP standard vocabulary); ``0`` is OMOP's "no matching concept" for an unknown sex.
+OMOP_SEX = SexCoding(name="omop", male="8507", female="8532", unknown="0")
+#: OMOP sex-at-birth concepts as All of Us shows them (recalled; unverified placeholder).
+OMOP_SAB_SEX = SexCoding(name="omop_sex_at_birth", male="45880669", female="45878463",
+                         unknown="0")
+#: Spelled-out sex as in FinnGen's phenotype files ("male"/"female"; unknown = missing value).
+TEXT_SEX = SexCoding(name="text", male="male", female="female", unknown=None)
+#: UK Biobank sample-QC file style ``M``/``F`` (unverified placeholder; unknown = missing value).
+LETTER_SEX = SexCoding(name="letter", male="M", female="F", unknown=None)
+SEX_CODINGS = {"plink": PLINK_SEX, "ukb": UKB_SEX, "omop": OMOP_SEX,
+               "omop_sex_at_birth": OMOP_SAB_SEX, "text": TEXT_SEX, "letter": LETTER_SEX}
 
 
 def sex_coding(value) -> SexCoding:

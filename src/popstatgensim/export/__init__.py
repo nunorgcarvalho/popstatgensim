@@ -23,19 +23,26 @@ Pieces
 * `export_cohort` (`exporter`): runs a layout's outputs and writes the truth sidecar and
   manifest.
 
+* `preset` (`presets`): per-biobank layouts (``ukb_like``, ``aou_like``, ``finngen_like``,
+  ``estonia_like``) built from public documentation, each convention marked public, h2est or
+  unverified placeholder (`conventions`); `ages` holds the age-at-measurement hook.
+
 Built-in writers: PLINK 1/2 genotypes (``plink1``, ``plink2``; `plink`), per-sample tables,
 pedigrees and sample lists (``table``, ``pedigree``, ``sample_list``; `sample_files`), KING
 relatedness (``king.kin0``, ``king.seg``, ``king.segments``; `king`), IBD segments
-(``hapibd.ibd``, ``ibd.segments``; `ibd`) and the truth of relationships (``relatives.truth``;
-`relatives`). The relatedness writers share one exact-IBD computation per export (`evidence`)
+(``hapibd.ibd``, ``ibd.segments``; `ibd`), the truth of relationships (``relatives.truth``;
+`relatives`) and biobank-specific files (``ukb.rel``, ``aou.relatedness``, ``omop.measurement``;
+`biobank`). The relatedness writers share one exact-IBD computation per export (`evidence`)
 and record how each file was made in the sidecar's ``evidence_profile.json``.
 """
 
+from .ages import ages_at_measurement, reference_year_age
 from .coding import (MissingCodes, PLINK_SEX, SEX_CODINGS, SexCoding, UKB_SEX, UNKNOWN_SEX,
                      sex_coding)
 from .context import MISSING_DOSAGE, ExportContext
 from .exporter import ExportResult, export_cohort
 from .layout import IdScheme, Layout, Missingness, Output, VariantScheme
+from .presets import PRESETS, Convention, conventions, preset, preset_names
 from .tables import pair_columns, segment_columns, write_delimited
 from .writers import BUILTIN, KINDS, Writer, WriterInfo, resolve_writer, writer
 
@@ -43,4 +50,5 @@ __all__ = ["export_cohort", "ExportResult", "ExportContext", "Layout", "Output",
            "VariantScheme", "Missingness", "MissingCodes", "SexCoding", "PLINK_SEX", "UKB_SEX",
            "SEX_CODINGS", "UNKNOWN_SEX", "sex_coding", "MISSING_DOSAGE", "writer", "Writer",
            "WriterInfo", "BUILTIN", "KINDS", "resolve_writer", "write_delimited",
-           "pair_columns", "segment_columns"]
+           "pair_columns", "segment_columns", "preset", "preset_names", "conventions",
+           "Convention", "PRESETS", "ages_at_measurement", "reference_year_age"]

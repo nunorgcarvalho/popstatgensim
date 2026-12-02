@@ -71,6 +71,9 @@ BUILTIN: dict[str, str] = {
     "hapibd.ibd": ".ibd:write_hapibd",
     "ibd.segments": ".ibd:write_segment_table",
     "relatives.truth": ".relatives:write_truth",
+    "ukb.rel": ".biobank:write_ukb_rel",
+    "aou.relatedness": ".biobank:write_aou_relatedness",
+    "omop.measurement": ".biobank:write_omop_measurement",
 }
 
 

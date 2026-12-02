@@ -752,6 +752,18 @@ segments), `hapibd.ibd` and `ibd.segments` (segment files), with `relatives.trut
 types `u{u}v{v}a{a}` with labels, and the true pedigree) and an `evidence_profile.json` in the
 sidecar recording each evidence file's thresholds and inclusion rule.
 
+**Biobank presets** (`export/presets.py`, full notes in `docs/architecture/export_presets.md`).
+`preset("ukb_like" | "aou_like" | "finngen_like" | "estonia_like", **options)` returns a `Layout`
+built from public documentation of that biobank's release formats (`export_cohort` also takes the
+name); `conventions(name)` lists every convention with its status (`public`, `h2est`, or
+`placeholder` = unverified), and an export's manifest records them. `ukb_like` (PLINK 1 calls with
+UK Biobank's file names and one shared `.fam`, an `eid` CSV in showcase column naming with sex
+1/0, a sample-QC file, a KING relatedness file) and `aou_like` (OMOP `person` and `measurement`
+CSVs with concept-id sex codings, PLINK 1 `chr:pos:ref:alt` genotypes, a pc_relate-style
+relatedness table) are tested; `finngen_like` and `estonia_like` are stubs, nearly all placeholder.
+Each preset has a reference year for age (UK Biobank-like 2010); `age_hook` is the extension point
+for per-individual ages at measurement (`export/ages.py`), not implemented beyond the hook.
+
 **Birth years and sampling designs.** `population.assign_birth_years(pop, BirthYearModel())`
 draws birth years jointly over the pedigree (union centers, sex-specific parental intervals,
 sibling spacing; calibrated so the realized gaps equal the model's) into the attribute
