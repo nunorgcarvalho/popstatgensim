@@ -11,8 +11,14 @@ Weighted back, the classes reproduce the single GRM: ``Σ_k D_k K_k = D K`` with
 the class's site weights (``D_k = m_k``, the polymorphic SNP count, at the default ``alpha =
 -1``).
 
-Memory: one ``(n, n)`` float64 accumulator per class (plus one float32 block product), so ``K``
-classes cost ``K`` times the memory of a single GRM.
+Backends: ``backend="falconer"`` (the default) builds the classes with :func:`falconer.grm.build`
+(``classes=``) on the packed genotypes, ``"native"`` is the numpy reference, ``"auto"`` picks
+Falconer when installed (see `cohort.grm` for the agreement, a few 1e-7 to 1e-6, and the memory).
+
+Memory: natively one ``(n, n)`` float64 accumulator per class (plus one float32 block product), so
+``K`` classes cost ``K`` times the memory of a single GRM. With Falconer one packed float32
+triangle (``2 n²`` bytes) per class, then the dense ``dtype`` matrices the records hold, expanded
+one class at a time (the records themselves are ``K`` dense matrices either way).
 """
 
 from __future__ import annotations
@@ -23,7 +29,8 @@ from dataclasses import dataclass, field
 import numpy as np
 
 from .genotypes import as_view
-from .grm import _site_weights, _symmetrize_upper, _syrk_into
+from .grm import _dense, _falconer_geno, _site_weights, _symmetrize_upper, _syrk_into
+from .gwas import _resolve_backend
 from .records import GRM
 
 __all__ = ["GRMPartition", "grm_partition", "PARTITION_PRESETS"]
@@ -195,7 +202,8 @@ def _resolve(view, partition, names, rest, ld_scores, ld_window_cm, poly):
 
 def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0,
                   block_size: int | None = None, dtype=np.float64, ld_scores=None,
-                  ld_window_cm: float = 1.0, prefix: str = "") -> GRMPartition:
+                  ld_window_cm: float = 1.0, prefix: str = "", backend: str = "falconer",
+                  n_threads: int = 1) -> GRMPartition:
     """One GRM per class of a partition of the view's sites, in one streaming pass.
 
     Parameters
@@ -223,6 +231,14 @@ def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0
         As in `cohort.grm.grm`.
     prefix : str
         Prepended to every GRM label.
+    backend : {"falconer", "native", "auto"}
+        :func:`falconer.grm.build` with the classes (default; needs Falconer, an optional
+        dependency), the numpy reference, or Falconer when installed and numpy otherwise. The
+        view's own in-sample frequencies are handed to Falconer, so both backends agree on which
+        sites are monomorphic. The LD Scores of an ``"ld"`` partition are computed on the view
+        by `cohort.ld.ld_scores_arrays` whatever the backend.
+    n_threads : int
+        Threads of Falconer's kernel and BLAS.
 
     Returns
     -------
@@ -242,6 +258,7 @@ def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0
     fitted component reports is the class's own genetic variance. ``Σ_k D_k K_k / Σ_k D_k``
     equals the single GRM of the covered sites (`GRMPartition.combined`).
     """
+    backend = _resolve_backend(backend)
     view = as_view(view)
     if np.unique(view.individuals).shape[0] != view.n:
         raise ValueError("a GRM needs distinct individuals")
@@ -272,6 +289,16 @@ def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0
     if len(set(labels)) != K:
         raise ValueError(f"class names must be distinct, got {labels}")
     D = np.array([denom[codes == k].sum() for k in range(K)])
+    if backend == "falconer":
+        from ..estimators._falconer import falconer
+
+        res = falconer("grm").build(_falconer_geno(view), classes=codes, class_names=list(range(K)),
+                                    names=labels, alpha=alpha, freq=np.asarray(view.freq),
+                                    block_snps=block_size, n_threads=n_threads)
+        grms = [GRM(_dense(res, k, np.dtype(dtype)), int(counts[k]), view.individuals,
+                    f"{prefix}{labels[k]}") for k in range(K)]
+        return GRMPartition(grms, [g.label for g in grms], counts, D, codes,
+                            np.asarray(view.sites), alpha)
     n = view.n
     acc = [np.zeros((n, n), dtype=np.float64, order="F") for _ in range(K)]
     weighted = alpha != -1.0

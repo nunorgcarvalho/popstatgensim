@@ -188,10 +188,14 @@ def test_gwas_backends_agree(pop, design, generations):
         np.testing.assert_allclose(a.cov, b.cov, rtol=1e-9, atol=1e-14, equal_nan=True)
 
 
-def test_rdr_grms_against_a_dense_reference():
+@pytest.mark.parametrize("backend, tol", [
+    ("native", 1e-10),
+    pytest.param("falconer", 2e-6, marks=pytest.mark.skipif(not falconer_available(),
+                                                            reason="Falconer is not installed"))])
+def test_rdr_grms_against_a_dense_reference(backend, tol):
     pop = small_population(n=60, sites=300, demes=1, generations=1)
     c = pop.cohort()
-    kept, (Ko, Kp, Kop) = c.rdr_grms()
+    kept, (Ko, Kp, Kop) = c.rdr_grms(backend=backend)
     assert kept.n == c.n and [g.label for g in (Ko, Kp, Kop)] == ["o", "p", "op"]
     X = pop.genome.genotypes(c.idx).astype(float)
     par = pop.individuals.parents_of(c.idx)
@@ -201,13 +205,13 @@ def test_rdr_grms_against_a_dense_reference():
     Zo = (X[:, use] - 2 * po[use]) / np.sqrt(2 * po[use] * (1 - po[use]))
     Zp = (G[:, use] - 4 * pp[use]) / np.sqrt(2 * pp[use] * (1 - pp[use]))
     M = use.sum()
-    np.testing.assert_allclose(Ko.K, Zo @ Zo.T / M, atol=1e-10)
-    np.testing.assert_allclose(Kp.K, Zp @ Zp.T / (2 * M), atol=1e-10)
-    np.testing.assert_allclose(Kop.K, (Zo @ Zp.T + Zp @ Zo.T) / (2 * M), atol=1e-10)
+    np.testing.assert_allclose(Ko.K, Zo @ Zo.T / M, atol=tol)
+    np.testing.assert_allclose(Kp.K, Zp @ Zp.T / (2 * M), atol=tol)
+    np.testing.assert_allclose(Kop.K, (Zo @ Zp.T + Zp @ Zo.T) / (2 * M), atol=tol)
     assert Ko.n_sites == M
     small = rdr_grms(c.genotypes, GenotypeView(pop.genome, par[:, 0]),
-                     GenotypeView(pop.genome, par[:, 1]), block_size=17)
-    np.testing.assert_allclose(small[2].K, Kop.K, atol=1e-10)
+                     GenotypeView(pop.genome, par[:, 1]), block_size=17, backend=backend)
+    np.testing.assert_allclose(small[2].K, Kop.K, atol=tol)
     with pytest.raises(ValueError, match="sites"):
         rdr_grms(c.genotypes, GenotypeView(pop.genome, par[:, 0], np.arange(10)),
                  GenotypeView(pop.genome, par[:, 1]))
