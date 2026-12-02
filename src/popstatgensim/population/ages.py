@@ -47,6 +47,23 @@ describe the realized, truncated gaps.
 normality can be tested on heavier tails; the means and spreads can also be set away from the
 values a method assumes.
 
+**Forward option.** The joint model above is exact for the stated factors, but in a pedigree of
+discrete generations with random mating it makes a child's year regress toward its generation's
+mean: the gap of a child to a parent, regressed on the parent's deviation from the generation's
+mean year, has slope about -0.55 (a population whose partners are matched by age would have 0).
+``method="forward"`` draws years generation by generation instead (`_forward_years`): a child's
+deviation from its generation's mean is ``s * (d_mother + d_father) + e`` with ``e`` the spacing
+noise, so the slope is ``s - 1`` whatever the spread. With the parents independent (random
+mating) and the gap and sibling spreads held at the model's values (``s`` follows from them,
+about 0.61 at the defaults), the slope is about -0.39, which is the best a fixed random-mating
+pedigree allows; 0 for both parents needs partners matched by age, i.e. birth years drawn while
+the pedigree is built. ``lineage_weight`` overrides ``s`` (larger is flatter, at the price of
+larger partner age differences and gap spreads: it leaves the calibrated spreads, and above
+``1/sqrt(2)`` the within-generation spread grows by generation). The sexes differ in mean year
+within a generation by ``mean_father - mean_mother`` (fathers older), which is what makes the two
+mean gaps differ with random mating. ``sd_founders`` is not used by the forward draw (founders
+get the stationary spread).
+
 Years are continuous (decimal years); a released year of birth is ``floor`` of it, which adds
 the usual rounding variance of 1/12. The whole population is shifted so that the latest
 generation's mean birth year is ``latest_mean``.
@@ -101,6 +118,16 @@ class BirthYearModel(Spec):
         Distribution of every factor's noise (scaled to the factor's standard deviation).
     df : float
         Degrees of freedom of ``noise="t"`` (> 2).
+    method : {"joint", "forward"}
+        ``"joint"`` (default): all years drawn jointly from the factor model. ``"forward"``:
+        generation by generation, a child's deviation from its generation's mean is ``s`` times
+        the sum of its parents' deviations plus spacing noise (see the module notes), which flattens
+        the regression of a child's gap on its parent's year (slope ``s - 1``, about -0.39 at
+        the calibrated ``s`` against about -0.55 for ``"joint"``).
+    lineage_weight : float or None
+        ``method="forward"`` only: the weight ``s`` of each parent's deviation (default None:
+        solved from ``sd_interval`` and ``sd_spacing`` so the gap and sibling spreads hold).
+        In [0, 1]; the gap slope is ``s - 1``.
     """
 
     mean_mother: float = 28.0
@@ -114,6 +141,8 @@ class BirthYearModel(Spec):
     max_redraws: int = 30
     noise: Literal["normal", "t"] = "normal"
     df: float = 5.0
+    method: Literal["joint", "forward"] = "joint"
+    lineage_weight: float | None = None
 
     def validate(self) -> None:
         for name in ("sd_interval", "sd_spacing", "sd_founders"):
@@ -123,6 +152,15 @@ class BirthYearModel(Spec):
             raise ValueError(f"max_redraws must be >= 0, got {self.max_redraws}")
         if self.noise == "t" and not self.df > 2:
             raise ValueError(f"df must be > 2 for a finite variance, got {self.df}")
+        if self.lineage_weight is not None:
+            if self.method != "forward":
+                raise ValueError("lineage_weight needs method='forward'")
+            if not 0.0 <= self.lineage_weight <= 1.0:
+                raise ValueError(f"lineage_weight must be in [0, 1], got {self.lineage_weight}")
+        if self.method == "forward" and self.lineage_weight is None and (
+                2.0 * self.sd_interval ** 4 <= self.sd_spacing ** 4):
+            raise ValueError("method='forward' needs sd_interval^4 > sd_spacing^4 / 2 to solve "
+                             "the lineage weight; give lineage_weight")
         if (self.min_parent_age is not None and self.max_mother_age is not None
                 and self.max_mother_age <= self.min_parent_age):
             raise ValueError("max_mother_age must exceed min_parent_age")
@@ -279,6 +317,78 @@ def age_gap_stats(pop, year=None) -> dict:
             "n_parent_child": int(c.size), "n_sibships": int((cnt >= 2).sum())}
 
 
+def _lineage(model: BirthYearModel, sd_interval: float, sd_spacing: float):
+    """Weight ``s`` of each parent's deviation and the stationary spread ``V`` (variance) of the
+    deviations, for the forward draw. Gap variance ``(1 - 2s + 2s^2) V + e^2`` equals
+    ``sd_interval^2 + sd_spacing^2`` and ``V = 2 s^2 V + e^2`` (``e = sd_spacing``)."""
+    ve, i2 = sd_spacing ** 2, sd_interval ** 2
+    if model.lineage_weight is not None:
+        s = float(model.lineage_weight)
+    else:
+        s = (ve + np.sqrt(max(2.0 * i2 * i2 - ve * ve, 0.0))) / (2.0 * (i2 + ve))
+    V = ve / (1.0 - 2.0 * s * s) if 2.0 * s * s < 1.0 - 1e-9 else model.sd_founders ** 2
+    return float(s), float(V)
+
+
+def _forward_years(ind, uni, model, f, z_f, z_e, streams, redraw_cache):
+    """Forward draw with factor values ``f = (mean_mother, mean_father, sd_interval,
+    sd_spacing)`` and fixed noise ``z_f`` (founders) and ``z_e`` (spacing, per individual).
+    Returns ``(year, center_by_union, rounds, redrawn (n,) bool, n_bad)``."""
+    mm, mf, sd_i, sd_s = f
+    s, V = _lineage(model, sd_i, sd_s)
+    n = ind.n
+    gen = np.asarray(ind.generation)
+    sex = np.asarray(ind.sex)
+    mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
+    un = np.asarray(ind.union).astype(np.int64)
+    delta = mf - mm
+    shift = mm + 0.5 * delta                     # generation to generation
+    off = np.where(sex == 0, 0.5 * delta, -0.5 * delta)
+    d = np.zeros(n)
+    base = np.zeros(n)                           # generation mean
+    cen = np.zeros(n)                            # child's center (deviation part)
+    redrawn = np.zeros(n, dtype=bool)
+    rounds = 0
+    nbad = 0
+    for g in np.unique(gen):
+        sel = np.flatnonzero(gen == g)
+        fnd = sel[un[sel] < 0]
+        d[fnd] = np.sqrt(V) * z_f[fnd]
+        base[sel] = (g - gen.min()) * shift
+        ch = sel[un[sel] >= 0]
+        if not ch.size:
+            continue
+        m, p = mo[ch], fa[ch]
+        lin = s * (d[m] + d[p])
+        e = sd_s * z_e[ch]
+        yr = base[ch] + off[ch] + lin + e
+        def bad_of(yr_):
+            gm, gf = yr_ - (base[m] + off[m] + d[m]), yr_ - (base[p] + off[p] + d[p])
+            b = np.zeros(ch.size, dtype=bool)
+            if model.min_parent_age is not None:
+                b |= (gm < model.min_parent_age) | (gf < model.min_parent_age)
+            if model.max_mother_age is not None:
+                b |= gm > model.max_mother_age
+            return b
+        bad = bad_of(yr)
+        r = 0
+        while bad.any() and r < model.max_redraws:
+            r += 1
+            redrawn[ch[bad]] = True
+            key = (int(g), r)
+            if key not in redraw_cache:
+                redraw_cache[key] = _noise(model, streams.get("birth_years", 1000 * (int(g) + 1) + r), ch.size)
+            e[bad] = sd_s * redraw_cache[key][bad]
+            yr = base[ch] + off[ch] + lin + e
+            bad = bad_of(yr)
+        rounds = max(rounds, r)
+        nbad += int(bad.sum())
+        d[ch] = s * (d[m] + d[p]) + e
+        cen[ch] = base[ch] + lin
+    year = base + off + d
+    return year, cen, rounds, redrawn, nbad
+
+
 def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
                        seed: int | None = None, store: bool = True,
                        calibrate: bool = True) -> BirthYears:
@@ -316,58 +426,81 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
     ind = pop.individuals
     if ind.n == 0:
         raise MissingDataError("the population has no individuals")
-    S = _System(ind, pop.unions)
-    z = _noise(model, streams.get("birth_years", 0), S.n_fac)
+    forward = model.method == "forward"
+    fixed_s = forward and model.lineage_weight is not None   # the parent spread is then not calibrated
     fac = [model.mean_mother, model.mean_father, model.sd_interval, model.sd_spacing]
     t_mid = 0.5 * (model.mean_mother + model.mean_father)
     t_delta = model.mean_father - model.mean_mother
     t_par = model.parent_gap("mother")[1]
     t_sib = model.sibling_gap_sd()
     iterations = 0
+    if forward:
+        S = None
+        z_f = _noise(model, streams.get("birth_years", 0), ind.n)
+        z_e = _noise(model, streams.get("birth_years", 1), ind.n)
+        cache: dict = {}
+        has_child = bool((np.asarray(ind.union) >= 0).any())
 
-    def realize(f, x0):
-        """Solve with factor values ``f`` and the fixed noise, then redraw the factors of
-        children outside the limits (fresh noise per round, the same in every call)."""
-        mean, sd = S.factors(*f, model.sd_founders)
-        eps = sd * z
-        x = S.solve(mean + eps, sd, x0)
-        redrawn = np.zeros(S.kc, dtype=bool)
-        rounds = 0
-        bad = S.violations(model, x[:S.n])
-        while bad.size and rounds < model.max_redraws:
-            rounds += 1
-            redrawn[bad] = True
-            ur = S.u_row[S.union[S.child[bad]]]
-            rows = np.unique(np.concatenate([bad, S.kc + ur, S.kc + S.ku + ur]))
-            eps[rows] = sd[rows] * _noise(model, streams.get("birth_years", rounds), rows.size)
-            x = S.solve(mean + eps, sd, x)
+        def realize(f, x0):
+            year, cen, rounds, redrawn, nbad = _forward_years(ind, pop.unions, model, f, z_f, z_e,
+                                                              streams, cache)
+            return year, rounds, redrawn, np.zeros(nbad, dtype=np.int64), cen
+        x, rounds, redrawn, bad, cen = realize(fac, None)
+        n_ind, kc = ind.n, int(has_child)
+        gen_arr = np.asarray(ind.generation)
+    else:
+        S = _System(ind, pop.unions)
+        n_ind, kc = S.n, S.kc
+        gen_arr = S.gen
+        z = _noise(model, streams.get("birth_years", 0), S.n_fac)
+
+        def realize(f, x0):
+            """Solve with factor values ``f`` and the fixed noise, then redraw the factors of
+            children outside the limits (fresh noise per round, the same in every call)."""
+            mean, sd = S.factors(*f, model.sd_founders)
+            eps = sd * z
+            x = S.solve(mean + eps, sd, x0)
+            redrawn = np.zeros(S.kc, dtype=bool)
+            rounds = 0
             bad = S.violations(model, x[:S.n])
-        return x, rounds, redrawn, bad
-
-    x, rounds, redrawn, bad = realize(fac, None)
-    if calibrate and S.kc:
+            while bad.size and rounds < model.max_redraws:
+                rounds += 1
+                redrawn[bad] = True
+                ur = S.u_row[S.union[S.child[bad]]]
+                rows = np.unique(np.concatenate([bad, S.kc + ur, S.kc + S.ku + ur]))
+                eps[rows] = sd[rows] * _noise(model, streams.get("birth_years", rounds), rows.size)
+                x = S.solve(mean + eps, sd, x)
+                bad = S.violations(model, x[:S.n])
+            return x, rounds, redrawn, bad, None
+        x, rounds, redrawn, bad, cen = realize(fac, None)
+    if calibrate and kc:
         for iterations in range(1, 21):
-            st = age_gap_stats(pop, x[:S.n])
+            st = age_gap_stats(pop, x[:n_ind])
             r_mid = 0.5 * (st["mother_mean"] + st["father_mean"])
             r_delta = st["father_mean"] - st["mother_mean"]
             if (abs(r_mid - t_mid) < 0.02 and abs(r_delta - t_delta) < 0.02
-                    and abs(st["parent_sd"] / t_par - 1.0) < 2e-3
+                    and (fixed_s or abs(st["parent_sd"] / t_par - 1.0) < 2e-3)
                     and abs(st["sibling_sd"] / t_sib - 1.0) < 2e-3):
                 break
             mid = 0.5 * (fac[0] + fac[1]) + (t_mid - r_mid)
             delta = (fac[1] - fac[0]) + (t_delta - r_delta)
-            fac = [mid - 0.5 * delta, mid + 0.5 * delta, fac[2] * t_par / st["parent_sd"],
+            fac = [mid - 0.5 * delta, mid + 0.5 * delta, fac[2] if fixed_s else fac[2] * t_par / st["parent_sd"],
                    fac[3] * t_sib / st["sibling_sd"]]
-            x, rounds, redrawn, bad = realize(fac, x)
+            x, rounds, redrawn, bad, cen = realize(fac, x)
     if bad.size:
         log.warning("birth years: %d parent-child pairs remain outside the age limits after %d "
                     "redraw rounds", bad.size, rounds)
-    year = x[:S.n]
-    latest = S.gen == S.gen.max()
+    year = x[:n_ind]
+    latest = gen_arr == gen_arr.max()
     shift = model.latest_mean - float(year[latest].mean())
     year = year + shift
     center = np.full(pop.unions.n, np.nan)
-    center[S.used] = x[S.n:] + shift
+    if forward:
+        un = np.asarray(ind.union).astype(np.int64)
+        ch = np.flatnonzero(un >= 0)
+        center[un[ch]] = cen[ch] + shift
+    else:
+        center[S.used] = x[S.n:] + shift
     if store:
         ind.add_attr(BIRTH_YEAR_ATTR, year)
     return BirthYears(year=year, center=center, model=model, redraw_rounds=rounds,
