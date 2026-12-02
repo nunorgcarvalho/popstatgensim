@@ -175,9 +175,11 @@ class BirthYearModel(Spec):
         """Preset with realistic spousal age differences: ``method="forward"`` with
         ``couple_sd=4.3`` (and the other defaults), for use with age-matched mating
         (``Assortment(r, on="age")``, r about 0.9). It gives a couple age-difference SD of about
-        5 years (real cohorts: 4-6) with the parent-child gap SD 6.1 and the full-sibling SD
-        4.95 kept; the default draw gives a couple SD of about 10. The price is a gap slope
-        farther from 0 (about -0.15 at r = 0.9, -0.3 at r = 0.8; see the module notes).
+        4-5.4 years (real cohorts: 4-6; r = 0.9 gives 4.0, r = 0.8 gives 5.4) with the
+        parent-child gap SD about 6.0-6.2 and the full-sibling SD 4.95 kept, against a couple SD of
+        about 9.7 for the default draw. The price is a gap slope farther from 0 (-0.24 at
+        r = 0.9, -0.28 at r = 0.8, against -0.04 and -0.08) and a within-generation SD of about
+        9 years (against 22 and 15); see the module notes.
         ``kwargs`` override any parameter."""
         return cls(**{"method": "forward", "couple_sd": 4.3, **kwargs})
 

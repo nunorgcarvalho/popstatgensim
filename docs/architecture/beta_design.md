@@ -803,7 +803,20 @@ setting has both a realistic couple spread and the default gap spread, so there 
 The clean fix would be a union-level interval term (a couple-shared offset of the children's
 center, independent of the parents' years): in the slope-to-0 limit the interval variance splits
 as `sd_interval^2 = u^2 + D^2 / 4` (`D` the couples' SD), so `u` about 4.3 years gives couples SD
-5 with gap SD 6.1 and sibling SD 4.95 (not implemented).
+5 with gap SD 6.1 and sibling SD 4.95.
+
+*Couple term (built, opt-in).* `BirthYearModel(method="forward", couple_sd=u)` adds a noise `w ~
+N(0, u^2)` shared by each couple to the children's center (carried into the children's deviations,
+so descendants inherit it); `sd_interval` stays the total interval spread, and `u` is taken out of
+what the lineage must explain. `BirthYearModel.realistic_couples()` is the preset (`u = 4.3`).
+Realized (20k individuals, 10 generations, age-matched mating), off to on: `r=0.9` couple SD
+9.74 to 4.01, gap SD 6.01 to 5.98, sibling SD 4.95 to 4.95, slope -0.041 to -0.236,
+within-generation SD 21.6 to 8.8; `r=0.8` couple SD 9.74 to 5.38, gap SD 6.01 to 6.20, slope
+-0.082 to -0.283, within-generation SD 15.3 to 8.4 (flat over the generations in every case).
+The identity `Var(gap) = 2 V |slope|` with couple variance `2 (1 - r) V` forces the trade: a
+couple SD of 5 and gap SD 6.1 imply `|slope| = 1.49 (1 - r)`, so a slope near 0 and a couple SD
+of 5 together need `r` near 0.97. Under random mating (`assign_birth_years` after a run) a large
+`u` is infeasible and the calibration does not converge.
 
 ## 10. Cohorts and analysis **[contract]**
 
