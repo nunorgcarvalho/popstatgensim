@@ -765,7 +765,19 @@ pair types.
 plus spacing noise), which flattens the regression of a child's gap on its parent's year from
 slope about -0.55 (joint draw) to about -0.39 with the same calibrated gaps; `lineage_weight`
 sets `s` (slope `s - 1`) at the price of wider gaps. Slope 0 for both parents needs partners
-matched by age, i.e. years drawn while the pedigree is built (not implemented).
+matched by age, i.e. years drawn while the pedigree is built:
+`Population(birth_years=BirthYearModel(method="forward"))` (opt-in) draws the founders' years
+at construction and each generation's as it is born, and mating reads the adults' age as the
+named source `"age"` of `MatingContext.values_of` (`MatingContext(sources=...)`), so
+`Mating(assortment=Assortment(r, on="age"))`, or a composite `on={"edu": 1, "age": 1}`, matches
+partners by age. With mates' age deviations correlated `r` the gap slope is `s (1 + r) - 1` and
+the within-generation variance is stationary only while `2 s^2 (1 + r) < 1`, so `s` is solved each
+generation from the realized `r` (keeping the gap and sibling spreads at a stationary spread
+`V`); a slope near 0 then comes with a wide spread, `V = (gap variance) / (2 |slope|)` (about
+21 years SD at `r = 0.9`, slope about -0.04): exact slope 0 (a child is its parent plus an
+independent gap) would add the gap variance every generation. The sexes' mean difference and
+the mean gap are pinned and the sibling spread calibrated per generation; `pop.log[g]
+["birth_years"]` records `r`, `s` and the spreads.
 
 ## 10. Cohorts and analysis **[contract]**
 
