@@ -93,7 +93,7 @@ def make_sample_ids(cohort, scheme: IdScheme, streams, sex_unknown: float = 0.0)
         nums = _distinct_ints(rng, n, lo, 10 ** scheme.digits)
     else:
         nums = 1 + rng.permutation(n).astype(np.int64)
-    iid = np.array([f"{scheme.prefix}{v}" for v in nums.tolist()], dtype=object)
+    iid = np.array([f"{scheme.prefix}{v:0{scheme.pad}d}" for v in nums.tolist()], dtype=object)
     if scheme.fid == "iid":
         fid = iid.copy()
     elif scheme.fid == "zero":

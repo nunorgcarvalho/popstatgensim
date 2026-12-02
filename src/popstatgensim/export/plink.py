@@ -67,6 +67,13 @@ def _parents(ctx, parents: str):
     raise ValueError(f"parents must be 'none' or 'in_export', got {parents!r}")
 
 
+def _sibling(ctx, template: str, chrom) -> str:
+    """Path of a ``bim_path``/``fam_path`` template under the export root (``{chrom}`` optional)."""
+    if "{chrom}" in template:
+        return os.fspath(ctx.path(template, chrom))
+    return os.fspath(ctx.path(template))
+
+
 def _a1_is_ref(ctx, sl: slice) -> np.ndarray:
     """(w,) bool: sites whose ``.bim`` A1 is REF (``bim_a1="minor"`` and ALT is major)."""
     if ctx.layout.variants.bim_a1 == "alt":
@@ -82,9 +89,12 @@ def _a1_is_ref(ctx, sl: slice) -> np.ndarray:
 
 @writer("plink1", kind="genotypes", sex="plink", chromosome=True)
 def write_plink1(ctx, path, *, chrom=None, sex_coding=PLINK_SEX, parents: str = "none",
-                 block_size: int | None = None) -> list[Path]:
+                 block_size: int | None = None, bim_path: str | None = None,
+                 fam_path: str | None = None, fam_phenotype: str | None = None) -> list[Path]:
     """Write ``<path>.bed/.bim/.fam`` (see the module notes)."""
     path = os.fspath(path)
+    bim = path + ".bim" if bim_path is None else _sibling(ctx, bim_path, chrom)
+    fam = path + ".fam" if fam_path is None else _sibling(ctx, fam_path, chrom)
     sl = _slice(ctx, chrom)
     flip = _a1_is_ref(ctx, sl)
     with open(path + ".bed", "wb") as fh:
@@ -98,16 +108,21 @@ def write_plink1(ctx, path, *, chrom=None, sex_coding=PLINK_SEX, parents: str = 
     ref, alt = v.ref[sl], v.alt[sl]
     cm = v.cm[sl] if ctx.layout.variants.bim_cm == "map" else np.zeros(sl.stop - sl.start,
                                                                          dtype=np.int64)
-    write_delimited(path + ".bim", {"chrom": v.label[sl], "id": v.id[sl], "cm": cm,
-                                    "pos": v.pos[sl], "a1": np.where(flip, ref, alt),
-                                    "a2": np.where(flip, alt, ref)}, header=False)
+    write_delimited(bim, {"chrom": v.label[sl], "id": v.id[sl], "cm": cm, "pos": v.pos[sl],
+                          "a1": np.where(flip, ref, alt), "a2": np.where(flip, alt, ref)},
+                    header=False)
     pat, mat = _parents(ctx, parents)
     s = ctx.samples
-    write_delimited(path + ".fam", {
+    write_delimited(fam, {
         "FID": s.fid, "IID": s.iid, "PAT": pat, "MAT": mat,
         "SEX": sex_coding.encode(s.sex, ctx.layout.missing.table),
-        "PHENO": np.full(ctx.n, ctx.layout.missing.fam_phenotype)}, sep=" ", header=False)
-    return [Path(path + e) for e in (".bed", ".bim", ".fam")]
+        "PHENO": np.full(ctx.n, ctx.layout.missing.fam_phenotype if fam_phenotype is None
+                         else fam_phenotype)}, sep=" ", header=False)
+    out = [Path(path + ".bed"), Path(bim)]
+    # one .fam shared by all chromosomes is written (identically) by each call but listed once
+    if "{chrom}" in (fam_path or "{chrom}") or chrom is None or chrom == ctx.chromosomes()[0]:
+        out.append(Path(fam))
+    return out
 
 
 @writer("plink2", kind="genotypes", sex="plink", chromosome=True)

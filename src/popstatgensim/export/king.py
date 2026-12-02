@@ -51,7 +51,8 @@ from . import evidence as E
 from .tables import pair_columns, segment_columns, write_delimited
 from .writers import writer
 
-__all__ = ["write_kin0", "write_seg", "write_segments", "ALL_PAIRS_LIMIT", "kinship_threshold"]
+__all__ = ["write_kin0", "kin0_pairs", "write_seg", "write_segments", "ALL_PAIRS_LIMIT",
+           "kinship_threshold"]
 
 #: Most samples for which ``candidates="all"`` computes every pair.
 ALL_PAIRS_LIMIT = 5000
@@ -72,20 +73,14 @@ def _gzip(tmp: Path, path: Path) -> None:
     os.unlink(tmp)
 
 
-@writer("king.kin0", kind="pairs")
-def write_kin0(ctx, path, *, chrom=None, sex_coding=None, max_degree: int | None = 4,
-               candidates: str = "ibd", candidate_ratio: float = 0.5,
-               block_size: int | None = None) -> list[Path]:
-    """KING ``--kinship [--degree max_degree]`` between-family table (see the module notes).
+def kin0_pairs(ctx, max_degree: int | None = 4, candidates: str = "ibd",
+               candidate_ratio: float = 0.5, block_size: int | None = None):
+    """KING's between-family statistics of the pairs `write_kin0` would write.
 
-    Options
-    -------
-    max_degree : int or None
-        Write pairs up to this degree (``--degree``); None writes every pair (needs
-        ``candidates="all"``).
-    candidates : {"ibd", "all"}
-        Which pairs to compute: those whose exact kinship is at least ``candidate_ratio`` times
-        the threshold, or all.
+    Returns ``(pi, pj, stats)``: global indices of the kept pairs and a dict with the arrays
+    ``N_SNP``, ``HetHet``, ``IBS0`` and ``Kinship`` (same length). Options as in `write_kin0`;
+    other writers (e.g. UK Biobank's relatedness file) reuse this and lay the columns out
+    their own way.
     """
     if ctx.layout.ids.fid != "iid":
         raise NotImplementedError("king.kin0 writes between-family pairs; with family FIDs KING "
@@ -108,10 +103,26 @@ def write_kin0(ctx, path, *, chrom=None, sex_coding=None, max_degree: int | None
                         ctx.positions(pi), ctx.positions(pj))
     keep = np.ones(pi.size, dtype=bool) if max_degree is None else \
         km["Kinship"] > kinship_threshold(max_degree)
-    cols = pair_columns(ctx, pi[keep], pj[keep],
-                        {"N_SNP": km["N_SNP"][keep], "HetHet": km["HetHet"][keep],
-                         "IBS0": km["IBS0"][keep], "Kinship": km["Kinship"][keep]},
-                        order="sample")
+    return pi[keep], pj[keep], {k: km[k][keep] for k in ("N_SNP", "HetHet", "IBS0", "Kinship")}
+
+
+@writer("king.kin0", kind="pairs")
+def write_kin0(ctx, path, *, chrom=None, sex_coding=None, max_degree: int | None = 4,
+               candidates: str = "ibd", candidate_ratio: float = 0.5,
+               block_size: int | None = None) -> list[Path]:
+    """KING ``--kinship [--degree max_degree]`` between-family table (see the module notes).
+
+    Options
+    -------
+    max_degree : int or None
+        Write pairs up to this degree (``--degree``); None writes every pair (needs
+        ``candidates="all"``).
+    candidates : {"ibd", "all"}
+        Which pairs to compute: those whose exact kinship is at least ``candidate_ratio`` times
+        the threshold, or all.
+    """
+    pi, pj, st = kin0_pairs(ctx, max_degree, candidates, candidate_ratio, block_size)
+    cols = pair_columns(ctx, pi, pj, st, order="sample")
     p = write_delimited(path, cols, float_format=_F4)
     E.record_profile(ctx, p, {
         "tool": "king", "version": "2.3.2 format", "mode": "kinship", "profile": "king_kin",
