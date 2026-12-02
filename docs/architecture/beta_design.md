@@ -69,6 +69,8 @@ src/popstatgensim/
   estimators/   result.py, registry.py, greml.py, ldsc.py, prscs.py, he.py (native)
   theory/       closed-form expectations (AM equilibrium, relative covariances)
   io/           save/load (arrays + JSON manifest), PLINK, GCTA
+  export/       release-like exports: a cohort in a target layout's files, ids, codings and
+                missingness (fake data, real formats), with the truth in a separate sidecar
   plotting/     optional, imports matplotlib lazily
 ```
 
@@ -726,6 +728,24 @@ counted allele `A`, REF = `C`, so `--freq` and `--score` follow `A` while `--glm
 genotypes per chromosome (`genotype_format="pgen"` by default, `"bed"` or `"both"`), `samples.tsv`, `phenotype.tsv`, `components.tsv`, `variants.tsv` (with
 true per-allele effects), `ibd_pairs.tsv` (realized IBD, pedigree kinship and relationship
 labels), `truth.json` and `bundle.json`.
+
+**Release-like exports** (`export/`). `io` writes the simulator's own conventions; `export`
+writes what a real data release looks like, so code meant for a biobank server can be tested on
+simulated data first. `export_cohort(cohort, root, layout, seed=...)` runs the outputs of a
+`Layout` (a JSON round-trippable spec: path templates, `IdScheme`, `VariantScheme`,
+`Missingness`, `MissingCodes`) through writers, functions marked with `@writer(name, kind=...,
+sex=..., chromosome=..., truth=...)` and found through the lazy `BUILTIN` table or a
+`"module:function"` reference. Writers get an `ExportContext`: random UKB-style ids, withdrawn
+placeholders, sexes with injected unknowns, pedigree-consistent synthetic birth years, variant
+ids and random REF/ALT letters (ALT = the simulator's `A`), genotype blocks with missing calls
+drawn per variant (identical in every genotype format), the pair and segment row helpers, and
+named random streams, so an export is a pure function of cohort, layout and seed. Sex coding is
+explicit per output (`PLINK_SEX` 1/2/0, `UKB_SEX` 1/0 with unknown as the missing value); an
+unknown sex is never written as a valid code. Global indices, simulated effects and other truth
+go to a sidecar directory outside the release tree (`<root>.truth`: `export.json`,
+`samples.tsv`, `variants.tsv`, and truth tables of writers). Built in: `plink1`, `plink2`,
+`table` (phenotype/covariate tables, e.g. a UKB-style CSV keyed by `eid`), `pedigree`,
+`sample_list`.
 
 ## 10. Cohorts and analysis **[contract]**
 
