@@ -146,3 +146,56 @@ def test_sampling_needs_birth_years():
         SamplingDesign.preset("nope")
     with pytest.raises(SpecError):
         SamplingDesign(fraction=1.5)
+
+
+# ---------------------------------------------------------------------------------------------
+# method="forward": a child's gap flatter in the parent's year than the joint draw's
+# ---------------------------------------------------------------------------------------------
+
+def _gap_slope(pop):
+    ind = pop.individuals
+    y = np.asarray(ind.attrs["birth_year"])
+    gen = np.asarray(ind.generation)
+    mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
+    c = np.flatnonzero(mo >= 0)
+    ch, par = np.r_[c, c], np.r_[mo[c], fa[c]]
+    gm = np.array([y[gen == g].mean() for g in range(int(gen.max()) + 1)])
+    return float(np.polyfit(y[par] - gm[gen[par]], y[ch] - y[par], 1)[0])
+
+
+def test_forward_is_calibrated_and_flatter_than_joint():
+    p = _pop(n=3000, generations=5, seed=5)
+    m = BirthYearModel(method="forward")
+    by = assign_birth_years(p, m, seed=1)
+    st = age_gap_stats(p)
+    assert st["mother_mean"] == pytest.approx(m.mean_mother, abs=0.05)
+    assert st["father_mean"] == pytest.approx(m.mean_father, abs=0.05)
+    assert st["parent_sd"] == pytest.approx(m.parent_gap("mother")[1], rel=0.005)
+    assert st["sibling_sd"] == pytest.approx(m.sibling_gap_sd(), rel=0.005)
+    assert by.n_violations < 0.001 * st["n_parent_child"] and np.isfinite(by.year).all()
+    s_fwd = _gap_slope(p)
+    assert s_fwd == pytest.approx(-0.39, abs=0.06)
+    assign_birth_years(p, seed=1)
+    assert _gap_slope(p) < s_fwd - 0.1          # the default (joint) draw regresses more
+
+
+def test_forward_lineage_weight_sets_the_slope_and_validates():
+    p = _pop(n=2000, generations=4, seed=6)
+    assign_birth_years(p, {"method": "forward", "lineage_weight": 0.5}, seed=2)
+    assert _gap_slope(p) == pytest.approx(-0.5, abs=0.07)
+    with pytest.raises(ValueError):
+        BirthYearModel(lineage_weight=0.5)          # needs method="forward"
+    with pytest.raises(ValueError):
+        BirthYearModel(method="forward", lineage_weight=1.5)
+
+
+def test_forward_limits_t_noise_and_reproducibility():
+    p = _pop(n=1500, generations=4, seed=7)
+    a = assign_birth_years(p, {"method": "forward", "noise": "t"}, seed=3, store=False)
+    b = assign_birth_years(p, {"method": "forward", "noise": "t"}, seed=3, store=False)
+    np.testing.assert_array_equal(a.year, b.year)
+    ind = p.individuals
+    c = np.flatnonzero(np.asarray(ind.mother) >= 0)
+    gm = a.year[c] - a.year[np.asarray(ind.mother)[c]]
+    assert gm.min() >= 14 - 1e-9 or a.n_violations > 0
+    assert np.isfinite(a.center[np.asarray(ind.union)[c]]).all()

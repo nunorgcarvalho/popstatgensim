@@ -760,6 +760,12 @@ cohort by birth window and fraction, with optional enrichment of first-degree re
 `sparse_window`, `sparse_all_ages`, `dense`. `cohort.relatedness` gives the same evidence in
 memory: all-pairs exact IBD segments, IBD1/IBD2 runs, pair summaries, KING statistics and true
 pair types.
+`BirthYearModel(method="forward")` is an additive option: years drawn generation by generation
+(a child's deviation from its generation's mean is `s` times the sum of its parents' deviations
+plus spacing noise), which flattens the regression of a child's gap on its parent's year from
+slope about -0.55 (joint draw) to about -0.39 with the same calibrated gaps; `lineage_weight`
+sets `s` (slope `s - 1`) at the price of wider gaps. Slope 0 for both parents needs partners
+matched by age, i.e. years drawn while the pedigree is built (not implemented).
 
 ## 10. Cohorts and analysis **[contract]**
 
