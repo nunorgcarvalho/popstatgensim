@@ -790,6 +790,20 @@ generation from the realized `r` (keeping the gap and sibling spreads at a stati
 independent gap) would add the gap variance every generation. The sexes' mean difference and
 the mean gap are pinned and the sibling spread calibrated per generation; `pop.log[g]
 ["birth_years"]` records `r`, `s` and the spreads.
+*Realism of age matching (20k individuals, 8 generations, checked 2026-12-02).* Two spreads come
+out wide. (i) The within-generation spread is fixed by the slope `b` in any stationary pedigree of
+discrete generations: `Var(gap) = 2 V |b|`, so `V = Var(gap) / (2 |b|)` (SD about 22 years at
+`b = -0.04` with the default gap SD 6.1); it is the price of a slope near 0, not a parameter
+choice. (ii) Couples' age differences have SD about `2 * sd_interval` whatever `r` (9.8 years at the
+default, against 4-6 in real cohorts). The existing knobs trade it against the parent-child gap
+spread `sqrt(sd_interval^2 + sd_spacing^2)`: `sd_interval=3.0`, `r=0.9` gives couples SD 5.8, gap
+SD 4.5, sibling SD 4.95, slope -0.067, within-generation SD 12.8; `sd_interval=3.5` gives 6.8,
+4.9, 4.95, -0.056, 15.0; `lineage_weight=0.5`, `r=0.9` gives 6.1, 4.7, 4.95, -0.062, 13.5. No
+setting has both a realistic couple spread and the default gap spread, so there is no preset.
+The clean fix would be a union-level interval term (a couple-shared offset of the children's
+center, independent of the parents' years): in the slope-to-0 limit the interval variance splits
+as `sd_interval^2 = u^2 + D^2 / 4` (`D` the couples' SD), so `u` about 4.3 years gives couples SD
+5 with gap SD 6.1 and sibling SD 4.95 (not implemented).
 
 ## 10. Cohorts and analysis **[contract]**
 
