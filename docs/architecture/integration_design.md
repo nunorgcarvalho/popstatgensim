@@ -765,6 +765,20 @@ were independent, which they are not when the two sides share noise.
 | `violated` | the interval lies outside the band | the deviation is credibly too large |
 | `inconclusive` | the interval straddles an edge | more replicates are needed; the result says roughly how many |
 
+- **A standard error of exactly 0 at one replicate is not always "exact".** A statistic over the
+  sites of one draw of the effects (`mean`, `var`, `cov`, `slope`, ... of `beta`, `beta_std`,
+  `delta`; not `count` or `each`) carries `se_method: exact`: it is the draw measured without
+  sampling error. A claim that compares it with a number or a spec value (`E[beta] = 0`, the
+  variance, the slope on `(2pq)^-1`) is about the distribution the effects come from, whose noise
+  is the redraw, and one replicate has not sampled it. The engine then has no standard error:
+  `inconclusive` (never `violated`, and never `holds`, which needs the resolution to fail), with
+  the message "one replicate: ... exact for the one draw of the effects". With replicates the
+  spread across them is the standard error, as always. Unchanged: a relation between two
+  statistics of the same draw (`max/sum < 1/sqrt(M_e)`), a deviation exactly zero (equal by
+  construction, `vacuous`), and exact quantities of a pedigree or of the spec.
+- An approximation's `error_scale` is reported beside the verdict and never decides it: when a
+  quantity only the error scale reads has no finite value (`N_e` is infinite when no sampled pair
+  shares an allele), the scale is left out with a message and the check is judged as before.
 - A plain "agrees within its standard error" is not a verdict, because a noisy check would
   always pass (D-0022). A check holds only when it had the resolution to fail.
 - The flag `nonzero_deviation` is set when `|d| > q·s` although the check holds: the claim is

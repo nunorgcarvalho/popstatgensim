@@ -118,6 +118,12 @@ def test_one_replicate_uses_z_and_is_flagged():
     assert "single_replicate" not in J.judge_interval(0.0, 0.001, 0.01, 3.0, replicates=4).flags
 
 
+def test_one_replicate_without_a_standard_error_is_inconclusive_and_flagged():
+    j = J.judge_interval(0.5, None, 0.01, 3.0, replicates=1)
+    assert j.verdict == "inconclusive" and j.se is None and "single_replicate" in j.flags
+    assert J.judge_interval(0.5, 0.0, 0.01, 3.0, replicates=1).verdict == "violated"   # a stated 0 is exact
+
+
 def test_replicates_needed_uses_the_quantile_of_the_proposed_count():
     d, s, R, tol, z = 0.0, 0.05 / np.sqrt(4), 4, 0.02, 3.0
     need = J.judge_interval(d, s, tol, z, replicates=R).replicates_needed

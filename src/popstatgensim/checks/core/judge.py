@@ -394,7 +394,7 @@ def judge_interval(d: float, s: float | None, tol: float, z: float, relation: st
     q = student_quantile(z, df)
     if s is None or not math.isfinite(s):
         return Judgement("inconclusive", d, None, None if relation in INEQUALITIES else tol, z, q=q,
-                         df=df, se_within=se_within,
+                         df=df, se_within=se_within, flags=["single_replicate"] if df is None else [],
                          messages=["no standard error: more than one replicate is needed"])
     lo, hi = d - q * s, d + q * s
     j = Judgement("inconclusive", d, s, None if relation in INEQUALITIES else tol, z, q=q, df=df,
