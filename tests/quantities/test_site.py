@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import json
+
 import numpy as np
 import pytest
 
@@ -454,3 +456,30 @@ def test_transmission_accessors_are_genotype_variables(pop, cohort):
                        "sites=[3, 20, 77])", cohort)
     assert np.allclose(m.value, 0)
     assert Q.needs("mean(T_m; by=site)") == {"transmission"}
+
+
+@pytest.mark.parametrize("request_text", [
+    "var(x_p; by=site)",
+    "cov(x_p, h_p; by=site)",
+    "slope(x_u ~ (x_m[u] + x_p[u]); by=site)",
+    "cov(x[i], x[j]; pairs=full_siblings, by=site)",
+    "cov(x[i], x[j]; pairs=parent_offspring, members=anchored, by=site)",
+])
+def test_by_site_records_do_not_depend_on_where_n_units_is_counted(pop, request_text):
+    """by_site_rows counts n_units once when there is no `where` (every site keeps every row);
+    the records are byte-identical to those of the per-site count, which a `where` that keeps
+    every row still takes."""
+    on = {"generation": -1}
+    plain = Q.measure(pop, request_text, on=on)
+    kept = Q.measure(pop, request_text[:-1] + ", where=generation >= 0)", on=on)
+    a, b = plain.to_dict(), kept.to_dict()
+    for k in ("quantity", "id"):
+        a.pop(k, None), b.pop(k, None)
+    assert json.dumps(a, sort_keys=True) == json.dumps(b, sort_keys=True)
+
+
+def test_by_site_n_units_with_a_where_still_counts_per_site(pop, cohort):
+    ids = np.asarray(cohort.idx)
+    m = Q.measure(pop, "mean(G; by=site, sites=[3, 7, 9], where=G > 0)", cohort)
+    G = pop.genome.haplotypes(ids).astype(float).sum(1)
+    assert m.n_units == [int((G[:, k] > 0).sum()) for k in (3, 7, 9)]
