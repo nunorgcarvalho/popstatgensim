@@ -562,6 +562,7 @@ class Engine:
         self._structural_cache: dict = {}
         self._shown: dict[str, str] = {}            # measurement id -> the request as read
         self._drops: dict[str, dict] = {}           # labels without units, noted while judging
+        self._lost_scale: dict[str, str] = {}       # error-scale leaves with no finite value (key -> why)
         self._origins: dict[str, int] = {}
         self._respec: dict[tuple, Check] = {}         # checks lowered again for a study's spec
         self._site_modes: dict[str, set] = {}         # per check: which per-site fit decided (5.8)
@@ -1911,15 +1912,37 @@ class Engine:
 
     def _values(self, chk: Check, studies: Sequence[_Run]) -> tuple[list, list]:
         """Per replicate: (env mapping leaf key -> (Labeled value, Labeled se or None), study)."""
+        optional = self._error_scale_only(chk)
         envs, used = [], []
         for st in studies:
             ms = self._by_study.get(st.digest, {})
             env = {}
             for key, lf in chk.leaves.items():
-                env[key] = self._leaf_value(lf, ms, st, chk)
+                try:
+                    env[key] = self._leaf_value(lf, ms, st, chk)
+                except _Verdict as v:
+                    # an approximation's error scale is reported beside the verdict, so a leaf only
+                    # it reads (``N_e`` is infinite when no sampled pair shared an allele) that has
+                    # no finite value costs the scale, never the verdict
+                    if key not in optional or v.verdict != "error":
+                        raise
+                    self._lost_scale.setdefault(key, v.reason)
             envs.append(env)
             used.append(st)
         return envs, used
+
+    @staticmethod
+    def _error_scale_only(chk: Check) -> set[str]:
+        """The keys of the leaves that only the check's error scale reads (not a side, not the
+        scale of its tolerance)."""
+        scale = chk.extra.get("error_scale")
+        if scale is None:
+            return set()
+        used = set()
+        for tree in (chk.lhs, chk.rhs, chk.extra.get("of")):
+            if tree is not None:
+                used.update(ex.to_text(n) for n in _stat_leaves(tree))
+        return {ex.to_text(n) for n in _stat_leaves(scale)} - used
 
     def _missing(self, rid: str, st: _Run) -> _Verdict:
         """A requested measurement with no record: an error line says why (``error``); with none
@@ -2088,6 +2111,7 @@ class Engine:
                      excluded: set[str] = frozenset()) -> dict:
         """Judge one check on a scenario's replicate studies. Returns a result dict."""
         self._drops: dict[str, dict] = {}
+        self._lost_scale: dict[str, str] = {}
         if chk.problem is not None:
             return {"verdict": chk.problem.verdict, "reason": chk.problem.reason, "messages": []}
         if not studies:
@@ -2119,9 +2143,14 @@ class Engine:
             if "of" in chk.extra:
                 scale = [self._evaluate(chk.extra["of"], e) for e in envs]
             err_scale = None
-            if "error_scale" in chk.extra:
+            if "error_scale" in chk.extra and not self._lost_scale:
                 err_scale = [self._evaluate(chk.extra["error_scale"], e) for e in envs]
-            return self._judge_arrays(chk, lhs, rhs, scale, wse, err_scale, excluded, used)
+            out = self._judge_arrays(chk, lhs, rhs, scale, wse, err_scale, excluded, used,
+                                     drawn=len(envs) == 1 and self._draw_leaves(chk))
+            if "error_scale" in chk.extra and (self._lost_scale or out.get("error_scale") is None):
+                why = "; ".join(f"{k}: {r}" for k, r in self._lost_scale.items())
+                out["messages"].append("no error scale reported" + (f" ({why})" if why else ""))
+            return out
         except _Verdict as v:
             return {"verdict": v.verdict, "reason": v.reason, "messages": []}
         except (J.JudgeError, ex.ExprError) as e:
@@ -2144,6 +2173,73 @@ class Engine:
         except Exception:                                 # an argument this cannot read: noisy
             return False
         return bool(refs) and all(r.name in VARIABLES and VARIABLES[r.name].exact for r in refs)
+
+    #: Variables that hold the drawn value of an effect: a statistic over the sites of them is
+    #: exact for the realized draw, but the draw is one replicate (`_draw_request`).
+    EFFECT_DRAW_VARIABLES = ("beta", "beta_std", "delta")
+
+    @classmethod
+    def _draw_request(cls, lf: "Leaf") -> bool:
+        """Whether a measured leaf is a statistic of one draw of the effects: ``over=sites`` of
+        parameters (all exact), at least one of them a drawn effect (``beta``, ``beta_std``,
+        ``delta``), and a statistic that is not a count or an ``each``; or a function of the drawn
+        effects (``M_e``, ``kappa_realized``). Its ``se`` of 0 says the
+        draw is measured exactly, not that the draw has no noise: a claim about the distribution
+        the effects come from (a zero mean, a variance, a slope on the frequency) has the redraw
+        as its noise, which a single replicate does not sample (design 4.3, one replicate)."""
+        from ..quantities import FUNCTIONS, VARIABLES
+        from ..quantities.grammar import Expr
+
+        q = lf.request or {}
+        fn = FUNCTIONS.get(q.get("stat"))
+        if fn is not None:                                # ``M_e``, ``kappa_realized``: of the draw
+            return "effects" in fn.needs
+        if q.get("over") != "sites" or q.get("stat") in (None, "each", "count"):
+            return False
+        try:
+            refs = [r for a in q.get("args", []) for r in Expr(a).refs]
+        except Exception:                                 # an argument this cannot read: noisy
+            return False
+        if not refs or not all(r.name in VARIABLES and VARIABLES[r.name].exact for r in refs):
+            return False
+        return any(r.name in cls.EFFECT_DRAW_VARIABLES for r in refs)
+
+    @staticmethod
+    def _reads_effects(lf: "Leaf") -> bool:
+        """Whether a measured leaf is computed from the drawn effects: a function that needs them
+        (``M_e``, ``kappa_realized``) or a statistic of an expression that reads a variable that
+        does (``beta``, ``beta_std``, ``delta``, ``is_causal``)."""
+        from ..quantities import FUNCTIONS, VARIABLES
+        from ..quantities.grammar import Expr
+
+        q = lf.request or {}
+        fn = FUNCTIONS.get(q.get("stat"))
+        if fn is not None and "effects" in fn.needs:
+            return True
+        try:
+            refs = [r for a in q.get("args", []) for r in Expr(a).refs]
+        except Exception:
+            return False
+        return any(r.name in VARIABLES and "effects" in VARIABLES[r.name].needs for r in refs)
+
+    def _draw_leaves(self, chk: Check) -> bool:
+        """Whether the check is a claim about the distribution the effects are drawn from: one
+        side reads a statistic of the draw (`_draw_request`) and the other reads nothing computed
+        from the effects (a number, the spec, a frequency, a count). A relation between two
+        statistics of the same draw (``max/sum < 1/sqrt(M_e)``) is about the draw and stays exact."""
+        def reads(tree, test):
+            if tree is None:
+                return False
+            for node in _stat_leaves(tree):
+                lf = chk.leaves.get(ex.to_text(node))
+                if lf is not None and any(test(m) for m in _measured(lf)):
+                    return True
+            return False
+
+        left, right = reads(chk.lhs, self._draw_request), reads(chk.rhs, self._draw_request)
+        if left and not reads(chk.rhs, self._reads_effects):
+            return True
+        return right and not reads(chk.lhs, self._reads_effects)
 
     @staticmethod
     def _over_labels(lf: "Leaf") -> bool:
@@ -2175,7 +2271,8 @@ class Engine:
         left, right = self._noise_requests(chk.lhs, chk), self._noise_requests(chk.rhs, chk)
         return bool(left) and bool(right) and left != right
 
-    def _judge_arrays(self, chk, lhs, rhs, scale, wse, err_scale, excluded, used) -> dict:
+    def _judge_arrays(self, chk, lhs, rhs, scale, wse, err_scale, excluded, used,
+                      drawn: bool = False) -> dict:
         keep = chk.options.get("generations")
         if keep is not None:
             gdim = self._for_letter(chk, _GEN_TYPES) or "generation"
@@ -2190,6 +2287,16 @@ class Engine:
         Rn_all = L.shape[0]
         rel_dims = [d for d in dims if d == "relation" or d == self._relation_letter(chk)]
         res: dict[str, Any] = {"dims": dims, "studies": [s.digest for s in used], "messages": []}
+        draw_note = None
+        if drawn and W is not None and not W.any() and not self._equal_to_rounding(L, R):
+            # one replicate, every statistic exact for the one draw of the effects: the zero
+            # standard error is the draw measured without sampling error, not an estimate of its
+            # redraw noise, so there is none (inconclusive, never violated, on a noise it has not
+            # estimated); a deviation of exactly zero (equal by construction) is left to `vacuous`
+            W = None
+            draw_note = ("one replicate: the statistics are exact for the one draw of the effects, "
+                         "which gives no estimate of the noise of a claim about the distribution "
+                         "the effects are drawn from; more replicates (redraws) are needed")
         if not dims:
             d, s, Rn = J.deviation(L[:, 0], R[:, 0], None if W is None else float(W[0]))
             tol = float(J.band(chk.tolerance, R[:, 0].mean(), None if S is None else S[:, 0].mean()))
@@ -2255,6 +2362,8 @@ class Engine:
             for row in res["rows"]:
                 row["nominal"] = dict(nominal)
         res["rel_dims"] = rel_dims
+        if draw_note:
+            res["messages"].append(draw_note)
         if res.get("verdict") == "inconclusive" and res.get("replicates_needed"):
             res["messages"].append(f"about {res['replicates_needed']} replicates would resolve it "
                                    f"(now {L.shape[0]})")
@@ -2263,7 +2372,8 @@ class Engine:
                                    "order, the two sides taken as independent")
         if err_scale is not None:
             vals = [float(np.nanmean(np.asarray(e.values, dtype=float))) for e in err_scale]
-            res["error_scale"] = float(np.mean(vals))
+            if np.isfinite(vals).all():
+                res["error_scale"] = float(np.mean(vals))
         vacuous = self._vacuous(chk, L, R)
         if vacuous:
             res["flags"].append("vacuous")
@@ -2278,6 +2388,10 @@ class Engine:
     #: Two sides equal to this relative precision in every replicate and label are equal by
     #: construction (rounding apart): the check cannot fail (design 4.5, `vacuous`).
     VACUOUS_RTOL = 1e-12
+
+    def _equal_to_rounding(self, L: np.ndarray, R: np.ndarray) -> bool:
+        """Whether the two sides are equal to `VACUOUS_RTOL` in every replicate and label."""
+        return bool(L.size and np.isclose(L, R, rtol=self.VACUOUS_RTOL, atol=0.0).all())
 
     def _side_requests(self, chk: Check, tree: ex.Node) -> set:
         """What a side of a check comes down to: its measured requests (with the labels' shift,
@@ -2309,7 +2423,7 @@ class Engine:
             if left and left == right:
                 return ("vacuous: the two sides come down to the same requests (a measured quantity "
                         "compared with itself), so the check cannot fail")
-        if chk.method != "self" and chk.relation in ("=", "≈") and L.size and np.isclose(L, R, rtol=self.VACUOUS_RTOL, atol=0.0).all():
+        if chk.method != "self" and chk.relation in ("=", "≈") and self._equal_to_rounding(L, R):
             return ("vacuous: the two sides are equal to rounding in every replicate and label (the "
                     "deviation is zero with no spread), so in this scenario the check cannot fail")
         return None
@@ -2585,7 +2699,8 @@ class Engine:
         return "; ".join(parts)
 
     def _judge_coefficient_cells(self, chk: Check, per_rep: list[dict], ses_rep: list[dict],
-                                 used: Sequence[_Run], note: str, df: int | None = None) -> dict:
+                                 used: Sequence[_Run], note: str, df: int | None = None,
+                                 drawn: bool = False) -> dict:
         """Judge standardized coefficients given per replicate and label: the slope against 1, the
         intercept and each ``also`` coefficient against 0, all in the claim's relative band
         (design 4.3), the confidence widened over labels and coefficients (Bonferroni)."""
@@ -2601,6 +2716,12 @@ class Engine:
             values = {n: [p[key][n] for p in per_rep] for n in per_rep[0][key]}
             targets = {n: (1.0 if n == "slope" else 0.0) for n in values}
             single = ses_rep[0].get(key) if len(per_rep) == 1 else None
+            if drawn and single is not None and not any(single.values()):
+                single = None                  # the fit of one draw of the effects, exact: no noise estimate
+                if "one replicate" not in note:
+                    note += ("; one replicate: the fit is exact for the one draw of the effects, which "
+                             "gives no estimate of the noise of a claim about the distribution the "
+                             "effects are drawn from; more replicates (redraws) are needed")
             pooled = None
             if len(per_rep) > 1 and all(key in s and np.isfinite(list(s[key].values())).all() for s in ses_rep):
                 pooled = {n: float(np.sqrt(sum(s[key][n] ** 2 for s in ses_rep)) / len(ses_rep))
@@ -2657,7 +2778,8 @@ class Engine:
                    if chk.extra.get("pooled") else ""))
         if chk.extra.get("site_mean_leaves") and self._site_modes.get(chk.key):
             note += "; " + self._site_fit_note(chk)
-        return self._judge_coefficient_cells(chk, per_rep, ses_rep, used, note)
+        drawn = len(per_rep) == 1 and self._draw_request(chk.extra["slope_leaf"])
+        return self._judge_coefficient_cells(chk, per_rep, ses_rep, used, note, drawn=drawn)
 
     #: Relative floating-point tolerance of an identity over units claimed with `=` (design 5.8:
     #: an identity holds for every unit or it does not).
