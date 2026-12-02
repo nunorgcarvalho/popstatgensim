@@ -200,8 +200,9 @@ class Layout(Spec):
     ids, variants, missingness, missing
         See `IdScheme`, `VariantScheme`, `Missingness` and `MissingCodes`.
     birth_years : (int, int)
-        Year-of-birth window of the cohort's latest generation (see
-        `popstatgensim.export.samples.birth_years`).
+        Year-of-birth window of the cohort's latest generation for the export's own synthetic
+        years (see `popstatgensim.export.samples.birth_years`); unused when the population
+        has drawn birth years (`popstatgensim.population.assign_birth_years`).
     """
 
     name: str

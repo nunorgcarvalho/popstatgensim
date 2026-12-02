@@ -8,7 +8,7 @@ lists (``sample_list``).
     ==========================  ===========================================================
     ``"fid"``, ``"iid"``        the sample's ids
     ``"sex"``                   sex in the output's `sex_coding` (required when used)
-    ``"year_of_birth"``         synthetic birth year (`samples.birth_years`)
+    ``"year_of_birth"``         year of birth (`ExportContext.birth_years`)
     ``"age"``                   ``age_year`` (option, default 2010) minus the birth year
     ``"trait:<ref>"``           a trait's observed value (``"y"``) or a stored component
                                 (``"y.additive"``)

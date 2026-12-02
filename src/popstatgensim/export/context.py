@@ -124,10 +124,18 @@ class ExportContext:
 
     @property
     def birth_years(self) -> np.ndarray:
-        """(n,) int64 synthetic years of birth (`samples.birth_years`, stream ``"birth"``)."""
+        """(n,) int64 years of birth: ``floor`` of the population's ``"birth_year"`` attribute
+        when it was drawn (`population.assign_birth_years`) for every exported sample, else
+        the export's own synthetic years (`samples.birth_years`, stream ``"birth"``)."""
         if "birth" not in self._cache:
-            self._cache["birth"] = birth_years(self.cohort.pop, self.samples.idx,
-                                               self.rng("birth"), self.layout.birth_years)
+            attrs = self.cohort.pop.individuals.attrs
+            drawn = np.asarray(attrs["birth_year"])[self.samples.idx] \
+                if "birth_year" in attrs else None
+            if drawn is not None and np.isfinite(drawn).all():
+                self._cache["birth"] = np.floor(drawn).astype(np.int64)
+            else:
+                self._cache["birth"] = birth_years(self.cohort.pop, self.samples.idx,
+                                                   self.rng("birth"), self.layout.birth_years)
         return self._cache["birth"]
 
     def pcs(self, k: int) -> np.ndarray:
