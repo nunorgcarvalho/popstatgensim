@@ -13,6 +13,12 @@ it; each `Population.run` step then makes one generation, in this order:
 4. **traits**: every trait is evaluated on the new generation;
 5. **recorders** (user callables) run and their results go to the log.
 
+With ``birth_years=`` (opt-in, default off) the population also draws birth years as it goes:
+the founders' at construction, and each new generation's in step 3 from its parents'
+(`population.ages`, ``method="forward"``), stored as the individual attribute ``"birth_year"``.
+Mating then reads the adults' age as the named source ``"age"`` (`MatingContext.values_of`), so
+``Assortment(r, on="age")`` (or ``on={"edu": 1.0, "age": 1.0}``) matches partners by age.
+
 Random streams
 --------------
 Every draw comes from a named stream of ``pop.streams`` (`core.Streams`), so a stream's values
@@ -30,6 +36,7 @@ stream                              draws
 ``("mating", g, deme)``             pairing and offspring numbers (`Mating.pair`)
 ``("sex", g, deme)``                offspring sexes
 ``("meiosis", g)``                  transmission records of generation ``g``
+``("birth_years:run", g, round)``   birth years drawn during the run (``birth_years=`` only)
 ``"effects:<t.c>"``, ``"noise:<t.c>"``, ...  the trait engine's per-component streams (see
                                     `traits.engine`); an added trait's effects with ``draw_key=k``
                                     use ``("effects:<t.c>", k)``
@@ -226,6 +233,20 @@ class Population:
         instead of ``("founders")``. Two populations that differ only in this key have the same
         pedigree (unless mating reads trait values) and the same transmissions but independent
         founder alleles; `redraw_founders` makes one from a population that already ran.
+    birth_years : BirthYearModel or dict, optional
+        Draw birth years during the run (default None: none are drawn, and nothing else changes).
+        Needs ``method="forward"``: the founders' years are drawn at construction and each
+        generation's as it is born, from its parents' (see `population.ages`), and stored as the
+        attribute ``"birth_year"`` (re-anchored each generation so the latest generation's mean
+        is ``latest_mean``). Mating reads the adults' age (years older than their generation's
+        mean) as the source ``"age"``, so ``Mating(assortment=Assortment(r, on="age"))`` gives
+        age-matched couples. The lineage weight is solved each generation from the mates'
+        realized age correlation ``r``, which keeps the gap and sibling spreads and a stationary
+        within-generation spread; the gap slope on the parent's year is then about
+        ``s (1 + r) - 1`` (near 0 for ``r`` near 1, at the price of a wider within-generation
+        spread). ``pop.log[g]["birth_years"]`` has each generation's realized ``r``, weight,
+        spreads and limit redraws. Not available with `from_pedigree` (use
+        `population.assign_birth_years` after building it).
 
     Attributes
     ----------
@@ -254,7 +275,7 @@ class Population:
                  seed: int | None = None, storage: str = "auto",
                  storage_options: Mapping[str, Any] | None = None, deme_map=None,
                  keep_genotypes: int | str | None = None, founder_sex=None,
-                 founder_draw: int | None = None) -> None:
+                 founder_draw: int | None = None, birth_years=None) -> None:
         t0 = time.perf_counter()
         if not isinstance(genome, GenomeMap):
             raise TypeError(f"genome must be a GenomeMap, got {type(genome).__name__}")
@@ -315,6 +336,12 @@ class Population:
                                 deme=f.deme, attrs=self._founder_attrs(f))
         self.values = TraitValues(self.individuals)
         self._ped = None
+        self.birth_years = None
+        if birth_years is not None:
+            from ..population.ages import _run_founders, _run_model
+
+            self.birth_years = _run_model(birth_years)
+            _run_founders(self.individuals, self.birth_years, self.streams)
         self._coords: list[np.ndarray | None] = [self._founder_coords(f)]
 
         # -- traits ----------------------------------------------------------------------------
@@ -333,6 +360,8 @@ class Population:
             "founder_draw": None if founder_draw is None else int(founder_draw),
             "pedigree": None,
         }
+        if self.birth_years is not None:
+            self._initial["birth_years"] = self.birth_years.to_dict()
         self.schedule: list[dict] = []
         self.added_traits: list[dict] = []
         t2 = time.perf_counter()
@@ -594,8 +623,15 @@ class Population:
                 raise ValueError(f"adults born in deme {int(birth.max())}, but the structure has "
                                  f"{S.n_demes} demes; pass deme_map=")
         # (1) migration and mating
+        sources = None
+        if self.birth_years is not None:
+            from ..population.ages import BIRTH_YEAR_ATTR
+
+            year = np.asarray(self.individuals.attrs[BIRTH_YEAR_ATTR], dtype=np.float64)
+            sources = {"age": float(year[rows].mean()) - year}
         ctx = MatingContext.from_tables(self.individuals, self.streams, values=self.values,
-                                        structure=S, unions=self.unions, birth_deme=birth)
+                                        structure=S, unions=self.unions, birth_deme=birth,
+                                        sources=sources)
         res = self.mating.pair(ctx)
         t = self._stage("mating", g, t, timing)
         # (2) meiosis
@@ -608,6 +644,11 @@ class Population:
         self._numbering = 1 if S is None else S.n_demes
         self._deme_names = None if S is None or S.names is None else list(S.names)
         self._offspring_attrs(g, new, res, coords)
+        by_diag = None
+        if self.birth_years is not None:
+            from ..population.ages import _run_generation
+
+            by_diag = _run_generation(self.individuals, self.birth_years, g, self.streams)
         t = self._stage("tables", g, t, timing)
         # (4) traits
         self._evaluate(g)
@@ -622,6 +663,8 @@ class Population:
             "recorders": {},
             "timing": timing,
         }
+        if by_diag is not None:
+            entry["birth_years"] = by_diag
         self.log.append(entry)
         # (5) recorders
         for name, fn in recorders.items():
@@ -833,6 +876,7 @@ class Population:
             "keep_genotypes": _jsonable(self.keep_genotypes),
             "founder_draw": self._initial.get("founder_draw"),
             "pedigree": self._initial.get("pedigree"),
+            "birth_years": self._initial.get("birth_years"),
         }).to_dict()
 
     def _seed_spec(self) -> dict:
@@ -857,6 +901,8 @@ class Population:
                        storage=ps.storage, storage_options=ps.storage_options or None,
                        deme_map=ps.deme_map, keep_genotypes=ps.keep_genotypes,
                        founder_draw=ps.founder_draw)
+        if ps.birth_years is not None:
+            options["birth_years"] = ps.birth_years
         if ps.pedigree is None:
             pop = cls(**options)
         else:
@@ -905,6 +951,9 @@ class Population:
         from .designed import read_pedigree
         from .redraws import add_designed_generations
 
+        if options.get("birth_years") is not None:
+            raise ValueError("birth_years= (drawn during the run) is not available on a designed "
+                             "pedigree; use population.assign_birth_years after building it")
         ped = read_pedigree(pedigree)
         n0 = ped.n_founders
         pop = cls(genome=genome, founders=founders, founder_sex=ped.sex[:n0], **options)
@@ -981,6 +1030,12 @@ class Population:
         pop._numbering = private["numbering"]
         pop._coords = private["coords"]
         pop._initial = private["initial"]
+        by = pop._initial.get("birth_years")
+        if by is not None:
+            from ..population.ages import _run_model
+
+            by = _run_model(by)
+        pop.birth_years = by
         pm = private["pending_map"]
         pop._pending_map = (None if pm is None
                             else _DemeMap(pm, pop._numbering, pop.structure.n_demes))
