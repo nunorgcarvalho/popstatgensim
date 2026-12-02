@@ -12,6 +12,8 @@
   cohort, for simmgr and external pipelines (`io.bundle`).
 
 Every export uses the same ids (`io.ids`): IID ``"<prefix><global index>"``, FID by sibship.
+To write a cohort the way a real data release looks (its ids, codings, naming and
+missingness, with the truth kept apart), use `popstatgensim.export` instead.
 """
 
 from .bundle import export_bundle, ibd_pairs, variant_table
