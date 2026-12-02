@@ -958,6 +958,18 @@ def test_an_identity_honors_the_claims_where_members_and_base_generation():
     assert "base_generation=2" in qformat(lw.slope.request)
 
 
+def test_a_relative_base_generation_reaches_every_request_as_written():
+    """A claim's ``base_generation: latest-3`` (D-0050) is written onto its requests unquoted, as
+    an absolute one is; the measurement resolves it against the population measured."""
+    lw = low(S("Th", i="i", j="j"), num(0.1875), {"(i, j)": "maternal_half_siblings"},
+             where="max_mrcas_violated + unrelated_mates_violated == 0", members="anchored",
+             base_generation="latest-3")
+    want = ("pairs=maternal_half_siblings, members=anchored, "
+            "where=max_mrcas_violated + unrelated_mates_violated == 0, base_generation=latest-3)")
+    assert qformat(lw.identity["diff"].request) == f"max(abs(Theta_hat - 0.1875); {want}"
+    assert qformat(lw.identity["scale"].request) == f"rms(0.1875; {want}"
+
+
 def test_the_identity_form_of_a_claim_is_restricted_by_where_when_measured():
     """End to end on a hand-built pedigree: the identity is exact on the pairs the claim keeps (the
     well-behaved ones) and not on the pairs it drops."""

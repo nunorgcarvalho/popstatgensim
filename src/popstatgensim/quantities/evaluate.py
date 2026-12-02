@@ -13,6 +13,11 @@ gives that generation; a list, or ``"each"`` (every generation present in the co
 value per generation, the outermost index level ``generation``. Every other key of ``on`` (for
 example ``cohort``) is the caller's and is copied to the record unchanged.
 
+A relative ``base_generation`` (``latest-k``) is made absolute before evaluation, ``k``
+generations above the latest generation of the source (the population or pedigree, not the
+cohort), so every variable and function reads an integer; the record keeps the request as
+written and gives the generation used as ``provenance["base_generation"]``.
+
 Index levels of a record, outermost first: ``generation`` (from ``on``), ``relation`` (when
 ``pairs`` names a relation set or several relations), the ``by`` expression, ``coefficient``
 (``slope``). One level gives ``index = {"name": <level>, "labels": [...]}``; several give
@@ -432,7 +437,21 @@ def _generations(ctx, spec) -> tuple[list[int] | None, bool]:
     return [norm(spec)], False
 
 
-def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool) -> Measurement:
+def _absolute_base(ctx, q: dict) -> dict:
+    """``q`` with a relative ``base_generation`` (``latest-k``) made absolute: ``k`` generations
+    above the latest generation of the source (`population.pedigree.resolve_base_generation`)."""
+    base = q.get("base_generation")
+    if not isinstance(base, str):
+        return q
+    from ..population.pedigree import resolve_base_generation
+
+    col = np.asarray(ctx.individual_column("generation"))
+    latest = int(col.max()) if col.size else -1
+    return {**q, "base_generation": resolve_base_generation(base, latest)}
+
+
+def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool,
+            base: int | None = None) -> Measurement:
     levels = (["generation"] if gen_level else []) + (results[0][1].levels if results else [])
     rows = [((g,) if gen_level else ()) + lab for g, r in results for lab, _ in r.rows]
     ests = [e for _, r in results for _, e in r.rows]
@@ -443,6 +462,8 @@ def _record(id_, q, on, results: list[tuple[Any, _Result]], gen_level: bool) -> 
         ests = [_undefined_slope(e) for e in ests]
     pooled = [r.pairs_by_relation for _, r in results if r.pairs_by_relation is not None]
     prov = {"tool": _tool()}
+    if base is not None:
+        prov["base_generation"] = base               # a relative base_generation, made absolute
     if pooled:
         prov["pairs_by_relation"] = pooled[0] if len(pooled) == 1 else pooled
     methods = [e.se_method for e in ests]
@@ -488,11 +509,13 @@ def evaluate(pop, cohort=None, requests: Sequence = (), *,
     out = []
     for req in requests:
         id_, q, on = _normalize(req)
+        qe = _absolute_base(ctx, q)                  # evaluated; the record keeps q as written
+        base = qe["base_generation"] if qe is not q else None
         if q["stat"] in FUNCTIONS and FUNCTIONS[q["stat"]].rows:      # an estimator: one row per estimate
             from .estimators import measurements
 
             out.extend(measurements(ctx.latest() if not ctx.explicit and on.get("generation") is None else ctx,
-                                    id_ if id_ is not None else format(q), q, on))
+                                    id_ if id_ is not None else format(q), qe, on))
             continue
         if not ctx.explicit and on.get("generation") is None:
             ctx_one = ctx.latest()         # no cohort and no generation: the latest generation (3.5)
@@ -500,11 +523,11 @@ def evaluate(pop, cohort=None, requests: Sequence = (), *,
             ctx_one = ctx
         gens, level = _generations(ctx_one, on.get("generation"))
         if gens is None:
-            results = [(None, _evaluate_one(ctx_one, q))]
+            results = [(None, _evaluate_one(ctx_one, qe))]
         else:
             col = np.asarray(ctx_one.individual_column("generation"))[ctx_one.ids]
-            results = [(g, _evaluate_one(ctx_one.restrict(ctx_one.ids[col == g]), q)) for g in gens]
-        out.append(_record(id_ if id_ is not None else format(q), q, on, results, level))
+            results = [(g, _evaluate_one(ctx_one.restrict(ctx_one.ids[col == g]), qe)) for g in gens]
+        out.append(_record(id_ if id_ is not None else format(q), q, on, results, level, base))
     return out
 
 
@@ -574,7 +597,8 @@ def reads(request) -> dict[str, Any]:
       ``grandparent_grandchild``; ``members=parents``: 1);
     * ``since``: the earliest generation whose records it follows, ``None`` if none: an IBD
       variable (``pi``, ``Theta``) follows the transmission records back to its ``base_generation``
-      (default 0), so every generation from there to the evaluated one is needed;
+      (default 0), so every generation from there to the evaluated one is needed (0 for a
+      relative ``latest-k``, which depends on the population: every generation is kept);
     * ``traits``: it reads trait values or effects.
     """
     _, q, _ = _normalize(request)
@@ -602,7 +626,8 @@ def reads(request) -> dict[str, Any]:
                 back = max(back, 1)
             elif m == "anchored":
                 back = max(back, relation_lag(item))
-    since = int(q.get("base_generation") or 0) if "origin" in need else None
+    base = q.get("base_generation")
+    since = (0 if isinstance(base, str) else int(base or 0)) if "origin" in need else None
     return {"needs": need, "genomes": genomes, "parents": parents and genomes,
             "back": back if genomes else 0, "since": since, "traits": bool(need & {"values", "effects"})}
 
