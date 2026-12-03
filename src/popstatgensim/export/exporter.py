@@ -24,6 +24,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..genome.store import genome_resolution
 from .coding import SexCoding, sex_coding
 from .context import ExportContext
 from .layout import Layout
@@ -184,6 +185,7 @@ def export_cohort(cohort, root, layout, *, seed: int, sites=None, truth_root=Non
         "n_samples": ctx.n, "n_withdrawn": int(ctx.samples.withdrawn.sum()),
         "n_variants": ctx.m, "chromosomes": ctx.chromosomes(),
         "generations": sorted(set(np.asarray(cohort.attr("generation")).tolist())),
+        "genome_resolution": genome_resolution(cohort.pop.genome),
         "files": files,
     }
     if layout.name in PRESETS:      # which conventions are public, from h2est, or placeholders

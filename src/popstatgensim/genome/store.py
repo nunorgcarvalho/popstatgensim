@@ -24,7 +24,7 @@ from .transmission import (
 )
 
 __all__ = ["GenomeStore", "GenotypeReader", "MosaicStore", "DenseStore", "make_store", "decode_mosaic",
-           "mean_adjacent_recombination", "SITE_RESOLUTION_THRESHOLD"]
+           "mean_adjacent_recombination", "SITE_RESOLUTION_THRESHOLD", "genome_resolution"]
 
 _PARENTS = {"mother": 0, "father": 1}
 
@@ -34,6 +34,13 @@ DECODE_BLOCK = 8192
 #: ``MosaicStore(resolution="auto")`` works at site resolution when the mean recombination
 #: fraction between adjacent sites (`mean_adjacent_recombination`) is at least this.
 SITE_RESOLUTION_THRESHOLD = 0.4
+
+
+def genome_resolution(store: "GenomeStore") -> str:
+    """What a store resolves, for provenance: ``"tick"`` or ``"site"`` for a `MosaicStore`
+    (its ``resolution``; at ``"site"``, IBD segment boundaries lie midway between adjacent
+    sites), ``"dense"`` for a `DenseStore` (alleles per site, no IBD)."""
+    return getattr(store, "resolution", "dense")
 
 
 def mean_adjacent_recombination(map: GenomeMap) -> float:
@@ -274,7 +281,8 @@ class GenomeStore(ABC):
         transmission : Transmission or UnlinkedTransmission, optional
             Records of the ``2n`` gametes (maternal then paternal per offspring), bypassing the
             draw. Must match the map: `Transmission` for a linked map, `UnlinkedTransmission`
-            for an unlinked one.
+            for an unlinked one (a site-resolution `MosaicStore` also takes the strand bits at
+            the sites as an `UnlinkedTransmission`).
         """
         mother = self._as_individuals(mother)
         father = self._as_individuals(father)
@@ -661,8 +669,20 @@ class MosaicStore(GenomeStore):
             return draw_site_strands(self.map, n_gametes, rng)
         return super()._draw_record(n_gametes, rng)
 
+    def _check_transmission(self, t, n_gametes: int) -> None:
+        if self._site and isinstance(t, UnlinkedTransmission):
+            # strand bits at the sites: what a site-resolution store keeps (and saves)
+            if t.strand_bits.shape[1] != (self.n_sites + 7) // 8:
+                raise ValueError("strand_bits width does not match the number of sites")
+            if t.n_gametes != n_gametes:
+                raise ValueError(f"transmission has {t.n_gametes} gametes, expected {n_gametes}")
+            return
+        super()._check_transmission(t, n_gametes)
+
     def _own_record(self, t):
-        return strand_bits_of(t, self.map) if self._site else t
+        if not self._site or isinstance(t, UnlinkedTransmission):
+            return t
+        return strand_bits_of(t, self.map)
 
     def transmission(self, generation: int) -> Transmission:
         """The transmission record that produced ``generation`` (>= 1; negative from the latest).

@@ -63,6 +63,7 @@ from pathlib import Path
 import numpy as np
 
 from ..core.errors import require
+from ..genome.store import genome_resolution
 from . import _json
 from .ids import DEFAULT_PREFIX, individual_ids, sample_table
 from .plink import write_bed, write_bim, write_fam
@@ -351,7 +352,8 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
         info = {
             "seed": pop.seed, "n_generations": pop.n_generations,
             "generation_sizes": ind.generation_sizes.tolist(), "n_sites": pop.map.n_sites,
-            "storage": pop.storage, "traits": list(pop.architecture.spec.trait_names),
+            "storage": pop.storage, "genome_resolution": genome_resolution(pop.genome),
+            "traits": list(pop.architecture.spec.trait_names),
         }
         coh = {"n": cohort.n, "generations": cohort.generations, "m": view.m,
                "m_typed": int(_typed(view, typed).sum()), "traits": traits}
