@@ -88,6 +88,11 @@ stays decodable whatever the setting; there an int sets how many recent generati
 mosaics stay cached (``mosaic_cache``), a memory/speed trade-off. Operations that need dropped
 genotypes (a cohort's genotypes, ``Cohort.with_parents``, `add_trait`, ``truth(current_freq=True)``)
 raise or log a message that names ``keep_genotypes``.
+
+On a linked map whose adjacent sites are effectively unlinked (mean adjacent recombination
+fraction at least 0.4, e.g. sites Morgans apart), the mosaic store works at site resolution:
+genotypes are the same, memory is like a dense genome's, and IBD boundaries lie midway between
+sites (`genome.MosaicStore`, ``storage_options={"resolution": ...}`` to force either).
 """
 
 from __future__ import annotations

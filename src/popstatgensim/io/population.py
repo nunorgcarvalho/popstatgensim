@@ -205,7 +205,7 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
     ``private`` carries the orchestrator's own bookkeeping that has no public accessor
     (``numbering``, ``pending_map``, ``deme_names``, ``coords``, ``initial``).
     """
-    from ..genome.store import DenseStore, MosaicStore
+    from ..genome.store import DenseStore, MosaicStore, genome_resolution
     from ..genome.transmission import Transmission
 
     path = Path(path)
@@ -262,6 +262,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
                 t = store.transmission(g)
             except ValueError:
                 continue
+            if genome_resolution(store) == "site":
+                t = store._records[g]          # the kept strand bits (compact, same content)
             g_state["records"].append(g)
             if isinstance(t, Transmission):
                 w.add("genome.npz", f"t{g}_start", t.start)
@@ -273,7 +275,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             g_state["kind"] = "mosaic"
             g_state["cached"] = list(store.cached_generations)
             g_state["options"] = {"mosaic_cache": store.mosaic_cache,
-                                  "founder_block_bytes": store.founder_block_bytes}
+                                  "founder_block_bytes": store.founder_block_bytes,
+                                  "resolution": store.resolution}
         elif isinstance(store, DenseStore):
             g_state["kind"] = "dense"
             g_state["options"] = {"keep_last": store.keep_last, "track_origin": store.track_origin}
@@ -348,7 +351,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             "created": _dt.datetime.now().isoformat(timespec="seconds"),
             "seed": pop.seed, "n_generations": n_gen, "n_individuals": ind.n,
             "generation_sizes": ind.generation_sizes.tolist(), "n_sites": mp.n_sites,
-            "storage": pop.storage, "traits": list(pop.architecture.spec.trait_names),
+            "storage": pop.storage, "genome_resolution": genome_resolution(store),
+            "traits": list(pop.architecture.spec.trait_names),
             "spec": _spec_or_none(pop),
             "state": _json.encode(state, "state"),
             "arrays": w.write(),
@@ -459,6 +463,7 @@ def read_population(path, *, verify: bool = True) -> dict:
         options = dict(gs["options"])          # the store's own (storage_options + retention)
         parents = [ind.parents_of(ind.generation_slice(g)) for g in range(n_gen)]
         if gs["kind"] == "mosaic":
+            options.setdefault("resolution", "tick")   # saved before the option existed
             store = make_store(mp, fh, "mosaic", **options)
             for g in range(1, n_gen):
                 if records[g] is None:

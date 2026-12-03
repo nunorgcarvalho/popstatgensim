@@ -15,16 +15,49 @@ from .mosaic import Mosaic, compose, concat
 from .transmission import (
     Transmission,
     UnlinkedTransmission,
+    draw_site_strands,
     draw_transmission,
     draw_unlinked_transmission,
+    site_bounds,
+    site_transmission,
+    strand_bits_of,
 )
 
-__all__ = ["GenomeStore", "GenotypeReader", "MosaicStore", "DenseStore", "make_store", "decode_mosaic"]
+__all__ = ["GenomeStore", "GenotypeReader", "MosaicStore", "DenseStore", "make_store", "decode_mosaic",
+           "mean_adjacent_recombination", "SITE_RESOLUTION_THRESHOLD", "genome_resolution"]
 
 _PARENTS = {"mother": 0, "father": 1}
 
 #: Sites decoded per kernel call: keeps the founder columns being read cache-resident.
 DECODE_BLOCK = 8192
+
+#: ``MosaicStore(resolution="auto")`` works at site resolution when the mean recombination
+#: fraction between adjacent sites (`mean_adjacent_recombination`) is at least this.
+SITE_RESOLUTION_THRESHOLD = 0.4
+
+
+def genome_resolution(store: "GenomeStore") -> str:
+    """What a store resolves, for provenance: ``"tick"`` or ``"site"`` for a `MosaicStore`
+    (its ``resolution``; at ``"site"``, IBD segment boundaries lie midway between adjacent
+    sites), ``"dense"`` for a `DenseStore` (alleles per site, no IBD)."""
+    return getattr(store, "resolution", "dense")
+
+
+def mean_adjacent_recombination(map: GenomeMap) -> float:
+    """Mean recombination fraction between adjacent sites of ``map``.
+
+    Haldane's ``(1 - exp(-2 d)) / 2`` for adjacent sites ``d`` Morgans apart on one chromosome,
+    1/2 for sites on different chromosomes (and for every pair on an unlinked map); 0.0 with
+    fewer than two sites. 1/2 means the sites are effectively unlinked.
+    """
+    if map.n_sites < 2:
+        return 0.0
+    if map.unlinked:
+        return 0.5
+    same = map.chrom[1:] == map.chrom[:-1]
+    d = np.maximum(np.diff(map.pos_cm), 0.0) / 100.0
+    r = np.where(same, 0.5 * -np.expm1(-2.0 * d), 0.5)
+    return float(r.mean())
 
 
 class _Sites:
@@ -248,7 +281,8 @@ class GenomeStore(ABC):
         transmission : Transmission or UnlinkedTransmission, optional
             Records of the ``2n`` gametes (maternal then paternal per offspring), bypassing the
             draw. Must match the map: `Transmission` for a linked map, `UnlinkedTransmission`
-            for an unlinked one.
+            for an unlinked one (a site-resolution `MosaicStore` also takes the strand bits at
+            the sites as an `UnlinkedTransmission`).
         """
         mother = self._as_individuals(mother)
         father = self._as_individuals(father)
@@ -257,12 +291,10 @@ class GenomeStore(ABC):
         n = mother.shape[0]
         pog = _interleave(mother, father)
         if transmission is None:
-            if self.map.unlinked:
-                transmission = draw_unlinked_transmission(self.n_sites, 2 * n, rng)
-            else:
-                transmission = draw_transmission(self.map, 2 * n, rng)
+            transmission = self._draw_record(2 * n, rng)
         else:
             self._check_transmission(transmission, 2 * n)
+            transmission = self._own_record(transmission)
         g = self.n_generations
         self._add(g, pog, transmission)
         start = self.n_individuals
@@ -274,6 +306,16 @@ class GenomeStore(ABC):
             lst.append(a)
         self._records.append(transmission)
         self._after_add(g)
+
+    def _draw_record(self, n_gametes: int, rng: np.random.Generator):
+        """Draw the records of ``n_gametes`` gametes, in the form this store keeps."""
+        if self.map.unlinked:
+            return draw_unlinked_transmission(self.n_sites, n_gametes, rng)
+        return draw_transmission(self.map, n_gametes, rng)
+
+    def _own_record(self, t):
+        """A given (checked) record in the form this store keeps."""
+        return t
 
     def _check_transmission(self, t, n_gametes: int) -> None:
         if self.map.unlinked:
@@ -545,6 +587,15 @@ def decode_mosaic(map: GenomeMap, founders: FounderHaplotypes, mosaic: Mosaic, s
 # Mosaic store
 # ---------------------------------------------------------------------------------------------
 
+class _Identity:
+    """The founders' own labels in a site-resolution store (row ``h`` copies founder ``h``)."""
+
+    __slots__ = ()
+
+
+_IDENT = _Identity()
+
+
 class MosaicStore(GenomeStore):
     """Genome store for linked maps: founder haplotypes plus every generation's records.
 
@@ -559,10 +610,33 @@ class MosaicStore(GenomeStore):
     founder_block_bytes : int
         Bound on the unpacked founder alleles held while decoding a block of sites (used when
         the founders are bit-packed or the sites are scattered).
+    resolution : {"auto", "tick", "site"}
+        What the store resolves between sites. ``"tick"``: exact crossover positions on the
+        map's tick axis (records are switch lists, mosaics founder segments; IBD is exact to the
+        tick). ``"site"``: only what the sites see, for maps whose adjacent sites are (nearly)
+        unlinked, where crossover positions between sites would outnumber the sites and cost
+        far more than a dense genome. ``"auto"`` (default) is ``"site"`` when
+        `mean_adjacent_recombination` of the map is at least `SITE_RESOLUTION_THRESHOLD` (0.4),
+        else ``"tick"``. The value used is the attribute ``resolution``.
+
+    Notes
+    -----
+    **Site resolution.** Each record is kept as the strand copied at every site (bits, as in
+    `UnlinkedTransmission`), and each cached generation as founder labels per site and haplotype
+    (uint16 when there are at most 65,536 founder haplotypes, else int32): memory is O(n x M),
+    like a dense store, whatever the map's length. The draws are those of `draw_transmission`
+    (the same random numbers, in the same order), so genotypes, haplotypes and `origin` at the
+    sites are identical to a ``"tick"`` store's. What is lost is where between two sites the
+    strand switched: `transmission` returns the site-resolution record (a switch at
+    `transmission.site_bounds` wherever the strand changes between adjacent sites), and
+    `mosaics` and the IBD queries see segments whose boundaries lie midway between adjacent
+    sites (at the chromosome's start for its first site). IBD is therefore exact at the sites,
+    and IBD lengths in cM are those of the sites' midpoint intervals, not of the true crossover
+    positions. A record given to `add_generation` is reduced to its strands at the sites.
     """
 
     def __init__(self, map: GenomeMap, founders: FounderHaplotypes, mosaic_cache: int = 3,
-                 founder_block_bytes: int = 2**28) -> None:
+                 founder_block_bytes: int = 2**28, resolution: str = "auto") -> None:
         if map.unlinked:
             raise ValueError("MosaicStore needs a linked map; use DenseStore for unlinked maps")
         super().__init__(map, founders)
@@ -572,17 +646,105 @@ class MosaicStore(GenomeStore):
         self.founder_block_bytes = int(founder_block_bytes)
         if self.founder_block_bytes < 1:
             raise ValueError("founder_block_bytes must be positive")
+        if resolution not in ("auto", "tick", "site"):
+            raise ValueError("resolution must be 'auto', 'tick' or 'site'")
+        if resolution == "auto":
+            resolution = ("site" if mean_adjacent_recombination(map) >= SITE_RESOLUTION_THRESHOLD
+                          else "tick")
+        self.resolution = resolution
+        self._site = resolution == "site"
         k = founders.n_haplotypes
-        self._identity = Mosaic.identity(k)
+        self._identity = _IDENT if self._site else Mosaic.identity(k)
         self._ident_rows = np.arange(k, dtype=np.int32)
-        self._cache: dict[int, Mosaic] = {}
+        self._cache: dict = {}
+        if self._site:
+            self._label_dtype = np.dtype(np.uint16 if k <= 65536 else np.int32)
+            self._no_labels = np.zeros((0, 0), dtype=self._label_dtype)
+            self._bounds = site_bounds(map)
+
+    # -- records -----------------------------------------------------------------------------
+
+    def _draw_record(self, n_gametes: int, rng: np.random.Generator):
+        if self._site:
+            return draw_site_strands(self.map, n_gametes, rng)
+        return super()._draw_record(n_gametes, rng)
+
+    def _check_transmission(self, t, n_gametes: int) -> None:
+        if self._site and isinstance(t, UnlinkedTransmission):
+            # strand bits at the sites: what a site-resolution store keeps (and saves)
+            if t.strand_bits.shape[1] != (self.n_sites + 7) // 8:
+                raise ValueError("strand_bits width does not match the number of sites")
+            if t.n_gametes != n_gametes:
+                raise ValueError(f"transmission has {t.n_gametes} gametes, expected {n_gametes}")
+            return
+        super()._check_transmission(t, n_gametes)
+
+    def _own_record(self, t):
+        if not self._site or isinstance(t, UnlinkedTransmission):
+            return t
+        return strand_bits_of(t, self.map)
+
+    def transmission(self, generation: int) -> Transmission:
+        """The transmission record that produced ``generation`` (>= 1; negative from the latest).
+
+        At site resolution, the site-resolution record (see the class notes).
+        """
+        t = super().transmission(generation)
+        return site_transmission(t, self.map) if self._site else t
+
+    # -- representation: Mosaic (tick resolution) or founder labels (site resolution) --------
+
+    def _take(self, rep, rows: np.ndarray):
+        if not self._site:
+            return rep.take(rows)
+        if rep is _IDENT:
+            out = np.empty((rows.shape[0], self.n_sites), dtype=self._label_dtype)
+            out[...] = rows[:, None]
+            return out
+        return rep[rows]
+
+    def _concat(self, pieces: list):
+        if not self._site:
+            return concat(pieces)
+        if not pieces:
+            return np.zeros((0, self.n_sites), dtype=self._label_dtype)
+        return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
+
+    def _compose(self, parents, pidx: np.ndarray, t):
+        if not self._site:
+            return compose(parents, pidx, t)
+        pidx = np.ascontiguousarray(pidx, dtype=np.int64)
+        out = np.empty((pidx.shape[0], self.n_sites), dtype=self._label_dtype)
+        if pidx.shape[0]:
+            ident = parents is _IDENT
+            _k.compose_labels(self._no_labels if ident else parents, ident, pidx,
+                              t.strand_bits, out)
+        return out
+
+    def _as_mosaic(self, rep, rows: np.ndarray) -> Mosaic:
+        """Mosaic of rows ``rows`` of ``rep`` (site resolution: from labels)."""
+        if not self._site:
+            return rep.take(rows)
+        ident = rep is _IDENT
+        L = self._no_labels if ident else rep
+        rows = np.ascontiguousarray(rows, dtype=np.int64)
+        counts = np.empty(rows.shape[0], dtype=np.int64)
+        if rows.shape[0]:
+            _k.labels_segment_count(L, ident, rows, counts)
+        off = np.zeros(rows.shape[0] + 1, dtype=np.int64)
+        np.cumsum(counts, out=off[1:])
+        left = np.empty(int(off[-1]), dtype=np.uint32)
+        founder = np.empty(int(off[-1]), dtype=np.int32)
+        if rows.shape[0]:
+            _k.labels_segment_fill(L, ident, rows, self._bounds, off, left, founder)
+        return Mosaic(off, left, founder)
 
     # -- mosaics -----------------------------------------------------------------------------
 
     def _available(self, g: int) -> bool:
         return g == 0 or g in self._cache
 
-    def _generation_mosaic(self, g: int) -> Mosaic:
+    def _generation_mosaic(self, g: int):
         return self._identity if g == 0 else self._cache[g]
 
     @property
@@ -591,31 +753,36 @@ class MosaicStore(GenomeStore):
         return sorted(self._cache)
 
     def mosaics(self, individuals) -> Mosaic:
-        """Mosaic of the individuals' haplotypes: rows ``2r, 2r+1`` for the ``r``-th individual."""
+        """Mosaic of the individuals' haplotypes: rows ``2r, 2r+1`` for the ``r``-th individual.
+
+        At site resolution, built from the founder labels (segment boundaries midway between
+        sites; see the class notes).
+        """
         ind = self._as_individuals(individuals)
         uids, inv = np.unique(ind, return_inverse=True)
-        mos = self._mosaics_for(uids)
-        return mos.take(_hap_rows(inv.reshape(-1).astype(np.int64)).reshape(-1))
+        rep = self._mosaics_for(uids)
+        return self._as_mosaic(rep, _hap_rows(inv.reshape(-1).astype(np.int64)).reshape(-1))
 
-    def _gather(self, ids: np.ndarray, built: dict) -> Mosaic:
-        """Mosaic rows of sorted unique ``ids`` from the cache, the founders or ``built``."""
+    def _gather(self, ids: np.ndarray, built: dict):
+        """Rows of sorted unique ``ids`` from the cache, the founders or ``built``."""
         gens = np.searchsorted(self._starts, ids, side="right") - 1
         pieces = []
         for g in np.unique(gens):
             sel = ids[gens == g]
             if self._available(g):
                 local = sel - self._starts[g]
-                pieces.append(self._generation_mosaic(g).take(_hap_rows(local).reshape(-1)))
+                pieces.append(self._take(self._generation_mosaic(g), _hap_rows(local).reshape(-1)))
             else:
                 b_ids, b_mos = built[g]
                 local = np.searchsorted(b_ids, sel)
-                pieces.append(b_mos.take(_hap_rows(local).reshape(-1)))
-        return concat(pieces)
+                pieces.append(self._take(b_mos, _hap_rows(local).reshape(-1)))
+        return self._concat(pieces)
 
-    def _mosaics_for(self, ids: np.ndarray) -> Mosaic:
-        """Mosaics of sorted unique ``ids``, rebuilding uncached ancestors as needed."""
+    def _mosaics_for(self, ids: np.ndarray):
+        """Mosaics (site resolution: labels) of sorted unique ``ids``, rebuilding uncached
+        ancestors as needed."""
         if ids.size == 0:
-            return Mosaic.identity(0)
+            return self._concat([]) if self._site else Mosaic.identity(0)
         gens = np.searchsorted(self._starts, ids, side="right") - 1
         need: dict[int, np.ndarray] = {}
         for g in np.unique(gens):
@@ -636,7 +803,7 @@ class MosaicStore(GenomeStore):
                     new = par[pg == gp]
                     need[gp] = np.union1d(need[gp], new) if gp in need else new
             # compose forward, oldest first
-            built: dict[int, tuple[np.ndarray, Mosaic]] = {}
+            built: dict = {}
             for g in sorted(need):
                 ids_g = need[g]
                 local = ids_g - self._starts[g]
@@ -645,7 +812,7 @@ class MosaicStore(GenomeStore):
                 pog = _interleave(self._mother[g][local], self._father[g][local])
                 upar, pidx = np.unique(pog, return_inverse=True)
                 parents = self._gather(upar, built)
-                built[g] = (ids_g, compose(parents, pidx.reshape(-1), t))
+                built[g] = (ids_g, self._compose(parents, pidx.reshape(-1), t))
             return self._gather(ids, built)
         return self._gather(ids, {})
 
@@ -663,7 +830,7 @@ class MosaicStore(GenomeStore):
             upar, pidx = np.unique(pog, return_inverse=True)
             parents = self._mosaics_for(upar)
             pidx = pidx.reshape(-1)
-        self._cache[g] = compose(parents, pidx, t)
+        self._cache[g] = self._compose(parents, pidx, t)
 
     def _after_add(self, g: int) -> None:
         for old in [h for h in self._cache if h <= g - self.mosaic_cache]:
@@ -689,8 +856,52 @@ class MosaicStore(GenomeStore):
         return parts
 
     def _decode(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
+        if self._site:
+            return self._decode_labels(prep, n, sv, what)
         return _decode_parts(self.founders, prep, n, sv, what, self.founder_block_bytes,
                              self._ident_rows)
+
+    def _decode_labels(self, parts: list, n: int, sv: _Sites, what: str) -> np.ndarray:
+        """`_decode` at site resolution: founder labels read at the sites, in blocks."""
+        m = sv.m
+        if what == "origin":
+            out = np.empty((n, 2, m), dtype=np.int32)
+        else:
+            out = np.empty((n, m) if what == "genotypes" else (n, 2, m), dtype=np.uint8)
+        if m == 0 or n == 0:
+            return out
+        fh = self.founders
+        k = fh.n_haplotypes
+        direct = not fh.packed and sv.is_range
+        if what == "origin" or direct:
+            width = DECODE_BLOCK
+        else:
+            width = min(DECODE_BLOCK, max(8, (self.founder_block_bytes // max(1, k)) // 8 * 8))
+        f_all = fh.block(0, fh.n_sites) if direct and what != "origin" else None
+        for c0, c1 in sv.blocks(width):
+            if sv.is_range:
+                cols = np.arange(sv.start + c0, sv.start + c1, dtype=np.int64)
+            else:
+                cols = np.ascontiguousarray(sv.idx[c0:c1])
+            if what != "origin":
+                if direct:
+                    f_block, f_col0 = f_all, sv.start + c0
+                elif sv.is_range:
+                    f_block, f_col0 = _readonly_c(fh.block(sv.start + c0, sv.start + c1)), 0
+                else:
+                    f_block, f_col0 = _readonly_c(fh.take(cols)), 0
+            for rep, rows, sel in parts:
+                ident = rep is _IDENT
+                L = self._no_labels if ident else rep
+                if what == "origin":
+                    _k.decode_labels_origin(L, ident, rows, sel, cols, out, c0)
+                elif what == "genotypes":
+                    _k.decode_labels_dosage(L, ident, rows, sel, cols, f_block, f_col0,
+                                            self._ident_rows, out, c0)
+                else:
+                    _k.decode_labels_haplotypes(L, ident, rows, sel, cols, f_block, f_col0,
+                                                self._ident_rows, out, c0)
+        return out
 
     # -- exact IBD (genome/ibd.py; IBD since the founders) -----------------------------------
 

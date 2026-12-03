@@ -62,6 +62,7 @@ from typing import Any, Mapping
 
 import numpy as np
 
+from ..genome.store import genome_resolution
 from ..study.canonical import canonical_json
 from ..study.complete import BEHAVIOR, complete as complete_study
 from ..study.spec import added_trait_is_random, cohort_is_random, combine_draw
@@ -551,7 +552,8 @@ class PsgsTool:
             pop = Population.from_spec(spec)
         ctx.event("population_built", n_individuals=int(pop.individuals.n))
         return pop, {"n_individuals": int(pop.individuals.n), "n_generations": int(pop.n_generations),
-                     "storage": pop.storage, "traits": list(pop.architecture.spec.trait_names)}
+                     "storage": pop.storage, "genome_resolution": genome_resolution(pop.genome),
+                     "traits": list(pop.architecture.spec.trait_names)}
 
     def _write_population(self, pop, spec, out):
         pop.save(out / "population")

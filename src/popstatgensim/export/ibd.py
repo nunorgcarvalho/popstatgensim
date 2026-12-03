@@ -17,6 +17,10 @@ default output threshold is 2 cM; h2est runs it at 4). Haplotype 1 is the matern
 first allele of a phased genotype in this package's convention). Base-pair positions are
 interpolated on the simulated map. Pairs are in sample order (``order="sample"``) or with
 ``id1 <= id2`` as strings (``order="string"``); a pair's haplotype columns move with its ids.
+
+On a site-resolution store (``genome_resolution: "site"`` in the export manifest; an
+effectively unlinked map, see `genome.MosaicStore`), segment ends lie midway between adjacent
+sites rather than at the true crossover positions.
 """
 
 from __future__ import annotations

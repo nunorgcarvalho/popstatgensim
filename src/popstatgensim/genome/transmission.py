@@ -174,6 +174,116 @@ class UnlinkedTransmission:
         return np.array_equal(self.strand_bits, other.strand_bits)
 
 
+#: Uniforms drawn per call within a chunk (bounds the temporary memory of a very long map). Not
+#: part of the random-number order: consecutive draws of float64 uniforms concatenate exactly.
+UNIFORM_BLOCK = 2**22
+
+
+def _uniform_blocks(per: np.ndarray, limit: int):
+    """Gamete ranges ``[a, b)`` of a chunk with at most ``limit`` uniforms each (at least one
+    gamete), with ``cum`` the running uniform counts."""
+    n = per.shape[0]
+    cum = np.zeros(n + 1, dtype=np.int64)
+    np.cumsum(per, out=cum[1:])
+    a = 0
+    while a < n:
+        b = max(a + 1, int(np.searchsorted(cum, cum[a] + limit, side="right")) - 1)
+        yield a, b, cum
+        a = b
+
+
+def _draw(map: GenomeMap, n_gametes: int, rng: np.random.Generator, sink) -> np.ndarray:
+    """The random-number order of `draw_transmission`, with the uniforms drawn in blocks.
+
+    Draws ``start`` for all gametes, then per chunk ``[g0, g1)`` of `DRAW_CHUNK` gametes the
+    crossover counts ``(chunk, C)``, the uniforms (gamete-major, in blocks of at most
+    `UNIFORM_BLOCK`) and the boundary bits ``(chunk, C-1)``, handing them to ``sink``:
+    ``sink.chunk(g0, g1, counts, per)``, then ``sink.uniforms(a, b, u, u_off)`` per block of
+    chunk gametes ``[a, b)``, then ``sink.boundaries(bnd)``. Returns ``start`` (the sink may
+    update it in place).
+    """
+    lam = map.chrom_cm / 100.0
+    n_c = map.n_chrom
+    start = rng.integers(0, 2, size=n_gametes, dtype=np.uint8)
+    sink.start = start
+    for g0 in range(0, n_gametes, DRAW_CHUNK):
+        g1 = min(n_gametes, g0 + DRAW_CHUNK)
+        counts = rng.poisson(lam, size=(g1 - g0, n_c))
+        per = counts.sum(axis=1)
+        sink.chunk(g0, g1, counts, per)
+        for a, b, cum in _uniform_blocks(per, UNIFORM_BLOCK):
+            u = rng.random(int(cum[b] - cum[a]))
+            sink.uniforms(a, b, u, cum[a:b] - cum[a])
+        sink.boundaries(rng.integers(0, 2, size=(g1 - g0, n_c - 1), dtype=np.uint8))
+    return start
+
+
+class _SwitchSink:
+    """Builds the switch lists of `draw_transmission` (see `kernels.place_crossovers`)."""
+
+    def __init__(self, map: GenomeMap, n_gametes: int) -> None:
+        self.chrom_ticks = map.chrom_ticks
+        self.lead = map.n_chrom - 1           # free slots per gamete for boundary switches
+        self.n_out = np.empty(n_gametes, dtype=np.int64)
+        self.pieces: list[np.ndarray] = []
+
+    def chunk(self, g0, g1, counts, per) -> None:
+        self.g0, self.g1, self.counts = g0, g1, counts
+        ub = per + self.lead
+        self.ub_off = np.zeros(g1 - g0, dtype=np.int64)
+        np.cumsum(ub[:-1], out=self.ub_off[1:])
+        self.buf = np.empty(int(ub.sum()), dtype=np.uint32)
+
+    def uniforms(self, a, b, u, u_off) -> None:
+        _k.place_crossovers(self.counts[a:b], u, u_off, self.chrom_ticks, self.ub_off[a:b],
+                            self.lead, self.buf)
+
+    def boundaries(self, bnd) -> None:
+        g0, g1 = self.g0, self.g1
+        n_out = self.n_out[g0:g1]
+        _k.merge_boundaries(self.counts, bnd, self.chrom_ticks, self.start[g0:g1], self.ub_off,
+                            self.lead, self.buf, n_out)
+        off = np.zeros(g1 - g0 + 1, dtype=np.int64)
+        np.cumsum(n_out, out=off[1:])
+        sw = np.empty(int(off[-1]), dtype=np.uint32)
+        _k.compact_rows(self.buf, self.ub_off, off, sw)
+        self.buf = None
+        self.pieces.append(sw)
+
+
+class _StrandSink:
+    """Builds per-site strand bits from the draws of `draw_transmission` (site resolution)."""
+
+    def __init__(self, map: GenomeMap, n_gametes: int) -> None:
+        self.chrom_ticks = map.chrom_ticks
+        self.ticks = map.ticks
+        self.chrom_sites = map.chrom_sites
+        self.m = map.n_sites
+        self.bits = np.zeros((n_gametes, (self.m + 7) // 8), dtype=np.uint8)
+
+    def chunk(self, g0, g1, counts, per) -> None:
+        self.g0, self.g1, self.counts = g0, g1, counts
+
+    def uniforms(self, a, b, u, u_off) -> None:
+        g0 = self.g0
+        _k.site_parity_crossovers(self.counts[a:b], u, u_off, self.chrom_ticks, self.ticks,
+                                  self.chrom_sites, self.bits[g0 + a:g0 + b])
+
+    def boundaries(self, bnd) -> None:
+        g0, g1 = self.g0, self.g1
+        _k.site_strands_finish(bnd, self.chrom_sites, self.start[g0:g1], self.m,
+                               self.bits[g0:g1])
+
+
+def _check_draw(map: GenomeMap, n_gametes) -> int:
+    if map.unlinked:
+        raise ValueError("draw_transmission needs a linked map; use draw_unlinked_transmission")
+    n_gametes = int(n_gametes)
+    if n_gametes < 0:
+        raise ValueError("n_gametes must be non-negative")
+    return n_gametes
+
+
 def draw_transmission(map: GenomeMap, n_gametes: int, rng: np.random.Generator) -> Transmission:
     """Draw the recombination outcome of ``n_gametes`` independent meioses on a linked map.
 
@@ -184,42 +294,81 @@ def draw_transmission(map: GenomeMap, n_gametes: int, rng: np.random.Generator) 
 
     Random-number order: ``start`` for all gametes, then per chunk of `DRAW_CHUNK` gametes the
     crossover counts ``(chunk, C)``, the crossover uniforms, and the boundary bits ``(chunk, C-1)``.
+    The uniforms are drawn in blocks of at most `UNIFORM_BLOCK` (the same numbers as one draw),
+    so the temporary memory beyond the result is bounded.
     """
-    if map.unlinked:
-        raise ValueError("draw_transmission needs a linked map; use draw_unlinked_transmission")
-    n_gametes = int(n_gametes)
-    if n_gametes < 0:
-        raise ValueError("n_gametes must be non-negative")
-    lam = map.chrom_cm / 100.0
-    n_c = map.n_chrom
-    chrom_ticks = map.chrom_ticks
-    start = rng.integers(0, 2, size=n_gametes, dtype=np.uint8)
-    n_out = np.empty(n_gametes, dtype=np.int64)
-    pieces = []
-    for g0 in range(0, n_gametes, DRAW_CHUNK):
-        g1 = min(n_gametes, g0 + DRAW_CHUNK)
-        cg = g1 - g0
-        counts = rng.poisson(lam, size=(cg, n_c))
-        per = counts.sum(axis=1)
-        u = rng.random(int(per.sum()))
-        bnd = rng.integers(0, 2, size=(cg, n_c - 1), dtype=np.uint8)
-        u_off = np.zeros(cg, dtype=np.int64)
-        np.cumsum(per[:-1], out=u_off[1:])
-        ub = per + bnd.sum(axis=1, dtype=np.int64)
-        ub_off = np.zeros(cg, dtype=np.int64)
-        np.cumsum(ub[:-1], out=ub_off[1:])
-        buf = np.empty(int(ub.sum()), dtype=np.uint32)
-        st = start[g0:g1]
-        _k.assemble_switches(counts, u, u_off, bnd, chrom_ticks, st, ub_off, buf, n_out[g0:g1])
-        off = np.zeros(cg + 1, dtype=np.int64)
-        np.cumsum(n_out[g0:g1], out=off[1:])
-        sw = np.empty(int(off[-1]), dtype=np.uint32)
-        _k.compact_rows(buf, ub_off, off, sw)
-        pieces.append(sw)
+    n_gametes = _check_draw(map, n_gametes)
+    sink = _SwitchSink(map, n_gametes)
+    start = _draw(map, n_gametes, rng, sink)
     offsets = np.zeros(n_gametes + 1, dtype=np.int64)
-    np.cumsum(n_out, out=offsets[1:])
-    switches = np.concatenate(pieces) if pieces else np.zeros(0, dtype=np.uint32)
+    np.cumsum(sink.n_out, out=offsets[1:])
+    if len(sink.pieces) == 1:
+        switches = sink.pieces[0]
+    elif sink.pieces:
+        switches = np.concatenate(sink.pieces)
+    else:
+        switches = np.zeros(0, dtype=np.uint32)
     return Transmission(start, offsets, switches)
+
+
+def draw_site_strands(map: GenomeMap, n_gametes: int, rng: np.random.Generator
+                      ) -> UnlinkedTransmission:
+    """The strands at the sites of `draw_transmission`'s meioses, without their switch lists.
+
+    Consumes exactly the random numbers of ``draw_transmission(map, n_gametes, rng)`` and
+    returns, as strand bits, ``UnlinkedTransmission`` of its records' strands at the sites
+    (``Transmission.strand(map.ticks)``, packed): what a site-resolution `MosaicStore` keeps.
+    Memory is the bit matrix plus one block of uniforms, whatever the map's length.
+    """
+    n_gametes = _check_draw(map, n_gametes)
+    sink = _StrandSink(map, n_gametes)
+    _draw(map, n_gametes, rng, sink)
+    return UnlinkedTransmission(sink.bits)
+
+
+def strand_bits_of(t: Transmission, map: GenomeMap) -> UnlinkedTransmission:
+    """Strand bits at the sites of ``map`` of linked records ``t`` (site resolution)."""
+    bits = np.zeros((t.n_gametes, (map.n_sites + 7) // 8), dtype=np.uint8)
+    if t.n_gametes:
+        _k.transmission_strand_bits(t.start, t.offsets, t.switches, map.ticks, bits)
+    return UnlinkedTransmission(bits)
+
+
+def site_bounds(map: GenomeMap) -> np.ndarray:
+    """(M,) uint32 tick where a site-resolution segment starting at site ``x`` begins.
+
+    0 for site 0; the chromosome's start tick for the first site of a chromosome; otherwise the
+    midpoint ``ceil((ticks[x-1] + ticks[x]) / 2)`` (equal to ``ticks[x]`` for sites sharing a
+    tick, where no switch can fall). Every site lies in its own segment's span, so decoding is
+    unchanged, and each site owns the half of the interval on its side of each neighbor.
+    """
+    t = map.ticks.astype(np.int64)
+    out = np.empty(map.n_sites, dtype=np.int64)
+    out[0] = 0
+    if map.n_sites > 1:
+        out[1:] = (t[:-1] + t[1:] + 1) // 2
+        new = np.flatnonzero(map.chrom[1:] != map.chrom[:-1]) + 1
+        out[new] = map.chrom_ticks[map.chrom[new]]
+    out = out.astype(np.uint32)
+    out.setflags(write=False)
+    return out
+
+
+def site_transmission(bits: UnlinkedTransmission, map: GenomeMap) -> Transmission:
+    """The site-resolution `Transmission` of strand bits: ``start`` the strand at site 0 and a
+    switch at ``site_bounds(map)[x]`` wherever the strand changes at site ``x``."""
+    m = map.n_sites
+    g = bits.n_gametes
+    counts = np.empty(g, dtype=np.int64)
+    if g:
+        _k.strand_switch_count(bits.strand_bits, m, counts)
+    off = np.zeros(g + 1, dtype=np.int64)
+    np.cumsum(counts, out=off[1:])
+    start = np.empty(g, dtype=np.uint8)
+    sw = np.empty(int(off[-1]), dtype=np.uint32)
+    if g:
+        _k.strand_switch_fill(bits.strand_bits, m, site_bounds(map), off, start, sw)
+    return Transmission(start, off, sw)
 
 
 def draw_unlinked_transmission(n_sites: int, n_gametes: int,

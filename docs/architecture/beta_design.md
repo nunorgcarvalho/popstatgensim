@@ -282,6 +282,40 @@ site selection and yields positions within it. `genome` exports `ibd`, `IBDSegme
 `IBDSharing`. `GenomeMap.to_dict()` / `from_dict()` write a map made by `uniform`, `human_like`
 or `unlinked_sites` as that call and any other map as its arrays.
 
+**Site resolution (effectively unlinked linked maps).** A mosaic stores what happens between
+sites. On a linked map whose adjacent sites are Morgans apart (for example
+`GenomeMap.uniform(m, n_chrom=20, morgans=2.0 * m)`), every meiosis has more crossovers than
+there are sites, and the composed mosaics gain about that many segments per haplotype each
+generation, so a tick-exact store outgrows a dense genome many times over (a 20,000-site,
+16,000-person benchmark ran out of 32 GB this way). `MosaicStore` therefore takes
+`resolution="auto" | "tick" | "site"`; `"auto"`, the default, picks `"site"` when
+`mean_adjacent_recombination(map)` (Haldane's r between adjacent sites on a chromosome, 1/2
+across chromosomes, averaged over the M-1 adjacent pairs) is at least
+`SITE_RESOLUTION_THRESHOLD = 0.4`, and `"tick"` otherwise. Ordinary maps (human-like, a few
+Morgans) are far below the threshold and unaffected. At site resolution:
+
+- each record is kept as the strand copied at every site (packed bits, `M/8` bytes per gamete).
+  The draw consumes exactly the random numbers of `draw_transmission` in the same order
+  (`transmission.draw_site_strands`), so genotypes, haplotypes and `origin` are identical to a
+  tick-resolution store's;
+- each cached generation is a `(2n, M)` array of founder labels (uint16 when there are at most
+  65,536 founder haplotypes, else int32), composed and decoded per site; uncached generations
+  are rebuilt from the records as before;
+- `transmission(g)` returns the site-resolution record: `start` is the strand at site 0 and a
+  switch sits at `transmission.site_bounds(map)[x]` wherever the strand changes at site `x`;
+- `mosaics()` and the IBD queries see segments whose boundaries are those same bounds: midway
+  between adjacent sites (`ceil((t[x-1] + t[x]) / 2)`), or the chromosome's start tick for its
+  first site. IBD is exact at the sites, and IBD lengths in cM are those of the sites' midpoint
+  intervals, not of the true crossover positions.
+
+The resolution in use is `MosaicStore.resolution`; `genome_resolution(store)` (`"tick"`,
+`"site"` or `"dense"`) is recorded as `genome_resolution` in saved populations' manifests, in
+bundle and export manifests and in simmgr population records, so downstream users of IBD
+segment lengths can tell. A saved site-resolution population keeps its records as strand bits.
+Independently of resolution, `draw_transmission` draws its uniforms in blocks of at most
+`UNIFORM_BLOCK` (the same numbers as one draw), so the draw no longer holds one float64 per
+crossover of a whole chunk of gametes.
+
 ### 4.7 Individuals and pedigree (`population/individuals.py`)
 
 ```python
