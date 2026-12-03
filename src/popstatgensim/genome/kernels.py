@@ -458,3 +458,306 @@ def dense_apply_unlinked(P, pidx, strand_bits, out):
         for x in range(np.uint64(0), np.uint64(m)):
             b = (np.uint64(bits[x >> three]) >> (seven - (x & seven))) & one
             dst[x] = src1[x] if b else src0[x]
+
+
+# ---------------------------------------------------------------------------------------------
+# Drawing transmission records in blocks of gametes
+#
+# `draw_transmission` draws the uniforms of a chunk of gametes in blocks (the same numbers in
+# the same order as one big draw) before the chromosome-boundary bits, so crossovers are placed
+# first and the boundary switches merged in afterwards. Both steps give exactly the switch lists
+# of `assemble_switches`.
+# ---------------------------------------------------------------------------------------------
+
+@njit(cache=True)
+def _crossover_tick(u, lo, width):
+    """Tick of a crossover from its uniform, as in `assemble_switches`."""
+    off = np.int64(u * width)
+    if off >= width:
+        off = width - 1
+    return lo + off
+
+
+@njit(cache=True, parallel=True)
+def place_crossovers(counts, u, u_off, chrom_ticks, ub_off, lead, buf):
+    """Write each gamete's crossover ticks, sorted within each chromosome, after ``lead`` free
+    slots of its scratch space: gamete ``g`` uses ``buf[ub_off[g] + lead : ...]``.
+
+    ``counts`` (G, C), ``u`` and ``u_off`` are as in `assemble_switches` (for this block of
+    gametes only).
+    """
+    n_g = counts.shape[0]
+    n_c = counts.shape[1]
+    for g in prange(n_g):
+        w0 = ub_off[g] + lead
+        n = 0
+        ui = u_off[g]
+        for c in range(n_c):
+            lo = np.int64(chrom_ticks[c])
+            width = np.int64(chrom_ticks[c + 1]) - lo
+            first = n
+            for _ in range(counts[g, c]):
+                x = _crossover_tick(u[ui], lo, width)
+                ui += 1
+                p = n
+                while p > first and np.int64(buf[w0 + p - 1]) > x:
+                    buf[w0 + p] = buf[w0 + p - 1]
+                    p -= 1
+                buf[w0 + p] = x
+                n += 1
+
+
+@njit(cache=True, parallel=True)
+def merge_boundaries(counts, bnd, chrom_ticks, start, ub_off, lead, buf, n_out):
+    """Merge the chromosome-boundary switches into the crossovers placed by `place_crossovers`.
+
+    Coincident switches cancel in pairs and a switch at tick 0 flips ``start``, as in
+    `assemble_switches`. Gamete ``g``'s switches end up at ``buf[ub_off[g]:ub_off[g]+n_out[g]]``
+    (written in place: the ``lead >= C - 1`` free slots keep writes behind reads).
+    """
+    n_g = counts.shape[0]
+    n_c = counts.shape[1]
+    for g in prange(n_g):
+        w0 = ub_off[g]
+        r = w0 + lead
+        m = 0
+        s = start[g]
+        for c in range(n_c):
+            k = counts[g, c]
+            if c > 0 and bnd[g, c - 1] != 0:
+                k += 1
+            for i in range(k):
+                if i == 0 and c > 0 and bnd[g, c - 1] != 0:
+                    x = np.int64(chrom_ticks[c])
+                else:
+                    x = np.int64(buf[r])
+                    r += 1
+                if x == 0:
+                    s ^= 1
+                elif m > 0 and np.int64(buf[w0 + m - 1]) == x:
+                    m -= 1
+                else:
+                    buf[w0 + m] = x
+                    m += 1
+        start[g] = s
+        n_out[g] = m
+
+
+# ---------------------------------------------------------------------------------------------
+# Site resolution (MosaicStore(resolution="site")): strands per site as bits, founder labels
+#
+# Strand bits follow `UnlinkedTransmission`: row ``q`` is ``np.packbits`` (big-endian) of the
+# strand gamete ``q`` copies at each site. A label array holds, per haplotype row and site, the
+# founder haplotype id copied there; ``ident`` marks the founders' own labels (row ``h`` copies
+# founder haplotype ``h`` everywhere), which are never materialized.
+# ---------------------------------------------------------------------------------------------
+
+@njit(cache=True)
+def _flip_bit(row, j):
+    row[j >> 3] ^= np.uint8(1 << (7 - (j & 7)))
+
+
+@njit(cache=True)
+def _get_bit(row, j):
+    return (row[j >> 3] >> (7 - (j & 7))) & 1
+
+
+@njit(cache=True, parallel=True)
+def site_parity_crossovers(counts, u, u_off, chrom_ticks, ticks, chrom_sites, bits):
+    """Toggle, for every crossover, the parity bit of the first site at or after its tick.
+
+    ``counts``, ``u``, ``u_off`` as in `place_crossovers`; ``bits`` (G, ceil(M/8)) uint8 parity
+    rows of this block of gametes. A crossover after the last site touches nothing.
+    """
+    n_g = counts.shape[0]
+    n_c = counts.shape[1]
+    m = ticks.shape[0]
+    for g in prange(n_g):
+        row = bits[g]
+        ui = u_off[g]
+        for c in range(n_c):
+            lo = np.int64(chrom_ticks[c])
+            width = np.int64(chrom_ticks[c + 1]) - lo
+            a = chrom_sites[c]
+            b = chrom_sites[c + 1]
+            for _ in range(counts[g, c]):
+                x = _crossover_tick(u[ui], lo, width)
+                ui += 1
+                j = _lower_bound(ticks, a, b, x)
+                if j < m:
+                    _flip_bit(row, j)
+
+
+@njit(cache=True, parallel=True)
+def site_strands_finish(bnd, chrom_sites, start, m, bits):
+    """Add the chromosome-boundary switches to the parity rows, then turn parity into strands.
+
+    The boundary switch of chromosome ``c`` toggles its first site's parity (the first site at
+    or after the boundary tick); the strand at site ``x`` is ``start`` xor the parities of sites
+    ``0..x``. Rows are overwritten with the strand bits (padding bits stay 0).
+    """
+    n_g = bits.shape[0]
+    n_c1 = bnd.shape[1]
+    for g in prange(n_g):
+        row = bits[g]
+        for c in range(n_c1):
+            if bnd[g, c] != 0:
+                j = chrom_sites[c + 1]
+                if j < m:
+                    _flip_bit(row, j)
+        s = np.uint8(start[g])
+        for x in range(m):
+            s ^= _get_bit(row, x)
+            cur = _get_bit(row, x)
+            if cur != s:
+                _flip_bit(row, x)
+
+
+@njit(cache=True, parallel=True)
+def transmission_strand_bits(start, t_off, sw, ticks, bits):
+    """Strand bits at the sites (``ticks``, non-decreasing) of linked transmission records."""
+    m = ticks.shape[0]
+    for q in prange(start.shape[0]):
+        row = bits[q]
+        s = start[q]
+        e = t_off[q]
+        e1 = t_off[q + 1]
+        for x in range(m):
+            t = np.int64(ticks[x])
+            while e < e1 and np.int64(sw[e]) <= t:
+                s ^= 1
+                e += 1
+            if s:
+                _flip_bit(row, x)
+
+
+@njit(cache=True, parallel=True)
+def strand_switch_count(bits, m, counts):
+    """Number of sites ``x >= 1`` whose strand differs from site ``x - 1``, per row."""
+    for q in prange(bits.shape[0]):
+        row = bits[q]
+        n = 0
+        prev = _get_bit(row, 0)
+        for x in range(1, m):
+            b = _get_bit(row, x)
+            if b != prev:
+                n += 1
+            prev = b
+        counts[q] = n
+
+
+@njit(cache=True, parallel=True)
+def strand_switch_fill(bits, m, bound, off, start, sw):
+    """Site-resolution switches: a switch at ``bound[x]`` where the strand changes at site ``x``."""
+    for q in prange(bits.shape[0]):
+        row = bits[q]
+        prev = _get_bit(row, 0)
+        start[q] = prev
+        w = off[q]
+        for x in range(1, m):
+            b = _get_bit(row, x)
+            if b != prev:
+                sw[w] = bound[x]
+                w += 1
+            prev = b
+
+
+@njit(cache=True, parallel=True)
+def compose_labels(P, ident, pidx, bits, out):
+    """Founder labels of gametes: gamete ``q`` copies, at site ``x``, row ``2 * pidx[q] + b`` of
+    ``P`` (``b`` its strand bit at ``x``), or that row's own id when ``ident``."""
+    m = out.shape[1]
+    for q in prange(pidx.shape[0]):
+        row = bits[q]
+        dst = out[q]
+        h = 2 * pidx[q]
+        if ident:
+            for x in range(m):
+                dst[x] = h + _get_bit(row, x)
+        else:
+            src0 = P[h]
+            src1 = P[h + 1]
+            for x in range(m):
+                dst[x] = src1[x] if _get_bit(row, x) else src0[x]
+
+
+@njit(cache=True, parallel=True)
+def labels_segment_count(L, ident, rows, counts):
+    """Segments of the minimal site-resolution mosaic of label rows ``rows``."""
+    m = L.shape[1]
+    for i in prange(rows.shape[0]):
+        if ident:
+            counts[i] = 1
+            continue
+        src = L[rows[i]]
+        n = 1
+        for x in range(1, m):
+            if src[x] != src[x - 1]:
+                n += 1
+        counts[i] = n
+
+
+@njit(cache=True, parallel=True)
+def labels_segment_fill(L, ident, rows, bound, off, left, founder):
+    """Fill the mosaic of `labels_segment_count`: a segment starts at ``bound[x]`` wherever the
+    label changes at site ``x`` (the first one at tick 0)."""
+    m = L.shape[1]
+    for i in prange(rows.shape[0]):
+        w = off[i]
+        left[w] = 0
+        if ident:
+            founder[w] = rows[i]
+            continue
+        src = L[rows[i]]
+        founder[w] = src[0]
+        for x in range(1, m):
+            if src[x] != src[x - 1]:
+                w += 1
+                left[w] = bound[x]
+                founder[w] = src[x]
+
+
+@njit(cache=True, parallel=True)
+def decode_labels_haplotypes(L, ident, hap_rows, out_rows, cols, F, f_col0, row_of, out,
+                             out_col0):
+    """Alleles of label rows at block sites ``cols`` (indices into the label columns).
+
+    Founder alleles as in `decode_haplotypes`: block site ``j`` of founder haplotype ``f`` is
+    ``F[row_of[f], f_col0 + j]``. ``out`` is (N, 2, *) uint8, written at ``out_col0 + j``.
+    """
+    w = cols.shape[0]
+    for i in prange(hap_rows.shape[0]):
+        r = out_rows[i]
+        for k in range(2):
+            h = hap_rows[i, k]
+            dst = out[r, k]
+            for j in range(w):
+                f = h if ident else np.int64(L[h, cols[j]])
+                dst[out_col0 + j] = F[row_of[f], f_col0 + j]
+
+
+@njit(cache=True, parallel=True)
+def decode_labels_dosage(L, ident, hap_rows, out_rows, cols, F, f_col0, row_of, out, out_col0):
+    """As `decode_labels_haplotypes`, but writes the dosage: ``out`` is (N, *) uint8."""
+    w = cols.shape[0]
+    for i in prange(hap_rows.shape[0]):
+        dst = out[out_rows[i]]
+        h0 = hap_rows[i, 0]
+        h1 = hap_rows[i, 1]
+        for j in range(w):
+            f0 = h0 if ident else np.int64(L[h0, cols[j]])
+            f1 = h1 if ident else np.int64(L[h1, cols[j]])
+            dst[out_col0 + j] = F[row_of[f0], f_col0 + j] + F[row_of[f1], f_col0 + j]
+
+
+@njit(cache=True, parallel=True)
+def decode_labels_origin(L, ident, hap_rows, out_rows, cols, out, out_col0):
+    """Founder haplotype ids of label rows at block sites ``cols``: ``out`` is (N, 2, *) int32."""
+    w = cols.shape[0]
+    for i in prange(hap_rows.shape[0]):
+        r = out_rows[i]
+        for k in range(2):
+            h = hap_rows[i, k]
+            dst = out[r, k]
+            for j in range(w):
+                dst[out_col0 + j] = h if ident else L[h, cols[j]]
