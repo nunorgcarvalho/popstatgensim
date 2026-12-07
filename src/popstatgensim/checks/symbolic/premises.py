@@ -23,7 +23,7 @@ a check reports which ones it used without a citation. Every other kind (``struc
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Iterable, Mapping, Sequence
 
 import sympy as sp
@@ -190,7 +190,8 @@ class Registry:
                 independent: Sequence[tuple[Sequence[Sequence[str]], str]] = (),
                 statement: str = "", note: str = "") -> Premise:
         """Register a premise from equations (oriented left to right), supports
-        (``{"G_allele": (0, 1)}``) and independences (``[([["delta"], ["B_info"]], "variants")]``)."""
+        (``{"G_allele": (0, 1)}``) and independences
+        (``[([["delta"], ["B_info"]], "variants")]``)."""
         return self.add(Premise(
             id=id, kind=kind,
             rules=tuple(self.rule(l, r) for l, r in equations),

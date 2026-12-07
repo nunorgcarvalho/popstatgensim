@@ -25,8 +25,8 @@ Definitions (``:=``) in a chain are premises, not steps: they are listed, not ch
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
-from typing import Iterable, Sequence
+from dataclasses import dataclass
+from typing import Any, Callable, Iterable, Sequence
 
 import sympy as sp
 
@@ -42,6 +42,10 @@ CHECKED_RELATIONS = ("=", "≡")
 DEFINING_RELATIONS = (":=",)
 _RELATION_NAMES = {"=": "=", ":=": ":=", "approx": "≈", "≈": "≈", "<": "<", "<=": "≤",
                    ">": ">", ">=": "≥", "!=": "≠", "->": "→"}
+
+
+def _text(x: sp.Basic | None) -> str | None:
+    return None if x is None else str(x)
 
 
 @dataclass(frozen=True)
@@ -136,10 +140,24 @@ class StepResult:
     def ok(self) -> bool:
         return self.status == "verified"
 
-    def residual_latex(self, printer=None) -> str:
-        if self.residual is None:
-            return ""
-        return printer(self.residual) if printer is not None else sp.latex(self.residual)
+    def to_dict(self, latex: Callable[[sp.Basic], str] | None = None) -> dict[str, Any]:
+        """A JSON-ready record of the result; ``latex`` (e.g. ``Vocabulary.latex``) adds the
+        LaTeX of the sides and the residual."""
+        s = self.step
+        out: dict[str, Any] = {
+            "id": s.id, "status": self.status, "reason": self.reason,
+            "relation": s.relation, "cites": list(s.cites), "tex": s.tex,
+            "lhs": _text(s.lhs), "rhs": _text(s.rhs), "residual": _text(self.residual),
+            "residual_unfolded": _text(self.residual_unfolded),
+            "unresolved": [str(u) for u in self.unresolved],
+            "used": list(self.used), "implicit": list(self.implicit),
+            "unused": list(self.unused), "missing": list(self.missing),
+            "counterexample": self.counterexample,
+        }
+        if latex is not None:
+            for key, value in (("lhs", s.lhs), ("rhs", s.rhs), ("residual", self.residual)):
+                out[f"{key}_latex"] = latex(value) if value is not None else None
+        return out
 
     def summary(self, show_unused: bool = True) -> str:
         """A short readable report: verdict, the step, and what it rests on or why it fails."""
@@ -206,6 +224,14 @@ class DisplayResult:
             if unused:
                 out[n] = unused
         return out
+
+    def to_dict(self, latex: Callable[[sp.Basic], str] | None = None) -> dict[str, Any]:
+        return {"id": self.display.id, "status": self.status,
+                "via": list(self.display.via),
+                "definitions": [{"id": i, "lhs": str(l), "rhs": str(r)}
+                                for i, l, r in self.definitions],
+                "unused_via": {str(k): list(v) for k, v in self.unused_via.items()},
+                "steps": [r.to_dict(latex) for r in self.steps]}
 
     def summary(self) -> str:
         n = len(self.steps)

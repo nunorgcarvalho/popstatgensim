@@ -4,7 +4,7 @@ An *identity* item of the psgw markup follows by algebra from the items it depen
 (``\\dependson{...}``; per line of a display, ``\\via{...}``). This subpackage confirms such a
 step symbolically: it rewrites ``lhs - rhs`` with the premises the step cites (definitions,
 structural equations, moment facts, supports, independences) and reports ``verified``,
-``failed`` (with the residual) or ``not_checkable``. See ``docs/symbolic_checks.md``.
+``failed`` (with the residual) or ``not_checkable``. See ``docs/architecture/symbolic_checks.md``.
 
 Install with ``pip install popstatgensim[symbolic]``.
 """

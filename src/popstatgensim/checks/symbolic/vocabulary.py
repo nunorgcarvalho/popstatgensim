@@ -21,6 +21,7 @@ from typing import Iterable, Mapping
 
 import sympy as sp
 from sympy.core.function import AppliedUndef
+from sympy.printing.latex import LatexPrinter
 
 from .operators import MOMENTS, OVERS
 
@@ -179,6 +180,10 @@ class Vocabulary:
 
     # -- reading expressions ----------------------------------------------------------------
 
+    def latex(self, expr: sp.Basic) -> str:
+        """``expr`` in the document's notation, using the families' ``latex`` templates."""
+        return _DocumentPrinter(self).doprint(expr)
+
     def family_of(self, atom: sp.Basic) -> Family | None:
         """The family of an ``Indexed``, a family ``Symbol`` or a function application."""
         if isinstance(atom, sp.Indexed):
@@ -243,3 +248,31 @@ class Vocabulary:
 
         walk(expr)
         return out
+
+
+class _DocumentPrinter(LatexPrinter):
+    """SymPy's LaTeX printer with the families' templates for indexed symbols and functions."""
+
+    def __init__(self, vocab: Vocabulary):
+        super().__init__()
+        self.vocab = vocab
+
+    def _print_Indexed(self, expr):
+        fam = self.vocab.family_of(expr)
+        if fam is None or fam.latex is None:
+            return super()._print_Indexed(expr)
+        return fam.latex % {letter: self._print(v) for letter, v in zip(fam.letters,
+                                                                       expr.indices)}
+
+    def _print_Symbol(self, expr, style="plain"):
+        fam = self.vocab.family_of(expr)
+        if fam is not None and fam.latex is not None:
+            return fam.latex
+        return super()._print_Symbol(expr, style)
+
+    def _print_Function(self, expr, exp=None):
+        fam = self.vocab.family_of(expr)
+        if fam is None or fam.latex is None:
+            return super()._print_Function(expr, exp)
+        out = fam.latex % {str(n): self._print(a) for n, a in enumerate(expr.args)}
+        return out if exp is None else r"\left(%s\right)^{%s}" % (out, exp)

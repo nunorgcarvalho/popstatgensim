@@ -3,7 +3,8 @@
 Until the psgw extractor exists, the premises and steps are written here in SymPy, keyed by the
 document's ids: equation labels (``eq:allele-freq``), box ids (``Biallelic``) and the claim ids
 of the categorized rewrite (``genotype-mean``). Ids marked *provisional* below have no name in
-the document yet; the user-facing psgw session settles them (see ``docs/symbolic_checks.md``).
+the document yet; the user-facing psgw session settles them (see
+``docs/architecture/symbolic_checks.md``).
 
 Run ``python -m popstatgensim.checks.symbolic.relative_covariance`` to print the report.
 """

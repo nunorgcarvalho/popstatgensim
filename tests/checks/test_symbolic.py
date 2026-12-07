@@ -9,13 +9,12 @@ import pytest
 sp = pytest.importorskip("sympy")
 
 from popstatgensim.checks.symbolic import (E, INDIVIDUALS, VARIANTS, Checker, Cov, Display,
-                                           Family, Line, Registry, Step, Var, Vocabulary)
+                                           Family, Line, Registry, Step, Var)
 from popstatgensim.checks.symbolic import relative_covariance as rc
 from popstatgensim.checks.symbolic.adapter import (AdapterError, ExprReader,
                                                    items_from_extractor, latex_reader,
                                                    strip_markup)
-from popstatgensim.checks.symbolic.normal import (Normalizer, RewriteLimit, numeric_probe,
-                                                  simplify_residual)
+from popstatgensim.checks.symbolic.normal import Normalizer, numeric_probe, simplify_residual
 from popstatgensim.checks.core import expr as X
 
 FIXTURES = Path(__file__).parent / "fixtures"
@@ -377,7 +376,8 @@ EXTRACTED = [
     {"id": "centered-mean", "follows": "identity", "dependson": ["eq:centered", "eq:allele-freq"],
      "tex": r"\E[x_{ik}^{(u)}] = \E[x_{ik}] = 0"},
     {"id": "standardized-allele-var", "follows": "identity",
-     "dependson": ["eq:standardized", "centered-var"], "tex": r"\Var[\tilde{x}_{ik}^{(u)}] = \tfrac12"},
+     "dependson": ["eq:standardized", "centered-var"],
+     "tex": r"\Var[\tilde{x}_{ik}^{(u)}] = \tfrac12"},
     {"id": "eq:genetic-value", "follows": "identity", "lines": [
         {"tex": r"g_i \;=\; f_g(\Ginfo_i) - \E\big[f_g(\Ginfo_i)\big] \;&=\; \sum_{k=1}^{M} "
                 r"\beta_k \big(G_{ik} - 2p_k\big) \via{eq:additive-pheno-g, Additivity, "
@@ -409,9 +409,31 @@ def test_document_latex_checks_through_the_front_end(parse, checker):
 
 
 def test_extracted_and_hand_encoded_steps_agree(parse, V):
-    (item,) = items_from_extractor([EXTRACTED[1]], parse)
-    hand = next(it for it in rc.worked_items(V) if it.id == "allele-var")
-    assert (item.lhs, item.rhs, item.cites) == (hand.lhs, hand.rhs, hand.cites)
+    hand = {it.id: it for it in rc.worked_items(V)}
+    for item in items_from_extractor(EXTRACTED[:4], parse):
+        h = hand[item.id]
+        if isinstance(item, Step):
+            assert (item.lhs, item.rhs, item.cites) == (h.lhs, h.rhs, h.cites)
+        else:
+            assert item.start == h.start and item.via == h.via
+            assert [r for _, r in item.lines[0].relations] == \
+                [r for _, r in h.lines[0].relations]
+    extracted = items_from_extractor([EXTRACTED[4]], parse)[0]
+    for got, want in zip(extracted.lines[1:], hand["eq:genetic-value"].lines[1:]):
+        assert got.relations == want.relations and got.via == want.via
+
+
+def test_results_render_as_json_and_in_the_documents_notation(checker, V, demos):
+    import json
+    item = next(it for it in rc.worked_items(V) if it.id == "eq:genetic-value")
+    record = checker.check(item).to_dict(V.latex)
+    json.dumps(record)
+    assert record["status"] == "verified" and len(record["steps"]) == 4
+    assert r"\tilde{\beta}_{k}" in record["steps"][-1]["rhs_latex"]
+    bad = demos["demo:var-genotype"].to_dict(V.latex)
+    assert bad["status"] == "failed"
+    assert r"G^{(m)}_{ik} G^{(p)}_{ik}" in bad["residual_latex"]
+    assert V.latex(V.obj("f_beta")(V("B_info", "k"))) == r"f^{y}_{\beta}(\mathcal{B}_{k})"
 
 
 def test_extractor_items_need_a_left_side_and_continuations(parse):
