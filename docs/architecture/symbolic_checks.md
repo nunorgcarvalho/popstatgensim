@@ -1,9 +1,11 @@
-# Symbolic checks of identity steps (first version)
+# Symbolic checks of identity steps
 
-Status: design and prototype of 2026-12-07, branch `symbolic-checks` (off `integration`).
-Code: `src/popstatgensim/checks/symbolic/`. Tests: `tests/checks/test_symbolic.py`.
+Status: prototype of 2026-12-07, branch `symbolic-checks` (off `integration`). Round 2 (same
+day) adopts the psgw markup settled with the user and the user's rulings (section 1.1).
+Code: `src/popstatgensim/checks/symbolic/`. Tests: `tests/checks/test_symbolic.py` (hand-encoded
+steps) and `tests/checks/test_symbolic_markup.py` (the markup, through extractor-shaped items).
 Run `python -m popstatgensim.checks.symbolic.relative_covariance` for a printed report of the
-worked cases and the failure demos.
+worked cases, the failure demos and the warning demos.
 
 ## 1. Purpose
 
@@ -19,11 +21,38 @@ What it is for:
 - confirming identity steps, so their measured checks can be dropped;
 - catching wrong algebra and under-justified steps (a `\via` that omits something the step
   needs) with a readable residual;
-- later, detecting restated assumptions (an item that follows from earlier ones; section 8).
+- flagging over-citation ("cited but not needed"), the first signal of a restated assumption;
+- checking items marked as restating earlier ones (section 8).
 
-The markup names (`\via`, `\dependson`, `\claim`, `\identity`) and the extractor's JSON are not
-final; the user-facing psgw session is designing them. The input layer is therefore a thin
-adapter (section 7), and the worked cases are hand-encoded.
+### 1.1 The settled markup and the user's rulings (2026-12-07)
+
+The psgw session settled the markup with the user (psgw `tex/config.sty`):
+
+- inline terms `\term{...}`, `\term*{...}`, `\term[id]{...}`;
+- a hidden `\definition{<id>}{def, symbol, forms, kind, domain, aliases, related}` per defined
+  term;
+- a hidden `\claim{<id or label>}{category, dependson, follows, approximate, over, pairs, domain,
+  independent, restates, note}` per typed item (`follows = identity`; `over` is `individuals`,
+  `variants` or `draws`);
+- `\stmt{<id>}{$...$}` marks an inline typed formula; `\via{...}` closes each display line
+  (hidden); `\revokes{...}` (hidden); `\boxref{Id}` cites a box;
+- boxes keep their names, with an optional category: `\begin{assumption}[S-eq]{Id}{Name}`
+  (likewise `approximation`; starred versions for restated items).
+
+The user's rulings, and what the checker does with them:
+
+1. **`\dependson` need not list definitions** (for now). Definitions are always available to a
+   check and reported when used without a citation (section 3.3).
+2. **"Cited but not needed" warns.** A step that verifies but cites ids it did not need gets a
+   warning naming them (section 4).
+3. **`support` merges into `domain`**, written in LaTeX set notation (`domain = {\{0,1\}}`) on
+   the `\definition` introducing a variable or on the box stating it (Biallelic). The checker
+   reads `domain` and parses the set (section 3.3).
+4. **The `.tex` stays as written; the checker parses function applications** `f_x(...)` itself
+   (section 7.1).
+
+The extractor (psgw `scripts/extract_items.py`) and its JSON do not exist yet, so the JSON key
+names live in one module only, `adapter.py` (section 7).
 
 ## 2. Where it sits
 
@@ -37,10 +66,11 @@ psgs imports it. The tests skip without SymPy.
 |---|---|
 | `operators.py` | `E`, `Var`, `Cov`: unevaluated moment nodes with an averaging context |
 | `vocabulary.py` | `Family`, `Vocabulary`: the document's symbols, indices and literals |
-| `premises.py` | `Rule`, `Support`, `Independence`, `Premise`, `Registry` (premises by document id) |
+| `domains.py` | `Domain`: a variable's domain, parsed from LaTeX set notation |
+| `premises.py` | `Rule`, `Independence`, `Premise`, `Registry` (premises by document id) |
 | `normal.py` | the normalizer, residual simplification, the numeric spot check |
 | `steps.py` | `Step`, `Line`, `Display`, the `Checker` and its results |
-| `adapter.py` | expression trees and extractor items to steps (the thin input layer) |
+| `adapter.py` | the input layer: LaTeX (with function applications) and extractor items to steps and premises |
 | `relative_covariance.py` | the hand-encoded premises and steps of Sections 1.1 to 1.2.2 |
 
 ## 3. Representation
@@ -52,21 +82,23 @@ A **family** is one symbol of the notation with its index slots: `G^{(u)}_{ik}` 
 shared symbol vocabulary (the `id` of each entry of the LaTeX front end's symbol table), so a tree
 parsed from the document's LaTeX lands on the same SymPy objects as a hand-encoded step. A family
 becomes a SymPy `IndexedBase` (or a `Symbol` when it has no indices, or a `Function` for the
-document's unknown maps `f_g`, `f_\beta`, `f^{(k)}_g`). Index letters are plain symbols; index
+document's unknown maps `f_g`, `f_\beta`, `f^{(k)}_g`; a function family may have leading index
+slots, as `f^{(k)}_g` has the site, and lists the LaTeX `heads` it is written with). Index letters are plain symbols; index
 literals (`m`, `p` for the parents of origin) are their own symbols, distinct from the allele
 frequency `p_k` although both print as `p`.
 
 A family also records the **averaging contexts** in which it is random. The document averages
-over different things in different places: `\E[G_{ik}]` averages over individuals, while
-moments of effect sizes average over variants (the hidden `over = variants` key of the rewrite).
+over different things in different places: `\E[G_{ik}]` averages over individuals, moments of
+effect sizes average over variants, and some statements average over draws (the hidden `over` key
+of a `\claim`: `individuals`, the default, `variants` or `draws`).
 `\beta_k` is a constant for an expectation over individuals and random for one over variants.
-Facts about a family (its support, moments, independence) are **not** declared with it; they
+Facts about a family (its domain, moments, independence) are **not** declared with it; they
 come from the premises a step cites, so a check shows what it rests on.
 
 ### 3.2 Moments
 
 `E(x, over)`, `Var(x, over)` and `Cov(x, y, over)` are unevaluated SymPy functions whose last
-argument is the context (`individuals` or `variants`). They print as `E[...]`, or
+argument is the context (`individuals`, `variants` or `draws`). They print as `E[...]`, or
 `E_variants[...]` outside the default context.
 
 ### 3.3 Premises
@@ -86,17 +118,21 @@ The `Registry` maps document ids (equation labels, box ids, claim ids, definitio
   | `eq:allele-freq` (assumption, a moment fact) | $\mathrm{E}[G^{(u)}_{ik}] \to p_k$ |
   | `genotype-mean` (a result) | $\mathrm{E}[G_{ik}] \to 2 p_k$ |
 
-- **Supports**: a family takes values in a finite set, so its powers reduce modulo the set's
-  polynomial. `Biallelic` gives $(G^{(u)}_{ik})^n = G^{(u)}_{ik}$; the definition of
-  $\delta_k \in \{-1, 1\}$ gives $\delta_k^2 = 1$.
+- **Domains**: the set a family takes values in, as the document writes it in LaTeX
+  (`domains.parse_domain` reads `\{0, 1\}`, `\{-1, 1\}`, intervals such as `(0, 1)` and
+  `[0, \infty)`, `\mathbb{R}`, `\R`, `\mathbb{R}_{>0}`, `\mathbb{Z}_{>0}`; anything else is kept
+  as `unknown` and does nothing). A **finite** domain reduces powers modulo the set's polynomial:
+  `Biallelic` ($G^{(u)}_{ik} \in \{0, 1\}$) gives $(G^{(u)}_{ik})^n = G^{(u)}_{ik}$, and the
+  definition of $\delta_k \in \{-1, 1\}$ gives $\delta_k^2 = 1$. Every domain tells the numeric
+  spot check where to draw synthetic values. This replaces round 1's separate `support`.
 - **Independences**: groups of families mutually independent in a context, so that an
   expectation of a product of functions of different groups factors. The new $\delta_k$
   assumption gives $\delta_k \perp \mathcal{B}_k$ over variants.
 
 Each premise has a **kind**: `definition`, `structural`, `assumption` or `result`.
 Definitions are always available, cited or not, because every item uses the definitions of the
-symbols it contains (in the rewrite, an edge to a definition is a "uses" edge and needs no
-`\dependson`); a check lists the definitions it used without a citation. Every other kind is
+symbols it contains (the user's ruling 1: `\dependson` need not list them); a check lists the
+definitions it used without a citation. Every other kind is
 used only when cited. Results are identities registered as premises so later steps can cite
 them (the first line of `eq:genetic-value` cites `genotype-mean`).
 
@@ -106,7 +142,9 @@ The measured checks test the weak form; the symbolic check shows what follows fr
 
 ### 3.4 Steps and displays
 
-A `Step` is `lhs REL rhs` with the ids it cites. A `Display` is a multi-line chain: its first
+A `Step` is `lhs REL rhs` with the ids it cites, and two flags from the `\claim`: `approximate`
+(the step is `not_checkable`, whatever its relation) and `restates` (the ids it restates, which
+count as citations: a restated item must follow from what it restates). A `Display` is a multi-line chain: its first
 side, then per line the relations that line introduces and its `\via` ids. Each relation becomes
 a step citing its own line's ids (a line such as `g_i = A &= B \via{...}` holds two relations,
 both covered by its `\via`); the display's dependencies are the union of its lines'. A `:=` in a
@@ -147,8 +185,20 @@ numeric spot check below.
 
 **Results.** Each `StepResult` also lists the cited ids it used (in the step's own words,
 aliases as cited), the definitions it used without a citation, the cited ids it did not need, and
-cited ids the registry does not encode. A display reports, per line, the `\via` ids no step of
-that line needed.
+cited ids the registry does not encode.
+
+**Warnings** (the user's ruling 2). A result carries two kinds of warning, whatever its verdict:
+
+- `cited but not needed: <id>`: over-citation. For a standalone step, an id of its citations no
+  rewrite used. For a display, judged **per line**: a `\via` id that no relation of its line
+  needed (a line such as `g_i = A &= B \via{...}` holds two relations, and an id needed by either
+  is needed). A restated item whose restated ids all go unused is the signal section 8 is after.
+- `cited but not encoded: <id>`: the registry has no premise of that id, so the check could not
+  use it. A failure with such a citation is `not_checkable`, not `failed`.
+
+Results serialize with `to_dict()` (keys `status`, `residual`, `used`, `implicit`, `unused`,
+`missing`, `restates`, `warnings`, ...; LaTeX in the document's notation on request) and print
+with `summary()`.
 
 ### Verdicts
 
@@ -156,7 +206,7 @@ that line needed.
 |---|---|
 | `verified` | the residual is exactly zero |
 | `failed` | the residual is not zero. It comes with the residual, the moments in it that no premise determines (the step needs a premise it does not cite, or does not follow), and, when it can be evaluated, a synthetic point where it is nonzero |
-| `not_checkable` | a relation outside algebra (`≈`, `<`, `≤`, a limit); a side the input layer could not read; a residual SymPy could not reduce although it vanishes at random points; a rewriting that did not terminate; or a nonzero residual from a step that cites ids the registry does not encode |
+| `not_checkable` | a claim marked `approximate`; a relation outside algebra (`≈`, `<`, `≤`, a limit); a claim with no formula to check (a restated box stated in words); a side the input layer could not read; a residual SymPy could not reduce although it vanishes at random points; a rewriting that did not terminate; or a nonzero residual from a step that cites ids the registry does not encode |
 
 The residual shown is the more compact of two normal forms: with every definition unfolded, and
 with only the cited premises (which keeps defined symbols folded: $\sum_k (1 -
@@ -176,13 +226,19 @@ All verify. Ids in *italics* are provisional (no name in the document yet; liste
 | `eq:centered-genotype`: $x^{(m)}_{ik} + x^{(p)}_{ik} = G_{ik} - 2p_k$ | `eq:centered-allele`, `eq:genotype` | |
 | *`centered-var`*: $\mathrm{Var}[x^{(u)}_{ik}] = p_k q_k$ | `eq:centered-allele`, *`allele-var`* | *`def:q`* |
 | *`standardized-allele-var`*: $\mathrm{Var}[\tilde x^{(u)}_{ik}] = \tfrac12$ | `eq:standardized`, *`centered-var`* | *`def:q`* |
-| `eq:genetic-value`, line 1 (two relations) | `eq:additive-pheno-g`, `Additivity`, `Linearity`, `genotype-mean` | `eq:genotype` |
+| `eq:genetic-value`, line 1 (two relations; function applications) | `eq:additive-pheno-g`, `Additivity`, `Linearity`, `genotype-mean` | `eq:genotype` |
 | `eq:genetic-value`, line 2 | `eq:centered-genotype` | `eq:centered-allele`, `eq:genotype` |
 | `eq:genetic-value`, line 3 | `eq:standardized`, `eq:standardized-effect` | *`def:q`*, `eq:centered-allele`, `eq:centered-genotype` |
 | `Effects-first-moment-zero`: $\mathrm{E}[\beta_k] = 0$ over variants | *`Effects-sign`*, `eq:effect-size-function` | |
 | *`effect-size-square`*: $\beta_k^2 = f^y_\beta(\mathcal{B}_k)$ | `eq:effect-size-function` | *`def:delta`* |
 
-The `\via` lists of `eq:genetic-value` are the handoff's (notes, section 4); each is needed.
+The `\via` lists of `eq:genetic-value` are the handoff's (notes, section 4); each is needed, so
+no line warns.
+
+Round 2 reaches the same verdicts **from the markup alone**: `test_symbolic_markup.py` writes
+Sections 1.1 to 1.2.2 as extractor-shaped `\definition` and `\claim` items (LaTeX only, no
+hand-built SymPy), builds the registry with `premises_from_extractor` (no warnings), and checks
+every identity, line 1 of `eq:genetic-value` included.
 
 ## 6. Failure demos
 
@@ -194,48 +250,92 @@ The `\via` lists of `eq:genetic-value` are the handoff's (notes, section 4); eac
 | $\mathrm{Var}[G^{(u)}_{ik}] = p_k q_k$ without citing `Biallelic` | `failed`, residual $\mathrm{E}[(G^{(u)}_{ik})^2] - p_k$; unresolved $\mathrm{E}[(G^{(u)}_{ik})^2]$ |
 | $\mathrm{Var}[x_{ik}] \approx 2p_kq_k$ (`eq:var-x`) | `not_checkable`: an approximation |
 
+Warning demos (`relative_covariance.warning_demos`): $\mathrm{E}[G_{ik}] = 2p_k$ citing
+`Biallelic` as well verifies with `cited but not needed: Biallelic`; citing an id the registry
+lacks verifies with `cited but not encoded`.
+
 ## 7. Input layer
 
-**Now:** steps and premises are hand-encoded in `relative_covariance.py`, keyed by document ids.
+The worked cases are still hand-encoded in `relative_covariance.py` (they pin the expected
+answers). The input layer, `adapter.py`, reads the same items from the document's LaTeX, through
+the shapes the psgw extractor will emit. Only `adapter.py` knows the JSON key names; when the
+extractor settles, only it changes.
 
-**Expression trees.** `adapter.ExprReader` converts a `checks.core.expr` tree to SymPy over the
-vocabulary, so the existing LaTeX front end (`checks.core.latex`) can feed the checker the
-document's own LaTeX. With the fixture symbol table (`tests/checks/fixtures/psgw_symbols.yaml`),
-the inline claims of Section 1.2.1 and lines 2 and 3 of `eq:genetic-value` parse from their
-`.tex` text and verify, and agree with the hand-encoded steps. Line 1 is `not_checkable`: the
-LaTeX subset has no function applications, so `f_g(\Ginfo_i)` does not parse (section 10).
-Anything the reader does not support (conditional moments, sums excluding a term, index
-expressions such as `m(i)`, `corr`) makes the step `not_checkable` with the reason.
+### 7.1 LaTeX, with function applications
 
-**Extractor items.** `adapter.items_from_extractor` reads a provisional item shape. Only this
-function knows the JSON keys; when the extractor settles, only it changes.
+`adapter.LatexReader` turns the document's LaTeX into SymPy. It uses the existing LaTeX front end
+(`checks.core.latex`, with its symbol and macro tables) for everything except **function
+applications**, which the front end's subset does not include (the user's ruling 4: the `.tex`
+stays as written). Per side of a chain, after macro expansion:
+
+1. each application of a function family is found by the family's `heads` (`f_g`, `f_g^{(k)}`,
+   `\fbeta`), with its leading index slots read from the head's scripts;
+2. its arguments are split at top-level commas and parsed recursively, so nested applications and
+   any expression the front end reads are allowed;
+3. the application is replaced by a placeholder symbol that the front end parses like any other
+   symbol, carrying the application's index letters (so `\sum_k` binds them), and mapped back
+   to the SymPy application afterwards.
+
+A side with no function head is parsed directly, so `\beta_k (G_{ik} - 2p_k)` stays a product.
+`\via{}`, `\label{}` and `&` are stripped first. Anything the reader does not support
+(conditional moments, sums excluding a term, index expressions such as `m(i)`, `corr`, a symbol
+missing from the table) makes the step `not_checkable` with the reason.
+
+### 7.2 Items to steps
+
+`items_from_extractor` selects the claims to check: those with `follows = identity`, and those
+with `restates` (section 8). Provisional shapes (one element of the extractor's JSON list):
 
 ```json
-{"id": "genotype-mean", "follows": "identity",
- "dependson": ["eq:genotype", "eq:allele-freq"], "over": "individuals",
- "tex": "\\E[G_{ik}] = 2 p_k"}
-{"id": "eq:genetic-value", "follows": "identity",
- "lines": [{"tex": "g_i = ... &= \\sum_{k=1}^{M} \\beta_k (G_{ik} - 2p_k)",
+{"type": "claim", "id": "genotype-mean", "follows": "identity",
+ "dependson": ["eq:genotype", "eq:allele-freq"], "tex": "\\E[G_{ik}] = 2 p_k"}
+{"type": "claim", "id": "eq:genetic-value", "follows": "identity",
+ "lines": [{"tex": "g_i = f_g(\\Ginfo_i) - \\E[f_g(\\Ginfo_i)] &= \\sum_{k=1}^{M} \\beta_k (G_{ik} - 2p_k)",
             "via": ["eq:additive-pheno-g", "Additivity", "Linearity", "genotype-mean"]},
            {"tex": "&= \\sum_{k=1}^{M} \\beta_k x_{ik}", "via": ["eq:centered-genotype"]}]}
 ```
 
-A display line after the first starts with its relation; `\via{...}`, `\label{...}` and `&`
-are stripped. Items whose `follows` is not `identity` are skipped.
+`over` defaults to `individuals`. `approximate` and `restates` pass through to the step.
+`dependson`, `restates` and `aliases` may be lists or comma-separated strings. `tex` may be a
+list, for a display holding several equations side by side (ids get `#1`, `#2`, ...). A display
+line after the first starts with its relation; an inline claim cites its `dependson`.
 
-**Premises from the document (next step).** The registry is the part that still needs hand
-work. Most of it can come from the `.tex` itself: definitions (`:=`) and structural equations
-are oriented equations whose generic indices are the symbol table's index letters, and moment
-facts (`eq:allele-freq`) are equations whose left side is a moment, so the extractor's LaTeX of
-each item, parsed by the same front end, gives its rules. What the LaTeX does not say has to be
-a hidden key: a **support** (`support = {0, 1}` on `Biallelic`; `{-1, 1}` on the definition of
-$\delta_k$), an **independence** (the groups and the context, on the $\delta_k$ box and on the
-GE-independence boxes), and the averaging context `over`.
+### 7.3 Items to premises
 
-## 8. Restated assumptions (later)
+`premises_from_extractor(items, reader, registry)` fills the registry from the same items and
+returns warnings for what it could not read (it never raises on a bad item).
 
-An item the rewrite marks as restating earlier ones can be checked like an identity: its
-statement must verify under the premises of what it restates. `Effects-first-moment-zero` is
+```json
+{"type": "definition", "id": "def:delta", "symbol": "\\delta_k", "kind": "input-parameter",
+ "domain": "\\{-1, 1\\}"}
+{"type": "claim", "id": "Biallelic", "category": "S-dom", "domain": "G^{(u)}_{ik} \\in \\{0, 1\\}"}
+{"type": "claim", "id": "Effects-sign", "category": "S-law", "over": "variants",
+ "independent": "\\delta_k ; \\Binfo_k", "tex": "\\E[\\delta_k] = 0"}
+{"type": "claim", "id": "def:q", "tex": "q_k := 1 - p_k"}
+```
+
+- **Kind.** A `\definition` is a definition premise (it contributes its `domain`, for the family
+  of its `symbol`). A claim with `follows = identity` is a `result`; otherwise the first letter
+  of its `category` decides (`S` structural, `P` assumption, `R` result); with no category, a
+  claim whose math is a definition (`:=`) is a definition, and any other an assumption.
+- **Rules.** Each equation becomes a rewrite rule, oriented: a `:=` from its defined side; a
+  moment fact from its moment (`\E[G^{(u)}_{ik}] = p_k` rewrites the moment); otherwise from the
+  side that is a single symbol, function application or moment, left first. A chain containing a
+  `:=` contributes only its definitions (what follows in the chain is an identity, checked, not
+  assumed). An identity's sides each rewrite to its last side, so later steps can cite it. An
+  `approximate` claim contributes no equations.
+- **Domains.** On a claim, `domain` names its variable, `X \in S`, several separated by `;`. A
+  bare set is accepted only on a `\definition`, whose `symbol` names the variable.
+- **Independence.** `independent` lists groups separated by `;`, members of a group by `,`; the
+  groups are mutually independent in the claim's `over` context.
+- **Aliases.** `aliases` (a box id and its equation label) and `parts` (the items a
+  `subequations` label stands for) register aliases, so a citation by either name resolves.
+
+## 8. Restated assumptions
+
+An item marked `restates = {...}` (a starred box) is checked like an identity: its statement must
+verify under the premises of what it restates, which count as its citations. One stated in words
+only is `not_checkable` ("no formula to check"). `Effects-first-moment-zero` is
 already such a case (it verifies from the $\delta_k$ box and `eq:effect-size-function`). Detecting
 restatements *automatically* would try each assumption against the premises before it and flag
 those that verify. `Effects-env-constant` is not algebraic in this sense (it says what $\beta_k$
@@ -251,28 +351,39 @@ Linearity), so it needs a dependency-structure check rather than SymPy.
   ($\delta_k \perp \mathcal{B}_l$ for $k \neq l$); sums excluding a term; double sums whose
   diagonal terms need separating (LD, $\sum_{k \neq l}$); generation offsets.
 - Side conditions of simplification (section 4).
+- Approximations (`approximate`) and the `pairs` and `\revokes` markup: read, not checked.
+- Randomness of a family per context is still declared by hand in the vocabulary; it could come
+  from the definitions' `kind` (section 10).
 - Rewriting budgets: a premise cycle stops at 20,000 node visits or nesting 150 and is reported
   `not_checkable`; long Section 3 derivations may need the budgets raised.
 
 ## 10. Open items and requests
 
+Settled since round 1: function applications (the checker parses them), `support` (now
+`domain`), whether `\dependson` lists definitions (no), whether over-citation warns (yes).
+
 For the psgw session (markup and extractor):
 
-1. **Function applications in the LaTeX subset**, so `f_g(\Ginfo_i)`, `f^{(k)}_g(\cdot,\cdot)` and
-   `\fbeta(\Binfo_k)` parse (a `functions:` section of the symbol table, or templates with an
-   argument slot). Without it, line 1 of `eq:genetic-value` and the 1.2.2 items cannot be read from
-   the `.tex`.
-2. **Per item**, the JSON needs: `id`, `follows`, `dependson`, `over` (default individuals),
-   and either `tex` (an inline claim) or `lines` (`tex` and `via` per line).
-3. **Hidden keys for premises** the LaTeX cannot express: `support`, `independent` (groups and
-   context). Possibly an orientation hint for equations that are not definitions.
-4. **Ids** for the items this prototype names provisionally (`PROVISIONAL_IDS`: `def:q`,
+1. **Item shape.** Per claim the JSON needs `id`, `follows`, `dependson`, `over`, `approximate`,
+   `restates`, `category`, `domain`, `independent`, and either `tex` (string, or list for several
+   equations side by side) or `lines` (`tex` and `via` per line); per definition `id`, `symbol`,
+   `kind`, `domain`. Also `aliases` (box id and equation label) and `parts` (subequations).
+2. **A claim's `domain` names its variable** (`G^{(u)}_{ik} \in \{0,1\}`); a bare set only on a
+   `\definition`. If the `\definition` of $G^{(u)}_{ik}$ also states `\{0,1\}`, citing Biallelic
+   becomes redundant and would warn as over-cited; the domain should live in one place.
+3. **`independent` format**: groups separated by `;`, members by `,`, in the claim's `over`.
+4. **Machine-readable definitions of derived quantities** (`q_k := 1 - p_k`, $\delta_k$, the
+   standardized variables): each needs its equation, for instance as a `\stmt` with `:=`, or
+   the checker cannot unfold it.
+5. **Ids** for the items this prototype names provisionally (`PROVISIONAL_IDS`: `def:q`,
    `def:delta`, `Effects-sign`, `allele-var`, `centered-mean`, `centered-var`,
    `standardized-allele-var`, `effect-size-square`).
 
-For the user:
+Technical, on our side:
 
-5. Whether `\dependson` must list definitions. The prototype says no: definitions are always
-   available and reported when used uncited (`def:q` in `allele-var`).
-6. Whether "cited but not needed" should be a warning in the document's build (it would flag
-   over-citation, and is the first signal of a restated assumption).
+6. Randomness per context is hand-declared in the vocabulary; it could be read from the
+   definitions' `kind` (input parameter, random variable, ...).
+7. A function placeholder carries one index letter per index type (origin, individual, site);
+   an application with two site indices would need more.
+8. `LatexReader` uses `checks.core.latex._parse_side`, a private function of the front end; it
+   should become public if this merges.

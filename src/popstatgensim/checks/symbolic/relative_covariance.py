@@ -18,7 +18,7 @@ from .premises import Registry
 from .steps import Checker, Display, Line, Step
 from .vocabulary import Family, Vocabulary
 
-__all__ = ["vocabulary", "registry", "worked_items", "failure_demos", "report",
+__all__ = ["vocabulary", "registry", "worked_items", "failure_demos", "warning_demos", "report",
            "PROVISIONAL_IDS"]
 
 IND, VAR = frozenset({"individuals"}), frozenset({"variants"})
@@ -251,6 +251,21 @@ def failure_demos(V: Vocabulary | None = None) -> list[Step | Display]:
     ]
 
 
+def warning_demos(V: Vocabulary | None = None) -> list[Step | Display]:
+    """Steps that verify but warn: an over-cited step (the user's ruling of 2026-12-07 that
+    "cited but not needed" warns) and a citation the registry does not encode."""
+    V = V or vocabulary()
+    i, k = V.index("i"), V.index("k")
+    return [
+        Step("demo:over-cited", E(V("G", i, k), INDIVIDUALS), 2 * V("p", k),
+             cites=("eq:genotype", "eq:allele-freq", "Biallelic"),
+             tex=r"\E[G_{ik}] = 2 p_k \quad (\text{Biallelic cited, not needed})"),
+        Step("demo:not-encoded", E(V("G", i, k), INDIVIDUALS), 2 * V("p", k),
+             cites=("eq:genotype", "eq:allele-freq", "HWE"),
+             tex=r"\E[G_{ik}] = 2 p_k \quad (\text{cites an id the registry lacks})"),
+    ]
+
+
 def report(probe: bool = True) -> str:
     """The text report of the worked cases and the failure demos."""
     V = vocabulary()
@@ -259,6 +274,8 @@ def report(probe: bool = True) -> str:
     out += [r.summary() + "\n" for r in checker.check_all(worked_items(V))]
     out += ["Failure demos (must not verify)", ""]
     out += [r.summary() + "\n" for r in checker.check_all(failure_demos(V))]
+    out += ["Warning demos (verify, with a warning)", ""]
+    out += [r.summary() + "\n" for r in checker.check_all(warning_demos(V))]
     return "\n".join(out)
 
 

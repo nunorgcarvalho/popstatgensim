@@ -453,3 +453,11 @@ def test_display_line_with_unreadable_start(checker, V, idx):
     d = Display("d", None, [Line([("=", V("p", k))])], start_problem="cannot read it")
     (r,) = checker.check(d).steps
     assert r.status == "not_checkable" and "cannot read it" in r.reason
+
+
+def test_warning_demos_verify_and_warn(checker, V):
+    got = {it.id: checker.check(it) for it in rc.warning_demos(V)}
+    over, missing = got["demo:over-cited"], got["demo:not-encoded"]
+    assert over.status == "verified" and over.warnings == ("cited but not needed: Biallelic",)
+    assert missing.status == "verified" and missing.warnings == ("cited but not encoded: HWE",)
+    assert "Warning demos" in rc.report(probe=False)
