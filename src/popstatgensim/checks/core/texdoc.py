@@ -15,7 +15,13 @@ What is read
   caption.
 * **Headings**: ``\\section`` to ``\\subsubsection`` and ``\\paragraph``, with their number (honoring
   ``\\setcounter{section}{-1}`` and ``\\appendixsections``), label and extent.
-* **Citations**: ``\\assumptionid{X}`` and ``\\approximationid{X}``.
+* **Typed psgw markup**: boxes take an optional ``*`` and an optional ``[category]``
+  (``\\begin{assumption*}[S-eq]{id}{name}``); hidden ``\\claim``, ``\\definition``, ``\\via`` and
+  ``\\revokes`` blocks are blanked like notes; ``\\stmt{id}{..}`` and ``\\term[id]{..}`` print their last
+  argument. For items, edges and definitions, :meth:`TexDoc.load_items` runs psgw's extractor
+  (``scripts/extract_items.py``) as a subprocess and attaches its JSON (not vendored: the script
+  changes with the markup); texdoc itself keeps offsets, squash, digests and do-not-edit regions.
+* **Citations**: ``\\assumptionid{X}``, ``\\approximationid{X}`` and ``\\boxref{X}``.
 * **Do-not-edit blocks**: from a ``\\toagent{Do not edit below this comment ...}`` marker to the
   next ``\\toagent{You may edit below this comment again.}`` (or the end of the document).
 
@@ -69,7 +75,13 @@ FLOAT_ENVS = {"figure", "figure*", "table", "table*", "longtable", "sidewaysfigu
               "sidewaysfigure*", "sidewaystable", "sidewaystable*"}
 HEADING_LEVELS = {"section": 1, "subsection": 2, "subsubsection": 3, "paragraph": 4}
 
-_CITE_CMD = re.compile(r"\\(?:assumption|approximation)id\{[^}]*\}")
+_CITE_CMD = re.compile(r"\\(?:assumption|approximation)id\{[^}]*\}|\\boxref\{[^}]*\}")
+
+# Hidden metadata of the typed markup: blanked like notes. Value is the number of brace groups.
+HIDDEN_COMMANDS = {"claim": 2, "definition": 2, "via": 1, "revokes": 1}
+# Printing macros of the typed markup: the macro is blanked, the last argument is read as text.
+_STMT = re.compile(r"\\stmt(?![A-Za-z])\s*\{")
+_TERM = re.compile(r"\\term(?![A-Za-z])\*?\s*(?:\[[^\]]*\])?\s*\{")
 _SCOPE_WORDS = re.compile(r"\b(?:revok\w*|replac(?:e|es|ed|ing)|no\s+longer|break(?:s|ing)?|broken|relax(?:es|ed|ing)?)\b",
                           re.IGNORECASE)
 _SENT_BREAK = re.compile(
@@ -201,6 +213,8 @@ class Box:
     end: int                   # after \end{...}
     body: tuple[int, int]      # offsets of the body in the source
     statement: str             # the body before \justification and \related, whitespace normalized
+    category: str | None = None  # the optional [category] of a typed box (S-eq, R-mom, ...)
+    starred: bool = False        # \begin{assumption*}: a restated box
 
 
 @dataclass(frozen=True)
@@ -224,7 +238,7 @@ class Label:
 @dataclass(frozen=True)
 class Citation:
     id: str
-    kind: str                  # assumption | approximation
+    kind: str                  # assumption | approximation | box (a \boxref of a box not in this document)
     pos: int
 
 
@@ -252,7 +266,9 @@ class TexDoc:
         self._line_starts = [0] + [m.end() for m in re.finditer("\n", text)]
         commented = _blank_comments(text)
         self.do_not_edit: list[tuple[int, int]] = self._find_do_not_edit(commented)
-        self.clean = self._blank_revisions(self._blank_notes(commented))
+        self._ghost: set[int] = set()    # offsets of unwrapped typed macros: no text, not even a space
+        self.clean = self._blank_typed(self._blank_revisions(self._blank_notes(commented)))
+        self._items: dict[str, Any] | None = None
         self._envs = self._scan_envs()
         self.headings = self._scan_headings()
         self.boxes = self._scan_boxes()
@@ -308,6 +324,52 @@ class TexDoc:
                 raise TexError(f"in a note near line {commented.count(chr(10), 0, m.start()) + 1}: "
                                f"{e}") from None
             _blank_span(chars, m.start(), end)
+        return "".join(chars)
+
+    def _blank_typed(self, clean: str) -> str:
+        """Apply the typed psgw markup to the clean text, keeping every offset and line.
+
+        Hidden metadata (``\\claim``, ``\\definition``, ``\\via``, ``\\revokes``) prints nothing, so it is
+        blanked whole, like a note: an anchor or a quoted fragment never matches inside it. ``\\stmt{id}{$..$}``
+        and ``\\term[id]{..}`` print their last argument, so only the macro, the id and the braces around
+        that argument are blanked.
+        """
+        chars = list(clean)
+        pattern = re.compile(r"\\(" + "|".join(HIDDEN_COMMANDS) + r")(?![A-Za-z])")
+        for m in pattern.finditer(clean):
+            if chars[m.start()] == " ":      # inside an earlier blanked span
+                continue
+            i = m.end()
+            try:
+                for _ in range(HIDDEN_COMMANDS[m.group(1)]):
+                    _, i = _read_group(clean, _skip_space(clean, i))
+            except TexError as e:
+                raise TexError(f"in \\{m.group(1)} near line {clean.count(chr(10), 0, m.start()) + 1}: "
+                               f"{e}") from None
+            _blank_span(chars, m.start(), i)
+        out = "".join(chars)
+        chars = list(out)
+        for pat, skip_groups in ((_STMT, 1), (_TERM, 0)):
+            for m in pat.finditer(out):
+                if chars[m.start()] == " ":
+                    continue
+                first_open = m.end() - 1
+                try:
+                    if skip_groups:    # \stmt{id}{...}: the id is dropped, the second group printed
+                        _, j = _read_group(out, first_open)
+                        open2 = _skip_space(out, j)
+                        _, end = _read_group(out, open2)
+                        _blank_span(chars, m.start(), open2 + 1)
+                        self._ghost.update(range(m.start(), open2 + 1))
+                    else:
+                        _, end = _read_group(out, first_open)
+                        _blank_span(chars, m.start(), first_open + 1)
+                        self._ghost.update(range(m.start(), first_open + 1))
+                except TexError as e:
+                    raise TexError(f"in a typed macro near line {out.count(chr(10), 0, m.start()) + 1}: "
+                                   f"{e}") from None
+                _blank_span(chars, end - 1, end)
+                self._ghost.add(end - 1)
         return "".join(chars)
 
     @staticmethod
@@ -429,21 +491,29 @@ class TexDoc:
 
     def _scan_boxes(self) -> list[Box]:
         out = []
-        for m in re.finditer(r"\\begin\{(assumption|approximation)\}", self.clean):
-            kind, i = m.group(1), m.end()
+        for m in re.finditer(r"\\begin\{(assumption|approximation)(\*?)\}", self.clean):
+            kind, starred, i = m.group(1), bool(m.group(2)), m.end()
+            category = None
+            j = _skip_space(self.clean, i)
+            if self.clean[j:j + 1] == "[":
+                close = self.clean.find("]", j)
+                if close < 0:
+                    continue
+                category = self.clean[j + 1:close].strip() or None
+                i = close + 1
             try:
                 bid, i = _read_group(self.clean, _skip_space(self.clean, i))
                 name, i = _read_group(self.clean, _skip_space(self.clean, i))
             except TexError:
                 continue
-            e = re.compile(r"\\end\{" + kind + r"\}").search(self.clean, i)
+            e = re.compile(r"\\end\{" + kind + re.escape(m.group(2)) + r"\}").search(self.clean, i)
             if e is None:
                 continue
             body = self.clean[i:e.start()]
             cut = re.search(r"\\(?:justification|related)\s*\{", body)
             statement = normalize_space(re.sub(r"\\label\{[^}]*\}", "", body[:cut.start()] if cut else body))
             out.append(Box(bid.strip(), kind, normalize_space(name), m.start(), e.end(), (i, e.start()),
-                           statement))
+                           statement, category, starred))
         return out
 
     def _scan_labels(self) -> list[Label]:
@@ -464,9 +534,60 @@ class TexDoc:
         return out
 
     def _scan_citations(self) -> list[Citation]:
-        return [Citation(m.group(2).strip(), "assumption" if m.group(1) == "assumption" else "approximation",
-                         m.start())
-                for m in re.finditer(r"\\(assumption|approximation)id\{([^}]*)\}", self.clean)]
+        out = []
+        for m in re.finditer(r"\\(assumption|approximation)id\{([^}]*)\}|\\boxref\{([^}]*)\}", self.clean):
+            if m.group(3) is not None:    # \boxref cites a box of either kind
+                bid = m.group(3).strip()
+                box = next((b for b in self.boxes if b.id == bid), None)
+                out.append(Citation(bid, box.kind if box else "box", m.start()))
+            else:
+                out.append(Citation(m.group(2).strip(), m.group(1), m.start()))
+        return out
+
+    # -- the extractor's items ------------------------------------------------------------
+
+    @property
+    def items(self) -> dict[str, Any]:
+        """The extractor JSON (schema_version 1): ``items``, ``labels``, ``edges``, ``definitions``,
+        ``categories``, ... Set by :meth:`load_items` or :meth:`attach_items`; raises if neither ran."""
+        if self._items is None:
+            raise TexError("no extractor items loaded: call load_items() or attach_items() first")
+        return self._items
+
+    def attach_items(self, data: Mapping[str, Any]) -> "TexDoc":
+        """Use an already-computed extractor JSON (a dict) for this document."""
+        if data.get("schema_version") != 1:
+            raise TexError(f"unsupported extractor schema_version {data.get('schema_version')!r}")
+        self._items = dict(data)
+        return self
+
+    def load_items(self, script=None, config=None) -> "TexDoc":
+        """Run psgw's ``scripts/extract_items.py`` on this source and attach its JSON.
+
+        The script is found from ``script``, else ``$PSGW_EXTRACT_ITEMS``; ``config`` (psgw's
+        ``tex/config.sty``, which declares the categories) from the argument, else
+        ``$PSGW_CONFIG``, else the extractor's own lookup from the ``.tex``'s ``\\input@path``. The source
+        is written to a temporary file, so the document need not be on disk; the script is run as a
+        subprocess and nothing is imported from it.
+        """
+        import json, os, subprocess, sys, tempfile
+        script = script or os.environ.get("PSGW_EXTRACT_ITEMS")
+        if not script or not os.path.exists(script):
+            raise TexError("extractor script not found: pass script= or set PSGW_EXTRACT_ITEMS")
+        config = config or os.environ.get("PSGW_CONFIG")
+        with tempfile.TemporaryDirectory() as tmp:
+            src = os.path.join(tmp, "doc.tex")
+            with open(src, "w", encoding="utf-8") as f:
+                f.write(self.text)
+            cmd = [sys.executable, "-I", str(script), src] + (["--config", str(config)] if config else [])
+            r = subprocess.run(cmd, capture_output=True, text=True)
+        if r.returncode != 0:
+            raise TexError(f"extractor failed: {r.stderr.strip()[:300]}")
+        return self.attach_items(json.loads(r.stdout))
+
+    def item(self, id: str) -> dict[str, Any] | None:
+        """The extractor item with this id (a box id, display label or statement id), or None."""
+        return next((it for it in self.items["items"] if it.get("id") == id), None)
 
     # -- sections --------------------------------------------------------------------------
 
@@ -497,6 +618,8 @@ class TexDoc:
             where: list[int] = []
             prev_space = True
             for i, c in enumerate(self.clean):
+                if i in self._ghost:
+                    continue
                 if c.isspace():
                     if not prev_space:
                         chars.append(" ")

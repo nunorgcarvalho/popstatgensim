@@ -1,0 +1,24 @@
+\section{Model}\label{sec:model}
+We assume \boxref{Additive-phenotype} and \approximationid{Many-variants}. This is revoked later.
+\claim{Additive-phenotype}{category = S-eq, dependson = {eq:y},}
+
+\begin{assumption}[S-eq]{Additive-phenotype}{Additive phenotype}
+The phenotype is a sum of effects.
+\begin{equation}\label{eq:y} y = g + e \end{equation}
+\claim{eq:y}{category = S-eq, domain = {i \in S},}
+\end{assumption}
+
+\begin{assumption*}[S-eq]{Additive-phenotype-restated}{Additive again}
+Same statement.
+\end{assumption*}
+
+\begin{approximation}[P-meas]{Many-variants}{Many variants}
+The number of variants is large.
+\justification{It is.}
+\end{approximation}
+
+The mean of $y$ is zero. \claim{mean-zero}{category = R-mom, tex = {\E[y] = 0},} Next the variance is \stmt{var-y}{$\V[y]=1$}.
+Then \term[variant]{variants} and \term*{ours} appear.\revokes{Many-variants} It ends.
+\begin{align}
+a &= b \label{eq:a} \via{eq:y}\\
+\end{align}
