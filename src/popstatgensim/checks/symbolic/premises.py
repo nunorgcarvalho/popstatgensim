@@ -1,0 +1,238 @@
+"""Premises: what each document item contributes to an algebraic check, keyed by its id.
+
+A step cites document items (the ids in its ``\\via{...}`` or its claim's ``\\dependson{...}``).
+The :class:`Registry` maps each id to a :class:`Premise`, which contributes any of
+
+- **rewrite rules** (:class:`Rule`): an equation oriented left to right, holding for every
+  value of its generic indices. Definitions (``x^{(u)}_{ik} := G^{(u)}_{ik} - p_k``), structural
+  equations (Linearity: ``f^{(k)}_g(G^{(m)}_{ik}, G^{(p)}_{ik}) = \\beta_k G_{ik}``) and moment
+  facts (``\\E[G^{(u)}_{ik}] = p_k``) all take this form; a moment fact is a rule whose left side
+  is a moment node.
+- **supports** (:class:`Support`): a family takes values in a finite set, so its powers reduce
+  (Biallelic: ``(G^{(u)}_{ik})^2 = G^{(u)}_{ik}``; the sign ``\\delta_k^2 = 1``).
+- **independences** (:class:`Independence`): groups of families mutually independent in an
+  averaging context, so an expectation of a product of functions of different groups factors
+  (``\\delta_k`` independent of ``\\Binfo_k`` over variants).
+
+A premise has a ``kind``. ``definition`` premises (a symbol's definition, or a definition's
+domain such as ``\\delta_k \\in \\{-1, 1\\}``) are always available, cited or not, because every
+item uses the definitions of its symbols (a "uses" edge in the psgw markup needs no citation);
+a check reports which ones it used without a citation. Every other kind (``structural``,
+``assumption``, ``result``) is used only when cited.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, field
+from typing import Iterable, Mapping, Sequence
+
+import sympy as sp
+from sympy.core.function import AppliedUndef
+
+from .operators import MOMENTS, OVERS
+from .vocabulary import Vocabulary
+
+__all__ = ["Rule", "Support", "Independence", "Premise", "Registry", "KINDS", "head_of"]
+
+KINDS = ("definition", "structural", "assumption", "result")
+
+
+def head_of(expr: sp.Basic) -> tuple:
+    """The key rules are filed under: what kind of node their left side is."""
+    if isinstance(expr, MOMENTS):
+        return ("moment", type(expr).__name__)
+    if isinstance(expr, sp.Indexed):
+        return ("indexed", expr.base.label.name, len(expr.indices))
+    if isinstance(expr, AppliedUndef):
+        return ("function", expr.func.__name__)
+    if isinstance(expr, sp.Symbol) and not isinstance(expr, sp.Wild):
+        return ("symbol", expr.name)
+    if isinstance(expr, sp.Pow) and head_of(expr.base) != ("other",):
+        return ("pow",) + head_of(expr.base)
+    return ("other",)
+
+
+@dataclass(frozen=True)
+class Rule:
+    """``lhs -> rhs`` for every value of the wildcards; ``lhs`` is one node, not a sum or
+    product (an indexed symbol, a scalar, a function application, a moment node, or a power
+    of one of these)."""
+    lhs: sp.Basic
+    rhs: sp.Basic
+    text: str = ""
+
+    def __post_init__(self):
+        if head_of(self.lhs) == ("other",):
+            raise ValueError(f"a rule's left side must be a symbol, an indexed symbol, a "
+                             f"function application, a moment node or a power of one, "
+                             f"not {self.lhs}")
+        missing = self.rhs.atoms(sp.Wild) - self.lhs.atoms(sp.Wild)
+        if missing:
+            raise ValueError(f"rule {self.lhs} -> {self.rhs}: the right side uses wildcards "
+                             f"the left side does not bind: {sorted(map(str, missing))}")
+
+    @property
+    def head(self) -> tuple:
+        return head_of(self.lhs)
+
+    def apply(self, expr: sp.Basic) -> sp.Basic | None:
+        """The rewritten node if ``expr`` matches the left side, else ``None``."""
+        if head_of(expr) != self.head:
+            return None
+        m = expr.match(self.lhs)
+        if m is None:
+            return None
+        return self.rhs.xreplace(m)
+
+
+@dataclass(frozen=True)
+class Support:
+    """The family ``family`` takes only the values ``values``."""
+    family: str
+    values: tuple
+
+    def reduce_power(self, base: sp.Basic, n: int) -> sp.Basic | None:
+        """``base**n`` reduced modulo the support's polynomial, or None if already minimal."""
+        if n < len(self.values):
+            return None
+        t = sp.Dummy("t")
+        poly = sp.Mul(*[t - v for v in self.values])
+        r = sp.rem(t ** n, poly, t)
+        return r.subs(t, base)
+
+
+@dataclass(frozen=True)
+class Independence:
+    """The families in different ``groups`` are mutually independent over ``over``."""
+    groups: tuple[frozenset[str], ...]
+    over: str
+
+    def __post_init__(self):
+        object.__setattr__(self, "groups", tuple(frozenset(g) for g in self.groups))
+        if self.over not in OVERS:
+            raise ValueError(f"unknown averaging context {self.over!r}")
+
+    def group_of(self, family: str) -> int | None:
+        for n, g in enumerate(self.groups):
+            if family in g:
+                return n
+        return None
+
+
+@dataclass(frozen=True)
+class Premise:
+    """What one document item (box, equation label, inline claim, definition) contributes."""
+    id: str
+    kind: str
+    rules: tuple[Rule, ...] = ()
+    supports: tuple[Support, ...] = ()
+    independences: tuple[Independence, ...] = ()
+    statement: str = ""
+    note: str = ""
+
+    def __post_init__(self):
+        if self.kind not in KINDS:
+            raise ValueError(f"{self.id}: kind {self.kind!r} is not one of {KINDS}")
+
+    @property
+    def implicit(self) -> bool:
+        """Available without a citation (definitions only)."""
+        return self.kind == "definition"
+
+
+class Registry:
+    """Premises of one document keyed by id, with aliases (a box id and its equation label,
+    or a ``subequations`` label standing for its parts)."""
+
+    def __init__(self, vocab: Vocabulary):
+        self.vocab = vocab
+        self.premises: dict[str, Premise] = {}
+        self.aliases: dict[str, tuple[str, ...]] = {}
+
+    # -- building -----------------------------------------------------------------------------
+
+    def add(self, premise: Premise) -> Premise:
+        if premise.id in self.premises or premise.id in self.aliases:
+            raise ValueError(f"premise {premise.id!r} registered twice")
+        self.premises[premise.id] = premise
+        return premise
+
+    def alias(self, id: str, targets: str | Sequence[str]) -> None:
+        """Make ``id`` stand for the premises ``targets``."""
+        if id in self.premises or id in self.aliases:
+            raise ValueError(f"id {id!r} registered twice")
+        self.aliases[id] = (targets,) if isinstance(targets, str) else tuple(targets)
+
+    def generic_symbols(self, *exprs: sp.Basic) -> list[sp.Symbol]:
+        """The index letters free in ``exprs``: plain symbols that are not index literals, not
+        family symbols and not averaging contexts."""
+        out: set[sp.Symbol] = set()
+        for e in exprs:
+            for s in e.free_symbols:
+                if isinstance(s, sp.Symbol) and not isinstance(s, (sp.Dummy, sp.Wild)) and \
+                        self.vocab.is_index_letter(s):
+                    out.add(s)
+        return sorted(out, key=lambda s: s.name)
+
+    def rule(self, lhs: sp.Basic, rhs: sp.Basic, generic: Iterable[sp.Symbol] | None = None,
+             text: str = "") -> Rule:
+        """A rule from the equation ``lhs = rhs`` with the index letters ``generic`` (default:
+        every index letter free in ``lhs``) turned into wildcards."""
+        lhs, rhs = sp.sympify(lhs), sp.sympify(rhs)
+        if generic is None:
+            generic = self.generic_symbols(lhs)
+        wilds = {s: sp.Wild(f"{s.name}_") for s in generic}
+        return Rule(lhs.xreplace(wilds), rhs.xreplace(wilds), text or f"{lhs} = {rhs}")
+
+    def premise(self, id: str, kind: str, *,
+                equations: Sequence[tuple[sp.Basic, sp.Basic]] = (),
+                supports: Mapping[str, Sequence] | None = None,
+                independent: Sequence[tuple[Sequence[Sequence[str]], str]] = (),
+                statement: str = "", note: str = "") -> Premise:
+        """Register a premise from equations (oriented left to right), supports
+        (``{"G_allele": (0, 1)}``) and independences (``[([["delta"], ["B_info"]], "variants")]``)."""
+        return self.add(Premise(
+            id=id, kind=kind,
+            rules=tuple(self.rule(l, r) for l, r in equations),
+            supports=tuple(Support(f, tuple(v)) for f, v in (supports or {}).items()),
+            independences=tuple(Independence(tuple(map(frozenset, g)), o)
+                                for g, o in independent),
+            statement=statement, note=note))
+
+    def add_result(self, id: str, lhs: sp.Basic, rhs: sp.Basic, statement: str = "",
+                   note: str = "") -> Premise:
+        """Register an established result (an identity) as a premise later steps can cite."""
+        return self.premise(id, "result", equations=[(lhs, rhs)], statement=statement,
+                            note=note)
+
+    # -- reading ------------------------------------------------------------------------------
+
+    def __contains__(self, id: str) -> bool:
+        return id in self.premises or id in self.aliases
+
+    def resolve(self, ids: Iterable[str]) -> tuple[list[Premise], list[str]]:
+        """The premises the ids stand for (aliases expanded), and the ids not registered."""
+        found: dict[str, Premise] = {}
+        missing: list[str] = []
+
+        def visit(i: str, seen: frozenset) -> None:
+            if i in seen:
+                raise ValueError(f"alias cycle through {i!r}")
+            if i in self.premises:
+                found.setdefault(i, self.premises[i])
+            elif i in self.aliases:
+                for t in self.aliases[i]:
+                    visit(t, seen | {i})
+            elif i not in missing:
+                missing.append(i)
+
+        for i in ids:
+            visit(i, frozenset())
+        return list(found.values()), missing
+
+    def canonical(self, ids: Iterable[str]) -> set[str]:
+        """The premise ids (aliases expanded) that ``ids`` stand for."""
+        return {p.id for p in self.resolve(ids)[0]}
+
+    def definitions(self) -> list[Premise]:
+        return [p for p in self.premises.values() if p.implicit]
