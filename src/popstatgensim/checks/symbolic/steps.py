@@ -261,8 +261,9 @@ class Checker:
                     residual, shown, norm = folded, folded, norm_cited
                 elif sp.count_ops(folded) < sp.count_ops(residual):
                     shown = folded
-        except RewriteLimit as err:
-            return StepResult(step, "not_checkable", str(err), missing=tuple(missing))
+        except (RewriteLimit, RecursionError) as err:
+            return StepResult(step, "not_checkable", f"rewriting did not terminate: {err}",
+                              missing=tuple(missing))
         common = dict(**self._usage(step.cites, set(norm.used)), missing=tuple(missing))
         if residual == 0:
             return StepResult(step, "verified", residual=sp.S.Zero, **common)

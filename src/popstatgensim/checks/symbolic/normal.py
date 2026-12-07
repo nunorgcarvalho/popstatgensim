@@ -47,8 +47,9 @@ class Normalizer:
     vocab : Vocabulary
     premises : iterable of Premise
         Everything usable in this step: the cited premises and the always-available definitions.
-    max_steps : int
-        Budget of node visits before :class:`RewriteLimit` is raised.
+    max_steps, max_depth : int
+        Budgets of node visits and of nested rewrites before :class:`RewriteLimit` is raised
+        (the depth bound keeps a rule cycle from reaching Python's recursion limit).
 
     Attributes
     ----------
@@ -56,7 +57,8 @@ class Normalizer:
         Premise id -> number of times one of its rules, supports or independences fired.
     """
 
-    def __init__(self, vocab: Vocabulary, premises: Iterable[Premise], max_steps: int = 20_000):
+    def __init__(self, vocab: Vocabulary, premises: Iterable[Premise], max_steps: int = 20_000,
+                 max_depth: int = 150):
         self.vocab = vocab
         self.rules: dict[tuple, list[tuple[Rule, str, bool]]] = {}
         self.supports: dict[str, tuple] = {}
@@ -70,7 +72,9 @@ class Normalizer:
                 self.independences.append((ind, p.id))
         self.used: Counter = Counter()
         self.max_steps = max_steps
+        self.max_depth = max_depth
         self._steps = 0
+        self._depth = 0
         self._cache: dict[tuple, sp.Basic] = {}
 
     # -- the rewriting loop ---------------------------------------------------------------------
@@ -82,9 +86,14 @@ class Normalizer:
         if hit is not None:
             return hit
         self._steps += 1
-        if self._steps > self.max_steps:
-            raise RewriteLimit(f"rewriting exceeded {self.max_steps} steps")
-        out = self._nf(expr, moment)
+        self._depth += 1
+        try:
+            if self._steps > self.max_steps or self._depth > self.max_depth:
+                raise RewriteLimit(f"rewriting exceeded {self.max_steps} steps or nesting "
+                                   f"{self.max_depth} (a cycle among the premises' rules?)")
+            out = self._nf(expr, moment)
+        finally:
+            self._depth -= 1
         self._cache[key] = out
         return out
 
@@ -348,7 +357,8 @@ def numeric_probe(expr: sp.Basic, vocab: Vocabulary, trials: int = 6,
     for _ in range(trials):
         point = {x: _SAMPLERS[fam.domain](rng) for x, fam in fams.items()}
         try:
-            value = complex(expr.xreplace(point).evalf())
+            value = complex(sp.sympify(expr.xreplace({x: sp.sympify(v)
+                                                      for x, v in point.items()})).evalf())
         except TypeError:       # a leaf that is not a family (a bare index letter) is left
             return None
         if abs(value.imag) > 1e-12:
