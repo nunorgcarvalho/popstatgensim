@@ -38,7 +38,7 @@ __all__ = ["Step", "Line", "Display", "StepResult", "DisplayResult", "Checker",
            "CHECKED_RELATIONS", "DEFINING_RELATIONS", "STATUSES"]
 
 STATUSES = ("verified", "failed", "not_checkable")
-CHECKED_RELATIONS = ("=",)
+CHECKED_RELATIONS = ("=", "≡")
 DEFINING_RELATIONS = (":=",)
 _RELATION_NAMES = {"=": "=", ":=": ":=", "approx": "≈", "≈": "≈", "<": "<", "<=": "≤",
                    ">": ">", ">=": "≥", "!=": "≠", "->": "→"}
