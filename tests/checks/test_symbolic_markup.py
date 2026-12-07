@@ -280,9 +280,10 @@ def test_moment_facts_rewrite_from_the_moment(built, V):
 
 @pytest.mark.parametrize("item, message", [
     ({"id": "a", "domain": r"\{0,1\}"}, "must name its variable"),
-    ({"id": "b", "over": "variants", "independent": r"\delta_k"}, "at least two groups"),
-    ({"id": "c", "tex": r"x_{ik}^{(m)} + x_{ik}^{(p)} = G_{ik} - 2 p_k"}, "cannot orient"),
-    ({"id": "d", "tex": r"p_k = \nosuchthing"}, "cannot read its math"),
+    ({"id": "b", "over": "variants", "independent": r"\delta_k"}, "at least two members"),
+    ({"id": "c", "category": "S-eq", "tex": r"x_{ik}^{(m)} + x_{ik}^{(p)} = G_{ik} - 2 p_k"},
+     "cannot orient"),
+    ({"id": "d", "category": "S-eq", "tex": r"p_k = \nosuchthing"}, "cannot read its math"),
     ({"type": "definition", "id": "e", "domain": "(0,1)"}, "needs the definition's symbol"),
     ({"id": "f", "category": "S-eq", "tex": r"p_k \le q_k"}, "not an equation premise"),
 ])
@@ -294,8 +295,8 @@ def test_premise_problems_become_warnings(V, parse, item, message):
 
 def test_equation_orients_from_its_single_node_side(V, parse):
     R = Registry(V)
-    assert premises_from_extractor([{"id": "c", "tex": r"x_{ik}^{(m)} + x_{ik}^{(p)} = G_{ik}"}],
-                                   parse, R) == []
+    item = {"id": "c", "category": "S-eq", "tex": r"x_{ik}^{(m)} + x_{ik}^{(p)} = G_{ik}"}
+    assert premises_from_extractor([item], parse, R) == []
     (rule,) = R.premises["c"].rules
     assert rule.apply(V("G", "j", "l")) == V("x_allele", "m", "j", "l") + \
         V("x_allele", "p", "j", "l")

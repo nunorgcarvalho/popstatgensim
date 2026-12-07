@@ -1,8 +1,8 @@
 """The input layer: the psgw markup (through the extractor's items) to steps and premises.
 
-Kept thin on purpose: the extractor (psgw ``scripts/extract_items.py``) does not exist yet, so
-only this module knows its JSON key names, and only it changes when they settle. The markup
-names themselves were settled with the user on 2026-12-07 (psgw ``tex/config.sty``):
+Kept thin on purpose: only this module knows the extractor's JSON key names (psgw
+``scripts/extract_items.py``, schema_version 1 or 2), and only it changes when they do. The
+markup names were settled with the user on 2026-12-07 (psgw ``tex/config.sty``):
 
 - ``\\definition{<id>}{def, symbol, forms, kind, domain, aliases, related}``: a defined term;
 - ``\\claim{<id or label>}{category, dependson, follows, approximate, over, pairs, domain,
@@ -30,29 +30,29 @@ Pieces:
 Anything the checker does not read raises :class:`AdapterError` with a reason; for a step, the
 step becomes ``not_checkable`` with that reason.
 
-Provisional item shapes (one element of the extractor's JSON list)::
+The JSON (schema 1 and 2; they differ only in ``categories``): a top-level object with
+``schema_version``, ``source``, ``categories`` (code -> family, or code -> {family, label}),
+``labels``, ``items``, ``definitions``, ``terms``, ``revokes``, ``edges`` and ``warnings``.
 
-    {"type": "definition", "id": "sign", "symbol": "\\\\delta_k", "kind": "input-parameter",
-     "domain": "\\\\{-1, 1\\\\}"}
-    {"type": "claim", "id": "genotype-mean", "follows": "identity",
-     "dependson": ["eq:genotype", "eq:allele-freq"], "tex": "\\\\E[G_{ik}] = 2 p_k"}
-    {"type": "claim", "id": "eq:genetic-value", "follows": "identity",
-     "lines": [{"tex": "g_i = ... &= ...", "via": ["eq:additive-pheno-g", "Additivity"]},
-               {"tex": "&= \\\\sum_{k=1}^{M} \\\\beta_k x_{ik}", "via": ["eq:centered-genotype"]}]}
-    {"type": "claim", "id": "Biallelic", "category": "S-dom",
-     "domain": "G^{(u)}_{ik} \\\\in \\\\{0, 1\\\\}"}
-    {"type": "claim", "id": "Effects-sign", "category": "S-law", "over": "variants",
-     "independent": "\\\\delta_k ; \\\\Binfo_k", "tex": "\\\\E[\\\\delta_k] = 0"}
+- ``items``: ``id``, ``type`` (box, display, subequations, inline, hidden), ``category`` (null
+  when untyped), ``line``, the ``\\claim`` keys (``dependson``, ``follows``, ``approximate``,
+  ``over``, ``pairs``, ``domain`` as ``X \\in S``, ``independent`` as a list of statements each
+  listing mutually independent members, ``restates``), ``tex`` (a string or a list),
+  ``lines`` (``[{tex, via}]``, one per aligned row); a box adds ``kind``, ``restated``,
+  ``aliases``, ``contains``; a display adds ``box`` and ``statement_of``; subequations
+  ``parts``.
+- ``definitions``: ``id``, ``symbol``, ``forms``, ``kind``, ``domain`` (a bare set),
+  ``label`` (the display that defines it), ``symbols_yaml`` (the shared vocabulary ids).
 
-Besides the markup's keys, the shapes use ``type``, ``tex`` (a string, or a list of equations
-for a display holding several side by side), ``lines``, ``aliases`` (other ids of the same item,
-such as a box's equation label) and ``parts`` (the items a ``subequations`` label stands for).
-``dependson``, ``restates`` and ``aliases`` may be lists or comma-separated strings.
+The checker reads ``items``, ``definitions`` and ``categories``. Round 2's provisional shape
+(a plain list of items, with ``type: definition`` entries and ``independent`` as a string,
+groups separated by ``;``) is still accepted by the readers.
 """
 
 from __future__ import annotations
 
 import re
+from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import sympy as sp
@@ -65,7 +65,9 @@ from .steps import Display, Line, Step
 from .vocabulary import Vocabulary
 
 __all__ = ["AdapterError", "ExprReader", "LatexReader", "latex_reader", "items_from_extractor",
-           "premises_from_extractor", "strip_markup", "CATEGORY_KINDS"]
+           "premises_from_extractor", "strip_markup", "equations_of", "CATEGORY_KINDS",
+           "SCHEMA_VERSION", "SCHEMA_VERSIONS", "ITEM_TYPES", "FAMILY_KINDS", "Extracted", "read_extracted",
+           "is_typed", "symbol_table"]
 
 _LETTER = re.compile(r"^[A-Za-z]'*$")
 _VIA = re.compile(r"\\via\s*\{[^{}]*\}")
@@ -121,6 +123,8 @@ class ExprReader:
             raise AdapterError(f"symbol {node.name!r} has no family in the vocabulary")
         fam = self.vocab[node.name]
         given = node.index_map
+        if not given:           # the document's shorthand (E[g] for E[g_i]): generic indices
+            given = {letter: letter for letter in fam.letters}
         values = []
         for letter, kind in fam.slots:
             if letter not in given:
@@ -192,6 +196,43 @@ class ExprReader:
 def strip_markup(tex: str) -> str:
     """The line's mathematics: ``\\via{...}``, ``\\label{...}`` and alignment ``&`` removed."""
     return _VIA.sub("", _LABEL.sub("", tex)).replace("&", " ")
+
+
+_SPACER = re.compile(r"\\q?quad(?![A-Za-z])")
+_RELATION = re.compile(r"=|\\approx|\\le(?:q)?(?![A-Za-z])|\\ge(?:q)?(?![A-Za-z])|<|>")
+_QUALIFIER = re.compile(r"^\\(?:text|textrm|mbox|mathrm|quad|qquad)(?![A-Za-z])")
+
+
+def equations_of(tex: str) -> list[str]:
+    """The equations of a line that holds several side by side, separated by ``\\qquad`` (or
+    ``\\quad``) at the top level (``a := b , \\qquad c := d``). A part after a spacer that
+    starts with text or holds no relation is a qualifier (``\\qquad \\text{for } u \\in
+    \\{m, p\\}``) and stays with the equation before it (the chain reader drops it)."""
+    text = strip_markup(tex)
+    cuts, depth = [], 0
+    for n, ch in enumerate(text):
+        if ch in "{([" and (n == 0 or text[n - 1] != "\\"):
+            depth += 1
+        elif ch in "})]" and (n == 0 or text[n - 1] != "\\"):
+            depth -= 1
+        elif ch == "\\" and depth == 0:
+            m = _SPACER.match(text, n)
+            if m:
+                cuts.append((m.start(), m.end()))
+    parts, start = [], 0
+    for a, b in cuts:
+        parts.append((text[start:a], text[a:b]))
+        start = b
+    parts.append((text[start:], ""))
+    out: list[str] = []
+    for n, (body, spacer) in enumerate(parts):
+        piece = body.strip()
+        lead = piece.lstrip(",;. ")
+        if n and (not _RELATION.search(lead) or _QUALIFIER.match(lead)):
+            out[-1] = out[-1] + " " + parts[n - 1][1] + " " + body
+            continue
+        out.append(lead if n else piece)
+    return [re.sub(r"\s*[,;.]\s*$", "", o.strip()) for o in out if o.strip()]
 
 
 Side = tuple[sp.Basic | None, str]
@@ -318,7 +359,10 @@ class LatexReader:
     def __call__(self, tex: str, over: str = "individuals") -> tuple[list[Side], list[str]]:
         """The sides of the chain ``tex`` (each read on its own, so one unreadable side does
         not stop the others) and its relations; a qualifier (``\\qquad ...``) is dropped."""
-        side_items, relations, _qualifier = self._split_chain(strip_markup(tex), self.table)
+        try:
+            side_items, relations, _qualifier = self._split_chain(strip_markup(tex), self.table)
+        except self._LatexError as err:
+            return [(None, str(err))], []
         sides: list[Side] = []
         for number, items in enumerate(side_items, 1):
             text = self._canon(items, True)
@@ -455,7 +499,126 @@ def latex_reader(table, vocab: Vocabulary) -> LatexReader:
     return LatexReader(table, vocab)
 
 
-# -- extractor items: steps -----------------------------------------------------------------------
+_SCRIPTS_AT_END = re.compile(r"(?:\s*[_^](?:\{(?:[^{}]|\{[^{}]*\})*\}|[A-Za-z0-9]))+\s*$")
+
+
+def symbol_table(vocab: Vocabulary, macros=None, definitions: Iterable[Mapping] = (),
+                 extra: Iterable[Mapping] = ()):
+    """The front end's symbol table for a document: one entry per family of ``vocab`` (its
+    ``latex`` template), the ``extra`` entries, and the **bare forms** the definitions list
+    (``forms: [g]`` for ``g_i``): a family's template without its scripts, when a definition
+    whose ``symbols_yaml`` names the family gives it as its symbol or a form. A bare form reads
+    as the family at its generic indices (``\\E[g]`` is ``\\E[g_i]``)."""
+    from ..core.latex import SymbolTable, canon, tokens_of
+    entries = vocab.symbol_entries() + [dict(e) for e in extra]
+
+    def text(t: str) -> str:
+        return canon(tokens_of(t, macros)).replace(" ", "")
+
+    bases = {}
+    for fam in vocab.families:
+        if fam.function or not fam.latex or not fam.slots:
+            continue
+        tex = fam.latex % {letter: letter for letter in fam.letters}
+        base = _SCRIPTS_AT_END.sub("", tex)
+        if base and base != tex:
+            bases[fam.name] = base
+    added = set()
+    for d in definitions:
+        names = [n for n in (d.get("symbols_yaml") or []) if n in bases]
+        written = [d.get("symbol")] + list(d.get("forms") or [])
+        for name in names:
+            if name in added:
+                continue
+            base = text(bases[name])
+            if any(w and text(w) == base for w in written):
+                entries.append({"tex": bases[name], "id": name})
+                added.add(name)
+    return SymbolTable(entries, macros, vocab.literal_values())
+
+
+# -- the extractor's JSON -------------------------------------------------------------------------
+
+#: The extractor's schemas this module reads (psgw ``scripts/extract_items.py``). Version 2
+#: differs from 1 only in ``categories``: ``{code: {family, label}}`` instead of
+#: ``{code: family}``.
+SCHEMA_VERSIONS = (1, 2)
+SCHEMA_VERSION = SCHEMA_VERSIONS[-1]
+#: Item types of schemas 1 and 2 (``claim`` and ``definition`` are the provisional shapes of round 2).
+ITEM_TYPES = ("box", "display", "subequations", "inline", "hidden")
+#: Premise kind by the category family the JSON's ``categories`` gives.
+FAMILY_KINDS = {"structural": "structural", "parameter": "assumption", "result": "result",
+                "other": "assumption"}
+#: The keys of a ``\claim``: an item carrying any of them is typed.
+CLAIM_KEYS = ("category", "dependson", "follows", "approximate", "over", "pairs", "domain",
+              "independent", "restates")
+_TOP_KEYS = ("schema_version", "items", "definitions", "categories", "edges")
+
+
+@dataclass
+class Extracted:
+    """The extractor's output, as far as the checker reads it."""
+    items: list[dict]
+    definitions: list[dict] = field(default_factory=list)
+    categories: dict[str, str] = field(default_factory=dict)
+    edges: list[dict] = field(default_factory=list)
+    labels: list[str] = field(default_factory=list)
+    source: str = ""
+    warnings: list[str] = field(default_factory=list)
+    schema_version: int = SCHEMA_VERSION
+
+    def kind_of_category(self, category: str | None) -> str | None:
+        """The premise kind of a category: from its family, else from its first letter."""
+        if not category:
+            return None
+        family = self.categories.get(category)
+        if family in FAMILY_KINDS:
+            return FAMILY_KINDS[family]
+        return CATEGORY_KINDS.get(category[:1])
+
+    @property
+    def typed(self) -> list[dict]:
+        """The items the rewrite has typed (any ``\\claim`` key)."""
+        return [i for i in self.items if is_typed(i)]
+
+
+def read_extracted(source: Any) -> Extracted:
+    """The extractor's JSON (a path, its parsed dict, or round 2's provisional list of items)
+    as :class:`Extracted`; :class:`AdapterError` when its shape is not schema 1 or 2."""
+    import json
+    from pathlib import Path
+    data = source
+    if isinstance(source, (str, Path)):
+        data = json.loads(Path(source).read_text())
+    if isinstance(data, Extracted):
+        return data
+    if isinstance(data, list):                      # round 2's provisional list of items
+        items = [i for i in data if i.get("type") != "definition"]
+        defs = [i for i in data if i.get("type") == "definition"]
+        return Extracted(items, defs)
+    if not isinstance(data, Mapping):
+        raise AdapterError("the extractor's output is neither a JSON object nor a list")
+    missing = [k for k in _TOP_KEYS if k not in data]
+    if missing:
+        raise AdapterError(f"the extractor's JSON lacks {', '.join(missing)}")
+    if data["schema_version"] not in SCHEMA_VERSIONS:
+        raise AdapterError(f"schema_version {data['schema_version']!r}: this checker reads "
+                           f"versions {', '.join(map(str, SCHEMA_VERSIONS))}")
+    unknown = sorted({i.get("type") for i in data["items"]} - set(ITEM_TYPES))
+    if unknown:
+        raise AdapterError(f"item types {unknown} are not in schema {data['schema_version']}")
+    categories = {code: (v.get("family") if isinstance(v, Mapping) else v)
+                  for code, v in dict(data["categories"]).items()}
+    return Extracted(list(data["items"]), list(data["definitions"]), categories,
+                     list(data["edges"]), list(data.get("labels") or []),
+                     str(data.get("source") or ""), list(data.get("warnings") or []),
+                     data["schema_version"])
+
+
+def is_typed(item: Mapping[str, Any]) -> bool:
+    """Whether the rewrite typed the item (a ``\\claim`` key is set)."""
+    return any(item.get(k) not in (None, "", [], False) for k in CLAIM_KEYS)
+
 
 def _ids(value: Any) -> tuple[str, ...]:
     if value is None:
@@ -475,7 +638,7 @@ def _flag(value: Any) -> bool:
 
 
 def _is_claim(item: Mapping[str, Any]) -> bool:
-    return item.get("type", "claim") == "claim"
+    return item.get("type", "claim") in ITEM_TYPES + ("claim",)
 
 
 def _checkable(item: Mapping[str, Any]) -> bool:
@@ -483,32 +646,51 @@ def _checkable(item: Mapping[str, Any]) -> bool:
     return item.get("follows") == "identity" or bool(_ids(item.get("restates")))
 
 
-def items_from_extractor(items: Iterable[Mapping[str, Any]], parse: Parse,
+def _texts(item: Mapping[str, Any]) -> list[str]:
+    """The equations of an item's ``tex`` (a string or a list), side-by-side ones split."""
+    tex = item.get("tex")
+    if not tex:
+        return []
+    out = []
+    for t in [tex] if isinstance(tex, str) else tex:
+        out += equations_of(t)
+    return out
+
+
+def items_from_extractor(items: Any, parse: Parse,
                          only_identities: bool = True) -> list[Step | Display]:
     """Steps and displays to check, from claims marked ``follows = identity`` or with
     ``restates`` (all claims with math when ``only_identities`` is false). A claim marked
-    ``approximate`` yields steps that are not checkable."""
+    ``approximate`` yields steps that are not checkable. ``items`` is an :class:`Extracted`,
+    the extractor's JSON, or a list of items."""
+    if isinstance(items, (Extracted, Mapping)):
+        items = read_extracted(items).items
     out: list[Step | Display] = []
     for item in items:
-        if not _is_claim(item) or (only_identities and not _checkable(item)):
+        if not _is_claim(item) or item.get("type") == "subequations":
             continue
-        over = item.get("over", "individuals")
+        if only_identities and not _checkable(item):
+            continue
+        over = item.get("over") or "individuals"
         deps = _ids(item.get("dependson"))
         extra = dict(approximate=_flag(item.get("approximate")),
                      restates=_ids(item.get("restates")))
-        if "lines" not in item and "tex" not in item:
+        lines = item.get("lines") or []
+        if not lines and not item.get("tex"):
             if only_identities:     # e.g. a restated box whose statement is not a formula
                 out.append(Step(item["id"], None, None, cites=deps, problem="no formula to "
                                 "check (the item states no equation)", **extra))
             continue
-        if "lines" in item:
-            out.append(_display(item["id"], item["lines"], deps, over, parse, **extra))
-        else:
-            tex = item["tex"]
-            for n, t in enumerate([tex] if isinstance(tex, str) else tex):
-                iid = item["id"] if isinstance(tex, str) else f"{item['id']}#{n + 1}"
-                out.append(_display(iid, [{"tex": t, "via": deps}], deps, over, parse,
-                                    inline=True, **extra))
+        if len(lines) > 1:
+            out.append(_display(item["id"], lines, deps, over, parse, **extra))
+            continue
+        line = lines[0] if lines else {"tex": item["tex"], "via": []}
+        texs = _texts({"tex": line["tex"]})
+        via = _ids(line.get("via")) or deps
+        for n, t in enumerate(texs):
+            iid = item["id"] if len(texs) == 1 else f"{item['id']}#{n + 1}"
+            out.append(_display(iid, [{"tex": t, "via": via}], deps, over, parse,
+                                inline=True, **extra))
     return out
 
 
@@ -550,9 +732,13 @@ def _valid_head(e: sp.Basic) -> bool:
 
 
 def _orient(lhs: sp.Basic, rhs: sp.Basic, relation: str) -> tuple[sp.Basic, sp.Basic] | None:
-    """The direction a premise equation rewrites in: a definition from its defined side; a
-    moment fact from its moment; otherwise from the side that is a single node, left first."""
+    """The direction a premise equation rewrites in: a definition from its defined side,
+    except one that names a moment (``p_k := E[G^{(u)}_{ik}]``), which rewrites the moment to
+    its name; a moment fact from its moment; otherwise from the side that is a single node,
+    left first."""
     if relation == ":=":
+        if isinstance(rhs, MOMENTS):
+            return rhs, lhs
         return (lhs, rhs) if _valid_head(lhs) else None
     if isinstance(lhs, MOMENTS):
         return lhs, rhs
@@ -566,10 +752,12 @@ def _orient(lhs: sp.Basic, rhs: sp.Basic, relation: str) -> tuple[sp.Basic, sp.B
 
 
 def _chains(item: Mapping[str, Any], parse: Parse, over: str):
-    """``(sides, relations)`` of each chain of an item; a display's lines are joined."""
-    if "lines" in item:
+    """``(sides, relations)`` of each chain of an item; a display's rows are joined into one
+    chain, side-by-side equations of one row are separate chains."""
+    lines = item.get("lines") or []
+    if len(lines) > 1:
         sides, relations = [], []
-        for n, line in enumerate(item["lines"]):
+        for n, line in enumerate(lines):
             s, r = parse(line["tex"], over)
             if n:
                 if s and s[0][0] is None and not s[0][1]:
@@ -577,10 +765,10 @@ def _chains(item: Mapping[str, Any], parse: Parse, over: str):
             sides += s
             relations += r
         yield sides, relations
-    elif "tex" in item:
-        tex = item["tex"]
-        for t in [tex] if isinstance(tex, str) else tex:
-            yield parse(t, over)
+        return
+    texs = _texts({"tex": lines[0]["tex"]}) if lines else _texts(item)
+    for t in texs:
+        yield parse(t, over)
 
 
 def _family_names(expr: sp.Basic, vocab: Vocabulary) -> list[str]:
@@ -590,29 +778,41 @@ def _family_names(expr: sp.Basic, vocab: Vocabulary) -> list[str]:
     return [fam.name]
 
 
-def premises_from_extractor(items: Iterable[Mapping[str, Any]], parse: LatexReader,
-                            registry: Registry) -> list[str]:
-    """Register the premises the items state; return warnings (what could not be read).
+def premises_from_extractor(items: Any, parse: LatexReader, registry: Registry) -> list[str]:
+    """Register the premises the extractor's items state; return warnings (what could not be
+    read), each starting with the item's id.
 
-    - A ``definition`` with a ``domain`` gives a definition premise with that domain, for the
-      family of its ``symbol`` (or of the variable a membership ``X \\in S`` names).
-    - A claim gives a premise of the kind its category's family implies (S structural, P
-      assumption, R result); an identity is a result; a claim with no category whose math is a
-      definition (``:=``) is a definition. Its equations become rewrite rules (a chain with a
-      ``:=`` contributes its definitions only; an identity's sides each rewrite to its last
-      side), its ``domain`` (``X \\in S``, several separated by ``;``) domains, and its
-      ``independent`` (groups separated by ``;``, members by ``,``) an independence in its
-      ``over`` context. An ``approximate`` claim contributes no equations.
+    ``items`` is an :class:`Extracted`, the extractor's JSON, or a list of items.
+
+    - A definition with a ``domain`` (a bare set) gives a definition premise with that domain,
+      for the family of its ``symbol``.
+    - A typed item gives a premise of the kind its category's family implies (structural;
+      parameter: an assumption; result); an identity is a result. An item with ``:=`` is a
+      definition (always available) when it is untyped or when a ``\\definition`` names it as
+      its ``label``. An untyped item without ``:=`` gives nothing (not yet rewritten).
+    - Its equations become rewrite rules (a chain with a ``:=`` contributes its definitions
+      only; an identity's sides each rewrite to its last side), its ``domain`` (``X \\in S``,
+      several separated by ``;``) domains, and its ``independent`` (a list of statements, each
+      a list of mutually independent members) independences in its ``over`` context. An
+      ``approximate`` claim contributes no equations. A statement written with ``\\perp`` is
+      read from ``independent``, not from its LaTeX.
+    - A display that is the statement of a box (``statement_of``) is read through the box.
     - ``aliases`` and ``parts`` register aliases.
     """
+    doc = read_extracted(items)
     warnings: list[str] = []
-    for item in items:
-        iid = item.get("id")
+    defined_by = {d["label"]: d["id"] for d in doc.definitions if d.get("label")}
+    for d in doc.definitions:
         try:
-            if item.get("type") == "definition":
-                _definition_premise(item, parse, registry)
-            elif _is_claim(item):
-                warnings += _claim_premise(item, parse, registry)
+            _definition_premise(d, parse, registry)
+        except (AdapterError, ValueError, KeyError) as err:
+            warnings.append(f"{d.get('id')}: {err}")
+    for item in doc.items:
+        iid = item.get("id")
+        if not _is_claim(item) or item.get("statement_of"):
+            continue
+        try:
+            warnings += _claim_premise(item, parse, registry, doc, iid in defined_by)
         except (AdapterError, ValueError, KeyError) as err:
             warnings.append(f"{iid}: {err}")
             continue
@@ -638,22 +838,39 @@ def _definition_premise(item: Mapping[str, Any], parse: LatexReader, registry: R
                          statement=f"{var} \\in {dom}"))
 
 
-def _claim_premise(item: Mapping[str, Any], parse: LatexReader,
-                   registry: Registry) -> list[str]:
+def _independent(value: Any) -> list[list[str]]:
+    """Schemas 1 and 2: a list of statements, each a list of mutually independent members; round 2's
+    string: one statement, groups separated by ``;``, members of a group by ``,``."""
+    if not value:
+        return []
+    if isinstance(value, str):
+        return [[g for g in _split_top(value, ";")]]
+    return [[m for m in stmt] if not isinstance(stmt, str) else [stmt] for stmt in value]
+
+
+def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Registry,
+                   doc: Extracted, is_definition_label: bool = False) -> list[str]:
     iid = item["id"]
     warnings: list[str] = []
-    over = item.get("over", "individuals")
+    over = item.get("over") or "individuals"
     category = item.get("category") or ""
     identity = item.get("follows") == "identity"
+    typed = is_typed(item)
+    independent = _independent(item.get("independent"))
     chains = [] if _flag(item.get("approximate")) else list(_chains(item, parse, over))
+    if independent:     # the statement is the independence; its \perp LaTeX is not an equation
+        chains = [(s, r) for s, r in chains
+                  if not any(p and "\\perp" in p for _, p in s)]
     defining = any(":=" in rels for _, rels in chains)
     if identity:
         kind = "result"
-    elif category[:1] in CATEGORY_KINDS:
-        kind = CATEGORY_KINDS[category[:1]]
-    elif defining:
+    elif defining and (is_definition_label or not typed):
         kind = "definition"
-    elif chains or item.get("domain") or item.get("independent"):
+    elif doc.kind_of_category(category):
+        kind = doc.kind_of_category(category)
+    elif not typed:
+        return warnings     # not yet rewritten: no premise
+    elif chains or item.get("domain") or independent:
         kind = "assumption"
     else:
         return warnings
@@ -690,17 +907,23 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader,
         (fam,) = _family_names(parse.expression(var, over), registry.vocab)
         domains.append(Domain(fam, dom))
     independences = []
-    if item.get("independent"):
+    for stmt in independent:
         groups = []
-        for g in _split_top(item["independent"], ";"):
+        for g in stmt:
             names = set()
             for member in _split_top(g, ","):
                 names.update(_family_names(parse.expression(member, over), registry.vocab))
             groups.append(frozenset(names))
         if len(groups) < 2:
-            warnings.append(f"{iid}: 'independent' needs at least two groups separated by ';'")
+            warnings.append(f"{iid}: an independence needs at least two members")
+        elif len(set(groups)) < len(groups):
+            warnings.append(f"{iid}: independence between values of one family "
+                            f"({', '.join(stmt)}) is index-aware; not encoded")
         else:
             independences.append(Independence(tuple(groups), over))
+    if not (rules or domains or independences):
+        if chains or item.get("domain") or independent:
+            return warnings      # everything it states was unreadable: warned above
     statement = item.get("tex") if isinstance(item.get("tex"), str) else ""
     registry.add(Premise(iid, kind, tuple(rules), tuple(domains), tuple(independences),
                          statement or "", item.get("note", "")))

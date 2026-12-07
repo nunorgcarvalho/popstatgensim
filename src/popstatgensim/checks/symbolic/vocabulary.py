@@ -192,6 +192,26 @@ class Vocabulary:
         except KeyError:
             raise KeyError(f"no size declared for index type {kind!r}") from None
 
+    def symbol_entries(self) -> list[dict]:
+        """Entries for the LaTeX front end's symbol table (``tex``, ``id``, ``indices``), one per
+        family with a ``latex`` template (functions excluded: the adapter reads applications
+        itself), written with the family's own slot letters, plus the index literals."""
+        out: list[dict] = []
+        for fam in self.families:
+            if fam.function or not fam.latex:
+                continue
+            entry = {"tex": fam.latex % {letter: letter for letter in fam.letters},
+                     "id": fam.name, "indices": dict(fam.slots)}
+            counts = [kind for kind, name in self.sizes.items() if name == fam.name]
+            if counts:
+                entry["size_of"] = counts[0]
+            out.append(entry)
+        return out
+
+    def literal_values(self) -> dict[str, list[str]]:
+        """The index literals by index type (``{"origin": ["m", "p"]}``)."""
+        return {kind: list(values) for kind, values in self.literals.items()}
+
     # -- reading expressions ----------------------------------------------------------------
 
     def latex(self, expr: sp.Basic) -> str:
