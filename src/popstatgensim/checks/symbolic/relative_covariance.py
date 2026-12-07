@@ -60,11 +60,12 @@ def vocabulary() -> Vocabulary:
         Family("delta", (K,), VAR, "sign", latex=r"\delta_{%(k)s}"),
         Family("B_info", (K,), VAR, latex=r"\mathcal{B}_{%(k)s}"),
         Family("M", (), frozenset(), "positive", latex="M"),
-        Family("f_y", function=True, latex=r"f_y(%(0)s, %(1)s)"),
-        Family("f_g", function=True, latex=r"f_g(%(0)s)"),
-        Family("f_e", function=True, latex=r"f_e(%(0)s)"),
-        Family("f_g_site", function=True, latex=r"f^{(%(0)s)}_g(%(1)s, %(2)s)"),
-        Family("f_beta", function=True, latex=r"f^{y}_{\beta}(%(0)s)"),
+        Family("f_y", function=True, latex=r"f_y(%(0)s, %(1)s)", heads=("f_y",)),
+        Family("f_g", function=True, latex=r"f_g(%(0)s)", heads=("f_g",)),
+        Family("f_e", function=True, latex=r"f_e(%(0)s)", heads=("f_e",)),
+        Family("f_g_site", (K,), function=True, latex=r"f^{(%(0)s)}_g(%(1)s, %(2)s)",
+               heads=("f_g^{(k)}",)),
+        Family("f_beta", function=True, latex=r"f^{(y)}_{\beta}(%(0)s)", heads=(r"\fbeta",)),
     ]
     return Vocabulary(fams, literals={"origin": ["m", "p"]}, sizes={"site": "M"})
 
@@ -104,7 +105,7 @@ def registry(V: Vocabulary | None = None, results: bool = True) -> Registry:
     R.alias("eq:additive-pheno",
             ["eq:additive-pheno-y", "eq:additive-pheno-g", "eq:additive-pheno-e"])
     R.alias("Additive-phenotype", "eq:additive-pheno")
-    R.premise("Biallelic", "assumption", supports={"G_allele": (0, 1)},
+    R.premise("Biallelic", "assumption", domains={"G_allele": r"\{0, 1\}"},
               statement=r"G^{(u)}_{ik} \in \{0, 1\} for the variants the document indexes",
               note="the scoped Biallelic box of the rewrite (a domain restriction)")
     R.premise("eq:additivity", "structural",
@@ -141,7 +142,7 @@ def registry(V: Vocabulary | None = None, results: bool = True) -> Registry:
               statement=r"\tilde\beta_k := \beta_k \sqrt{2 p_k q_k}")
 
     # -- Section 1.2.2 ----------------------------------------------------------------------
-    R.premise("def:delta", "definition", supports={"delta": (-1, 1)},
+    R.premise("def:delta", "definition", domains={"delta": r"\{-1, 1\}"},
               statement=r"\delta_k \in \{-1, 1\}")
     R.premise("eq:effect-size-function", "structural",
               equations=[(beta(k), V("delta", k) * sp.sqrt(fbeta(V("B_info", k))))],

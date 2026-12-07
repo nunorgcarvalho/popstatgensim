@@ -70,11 +70,13 @@ def test_randomness_depends_on_the_averaging_context(V, idx):
     assert not V.is_random(E(V("G", i, k), INDIVIDUALS), INDIVIDUALS)   # a moment is a number
 
 
-def test_vocabulary_rejects_wrong_index_counts_and_domains(V):
+def test_vocabulary_rejects_wrong_index_counts_and_samples(V):
     with pytest.raises(ValueError, match="takes 3 indices"):
         V("G_allele", "i", "k")
-    with pytest.raises(ValueError, match="domain"):
-        Family("z", domain="complex")
+    with pytest.raises(ValueError, match="sample"):
+        Family("z", sample="complex")
+    with pytest.raises(ValueError, match="only a function"):
+        Family("z", heads=("z",))
 
 
 # -- premises -----------------------------------------------------------------------------------
@@ -134,7 +136,7 @@ def test_cited_fact_is_used_before_definitions_unfold_inside_a_moment(R, V, idx)
     assert n.used["genotype-mean"] == 1 and "eq:genotype" not in n.used
 
 
-def test_support_reduces_powers(R, V, idx):
+def test_finite_domain_reduces_powers(R, V, idx):
     i, k, u = idx
     n = _norm(R, ["Biallelic"])
     assert n.nf(V("G_allele", u, i, k) ** 3) == V("G_allele", u, i, k)
@@ -402,10 +404,11 @@ def test_document_latex_checks_through_the_front_end(parse, checker):
     gv = {r.step.id: r for r in results["eq:genetic-value"].steps}
     assert gv["eq:genetic-value/2"].status == "verified"
     assert gv["eq:genetic-value/3"].status == "verified"
-    # The LaTeX subset has no function applications yet, so line 1 is not readable.
+    # The function applications of line 1 parse, but the fixture table lacks \Ginfo_i (the
+    # extended table of test_symbolic_markup.py has it, and there line 1 verifies).
     for sid in ("eq:genetic-value/1.1", "eq:genetic-value/1.2"):
         assert gv[sid].status == "not_checkable"
-        assert "function application" in gv[sid].reason
+        assert "undeclared-symbol" in gv[sid].reason and "f_g" in gv[sid].reason
 
 
 def test_extracted_and_hand_encoded_steps_agree(parse, V):
@@ -433,7 +436,7 @@ def test_results_render_as_json_and_in_the_documents_notation(checker, V, demos)
     bad = demos["demo:var-genotype"].to_dict(V.latex)
     assert bad["status"] == "failed"
     assert r"G^{(m)}_{ik} G^{(p)}_{ik}" in bad["residual_latex"]
-    assert V.latex(V.obj("f_beta")(V("B_info", "k"))) == r"f^{y}_{\beta}(\mathcal{B}_{k})"
+    assert V.latex(V.obj("f_beta")(V("B_info", "k"))) == r"f^{(y)}_{\beta}(\mathcal{B}_{k})"
 
 
 def test_extractor_items_need_a_left_side_and_continuations(parse):

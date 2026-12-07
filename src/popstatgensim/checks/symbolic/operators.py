@@ -1,7 +1,8 @@
 """Moment operators: unevaluated expectation, variance and covariance over a named context.
 
 An operator node carries the context it averages over as its last argument, a SymPy symbol
-(:data:`INDIVIDUALS` or :data:`VARIANTS`), because the document averages over different things
+(:data:`INDIVIDUALS`, :data:`VARIANTS` or :data:`DRAWS`, the values of the psgw ``over`` key),
+because the document averages over different things
 in different places: expectations of genotypes average over individuals, moments of effect sizes
 average over variants (the hidden ``over`` key of the psgw markup). The nodes never evaluate
 themselves; :mod:`.normal` rewrites them with the premises a step cites.
@@ -11,11 +12,13 @@ from __future__ import annotations
 
 import sympy as sp
 
-__all__ = ["E", "Var", "Cov", "INDIVIDUALS", "VARIANTS", "OVERS", "over_symbol", "MOMENTS"]
+__all__ = ["E", "Var", "Cov", "INDIVIDUALS", "VARIANTS", "DRAWS", "OVERS", "over_symbol",
+           "MOMENTS"]
 
 INDIVIDUALS = sp.Symbol("individuals")
 VARIANTS = sp.Symbol("variants")
-OVERS = {"individuals": INDIVIDUALS, "variants": VARIANTS}
+DRAWS = sp.Symbol("draws")
+OVERS = {"individuals": INDIVIDUALS, "variants": VARIANTS, "draws": DRAWS}
 
 
 def over_symbol(over: str | sp.Symbol) -> sp.Symbol:

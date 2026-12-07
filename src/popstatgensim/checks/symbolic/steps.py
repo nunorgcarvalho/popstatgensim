@@ -20,7 +20,14 @@ Verdicts (:class:`StepResult`):
     points, a rewriting that did not terminate, or a failure that may be due to cited ids the
     registry does not encode.
 
-Definitions (``:=``) in a chain are premises, not steps: they are listed, not checked.
+Definitions (``:=``) in a chain are premises, not steps: they are listed, not checked. An item
+marked ``approximate`` (the psgw claim key) is not checkable whatever its relation. An item that
+``restates`` others is checked like an identity, citing what it restates as well as its
+``\\dependson``; when it verifies it needs no check of its own.
+
+Warnings (the user's ruling of 2026-12-07): a cited id that the check did not need ("cited but
+not needed": over-citation, and the first sign of a restated item), and a cited id the registry
+does not encode. A display warns per line, from the ids no step of that line needed.
 """
 
 from __future__ import annotations
@@ -63,9 +70,13 @@ class Step:
     tex: str = ""
     problem: str = ""
     line: int = 0
+    approximate: bool = False
+    restates: tuple[str, ...] = ()
 
     def __post_init__(self):
-        object.__setattr__(self, "cites", tuple(self.cites))
+        object.__setattr__(self, "cites", tuple(dict.fromkeys(tuple(self.cites) +
+                                                              tuple(self.restates))))
+        object.__setattr__(self, "restates", tuple(self.restates))
 
 
 @dataclass(frozen=True)
@@ -90,10 +101,13 @@ class Display:
     lines: tuple[Line, ...]
     dependson: tuple[str, ...] = ()
     start_problem: str = ""
+    approximate: bool = False
+    restates: tuple[str, ...] = ()
 
     def __post_init__(self):
         object.__setattr__(self, "lines", tuple(self.lines))
         object.__setattr__(self, "dependson", tuple(self.dependson))
+        object.__setattr__(self, "restates", tuple(self.restates))
 
     @property
     def via(self) -> tuple[str, ...]:
@@ -116,7 +130,8 @@ class Display:
                 if rel in DEFINING_RELATIONS and left is not None and right is not None:
                     definitions.append((sid, left, right))
                 else:
-                    steps.append(Step(sid, left, right, rel, line.via, line.tex, problem, n))
+                    steps.append(Step(sid, left, right, rel, line.via, line.tex, problem, n,
+                                      self.approximate, self.restates))
                 left = right
                 left_problem = line.problems[j - 1] if j - 1 < len(line.problems) else ""
         return steps, definitions
@@ -140,6 +155,16 @@ class StepResult:
     def ok(self) -> bool:
         return self.status == "verified"
 
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        """Over-citation and unencoded citations. For a step of a display, over-citation is
+        judged per line (:attr:`DisplayResult.warnings`), so it is not repeated here."""
+        out = []
+        if self.step.line == 0 and self.status == "verified":
+            out += [f"cited but not needed: {u}" for u in self.unused]
+        out += [f"cited but not encoded: {m}" for m in self.missing]
+        return tuple(out)
+
     def to_dict(self, latex: Callable[[sp.Basic], str] | None = None) -> dict[str, Any]:
         """A JSON-ready record of the result; ``latex`` (e.g. ``Vocabulary.latex``) adds the
         LaTeX of the sides and the residual."""
@@ -152,6 +177,7 @@ class StepResult:
             "unresolved": [str(u) for u in self.unresolved],
             "used": list(self.used), "implicit": list(self.implicit),
             "unused": list(self.unused), "missing": list(self.missing),
+            "restates": list(s.restates), "warnings": list(self.warnings),
             "counterexample": self.counterexample,
         }
         if latex is not None:
@@ -182,10 +208,12 @@ class StepResult:
             lines.append("    used: " + ", ".join(self.used))
         if self.implicit:
             lines.append("    definitions used without a citation: " + ", ".join(self.implicit))
-        if self.unused and show_unused:
-            lines.append("    cited but not needed: " + ", ".join(self.unused))
-        if self.missing:
-            lines.append("    cited ids the registry does not encode: " + ", ".join(self.missing))
+        if s.restates and self.status == "verified":
+            lines.append("    restates " + ", ".join(s.restates)
+                         + ": follows from them, needs no check of its own")
+        warnings = self.warnings if show_unused else tuple(
+            w for w in self.warnings if not w.startswith("cited but not needed"))
+        lines += [f"    warning: {w}" for w in warnings]
         return "\n".join(lines)
 
 
@@ -225,9 +253,16 @@ class DisplayResult:
                 out[n] = unused
         return out
 
+    @property
+    def warnings(self) -> tuple[str, ...]:
+        out = [f"line {line}: cited but not needed: {i}"
+               for line, ids in self.unused_via.items() for i in ids]
+        missing = dict.fromkeys(m for r in self.steps for m in r.missing)
+        return tuple(out + [f"cited but not encoded: {m}" for m in missing])
+
     def to_dict(self, latex: Callable[[sp.Basic], str] | None = None) -> dict[str, Any]:
         return {"id": self.display.id, "status": self.status,
-                "via": list(self.display.via),
+                "via": list(self.display.via), "warnings": list(self.warnings),
                 "definitions": [{"id": i, "lhs": str(l), "rhs": str(r)}
                                 for i, l, r in self.definitions],
                 "unused_via": {str(k): list(v) for k, v in self.unused_via.items()},
@@ -239,8 +274,7 @@ class DisplayResult:
         for sid, lhs, rhs in self.definitions:
             out.append(f"  [definition] {sid}: {lhs} := {rhs}")
         out += ["  " + r.summary(show_unused=False).replace("\n", "\n  ") for r in self.steps]
-        for line, ids in self.unused_via.items():
-            out.append(f"  line {line}: cited but not needed: {', '.join(ids)}")
+        out += [f"  warning: {w}" for w in self.warnings]
         return "\n".join(out)
 
 
@@ -266,6 +300,9 @@ class Checker:
             return StepResult(step, "not_checkable",
                               f"input not readable: {step.problem or 'a side is missing'}",
                               missing=tuple(missing))
+        if step.approximate:
+            return StepResult(step, "not_checkable", "an approximation (approximate = true): "
+                              "outside an algebraic check", missing=tuple(missing))
         if step.relation in DEFINING_RELATIONS:
             return StepResult(step, "not_checkable", "a definition is a premise, not a step",
                               missing=tuple(missing))
@@ -296,7 +333,7 @@ class Checker:
         unresolved = tuple(unresolved_moments(residual))
         counterexample = None
         if self.probe and not unresolved and not residual.is_Number:
-            values = numeric_probe(residual, reg.vocab)
+            values = numeric_probe(residual, reg.vocab, reg.domains())
             if values:
                 bad = [(p, v) for p, v in values if abs(v) > 1e-9]
                 if not bad:

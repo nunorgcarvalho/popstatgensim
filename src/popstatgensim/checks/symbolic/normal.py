@@ -22,7 +22,7 @@ from __future__ import annotations
 
 import random
 from collections import Counter
-from typing import Iterable
+from typing import Iterable, Mapping
 
 import sympy as sp
 from sympy.core.function import AppliedUndef
@@ -54,20 +54,21 @@ class Normalizer:
     Attributes
     ----------
     used : Counter
-        Premise id -> number of times one of its rules, supports or independences fired.
+        Premise id -> number of times one of its rules, domains or independences fired.
     """
 
     def __init__(self, vocab: Vocabulary, premises: Iterable[Premise], max_steps: int = 20_000,
                  max_depth: int = 150):
         self.vocab = vocab
         self.rules: dict[tuple, list[tuple[Rule, str, bool]]] = {}
-        self.supports: dict[str, tuple] = {}
+        self.domains: dict[str, tuple] = {}
         self.independences: list[tuple] = []
         for p in premises:
             for r in p.rules:
                 self.rules.setdefault(r.head, []).append((r, p.id, p.implicit))
-            for s in p.supports:
-                self.supports.setdefault(s.family, (s, p.id))
+            for d in p.domains:
+                if d.finite:
+                    self.domains.setdefault(d.family, (d, p.id))
             for ind in p.independences:
                 self.independences.append((ind, p.id))
         self.used: Counter = Counter()
@@ -121,7 +122,7 @@ class Normalizer:
         return e
 
     def _root(self, e: sp.Basic, moment: bool) -> sp.Basic | None:
-        """One rewrite at the node itself: a premise rule, a support reduction, or the
+        """One rewrite at the node itself: a premise rule, a domain reduction, or the
         structure of a moment operator. None if nothing applies."""
         for rule, pid, is_def in self.rules.get(head_of(e), ()):
             if moment and is_def:
@@ -132,9 +133,9 @@ class Normalizer:
                 return r
         if e.is_Pow and e.exp.is_Integer and e.exp > 1:
             fam = self.vocab.family_of(e.base)
-            if fam is not None and fam.name in self.supports:
-                support, pid = self.supports[fam.name]
-                r = support.reduce_power(e.base, int(e.exp))
+            if fam is not None and fam.name in self.domains:
+                domain, pid = self.domains[fam.name]
+                r = domain.reduce_power(e.base, int(e.exp))
                 if r is not None:
                     self.used[pid] += 1
                     return r
@@ -335,27 +336,34 @@ _SAMPLERS = {
 }
 
 
-def numeric_probe(expr: sp.Basic, vocab: Vocabulary, trials: int = 6,
-                  seed: int = 20261207) -> list[tuple[dict, float]] | None:
-    """Evaluate a residual at random synthetic points of its families' domains.
+def numeric_probe(expr: sp.Basic, vocab: Vocabulary, domains: Mapping | None = None,
+                  trials: int = 6, seed: int = 20261207) -> list[tuple[dict, float]] | None:
+    """Evaluate a residual at random synthetic points.
 
-    Returns ``[(point, value), ...]`` or None when the residual cannot be evaluated (it holds
-    a sum, a moment, an unknown function or an undeclared leaf).
+    A leaf's value is drawn from its family's document domain (``domains``: family name ->
+    :class:`.Domain`) when one is known, else from the family's ``sample`` hint. Returns
+    ``[(point, value), ...]`` or None when the residual cannot be evaluated (it holds a sum, a
+    moment, an unknown function or an undeclared leaf).
     """
     if expr.has(sp.Sum) or expr.atoms(*MOMENTS) or expr.atoms(AppliedUndef):
         return None
+    domains = domains or {}
     leaves = set(expr.atoms(sp.Indexed)) | {s for s in expr.atoms(sp.Symbol)
                                             if vocab.family_of(s) is not None}
-    fams = {}
+    draw = {}
     for x in leaves:
         fam = vocab.family_of(x)
         if fam is None:
             return None
-        fams[x] = fam
+        dom = domains.get(fam.name)
+        if dom is not None and dom.kind != "unknown":
+            draw[x] = dom.sample
+        else:
+            draw[x] = _SAMPLERS[fam.sample]
     rng = random.Random(seed)
     out = []
     for _ in range(trials):
-        point = {x: _SAMPLERS[fam.domain](rng) for x, fam in fams.items()}
+        point = {x: f(rng) for x, f in draw.items()}
         try:
             value = complex(sp.sympify(expr.xreplace({x: sp.sympify(v)
                                                       for x, v in point.items()})).evalf())

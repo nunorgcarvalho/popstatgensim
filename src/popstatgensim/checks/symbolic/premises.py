@@ -8,15 +8,18 @@ The :class:`Registry` maps each id to a :class:`Premise`, which contributes any 
   equations (Linearity: ``f^{(k)}_g(G^{(m)}_{ik}, G^{(p)}_{ik}) = \\beta_k G_{ik}``) and moment
   facts (``\\E[G^{(u)}_{ik}] = p_k``) all take this form; a moment fact is a rule whose left side
   is a moment node.
-- **supports** (:class:`Support`): a family takes values in a finite set, so its powers reduce
-  (Biallelic: ``(G^{(u)}_{ik})^2 = G^{(u)}_{ik}``; the sign ``\\delta_k^2 = 1``).
+- **domains** (:class:`.Domain`, the ``domain`` key of the psgw markup, in LaTeX set notation):
+  a family takes values in a set; a finite set makes its powers reduce
+  (Biallelic, ``\\{0, 1\\}``: ``(G^{(u)}_{ik})^2 = G^{(u)}_{ik}``; the sign's definition,
+  ``\\{-1, 1\\}``: ``\\delta_k^2 = 1``).
 - **independences** (:class:`Independence`): groups of families mutually independent in an
   averaging context, so an expectation of a product of functions of different groups factors
   (``\\delta_k`` independent of ``\\Binfo_k`` over variants).
 
 A premise has a ``kind``. ``definition`` premises (a symbol's definition, or a definition's
 domain such as ``\\delta_k \\in \\{-1, 1\\}``) are always available, cited or not, because every
-item uses the definitions of its symbols (a "uses" edge in the psgw markup needs no citation);
+item uses the definitions of its symbols (the user's ruling of 2026-12-07: ``\\dependson`` need
+not list definitions);
 a check reports which ones it used without a citation. Every other kind (``structural``,
 ``assumption``, ``result``) is used only when cited.
 """
@@ -29,10 +32,11 @@ from typing import Iterable, Mapping, Sequence
 import sympy as sp
 from sympy.core.function import AppliedUndef
 
+from .domains import Domain
 from .operators import MOMENTS, OVERS
 from .vocabulary import Vocabulary
 
-__all__ = ["Rule", "Support", "Independence", "Premise", "Registry", "KINDS", "head_of"]
+__all__ = ["Rule", "Domain", "Independence", "Premise", "Registry", "KINDS", "head_of"]
 
 KINDS = ("definition", "structural", "assumption", "result")
 
@@ -86,22 +90,6 @@ class Rule:
 
 
 @dataclass(frozen=True)
-class Support:
-    """The family ``family`` takes only the values ``values``."""
-    family: str
-    values: tuple
-
-    def reduce_power(self, base: sp.Basic, n: int) -> sp.Basic | None:
-        """``base**n`` reduced modulo the support's polynomial, or None if already minimal."""
-        if n < len(self.values):
-            return None
-        t = sp.Dummy("t")
-        poly = sp.Mul(*[t - v for v in self.values])
-        r = sp.rem(t ** n, poly, t)
-        return r.subs(t, base)
-
-
-@dataclass(frozen=True)
 class Independence:
     """The families in different ``groups`` are mutually independent over ``over``."""
     groups: tuple[frozenset[str], ...]
@@ -125,7 +113,7 @@ class Premise:
     id: str
     kind: str
     rules: tuple[Rule, ...] = ()
-    supports: tuple[Support, ...] = ()
+    domains: tuple[Domain, ...] = ()
     independences: tuple[Independence, ...] = ()
     statement: str = ""
     note: str = ""
@@ -181,21 +169,30 @@ class Registry:
         lhs, rhs = sp.sympify(lhs), sp.sympify(rhs)
         if generic is None:
             generic = self.generic_symbols(lhs)
+        # A sum in the right side gets a fresh bound index, so that applying the rule inside
+        # another sum over the same letter cannot capture it.
+        rhs = rhs.replace(lambda e: isinstance(e, sp.Sum),
+                          lambda e: e.xreplace({lim[0]: sp.Dummy(lim[0].name)
+                                                for lim in e.limits}))
         wilds = {s: sp.Wild(f"{s.name}_") for s in generic}
         return Rule(lhs.xreplace(wilds), rhs.xreplace(wilds), text or f"{lhs} = {rhs}")
 
     def premise(self, id: str, kind: str, *,
                 equations: Sequence[tuple[sp.Basic, sp.Basic]] = (),
-                supports: Mapping[str, Sequence] | None = None,
+                domains: Mapping[str, str | Sequence] | None = None,
                 independent: Sequence[tuple[Sequence[Sequence[str]], str]] = (),
                 statement: str = "", note: str = "") -> Premise:
-        """Register a premise from equations (oriented left to right), supports
-        (``{"G_allele": (0, 1)}``) and independences
+        """Register a premise from equations (oriented left to right), domains (family ->
+        LaTeX, ``{"G_allele": r"\\{0, 1\\}"}``, or a sequence of values) and independences
         (``[([["delta"], ["B_info"]], "variants")]``)."""
+        doms = []
+        for fam, d in (domains or {}).items():
+            self.vocab[fam]
+            doms.append(Domain(fam, d) if isinstance(d, str) else Domain.of_values(fam, d))
         return self.add(Premise(
             id=id, kind=kind,
             rules=tuple(self.rule(l, r) for l, r in equations),
-            supports=tuple(Support(f, tuple(v)) for f, v in (supports or {}).items()),
+            domains=tuple(doms),
             independences=tuple(Independence(tuple(map(frozenset, g)), o)
                                 for g, o in independent),
             statement=statement, note=note))
@@ -237,3 +234,11 @@ class Registry:
 
     def definitions(self) -> list[Premise]:
         return [p for p in self.premises.values() if p.implicit]
+
+    def domains(self) -> dict[str, Domain]:
+        """Every family's domain from the registry (definitions first), for sampling."""
+        out: dict[str, Domain] = {}
+        for p in sorted(self.premises.values(), key=lambda p: not p.implicit):
+            for d in p.domains:
+                out.setdefault(d.family, d)
+        return out

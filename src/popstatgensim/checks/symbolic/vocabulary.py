@@ -8,10 +8,11 @@ from the document's LaTeX maps onto the same SymPy objects as the hand-encoded s
 
 A family records only what is needed to *write* expressions and to know which quantities are
 random in which averaging context: genotypes are random over individuals, effect sizes over
-variants. Facts about a family (its support, its moments, its independence from others) are not
+variants. Facts about a family (its domain, its moments, its independence from others) are not
 declared here but come from the premises a step cites (:mod:`.premises`), so that a check
-shows which document items it rests on. ``domain`` serves only the numeric spot check that
-separates a wrong step from a residual SymPy could not simplify.
+shows which document items it rests on; a variable's domain comes from the document's
+``domain`` keys. ``sample`` is only a fallback for the numeric spot check, used for a family
+whose domain the document does not state.
 """
 
 from __future__ import annotations
@@ -25,9 +26,9 @@ from sympy.printing.latex import LatexPrinter
 
 from .operators import MOMENTS, OVERS
 
-__all__ = ["Family", "Vocabulary", "DOMAINS"]
+__all__ = ["Family", "Vocabulary", "SAMPLES"]
 
-DOMAINS = ("real", "unit", "positive", "binary", "sign")
+SAMPLES = ("real", "unit", "positive", "binary", "sign")
 
 
 @dataclass(frozen=True)
@@ -44,27 +45,38 @@ class Family:
     random_over : frozenset of str
         Averaging contexts in which it is a random quantity (``"individuals"``,
         ``"variants"``); elsewhere a moment operator treats it as a constant.
-    domain : str
-        Values used by the numeric spot check: ``real``, ``unit`` (the open interval (0, 1)),
-        ``positive``, ``binary`` ({0, 1}) or ``sign`` ({-1, 1}). Not a premise.
+    sample : str
+        Fallback values for the numeric spot check when the document states no domain:
+        ``real``, ``unit`` (the open interval (0, 1)), ``positive``, ``binary`` ({0, 1}) or
+        ``sign`` ({-1, 1}). Not a premise.
     latex : str, optional
-        A ``%``-template over the slot letters for printing, ``r"G^{(%(u)s)}_{%(i)s%(k)s}"``.
+        A ``%``-template over the slot letters for printing, ``r"G^{(%(u)s)}_{%(i)s%(k)s}"``;
+        for a function, over the argument positions, ``r"f_g(%(0)s)"``.
     function : bool
-        An unknown function of the document (``f_g``, ``f_\\beta``); applied to arguments, never
-        indexed. Its randomness is that of its arguments.
+        An unknown function of the document (``f_g``, ``f_\\beta``). Its slots, if any, are
+        leading index arguments (``f^{(k)}_g(\\cdot, \\cdot)`` is ``f_g_site(k, ., .)``). Its
+        randomness is that of its arguments.
+    heads : tuple of str
+        For a function: how the document writes its name before ``(``, in LaTeX, with the
+        slot letters as placeholders and the document's macros allowed (``f_g``,
+        ``f_g^{(k)}``, ``\\fbeta``). The adapter parses such applications.
     """
 
     name: str
     slots: tuple[tuple[str, str], ...] = ()
     random_over: frozenset[str] = frozenset()
-    domain: str = "real"
+    sample: str = "real"
     latex: str | None = None
     function: bool = False
+    heads: tuple[str, ...] = ()
 
     def __post_init__(self):
-        if self.domain not in DOMAINS:
-            raise ValueError(f"{self.name}: domain {self.domain!r} is not one of {DOMAINS}")
+        if self.sample not in SAMPLES:
+            raise ValueError(f"{self.name}: sample {self.sample!r} is not one of {SAMPLES}")
         object.__setattr__(self, "random_over", frozenset(self.random_over))
+        object.__setattr__(self, "heads", tuple(self.heads))
+        if self.heads and not self.function:
+            raise ValueError(f"{self.name}: only a function has heads")
 
     @property
     def letters(self) -> tuple[str, ...]:
@@ -139,7 +151,9 @@ class Vocabulary:
         """
         fam = self[name]
         if fam.function:
-            return self._objects[name](*indices)
+            n = len(fam.slots)
+            idx = [self.index_value(kind, v) for (_, kind), v in zip(fam.slots, indices[:n])]
+            return self._objects[name](*idx, *indices[n:])
         if len(indices) != len(fam.slots):
             raise ValueError(f"{name} takes {len(fam.slots)} indices {fam.letters}, "
                              f"got {len(indices)}")

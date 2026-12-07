@@ -1,33 +1,53 @@
-"""The input layer: from psgs expression trees and extractor items to steps.
+"""The input layer: the psgw markup (through the extractor's items) to steps and premises.
 
-Kept thin on purpose, because the psgw markup and its extractor's JSON are still being designed
-(task-20261202-163704). Two pieces:
+Kept thin on purpose: the extractor (psgw ``scripts/extract_items.py``) does not exist yet, so
+only this module knows its JSON key names, and only it changes when they settle. The markup
+names themselves were settled with the user on 2026-12-07 (psgw ``tex/config.sty``):
+
+- ``\\definition{<id>}{def, symbol, forms, kind, domain, aliases, related}``: a defined term;
+- ``\\claim{<id or label>}{category, dependson, follows, approximate, over, pairs, domain,
+  independent, restates, note}``: one per typed item;
+- ``\\stmt{<id>}{$...$}``: an inline typed formula; ``\\via{...}`` closes each display line.
+
+Pieces:
 
 :class:`ExprReader`
-    Converts a :mod:`popstatgensim.checks.core.expr` tree to SymPy over a :class:`.Vocabulary`
-    whose family names are the tree's symbol ids. Trees come from the existing LaTeX front end
-    (:mod:`popstatgensim.checks.core.latex`), so the checker reads the document's own LaTeX
-    through the same symbol table the measured checks use. Anything outside what the checker
-    understands raises :class:`AdapterError` with a reason, and the step becomes
-    ``not_checkable`` with that reason.
-
+    A :mod:`popstatgensim.checks.core.expr` tree to SymPy over a :class:`.Vocabulary` whose
+    family names are the tree's symbol ids.
+:class:`LatexReader`
+    The document's LaTeX to SymPy: the existing LaTeX front end
+    (:mod:`popstatgensim.checks.core.latex`) for everything but **function applications**
+    (``f_g(\\Ginfo_i)``, ``f^{(k)}_g(G^{(m)}_{ik}, G^{(p)}_{ik})``, ``\\fbeta(\\Binfo_k)``), which
+    the front end's subset does not include. This reader finds each application of a function
+    family (by the family's ``heads``, macros expanded), parses its arguments, and hands the
+    front end a placeholder symbol in its place.
 :func:`items_from_extractor`
-    Turns extractor items (provisional shape, below) into :class:`.Step` and :class:`.Display`
-    objects. Only this function knows the JSON's key names; when the extractor settles, only it
-    changes.
+    Claims to :class:`.Step` and :class:`.Display` objects to check.
+:func:`premises_from_extractor`
+    Definitions and claims to premises in a :class:`.Registry`: equations become rewrite rules,
+    ``domain`` keys become domains, ``independent`` keys become independences.
 
-Provisional item shape (one item of the extractor's JSON)::
+Anything the checker does not read raises :class:`AdapterError` with a reason; for a step, the
+step becomes ``not_checkable`` with that reason.
 
-    {"id": "genotype-mean", "follows": "identity",
-     "dependson": ["eq:genotype", "eq:allele-freq"],
-     "over": "individuals",                       # optional; the hidden `over` key
-     "tex": "\\\\E[G_{ik}] = 2 p_k"}                 # an inline claim, or ...
-    {"id": "eq:genetic-value", "follows": "identity",
-     "lines": [{"tex": "g_i = ... = ...", "via": ["eq:additive-pheno-g", "Additivity"]},
-               {"tex": "= \\\\sum_{k=1}^{M} \\\\beta_k x_{ik}", "via": ["eq:centered-genotype"]}]}
+Provisional item shapes (one element of the extractor's JSON list)::
 
-A display line after the first starts with its relation (the ``&=`` of an ``aligned`` block).
-Items whose ``follows`` is not ``identity`` are skipped: only identities are algebraic steps.
+    {"type": "definition", "id": "sign", "symbol": "\\\\delta_k", "kind": "input-parameter",
+     "domain": "\\\\{-1, 1\\\\}"}
+    {"type": "claim", "id": "genotype-mean", "follows": "identity",
+     "dependson": ["eq:genotype", "eq:allele-freq"], "tex": "\\\\E[G_{ik}] = 2 p_k"}
+    {"type": "claim", "id": "eq:genetic-value", "follows": "identity",
+     "lines": [{"tex": "g_i = ... &= ...", "via": ["eq:additive-pheno-g", "Additivity"]},
+               {"tex": "&= \\\\sum_{k=1}^{M} \\\\beta_k x_{ik}", "via": ["eq:centered-genotype"]}]}
+    {"type": "claim", "id": "Biallelic", "category": "S-dom",
+     "domain": "G^{(u)}_{ik} \\\\in \\\\{0, 1\\\\}"}
+    {"type": "claim", "id": "Effects-sign", "category": "S-law", "over": "variants",
+     "independent": "\\\\delta_k ; \\\\Binfo_k", "tex": "\\\\E[\\\\delta_k] = 0"}
+
+Besides the markup's keys, the shapes use ``type``, ``tex`` (a string, or a list of equations
+for a display holding several side by side), ``lines``, ``aliases`` (other ids of the same item,
+such as a box's equation label) and ``parts`` (the items a ``subequations`` label stands for).
+``dependson``, ``restates`` and ``aliases`` may be lists or comma-separated strings.
 """
 
 from __future__ import annotations
@@ -38,27 +58,41 @@ from typing import Any, Callable, Iterable, Mapping, Sequence
 import sympy as sp
 
 from ..core import expr as X
-from .operators import Cov, E, Var, over_symbol
+from .domains import Domain, split_membership
+from .operators import MOMENTS, Cov, E, Var, over_symbol
+from .premises import Independence, Premise, Registry, head_of
 from .steps import Display, Line, Step
 from .vocabulary import Vocabulary
 
-__all__ = ["AdapterError", "ExprReader", "latex_reader", "items_from_extractor", "strip_markup"]
+__all__ = ["AdapterError", "ExprReader", "LatexReader", "latex_reader", "items_from_extractor",
+           "premises_from_extractor", "strip_markup", "CATEGORY_KINDS"]
 
 _LETTER = re.compile(r"^[A-Za-z]'*$")
 _VIA = re.compile(r"\\via\s*\{[^{}]*\}")
 _LABEL = re.compile(r"\\label\s*\{[^{}]*\}")
 
+#: Premise kind by category family (the first letter of a psgw category).
+CATEGORY_KINDS = {"S": "structural", "P": "assumption", "R": "result"}
+
 
 class AdapterError(ValueError):
-    """A tree or an item uses something the symbolic checker does not read."""
+    """A tree, a line or an item uses something the symbolic checker does not read."""
 
+
+# -- expression trees -------------------------------------------------------------------------
 
 class ExprReader:
-    """Expression trees to SymPy, over ``vocab``; moments average over ``over``."""
+    """Expression trees to SymPy, over ``vocab``; moments average over ``over``.
 
-    def __init__(self, vocab: Vocabulary, over: str = "individuals"):
+    ``extra`` maps placeholder symbol names to SymPy expressions (function applications that
+    :class:`LatexReader` parsed itself).
+    """
+
+    def __init__(self, vocab: Vocabulary, over: str = "individuals",
+                 extra: Mapping[str, sp.Basic] | None = None):
         self.vocab = vocab
         self.over = over_symbol(over)
+        self.extra = dict(extra or {})
 
     def __call__(self, node: X.Node) -> sp.Basic:
         return self.read(node)
@@ -78,6 +112,8 @@ class ExprReader:
         raise AdapterError(f"{type(node).__name__} nodes are not read by the symbolic checker")
 
     def _sym(self, node: X.Sym) -> sp.Basic:
+        if node.name in self.extra:
+            return self.extra[node.name]
         if node.role or node.trait:
             raise AdapterError(f"{node.name}: roles and trait qualifiers are not supported")
         if node.name not in self.vocab:
@@ -150,6 +186,8 @@ class ExprReader:
                            "supported")
 
 
+# -- LaTeX, with function applications ----------------------------------------------------------
+
 def strip_markup(tex: str) -> str:
     """The line's mathematics: ``\\via{...}``, ``\\label{...}`` and alignment ``&`` removed."""
     return _VIA.sub("", _LABEL.sub("", tex)).replace("&", " ")
@@ -159,20 +197,161 @@ Side = tuple[sp.Basic | None, str]
 Parse = Callable[[str, str], tuple[list[Side], list[str]]]
 
 
-def latex_reader(table, vocab: Vocabulary) -> Parse:
-    """A ``parse(tex, over)`` over the LaTeX front end's ``SymbolTable``: returns the sides
-    (each ``(expr, "")`` or ``(None, reason)``; an empty side is ``(None, "")``) and the
-    relations of a chain."""
-    from ..core.latex import parse_sides
+def _placeholder_name(n: int) -> str:
+    letters = ""
+    n += 1
+    while n:
+        n, r = divmod(n - 1, 26)
+        letters = chr(ord("A") + r) + letters
+    return letters
 
-    def parse(tex: str, over: str = "individuals") -> tuple[list[Side], list[str]]:
-        reader = ExprReader(vocab, over)
-        results, relations, _qualifier = parse_sides(strip_markup(tex), table)
+
+def _script_parts(text: str) -> tuple[str, list[tuple[str, str]]]:
+    """A head's canonical text as its base and its scripts ``[("_", arg), ("^", arg)]``; an
+    argument is a brace group's inside, or one token."""
+    m = re.match(r"\\[A-Za-z]+|.", text)
+    if m is None:
+        raise AdapterError(f"empty function head {text!r}")
+    base, rest = m.group(), text[m.end():]
+    scripts = []
+    while rest:
+        mark, rest = rest[0], rest[1:]
+        if mark not in "_^":
+            raise AdapterError(f"function head {text!r}: only a base with sub- and "
+                               "superscripts is supported")
+        if rest.startswith("{"):
+            depth = 0
+            for n, ch in enumerate(rest):
+                depth += ch == "{"
+                depth -= ch == "}"
+                if depth == 0:
+                    break
+            arg, rest = rest[1:n], rest[n + 1:]
+        else:
+            m = re.match(r"\\[A-Za-z]+|.", rest)
+            arg, rest = m.group(), rest[m.end():]
+        scripts.append((mark, arg))
+    return base, scripts
+
+
+def _arg_pattern(arg: str, letters: Sequence[str], counter: list) -> str:
+    """A regex for a script argument: a slot letter captures an index (group ``<letter>__<n>``,
+    unique per occurrence), the rest is literal; a one-token argument may be braced or not."""
+    out = []
+    tokens = re.findall(r"\\[A-Za-z]+|.", arg)
+    for tok in tokens:
+        if tok in letters:
+            counter[0] += 1
+            out.append(f"(?P<{tok}__{counter[0]}>[A-Za-z]'*)")
+        else:
+            out.append(re.escape(tok))
+    inner = "".join(out)
+    if len(tokens) == 1:
+        return f"(?:\\{{{inner}\\}}|{inner})" if tokens[0] not in letters else \
+            f"\\{{?{inner}\\}}?"
+    return f"\\{{{inner}\\}}"
+
+
+def _index_of(m: re.Match, letter: str) -> str:
+    for name, value in m.groupdict().items():
+        if value is not None and name.split("__")[0] == letter:
+            return value
+    raise AdapterError(f"index {letter} not found in {m.group()!r}")
+
+
+class LatexReader:
+    """``parse(tex, over)``: the sides of a chain as SymPy, and its relations.
+
+    Parameters
+    ----------
+    table : popstatgensim.checks.core.latex.SymbolTable
+        The front end's symbol table (its ids must be the vocabulary's family names).
+    vocab : Vocabulary
+        Its function families' ``heads`` say how applications are written.
+    max_applications : int
+        Placeholders available per line.
+    """
+
+    def __init__(self, table, vocab: Vocabulary, max_applications: int = 64):
+        from ..core.latex import (LatexError, SymbolTable, _parse_side, canon, parse_sides,
+                                  split_chain, tokens_of)
+        self._canon, self._parse_sides, self._tokens_of = canon, parse_sides, tokens_of
+        self._split_chain, self._parse_side, self._LatexError = split_chain, _parse_side, LatexError
+        self.vocab = vocab
+        self.macros = table.macros
+        seen, entries = set(), []
+        for t in table.templates:
+            if id(t.entry) not in seen:
+                seen.add(id(t.entry))
+                entries.append(t.entry)
+        self.placeholders = [(f"\\pgwfn{_placeholder_name(n)}", f"__fn{n}")
+                             for n in range(max_applications)]
+        entries += [{"tex": tex, "id": name} for tex, name in self.placeholders]
+        self.table = SymbolTable(entries, table.macros, table.literals)
+        self.heads = []
+        for fam in vocab.families:
+            for head in fam.heads:
+                text = self._text(head)
+                base, scripts = _script_parts(text)
+                orders = [scripts] if len(scripts) < 2 else [scripts, scripts[::-1]]
+                counter = [0]
+                pats = ["".join(r"\s*" + re.escape(mk) + r"\s*" +
+                                _arg_pattern(a, fam.letters, counter) for mk, a in order)
+                        for order in orders]
+                body = re.escape(base) + "(?:" + "|".join(pats) + ")" if pats else re.escape(base)
+                self.heads.append((fam, re.compile(r"(?<![A-Za-z\\])" + body + r"\s*\(")))
+
+    def _text(self, tex: str) -> str:
+        return self._canon(self._tokens_of(tex, self.macros))      # heads: no spaces
+
+    def __call__(self, tex: str, over: str = "individuals") -> tuple[list[Side], list[str]]:
+        """The sides of the chain ``tex`` (each read on its own, so one unreadable side does
+        not stop the others) and its relations; a qualifier (``\\qquad ...``) is dropped."""
+        side_items, relations, _qualifier = self._split_chain(strip_markup(tex), self.table)
+        sides: list[Side] = []
+        for number, items in enumerate(side_items, 1):
+            text = self._canon(items, True)
+            if not text.strip():
+                sides.append((None, ""))
+                continue
+            if not any(pat.search(text) for _, pat in self.heads):
+                sides.append(self._read_items(items, number, over))
+                continue
+            apps: dict[str, sp.Basic] = {}
+            try:
+                one, rels = self._sides(_space_scripts(self._extract(text, apps, over)), apps,
+                                        over)
+            except AdapterError as err:
+                sides.append((None, str(err)))
+                continue
+            sides.append(one[0] if len(one) == 1 and not rels else
+                         (None, f"not one expression: {text!r}"))
+        return sides, relations
+
+    def _read_items(self, items, number: int, over: str) -> Side:
+        try:
+            tree = self._parse_side(items, self.table, number)
+            return ExprReader(self.vocab, over)(tree), ""
+        except (self._LatexError, AdapterError) as err:
+            return None, str(err)
+
+    def expression(self, tex: str, over: str = "individuals") -> sp.Basic:
+        """One expression (no relation), or :class:`AdapterError`."""
+        sides, relations = self(tex, over)
+        if relations or len(sides) != 1:
+            raise AdapterError(f"expected one expression, got {tex!r}")
+        value, problem = sides[0]
+        if value is None:
+            raise AdapterError(problem or f"cannot read {tex!r}")
+        return value
+
+    def _sides(self, text: str, apps: Mapping[str, sp.Basic], over: str):
+        reader = ExprReader(self.vocab, over, apps)
+        results, relations, _qualifier = self._parse_sides(text, self.table)
         sides: list[Side] = []
         for r in results:
             if r.tree is None:
-                empty = not r.tex.strip()
-                sides.append((None, "" if empty else f"{r.error}"))
+                sides.append((None, "" if not r.tex.strip() else f"{r.error}"))
                 continue
             try:
                 sides.append((reader(r.tree), ""))
@@ -180,50 +359,335 @@ def latex_reader(table, vocab: Vocabulary) -> Parse:
                 sides.append((None, str(err)))
         return sides, relations
 
-    return parse
+    def _extract(self, text: str, apps: dict, over: str) -> str:
+        """Replace every function application in ``text`` by a placeholder, innermost
+        arguments first; ``apps`` receives the placeholder -> application map."""
+        while True:
+            found = None
+            for fam, pat in self.heads:
+                m = pat.search(text)
+                if m and (found is None or m.start() < found[1].start() or
+                          (m.start() == found[1].start() and m.end() > found[1].end())):
+                    found = (fam, m)
+            if found is None:
+                return text
+            fam, m = found
+            close, args = self._arguments(text, m.end() - 1)
+            values = []
+            for a in args:
+                inner = _space_scripts(self._extract(a, apps, over))
+                sides, relations = self._sides(inner, apps, over)
+                if relations or len(sides) != 1 or sides[0][0] is None:
+                    why = sides[0][1] if sides and sides[0][1] else "not one expression"
+                    raise AdapterError(f"argument {a!r} of {fam.name}: {why}")
+                values.append(sides[0][0])
+            idx = [_index_of(m, letter) for letter in fam.letters]
+            if len(apps) >= len(self.placeholders):
+                raise AdapterError("too many function applications in one line")
+            tex, name = self.placeholders[len(apps)]
+            apps[name] = self.vocab(fam.name, *idx, *values)
+            text = text[:m.start()] + tex + " " + text[close + 1:]
+
+    @staticmethod
+    def _arguments(text: str, open_at: int) -> tuple[int, list[str]]:
+        depth, start, args = 0, open_at + 1, []
+        braces = 0
+        for n in range(open_at, len(text)):
+            ch = text[n]
+            if ch == "{" and text[n - 1] != "\\":
+                braces += 1
+            elif ch == "}" and text[n - 1] != "\\":
+                braces -= 1
+            elif ch in "([" and braces == 0:
+                depth += 1
+            elif ch in ")]" and braces == 0:
+                depth -= 1
+                if depth == 0:
+                    args.append(text[start:n])
+                    return n, [a for a in args if a.strip()]
+            elif ch == "," and depth == 1 and braces == 0:
+                args.append(text[start:n])
+                start = n + 1
+        raise AdapterError("unbalanced parentheses in a function application")
+
+
+_SCRIPT_PAREN = re.compile(r"([_^](?:\{[^{}]*\}|\\[A-Za-z]+|[A-Za-z0-9]))\(")
+
+
+def _space_scripts(text: str) -> str:
+    """A space between a script and ``(``: once function applications are replaced, a symbol
+    against a parenthesis is a product (``\\beta_k(G_{ik} - 2p_k)``, written ``\\beta_k
+    \\big(...``, whose sizing command the canonical text drops)."""
+    return _SCRIPT_PAREN.sub(r"\1 (", text)
+
+
+def latex_reader(table, vocab: Vocabulary) -> LatexReader:
+    """A :class:`LatexReader` over the front end's ``SymbolTable``."""
+    return LatexReader(table, vocab)
+
+
+# -- extractor items: steps -----------------------------------------------------------------------
+
+def _ids(value: Any) -> tuple[str, ...]:
+    if value is None:
+        return ()
+    if isinstance(value, str):
+        value = value.strip()
+        if value.startswith("{") and value.endswith("}"):
+            value = value[1:-1]
+        return tuple(v.strip() for v in value.split(",") if v.strip())
+    return tuple(value)
+
+
+def _flag(value: Any) -> bool:
+    if isinstance(value, str):
+        return value.strip().lower() == "true"
+    return bool(value)
+
+
+def _is_claim(item: Mapping[str, Any]) -> bool:
+    return item.get("type", "claim") == "claim"
+
+
+def _checkable(item: Mapping[str, Any]) -> bool:
+    """An identity, or a restated item (it follows from what it restates)."""
+    return item.get("follows") == "identity" or bool(_ids(item.get("restates")))
 
 
 def items_from_extractor(items: Iterable[Mapping[str, Any]], parse: Parse,
                          only_identities: bool = True) -> list[Step | Display]:
-    """Steps and displays from extractor items (shape in the module docstring)."""
+    """Steps and displays to check, from claims marked ``follows = identity`` or with
+    ``restates`` (all claims with math when ``only_identities`` is false). A claim marked
+    ``approximate`` yields steps that are not checkable."""
     out: list[Step | Display] = []
     for item in items:
-        if only_identities and item.get("follows") != "identity":
+        if not _is_claim(item) or (only_identities and not _checkable(item)):
+            continue
+        if "lines" not in item and "tex" not in item:
+            if only_identities:
+                raise AdapterError(f"{item.get('id')}: an identity needs 'tex' or 'lines'")
             continue
         over = item.get("over", "individuals")
-        deps = tuple(item.get("dependson", ()))
+        deps = _ids(item.get("dependson"))
+        extra = dict(approximate=_flag(item.get("approximate")),
+                     restates=_ids(item.get("restates")))
         if "lines" in item:
-            out.append(_display(item["id"], item["lines"], deps, over, parse))
-        elif "tex" in item:
-            out.append(_display(item["id"], [{"tex": item["tex"], "via": deps}], deps, over,
-                                parse, inline=True))
+            out.append(_display(item["id"], item["lines"], deps, over, parse, **extra))
         else:
-            raise AdapterError(f"{item.get('id')}: an item needs 'tex' or 'lines'")
+            tex = item["tex"]
+            for n, t in enumerate([tex] if isinstance(tex, str) else tex):
+                iid = item["id"] if isinstance(tex, str) else f"{item['id']}#{n + 1}"
+                out.append(_display(iid, [{"tex": t, "via": deps}], deps, over, parse,
+                                    inline=True, **extra))
     return out
 
 
 def _display(id: str, lines: Sequence[Mapping[str, Any]], deps: tuple[str, ...], over: str,
-             parse: Parse, inline: bool = False) -> Step | Display:
+             parse: Parse, inline: bool = False, approximate: bool = False,
+             restates: tuple[str, ...] = ()) -> Step | Display:
     start: sp.Basic | None = None
     start_problem = ""
     out_lines = []
     for n, line in enumerate(lines):
         sides, relations = parse(line["tex"], over)
-        via = tuple(line.get("via", ())) or (deps if n == 0 and inline else ())
+        via = _ids(line.get("via")) or (deps if n == 0 and inline else ())
         first, problem = sides[0]
         if n == 0:
             if first is None and not problem:
                 raise AdapterError(f"{id}: the first line has no left side")
             start, start_problem = first, problem
-        elif first is not None or problem:
+        elif first is not None or (problem and relations):
             raise AdapterError(f"{id}: line {n + 1} does not start with a relation")
         rights = sides[1:]
+        if not relations and problem:       # the whole line could not be read
+            rights, relations = [(None, problem)], ["="]
         out_lines.append(Line(tuple(zip(relations, [s for s, _ in rights])), via, line["tex"],
                               tuple(p for _, p in rights)))
-    display = Display(id, start, tuple(out_lines), deps, start_problem)
+    display = Display(id, start, tuple(out_lines), deps, start_problem, approximate, restates)
     if inline:
         steps, definitions = display.steps()
         if len(steps) == 1 and not definitions:
             s = steps[0]
-            return Step(id, s.lhs, s.rhs, s.relation, s.cites, lines[0]["tex"], s.problem)
+            return Step(id, s.lhs, s.rhs, s.relation, s.cites, lines[0]["tex"], s.problem, 0,
+                        approximate, restates)
     return display
+
+
+# -- extractor items: premises --------------------------------------------------------------------
+
+def _valid_head(e: sp.Basic) -> bool:
+    return head_of(e) != ("other",)
+
+
+def _orient(lhs: sp.Basic, rhs: sp.Basic, relation: str) -> tuple[sp.Basic, sp.Basic] | None:
+    """The direction a premise equation rewrites in: a definition from its defined side; a
+    moment fact from its moment; otherwise from the side that is a single node, left first."""
+    if relation == ":=":
+        return (lhs, rhs) if _valid_head(lhs) else None
+    if isinstance(lhs, MOMENTS):
+        return lhs, rhs
+    if isinstance(rhs, MOMENTS):
+        return rhs, lhs
+    if _valid_head(lhs):
+        return lhs, rhs
+    if _valid_head(rhs):
+        return rhs, lhs
+    return None
+
+
+def _chains(item: Mapping[str, Any], parse: Parse, over: str):
+    """``(sides, relations)`` of each chain of an item; a display's lines are joined."""
+    if "lines" in item:
+        sides, relations = [], []
+        for n, line in enumerate(item["lines"]):
+            s, r = parse(line["tex"], over)
+            if n:
+                if s and s[0][0] is None and not s[0][1]:
+                    s = s[1:]
+            sides += s
+            relations += r
+        yield sides, relations
+    elif "tex" in item:
+        tex = item["tex"]
+        for t in [tex] if isinstance(tex, str) else tex:
+            yield parse(t, over)
+
+
+def _family_names(expr: sp.Basic, vocab: Vocabulary) -> list[str]:
+    fam = vocab.family_of(expr)
+    if fam is None:
+        raise AdapterError(f"{expr} is not a symbol of the vocabulary")
+    return [fam.name]
+
+
+def premises_from_extractor(items: Iterable[Mapping[str, Any]], parse: LatexReader,
+                            registry: Registry) -> list[str]:
+    """Register the premises the items state; return warnings (what could not be read).
+
+    - A ``definition`` with a ``domain`` gives a definition premise with that domain, for the
+      family of its ``symbol`` (or of the variable a membership ``X \\in S`` names).
+    - A claim gives a premise of the kind its category's family implies (S structural, P
+      assumption, R result); an identity is a result; a claim with no category whose math is a
+      definition (``:=``) is a definition. Its equations become rewrite rules (a chain with a
+      ``:=`` contributes its definitions only; an identity's sides each rewrite to its last
+      side), its ``domain`` (``X \\in S``, several separated by ``;``) domains, and its
+      ``independent`` (groups separated by ``;``, members by ``,``) an independence in its
+      ``over`` context. An ``approximate`` claim contributes no equations.
+    - ``aliases`` and ``parts`` register aliases.
+    """
+    warnings: list[str] = []
+    for item in items:
+        iid = item.get("id")
+        try:
+            if item.get("type") == "definition":
+                _definition_premise(item, parse, registry)
+            elif _is_claim(item):
+                warnings += _claim_premise(item, parse, registry)
+        except (AdapterError, ValueError, KeyError) as err:
+            warnings.append(f"{iid}: {err}")
+            continue
+        for alias in _ids(item.get("aliases")):
+            if alias in registry:
+                warnings.append(f"{iid}: alias {alias} already registered")
+            elif iid in registry:
+                registry.alias(alias, iid)
+        if item.get("parts"):
+            registry.alias(iid, _ids(item["parts"]))
+    return warnings
+
+
+def _definition_premise(item: Mapping[str, Any], parse: LatexReader, registry: Registry):
+    if not item.get("domain"):
+        return
+    var, dom = split_membership(item["domain"])
+    var = var or item.get("symbol")
+    if not var:
+        raise AdapterError("a domain needs the definition's symbol or X \\in S")
+    (fam,) = _family_names(parse.expression(var), registry.vocab)
+    registry.add(Premise(item["id"], "definition", domains=(Domain(fam, dom),),
+                         statement=f"{var} \\in {dom}"))
+
+
+def _claim_premise(item: Mapping[str, Any], parse: LatexReader,
+                   registry: Registry) -> list[str]:
+    iid = item["id"]
+    warnings: list[str] = []
+    over = item.get("over", "individuals")
+    category = item.get("category") or ""
+    identity = item.get("follows") == "identity"
+    chains = [] if _flag(item.get("approximate")) else list(_chains(item, parse, over))
+    defining = any(":=" in rels for _, rels in chains)
+    if identity:
+        kind = "result"
+    elif category[:1] in CATEGORY_KINDS:
+        kind = CATEGORY_KINDS[category[:1]]
+    elif defining:
+        kind = "definition"
+    elif chains or item.get("domain") or item.get("independent"):
+        kind = "assumption"
+    else:
+        return warnings
+    rules = []
+    for sides, rels in chains:
+        values = [v for v, _ in sides]
+        problems = [p for _, p in sides if p]
+        if problems or any(v is None for v in values) or len(values) != len(rels) + 1:
+            warnings.append(f"{iid}: cannot read its math ({'; '.join(problems) or 'empty'})")
+            continue
+        if identity:
+            if all(r in ("=", "≡") for r in rels):
+                rules += [registry.rule(v, values[-1]) for v in values[:-1] if _valid_head(v)]
+            continue
+        for (a, b), rel in zip(zip(values, values[1:]), rels):
+            if defining and rel != ":=":
+                continue            # what follows a definition in its chain is an identity
+            if rel not in ("=", ":=", "≡"):
+                warnings.append(f"{iid}: relation {rel!r} is not an equation premise")
+                continue
+            pair = _orient(a, b, rel)
+            if pair is None:
+                warnings.append(f"{iid}: cannot orient {a} {rel} {b} as a rewrite rule "
+                                "(neither side is a single symbol, function or moment)")
+                continue
+            rules.append(registry.rule(*pair))
+    domains = []
+    for part in _split_top(item.get("domain") or "", ";"):
+        var, dom = split_membership(part)
+        if var is None:
+            warnings.append(f"{iid}: a claim's domain must name its variable (X \\in S): "
+                            f"{part!r}")
+            continue
+        (fam,) = _family_names(parse.expression(var, over), registry.vocab)
+        domains.append(Domain(fam, dom))
+    independences = []
+    if item.get("independent"):
+        groups = []
+        for g in _split_top(item["independent"], ";"):
+            names = set()
+            for member in _split_top(g, ","):
+                names.update(_family_names(parse.expression(member, over), registry.vocab))
+            groups.append(frozenset(names))
+        if len(groups) < 2:
+            warnings.append(f"{iid}: 'independent' needs at least two groups separated by ';'")
+        else:
+            independences.append(Independence(tuple(groups), over))
+    statement = item.get("tex") if isinstance(item.get("tex"), str) else ""
+    registry.add(Premise(iid, kind, tuple(rules), tuple(domains), tuple(independences),
+                         statement or "", item.get("note", "")))
+    return warnings
+
+
+def _split_top(text: str, sep: str) -> list[str]:
+    """Split at ``sep`` outside braces and brackets."""
+    text = text.strip()
+    out, depth, start = [], 0, 0
+    for n, ch in enumerate(text):
+        if ch in "{([" and (n == 0 or text[n - 1] != "\\"):
+            depth += 1
+        elif ch in "})]" and (n == 0 or text[n - 1] != "\\"):
+            depth -= 1
+        elif ch == sep and depth == 0:
+            out.append(text[start:n])
+            start = n + 1
+    out.append(text[start:])
+    return [p.strip() for p in out if p.strip()]
