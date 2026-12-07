@@ -1,9 +1,13 @@
 # Symbolic checks of identity steps
 
 Status: prototype of 2026-12-07, branch `symbolic-checks` (off `integration`). Round 2 (same
-day) adopts the psgw markup settled with the user and the user's rulings (section 1.1).
+day) adopts the psgw markup settled with the user and the user's rulings (section 1.1). Round 3
+reads the real extractor JSON (schema 1 and 2), checks the document from it, and writes a results
+file for the web reader (section 7.4).
 Code: `src/popstatgensim/checks/symbolic/`. Tests: `tests/checks/test_symbolic.py` (hand-encoded
-steps) and `tests/checks/test_symbolic_markup.py` (the markup, through extractor-shaped items).
+steps), `tests/checks/test_symbolic_markup.py` (the markup, through extractor-shaped items) and
+`tests/checks/test_symbolic_document.py` (the real JSON shape, the report, the results file and
+the command line, on `tests/checks/fixtures/psgw_items_v2.json`).
 Run `python -m popstatgensim.checks.symbolic.relative_covariance` for a printed report of the
 worked cases, the failure demos and the warning demos.
 
@@ -70,7 +74,8 @@ psgs imports it. The tests skip without SymPy.
 | `premises.py` | `Rule`, `Independence`, `Premise`, `Registry` (premises by document id) |
 | `normal.py` | the normalizer, residual simplification, the numeric spot check |
 | `steps.py` | `Step`, `Line`, `Display`, the `Checker` and its results |
-| `adapter.py` | the input layer: LaTeX (with function applications) and extractor items to steps and premises |
+| `adapter.py` | the input layer: LaTeX (with function applications) and the extractor's JSON to steps and premises |
+| `document.py` | a whole document: per-item report, results file, the command line (`__main__.py`) |
 | `relative_covariance.py` | the hand-encoded premises and steps of Sections 1.1 to 1.2.2 |
 
 ## 3. Representation
@@ -331,6 +336,71 @@ returns warnings for what it could not read (it never raises on a bad item).
 - **Aliases.** `aliases` (a box id and its equation label) and `parts` (the items a
   `subequations` label stands for) register aliases, so a citation by either name resolves.
 
+### 7.4 The real extractor JSON (round 3)
+
+psgw's `scripts/extract_items.py` emits one JSON object per document: `schema_version` (1, or 2,
+which only changes `categories` from `{code: family}` to `{code: {family, label}}`), `source`,
+`categories`, `labels`, `items`, `definitions`, `terms`, `revokes`, `edges`, `warnings`.
+`adapter.read_extracted` accepts both versions (and round 2's provisional list) and refuses
+anything else with a reason. Item types are `box`, `display`, `subequations`, `inline` and
+`hidden`; an item is **typed** when it carries a `\claim` key. What the checker does with them,
+beyond section 7.3:
+
+- **Kinds** come from the category's family (`structural`; `parameter`: an assumption;
+  `result`; `other`: an assumption). A `:=` item is a **definition** (implicit) when it is
+  untyped or when a `\definition` names it as its `label` (`eq:additive-pheno-g` for the genetic
+  value), whatever its category. An untyped item without `:=` gives nothing: it is not rewritten
+  yet.
+- **A definition that names a moment** (`p_k := \E[G^{(u)}_{ik}]`, the flipped `eq:allele-freq`)
+  rewrites the moment to its name, not the name to the moment, whose extra indices could not be
+  bound.
+- **Side-by-side equations** in one row (`a := b , \qquad c := d`, as in `eq:standardized`) are
+  split at a top-level `\qquad`; a part that starts with text or holds no relation (`\qquad
+  \text{for } u \in \{m, p\}`) is a qualifier and stays with its equation.
+- **Boxes.** A display that is a box's statement (`statement_of`) is read through the box, so
+  its label is an alias of the box. A statement written with `\perp` is read from `independent`,
+  a list of statements each listing mutually independent members.
+- **Bare forms.** A definition's `forms` (`g` for `g_i`) read as the family at its generic
+  indices (`\E[g]` is `\E[g_i]`).
+- **The symbol table** is built from the vocabulary's own templates (`Vocabulary.symbol_entries`)
+  and the document's `macros.sty`, so no separate symbol file is needed for the families the
+  vocabulary knows; `--symbols` adds more.
+
+**Command line.** `python -m popstatgensim.checks.symbolic items.json` prints the report: per
+typed item, its verdict (`verified`, `failed`, `not_checkable` for checked items; `premise`,
+`unread`, `nothing` otherwise), what it contributes as a premise, its checks, the exact form of an
+approximate claim (for information), its `dependson` ids that are not encoded, and its warnings;
+then the definitions with a domain and a count of the untyped items. Options: `--macros` (default:
+`tex/macros.sty` found upward from the `.tex` the JSON names), `--symbols`, `--json` (the full
+report), `--results` (below), `--untyped-warnings`, `--no-probe`. The exit code is 1 when a step
+fails.
+
+**Results file** (request E2 of the reader design, `--results out.json`), plain JSON a reader
+joins without importing psgs:
+
+```json
+{"schema": "psgs.symbolic_results/1", "source_digest": "sha256:<hex of the extractor's JSON>",
+ "source": "relative_covariance.tex",
+ "results": [{"id": "eq:genetic-value", "line": 1, "status": "verified", "reason": "",
+              "residual_tex": null, "unresolved_tex": [], "used": ["eq:centered-genotype"],
+              "unused": [], "missing": [], "restates": []}]}
+```
+
+One record per checked inline or hidden item (`line` null; a one-row box or display has `line`
+0), and per checked row of a display (`line` the 0-based index into the extractor's `lines`, as in
+its `via` edges; a row with two relations is one record, its worst status). `residual_tex` and
+`unresolved_tex` are in the document's notation. `unused` is the over-citation (verified records
+only).
+
+**On the current document** (2026-12-07): 15 typed items, all in Section 1.1, none an identity, so
+nothing is checked yet. 13 are read as premises; `Env-indep` ($e_i \perp e_j$, one family, so
+index-aware) and `Biallelic-architecture` ($f_g$ of a set) are not. The exact forms of the three
+approximate mean claims (`phenotype-mean`, `genetic-value-mean`, `environmental-value-mean`)
+verify from their `dependson`. With the premises read from the real JSON, the hand-encoded worked
+cases `genotype-mean`, `centered-mean`, `eq:centered-genotype` and `eq:genetic-value` verify;
+`allele-var` fails ($q_k$ has no machine-readable definition) and `effect-size-square` fails
+($\delta_k$ has no domain yet).
+
 ## 8. Restated assumptions
 
 An item marked `restates = {...}` (a starred box) is checked like an identity: its statement must
@@ -378,6 +448,14 @@ For the psgw session (markup and extractor):
 5. **Ids** for the items this prototype names provisionally (`PROVISIONAL_IDS`: `def:q`,
    `def:delta`, `Effects-sign`, `allele-var`, `centered-mean`, `centered-var`,
    `standardized-allele-var`, `effect-size-square`).
+
+6a. **Round 3, from the real JSON** (for the psgw session): $q_k := 1 - p_k$ and the domain
+   $\delta_k \in \{-1, 1\}$ need machine-readable forms (section 7.4); `Biallelic-architecture`
+   ($f_g$ of a set $\{G^{(m)}_{ik}, G^{(p)}_{ik}\}_{k=1}^M$) is a domain restriction of $f_g$ the
+   checker cannot encode (it is not needed: `Additivity` states the form used); `Env-indep` is
+   index-aware; the meaning of `independent`'s nested lists (statements of mutually independent
+   members) should be confirmed; two `:=` define $y_i$ (`eq:pheno-function` and
+   `eq:additive-pheno-y`).
 
 Technical, on our side:
 
