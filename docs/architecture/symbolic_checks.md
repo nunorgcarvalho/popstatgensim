@@ -347,10 +347,22 @@ anything else with a reason. Item types are `box`, `display`, `subequations`, `i
 beyond section 7.3:
 
 - **Kinds** come from the category's family (`structural`; `parameter`: an assumption;
-  `result`; `other`: an assumption). A `:=` item is a **definition** (implicit) when it is
-  untyped or when a `\definition` names it as its `label` (`eq:additive-pheno-g` for the genetic
-  value), whatever its category. An untyped item without `:=` gives nothing: it is not rewritten
-  yet.
+  `result`; `other`: an assumption). Any item whose math is `lhs := rhs` **defines** `lhs`
+  (implicit), whatever its category or `follows` (the psgw session's answer, round 4; an identity
+  such as `eq:centered-genotype`, `x_{ik} := x^{(m)}_{ik} + x^{(p)}_{ik} = G_{ik} - 2p_k`, defines
+  $x_{ik}$ and its `=` is still checked). An untyped item without `:=` gives nothing: it is not
+  rewritten yet.
+- **Refinements.** When several items define one symbol, a later one that depends on an earlier
+  one (`dependson`, `via` or `restates`, transitively, aliases resolved) **refines** it:
+  `Additive-phenotype` ($y_i := g_i + e_i$, depending on `eq:pheno-function`) refines
+  `eq:pheno-function` ($y_i := f_y(\ldots) - \mathrm{E}[f_y(\ldots)]$). The refined definition
+  stops being implicit; it keeps its rules, used when cited, under its category's kind.
+  Definitions of one symbol that are not linked this way are a warned conflict.
+- **Probabilities.** `\Pr(X = a) = c`, for a variable whose domain is a two-point set $\{a, b\}$
+  (from a `\definition`), gives the moment fact $\mathrm{E}[X] \to ac + b(1 - c)$ in the item's
+  `over` context (`Effects-sign`: $\Pr(\delta_k = 1) = \tfrac12$ with $\delta_k \in \{-1, 1\}$
+  gives $\mathrm{E}_{\text{variants}}[\delta_k] = 0$). Other probability statements are not
+  read.
 - **A definition that names a moment** (`p_k := \E[G^{(u)}_{ik}]`, the flipped `eq:allele-freq`)
   rewrites the moment to its name, not the name to the moment, whose extra indices could not be
   bound.
@@ -386,20 +398,22 @@ joins without importing psgs:
               "unused": [], "missing": [], "restates": []}]}
 ```
 
-One record per checked inline or hidden item (`line` null; a one-row box or display has `line`
-0), and per checked row of a display (`line` the 0-based index into the extractor's `lines`, as in
+One record per checked inline or hidden item (`line` null, also for a chain $a = b = c$; a
+one-row box or display has `line` 0), and per checked row of a display (`line` the 0-based index into the extractor's `lines`, as in
 its `via` edges; a row with two relations is one record, its worst status). `residual_tex` and
 `unresolved_tex` are in the document's notation. `unused` is the over-citation (verified records
 only).
 
-**On the current document** (2026-12-07): 15 typed items, all in Section 1.1, none an identity, so
-nothing is checked yet. 13 are read as premises; `Env-indep` ($e_i \perp e_j$, one family, so
-index-aware) and `Biallelic-architecture` ($f_g$ of a set) are not. The exact forms of the three
-approximate mean claims (`phenotype-mean`, `genetic-value-mean`, `environmental-value-mean`)
-verify from their `dependson`. With the premises read from the real JSON, the hand-encoded worked
-cases `genotype-mean`, `centered-mean`, `eq:centered-genotype` and `eq:genetic-value` verify;
-`allele-var` fails ($q_k$ has no machine-readable definition) and `effect-size-square` fails
-($\delta_k$ has no domain yet).
+**On the current document** (2026-12-07, after the rewrite of Section 1.2; extractor schema
+2, no extractor warnings): 28 typed items, 10 of them identities or restated items. Nine verify:
+`genotype-mean`, `allele-var`, `eq:centered-genotype`, `centered-mean`, `centered-allele-var`,
+`standardized-allele-var`, the three lines of `eq:genetic-value`, `Effects-first-moment-zero`
+(restating `Effects-sign` and `eq:effect-size-function`) and `effect-size-square`. One warning:
+`centered-mean` cites `genotype-mean` without needing it. `Effects-env-constant` is
+`not_checkable`: a restated box stated in words (what $\beta_k$ does not depend on), which needs a
+dependency-structure check, not algebra. Not read as premises: `Env-indep` (index-aware) and
+`Biallelic-architecture` ($f_g$ of a set). The exact forms of the three approximate mean claims
+verify from their `dependson`.
 
 ## 8. Restated assumptions
 

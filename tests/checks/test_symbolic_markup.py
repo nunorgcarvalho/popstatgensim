@@ -246,7 +246,7 @@ def test_premise_kinds_follow_category_and_math(built):
              ("sign", "eq:genotype", "q-def", "eq:additive-pheno-g", "eq:allele-freq",
               "Biallelic", "genotype-mean", "Effects-first-moment-zero")}
     assert kinds == {"sign": "definition", "eq:genotype": "definition", "q-def": "definition",
-                     "eq:additive-pheno-g": "structural", "eq:allele-freq": "assumption",
+                     "eq:additive-pheno-g": "definition", "eq:allele-freq": "assumption",
                      "Biallelic": "structural", "genotype-mean": "result",
                      "Effects-first-moment-zero": "assumption"}
 

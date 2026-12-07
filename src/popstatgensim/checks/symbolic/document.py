@@ -278,8 +278,9 @@ def _line_record(iid: str, line: int | None, results: list[StepResult],
 
 def results_file(report: DocumentReport, source_digest: str) -> dict[str, Any]:
     """The results of the checked items in a form a reader can join without importing psgs
-    (schema :data:`RESULTS_SCHEMA`): one record per checked inline item (``line`` null) or
-    per checked line of a display (``line`` its 0-based index in the extractor's ``lines``),
+    (schema :data:`RESULTS_SCHEMA`): one record per checked inline or hidden item (``line``
+    null, even for a chain ``a = b = c``) or per checked line of a display or box (``line``
+    its 0-based index in the extractor's ``lines``),
     residuals and unresolved moments in the document's notation."""
     vocab = report.vocab
     records: list[dict[str, Any]] = []
@@ -289,7 +290,8 @@ def results_file(report: DocumentReport, source_digest: str) -> dict[str, Any]:
                 unused_via = res.unused_via
                 for n in sorted({r.step.line for r in res.steps}):
                     mine = [r for r in res.steps if r.step.line == n]
-                    records.append(_line_record(item.id, n - 1, mine,
+                    line = n - 1 if item.has_lines else None   # an inline chain: null
+                    records.append(_line_record(item.id, line, mine,
                                                 unused_via.get(n, ()), vocab))
             else:
                 line = 0 if item.has_lines else None

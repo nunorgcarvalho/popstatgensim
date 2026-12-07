@@ -51,6 +51,7 @@ groups separated by ``;``) is still accepted by the readers.
 
 from __future__ import annotations
 
+import dataclasses
 import re
 from dataclasses import dataclass, field
 from typing import Any, Callable, Iterable, Mapping, Sequence
@@ -768,7 +769,51 @@ def _chains(item: Mapping[str, Any], parse: Parse, over: str):
         return
     texs = _texts({"tex": lines[0]["tex"]}) if lines else _texts(item)
     for t in texs:
-        yield parse(t, over)
+        if not _PROBABILITY.match(_bare(t)):     # read by _probability_rules
+            yield parse(t, over)
+
+
+_PROBABILITY = re.compile(r"^\\Pr\s*\(\s*(?P<var>.+?)\s*=\s*(?P<value>[^()=]+?)\s*\)\s*=\s*"
+                          r"(?P<prob>.+?)$")
+_SIZING_SPACING = re.compile(r"\\(?:left|right|[bB]igg?[lr]?)(?![A-Za-z])|\\[,;:!]|~")
+
+
+def _bare(tex: str) -> str:
+    """A formula without sizing and spacing commands, for pattern matching."""
+    return re.sub(r"\s+", " ", _SIZING_SPACING.sub(" ", strip_markup(tex))).strip(" .,")
+
+
+def _probability_rules(item: Mapping[str, Any], parse: LatexReader, registry: Registry,
+                       over: str) -> tuple[list, list[str]]:
+    """Rules from ``\\Pr(X = a) = c`` for a variable with a two-point domain ``{a, b}``:
+    ``E[X] -> a c + b (1 - c)`` in the item's ``over`` context (powers of X reduce through
+    the domain itself). Returns the rules and warnings."""
+    lines = item.get("lines") or []
+    texs = _texts({"tex": lines[0]["tex"]}) if len(lines) == 1 else (
+        [] if lines else _texts(item))
+    rules, warnings = [], []
+    domains = registry.domains()
+    for t in texs:
+        m = _PROBABILITY.match(_bare(t))
+        if not m:
+            continue
+        try:
+            var = parse.expression(m.group("var"), over)
+            value = parse.expression(m.group("value"), over)
+            prob = parse.expression(m.group("prob"), over)
+        except AdapterError as err:
+            warnings.append(f"{item['id']}: cannot read {t!r} ({err})")
+            continue
+        fam = registry.vocab.family_of(var)
+        dom = domains.get(fam.name) if fam else None
+        if dom is None or not dom.finite or len(dom.values) != 2 or value not in dom.values:
+            warnings.append(f"{item['id']}: {t!r} needs a two-point domain of its variable "
+                            "containing the value (a \\definition's domain)")
+            continue
+        other = next(v for v in dom.values if v != value)
+        rules.append(registry.rule(E(var, over_symbol(over)),
+                                   sp.expand(value * prob + other * (1 - prob))))
+    return rules, warnings
 
 
 def _family_names(expr: sp.Basic, vocab: Vocabulary) -> list[str]:
@@ -801,7 +846,6 @@ def premises_from_extractor(items: Any, parse: LatexReader, registry: Registry) 
     """
     doc = read_extracted(items)
     warnings: list[str] = []
-    defined_by = {d["label"]: d["id"] for d in doc.definitions if d.get("label")}
     for d in doc.definitions:
         try:
             _definition_premise(d, parse, registry)
@@ -812,7 +856,7 @@ def premises_from_extractor(items: Any, parse: LatexReader, registry: Registry) 
         if not _is_claim(item) or item.get("statement_of"):
             continue
         try:
-            warnings += _claim_premise(item, parse, registry, doc, iid in defined_by)
+            warnings += _claim_premise(item, parse, registry, doc)
         except (AdapterError, ValueError, KeyError) as err:
             warnings.append(f"{iid}: {err}")
             continue
@@ -823,6 +867,70 @@ def premises_from_extractor(items: Any, parse: LatexReader, registry: Registry) 
                 registry.alias(alias, iid)
         if item.get("parts"):
             registry.alias(iid, _ids(item["parts"]))
+    warnings += _refinements(doc, registry)
+    return warnings
+
+
+def _dependency_graph(doc: Extracted, registry: Registry) -> dict[str, set[str]]:
+    """Item id -> the premise ids it depends on directly (``dependson``, ``via``, ``restates``;
+    aliases resolved to premise ids)."""
+    graph: dict[str, set[str]] = {}
+    for item in list(doc.items) + list(doc.definitions):
+        cited = list(_ids(item.get("dependson"))) + list(_ids(item.get("restates")))
+        for line in item.get("lines") or []:
+            cited += list(_ids(line.get("via")))
+        targets = set()
+        for c in cited:
+            targets |= registry.canonical([c]) or {c}
+        for iid in registry.canonical([item["id"]]) or {item["id"]}:
+            graph.setdefault(iid, set()).update(targets)
+    return graph
+
+
+def _reaches(graph: Mapping[str, set[str]], start: str, goal: str) -> bool:
+    seen, todo = set(), [start]
+    while todo:
+        n = todo.pop()
+        if n == goal:
+            return True
+        if n not in seen:
+            seen.add(n)
+            todo += graph.get(n, ())
+    return False
+
+
+def _refinements(doc: Extracted, registry: Registry) -> list[str]:
+    """Several definitions of one symbol: a later one that depends (through ``dependson``,
+    ``via`` or ``restates``, transitively) on an earlier one **refines** it (``y_i := g_i +
+    e_i`` refines ``y_i := f_y(...) - E[f_y(...)]``). The refined definition stops being
+    implicit: it keeps its rules, used when cited, under its category's kind. Definitions of
+    one symbol not linked this way conflict, and are warned about."""
+    by_head: dict[tuple, list[str]] = {}
+    for p in registry.premises.values():
+        if not p.implicit:
+            continue
+        for r in p.rules:
+            if not isinstance(r.lhs, MOMENTS):
+                by_head.setdefault(head_of(r.lhs), []).append(p.id)
+    graph = _dependency_graph(doc, registry)
+    category = {i["id"]: i.get("category") for i in doc.items}
+    warnings = []
+    for head, ids in by_head.items():
+        ids = list(dict.fromkeys(ids))
+        if len(ids) < 2:
+            continue
+        refined = {a for a in ids for b in ids if a != b and _reaches(graph, b, a)}
+        for a in refined:
+            kind = doc.kind_of_category(category.get(a)) or "structural"
+            registry.premises[a] = dataclasses.replace(
+                registry.premises[a], kind=kind,
+                note=(registry.premises[a].note + " " if registry.premises[a].note else "") +
+                f"refined by {', '.join(b for b in ids if b != a and _reaches(graph, b, a))}")
+        rest = [i for i in ids if i not in refined]
+        if len(rest) > 1:
+            name = head[2] if head[0] == "pow" else head[1]
+            warnings.append(f"{rest[0]}: conflicting definitions of {name} "
+                            f"({', '.join(rest)}): none depends on another")
     return warnings
 
 
@@ -849,7 +957,7 @@ def _independent(value: Any) -> list[list[str]]:
 
 
 def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Registry,
-                   doc: Extracted, is_definition_label: bool = False) -> list[str]:
+                   doc: Extracted) -> list[str]:
     iid = item["id"]
     warnings: list[str] = []
     over = item.get("over") or "individuals"
@@ -862,10 +970,10 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
         chains = [(s, r) for s, r in chains
                   if not any(p and "\\perp" in p for _, p in s)]
     defining = any(":=" in rels for _, rels in chains)
-    if identity:
-        kind = "result"
-    elif defining and (is_definition_label or not typed):
+    if defining:            # any item whose math is lhs := rhs defines lhs (psgw, round 3)
         kind = "definition"
+    elif identity:
+        kind = "result"
     elif doc.kind_of_category(category):
         kind = doc.kind_of_category(category)
     elif not typed:
@@ -881,7 +989,7 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
         if problems or any(v is None for v in values) or len(values) != len(rels) + 1:
             warnings.append(f"{iid}: cannot read its math ({'; '.join(problems) or 'empty'})")
             continue
-        if identity:
+        if identity and not defining:
             if all(r in ("=", "≡") for r in rels):
                 rules += [registry.rule(v, values[-1]) for v in values[:-1] if _valid_head(v)]
             continue
@@ -897,6 +1005,10 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
                                 "(neither side is a single symbol, function or moment)")
                 continue
             rules.append(registry.rule(*pair))
+    if not identity:
+        more, why = _probability_rules(item, parse, registry, over)
+        rules += more
+        warnings += why
     domains = []
     for part in _split_top(item.get("domain") or "", ";"):
         var, dom = split_membership(part)
@@ -921,9 +1033,8 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
                             f"({', '.join(stmt)}) is index-aware; not encoded")
         else:
             independences.append(Independence(tuple(groups), over))
-    if not (rules or domains or independences):
-        if chains or item.get("domain") or independent:
-            return warnings      # everything it states was unreadable: warned above
+    if not (rules or domains or independences) and warnings:
+        return warnings          # everything it states was unreadable: warned above
     statement = item.get("tex") if isinstance(item.get("tex"), str) else ""
     registry.add(Premise(iid, kind, tuple(rules), tuple(domains), tuple(independences),
                          statement or "", item.get("note", "")))

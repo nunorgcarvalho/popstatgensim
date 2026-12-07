@@ -130,9 +130,9 @@ def test_premise_kinds(built):
                                              "eq:additive-pheno-e", "GE-indep-within",
                                              "Biallelic", "eq:genotype", "q-def",
                                              "genotype-mean")}
-    assert kinds == {"Additive-phenotype": "structural",
-                     "eq:additive-pheno-g": "definition",   # a \definition's label
-                     "eq:additive-pheno-e": "structural",   # typed, no \definition points at it
+    assert kinds == {"Additive-phenotype": "definition",    # any typed := defines (round 4)
+                     "eq:additive-pheno-g": "definition",
+                     "eq:additive-pheno-e": "definition",
                      "GE-indep-within": "assumption", "Biallelic": "structural",
                      "eq:genotype": "definition", "q-def": "definition",
                      "genotype-mean": "result"}
@@ -253,3 +253,126 @@ def test_find_macros_walks_up_from_the_source(tmp_path):
     js = doc_dir / "items.json"
     js.write_text("{}")
     assert find_macros(js, "doc.tex") == tmp_path / "tex" / "macros.sty"
+
+
+# -- round 4: the psgw session's answers ------------------------------------------------------
+
+def _doc(items, definitions=()):
+    return {"schema_version": 2, "source": "t.tex", "labels": [],
+            "categories": {"S-eq": {"family": "structural", "label": ""},
+                           "P-meas": {"family": "parameter", "label": ""},
+                           "R-mom": {"family": "result", "label": ""}},
+            "items": items, "definitions": list(definitions), "terms": [], "revokes": [],
+            "edges": [], "warnings": []}
+
+
+PHENO_FUNCTION = {"id": "eq:pheno-function", "type": "display", "category": "S-eq",
+                  "tex": r"y_i \;:=\; f_y(\Ginfo_i, \Einfo_i) - \E\big[f_y(\Ginfo_i, \Einfo_i)\big]"}
+ADDITIVE = {"id": "Additive-phenotype", "type": "box", "category": "S-eq",
+            "dependson": ["eq:pheno-function"], "tex": r"y_i \;:=\; g_i + e_i"}
+
+
+def test_any_typed_definition_defines(loaded):
+    _, reader, V = loaded
+    R = Registry(V)
+    assert premises_from_extractor(_doc([PHENO_FUNCTION]), reader, R) == []
+    assert R.premises["eq:pheno-function"].kind == "definition"
+
+
+def test_a_later_definition_linked_by_dependson_refines(loaded):
+    _, reader, V = loaded
+    R = Registry(V)
+    assert premises_from_extractor(_doc([PHENO_FUNCTION, ADDITIVE]), reader, R) == []
+    assert R.premises["Additive-phenotype"].kind == "definition"
+    refined = R.premises["eq:pheno-function"]
+    assert refined.kind == "structural" and "refined by Additive-phenotype" in refined.note
+    assert len(refined.rules) == 1                  # still usable when cited
+
+
+def test_unlinked_definitions_of_one_symbol_conflict(loaded):
+    _, reader, V = loaded
+    R = Registry(V)
+    unlinked = dict(ADDITIVE, dependson=[])
+    warnings = premises_from_extractor(_doc([PHENO_FUNCTION, unlinked]), reader, R)
+    assert len(warnings) == 1 and "conflicting definitions of y" in warnings[0]
+    assert R.premises["eq:pheno-function"].kind == "definition"
+
+
+def test_refinement_through_a_cited_definition_checks(loaded):
+    doc, reader, V = loaded
+    mean = {"id": "phenotype-mean", "type": "inline", "category": "R-mom",
+            "follows": "identity", "dependson": ["eq:pheno-function"], "tex": r"\E[y_i] = 0"}
+    report = check_document(_doc([PHENO_FUNCTION, ADDITIVE, mean]), reader, V, probe=False)
+    (r,) = next(i for i in report.items if i.id == "phenotype-mean").results
+    assert r.status == "verified" and r.used == ("eq:pheno-function",)
+
+
+def test_an_identity_with_a_definition_defines_and_checks(loaded):
+    _, reader, V = loaded
+    item = {"id": "eq:centered-genotype", "type": "display", "follows": "identity",
+            "dependson": ["eq:centered-allele", "eq:genotype"],
+            "tex": r"x_{ik} \;:=\; x_{ik}^{(m)} + x_{ik}^{(p)} \;=\; G_{ik} - 2 p_k",
+            "lines": [{"tex": r"x_{ik} \;:=\; x_{ik}^{(m)} + x_{ik}^{(p)} \;=\; G_{ik} - 2 p_k",
+                       "via": []}]}
+    allele = {"id": "eq:centered-allele", "type": "display",
+              "tex": r"x_{ik}^{(u)} \;:=\; G_{ik}^{(u)} - p_k"}
+    genotype = {"id": "eq:genotype", "type": "display",
+                "tex": r"G_{ik} \;:=\; G_{ik}^{(m)} + G_{ik}^{(p)}"}
+    report = check_document(_doc([genotype, allele, item]), reader, V, probe=False)
+    rep = next(i for i in report.items if i.id == "eq:centered-genotype")
+    assert rep.premise.kind == "definition" and rep.status() == "verified"
+
+
+SIGN = {"id": "sign-indicator", "symbol": r"\delta_k", "kind": "input-parameter",
+        "domain": r"\{-1, 1\}", "symbols_yaml": ["delta"]}
+EFFECTS_SIGN = {"id": "Effects-sign", "type": "box", "category": "P-meas", "over": "variants",
+                "independent": [[r"\delta_k", r"\Binfo_k"]],
+                "lines": [{"tex": r"\delta_k \perp \Binfo_k , \qquad \Pr(\delta_k = 1) \;=\; "
+                                  r"\tfrac12 .", "via": []}]}
+
+
+def test_a_probability_on_a_two_point_domain_gives_the_mean(loaded):
+    _, reader, V = loaded
+    R = Registry(V)
+    assert premises_from_extractor(_doc([EFFECTS_SIGN], [SIGN]), reader, R) == []
+    (rule,) = R.premises["Effects-sign"].rules
+    from popstatgensim.checks.symbolic import VARIANTS
+    assert rule.apply(E(V("delta", "l"), VARIANTS)) == 0
+    assert len(R.premises["Effects-sign"].independences) == 1
+
+
+def test_a_probability_needs_the_domain(loaded):
+    _, reader, V = loaded
+    R = Registry(V)
+    warnings = premises_from_extractor(_doc([EFFECTS_SIGN]), reader, R)
+    assert len(warnings) == 1 and "two-point domain" in warnings[0]
+
+
+def test_restated_mean_zero_verifies_from_the_sign_box(loaded):
+    _, reader, V = loaded
+    effect = {"id": "eq:effect-size-function", "type": "display", "category": "S-eq",
+              "tex": r"\beta_k \;:=\; \delta_k \sqrt{\fbeta(\Binfo_k)}"}
+    restated = {"id": "Effects-first-moment-zero", "type": "box", "category": "R-mom",
+                "follows": "identity", "over": "variants",
+                "restates": ["Effects-sign", "eq:effect-size-function"],
+                "lines": [{"tex": r"\E[\beta_k] \;=\; 0 .", "via": []}]}
+    report = check_document(_doc([effect, EFFECTS_SIGN, restated], [SIGN]), reader, V,
+                            probe=False)
+    rep = next(i for i in report.items if i.id == "Effects-first-moment-zero")
+    assert rep.status() == "verified"
+    (rec,) = [r for r in results_file(report, "x")["results"]
+              if r["id"] == "Effects-first-moment-zero"]
+    assert rec["line"] == 0 and rec["restates"] == ["Effects-sign", "eq:effect-size-function"]
+
+
+def test_an_inline_chain_has_a_null_line(loaded):
+    _, reader, V = loaded
+    genotype = {"id": "eq:genotype", "type": "display",
+                "tex": r"G_{ik} \;:=\; G_{ik}^{(m)} + G_{ik}^{(p)}"}
+    freq = {"id": "eq:allele-freq", "type": "display", "category": "S-eq",
+            "tex": r"\E[G_{ik}^{(u)}] \;=\; p_k"}
+    chain = {"id": "chain", "type": "inline", "category": "R-mom", "follows": "identity",
+             "dependson": ["eq:allele-freq"], "tex": r"\E[G_{ik}] = 2 p_k = p_k + p_k"}
+    report = check_document(_doc([genotype, freq, chain]), reader, V, probe=False)
+    (rec,) = results_file(report, "x")["results"]
+    assert rec["line"] is None and rec["status"] == "verified"
