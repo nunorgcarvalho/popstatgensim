@@ -112,8 +112,9 @@ class ExprReader:
         raise AdapterError(f"{type(node).__name__} nodes are not read by the symbolic checker")
 
     def _sym(self, node: X.Sym) -> sp.Basic:
-        if node.name in self.extra:
-            return self.extra[node.name]
+        base = node.name.split(":")[0]
+        if base in self.extra:
+            return self.extra[base]
         if node.role or node.trait:
             raise AdapterError(f"{node.name}: roles and trait qualifiers are not supported")
         if node.name not in self.vocab:
@@ -272,7 +273,10 @@ class LatexReader:
         Placeholders available per line.
     """
 
-    def __init__(self, table, vocab: Vocabulary, max_applications: int = 64):
+    #: Index types a placeholder's subscript can carry, in order, with the template letters.
+    _SLOT_TYPES = (("u", "origin"), ("i", "individual"), ("k", "site"))
+
+    def __init__(self, table, vocab: Vocabulary, max_applications: int = 32):
         from ..core.latex import (LatexError, SymbolTable, _parse_side, canon, parse_sides,
                                   split_chain, tokens_of)
         self._canon, self._parse_sides, self._tokens_of = canon, parse_sides, tokens_of
@@ -284,9 +288,16 @@ class LatexReader:
             if id(t.entry) not in seen:
                 seen.add(id(t.entry))
                 entries.append(t.entry)
+        # A placeholder carries, as a subscript, one free index letter per index type of the
+        # application it stands for, so that a sum around it can tell its index's type.
         self.placeholders = [(f"\\pgwfn{_placeholder_name(n)}", f"__fn{n}")
                              for n in range(max_applications)]
-        entries += [{"tex": tex, "id": name} for tex, name in self.placeholders]
+        for tex, name in self.placeholders:
+            for mask in range(2 ** len(self._SLOT_TYPES)):
+                slots = [st for b, st in enumerate(self._SLOT_TYPES) if mask >> b & 1]
+                sub = "".join(letter for letter, _ in slots)
+                entries.append({"tex": f"{tex}m{chr(97 + mask)}" + (f"_{{{sub}}}" if sub else ""),
+                                "id": f"{name}:{mask}", "indices": dict(slots)})
         self.table = SymbolTable(entries, table.macros, table.literals)
         self.heads = []
         for fam in vocab.families:
@@ -385,8 +396,26 @@ class LatexReader:
             if len(apps) >= len(self.placeholders):
                 raise AdapterError("too many function applications in one line")
             tex, name = self.placeholders[len(apps)]
-            apps[name] = self.vocab(fam.name, *idx, *values)
-            text = text[:m.start()] + tex + " " + text[close + 1:]
+            app = self.vocab(fam.name, *idx, *values)
+            apps[name] = app
+            text = text[:m.start()] + self._placeholder(tex, app) + " " + text[close + 1:]
+
+    def _placeholder(self, tex: str, app: sp.Basic) -> str:
+        """The placeholder's text: its control sequence names which index types its
+        subscript carries (``m`` and a mask letter), then ``_{...}``, one free index letter of
+        each type in ``app`` (the first by name)."""
+        found: dict[str, set[str]] = {}
+        for atom in app.atoms(sp.Indexed, sp.core.function.AppliedUndef):
+            fam = self.vocab.family_of(atom)
+            if fam is None:
+                continue
+            values = atom.indices if isinstance(atom, sp.Indexed) else atom.args
+            for (_, kind), v in zip(fam.slots, values):
+                if isinstance(v, sp.Symbol) and self.vocab.is_index_letter(v):
+                    found.setdefault(kind, set()).add(v.name)
+        mask = sum(1 << b for b, (_, kind) in enumerate(self._SLOT_TYPES) if kind in found)
+        letters = [sorted(found[kind])[0] for _, kind in self._SLOT_TYPES if kind in found]
+        return f"{tex}m{chr(97 + mask)}" + (f"_{{{''.join(letters)}}}" if letters else "")
 
     @staticmethod
     def _arguments(text: str, open_at: int) -> tuple[int, list[str]]:
@@ -463,14 +492,15 @@ def items_from_extractor(items: Iterable[Mapping[str, Any]], parse: Parse,
     for item in items:
         if not _is_claim(item) or (only_identities and not _checkable(item)):
             continue
-        if "lines" not in item and "tex" not in item:
-            if only_identities:
-                raise AdapterError(f"{item.get('id')}: an identity needs 'tex' or 'lines'")
-            continue
         over = item.get("over", "individuals")
         deps = _ids(item.get("dependson"))
         extra = dict(approximate=_flag(item.get("approximate")),
                      restates=_ids(item.get("restates")))
+        if "lines" not in item and "tex" not in item:
+            if only_identities:     # e.g. a restated box whose statement is not a formula
+                out.append(Step(item["id"], None, None, cites=deps, problem="no formula to "
+                                "check (the item states no equation)", **extra))
+            continue
         if "lines" in item:
             out.append(_display(item["id"], item["lines"], deps, over, parse, **extra))
         else:
