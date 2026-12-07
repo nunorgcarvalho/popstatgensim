@@ -548,7 +548,7 @@ class TexDoc:
 
     @property
     def items(self) -> dict[str, Any]:
-        """The extractor JSON (schema_version 1): ``items``, ``labels``, ``edges``, ``definitions``,
+        """The extractor JSON (schema_version 1 or 2; 2 only changes ``categories`` to {code: {family, label}}): ``items``, ``labels``, ``edges``, ``definitions``,
         ``categories``, ... Set by :meth:`load_items` or :meth:`attach_items`; raises if neither ran."""
         if self._items is None:
             raise TexError("no extractor items loaded: call load_items() or attach_items() first")
@@ -556,7 +556,7 @@ class TexDoc:
 
     def attach_items(self, data: Mapping[str, Any]) -> "TexDoc":
         """Use an already-computed extractor JSON (a dict) for this document."""
-        if data.get("schema_version") != 1:
+        if data.get("schema_version") not in (1, 2):
             raise TexError(f"unsupported extractor schema_version {data.get('schema_version')!r}")
         self._items = dict(data)
         return self

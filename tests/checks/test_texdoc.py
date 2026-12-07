@@ -294,8 +294,10 @@ def test_extractor_items_attach_and_are_looked_up():
     assert d.item("eq:y")["category"] == "S-eq" and d.item("nope") is None
     with pytest.raises(Exception):
         TexDoc.from_text("x").items
+    v2 = dict(_fake_items(), schema_version=2, categories={"S-eq": {"family": "structural", "label": "x"}})
+    assert TexDoc.from_text("x").attach_items(v2).items["categories"]["S-eq"]["family"] == "structural"
     with pytest.raises(Exception):
-        TexDoc.from_text("x").attach_items({"schema_version": 2})
+        TexDoc.from_text("x").attach_items({"schema_version": 3})
 
 
 def test_load_items_shells_out_to_the_extractor(tmp_path):
