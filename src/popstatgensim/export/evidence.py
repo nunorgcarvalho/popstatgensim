@@ -91,8 +91,11 @@ def record_profile(ctx, path: Path, profile: dict) -> None:
     except ValueError:
         rel = p.relative_to(ctx.truth_root).as_posix()
     mp = ctx.cohort.pop.genome.map
-    store[rel] = {**profile, "map": {"kind": mp.to_dict().get("kind", "arrays"),
-                                     "morgans": float(mp.morgans)},
+    map_info = {"kind": mp.to_dict().get("kind", "arrays"), "morgans": float(mp.morgans)}
+    if mp.sex_specific:     # written only when present, so other profiles are unchanged
+        map_info.update(morgans_female=mp.sex_morgans("female"),
+                        morgans_male=mp.sex_morgans("male"), sex_ratio_fm=mp.sex_ratio_fm)
+    store[rel] = {**profile, "map": map_info,
                   "ibd": "exact segments since the founders (simulation)"}
     out = ctx.truth_root / PROFILE_FILE
     with open(out, "w", encoding="utf-8") as fh:
