@@ -39,6 +39,9 @@ TRACKED_GENERATIONS = 2
 #: fraction between adjacent sites (`mean_adjacent_recombination`) is at least this.
 SITE_RESOLUTION_THRESHOLD = 0.4
 
+#: When a `MosaicStore` composes a new generation's mosaics (its ``compose`` option).
+COMPOSE_MODES = ("auto", "eager", "on_demand")
+
 
 def genome_resolution(store: "GenomeStore") -> str:
     """What a store resolves, for provenance: ``"tick"`` or ``"site"`` for a `MosaicStore`
@@ -156,13 +159,24 @@ def _interleave(a: np.ndarray, b: np.ndarray) -> np.ndarray:
 
 
 class _Prep(list):
-    """What `GenomeStore._prepare` resolved for a request, plus the requested individuals."""
+    """What `GenomeStore._prepare` resolved for a request, plus the requested individuals.
 
-    __slots__ = ("ind",)
+    A `MosaicStore` resolves it when mosaics are first decoded (``resolved``)."""
+
+    __slots__ = ("ind", "resolved")
 
     def __init__(self, parts: list, ind: np.ndarray) -> None:
         super().__init__(parts)
         self.ind = ind
+        self.resolved = False
+
+
+def _in_sorted(x: np.ndarray, ref: np.ndarray) -> np.ndarray:
+    """(len(x),) bool: which of ``x`` are in sorted ``ref``."""
+    if ref.shape[0] == 0:
+        return np.zeros(x.shape[0], dtype=bool)
+    pos = np.minimum(np.searchsorted(ref, x), ref.shape[0] - 1)
+    return ref[pos] == x
 
 
 def _concat_records(parts: list):
@@ -575,9 +589,10 @@ class GenomeStore(ABC):
 class GenotypeReader:
     """Decoder of one fixed set of individuals of a `GenomeStore`, at any sites.
 
-    Obtained from `GenomeStore.reader`. What decoding needs is resolved once at construction
-    (a `MosaicStore` gathers the individuals' mosaics, rebuilding uncached generations), so a
-    reader is the efficient way to decode the same individuals block after block. A reader is
+    Obtained from `GenomeStore.reader`. What decoding needs is resolved once (a `MosaicStore`
+    gathers the individuals' mosaics, composing those not at hand, when mosaics are first
+    decoded; reads of tracked sites need none), so a reader is the efficient way to decode the
+    same individuals block after block. A reader is
     a snapshot: it is not updated if the store later drops the individuals' generation.
 
     Attributes
@@ -731,9 +746,10 @@ class MosaicStore(GenomeStore):
     map : GenomeMap (linked)
     founders : FounderHaplotypes
     mosaic_cache : int
-        Number of most recent generations whose composed mosaics are kept (>= 1). Older
-        generations are rebuilt on demand, for the requested individuals only, by composing
-        forward from the nearest cached generation (or the founders).
+        Number of most recent generations whose composed mosaics are kept (>= 1), in full
+        (with ``compose="eager"``, or when read in bulk) or for the individuals requests asked
+        for. Other mosaics are rebuilt on demand, for the requested individuals only, by
+        composing forward from the nearest cached generation (or the founders).
     founder_block_bytes : int
         Bound on the unpacked founder alleles held while decoding a block of sites (used when
         the founders are bit-packed or the sites are scattered).
@@ -749,6 +765,21 @@ class MosaicStore(GenomeStore):
         Honor `track_sites` (default True): carry the haplotypes at the tracked sites through
         meiosis as bits, so that reading them does not decode mosaics. False ignores it
         (decoded and cached genotypes are identical; the option exists for benchmarks and tests).
+    compose : {"auto", "eager", "on_demand"}
+        When a new generation's mosaics are composed. ``"eager"``: every individual's, in
+        `add_generation`. ``"on_demand"``: none there; `add_generation` stores the record and
+        the parents only, and a request composes the mosaics of the individuals it asks for and
+        of their ancestors, oldest first, dropping each generation of ancestors once the last
+        generation that takes parents from it is composed. ``"auto"`` (default): on demand,
+        except that a generation is composed in `add_generation` when the generation before it
+        was read in bulk (at least half of it, for mosaics, genotypes or IBD) since it was
+        added, as a trait engine that decodes everyone each generation does; reads of tracked
+        sites (`track_sites`) decode no mosaics and do not count. In every mode a generation
+        read in bulk is composed in full and cached, and the mosaics of the individuals a
+        request asks for are kept, so that the next request for them (a cohort's genotypes,
+        then its IBD) composes nothing; both are dropped like the cache (``mosaic_cache``,
+        `retain`). Results are identical in all modes: only when and for whom mosaics are
+        composed changes. The value used is the attribute ``compose``.
 
     Notes
     -----
@@ -768,7 +799,7 @@ class MosaicStore(GenomeStore):
 
     def __init__(self, map: GenomeMap, founders: FounderHaplotypes, mosaic_cache: int = 3,
                  founder_block_bytes: int = 2**28, resolution: str = "auto",
-                 site_cache: bool = True) -> None:
+                 site_cache: bool = True, compose: str = "auto") -> None:
         if map.unlinked:
             raise ValueError("MosaicStore needs a linked map; use DenseStore for unlinked maps")
         super().__init__(map, founders)
@@ -788,7 +819,15 @@ class MosaicStore(GenomeStore):
         k = founders.n_haplotypes
         self._identity = _IDENT if self._site else Mosaic.identity(k)
         self._ident_rows = np.arange(k, dtype=np.int32)
+        if compose not in COMPOSE_MODES:
+            raise ValueError(f"compose must be one of {COMPOSE_MODES}")
+        self.compose = compose
+        # generation -> composed mosaics of the whole generation
         self._cache: dict = {}
+        # generation -> (sorted unique ids, their mosaics): what requests asked for
+        self._kept: dict[int, tuple[np.ndarray, object]] = {}
+        # compose="auto": the latest generation was read in bulk since it was added
+        self._hot = False
         if self._site:
             self._label_dtype = np.dtype(np.uint16 if k <= 65536 else np.int32)
             self._no_labels = np.zeros((0, 0), dtype=self._label_dtype)
@@ -881,14 +920,20 @@ class MosaicStore(GenomeStore):
     # -- mosaics -----------------------------------------------------------------------------
 
     def _available(self, g: int) -> bool:
+        """Whether the mosaics of all of generation ``g`` are at hand."""
         return g == 0 or g in self._cache
 
     def _generation_mosaic(self, g: int):
         return self._identity if g == 0 else self._cache[g]
 
+    def _generation_size(self, g: int) -> int:
+        sl = self.generation_slices[g]
+        return int(sl.stop - sl.start)
+
     @property
     def cached_generations(self) -> list[int]:
-        """Generations whose mosaics are currently cached (founders are always available)."""
+        """Generations whose mosaics are currently cached in full (founders are always
+        available; mosaics kept for the individuals of past requests are not listed)."""
         return sorted(self._cache)
 
     def mosaics(self, individuals) -> Mosaic:
@@ -902,101 +947,227 @@ class MosaicStore(GenomeStore):
         rep = self._mosaics_for(uids)
         return self._as_mosaic(rep, _hap_rows(inv.reshape(-1).astype(np.int64)).reshape(-1))
 
+    # What composing a generation looks up about its meioses. Composition reads records only
+    # through these two methods (a seam for records computed on lookup).
+
+    def _meiosis_parents(self, g: int, local: np.ndarray) -> np.ndarray:
+        """Global ids of the parents of gametes ``2l, 2l+1`` of local individuals ``l`` of
+        generation ``g`` (mother, then father, per individual)."""
+        return _interleave(self._mother[g][local], self._father[g][local])
+
+    def _meiosis_records(self, g: int, gametes: np.ndarray):
+        """The records of local gametes ``gametes`` of generation ``g``, in the form
+        `_compose` takes."""
+        return self._records[g].take(gametes)
+
+    def _missing(self, g: int, ids: np.ndarray) -> np.ndarray:
+        """Those of sorted unique ``ids`` (of generation ``g``) whose mosaics are not at hand."""
+        if self._available(g):
+            return ids[:0]
+        kept = self._kept.get(g)
+        return ids if kept is None else ids[~_in_sorted(ids, kept[0])]
+
+    def _take_from(self, sources: list, ids: np.ndarray):
+        """Rows of sorted unique ``ids`` from ``(ids, rep)`` sources that together hold them
+        (at most two, disjoint)."""
+        a_ids, a_rep = sources[0]
+        inside = _in_sorted(ids, a_ids)
+        if inside.all():
+            return self._take(a_rep, _hap_rows(np.searchsorted(a_ids, ids)).reshape(-1))
+        b_ids, b_rep = sources[1]
+        if not inside.any():
+            return self._take(b_rep, _hap_rows(np.searchsorted(b_ids, ids)).reshape(-1))
+        ia, ib = ids[inside], ids[~inside]
+        both = self._concat([self._take(a_rep, _hap_rows(np.searchsorted(a_ids, ia)).reshape(-1)),
+                             self._take(b_rep, _hap_rows(np.searchsorted(b_ids, ib)).reshape(-1))])
+        order = np.concatenate([np.flatnonzero(inside), np.flatnonzero(~inside)])
+        pos = np.empty_like(order)
+        pos[order] = np.arange(order.shape[0])
+        return self._take(both, _hap_rows(pos).reshape(-1))
+
     def _gather(self, ids: np.ndarray, built: dict):
-        """Rows of sorted unique ``ids`` from the cache, the founders or ``built``."""
+        """Rows of sorted unique ``ids`` from the cache, the founders, the kept mosaics or
+        ``built``."""
         gens = np.searchsorted(self._starts, ids, side="right") - 1
         pieces = []
         for g in np.unique(gens):
+            g = int(g)
             sel = ids[gens == g]
             if self._available(g):
                 local = sel - self._starts[g]
                 pieces.append(self._take(self._generation_mosaic(g), _hap_rows(local).reshape(-1)))
             else:
-                b_ids, b_mos = built[g]
-                local = np.searchsorted(b_ids, sel)
-                pieces.append(self._take(b_mos, _hap_rows(local).reshape(-1)))
+                sources = [s for s in (self._kept.get(g), built.get(g)) if s is not None]
+                pieces.append(self._take_from(sources, sel))
         return self._concat(pieces)
 
-    def _mosaics_for(self, ids: np.ndarray):
-        """Mosaics (site resolution: labels) of sorted unique ``ids``, rebuilding uncached
-        ancestors as needed."""
+    def _bulk(self, g: int, n: int) -> bool:
+        """Whether a read of ``n`` distinct individuals of generation ``g`` is a bulk read."""
+        return g > 0 and 2 * n >= self._generation_size(g)
+
+    def _note_read(self, g: int, n: int) -> None:
+        """Record a read of ``n`` distinct individuals' mosaics in generation ``g``."""
+        if g == self.n_generations - 1 and self._bulk(g, n):
+            self._hot = True
+
+    def _mosaics_for(self, ids: np.ndarray, read: bool = True):
+        """Mosaics (site resolution: labels) of sorted unique ``ids``.
+
+        Composes what is not at hand: the missing individuals and their missing ancestors,
+        oldest generation first, dropping each generation of ancestors once the last generation
+        that takes parents from it is composed. With ``read`` (a request, not internal work),
+        the read is noted for ``compose="auto"``, a generation read in bulk and within the
+        last ``mosaic_cache`` generations is composed in full and cached, and the requested
+        individuals' mosaics are kept.
+        """
         if ids.size == 0:
             return self._concat([]) if self._site else Mosaic.identity(0)
         gens = np.searchsorted(self._starts, ids, side="right") - 1
         need: dict[int, np.ndarray] = {}
+        targets: dict[int, np.ndarray | None] = {}   # None: the whole generation
+        latest = self.n_generations - 1
         for g in np.unique(gens):
-            if not self._available(g):
-                need[int(g)] = ids[gens == g]
-        if need:
-            # walk back: every needed individual needs its parents, down to available ones
-            for g in range(max(need), 0, -1):
-                if g not in need:
+            g = int(g)
+            sel = ids[gens == g]
+            if read:
+                self._note_read(g, sel.shape[0])
+            if self._available(g):
+                continue
+            if read and self._bulk(g, sel.shape[0]) and g > latest - self.mosaic_cache:
+                sl = self.generation_slices[g]
+                sel, targets[g] = np.arange(sl.start, sl.stop, dtype=np.int64), None
+            elif read:
+                targets[g] = self._missing(g, sel)
+            miss = self._missing(g, sel)
+            if miss.size:
+                need[g] = miss
+        if not need:
+            return self._gather(ids, {})
+        asked = {int(g) for g in np.unique(gens)}
+        # walk back: every needed individual needs its parents, down to those at hand
+        last_use: dict[int, int] = {}
+        for g in range(max(need), 0, -1):
+            if g not in need:
+                continue
+            par = np.unique(self._meiosis_parents(g, need[g] - self._starts[g]))
+            pg = np.searchsorted(self._starts, par, side="right") - 1
+            for gp in np.unique(pg):
+                gp = int(gp)
+                miss = self._missing(gp, par[pg == gp])
+                if miss.size == 0:
                     continue
-                local = need[g] - self._starts[g]
-                par = np.unique(np.concatenate([self._mother[g][local], self._father[g][local]]))
-                pg = np.searchsorted(self._starts, par, side="right") - 1
-                for gp in np.unique(pg):
-                    if self._available(gp):
-                        continue
-                    gp = int(gp)
-                    new = par[pg == gp]
-                    need[gp] = np.union1d(need[gp], new) if gp in need else new
-            # compose forward, oldest first
-            built: dict = {}
-            for g in sorted(need):
-                ids_g = need[g]
-                local = ids_g - self._starts[g]
-                gam = _hap_rows(local).reshape(-1)
-                t = self._records[g].take(gam)
-                pog = _interleave(self._mother[g][local], self._father[g][local])
-                upar, pidx = np.unique(pog, return_inverse=True)
-                parents = self._gather(upar, built)
-                built[g] = (ids_g, self._compose(parents, pidx.reshape(-1), t))
-            return self._gather(ids, built)
-        return self._gather(ids, {})
+                need[gp] = np.union1d(need[gp], miss) if gp in need else miss
+                last_use.setdefault(gp, g)   # walking down: the first consumer is the last
+        # compose forward, oldest first, freeing ancestors as soon as they are used up
+        built: dict = {}
+        for g in sorted(need):
+            ids_g = need[g]
+            local = ids_g - self._starts[g]
+            t = self._meiosis_records(g, _hap_rows(local).reshape(-1))
+            parents, pidx = self._parents_of(self._meiosis_parents(g, local), built)
+            built[g] = (ids_g, self._compose(parents, pidx, t))
+            del parents, pidx, t
+            if g in targets:
+                self._keep(g, targets[g], built)
+            for gp in [h for h, u in last_use.items() if u == g]:
+                if gp in targets or gp not in asked:   # asked rows not kept are still needed
+                    del built[gp]
+        return self._gather(ids, built)
+
+    def _parents_of(self, pog: np.ndarray, built: dict):
+        """``(parents, pidx)`` for `_compose` from parent-of-gamete global ids: read in place
+        when one generation's cached or just-built mosaics hold every parent, else gathered."""
+        g_lo, g_hi = (int(x) for x in np.searchsorted(self._starts, [pog.min(), pog.max()],
+                                                      side="right") - 1)
+        if g_lo == g_hi:
+            if self._available(g_lo):
+                return self._generation_mosaic(g_lo), pog - self._starts[g_lo]
+            if g_lo in built:
+                b_ids, b_rep = built[g_lo]
+                pos = np.minimum(np.searchsorted(b_ids, pog), b_ids.shape[0] - 1)
+                if np.array_equal(b_ids[pos], pog):
+                    return b_rep, pos
+        upar, pidx = np.unique(pog, return_inverse=True)
+        return self._gather(upar, built), pidx.reshape(-1)
+
+    def _keep(self, g: int, target: np.ndarray | None, built: dict) -> None:
+        """Store the requested mosaics of generation ``g`` just composed into ``built``: the
+        whole generation into the cache (``target`` None), else ``target`` into the kept ones."""
+        b_ids, b_rep = built[g]
+        old = self._kept.get(g)
+        if target is None:
+            sl = self.generation_slices[g]
+            every = np.arange(sl.start, sl.stop, dtype=np.int64)
+            self._cache[g] = self._take_from([s for s in (old, built[g]) if s is not None], every)
+            self._kept.pop(g, None)
+            return
+        if target.size == 0:
+            return
+        rep = (b_rep if target.shape[0] == b_ids.shape[0]
+               else self._take(b_rep, _hap_rows(np.searchsorted(b_ids, target)).reshape(-1)))
+        if old is None:
+            self._kept[g] = (target, rep)
+        else:
+            every = np.union1d(old[0], target)
+            self._kept[g] = (every, self._take_from([old, (target, rep)], every))
 
     # -- GenomeStore -------------------------------------------------------------------------
 
     def _add(self, g: int, pog: np.ndarray, t) -> None:
-        if pog.size:
-            g_lo, g_hi = np.searchsorted(self._starts, [pog.min(), pog.max()], side="right") - 1
-        else:
-            g_lo = g_hi = g - 1
-        if g_lo == g_hi and self._available(int(g_lo)):
-            parents = self._generation_mosaic(int(g_lo))
-            pidx = pog - self._starts[g_lo]
-        else:
-            upar, pidx = np.unique(pog, return_inverse=True)
-            parents = self._mosaics_for(upar)
-            pidx = pidx.reshape(-1)
-        self._cache[g] = self._compose(parents, pidx, t)
+        eager = self.compose == "eager" or (self.compose == "auto" and self._hot)
+        self._hot = False
+        if eager:
+            if pog.size:
+                g_lo, g_hi = np.searchsorted(self._starts, [pog.min(), pog.max()], side="right") - 1
+            else:
+                g_lo = g_hi = g - 1
+            if g_lo == g_hi and self._available(int(g_lo)):
+                parents = self._generation_mosaic(int(g_lo))
+                pidx = pog - self._starts[g_lo]
+            else:
+                upar, pidx = np.unique(pog, return_inverse=True)
+                parents = self._mosaics_for(upar, read=False)
+                pidx = pidx.reshape(-1)
+            self._cache[g] = self._compose(parents, pidx, t)
         if self._tracked is not None:
             self._splice_tracked(g, pog, t)
 
     def _after_add(self, g: int) -> None:
-        for old in [h for h in self._cache if h <= g - self.mosaic_cache]:
-            del self._cache[old]
+        for d in (self._cache, self._kept):
+            for old in [h for h in d if h <= g - self.mosaic_cache]:
+                del d[old]
         for old in [h for h in self._hcache if h <= g - TRACKED_GENERATIONS]:
             del self._hcache[old]
 
     def _prepare(self, ind: np.ndarray) -> list:
-        parts = _Prep([], ind)
+        # resolved when mosaics are first decoded (`_resolve`): reads of tracked sites need none
+        return _Prep([], ind)
+
+    def _resolve(self, prep: list, read: bool = True) -> list:
+        """Fill a `_Prep` with ``(mosaic, hap_rows, out_rows)`` parts (once)."""
+        if not isinstance(prep, _Prep) or prep.resolved:
+            return prep
+        ind = prep.ind
+        prep.resolved = True
         if ind.size == 0:
-            return parts
+            return prep
         gens = np.searchsorted(self._starts, ind, side="right") - 1
         missing = np.zeros(ind.shape[0], dtype=bool)
         for g in np.unique(gens):
+            g = int(g)
             sel = np.flatnonzero(gens == g)
-            if self._available(int(g)):
+            if self._available(g):
+                if read and g == self.n_generations - 1 and self.compose == "auto":
+                    self._note_read(g, np.unique(ind[sel]).shape[0])
                 local = ind[sel] - self._starts[g]
-                parts.append((self._generation_mosaic(int(g)), _hap_rows(local), sel))
+                prep.append((self._generation_mosaic(g), _hap_rows(local), sel))
             else:
                 missing[sel] = True
         if missing.any():
             sel = np.flatnonzero(missing)
             uids, inv = np.unique(ind[sel], return_inverse=True)
-            parts.append((self._mosaics_for(uids), _hap_rows(inv.reshape(-1)), sel))
-        return parts
+            prep.append((self._mosaics_for(uids, read=read), _hap_rows(inv.reshape(-1)), sel))
+        return prep
 
     def _decode(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
         if self._tracked is not None and what != "origin" and isinstance(prep, _Prep):
@@ -1006,6 +1177,7 @@ class MosaicStore(GenomeStore):
         return self._decode_mosaics(prep, n, sv, what)
 
     def _decode_mosaics(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
+        prep = self._resolve(prep)
         if self._site:
             return self._decode_labels(prep, n, sv, what)
         return _decode_parts(self.founders, prep, n, sv, what, self.founder_block_bytes,
@@ -1125,14 +1297,21 @@ class MosaicStore(GenomeStore):
         H = np.zeros((n, 2, self._tracked_words()), dtype=np.uint64)
         step = max(1, 2**27 // (2 * m))  # about 128 MB of unpacked alleles per block
         sv = _Sites(self.map, self._tracked)
+        rep = None
+        if g and not self._available(g):
+            # composed once for all blocks; not a read (it is not kept, and not noted for auto)
+            rep = self._mosaics_for(np.arange(sl.start, sl.stop, dtype=np.int64), read=False)
         for i0 in range(0, n, step):
             i1 = min(n, i0 + step)
             if g == 0:
                 rows = np.arange(2 * i0, 2 * i1, dtype=np.int64)
                 X = self.founders.take(self._tracked, rows).reshape(i1 - i0, 2, m)
             else:
-                ind = np.arange(sl.start + i0, sl.start + i1, dtype=np.int64)
-                X = self._decode_mosaics(self._prepare(ind), i1 - i0, sv, "haplotypes")
+                local = np.arange(i0, i1, dtype=np.int64)
+                src = self._generation_mosaic(g) if rep is None else rep
+                prep = _Prep([(src, _hap_rows(local), np.arange(i1 - i0, dtype=np.int64))], None)
+                prep.resolved = True
+                X = self._decode_mosaics(prep, i1 - i0, sv, "haplotypes")
             _k.pack_haplotype_words(np.ascontiguousarray(X), H[i0:i1])
         return H
 
@@ -1227,8 +1406,9 @@ class MosaicStore(GenomeStore):
         """Drop cached mosaics (and tracked-site bits) outside ``generations``; records are kept,
         so all stay decodable."""
         keep = self._resolve_generations(generations)
-        for g in [h for h in self._cache if h not in keep]:
-            del self._cache[g]
+        for d in (self._cache, self._kept):
+            for g in [h for h in d if h not in keep]:
+                del d[g]
         for g in [h for h in self._hcache if h not in keep]:
             del self._hcache[g]
 

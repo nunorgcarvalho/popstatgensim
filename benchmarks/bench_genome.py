@@ -105,7 +105,7 @@ def main() -> None:
     map = GenomeMap.human_like(args.sites, n_chrom=args.chrom)
     t0 = time.perf_counter()
     fh = founders(2 * args.n, args.sites, rng)
-    store = MosaicStore(map, fh, mosaic_cache=args.mosaic_cache)
+    store = MosaicStore(map, fh, mosaic_cache=args.mosaic_cache, compose="eager")  # times composing
     _emit("founders", time.perf_counter() - t0, packed=fh.packed,
           founder_mb=round(fh.nbytes / 2**20, 1), morgans=round(map.morgans, 3))
 

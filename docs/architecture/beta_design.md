@@ -344,7 +344,11 @@ unlinked one.
 - **`MosaicStore`** keeps the founder haplotypes and every generation's `Transmission` (the ground
   truth, a few dozen uint32 per gamete). Composed mosaics are a cache: kept for the most recent
   generations (`mosaic_cache=3` by default), rebuilt on demand for older ones by composing forward
-  from the nearest cached generation, never lost. Decoding is a numba kernel that, per block of
+  from the nearest cached generation, never lost. With `compose="auto"` (default) or
+  `"on_demand"` a new generation is not composed when added: a request composes the individuals
+  it asks for and their ancestors, oldest first, freeing each ancestor generation once used, and
+  keeps the asked mosaics; `auto` composes a generation when added only if the one before it was
+  read in bulk (`compose="eager"`: always). Results are identical in all modes. Decoding is a numba kernel that, per block of
   sites, gathers founder alleles segment by segment; memory is O(n × block), never O(n × M).
 - **`DenseStore`** keeps `(n, 2, M)` uint8 haplotypes per generation and applies the same records
   by segment copies (linked) or by strand bits (unlinked). `retain` actually frees old
