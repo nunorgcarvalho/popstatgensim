@@ -144,7 +144,7 @@ class GenomeMap:
     def human_like(cls, n_sites, n_chrom=22) -> "GenomeMap"     # chromosome lengths in the human
                                                                # proportions, ~35.6 Morgans total
     @classmethod
-    def from_arrays(cls, chrom, pos_bp, pos_cm, chrom_cm=None, *, pos_cm_female=None,
+    def from_arrays(cls, chrom, pos_bp, pos_cm=None, chrom_cm=None, *, pos_cm_female=None,
                     pos_cm_male=None, chrom_cm_female=None, chrom_cm_male=None,
                     sex_ratio_fm=None) -> "GenomeMap"
     @classmethod
@@ -156,6 +156,8 @@ class GenomeMap:
     def with_sex_ratio(self, ratio_fm=1.6) -> "GenomeMap"
     def with_sex_maps(self, pos_cm_female, pos_cm_male, chrom_cm_female=None,
                       chrom_cm_male=None) -> "GenomeMap"
+    def with_sex_ratios(self, ratio_fm, tail_ratio_fm=None) -> "GenomeMap"   # ratio per interval
+    def sex_ratios(self) -> tuple[np.ndarray, np.ndarray]                    # its inverse
     def sex_averaged(self) -> "GenomeMap"
     def sex_map(self, sex) -> tuple[np.ndarray, np.ndarray]   # (pos_cm, chrom_cm) of "female"/"male"
     def sex_morgans(self, sex) -> float
@@ -183,12 +185,29 @@ the same random numbers as before, bit for bit.
   unsampled and latent pedigree members alike, uses its parent's sex's map.
 - **The shared axis.** `pos_cm`/`chrom_cm` stay the sex-averaged map and alone define the tick
   axis. Mosaics, IBD segments, `relatedness` outputs and every tick-to-cM conversion are
-  therefore in sex-averaged cM, as real IBD callers report them. The sex-averaged map should be
-  the mean of the two (true of `sex_ratio_fm` and of published maps); this is not enforced.
-- **Forms.** Per-site arrays `pos_cm_female`/`pos_cm_male` (any ratio along the genome) with
-  chromosome lengths `chrom_cm_female`/`chrom_cm_male` (by default the last site's position plus
-  the sex-averaged tail scaled by the local ratio), or `sex_ratio_fm = r`: female positions
-  `pos_cm * 2r/(1+r)`, male `pos_cm * 2/(1+r)`, one ratio everywhere.
+  therefore in sex-averaged cM, as real IBD callers report them.
+- **One stored form.** The map stores `pos_cm_female`/`pos_cm_male` per site and
+  `chrom_cm_female`/`chrom_cm_male` per chromosome, and the sex-averaged map is their mean
+  (checked to 1e-9 relative). Inputs are converted to it:
+  - (a) **separate female and male maps** (two files, or two columns, as published maps ship):
+    `with_sex_maps`, `from_arrays(chrom, pos_bp, pos_cm_female=..., pos_cm_male=...)` (the
+    average is then computed), `from_genetic_maps`, `io.load_genetic_maps`. Default lengths:
+    each chromosome's sex-averaged tail split at the local ratio of its last interval of positive
+    length.
+  - (b) **the sex-averaged map plus a female-to-male ratio per site**: `with_sex_ratios(ratio_fm,
+    tail_ratio_fm=None)`, or `from_arrays(..., sex_ratio_fm=<(M,) array>)`. The ratio is local,
+    defined on rates interval by interval: entry `i` belongs to the interval from the previous
+    site of its chromosome (or the chromosome's start) to site `i`, whose sex-averaged length
+    `d` becomes `d * 2r/(1+r)` female and `d * 2/(1+r)` male cM, so the two maps average to the
+    given one on every interval. `r` may be 0 or infinite (no recombination in one sex). An
+    interval of length 0 in both maps has no ratio: `sex_ratios()` (the inverse, (a) to (b))
+    returns NaN there, and `with_sex_ratios` accepts any value there, NaN included, and adds
+    nothing. An interval of length 0 in the male map only has ratio `inf`, in the female map
+    only `0`. Each chromosome's tail (last site to end) has its own ratio, by default that of
+    its last interval of positive length (1 if none). (a) to (b) to (a) recovers the input.
+  - (c) **one constant ratio**, the preset: `sex_ratio_fm = r` (`with_sex_ratio`): female
+    positions `pos_cm * 2r/(1+r)`, male `pos_cm * 2/(1+r)`. The arrays are stored as for any map;
+    `r` is also remembered, so draws skip the move between axes and `to_dict` stays a recipe.
 - **Real maps.** `io.load_genetic_maps(directory, n_sites=...)` reads per-chromosome files of
   `pos` and `cM` columns, by default Bherer et al. (2017)'s `{female,male,sexavg}_chr{c}.txt`
   (on O2 under `/n/groups/price/nuno/resources/gmap/Bherer2017_b37`), through

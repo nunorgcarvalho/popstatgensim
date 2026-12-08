@@ -321,3 +321,82 @@ def test_bherer_maps():
     cnt = crossover_counts(t, mp)
     assert cnt[0::2].mean() == pytest.approx(mp.sex_morgans(0), rel=0.02)
     assert cnt[1::2].mean() == pytest.approx(mp.sex_morgans(1), rel=0.02)
+
+
+# -- the three input forms --------------------------------------------------------------------
+
+def form_a_map():
+    """Separate female and male maps on two chromosomes, with intervals of zero length in both
+    maps, in the male map only and in the female map only, and a tail of each kind."""
+    chrom = np.array([0, 0, 0, 0, 0, 0, 1, 1, 1, 1])
+    pos_bp = np.array([10, 20, 30, 40, 50, 60, 10, 20, 30, 40])
+    pf = np.array([1.0, 3.0, 3.0, 5.0, 5.0, 9.0, 0.0, 2.0, 2.0, 6.0])   # [2]: 0 in both
+    pm = np.array([0.5, 1.0, 1.0, 1.0, 2.0, 4.0, 0.0, 1.0, 4.0, 4.0])   # [3]: male 0; [4]: female 0
+    lf = np.array([12.0, 6.0])                                         # chr 1 tail: female 0
+    lm = np.array([5.0, 7.0])
+    return GenomeMap.from_arrays(chrom, pos_bp, pos_cm_female=pf, pos_cm_male=pm,
+                                 chrom_cm_female=lf, chrom_cm_male=lm)
+
+
+def test_form_a_to_b_to_a_round_trip():
+    a = form_a_map()
+    np.testing.assert_allclose(a.pos_cm, (a.pos_cm_female + a.pos_cm_male) / 2)
+    ratio, tail = a.sex_ratios()
+    assert np.isnan(ratio[2]) and np.isposinf(ratio[3]) and ratio[4] == 0.0
+    assert np.isnan(ratio[6]) and tail[1] == 0.0
+    assert ratio[0] == pytest.approx(2.0) and ratio[5] == pytest.approx(2.0)
+    b = a.sex_averaged().with_sex_ratios(ratio, tail)
+    for k in ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male"):
+        np.testing.assert_allclose(getattr(b, k), getattr(a, k), rtol=1e-12, atol=1e-12)
+    np.testing.assert_array_equal(b.pos_cm, a.pos_cm)
+    # and (b) -> (a) -> (b) where the ratio is defined
+    r2, t2 = b.sex_ratios()
+    ok = ~np.isnan(ratio)
+    np.testing.assert_allclose(r2[ok], ratio[ok], rtol=1e-12)
+
+
+def test_round_trip_on_real_maps():
+    if not __import__("os").path.isdir(BHERER):
+        pytest.skip("Bherer et al. maps not here")
+    a = load_genetic_maps(BHERER, n_sites=3000, chroms=[1, 21])
+    b = a.sex_averaged().with_sex_ratios(*a.sex_ratios())
+    for k in ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male"):
+        np.testing.assert_allclose(getattr(b, k), getattr(a, k), rtol=1e-9, atol=1e-9)
+
+
+def test_form_b_constant_ratio_matches_the_preset():
+    m = GenomeMap.human_like(300)
+    b = m.with_sex_ratios(np.full(300, 1.6))
+    c = m.with_sex_ratio(1.6)
+    for k in ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male"):
+        np.testing.assert_allclose(getattr(b, k), getattr(c, k), rtol=1e-12)
+    ratio, tail = c.sex_ratios()
+    np.testing.assert_allclose(ratio, 1.6)
+    np.testing.assert_allclose(tail, 1.6)
+    via = GenomeMap.from_arrays(m.chrom, m.pos_bp, m.pos_cm, m.chrom_cm,
+                                sex_ratio_fm=np.full(300, 1.6))
+    np.testing.assert_allclose(via.pos_cm_female, c.pos_cm_female, rtol=1e-12)
+
+
+def test_form_b_interval_semantics():
+    """The ratio splits each interval's sex-averaged length, not the cumulative position; on an
+    interval of zero length any ratio (NaN too) is accepted and changes nothing."""
+    m = GenomeMap.from_arrays([0, 0, 0], [1, 2, 3], [2.0, 2.0, 6.0], [8.0])
+    b = m.with_sex_ratios([1.0, np.nan, 3.0])
+    np.testing.assert_allclose(b.pos_cm_female, [2.0, 2.0, 2.0 + 4.0 * 1.5])
+    np.testing.assert_allclose(b.pos_cm_male, [2.0, 2.0, 2.0 + 4.0 * 0.5])
+    np.testing.assert_allclose(b.chrom_cm_female, [8.0 + 2.0 * 1.5])   # tail at ratio 3
+    np.testing.assert_allclose(b.chrom_cm_male, [4.0 + 2.0 * 0.5])
+    with pytest.raises(ValueError):
+        m.with_sex_ratios([np.nan, 1.0, 1.0])       # positive-length interval needs a ratio
+    with pytest.raises(ValueError):
+        m.with_sex_ratios([1.0, 1.0, -1.0])
+
+
+def test_the_average_is_the_mean():
+    m = GenomeMap.uniform(10)
+    with pytest.raises(ValueError):
+        m.with_sex_maps(m.pos_cm * 2, m.pos_cm)
+    knots = [(np.array([1, 10]), np.array([0.0, 1.0]))]
+    with pytest.raises(ValueError):
+        GenomeMap.from_genetic_maps(knots, knots, knots, n_sites=3)

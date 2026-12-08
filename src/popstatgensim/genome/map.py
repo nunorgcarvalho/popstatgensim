@@ -33,6 +33,37 @@ _HUMAN_BP = np.array([
 ], dtype=np.int64)
 
 
+def _female_share(ratio) -> np.ndarray:
+    """``2 r / (1 + r)``: the female map's share of twice the sex-averaged rate at local
+    female-to-male rate ratio ``r`` (0 at ``r = 0``, 2 at ``r = inf``)."""
+    r = np.asarray(ratio, dtype=np.float64)
+    with np.errstate(divide="ignore", invalid="ignore"):
+        return np.where(np.isposinf(r), 2.0, 2.0 * r / (1.0 + r))
+
+
+def _increments(pos: np.ndarray, length: np.ndarray, offsets: np.ndarray):
+    """``(d, tail)``: the map length of every site's interval (from the previous site of its
+    chromosome, or the chromosome's start) and of every chromosome's tail (last site to end)."""
+    d = np.empty_like(pos)
+    tail = np.array(length, dtype=np.float64, copy=True)
+    for c in range(offsets.shape[0] - 1):
+        a, b = offsets[c], offsets[c + 1]
+        if b > a:
+            d[a:b] = np.diff(pos[a:b], prepend=0.0)
+            tail[c] = length[c] - pos[b - 1]
+    return d, tail
+
+
+def _local_ratio(df: np.ndarray, dm: np.ndarray) -> np.ndarray:
+    """Female-to-male ratio of interval lengths: ``df / dm``, ``inf`` where only the male
+    length is 0, NaN where both are (no recombination in either map: no ratio)."""
+    with np.errstate(divide="ignore", invalid="ignore"):
+        r = np.divide(df, dm)
+    r[(dm == 0) & (df > 0)] = np.inf
+    r[(dm == 0) & (df == 0)] = np.nan
+    return r
+
+
 def _readonly(a: np.ndarray) -> np.ndarray:
     a.setflags(write=False)
     return a
@@ -64,16 +95,18 @@ class GenomeMap:
     pos_cm_female, pos_cm_male : (M,) float64, optional
         Sex-specific genetic positions (cM from the chromosome's start), non-decreasing within a
         chromosome: meioses of mothers draw their crossovers on the female map, meioses of
-        fathers on the male map. Give both or neither. Without them (the default) every meiosis
-        uses ``pos_cm``, as before.
+        fathers on the male map. Give both or neither; ``pos_cm`` must be their mean (to
+        within 1e-9 relative). Without them (the default) every meiosis uses ``pos_cm``, as
+        before.
     chrom_cm_female, chrom_cm_male : (C,) float64, optional
-        Sex-specific chromosome lengths. Default: each chromosome's last sex-specific position
-        plus the sex-averaged tail beyond its last site (``chrom_cm - last pos_cm``) scaled by
-        the chromosome's sex-specific to sex-averaged ratio at that site (1 when that is 0/0).
+        Sex-specific chromosome lengths (their mean must be ``chrom_cm``). Default: each
+        chromosome's sex-averaged tail beyond its last site split between the sexes at the
+        local ratio of its last interval of positive length (1 if it has none).
     sex_ratio_fm : float, optional
-        Shortcut for proportional sex-specific maps: female positions ``pos_cm * 2 r / (1 + r)``
-        and male positions ``pos_cm * 2 / (1 + r)`` for ``r = sex_ratio_fm``, so the female map
-        is ``r`` times the male one everywhere and their mean is ``pos_cm``. Excludes the arrays.
+        The constant-ratio preset: female positions ``pos_cm * 2 r / (1 + r)`` and male
+        positions ``pos_cm * 2 / (1 + r)`` for ``r = sex_ratio_fm``, so the female map is ``r``
+        times the male one everywhere and their mean is ``pos_cm``. Excludes the arrays. For a
+        ratio that varies along the genome see `with_sex_ratios`.
 
     Notes
     -----
@@ -88,10 +121,16 @@ class GenomeMap:
     map (Poisson counts with mean its chromosome lengths in Morgans, positions uniform in its
     cM) and places them on the shared axis through the piecewise-linear correspondence between
     the two maps at the sites (and the chromosome ends). Between adjacent sites the
-    probability of a crossover is therefore exactly that of the sex-specific map. The
-    sex-averaged map should be the mean of the two (as with ``sex_ratio_fm``, and as published
-    maps are built); this is not enforced. A chromosome of sex-averaged length 0 must have
-    sex-specific length 0.
+    probability of a crossover is therefore exactly that of the sex-specific map.
+
+    **One stored form, three inputs.** The map always stores ``pos_cm_female`` and
+    ``pos_cm_male`` per site (with lengths per chromosome), and ``pos_cm`` is their mean. They
+    can be given (a) directly, as separate female and male maps (`with_sex_maps`,
+    `from_arrays`, `from_genetic_maps`, `io.load_genetic_maps`); (b) as the sex-averaged map
+    plus a female-to-male ratio per interval between adjacent sites (`with_sex_ratios`; the
+    inverse is `sex_ratios`); or (c) as one constant ratio (``sex_ratio_fm``,
+    `with_sex_ratio`), which is also remembered, so the draw can skip the move between axes
+    and `to_dict` stays a short recipe.
     """
 
     chrom: np.ndarray
@@ -207,12 +246,7 @@ class GenomeMap:
                 if np.any(np.diff(p)[same] < 0):
                     raise ValueError(f"pos_cm_{sex} must be non-decreasing within a chromosome")
                 if l_in is None:
-                    last = self._site_offsets[1:] - 1
-                    has = self._site_offsets[1:] > self._site_offsets[:-1]
-                    lf = np.where(has, p[np.maximum(last, 0)], 0.0)
-                    la = np.where(has, pos_cm[np.maximum(last, 0)], 0.0)
-                    r = np.divide(lf, la, out=np.ones(n_chrom), where=la > 0)
-                    length = lf + (chrom_cm - la) * r
+                    length = None
                 else:
                     length = np.array(l_in, dtype=np.float64, copy=True).reshape(-1)
                     if length.shape[0] != n_chrom:
@@ -222,11 +256,21 @@ class GenomeMap:
                     if np.any(p > length[chrom] * (1 + 1e-12) + 1e-12):
                         raise ValueError(f"chrom_cm_{sex} must be at least the last pos_cm_{sex} "
                                          "of each chromosome")
-                if np.any((chrom_cm == 0) & (length > 0)):
-                    raise ValueError(f"a chromosome of sex-averaged length 0 must have "
-                                     f"chrom_cm_{sex} 0")
                 pos.append(p)
                 lengths.append(length)
+            if not np.allclose((pos[0] + pos[1]) / 2, pos_cm, rtol=1e-9, atol=1e-9):
+                raise ValueError("pos_cm must be the mean of pos_cm_female and pos_cm_male "
+                                 "(build the map with from_arrays(..., pos_cm=None) to take it)")
+            if lengths[0] is None or lengths[1] is None:
+                tail_share = self._tail_share(pos[0], pos[1], pos_cm)
+                _, tail = _increments(pos_cm, chrom_cm, self._site_offsets)
+                last = np.maximum(self._site_offsets[1:] - 1, 0)
+                has = self._site_offsets[1:] > self._site_offsets[:-1]
+                for k, share in ((0, tail_share), (1, 2.0 - tail_share)):
+                    if lengths[k] is None:
+                        lengths[k] = np.where(has, pos[k][last], 0.0) + tail * share
+            if not np.allclose((lengths[0] + lengths[1]) / 2, chrom_cm, rtol=1e-9, atol=1e-9):
+                raise ValueError("chrom_cm must be the mean of chrom_cm_female and chrom_cm_male")
         set_(self, "pos_cm_female", _readonly(pos[0]))
         set_(self, "pos_cm_male", _readonly(pos[1]))
         set_(self, "chrom_cm_female", _readonly(lengths[0]))
@@ -323,11 +367,101 @@ class GenomeMap:
 
     def with_sex_maps(self, pos_cm_female, pos_cm_male, chrom_cm_female=None,
                       chrom_cm_male=None) -> "GenomeMap":
-        """This map with the given sex-specific positions (and lengths; see the class)."""
+        """This map with the given sex-specific positions (and lengths; see the class); its
+        ``pos_cm`` must be their mean. Form (a) of the class notes."""
         return GenomeMap(self.chrom, self.pos_bp, self.pos_cm, self.chrom_cm,
                          unlinked=self.unlinked, pos_cm_female=pos_cm_female,
                          pos_cm_male=pos_cm_male, chrom_cm_female=chrom_cm_female,
                          chrom_cm_male=chrom_cm_male)
+
+    def _tail_share(self, pf: np.ndarray, pm: np.ndarray, pa: np.ndarray) -> np.ndarray:
+        """(C,) female share (``2 r / (1 + r)``) of each chromosome's last interval of positive
+        length, 1 where there is none (the default split of the tails)."""
+        off = self._site_offsets
+        out = np.ones(off.shape[0] - 1)
+        df, _ = _increments(pf, np.zeros(off.shape[0] - 1), off)
+        da, _ = _increments(pa, np.zeros(off.shape[0] - 1), off)
+        for c in range(out.shape[0]):
+            pos = np.flatnonzero(da[off[c]:off[c + 1]] > 0)
+            if pos.size:
+                i = off[c] + pos[-1]
+                out[c] = df[i] / da[i]
+        return out
+
+    def with_sex_ratios(self, ratio_fm, tail_ratio_fm=None) -> "GenomeMap":
+        """This map (taken as the sex-averaged map) with sex-specific maps given by a local
+        female-to-male ratio per interval (form (b) of the class notes).
+
+        Parameters
+        ----------
+        ratio_fm : (M,) float
+            Entry ``i`` is the ratio of the female to the male recombination rate on site
+            ``i``'s interval: from the previous site of its chromosome (or the chromosome's
+            start, for its first site) to site ``i``. Rates, not cumulative positions: the
+            interval's sex-averaged length ``d`` is split into ``d * 2r/(1+r)`` female and
+            ``d * 2/(1+r)`` male cM, so the two maps average to this one interval by interval.
+            ``r`` may be 0 or ``inf`` (no recombination in one sex). On an interval of
+            sex-averaged length 0 (no recombination in either map) the ratio has no effect and
+            any value, NaN included, is accepted.
+        tail_ratio_fm : (C,) float, optional
+            The ratio on each chromosome's tail (its last site to its end). Default: that of the
+            chromosome's last interval of positive length (1 if none).
+        """
+        base = self.sex_averaged()
+        r = np.asarray(ratio_fm, dtype=np.float64).reshape(-1)
+        if r.shape[0] != self.n_sites:
+            raise ValueError("ratio_fm must have one entry per site (its interval)")
+        d, tail = _increments(base.pos_cm, base.chrom_cm, self._site_offsets)
+        pos = d > 0
+        if np.any(np.isnan(r[pos]) | (r[pos] < 0)):
+            raise ValueError("ratio_fm must be >= 0 (or inf) on intervals of positive length")
+        share = np.where(pos, _female_share(np.where(pos, r, 1.0)), 1.0)
+        if tail_ratio_fm is None:
+            off = self._site_offsets
+            tshare = np.ones(self.n_chrom)
+            for c in range(self.n_chrom):
+                k = np.flatnonzero(pos[off[c]:off[c + 1]])
+                if k.size:
+                    tshare[c] = share[off[c] + k[-1]]
+        else:
+            t = np.asarray(tail_ratio_fm, dtype=np.float64).reshape(-1)
+            if t.shape[0] != self.n_chrom:
+                raise ValueError("tail_ratio_fm must have one entry per chromosome")
+            tpos = tail > 0
+            if np.any(np.isnan(t[tpos]) | (t[tpos] < 0)):
+                raise ValueError("tail_ratio_fm must be >= 0 (or inf) on tails of positive length")
+            tshare = np.where(tpos, _female_share(np.where(tpos, t, 1.0)), 1.0)
+        # female = average + half the female-minus-male increments, cumulated per chromosome:
+        # the mean of the two maps is then the average map exactly (up to rounding)
+        half = d * (share - 1.0)
+        dev = np.empty_like(half)
+        off = self._site_offsets
+        for c in range(self.n_chrom):
+            dev[off[c]:off[c + 1]] = np.cumsum(half[off[c]:off[c + 1]])
+        last = np.maximum(off[1:] - 1, 0)
+        has = off[1:] > off[:-1]
+        tdev = np.where(has, dev[last], 0.0) + tail * (tshare - 1.0)
+        pf = np.maximum(base.pos_cm + dev, 0.0)
+        pm = np.maximum(base.pos_cm - dev, 0.0)
+        return GenomeMap(base.chrom, base.pos_bp, base.pos_cm, base.chrom_cm,
+                         pos_cm_female=pf, pos_cm_male=pm,
+                         chrom_cm_female=np.maximum(base.chrom_cm + tdev, 0.0),
+                         chrom_cm_male=np.maximum(base.chrom_cm - tdev, 0.0))
+
+    def sex_ratios(self) -> tuple[np.ndarray, np.ndarray]:
+        """``(ratio_fm, tail_ratio_fm)``: the local female-to-male ratio of every site's interval
+        (M,) and of every chromosome's tail (C,), the inverse of `with_sex_ratios`.
+
+        ``inf`` where only the male interval has length 0, NaN where both have length 0 (no
+        recombination in either map, so no ratio; `with_sex_ratios` accepts it there). All 1
+        on a map without sex-specific maps.
+        """
+        if not self.sex_specific:
+            return np.ones(self.n_sites), np.ones(self.n_chrom)
+        off = self._site_offsets
+        df, tf = _increments(np.asarray(self.pos_cm_female), self.chrom_cm_female, off)
+        dm, tm = _increments(np.asarray(self.pos_cm_male), self.chrom_cm_male, off)
+        return _local_ratio(df, dm), _local_ratio(tf, tm)
 
     def sex_averaged(self) -> "GenomeMap":
         """This map without its sex-specific maps (itself when it has none)."""
@@ -461,14 +595,26 @@ class GenomeMap:
                                                           n_chrom=n_chrom)
 
     @classmethod
-    def from_arrays(cls, chrom, pos_bp, pos_cm, chrom_cm=None, *, pos_cm_female=None,
+    def from_arrays(cls, chrom, pos_bp, pos_cm=None, chrom_cm=None, *, pos_cm_female=None,
                     pos_cm_male=None, chrom_cm_female=None, chrom_cm_male=None,
                     sex_ratio_fm=None) -> "GenomeMap":
-        """Build a map from arrays; ``chrom_cm`` (and ``chrom_cm_female``/``chrom_cm_male``
-        when their positions are given) default to each chromosome's last position. The
-        sex-specific arguments are those of the class."""
+        """Build a map from arrays, in any of the forms of the class notes.
+
+        ``pos_cm`` defaults to the mean of ``pos_cm_female`` and ``pos_cm_male`` (form (a));
+        ``chrom_cm`` (and ``chrom_cm_female``/``chrom_cm_male`` when their positions are
+        given) default to each chromosome's last position. ``sex_ratio_fm`` is a number (form
+        (c)) or an (M,) array of ratios per interval (form (b), `with_sex_ratios`).
+        """
         chrom = np.asarray(chrom)
+        if pos_cm is None:
+            if pos_cm_female is None or pos_cm_male is None:
+                raise ValueError("give pos_cm, or pos_cm_female and pos_cm_male")
+            pos_cm = (np.asarray(pos_cm_female, dtype=np.float64)
+                      + np.asarray(pos_cm_male, dtype=np.float64)) / 2
         pos_cm = np.asarray(pos_cm, dtype=np.float64)
+        if sex_ratio_fm is not None and np.ndim(sex_ratio_fm) > 0:
+            base = cls.from_arrays(chrom, pos_bp, pos_cm, chrom_cm)
+            return base.with_sex_ratios(sex_ratio_fm)
 
         def last(p):
             if chrom.size == 0:
@@ -477,12 +623,14 @@ class GenomeMap:
             np.maximum.at(out, chrom.astype(np.int64), np.asarray(p, dtype=np.float64))
             return out
 
-        if chrom_cm is None:
-            chrom_cm = last(pos_cm)
         if pos_cm_female is not None and chrom_cm_female is None:
             chrom_cm_female = last(pos_cm_female)
         if pos_cm_male is not None and chrom_cm_male is None:
             chrom_cm_male = last(pos_cm_male)
+        if chrom_cm is None:
+            chrom_cm = (last(pos_cm) if chrom_cm_female is None or chrom_cm_male is None
+                        else (np.asarray(chrom_cm_female, dtype=np.float64)
+                              + np.asarray(chrom_cm_male, dtype=np.float64)) / 2)
         return cls(chrom, pos_bp, pos_cm, chrom_cm, pos_cm_female=pos_cm_female,
                    pos_cm_male=pos_cm_male, chrom_cm_female=chrom_cm_female,
                    chrom_cm_male=chrom_cm_male, sex_ratio_fm=sex_ratio_fm)
@@ -499,8 +647,8 @@ class GenomeMap:
             knots: physical positions (increasing) and cumulative cM (non-decreasing), e.g. the
             ``pos`` and ``cM`` columns of Bherer et al. (2017) or HapMap II. Positions between
             knots are interpolated linearly in bp and clamped outside them. Give ``average``
-            alone for a sex-averaged map, ``female`` and ``male`` for a sex-specific one
-            (``average`` then defaults to their mean at the sites).
+            alone for a sex-averaged map, or ``female`` and ``male`` (not ``average``) for a
+            sex-specific one, whose sex-averaged map is then their mean.
         n_sites : int, optional
             Place this many sites evenly in bp over each chromosome's knot range, allocated to
             chromosomes in proportion to the ranges' bp lengths (as `human_like`).
@@ -512,9 +660,12 @@ class GenomeMap:
         """
         given = [m for m in (average, female, male) if m is not None]
         if not given:
-            raise ValueError("give average, or female and male, or all three")
+            raise ValueError("give average, or female and male")
         if (female is None) != (male is None):
             raise ValueError("give both female and male maps, or neither")
+        if female is not None and average is not None:
+            raise ValueError("with female and male maps the sex-averaged map is their mean; "
+                             "do not give average")
         n_chrom = len(given[0])
         if any(len(m) != n_chrom for m in given):
             raise ValueError("every map must have the same number of chromosomes")
