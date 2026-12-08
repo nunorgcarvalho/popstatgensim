@@ -31,6 +31,10 @@ _PARENTS = {"mother": 0, "father": 1}
 #: Sites decoded per kernel call: keeps the founder columns being read cache-resident.
 DECODE_BLOCK = 8192
 
+#: Generations whose haplotypes at the tracked sites a `MosaicStore` keeps (`track_sites`): the
+#: latest and its parents, which is what the trait engine and the next meiosis read.
+TRACKED_GENERATIONS = 2
+
 #: ``MosaicStore(resolution="auto")`` works at site resolution when the mean recombination
 #: fraction between adjacent sites (`mean_adjacent_recombination`) is at least this.
 SITE_RESOLUTION_THRESHOLD = 0.4
@@ -126,11 +130,11 @@ def _readonly_c(a: np.ndarray) -> np.ndarray:
     return v
 
 
-def _tick_index(ticks: np.ndarray) -> tuple[np.ndarray, int]:
-    """Bucket index of sorted ticks (about one bucket per site) for the decode kernels."""
+def _tick_index(ticks: np.ndarray, finer: int = 0) -> tuple[np.ndarray, int]:
+    """Bucket index of sorted ticks (about ``2**finer`` buckets per site) for the kernels."""
     w = ticks.shape[0]
     span = int(ticks[-1]) - int(ticks[0]) + 1
-    shift = (-(-span // w) - 1).bit_length()
+    shift = max(0, (-(-span // w) - 1).bit_length() - finer)
     table = np.empty(((span - 1) >> shift) + 2, dtype=np.int64)
     _k.build_tick_index(ticks, shift, table)
     return table, shift
@@ -149,6 +153,16 @@ def _interleave(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     out[0::2] = a
     out[1::2] = b
     return out
+
+
+class _Prep(list):
+    """What `GenomeStore._prepare` resolved for a request, plus the requested individuals."""
+
+    __slots__ = ("ind",)
+
+    def __init__(self, parts: list, ind: np.ndarray) -> None:
+        super().__init__(parts)
+        self.ind = ind
 
 
 def _concat_records(parts: list):
@@ -350,6 +364,15 @@ class GenomeStore(ABC):
 
     def _after_add(self, g: int) -> None:
         """Hook run after generation ``g`` is appended (cache eviction, retention)."""
+
+    def track_sites(self, sites) -> None:
+        """Keep the haplotypes of the latest generations at ``sites`` at hand.
+
+        A hint from a caller that will read the same sites every generation (the trait engine
+        reads the causal sites). The base implementation does nothing; a `MosaicStore` carries
+        the haplotypes at these sites through each meiosis (see `MosaicStore.track_sites`).
+        Results never depend on it.
+        """
 
     # -- decoding ----------------------------------------------------------------------------
 
@@ -722,6 +745,10 @@ class MosaicStore(GenomeStore):
         far more than a dense genome. ``"auto"`` (default) is ``"site"`` when
         `mean_adjacent_recombination` of the map is at least `SITE_RESOLUTION_THRESHOLD` (0.4),
         else ``"tick"``. The value used is the attribute ``resolution``.
+    site_cache : bool
+        Honor `track_sites` (default True): carry the haplotypes at the tracked sites through
+        meiosis as bits, so that reading them does not decode mosaics. False ignores it
+        (decoded and cached genotypes are identical; the option exists for benchmarks and tests).
 
     Notes
     -----
@@ -740,7 +767,8 @@ class MosaicStore(GenomeStore):
     """
 
     def __init__(self, map: GenomeMap, founders: FounderHaplotypes, mosaic_cache: int = 3,
-                 founder_block_bytes: int = 2**28, resolution: str = "auto") -> None:
+                 founder_block_bytes: int = 2**28, resolution: str = "auto",
+                 site_cache: bool = True) -> None:
         if map.unlinked:
             raise ValueError("MosaicStore needs a linked map; use DenseStore for unlinked maps")
         super().__init__(map, founders)
@@ -765,6 +793,10 @@ class MosaicStore(GenomeStore):
             self._label_dtype = np.dtype(np.uint16 if k <= 65536 else np.int32)
             self._no_labels = np.zeros((0, 0), dtype=self._label_dtype)
             self._bounds = site_bounds(map)
+        self.site_cache = bool(site_cache)
+        self._tracked: np.ndarray | None = None
+        self._tracked_ticks: np.ndarray | None = None
+        self._hcache: dict[int, np.ndarray] = {}
 
     # -- records -----------------------------------------------------------------------------
 
@@ -938,13 +970,17 @@ class MosaicStore(GenomeStore):
             parents = self._mosaics_for(upar)
             pidx = pidx.reshape(-1)
         self._cache[g] = self._compose(parents, pidx, t)
+        if self._tracked is not None:
+            self._splice_tracked(g, pog, t)
 
     def _after_add(self, g: int) -> None:
         for old in [h for h in self._cache if h <= g - self.mosaic_cache]:
             del self._cache[old]
+        for old in [h for h in self._hcache if h <= g - TRACKED_GENERATIONS]:
+            del self._hcache[old]
 
     def _prepare(self, ind: np.ndarray) -> list:
-        parts = []
+        parts = _Prep([], ind)
         if ind.size == 0:
             return parts
         gens = np.searchsorted(self._starts, ind, side="right") - 1
@@ -963,6 +999,13 @@ class MosaicStore(GenomeStore):
         return parts
 
     def _decode(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
+        if self._tracked is not None and what != "origin" and isinstance(prep, _Prep):
+            out = self._decode_tracked(prep.ind, n, sv, what)
+            if out is not None:
+                return out
+        return self._decode_mosaics(prep, n, sv, what)
+
+    def _decode_mosaics(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
         if self._site:
             return self._decode_labels(prep, n, sv, what)
         return _decode_parts(self.founders, prep, n, sv, what, self.founder_block_bytes,
@@ -1010,6 +1053,147 @@ class MosaicStore(GenomeStore):
                                                 self._ident_rows, out, c0)
         return out
 
+    # -- tracked sites: haplotypes carried through meiosis as bits ---------------------------
+
+    def track_sites(self, sites) -> None:
+        """Carry the haplotypes at ``sites`` through each meiosis, as bits.
+
+        For a caller that reads the same sites every generation (the trait engine reads the
+        causal sites). The store then keeps both haplotypes of every individual of the latest
+        `TRACKED_GENERATIONS` generations at the tracked sites, one bit per site (``n * m / 4``
+        bytes per generation). A new generation's bits are its parents' bits spliced at the
+        crossovers drawn in `add_generation`: no mosaic walk and no founder reads. `genotypes`,
+        `haplotypes` and readers asked for tracked sites of those generations read the bits; any
+        other request decodes mosaics as before. A generation is decoded once when it is first
+        asked for (the founders, or the latest generations when tracking starts or changes).
+        Outputs are identical with and without tracking.
+
+        Parameters
+        ----------
+        sites : int array or None
+            Site indices (any order, repeats allowed). Tracking another set drops the bits held
+            for the previous one; None or an empty array stops tracking. Ignored when the
+            store was built with ``site_cache=False``.
+        """
+        if not self.site_cache:
+            return
+        s = np.zeros(0, dtype=np.int64) if sites is None else np.unique(np.asarray(sites).reshape(-1))
+        if s.size and s.dtype.kind not in "iu":
+            raise TypeError("sites must hold integer site indices")
+        s = s.astype(np.int64, copy=False)
+        if s.size and (s[0] < 0 or s[-1] >= self.n_sites):
+            raise IndexError(f"site index out of range [0, {self.n_sites})")
+        if s.size == 0:
+            self._tracked = self._tracked_ticks = None
+            self._hcache = {}
+            return
+        if self._tracked is not None and np.array_equal(s, self._tracked):
+            return
+        s.setflags(write=False)
+        self._tracked = s
+        self._tracked_ticks = _readonly_c(self.map.ticks[s])
+        # about 8 buckets per site: each switch of a meiosis is looked up once
+        self._tracked_tindex = _tick_index(self._tracked_ticks, finer=3)
+        self._hcache = {}
+
+    @property
+    def tracked_sites(self) -> np.ndarray | None:
+        """Sorted site indices given to `track_sites` (None when nothing is tracked)."""
+        return self._tracked
+
+    @property
+    def tracked_generations(self) -> list[int]:
+        """Generations whose haplotypes at the tracked sites are currently held."""
+        return sorted(self._hcache)
+
+    def _tracked_words(self) -> int:
+        return (int(self._tracked.shape[0]) + 63) >> 6
+
+    def _tracked_haps(self, g: int) -> np.ndarray | None:
+        """(n_g, 2, W) uint64 bits of generation ``g`` at the tracked sites, decoded now if
+        ``g`` is among the latest `TRACKED_GENERATIONS` and not yet held; None if older."""
+        H = self._hcache.get(g)
+        if H is None and g >= self.n_generations - TRACKED_GENERATIONS:
+            H = self._hcache[g] = self._build_tracked(g)
+        return H
+
+    def _build_tracked(self, g: int) -> np.ndarray:
+        """Bits of generation ``g`` at the tracked sites, decoded in blocks of individuals."""
+        sl = self.generation_slices[g]
+        n = sl.stop - sl.start
+        m = int(self._tracked.shape[0])
+        H = np.zeros((n, 2, self._tracked_words()), dtype=np.uint64)
+        step = max(1, 2**27 // (2 * m))  # about 128 MB of unpacked alleles per block
+        sv = _Sites(self.map, self._tracked)
+        for i0 in range(0, n, step):
+            i1 = min(n, i0 + step)
+            if g == 0:
+                rows = np.arange(2 * i0, 2 * i1, dtype=np.int64)
+                X = self.founders.take(self._tracked, rows).reshape(i1 - i0, 2, m)
+            else:
+                ind = np.arange(sl.start + i0, sl.start + i1, dtype=np.int64)
+                X = self._decode_mosaics(self._prepare(ind), i1 - i0, sv, "haplotypes")
+            _k.pack_haplotype_words(np.ascontiguousarray(X), H[i0:i1])
+        return H
+
+    def _splice_tracked(self, g: int, pog: np.ndarray, t) -> None:
+        """Bits of new generation ``g`` from its parents' bits, if every parent's are held."""
+        n = pog.shape[0] // 2
+        W = self._tracked_words()
+        out = np.zeros((n, 2, W), dtype=np.uint64)
+        if n:
+            g_lo, g_hi = np.searchsorted(self._starts, [pog.min(), pog.max()], side="right") - 1
+            if g_lo == g_hi:
+                P = self._hcache.get(int(g_lo))
+                if P is None:
+                    return
+                pidx = pog - self._starts[g_lo]
+            else:
+                upar, pidx = np.unique(pog, return_inverse=True)
+                pidx = pidx.reshape(-1)
+                gens = np.searchsorted(self._starts, upar, side="right") - 1
+                pieces = []
+                for gp in np.unique(gens):
+                    Hp = self._hcache.get(int(gp))
+                    if Hp is None:
+                        return
+                    pieces.append(Hp[upar[gens == gp] - self._starts[gp]])
+                P = np.concatenate(pieces)
+            pidx = np.ascontiguousarray(pidx, dtype=np.int64)
+            if self._site:
+                _k.splice_site_words(P, pidx, t.strand_bits, self._tracked, out)
+            else:
+                tix, tsh = self._tracked_tindex
+                _k.splice_linked_words(P, pidx, t.start, t.offsets, t.switches,
+                                       self._tracked_ticks, tix, tsh, out)
+        self._hcache[g] = out
+
+    def _decode_tracked(self, ind: np.ndarray, n: int, sv: _Sites, what: str) -> np.ndarray | None:
+        """`_decode` from the tracked bits, or None when the sites are not all tracked or an
+        individual's generation is not held."""
+        T = self._tracked
+        m = sv.m
+        if m == 0 or n == 0 or (sv.is_range and m > T.shape[0]):
+            return None
+        idx = np.arange(sv.start, sv.stop, dtype=np.int64) if sv.is_range else sv.idx
+        pos = np.searchsorted(T, idx)
+        if pos[-1] >= T.shape[0] or not np.array_equal(T[pos], idx):
+            return None
+        gens = np.searchsorted(self._starts, ind, side="right") - 1
+        held = []
+        for g in np.unique(gens):
+            H = self._tracked_haps(int(g))
+            if H is None:
+                return None
+            held.append((int(g), H))
+        dosage = what == "genotypes"
+        out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
+        kern = _k.unpack_dosage_words if dosage else _k.unpack_haplotype_words
+        for g, H in held:
+            sel = np.flatnonzero(gens == g) if len(held) > 1 else np.arange(n, dtype=np.int64)
+            kern(H, ind[sel] - self._starts[g], sel, pos, out)
+        return out
+
     # -- exact IBD (genome/ibd.py; IBD since the founders) -----------------------------------
 
     def ibd_segments(self, i: int, j: int):
@@ -1040,10 +1224,13 @@ class MosaicStore(GenomeStore):
         return ibd_kinship(self.map, self.mosaics(ind))
 
     def retain(self, generations) -> None:
-        """Drop cached mosaics outside ``generations``; records are kept, so all stay decodable."""
+        """Drop cached mosaics (and tracked-site bits) outside ``generations``; records are kept,
+        so all stay decodable."""
         keep = self._resolve_generations(generations)
         for g in [h for h in self._cache if h not in keep]:
             del self._cache[g]
+        for g in [h for h in self._hcache if h not in keep]:
+            del self._hcache[g]
 
     def has_genotypes(self, individuals) -> bool:
         self._as_individuals(individuals)

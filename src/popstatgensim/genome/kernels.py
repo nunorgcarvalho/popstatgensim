@@ -761,3 +761,122 @@ def decode_labels_origin(L, ident, hap_rows, out_rows, cols, out, out_col0):
             dst = out[r, k]
             for j in range(w):
                 dst[out_col0 + j] = h if ident else L[h, cols[j]]
+
+
+# ---------------------------------------------------------------------------------------------
+# Tracked-site haplotypes (`MosaicStore.track_sites`)
+#
+# The haplotypes of a generation at a fixed sorted set of tracked sites, one bit per site:
+# ``H[i, k]`` is a row of ``W = ceil(m / 64)`` uint64 words holding haplotype ``k`` of
+# individual ``i``, tracked site ``j`` at bit ``j & 63`` of word ``j >> 6`` (padding bits 0).
+# A child's row is its parent's two rows spliced at the gamete's switches, so carrying the rows
+# from one generation to the next needs no mosaic walk and no founder reads.
+# ---------------------------------------------------------------------------------------------
+
+@njit(cache=True, parallel=True)
+def pack_haplotype_words(X, out):
+    """Pack (n, 2, m) uint8 alleles (0/1) into (n, 2, W) uint64 word rows (``out`` zeroed)."""
+    m = X.shape[2]
+    one = np.uint64(1)
+    for i in prange(X.shape[0]):
+        for k in range(2):
+            src = X[i, k]
+            dst = out[i, k]
+            for j in range(m):
+                if src[j]:
+                    dst[j >> 6] |= one << np.uint64(j & 63)
+
+
+@njit(cache=True, parallel=True)
+def splice_linked_words(P, pidx, start, t_off, sw, ticks, tindex, tshift, out):
+    """Carry word rows through linked transmission records (as `dense_apply_linked`, on bits).
+
+    Gamete ``q`` (offspring ``q // 2``, haplotype ``q % 2``) copies row ``P[pidx[q], start[q]]``
+    up to the first tracked site whose tick is ``>=`` its first switch, then the other strand,
+    and so on. ``ticks`` (m,) are the tracked sites' ticks, non-decreasing, with their bucket
+    index ``tindex``, ``tshift`` (`build_tick_index`). Every word of ``out`` (n, 2, W) is
+    written, word by word: a mask of the bits copied from strand 1, flipped at each switch.
+    Padding bits are 0.
+    """
+    m = ticks.shape[0]
+    n_w = out.shape[2]
+    if m == 0:
+        out[...] = 0
+        return
+    ones = ~np.uint64(0)
+    zero = np.uint64(0)
+    tail = ones >> np.uint64((64 - (m & 63)) & 63)    # valid bits of the last word
+    for q in prange(pidx.shape[0]):
+        i = q >> 1
+        k = q & 1
+        p = pidx[q]
+        state = ones if start[q] else zero
+        e = t_off[q]
+        e1 = t_off[q + 1]
+        nj = _BIG
+        if e < e1:
+            nj = np.int64(_tick_lower_bound(ticks, tindex, tshift, np.int64(sw[e])))
+        for w in range(n_w):
+            base = np.int64(w) << 6
+            end = base + 64
+            mask = state
+            while nj < end:
+                mask ^= ones << np.uint64(nj - base)
+                state = ~state
+                e += 1
+                nj = _BIG
+                if e < e1:
+                    nj = np.int64(_tick_lower_bound(ticks, tindex, tshift, np.int64(sw[e])))
+            out[i, k, w] = (P[p, 0, w] & ~mask) | (P[p, 1, w] & mask)
+        out[i, k, n_w - 1] &= tail
+
+
+@njit(cache=True, parallel=True)
+def splice_site_words(P, pidx, strand_bits, sites, out):
+    """Carry word rows through site-resolution records: gamete ``q`` copies, at tracked site
+    ``j``, strand bit ``sites[j]`` of its row of ``strand_bits`` (big-endian, as
+    `UnlinkedTransmission`). ``out`` (n, 2, W) is zeroed."""
+    m = sites.shape[0]
+    one = np.uint64(1)
+    for q in prange(pidx.shape[0]):
+        dst = out[q >> 1, q & 1]
+        p = pidx[q]
+        src0 = P[p, 0]
+        src1 = P[p, 1]
+        row = strand_bits[q]
+        for j in range(m):
+            w = j >> 6
+            bit = one << np.uint64(j & 63)
+            src = src1 if _get_bit(row, sites[j]) else src0
+            dst[w] |= src[w] & bit
+
+
+@njit(cache=True, parallel=True)
+def unpack_dosage_words(H, rows, out_rows, pos, out):
+    """Dosages from word rows: ``out[out_rows[i], x]`` = sum over both haplotypes of row
+    ``rows[i]`` of ``H`` of tracked bit ``pos[x]``. ``out`` is (N, len(pos)) uint8."""
+    w = pos.shape[0]
+    one = np.uint64(1)
+    for i in prange(rows.shape[0]):
+        h0 = H[rows[i], 0]
+        h1 = H[rows[i], 1]
+        dst = out[out_rows[i]]
+        for x in range(w):
+            p = pos[x]
+            sh = np.uint64(p & 63)
+            dst[x] = np.uint8(((h0[p >> 6] >> sh) & one) + ((h1[p >> 6] >> sh) & one))
+
+
+@njit(cache=True, parallel=True)
+def unpack_haplotype_words(H, rows, out_rows, pos, out):
+    """As `unpack_dosage_words`, but writes both alleles: ``out`` is (N, 2, len(pos)) uint8."""
+    w = pos.shape[0]
+    one = np.uint64(1)
+    for i in prange(rows.shape[0]):
+        r = out_rows[i]
+        for k in range(2):
+            src = H[rows[i], k]
+            dst = out[r, k]
+            for x in range(w):
+                p = pos[x]
+                dst[x] = np.uint8((src[p >> 6] >> np.uint64(p & 63)) & one)
