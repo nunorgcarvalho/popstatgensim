@@ -90,3 +90,26 @@ def test_compare_table_and_targets(cohort):
     assert sum(k[1] * v for k, v in u["families"].items()) == u["rdr_offspring"]
     d = t.to_dict()
     assert "0x2" in d["families"] or not t.families
+
+
+def test_ukb_like_cohort_recipe():
+    from popstatgensim.cohort import SamplingDesign, ukb_like_cohort
+    from popstatgensim.cohort.ukb_like import UKB_LIKE
+
+    sc = ukb_like_cohort(400, seed=3, genome=psg.GenomeMap.human_like(200), generations=7)
+    c = sc.cohort
+    pop = c.pop
+    assert sc.design == SamplingDesign.ukb_like_families()
+    yob = np.floor(c.attr("birth_year"))
+    assert yob.min() >= 1937 and yob.max() <= 1970
+    # the window spans several generations (birth years drawn during the run)
+    assert len(np.unique(c.attr("generation"))) >= 2
+    assert pop.individuals.generation_sizes[0] >= 400 / UKB_LIKE["yield"]
+    assert 0.5 * 400 < c.n < 2 * 400
+    assert sc.enriched.any()
+    fs = family_structure(c)
+    assert fs.classify == "king" and fs.pairs["FS"] > 0
+    with pytest.raises(TypeError):
+        ukb_like_cohort(400, pop=pop, generations=3)
+    again = ukb_like_cohort(pop=pop)
+    np.testing.assert_array_equal(again.cohort.idx, c.idx)

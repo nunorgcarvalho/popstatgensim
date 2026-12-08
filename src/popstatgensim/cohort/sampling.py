@@ -13,7 +13,11 @@ around 1985, so the generation before is born around 1955 and the one before tha
 * ``sparse_window``: a 30-year window, 1940-1969, sampling fraction 1% (like UK Biobank: mostly
   one generation, so few parent-offspring pairs and many siblings and cousins);
 * ``sparse_all_ages``: everyone aged 18 to 90 in 2015 (born 1925-1997), 1%;
-* ``dense``: the same ages, 20% (like a founder biobank; pair it with a small population).
+* ``dense``: the same ages, 20% (like a founder biobank; pair it with a small population);
+* ``ukb_like_families``: UK Biobank's window (born 1937-1970) with a base fraction and enrichment
+  of siblings, parents and children, and partners fitted to UK Biobank's family structure. The fit
+  holds for the population of `cohort.ukb_like` (its mating and birth years); use
+  `cohort.ukb_like_cohort` to get both.
 
 The sampled cohort's size is the fraction times the number eligible, so scale the population to
 the cohort you want (10^4 sampled at 1% needs about 10^6 eligible).
@@ -36,6 +40,9 @@ DESIGNS: dict[str, dict] = {
     "sparse_window": {"birth_window": (1940, 1969), "fraction": 0.01},
     "sparse_all_ages": {"birth_window": (1925, 1997), "fraction": 0.01},
     "dense": {"birth_window": (1925, 1997), "fraction": 0.2},
+    # fitted in docs/architecture/ukb_like_cohort.md; for cohort.ukb_like populations
+    "ukb_like_families": {"birth_window": (1937, 1970), "fraction": 0.026, "enrich": 0.015,
+                          "enrich_mates": 0.32},
 }
 
 
@@ -106,6 +113,10 @@ class SamplingDesign(Spec):
     @classmethod
     def dense(cls, **overrides) -> "SamplingDesign":
         return cls.preset("dense", **overrides)
+
+    @classmethod
+    def ukb_like_families(cls, **overrides) -> "SamplingDesign":
+        return cls.preset("ukb_like_families", **overrides)
 
 
 @dataclass(frozen=True)

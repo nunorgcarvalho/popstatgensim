@@ -8,8 +8,10 @@ analysis functions that produce the records (``grm``, ``gwas``, ``ld_scores``, `
 are `popstatgensim.quantities`); parental-genotype imputation (``impute_parental``); and
 ``Cohort``, the sampled individuals of a population, which forwards to all of them
 (``pop.cohort(...)``). Sampling designs recruit a cohort by birth year (``SamplingDesign``,
-``sample_cohort``); module ``relatedness`` gives the relatedness evidence of a cohort (exact IBD
-segments, KING statistics) and the true relationships.
+``sample_cohort``), and a UK Biobank-like cohort is one call (``ukb_like_cohort``; its family
+structure, beside UK Biobank's, from ``family_structure``); module ``relatedness`` gives the
+relatedness evidence of a cohort (exact IBD segments, KING statistics) and the true
+relationships.
 """
 
 from .cohort import Cohort
@@ -23,10 +25,13 @@ from .measure import TheoryComparison, TrajectoryComparison, compare_to_theory, 
 from .pca import PCAResult, pca
 from . import relatedness
 from .sampling import DESIGNS, SampledCohort, SamplingDesign, sample_cohort
+from .family_structure import FamilyStructure, family_structure
+from .ukb_like import ukb_like_cohort, ukb_like_population
 from .records import GRM, LDBlocks, LDScores, SumStats, intersect, load, site_names
 
 __all__ = ["Cohort", "rdr_grms", "grm_partition", "GRMPartition", "GRM", "LDBlocks", "LDScores", "SumStats", "intersect", "load", "site_names",
            "GenotypeView", "grm", "gwas", "TrioSumStats", "ld_scores", "ld_blocks", "pca",
            "PCAResult", "dgrm", "ParentalImputation", "impute_parental", "matrix_error",
            "TheoryComparison", "TrajectoryComparison", "compare_to_theory", "compare_trajectory",
-           "SamplingDesign", "SampledCohort", "sample_cohort", "DESIGNS", "relatedness"]
+           "SamplingDesign", "SampledCohort", "sample_cohort", "DESIGNS", "relatedness",
+           "FamilyStructure", "family_structure", "ukb_like_cohort", "ukb_like_population"]
