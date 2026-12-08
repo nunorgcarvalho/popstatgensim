@@ -135,7 +135,8 @@ def test_unlinked_dense_store_with_dropped_records(tmp_path):
 
 
 def test_retained_mosaic_cache_and_dense_retain_are_restored(tmp_path):
-    pop = small_population(n=60, demes=1, structure=None, traits=simple_arch(), generations=4)
+    pop = small_population(n=60, demes=1, structure=None, traits=simple_arch(), generations=4,
+                           storage_options={"compose": "eager"})
     pop.genome.retain([1, 3])            # generation 1 was not cached; 3 stays
     assert pop.genome.cached_generations == [3]
     q = _roundtrip(pop, tmp_path, "mosaic")

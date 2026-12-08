@@ -286,7 +286,7 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             g_state["cached"] = list(store.cached_generations)
             g_state["options"] = {"mosaic_cache": store.mosaic_cache,
                                   "founder_block_bytes": store.founder_block_bytes,
-                                  "resolution": store.resolution}
+                                  "resolution": store.resolution, "compose": store.compose}
         elif isinstance(store, DenseStore):
             g_state["kind"] = "dense"
             g_state["options"] = {"keep_last": store.keep_last, "track_origin": store.track_origin}

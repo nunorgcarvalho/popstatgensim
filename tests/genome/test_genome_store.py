@@ -110,8 +110,8 @@ def test_rebuilt_mosaics_equal_cached_ones():
     rng = np.random.default_rng(5)
     map = GenomeMap.human_like(400, n_chrom=5)
     fh = FounderHaplotypes(rng.integers(0, 2, size=(60, map.n_sites), dtype=np.uint8))
-    small = MosaicStore(map, fh, mosaic_cache=1)
-    big = MosaicStore(map, fh, mosaic_cache=100)
+    small = MosaicStore(map, fh, mosaic_cache=1, compose="eager")
+    big = MosaicStore(map, fh, mosaic_cache=100, compose="eager")
     random_pedigree_run([small, big], map, rng, n_gen=7)
     assert small.cached_generations == [7]
     assert big.cached_generations == list(range(1, 8))
