@@ -321,3 +321,29 @@ def test_real_extractor_on_the_typed_fixture():
     d = TexDoc.from_file(Path(__file__).parent / "fixtures" / "typed" / "typed.tex").load_items()
     assert d.item("Additive-phenotype")["category"] == "S-eq"
     assert {"Additive-phenotype", "eq:y", "Many-variants"} <= {i["id"] for i in d.items["items"]}
+
+
+# -- _sentence_around: the indexed version equals the scan from the start ------------------------
+
+def _sentence_around_scan(doc, pos):
+    from popstatgensim.checks.core.texdoc import _SENT_BREAK
+    text = doc.clean
+    a = 0
+    for m in _SENT_BREAK.finditer(text, 0, pos):
+        a = m.end()
+    m = _SENT_BREAK.search(text, pos)
+    b = m.start() + (1 if m.group(0)[:1] in ".!?" else 0) if m else len(text)
+    return a, b
+
+
+def test_sentence_around_equals_the_scan_at_every_position():
+    docs = [DOC]
+    import random
+    rng = random.Random(3)
+    pieces = ["A sentence. ", "e.g. this ", "\n\n", "\\begin{align} x \\end{align}", "\\item one ", "q? ", "!", ". ",
+              "\\section{S} ", "word ", ".", " ", "\n \n", "cf. it "]
+    for _ in range(30):
+        docs.append(TexDoc("".join(rng.choice(pieces) for _ in range(60))))
+    for d in docs:
+        for pos in range(len(d.clean) + 1):
+            assert d._sentence_around(pos) == _sentence_around_scan(d, pos), (d.name, pos)
