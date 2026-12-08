@@ -11,9 +11,10 @@ the full draw gives for the same seed: the same uniform is compared with the sam
 
 Reads come in two shapes, chosen per request:
 
-- **sparse rows** (a cohort's founder haplotypes): each row jumps to its offset in each block
-  (`_pcg.draw_pieces`); the pieces go into a cache bounded in bytes (packed bits, per stream
-  block, least recently used block evicted first), so reading the same people again is free;
+- **sparse rows** (a cohort's founder haplotypes): each piece jumps from its block's start
+  state by two table lookups (`_draw_table`); optionally (``cache_bytes > 0``; off by default)
+  the pieces go into a cache bounded in bytes (packed bits, per stream block, least recently
+  used block evicted first), so reading the same people again draws nothing;
 - **dense rows** (a run of consecutive haplotypes, or all of them): the rows' uniforms are
   consecutive in each block's stream, so they are drawn in one sweep from one jump
   (`_draw_range`), and not cached.
@@ -37,14 +38,18 @@ from numba import njit, prange
 from ..genome.founders import FounderHaplotypes, _as_index
 from ..genome.map import GenomeMap
 from . import _pcg
-from ._pcg import _coeffs, _muladd128, _mult, _next
+from ._pcg import _RADIX, _coeffs, _muladd128, _mult, _next, _piece, _radix_tables
 
 __all__ = ["LazyFounderHaplotypes", "lazy_founders", "lazy_eligible"]
 
-#: Default bound on the piece cache (packed bits).
-CACHE_BYTES = 2**28
+#: Default bound on the piece cache (packed bits). Off: in the UK Biobank-like cohort decode
+#: (G-2 benchmarks) drawing was about a quarter of the decode once jumps went through tables,
+#: and the cache's bookkeeping cost more than a re-read saved.
+CACHE_BYTES = 0
 #: Bound on the unpacked temporary of one dense sweep (rows x sites, uint8).
 _SWEEP_BYTES = 2**27
+#: Default `LazyFounderHaplotypes.decode_width` (sites).
+DECODE_WIDTH = 64
 #: Default bound on the per-row thresholds of admixed founders (5 bytes per row and site).
 MAX_ADMIXED_BYTES = 2**28
 
@@ -115,6 +120,33 @@ def _count_blocks(states, starts, widths, blocks, n_rows, row_thr, thr, full, dx
                 counts[a + j] += np.int64((u < thr[t, a + j]) | (full[t, a + j] != 0))
 
 
+@njit(cache=True, parallel=True)
+def _draw_table(states, starts, widths, rows, blocks, cols, wclass, lo_tab, hi_tab, row_thr,
+                thr, full, dxsm, out):
+    """Rows ``rows`` (any) in ``blocks``: each piece jumps from its block's start state by two
+    table lookups (offsets ``r mod 1024`` and ``r div 1024`` rows, per even width class), or
+    directly for an odd-width (partial last) block."""
+    ih, il = states[0, 2], states[0, 3]
+    m_hi, m_lo = _mult(dxsm)
+    for k in prange(rows.shape[0]):
+        r = rows[k]
+        t = row_thr[r]
+        for b in range(blocks.shape[0]):
+            i = blocks[b]
+            w = widths[i]
+            sh, sl = states[i, 0], states[i, 1]
+            c = wclass[b]
+            if c >= 0:
+                e = lo_tab[c, r % _RADIX]
+                sh, sl = _muladd128(sh, sl, e[0], e[1], e[2], e[3])
+                e = hi_tab[c, r // _RADIX]
+                sh, sl = _muladd128(sh, sl, e[0], e[1], e[2], e[3])
+            else:
+                ah, al, ch, cl = _coeffs(np.uint64(0), np.uint64((r * w) >> 1), m_hi, m_lo, ih, il)
+                sh, sl = _muladd128(sh, sl, ah, al, ch, cl)
+            _piece(sh, sl, ih, il, r, w, starts[i], t, thr, full, out, k, cols[b], dxsm)
+
+
 # ---------------------------------------------------------------------------------------------
 # The haplotypes
 # ---------------------------------------------------------------------------------------------
@@ -150,8 +182,13 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         self._cache: OrderedDict[int, tuple[np.ndarray, np.ndarray]] = OrderedDict()
         self._cached = 0
         self._freq: np.ndarray | None = None
+        self._jump_tables = None
         #: Pieces drawn so far (rows x stream blocks), sparse and dense reads together.
         self.pieces_drawn = 0
+        #: Sites per window that mosaic decoders read at a time (`genome.store`): a window
+        #: reads every row its segments name in every stream block it overlaps, so narrow
+        #: windows draw fewer pieces, at more per-window overhead.
+        self.decode_width = DECODE_WIDTH
 
     # -- shape ------------------------------------------------------------------------------
 
@@ -203,11 +240,29 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         self.pieces_drawn += (r1 - r0) * blocks.shape[0]
         return out
 
+    def _tables(self):
+        """Jump tables by row offset for each even block width (built once)."""
+        if self._jump_tables is None:
+            even = np.unique(self._widths[self._widths % 2 == 0]).astype(np.int64)
+            lo = np.empty((even.shape[0], _RADIX, 4), dtype=np.uint64)
+            hi = np.empty((even.shape[0], (self._n_haps + _RADIX - 1) // _RADIX, 4),
+                          dtype=np.uint64)
+            _radix_tables(even, self._states[0, 2], self._states[0, 3], self._stream.dxsm, lo, hi)
+            self._jump_tables = even, lo, hi
+        return self._jump_tables
+
     def _jump(self, rows: np.ndarray, blocks: np.ndarray) -> np.ndarray:
-        """Rows ``rows`` in ``blocks``, each row jumped to: (len(rows), W) uint8."""
+        """Rows ``rows`` in ``blocks``, each piece jumped to: (len(rows), W) uint8."""
+        even, lo, hi = self._tables()
+        w = self._widths[blocks]
+        wclass = np.full(blocks.shape[0], -1, dtype=np.int64)
+        m = w % 2 == 0
+        wclass[m] = np.searchsorted(even, w[m])
+        out = np.empty((rows.shape[0], int(w.sum())), dtype=np.uint8)
+        _draw_table(self._states, self._starts, self._widths, rows, blocks, self._cols(blocks),
+                    wclass, lo, hi, self._row_thr, self._thr, self._full, self._stream.dxsm, out)
         self.pieces_drawn += rows.shape[0] * blocks.shape[0]
-        return _pcg.draw_pieces(self._states, self._starts, self._widths, rows, blocks,
-                                self._row_thr, self._thr, self._full, self._stream.dxsm)
+        return out
 
     def _draw(self, rows: np.ndarray, blocks: np.ndarray) -> np.ndarray:
         """Sorted unique ``rows`` in ``blocks``, without the cache."""

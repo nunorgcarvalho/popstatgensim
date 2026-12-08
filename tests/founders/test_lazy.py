@@ -96,7 +96,8 @@ def test_cache_small_and_disabled(monkeypatch):
 
 def test_cache_makes_rereads_free(monkeypatch):
     monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 8 * 8 * 64)
-    eager, lazy = _pair(Independent(n=500, afs=("uniform", 0.0, 1.0)), 2000, 4)
+    eager, lazy = _pair(Independent(n=500, afs=("uniform", 0.0, 1.0)), 2000, 4,
+                        cache_bytes=2**24)
     L = lazy.haplotypes
     rows = np.random.default_rng(0).choice(1000, 40, replace=False)
     first = L.block(100, 900, rows)
@@ -212,3 +213,13 @@ def test_lazy_option_ignored_where_not_eligible():
                          storage_options={"lazy_founders": True})
     assert not getattr(pop.founders.haplotypes, "lazy", False)
     assert pop.storage == "dense"
+
+
+def test_sparse_rows_beyond_one_jump_table(monkeypatch):
+    # 3,000 haplotypes: sparse rows use both jump tables (offsets mod and div 1024 rows)
+    monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 8 * 8 * 3000)
+    eager, lazy = _pair(Independent(n=1500, afs=("uniform", 0.0, 1.0)), 61, 11, cache_bytes=0)
+    A = eager.haplotypes.block(0, 61)
+    rows = np.random.default_rng(1).choice(3000, 200, replace=False)
+    assert np.array_equal(lazy.haplotypes.block(0, 61, rows), A[rows])
+    assert np.array_equal(lazy.haplotypes.take([60, 3, 17], rows), A[np.ix_(rows, [60, 3, 17])])
