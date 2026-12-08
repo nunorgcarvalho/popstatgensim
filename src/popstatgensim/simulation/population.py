@@ -222,7 +222,11 @@ class Population:
     storage : {"auto", "mosaic", "dense"}
         Genome store; ``"auto"`` is mosaic for a linked map, dense for an unlinked one.
     storage_options : dict, optional
-        Passed to the store (``mosaic_cache``, ``keep_last``, ``track_origin``, ...).
+        Passed to the store (``mosaic_cache``, ``keep_last``, ``track_origin``, ...), except
+        ``lazy_founders``: True draws the founder alleles on demand, when they are read
+        (`founders.lazy`; the same alleles as the full draw). It applies to a mosaic store and a
+        frequency-model founder spec (`Independent`, `Structured`) on the default generator;
+        otherwise the founders are drawn in full as usual. Default False.
     keep_genotypes : None, int or "all"
         Generations whose genotypes are kept (see the module docstring): None the store's
         default (mosaic: all; dense: the latest 2), an int the latest that many, ``"all"``
@@ -306,8 +310,7 @@ class Population:
             self.founder_spec = _as_spec(founders, FounderSpec, "founders")
             if self.founder_spec is None:
                 raise TypeError("founders are required")
-            f = self.founder_spec.generate(genome, self.streams.get("founders") if founder_draw is None
-                                           else self.streams.get("founders", founder_draw))
+            f = self._draw_founders(genome, founder_draw)
         if f.n_sites != genome.n_sites:
             raise ValueError(f"founders have {f.n_sites} sites but the map has {genome.n_sites}")
         self.founders = f
@@ -384,9 +387,25 @@ class Population:
 
     # -- construction helpers -------------------------------------------------------------------
 
+    def _draw_founders(self, genome: GenomeMap, founder_draw: int | None) -> Founders:
+        """Draw the founders of ``founder_spec``: on demand with ``lazy_founders`` when
+        eligible (see ``storage_options``), else in full."""
+        def rng():
+            return (self.streams.get("founders") if founder_draw is None
+                    else self.streams.get("founders", founder_draw))
+
+        if self.storage_options.get("lazy_founders", False) and self.storage == "mosaic":
+            from ..founders.lazy import lazy_founders
+
+            f = lazy_founders(self.founder_spec, genome, rng())
+            if f is not None:
+                return f
+        return self.founder_spec.generate(genome, rng())
+
     def _retention_options(self, keep) -> dict:
         """Store options for ``keep_genotypes`` merged into ``storage_options``."""
         opts = dict(self.storage_options)
+        opts.pop("lazy_founders", None)
         if keep is None:
             return opts
         if not (keep == "all" or (isinstance(keep, (int, np.integer)) and not isinstance(keep, bool)

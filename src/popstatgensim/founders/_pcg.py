@@ -520,10 +520,15 @@ def founder_stream(spec, n_sites: int, rng: np.random.Generator) -> FounderStrea
     stream (no allele is drawn). ``rng``'s allele substream must be PCG64 or PCG64DXSM, as for
     a default ``Generator``.
     """
+    r_layout, r_freq, r_alleles = rng.spawn(3)
+    return _stream_from(spec, n_sites, spec._layout(r_layout), r_freq, r_alleles)
+
+
+def _stream_from(spec, n_sites: int, layout, r_freq: np.random.Generator,
+                 r_alleles: np.random.Generator) -> FounderStream:
+    """`founder_stream` from the layout and the frequency and allele substreams."""
     from .base import _block_width, _freq_blocks, _thresholds
 
-    r_layout, r_freq, r_alleles = rng.spawn(3)
-    layout = spec._layout(r_layout)
     rows = 2 * layout.n
     w = _block_width(rows)
     groups, adm = layout.hap_groups(), layout.hap_ancestry()
