@@ -630,6 +630,10 @@ def load(path: str | os.PathLike):
     """Read any record written by a record's ``save`` method."""
     with np.load(path, allow_pickle=False) as f:
         kind = str(f["__record__"]) if "__record__" in f.files else ""
+    if kind == "AscertainmentRecord":   # kept in its own module (imports the stage engine)
+        from .ascertainment_record import AscertainmentRecord
+
+        return AscertainmentRecord.load(path)
     if kind not in _KINDS:
         raise ValueError(f"{os.fspath(path)!r} is not a popstatgensim record file")
     return _KINDS[kind].load(path)

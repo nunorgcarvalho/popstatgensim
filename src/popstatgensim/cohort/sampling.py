@@ -210,6 +210,38 @@ class SampledCohort:
     n_eligible: int
     design: object
     result: AscertainmentResult | None = None
+    loaded_record: object = None
+
+    def ascertainment_record(self, *, person: bool = False):
+        """The `AscertainmentRecord` of the draw, with the composition of the population (counts
+        by sex, community and birth year). A cohort read by `load` returns the record it was
+        saved with."""
+        if self.result is None:
+            if self.loaded_record is None:
+                raise ValueError("this cohort has no draw to record")
+            return self.loaded_record
+        return self.result.to_record(self.cohort.pop, person=person)
+
+    def card(self) -> str:
+        """The ascertainment card (markdown): the design and its realized counts."""
+        return self.ascertainment_record().card()
+
+    def save(self, path, *, person: bool = False) -> None:
+        """Save the cohort with its ascertainment record (``.npz``; `load` reads it back).
+        ``person=True`` adds the population-sized arrays of the record."""
+        self.ascertainment_record(person=person).save(path)
+
+    @staticmethod
+    def load(path, pop) -> "SampledCohort":
+        """The sampled cohort saved by `save`, on the population it was drawn from."""
+        from .ascertainment_record import AscertainmentRecord
+
+        rec = AscertainmentRecord.load(path)
+        design = rec.design
+        n_e = int(next(s["at_risk"] for s in rec.info["stages"]
+                       if s["name"] == design.sample[0]))
+        return SampledCohort(cohort=rec.cohort(pop), enriched=rec.included_by != 0,
+                             n_eligible=n_e, design=design, result=None, loaded_record=rec)
 
 
 def _year_weights(yob: np.ndarray, quantiles) -> np.ndarray:
