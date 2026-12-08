@@ -90,7 +90,6 @@ import numpy as np
 
 from ..checks.core.records import Measurement
 from ..core.errors import MissingDataError
-from ..estimators._neff import json_safe
 from .registry import quantity
 
 __all__ = ["RECORD_KINDS", "RecordStore", "attach_records", "record_store", "measurements",
@@ -654,6 +653,8 @@ def estimate_rows(result, *, id: str, quantity: Mapping, on: Mapping | None = No
         if diag.get("converged") is not None:
             prov["converged"] = bool(diag["converged"])
         if isinstance(diag.get("neff"), Mapping):
+            from ..estimators._neff import json_safe
+
             prov["neff"] = json_safe(diag["neff"])
         out.append(Measurement(
             id=id if component is not None else f"{id}:{row.name}",
