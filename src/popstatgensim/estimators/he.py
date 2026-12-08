@@ -34,7 +34,7 @@ import numpy as np
 from ..cohort.impute import RDR_MIN_THETA_PERP
 from ..core.threads import resolve_threads
 from ._falconer import falconer
-from ._inputs import grm_inputs
+from ._inputs import falconer_grms, grm_inputs
 from .result import EstimateResult
 
 if TYPE_CHECKING:
@@ -152,8 +152,11 @@ def he(
         raise ValueError(f"he() fits one phenotype; y must be (n,), got shape {y.shape}")
     if not hasattr(mats, "K"):
         for k, Km in enumerate(mats):
-            if np.shape(Km) != (len(y), len(y)):
+            if np.ndim(Km) == 2 and np.shape(Km) != (len(y), len(y)):
                 raise ValueError(f"GRM {labels[k]!r} is {np.shape(Km)}, y has {len(y)} individuals")
+    mats = falconer_grms(mats, labels, n_threads)
+    if hasattr(mats, "G") and mats.n != len(y):
+        raise ValueError(f"the GRMs are over {mats.n} individuals, y has {len(y)}")
     res = fh.fit(mats, y, covariates, grm_names=labels, diagonal=bool(diagonal), se=se,
                  groups=groups, n_blocks=n_blocks, chunk_rows=chunk_rows,
                  n_threads=resolve_threads(n_threads))

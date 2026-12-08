@@ -45,7 +45,7 @@ from ..cohort.impute import RDR_MIN_THETA_PERP
 from ..cohort.records import GRM
 from ..core.threads import resolve_threads
 from ._falconer import falconer
-from ._inputs import check_name, grm_inputs
+from ._inputs import check_name, falconer_grms, grm_inputs
 from .result import EstimateResult
 
 if TYPE_CHECKING:
@@ -78,10 +78,10 @@ def _partition_set(fg, grms, mats, labels, snp_counts, n_threads):
         raise ValueError("snp_counts= needs GRM records or matrices, not a GRMSet")
     if len(mats) < 2:
         raise ValueError("snp_counts= needs at least two GRMs (one per class of the partition)")
+    items = [grms] if isinstance(grms, (GRM, np.ndarray)) else list(grms)
     if isinstance(snp_counts, str):
         if snp_counts != "n_sites":
             raise ValueError("snp_counts is a sequence of counts or 'n_sites'")
-        items = [grms] if isinstance(grms, (GRM, np.ndarray)) else list(grms)
         if not all(isinstance(g, GRM) for g in items):
             raise ValueError("snp_counts='n_sites' needs GRM records")
         counts = [float(g.n_sites) for g in items]
@@ -89,9 +89,23 @@ def _partition_set(fg, grms, mats, labels, snp_counts, n_threads):
         counts = [float(c) for c in snp_counts]
     if len(counts) != len(mats) or not all(c > 0 for c in counts):
         raise ValueError("snp_counts needs one positive count per GRM")
-    return fg.GRMSet.from_arrays([np.asarray(K) * c for K, c in zip(mats, counts)], wt=counts,
-                                 names=labels,
+    return fg.GRMSet.from_arrays([_scaled(K, c, g) for K, c, g in zip(mats, counts, items)],
+                                 wt=counts, names=labels,
                                  n_threads=resolve_threads(n_threads))
+
+
+def _scaled(K, c: float, item):
+    """``c K`` as `_partition_set` hands it to Falconer: a dense matrix times ``c`` (in its own
+    dtype, Falconer then reads it in single precision); a packed triangle the same, by chunks,
+    straight into float32 (so a packed record costs no dense copy). The entries are equal."""
+    if np.ndim(K) == 2:
+        return np.asarray(K) * c
+    dtype = item.dtype if isinstance(item, GRM) else np.float64
+    out = np.empty(K.shape, dtype=np.float32)
+    step = 1 << 24
+    for a in range(0, K.size, step):
+        out[a:a + step] = K[a:a + step].astype(dtype) * c
+    return out
 
 
 # --------------------------------------------------------------------------------------------
@@ -223,6 +237,8 @@ def greml(
     mats, labels, individuals = grm_inputs(grms, names)
     if snp_counts is not None:
         mats = _partition_set(fg, grms, mats, labels, snp_counts, n_threads)
+    else:
+        mats = falconer_grms(mats, labels, n_threads)
     y = np.asarray(y, dtype=np.float64)
     if y.ndim not in (1, 2):
         raise ValueError(f"y must be (n,) or (n, T), got shape {y.shape}")
@@ -284,6 +300,8 @@ class GremlSession:
         if not isinstance(grm, (GRM, np.ndarray)):
             raise TypeError("GremlSession takes one GRM record or one (n, n) array")
         mats, labels, individuals = grm_inputs(grm, None if name is None else [name])
+        if np.ndim(mats[0]) == 1:                 # a packed record: the eigen path needs it dense
+            mats = [grm.K]
         self.label = labels[0]
         self.individuals = individuals
         self.n_threads = resolve_threads(n_threads)

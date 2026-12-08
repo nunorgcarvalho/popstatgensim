@@ -8,7 +8,7 @@ import numpy as np
 
 from ..cohort.records import GRM
 
-__all__ = ["check_name", "grm_inputs", "is_grmset"]
+__all__ = ["check_name", "falconer_grms", "grm_inputs", "is_grmset"]
 
 
 def is_grmset(x: Any) -> bool:
@@ -24,7 +24,11 @@ def check_name(kind: str, s: str) -> str:
 
 
 def grm_inputs(grms: Any, names: Sequence[str] | None) -> tuple[Any, list[str], np.ndarray | None]:
-    """-> (list of (n, n) arrays, or a Falconer GRMSet; labels; individuals or None)."""
+    """-> (list of matrices, or a Falconer GRMSet; labels; individuals or None).
+
+    A matrix is an (n, n) array, or for a packed `GRM` record its packed float32 triangle (no
+    copy), which Falconer takes as it is; `falconer_grms` turns a list holding one into a
+    ``GRMSet``."""
     if is_grmset(grms):
         mats, labels, individuals = grms, [f"grm{k + 1}" for k in range(grms.K)], None
     else:
@@ -34,7 +38,7 @@ def grm_inputs(grms: Any, names: Sequence[str] | None) -> tuple[Any, list[str], 
         mats, labels, inds = [], [], []
         for k, g in enumerate(items):
             if isinstance(g, GRM):
-                mats.append(g.K)
+                mats.append(g.K if g.packed is None else g.packed)
                 labels.append(g.label)
                 inds.append(g.individuals)
             else:
@@ -58,3 +62,17 @@ def grm_inputs(grms: Any, names: Sequence[str] | None) -> tuple[Any, list[str], 
     if len(set(labels)) != len(labels):
         raise ValueError(f"GRM labels must be distinct, got {labels}; pass names=")
     return mats, labels, individuals
+
+
+def falconer_grms(mats: Any, labels: Sequence[str], n_threads: int | None) -> Any:
+    """What to hand Falconer for the matrices of `grm_inputs`: the list as it is when it holds
+    dense arrays only (Falconer converts it), else a ``GRMSet`` built the way Falconer would
+    build it from the list (``from_arrays`` on ``n_threads`` threads), which takes packed
+    triangles without a copy. The entries Falconer fits are the same either way."""
+    if is_grmset(mats) or not any(np.ndim(K) == 1 for K in mats):
+        return mats
+    from ..core.threads import resolve_threads
+    from ._falconer import falconer
+
+    return falconer("greml").GRMSet.from_arrays(list(mats), names=list(labels),
+                                                n_threads=resolve_threads(n_threads) or 1)

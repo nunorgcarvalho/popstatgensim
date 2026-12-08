@@ -20,14 +20,12 @@ default of every function here) is the environment's count (`core.threads`).
 
 Memory. Native: one ``(n, n)`` float64 accumulator (``loco=True``: one per chromosome, plus one,
 since the output is one matrix per chromosome) and one ``(n, n)`` float32 block product, plus one
-site block. Falconer: one packed float32 triangle (``n² / 2`` entries, ``2 n²`` bytes) per matrix
-built, plus one site block of about 128 MB. The psgs records hold dense ``(n, n)`` matrices, so
-each result is expanded to the requested ``dtype`` (``8 n²`` bytes at float64, ``4 n²`` at float32)
-after the packed triangles are formed, one matrix at a time; the packed triangle is freed as soon
-as its dense copy exists. The saving over native is therefore in the transient (about ``10 n²``
-bytes at the peak for one float64 GRM, against ``12 n²`` native; ``6 n²`` at float32, against
-``16 n²``) and, much more, in ``loco=True`` and partitions with many classes, where native holds
-several float64 matrices at once.
+site block; the records hold dense matrices. Falconer: one packed float32 triangle (``n² / 2``
+entries, ``2 n²`` bytes) per matrix built, plus one site block of about 128 MB, and the records
+keep those triangles as they are (packed `GRM` records, normalized in place): ``2 n²`` bytes per
+matrix, against ``8 n²`` for a dense float64 matrix. The estimators hand the triangles to Falconer
+without a copy; ``GRM.K`` expands one to a dense ``dtype`` array on demand. `grm_matrix`, which
+returns plain arrays, expands them (one matrix at a time, freeing each triangle).
 """
 
 from __future__ import annotations
@@ -112,7 +110,29 @@ def _dense(gset, k: int, dtype, tile_bytes: int = 1 << 26) -> np.ndarray:
     return out.T
 
 
-def _grm_matrix_falconer(view, alpha, loco, block_size, dtype, n_threads):
+def _packed(gset, k: int) -> np.ndarray:
+    """GRM ``k`` of a Falconer ``GRMSet`` as a normalized packed float32 triangle, by scaling
+    the set's own triangle in place (no copy; the set is not to be used afterwards).
+
+    Falconer holds ``S = Z Zᵀ`` with its normalizer ``wt``; scaling by ``float32(1 / wt)``
+    is exactly what ``GRMSet.columns`` (hence `_dense`) applies, so the entries equal those
+    of the dense matrix bit for bit.
+    """
+    g = gset.G[k]
+    w = float(gset.wt[k])
+    if w != 1.0:
+        g *= np.float32(1.0 / w)
+    return g
+
+
+def _packed_record(gset, k: int, n_sites: int, individuals, label: str, dtype) -> GRM:
+    return GRM.from_packed(_packed(gset, k), n_sites, individuals, label, dtype=dtype,
+                           validate=False)        # Falconer checked the triangle is finite
+
+
+def _grm_matrix_falconer(view, alpha, loco, block_size, dtype, n_threads, records=None):
+    """`grm_matrix` by Falconer: dense arrays, or with ``records=(individuals, label)`` packed
+    `GRM` records (one, or one per chromosome left out)."""
     from ..estimators._falconer import falconer
 
     fg = falconer("grm")
@@ -121,6 +141,8 @@ def _grm_matrix_falconer(view, alpha, loco, block_size, dtype, n_threads):
     res = fg.build(geno, alpha=float(alpha), loco=loco, chrom=chrom, block_snps=block_size,
                    n_threads=resolve_threads(n_threads))
     if not loco:
+        if records is not None:
+            return _packed_record(res, 0, int(res.n_snps[0]), records[0], records[1], dtype)
         return _dense(res, 0, dtype), int(res.n_snps[0])
     bounds = view.chrom_bounds
     chroms = [int(chrom[a]) for a in bounds[:-1]]
@@ -130,9 +152,15 @@ def _grm_matrix_falconer(view, alpha, loco, block_size, dtype, n_threads):
         if gset is None:              # a chromosome without polymorphic sites: nothing is left out
             continue
         out_c.append(c)
-        out_K.append(_dense(gset, 0, dtype))
-        out_m.append(int(gset.n_snps[0]))
+        m = int(gset.n_snps[0])
+        if records is not None:
+            out_K.append(_packed_record(gset, 0, m, records[0], f"{records[1]}_loco{c}", dtype))
+        else:
+            out_K.append(_dense(gset, 0, dtype))
+        out_m.append(m)
         del gset
+    if records is not None:
+        return dict(zip(out_c, out_K))
     return out_c, out_K, out_m
 
 
@@ -253,7 +281,9 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
     -------
     GRM
         ``K`` (n, n), rows in view order; ``n_sites`` = number of *polymorphic* sites of the
-        view used (monomorphic sites are left out of the count as well as of ``K``).
+        view used (monomorphic sites are left out of the count as well as of ``K``). With the
+        Falconer backend a packed record (Falconer's single-precision triangle, ``2 n²`` bytes;
+        ``K`` expands it to ``dtype`` on demand), natively a dense one.
     dict[int, GRM] when ``loco=True``
         Keyed by the chromosome ``c`` left out (in view order), labeled ``"<label>_loco<c>"``
         (estimators name their parameters after the label).
@@ -267,6 +297,13 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
     expected diagonal).
     """
     view = as_view(view)
+    if _resolve_backend(backend) == "falconer":
+        if np.unique(view.individuals).shape[0] != view.n:
+            raise ValueError("a GRM needs distinct individuals")
+        if loco and view.chrom_bounds.shape[0] < 3:
+            raise ValueError("loco=True needs sites on at least two chromosomes")
+        return _grm_matrix_falconer(view, alpha, loco, block_size, np.dtype(dtype), n_threads,
+                                    records=(view.individuals, label))
     kw = dict(alpha=alpha, block_size=block_size, backend=backend, n_threads=n_threads,
               dtype=dtype)
     if not loco:
@@ -318,7 +355,8 @@ def rdr_grms(view, mother, father, *, block_size: int | None = None, dtype=np.fl
     Returns
     -------
     list of three GRM
-        Rows in ``view``'s order (``individuals`` are the offspring), ``n_sites = M``.
+        Rows in ``view``'s order (``individuals`` are the offspring), ``n_sites = M``. Packed
+        records with the Falconer backend (see `grm`), dense ones natively.
     """
     backend = _resolve_backend(backend)
     view, mother, father = as_view(view), as_view(mother), as_view(father)
@@ -345,7 +383,7 @@ def _rdr_falconer(view, mother, father, block_size, dtype, labels, n_threads):
                  rows=np.arange(view.n), names=list(labels),
                  block_snps=block_size, n_threads=resolve_threads(n_threads))
     M = int(res.n_snps[0])
-    return [GRM(_dense(res, k, np.dtype(dtype)), M, view.individuals, lab)
+    return [_packed_record(res, k, M, view.individuals, lab, np.dtype(dtype))
             for k, lab in enumerate(labels)]
 
 
@@ -429,7 +467,7 @@ def rdr_grms_from_sums(view, g_par, *, block_size: int | None = None, dtype=np.f
                                   names=list(labels), block_snps=block_size,
                                   n_threads=resolve_threads(n_threads))
         M = int(res.n_snps[0])
-        return [GRM(_dense(res, k, np.dtype(dtype)), M, view.individuals, lab)
+        return [_packed_record(res, k, M, view.individuals, lab, np.dtype(dtype))
                 for k, lab in enumerate(labels)]
     return _rdr_native_sums(view, g.astype(np.float64), block_size, dtype, labels)
 
@@ -611,4 +649,4 @@ def _dgrm_falconer(view, method, block_size, dtype, label, n_threads):
         raise ValueError("method='between_chroms' needs sites on at least two chromosomes")
     res = fg.dgrm(_falconer_geno(view), method=method, chrom=_chrom_labels(view),
                   block_snps=block_size, n_threads=resolve_threads(n_threads))
-    return GRM(_dense(res, 0, np.dtype(dtype)), int(res.n_snps[0]), view.individuals, label)
+    return _packed_record(res, 0, int(res.n_snps[0]), view.individuals, label, np.dtype(dtype))

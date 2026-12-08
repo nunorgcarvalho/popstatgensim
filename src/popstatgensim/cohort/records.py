@@ -125,7 +125,102 @@ def _scalar(d: dict[str, np.ndarray], key: str, cast, default=None):
 # --------------------------------------------------------------------------------------------
 # GRM
 # --------------------------------------------------------------------------------------------
-@dataclass(eq=False)
+#: Matrices with at most this many rows are checked for symmetry in full; larger ones by a
+#: sample of entry pairs unless ``validate=True``.
+_FULL_CHECK_N = 1024
+#: Entry pairs (and their mirrors) compared by the sampled symmetry check.
+_SYM_SAMPLE = 4096
+#: Rows (or columns) per step of the chunked passes over a matrix (bounds the temporaries).
+_ROW_CHUNK = 2048
+
+
+def _scan_dense(K: np.ndarray) -> float:
+    """``max |K|`` of a 2-D float array, raising for a missing or infinite value; by row chunks,
+    so the temporaries are ``_ROW_CHUNK`` rows, not ``n²``."""
+    scale = 0.0
+    for a in range(0, K.shape[0], _ROW_CHUNK):
+        blk = K[a:a + _ROW_CHUNK]
+        if not np.all(np.isfinite(blk)):
+            raise ValueError("GRM.K has missing or infinite values")
+        if blk.size:
+            scale = max(scale, float(np.max(np.abs(blk))))
+    return scale
+
+
+def _check_symmetric(K: np.ndarray, scale: float, full: bool) -> None:
+    """Raise unless ``|K - Kᵀ| <= 1e-6 max|K|``: over every entry (by tiles, no ``n²``
+    temporary) when ``full`` or the matrix is small, else over ``_SYM_SAMPLE`` random entry
+    pairs (a fixed local generator: the global random state is untouched)."""
+    n = K.shape[0]
+    tol = 1e-6 * max(scale, 1e-300)
+    if full or n <= _FULL_CHECK_N:
+        for a in range(0, n, _ROW_CHUNK):
+            b = min(n, a + _ROW_CHUNK)
+            if np.max(np.abs(K[a:b, :] - K[:, a:b].T), initial=0.0) > tol:
+                raise ValueError("GRM.K is not symmetric")
+        return
+    rng = np.random.default_rng(0)
+    i = rng.integers(0, n, _SYM_SAMPLE)
+    j = rng.integers(0, n, _SYM_SAMPLE)
+    if np.max(np.abs(K[i, j] - K[j, i])) > tol:
+        raise ValueError("GRM.K is not symmetric")
+
+
+def _packed_n(size: int) -> int:
+    n = int(round((np.sqrt(8.0 * size + 1.0) - 1.0) / 2.0))
+    if n * (n + 1) // 2 != size:
+        raise ValueError(f"a packed triangle needs n(n+1)/2 values, got {size}")
+    return n
+
+
+def _colstart(j, n: int):
+    """Offset of column ``j`` in a column-major packed lower triangle of an ``n x n`` matrix."""
+    return j * n - j * (j - 1) // 2
+
+
+def unpack_triangle(tri: np.ndarray, n: int, dtype=np.float64) -> np.ndarray:
+    """The dense symmetric ``(n, n)`` matrix (C-ordered, of ``dtype``) of a packed lower triangle
+    stored column by column (Falconer's and MPH's layout: column ``j`` holds rows ``j..n-1``)."""
+    out = np.empty((n, n), dtype=dtype, order="F")
+    off = 0
+    for j in range(n):                           # the lower triangle, one contiguous column each
+        out[j:, j] = tri[off:off + n - j]
+        off += n - j
+    for a in range(0, n, _ROW_CHUNK):            # mirror it onto the upper triangle
+        b = min(n, a + _ROW_CHUNK)
+        out[a:b, b:] = out[b:, a:b].T
+        d = out[a:b, a:b]
+        iu = np.triu_indices(b - a, 1)
+        d[iu] = d.T[iu]
+    return out.T
+
+
+def pack_triangle(K: np.ndarray, dtype=np.float32) -> np.ndarray:
+    """The lower triangle of the square ``K``, packed column by column (see `unpack_triangle`)."""
+    n = K.shape[0]
+    tri = np.empty(n * (n + 1) // 2, dtype=dtype)
+    off = 0
+    for j in range(n):
+        tri[off:off + n - j] = K[j:, j]
+        off += n - j
+    return tri
+
+
+def _subset_triangle(tri: np.ndarray, n: int, pos: np.ndarray) -> np.ndarray:
+    """The packed triangle of ``K[np.ix_(pos, pos)]`` gathered from the packed triangle of ``K``."""
+    m = len(pos)
+    out = np.empty(m * (m + 1) // 2, dtype=tri.dtype)
+    off = 0
+    for b in range(m):
+        rows = pos[b:]
+        c = pos[b]
+        hi = np.maximum(rows, c)
+        lo = np.minimum(rows, c)
+        out[off:off + m - b] = tri[_colstart(lo, n) + hi - lo]
+        off += m - b
+    return out
+
+
 class GRM:
     """A relationship matrix over a set of individuals.
 
@@ -143,56 +238,142 @@ class GRM:
         Name of the component it models (``"snp"``, ``"ibd"``, ``"pedigree"``, ``"o"``, ...);
         estimators label their parameters with it (``var[<label>]``, ``h2[<label>]``); any
         string is a legal label.
+    validate : bool
+        Check symmetry over every entry. By default a matrix of more than 1,024 rows is checked
+        on 4,096 random entry pairs and their mirrors (the full check is quadratic in time and
+        was a measurable share of a fit); finiteness is always checked in full.
+
+    Storage
+    -------
+    A record holds its matrix in one of two ways. *Dense*: the ``(n, n)`` array given, returned
+    as is by ``K``. *Packed* (`GRM.from_packed`; what the Falconer backends of `cohort.grm`,
+    `rdr_grms`, `dgrm` and `grm_partition` return): the lower triangle in single precision,
+    column by column (``2 n²`` bytes, a quarter of a float64 matrix), which the estimators hand
+    to Falconer as it is; ``K`` then expands it to a fresh dense array of ``dtype`` on every
+    access (``8 n²`` bytes at float64), so hold on to the array when using it repeatedly. The
+    entries are the same either way: Falconer's GRMs are single precision, and expanding a
+    float32 value to float64 is exact.
     """
 
-    K: np.ndarray
-    n_sites: int
-    individuals: np.ndarray | None = None
-    label: str = "snp"
-
-    def __post_init__(self) -> None:
-        K = np.asarray(self.K)
+    def __init__(self, K: Any, n_sites: int, individuals: Any = None, label: str = "snp", *,
+                 validate: bool = False) -> None:
+        K = np.asarray(K)
         if K.dtype.kind != "f":
             K = K.astype(np.float64)
         if K.ndim != 2 or K.shape[0] != K.shape[1]:
             raise ValueError(f"GRM.K must be a square matrix, got shape {K.shape}")
-        if not np.all(np.isfinite(K)):
-            raise ValueError("GRM.K has missing or infinite values")
-        scale = float(np.max(np.abs(K))) if K.size else 0.0
-        if K.size and not np.allclose(K, K.T, rtol=0.0, atol=1e-6 * max(scale, 1e-300)):
-            raise ValueError("GRM.K is not symmetric")
-        self.K = np.ascontiguousarray(K)
-        n = K.shape[0]
-        if isinstance(self.n_sites, bool) or int(self.n_sites) != self.n_sites or self.n_sites < 0:
-            raise ValueError(f"GRM.n_sites must be a non-negative integer, got {self.n_sites!r}")
-        self.n_sites = int(self.n_sites)
-        ind = np.arange(n, dtype=np.int64) if self.individuals is None else self.individuals
+        scale = _scan_dense(K)
+        if K.size:
+            _check_symmetric(K, scale, bool(validate))
+        self._K: np.ndarray | None = np.ascontiguousarray(K)
+        self._packed: np.ndarray | None = None
+        self._n = K.shape[0]
+        self._dtype = K.dtype
+        self._meta(n_sites, individuals, label)
+
+    @classmethod
+    def from_packed(cls, packed: Any, n_sites: int, individuals: Any = None, label: str = "snp",
+                    *, dtype=np.float64, validate: bool = True) -> "GRM":
+        """A record holding its matrix as a packed lower triangle (see Storage above).
+
+        Parameters
+        ----------
+        packed : (n (n + 1) / 2,) array_like of float
+            The lower triangle, column by column (column ``j`` holds rows ``j..n-1``: the layout
+            of Falconer's ``GRMSet`` and the body of an MPH ``.grm.bin``), already normalized
+            (the matrix itself, not a cross-product). Kept as float32 (converted if it is not;
+            a float32 array is not copied).
+        n_sites, individuals, label
+            As for `GRM`.
+        dtype : numpy dtype
+            Dtype of the dense ``K`` it expands to.
+        validate : bool
+            Check that every entry is finite (one pass over the triangle). A packed triangle
+            is symmetric by construction.
+        """
+        tri = np.ascontiguousarray(np.asarray(packed).reshape(-1), dtype=np.float32)
+        n = _packed_n(tri.size)
+        if validate:
+            for a in range(0, tri.size, 1 << 24):
+                if not np.all(np.isfinite(tri[a:a + (1 << 24)])):
+                    raise ValueError("GRM.K has missing or infinite values")
+        dtype = np.dtype(dtype)
+        if dtype.kind != "f":
+            raise ValueError(f"GRM dtype must be a float dtype, got {dtype}")
+        self = cls.__new__(cls)
+        self._K = None
+        self._packed = tri
+        self._n = n
+        self._dtype = dtype
+        self._meta(n_sites, individuals, label)
+        return self
+
+    def _meta(self, n_sites, individuals, label) -> None:
+        n = self._n
+        if isinstance(n_sites, bool) or int(n_sites) != n_sites or n_sites < 0:
+            raise ValueError(f"GRM.n_sites must be a non-negative integer, got {n_sites!r}")
+        self.n_sites = int(n_sites)
+        ind = np.arange(n, dtype=np.int64) if individuals is None else individuals
         self.individuals = _vector("GRM.individuals", ind, np.int64, n)
         if len(np.unique(self.individuals)) != n:
             raise ValueError("GRM.individuals has duplicates")
-        self.label = _label("GRM.label", self.label)
+        self.label = _label("GRM.label", label)
+
+    # ---- the matrix ----
+    @property
+    def K(self) -> np.ndarray:
+        """The dense ``(n, n)`` matrix: the array held, or for a packed record a fresh
+        expansion of ``dtype`` on every access."""
+        if self._K is not None:
+            return self._K
+        return unpack_triangle(self._packed, self._n, self._dtype)
+
+    @property
+    def packed(self) -> np.ndarray | None:
+        """The packed float32 lower triangle of a packed record (see Storage), else None."""
+        return self._packed
+
+    @property
+    def dtype(self) -> np.dtype:
+        """Dtype of ``K``."""
+        return self._dtype
 
     @property
     def n(self) -> int:
         """Number of individuals."""
-        return self.K.shape[0]
+        return self._n
+
+    def __repr__(self) -> str:
+        kind = "packed" if self._packed is not None else "dense"
+        return (f"GRM(n={self._n}, n_sites={self.n_sites}, label={self.label!r}, "
+                f"{kind}, dtype={self._dtype})")
 
     def subset(self, individuals: Any) -> "GRM":
         """The GRM restricted to (and reordered as) the given global indices, all of which must
-        be present."""
+        be present. A packed record gives a packed record."""
         pos = _index_of(self.individuals, individuals, "individuals")
-        return GRM(self.K[np.ix_(pos, pos)], self.n_sites, self.individuals[pos], self.label)
+        if self._packed is not None:
+            return GRM.from_packed(_subset_triangle(self._packed, self._n, pos), self.n_sites,
+                                   self.individuals[pos], self.label, dtype=self._dtype,
+                                   validate=False)
+        return GRM(self._K[np.ix_(pos, pos)], self.n_sites, self.individuals[pos], self.label)
 
     # ---- files ----
     def save(self, path: str | os.PathLike) -> None:
-        """Write the record to a ``.npz`` file."""
-        _save(path, "GRM", dict(K=self.K, n_sites=self.n_sites, individuals=self.individuals,
-                                label=self.label))
+        """Write the record to a ``.npz`` file (a packed record as its packed triangle)."""
+        meta = dict(n_sites=self.n_sites, individuals=self.individuals, label=self.label)
+        if self._packed is not None:
+            _save(path, "GRM", dict(packed=self._packed, dtype=str(self._dtype), **meta))
+        else:
+            _save(path, "GRM", dict(K=self._K, **meta))
 
     @classmethod
     def load(cls, path: str | os.PathLike) -> "GRM":
         """Read a record written by :meth:`save`."""
         d = _open(path, "GRM")
+        if "packed" in d:
+            return cls.from_packed(d["packed"], int(d["n_sites"]), d["individuals"],
+                                   str(d["label"]), dtype=str(d["dtype"]))
         return cls(d["K"], int(d["n_sites"]), d["individuals"], str(d["label"]))
 
     def to_gcta(self, prefix: str | os.PathLike, ids: Any = None) -> list[str]:
