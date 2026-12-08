@@ -191,6 +191,17 @@ def _check_pieces(spec, sites, rng_factory, seed):
         want = np.concatenate([alleles[rows][:, st.starts[i]:st.starts[i] + st.widths[i]]
                                for i in blocks], axis=1)
         assert np.array_equal(got, want)
+    # single pieces in any order, rows beyond one radix table (1024) included when k allows
+    n = 3 * k * nb
+    rows, blocks = pick.integers(0, k, n), pick.integers(0, nb, n)
+    got = st.scattered(rows, blocks)
+    pw = st.widths[blocks]
+    assert got.shape == (n, pw.max())
+    j = np.arange(pw.max())
+    padded = np.pad(alleles, ((0, 0), (0, pw.max())))
+    want = padded[rows[:, None], st.starts[blocks][:, None] + j]
+    want[j >= pw[:, None]] = 0
+    assert np.array_equal(got, want)
     return st
 
 
@@ -204,6 +215,21 @@ def test_pieces_equal_full_draw(monkeypatch, name, sites, block_bytes):
         monkeypatch.setattr(base_mod, "_BLOCK_BYTES", block_bytes)
     for seed in (0, 7):
         _check_pieces(SPECS[name], sites, np.random.default_rng, seed)
+
+
+def test_scattered_rows_across_radix_tables(monkeypatch):
+    # 2,400 haplotypes: rows span three 1024-row tables; 8-site blocks
+    monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 8 * 8 * 2400)
+    spec = Independent(n=1200, afs=("uniform", 0.0, 1.0))
+    genome = GenomeMap.unlinked_sites(61)
+    alleles = spec.generate(genome, np.random.default_rng(3)).haplotypes.block(0, 61)
+    st = _pcg.founder_stream(spec, 61, np.random.default_rng(3))
+    assert st.widths[0] == 8 and st.widths[-1] == 5
+    rows = np.repeat(np.arange(st.n_haplotypes), st.starts.shape[0])
+    blocks = np.tile(np.arange(st.starts.shape[0]), st.n_haplotypes)
+    got = st.scattered(rows, blocks)
+    for i, (a, w) in enumerate(zip(st.starts, st.widths)):
+        assert np.array_equal(got[blocks == i, :w], alleles[:, a:a + w])
 
 
 @pytest.mark.parametrize("cls", BIT_GENERATORS)

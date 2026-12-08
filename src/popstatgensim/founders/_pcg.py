@@ -54,6 +54,7 @@ __all__ = [
     "random",
     "block_states",
     "draw_pieces",
+    "draw_scattered",
     "FounderStream",
     "founder_stream",
 ]
@@ -312,6 +313,25 @@ def _row_coeffs(rows, ws, ih, il, dxsm, out):
                 np.uint64(0), np.uint64(d), m_hi, m_lo, ih, il)
 
 
+@njit(cache=True, inline="always")
+def _piece(sh, sl, ih, il, r, w, a, t, thr, full, out, k, col, dxsm):
+    """Alleles of row ``r`` in a block of ``w`` sites from ``a``, starting at the row's state
+    ``(sh, sl)``, into ``out[k, col:col + w]``."""
+    j = 0
+    if (r * w) & 1:                              # the row starts on the high half of a draw
+        x, sh, sl = _next(sh, sl, ih, il, dxsm)
+        out[k, col] = np.uint8(np.uint32(x >> np.uint64(32)) < thr[t, a]) | full[t, a]
+        j = 1
+    while j < w:
+        x, sh, sl = _next(sh, sl, ih, il, dxsm)
+        lo = np.uint32(x & np.uint64(0xFFFFFFFF))
+        out[k, col + j] = np.uint8(lo < thr[t, a + j]) | full[t, a + j]
+        if j + 1 < w:
+            hi = np.uint32(x >> np.uint64(32))
+            out[k, col + j + 1] = np.uint8(hi < thr[t, a + j + 1]) | full[t, a + j + 1]
+        j += 2
+
+
 @njit(cache=True, parallel=True)
 def _draw_pieces(states, starts, widths, rows, blocks, wclass, coef, row_thr, thr, full, dxsm,
                  out):
@@ -323,21 +343,9 @@ def _draw_pieces(states, starts, widths, rows, blocks, wclass, coef, row_thr, th
         for b in range(blocks.shape[0]):
             i = blocks[b]
             w = widths[i]
-            a = starts[i]
             c = coef[wclass[b], k]
             sh, sl = _muladd128(states[i, 0], states[i, 1], c[0], c[1], c[2], c[3])
-            j = 0
-            if (r * w) & 1:                      # the row starts on the high half of a draw
-                x, sh, sl = _next(sh, sl, ih, il, dxsm)
-                out[k, col] = np.uint8(np.uint32(x >> np.uint64(32)) < thr[t, a]) | full[t, a]
-                j = 1
-            while j < w:
-                x, sh, sl = _next(sh, sl, ih, il, dxsm)
-                out[k, col + j] = np.uint8(np.uint32(x & np.uint64(0xFFFFFFFF)) < thr[t, a + j]) | full[t, a + j]
-                if j + 1 < w:
-                    out[k, col + j + 1] = (np.uint8(np.uint32(x >> np.uint64(32)) < thr[t, a + j + 1])
-                                           | full[t, a + j + 1])
-                j += 2
+            _piece(sh, sl, ih, il, r, w, starts[i], t, thr, full, out, k, col, dxsm)
             col += w
 
 
@@ -384,6 +392,84 @@ def draw_pieces(states: np.ndarray, starts, widths, rows, blocks, row_thr, thr, 
     return out
 
 
+_RADIX = 1024
+
+
+@njit(cache=True)
+def _radix_tables(ws, ih, il, dxsm, lo_tab, hi_tab):
+    """Jump coefficients by ``j * w / 2`` (``lo_tab[c, j]``, ``j < _RADIX``) and by
+    ``q * _RADIX * w / 2`` (``hi_tab[c, q]``) for each even width ``w = ws[c]``."""
+    m_hi, m_lo = _mult(dxsm)
+    for c in range(ws.shape[0]):
+        h = ws[c] >> 1
+        for j in range(lo_tab.shape[1]):
+            lo_tab[c, j, 0], lo_tab[c, j, 1], lo_tab[c, j, 2], lo_tab[c, j, 3] = _coeffs(
+                np.uint64(0), np.uint64(j * h), m_hi, m_lo, ih, il)
+        for q in range(hi_tab.shape[1]):
+            hi_tab[c, q, 0], hi_tab[c, q, 1], hi_tab[c, q, 2], hi_tab[c, q, 3] = _coeffs(
+                np.uint64(0), np.uint64(q * _RADIX * h), m_hi, m_lo, ih, il)
+
+
+@njit(cache=True, parallel=True)
+def _draw_scattered(states, starts, widths, rows, blocks, wclass, lo_tab, hi_tab, row_thr, thr,
+                    full, dxsm, out):
+    ih, il = states[0, 2], states[0, 3]
+    m_hi, m_lo = _mult(dxsm)
+    for k in prange(rows.shape[0]):
+        r = rows[k]
+        i = blocks[k]
+        w = widths[i]
+        sh, sl = states[i, 0], states[i, 1]
+        c = wclass[k]
+        if c >= 0:                               # even width: two table jumps
+            e = lo_tab[c, r % _RADIX]
+            sh, sl = _muladd128(sh, sl, e[0], e[1], e[2], e[3])
+            e = hi_tab[c, r // _RADIX]
+            sh, sl = _muladd128(sh, sl, e[0], e[1], e[2], e[3])
+        else:                                    # odd width (a partial last block): direct
+            ah, al, ch, cl = _coeffs(np.uint64(0), np.uint64((r * w) >> 1), m_hi, m_lo, ih, il)
+            sh, sl = _muladd128(sh, sl, ah, al, ch, cl)
+        _piece(sh, sl, ih, il, r, w, starts[i], row_thr[r], thr, full, out, k, 0, dxsm)
+
+
+def draw_scattered(states: np.ndarray, starts, widths, rows, blocks, row_thr, thr, full,
+                   dxsm: bool = False) -> np.ndarray:
+    """Founder alleles of single (haplotype, stream block) pieces, drawn on demand.
+
+    Piece ``k`` is haplotype ``rows[k]`` in stream block ``blocks[k]``; other arguments as in
+    `draw_pieces`. Each piece costs two table jumps (coefficients by ``j * w / 2`` for ``j <
+    1024`` and by multiples of ``1024 * w / 2``, computed once per call) and its ``w / 2``
+    draws, so pieces need not share rows or blocks.
+
+    Returns
+    -------
+    (P, max width) uint8
+        Row ``k`` holds the alleles of piece ``k`` in its first ``widths[blocks[k]]`` columns
+        (the rest are 0).
+    """
+    starts = np.ascontiguousarray(starts, dtype=np.int64)
+    widths = np.ascontiguousarray(widths, dtype=np.int64)
+    rows = np.ascontiguousarray(rows, dtype=np.int64)
+    blocks = np.ascontiguousarray(blocks, dtype=np.int64)
+    if rows.shape != blocks.shape:
+        raise ValueError("rows and blocks must have the same length")
+    pw = widths[blocks]
+    even = np.unique(pw[pw % 2 == 0])
+    wclass = np.full(rows.shape[0], -1, dtype=np.int64)
+    m = pw % 2 == 0
+    wclass[m] = np.searchsorted(even, pw[m])
+    n_rows = int(rows.max()) + 1 if rows.size else 1
+    lo_tab = np.empty((even.shape[0], _RADIX, 4), dtype=np.uint64)
+    hi_tab = np.empty((even.shape[0], (n_rows + _RADIX - 1) // _RADIX, 4), dtype=np.uint64)
+    _radix_tables(even.astype(np.int64), states[0, 2], states[0, 3], dxsm, lo_tab, hi_tab)
+    out = np.zeros((rows.shape[0], int(pw.max()) if pw.size else 0), dtype=np.uint8)
+    _draw_scattered(np.ascontiguousarray(states, dtype=np.uint64), starts, widths, rows, blocks,
+                    wclass, lo_tab, hi_tab, np.ascontiguousarray(row_thr, dtype=np.int64),
+                    np.ascontiguousarray(thr, dtype=np.uint32),
+                    np.ascontiguousarray(full, dtype=np.uint8), dxsm, out)
+    return out
+
+
 @dataclass
 class FounderStream:
     """Everything needed to draw any piece of a frequency model's founder alleles.
@@ -414,6 +500,11 @@ class FounderStream:
         """Alleles of haplotypes ``rows`` in stream blocks ``blocks`` (see `draw_pieces`)."""
         return draw_pieces(self.states, self.starts, self.widths, rows, blocks, self.row_thr,
                            self.thr, self.full, self.dxsm)
+
+    def scattered(self, rows, blocks) -> np.ndarray:
+        """Alleles of the single pieces ``(rows[k], blocks[k])`` (see `draw_scattered`)."""
+        return draw_scattered(self.states, self.starts, self.widths, rows, blocks, self.row_thr,
+                              self.thr, self.full, self.dxsm)
 
 
 def founder_stream(spec, n_sites: int, rng: np.random.Generator) -> FounderStream:
