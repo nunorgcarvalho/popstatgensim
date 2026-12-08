@@ -1,8 +1,8 @@
 """Estimators and records in the quantity registry (integration design, section 3.7).
 
 **Estimators are heavy quantities.** ``estimator.greml``, ``estimator.he``, ``estimator.ldsc_h2``,
-``estimator.ldsc_rg`` and ``estimator.prscs`` are registered functions with ``cost="heavy"``
-(`quantities.registry`). Requested like any quantity, with the options as ``args``::
+``estimator.ldsc_rg``, ``estimator.prscs`` and ``estimator.gwas_neff`` are registered functions
+with ``cost="heavy"`` (`quantities.registry`). Requested like any quantity, with the options as ``args``::
 
     {"id": "greml", "quantity": "estimator.greml", "on": {"cohort": "sample"},
      "args": {"trait": "y", "grms": ["grm_snp"]}}
@@ -62,6 +62,14 @@ default, ``"parental"`` or ``"proband"``) chooses the PCs as ``greml(cohort, tra
 components="rdr", pc_set=...)`` does (`estimators._cohort`): the parental PCs come from the
 record's true parents, or from its imputation (kept by the store with the record, and imputed
 again if the record was given to the store from elsewhere).
+
+Effective sample sizes (N_eff, trio-equivalent units; `estimators._neff`). The rows of an RDR fit
+(``estimator.greml`` / ``estimator.he`` on one ``rdr`` record) carry the fit's N_eff block in
+``provenance["neff"]``: the fit gets the ``theta_perp`` of the record's probands (1 with true
+parents, the imputation's own otherwise). ``estimator.gwas_neff`` (``sumstats``) is one row per
+sumstats record, ``n_eff[dir](<trait>)`` (``n_eff[pop](<trait>)`` for a population GWAS), with the
+GWAS summary (`SumStats.neff_summary`) in ``provenance["neff"]``. simmgr re-keys either block into
+its ``simmgr.neff/1`` record; non-finite numbers are ``null``.
 
 Truth. For ``greml`` and ``he`` the truth is that of `estimators._cohort.cohort_truth`; for
 ``ldsc_h2`` it is the heritability ``Var(g) / Var(y)`` of the summary statistics' trait among the
@@ -406,7 +414,7 @@ class _Used:
 # -- estimators --------------------------------------------------------------------------------
 
 def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth, pc_set=None):
-    from ..estimators._cohort import cohort_truth, rdr_pc_set, rdr_pcs
+    from ..estimators._cohort import cohort_truth, rdr_pc_set, rdr_pcs, rdr_theta_perp
 
     if trait is None:
         raise ValueError("an estimator needs trait=<name>")
@@ -427,29 +435,33 @@ def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth, pc_se
     fit_rdr = comps == ["rdr"]
     pc_set = rdr_pc_set(pc_set, fit_rdr)
     X = coh.design(covariates, pcs=0 if fit_rdr else int(pcs))
-    P = None
-    if fit_rdr and pcs:
-        imputed = (None if pc_set == "proband" else
-                   used.store.imputation(used.refs[0], ctx.ids))
-        P = rdr_pcs(coh, int(pcs), pc_set, imputed)
+    P = theta = None
+    if fit_rdr:
+        # the imputation the record was built from (None: true parents); it gives the PCs of the
+        # parents and the theta_perp of the probands (the N_eff of the fit)
+        imputed = used.store.imputation(used.refs[0], ctx.ids)
+        theta = rdr_theta_perp(coh, imputed)
+        if pcs:
+            P = rdr_pcs(coh, int(pcs), pc_set, None if pc_set == "proband" else imputed)
     labels = [g.label for g in mats]
     if truth is None:
         truth = cohort_truth(coh, trait, tuple(dict.fromkeys(comps)), labels, used.partition)
     elif truth is False:
         truth = None
-    return coh, y, mats, X, truth, fit_rdr, P
+    return coh, y, mats, X, truth, fit_rdr, P, theta
 
 
-def _fit(method, fn, y, mats, X, truth, fit_rdr, P, options):
+def _fit(method, fn, y, mats, X, truth, fit_rdr, P, theta, options):
     """``fn`` (`estimators.greml` or `estimators.he`), or for an rdr record the RDR fit
     (`estimators.rdr`, the path of ``greml(cohort, trait, components="rdr")``); ``P`` is
-    ``(pcs, direct_pcs)`` or None."""
+    ``(pcs, direct_pcs)`` or None, ``theta`` the ``theta_perp`` of the probands (the N_eff of
+    the fit, `estimators._cohort.rdr_theta_perp`)."""
     if fit_rdr:
         from ..estimators.rdr import rdr
 
         pcs, direct = (None, None) if P is None else P
         return rdr(y, mats, method=method, pcs=pcs, direct_pcs=direct, covariates=X,
-                   truth=truth, **options)
+                   truth=truth, theta_perp=theta, **options)
     return fn(y, mats, covariates=X, truth=truth, **options)
 
 
@@ -473,11 +485,11 @@ def greml(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None,
     from ..estimators import greml as fit
 
     used = _Used(ctx)
-    coh, y, mats, X, truth, fit_rdr, P = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
+    coh, y, mats, X, truth, fit_rdr, P, theta = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
                                                          truth, pc_set)
     if used.partition is not None:
         options.setdefault("snp_counts", "n_sites")
-    res = _fit("reml", fit, y, mats, X, truth, fit_rdr, P, options)
+    res = _fit("reml", fit, y, mats, X, truth, fit_rdr, P, theta, options)
     return _finish(res, used, pc_set, trait=trait, n_cohort=int(coh.n))
 
 
@@ -490,9 +502,9 @@ def he(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, pc
     from ..estimators import he as fit
 
     used = _Used(ctx)
-    coh, y, mats, X, truth, fit_rdr, P = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
+    coh, y, mats, X, truth, fit_rdr, P, theta = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
                                                          truth, pc_set)
-    res = _fit("he", fit, y, mats, X, truth, fit_rdr, P, options)
+    res = _fit("he", fit, y, mats, X, truth, fit_rdr, P, theta, options)
     return _finish(res, used, pc_set, trait=trait, n_cohort=int(coh.n))
 
 
@@ -562,6 +574,42 @@ def prscs(ctx, args, *, sumstats=None, ld_blocks=None, seed=None, truth=None, **
     return _finish(res, used, trait=ss.trait, seed=int(seed))
 
 
+#: The headline N_eff column of each GWAS design and its row label: the realized direct effect
+#: (the population effect for a population GWAS), as the summary's ``median`` leads.
+_NEFF_LEAD = {"population": ("neff_pop", "pop"), "sib_difference": ("neff_dir", "dir"),
+              "trio": ("neff_dir", "dir")}
+
+
+@quantity("estimator.gwas_neff", needs=("values", "genotypes"), cost="heavy", rows=True,
+          records=("sumstats",))
+def gwas_neff(ctx, args, *, sumstats=None, truth=None):
+    """Effective sample size (N_eff, trio-equivalent units) of the ``sumstats`` record's GWAS.
+
+    One row, ``n_eff[dir](<trait>)`` (``n_eff[pop](<trait>)`` for a population GWAS): the median
+    over sites of the realized direct-effect N_eff, with no standard error. The whole summary of
+    the GWAS (medians and harmonic means of every column, the a-priori value, the
+    realized/predicted ratio and its QC flag) is in ``provenance["neff"]``, which simmgr re-keys
+    into its ``simmgr.neff/1`` record. Nothing is computed here: the numbers are the record's
+    own ``neff_summary`` (`cohort.gwas`), so the record must have been built with Falconer's
+    ``fam_impute.neff`` installed."""
+    from ..estimators.result import Estimate, EstimateResult, versions
+
+    used = _Used(ctx)
+    ss = used.one("sumstats", sumstats, "sumstats")
+    trait = getattr(ss, "direct", ss).trait                      # a trio record holds two SumStats
+    block = getattr(ss, "neff_summary", None)
+    if not block:
+        raise MissingDataError(
+            f"the sumstats record for {trait!r} carries no N_eff summary: it needs Falconer's "
+            "fam_impute.neff, and a record written before N_eff was added has none")
+    col, label = _NEFF_LEAD[block["design"]]
+    row = Estimate.of("n_eff", label, [trait] if trait else (), block["median"][col])
+    res = EstimateResult("gwas_neff", [row], diagnostics={"neff": block, "n_used": block["N"]},
+                         messages=[block["log"]], versions=versions(falconer=True),
+                         truth=None)
+    return _finish(res, used, trait=trait)
+
+
 # -- results -> rows ---------------------------------------------------------------------------
 
 def _num(x):
@@ -604,6 +652,10 @@ def estimate_rows(result, *, id: str, quantity: Mapping, on: Mapping | None = No
                 "records": diag.get("records", {}), "versions": dict(result.versions)}
         if diag.get("converged") is not None:
             prov["converged"] = bool(diag["converged"])
+        if isinstance(diag.get("neff"), Mapping):
+            from ..estimators._neff import json_safe
+
+            prov["neff"] = json_safe(diag["neff"])
         out.append(Measurement(
             id=id if component is not None else f"{id}:{row.name}",
             quantity=(dict(quantity) if component is not None

@@ -46,7 +46,7 @@ from ..core.errors import OptionalDependencyError
 from ._falconer import falconer
 
 __all__ = ["GWAS_COLUMNS", "PRED_QC_TOL", "TRUTH_THETA_PERP", "available", "gwas_columns",
-           "neff_module", "rdr_neff", "truth_theta_perp"]
+           "json_safe", "neff_module", "rdr_neff", "truth_theta_perp"]
 
 #: Per-site N_eff columns of a GWAS, by design (section 6 field names).
 GWAS_COLUMNS = {
@@ -81,6 +81,26 @@ def available() -> bool:
 def truth_theta_perp(n: int) -> np.ndarray:
     """``theta_perp`` of ``n`` probands with their true parents (the truth plug-in): all 1."""
     return np.full(int(n), TRUTH_THETA_PERP)
+
+
+def json_safe(x):
+    """``x`` as plain JSON values: every non-finite number (NaN, infinity) becomes None, numpy
+    scalars and arrays become Python numbers and lists, mappings and sequences are recursed.
+
+    The N_eff blocks that reach a record go through this, because a record is written as
+    canonical JSON, which has no NaN (for example the realized/predicted ratio of a population
+    GWAS, which has no a-priori value)."""
+    if isinstance(x, Mapping):
+        return {str(k): json_safe(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [json_safe(v) for v in x]
+    if isinstance(x, np.ndarray):
+        return json_safe(x.tolist())
+    if isinstance(x, np.generic):
+        return json_safe(x.item())
+    if isinstance(x, float):
+        return x if math.isfinite(x) else None
+    return x
 
 
 def _fmt(x) -> str:
@@ -121,8 +141,10 @@ def gwas_columns(design: str, *, se, freq, sigma2, var_y, n_used: int, family_si
         ``{column: (m, k) float64}`` and, per trait, a summary dict: ``design``, ``estimator``,
         ``unit`` (``"trio"``), ``r`` (0), ``N``, ``Theta`` (trio), ``pred`` (the a-priori N_eff
         by target), ``median`` and ``harmonic_mean`` (per column, over sites), ``n_sites``,
-        ``ratio`` (median realized over predicted direct N_eff), ``qc_flag`` (``ratio`` off 1 by
-        more than `PRED_QC_TOL`) and ``log`` (one line).
+        ``ratio`` (median realized over predicted direct N_eff; None for a population GWAS, which
+        has no a-priori value), ``qc_flag`` (``ratio`` off 1 by more than `PRED_QC_TOL`) and
+        ``log`` (one line). A summary holds plain JSON values: a number that is not finite is None
+        (`json_safe`).
     """
     nf = neff_module()
     se = np.asarray(se, dtype=np.float64)
@@ -175,11 +197,11 @@ def gwas_columns(design: str, *, se, freq, sigma2, var_y, n_used: int, family_si
             line += "; realized/predicted {:.3f}".format(ratio) if np.isfinite(ratio) else ""
             if flag:
                 line += " (QC: off by more than {:.0%})".format(PRED_QC_TOL)
-        summaries.append({
+        summaries.append(json_safe({
             "design": design, "estimator": estimator, "unit": "trio", "r": 0.0, "N": int(n_used),
             "Theta": theta, "pred": dict(pred), "median": med,
             "harmonic_mean": {c: s["harmonic_mean"] for c, s in stats.items()},
-            "n_sites": int(stats[lead]["n_snps"]), "ratio": ratio, "qc_flag": flag, "log": line})
+            "n_sites": int(stats[lead]["n_snps"]), "ratio": ratio, "qc_flag": flag, "log": line}))
     return cols, summaries
 
 

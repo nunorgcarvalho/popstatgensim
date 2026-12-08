@@ -436,8 +436,9 @@ def gwas(view, y, *, covariates=None, design: str = "population", family=None, m
     -------
     SumStats, or TrioSumStats for ``"trio"``; a list of them (one per column) when ``y`` is 2-D.
         ``beta``/``se`` are per allele ``"A"``; ``n`` is the number of individuals used and
-        ``freq`` the frequency of ``"A"`` among them. A `TrioSumStats` carries the N_eff columns;
-        for the other designs they are in `gwas_arrays`' result.
+        ``freq`` the frequency of ``"A"`` among them. A `TrioSumStats` carries the N_eff columns and
+        summary; the other designs' `SumStats` carry the summary (``neff_summary``) and their
+        columns are in `gwas_arrays`' result.
     """
     view = as_view(view)
     res = gwas_arrays(view, y, covariates=covariates, design=design, family=family,
@@ -469,5 +470,6 @@ def gwas(view, y, *, covariates=None, design: str = "population", family=None, m
             out.append(TrioSumStats(direct, parental, res["cov"][:, t].copy(), **cols,
                                     neff_summary=None if summaries is None else summaries[t]))
         else:
+            direct.neff_summary = None if summaries is None else summaries[t]
             out.append(direct)
     return out if multi else out[0]
