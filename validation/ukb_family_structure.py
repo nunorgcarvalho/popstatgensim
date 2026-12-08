@@ -1,7 +1,8 @@
 """Simulate UK Biobank-like cohorts and tabulate their family structure beside UK Biobank's.
 
 Each replicate builds a population with `cohort.ukb_like_population` (its own seed), recruits
-a cohort with the ``"ukb_like_families"`` design and tabulates it with
+a cohort with the recipe's design (version 2, ``"ukb_like_families_v2"``, by default;
+``--version 1``: ``"ukb_like_families"``) and tabulates it with
 `cohort.family_structure.family_structure` (KING classes from exact IBD). The table gives UK
 Biobank's counts (`UKB_FAMILY_COUNTS`, aggregates) and the simulated ones per 10,000
 participants (replicates pooled, with the replicate SD) and scaled to UK Biobank's 487,661.
@@ -64,7 +65,8 @@ def main():
     ap.add_argument("--seed", type=int, default=1, help="seed of the first replicate")
     ap.add_argument("--sites", type=int, default=2000, help="sites on the human-like map")
     ap.add_argument("--no-distant", action="store_true", help="skip the closest-relative check")
-    ap.add_argument("--version", type=int, default=1, help="recipe version (cohort.ukb_like)")
+    ap.add_argument("--version", type=int, default=2,
+                    help="recipe version (cohort.ukb_like; default 2, the current default)")
     ap.add_argument("--out", default="validation_out")
     a = ap.parse_args()
 

@@ -11,7 +11,8 @@ from popstatgensim.cohort.calibration import (UKB_FACTS, UKB_TARGETS, calibrate_
                                               cohort_stats, population_stats, target_table)
 from popstatgensim.cohort.family_structure import UKB_FAMILY_COUNTS
 from popstatgensim.cohort.sampling import _year_weights
-from popstatgensim.cohort.ukb_like import (UKB_LIKE, UKB_LIKE_V2, ukb_like_mating,
+from popstatgensim.cohort.ukb_like import (DEFAULT_VERSION, UKB_LIKE, UKB_LIKE_V2,
+                                           ukb_like_birth_years, ukb_like_mating,
                                            ukb_like_population, ukb_like_recipe)
 from popstatgensim.mating import presets as P
 from popstatgensim.mating.offspring import pmf_mean
@@ -63,16 +64,21 @@ def test_ukb_parents_q_and_pmf():
 
 # --- versions ------------------------------------------------------------------------------
 
-def test_version_1_is_unchanged_and_default():
-    assert ukb_like_recipe() is UKB_LIKE
+def test_version_2_is_the_default_and_version_1_stays_available():
+    assert DEFAULT_VERSION == 2
+    assert ukb_like_recipe() is UKB_LIKE_V2 and ukb_like_recipe(1) is UKB_LIKE
     assert UKB_LIKE["partners"] == "uk_1970" and UKB_LIKE["design"] == "ukb_like_families"
+    assert UKB_LIKE_V2["design"] == "ukb_like_families_v2"
     assert SamplingDesign.ukb_like_families() == SamplingDesign(
         name="ukb_like_families", birth_window=(1937, 1970), fraction=0.026, enrich=0.015,
         enrich_mates=0.32)
-    m = ukb_like_mating()
+    # the unversioned helpers give version 2; version 1's are unchanged
+    assert ukb_like_mating().partners.q == ukb_like_mating(version=2).partners.q
+    assert ukb_like_birth_years() == ukb_like_birth_years(version=2)
+    m = ukb_like_mating(version=1)
     assert m.partners.q == (1.0, 0.1630, 0.0323, 0.0095)
     with pytest.raises(ValueError):
-        ukb_like_mating(mpf_scale=0.5)
+        ukb_like_mating(version=1, mpf_scale=0.5)
     with pytest.raises(ValueError):
         ukb_like_recipe(9)
 

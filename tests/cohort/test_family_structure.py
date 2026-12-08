@@ -93,18 +93,19 @@ def test_compare_table_and_targets(cohort):
 
 
 def test_ukb_like_cohort_recipe():
+    """The default recipe is version 2."""
     from popstatgensim.cohort import SamplingDesign, ukb_like_cohort
-    from popstatgensim.cohort.ukb_like import UKB_LIKE
+    from popstatgensim.cohort.ukb_like import UKB_LIKE_V2
 
     sc = ukb_like_cohort(400, seed=3, genome=psg.GenomeMap.human_like(200), generations=7)
     c = sc.cohort
     pop = c.pop
-    assert sc.design == SamplingDesign.ukb_like_families()
+    assert sc.design == SamplingDesign.preset("ukb_like_families_v2")
     yob = np.floor(c.attr("birth_year"))
     assert yob.min() >= 1937 and yob.max() <= 1970
     # the window spans several generations (birth years drawn during the run)
     assert len(np.unique(c.attr("generation"))) >= 2
-    assert pop.individuals.generation_sizes[0] >= 400 / UKB_LIKE["yield"]
+    assert pop.individuals.generation_sizes[0] >= 400 / UKB_LIKE_V2["yield"]
     assert 0.5 * 400 < c.n < 2 * 400
     assert sc.enriched.any()
     fs = family_structure(c)
@@ -113,6 +114,33 @@ def test_ukb_like_cohort_recipe():
         ukb_like_cohort(400, pop=pop, generations=3)
     again = ukb_like_cohort(pop=pop)
     np.testing.assert_array_equal(again.cohort.idx, c.idx)
+    # an explicit version=2 is the default
+    explicit = ukb_like_cohort(400, seed=3, genome=psg.GenomeMap.human_like(200), generations=7,
+                               version=2)
+    np.testing.assert_array_equal(explicit.cohort.idx, c.idx)
+
+
+def test_ukb_like_cohort_version_1():
+    """Version 1 stays available: its design and population, and its output for a fixed seed
+    (cohort size, pair counts and a digest of members, birth years and generations, recorded
+    from the code before version 2 became the default)."""
+    import hashlib
+
+    from popstatgensim.cohort import SamplingDesign, ukb_like_cohort
+    from popstatgensim.cohort.ukb_like import UKB_LIKE
+
+    sc = ukb_like_cohort(400, seed=3, sampling_seed=5, genome=psg.GenomeMap.human_like(200),
+                         generations=7, version=1)
+    c = sc.cohort
+    assert sc.design == SamplingDesign.ukb_like_families()
+    assert c.pop.individuals.generation_sizes[0] >= 400 / UKB_LIKE["yield"]
+    fs = family_structure(c)
+    h = hashlib.sha256()
+    for a in (c.idx, c.attr("birth_year"), c.attr("generation")):
+        h.update(np.ascontiguousarray(np.asarray(a)).tobytes())
+    assert c.n == 385
+    assert dict(fs.pairs) == {"MZ": 0, "PO": 3, "FS": 17, "deg2": 3, "deg3": 48}
+    assert h.hexdigest()[:16] == "6e086823eebd0c1a"
 
 
 def test_compare_table_aligns_replicates_with_different_families():
