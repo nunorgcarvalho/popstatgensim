@@ -11,7 +11,11 @@ the share of participants whose closest relative (largest total IBD, in cM) shar
 the expected amount of a second cousin (226.5 cM; UKB 23.4%) or a third cousin (56.6 cM; UKB
 64.6%). These are reported, not fitted: the simulation's IBD comes only from its pedigree (about
 ten generations of unrelated founders), while UK Biobank's also comes from deeper shared
-ancestry and from regional recruitment, and FastSMC's totals for close relatives run low.
+ancestry and from regional recruitment, and FastSMC's totals for close relatives run low. A
+third threshold, 630 cM (KING's third-degree bound, kinship 0.0442, as total IBD on the 35.6 M
+map), is compared with KING's share of participants with a relative up to third degree (147,428
+of 487,661, 30.2%); Nait Saada et al.'s curve has fewer participants at 226.5 cM (23.4%) than
+KING has at 630 cM, so its totals for close relatives cannot be read as KING's.
 
 Run: ``PYTHONPATH=src python validation/ukb_family_structure.py --n-cohort 10000 --reps 4``
 (about 4 minutes and 10 GB per replicate at 10,000; ``--n-cohort 2000 --reps 1`` for a quick
@@ -30,9 +34,12 @@ import numpy as np
 #: Nait Saada et al. 2020, Fig. 3a: share of participants whose closest relative shares at
 #: least this many cM (expected sharing of second and third cousins, 2 G (1/2)^(2(k+1))).
 NAIT_SAADA_CLOSEST = {226.5: 0.234, 56.6: 0.646}
+#: KING's third-degree bound as total IBD (4 x 0.0442 x 3562 cM), and UK Biobank's share of
+#: participants with a KING relative up to third degree.
+KING_DEG3_CM, KING_DEG3_SHARE = 630.0, 147_428 / 487_661
 
 
-def closest_relative_shares(pop, idx, thresholds=tuple(NAIT_SAADA_CLOSEST), min_cm=2.0):
+def closest_relative_shares(pop, idx, thresholds=(KING_DEG3_CM, *NAIT_SAADA_CLOSEST), min_cm=2.0):
     """Share of ``idx`` whose largest total IBD (sum of haplotype segments of at least
     ``min_cm``, cM) with any other member reaches each threshold."""
     from popstatgensim.cohort.relatedness import ibd_segments_among
@@ -84,9 +91,9 @@ def main():
     lines = [f"# UK Biobank-like cohorts: {a.reps} replicate(s) of about {a.n_cohort:,}", "",
              table, ""]
     if not a.no_distant:
-        lines += ["| closest relative shares at least | UKB (Nait Saada 2020) | simulated |",
-                  "|---|---|---|"]
-        for t, u in NAIT_SAADA_CLOSEST.items():
+        lines += ["| closest relative shares at least | UKB | simulated |", "|---|---|---|"]
+        ref = {KING_DEG3_CM: KING_DEG3_SHARE, **NAIT_SAADA_CLOSEST}
+        for t, u in ref.items():
             v = [rec["closest_relative"][t] for rec in reps]
             lines.append(f"| {t} cM | {u:.1%} | {np.mean(v):.1%} |")
     md = "\n".join(lines)

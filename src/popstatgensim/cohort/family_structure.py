@@ -253,13 +253,12 @@ def family_structure(cohort, *, classify: str | None = None, base_generation: in
         How pairs get their class (module notes); default ``"king"`` when the population has a
         mosaic store (exact IBD), else ``"pedigree"``.
     base_generation : int, optional
-        Pedigree truth relative to this generation (`relatedness.pair_types`). Default: six
+        Pedigree truth relative to this generation (`relatedness.pair_types`). Default: five
         generations above the cohort's earliest, which holds every common ancestor of a pair up
         to fourth degree (the classes only need those) and keeps the kinship computation
         local in deep pedigrees (the true founders when that is before generation 0).
     """
-    from .relatedness import (ibd_segments_among, pair_ibd_summary, pair_types,
-                              related_pairs)
+    from .relatedness import ibd_segments_among, pair_ibd_summary, pair_types
 
     pop = cohort.pop
     idx = np.asarray(cohort.idx, dtype=np.int64)
@@ -272,17 +271,17 @@ def family_structure(cohort, *, classify: str | None = None, base_generation: in
         raise ValueError("classify='king' needs exact IBD (a mosaic store)")
     ped = pop.pedigree
     if base_generation is None and idx.size:
-        base_generation = int(np.asarray(pop.individuals.generation)[idx].min()) - 6
+        base_generation = int(np.asarray(pop.individuals.generation)[idx].min()) - 5
     if base_generation is not None and base_generation < 0:
         base_generation = None
 
     # pedigree relatives with kinship of at least half the third-degree bound (fourth degree
-    # and closer): the candidates of every class, truth and KING alike
-    pr = related_pairs(ped, idx, base_generation)
+    # and closer): the candidates of every class, truth and KING alike; filtered before
+    # pair_types, which is slow on the many distant relatives of a deep pedigree
+    phi = ped.kinship_matrix(idx, base_generation).tocoo()
+    keep = (phi.row < phi.col) & (phi.data >= KING_BOUNDS[3] / 2)
+    pr = np.column_stack([idx[phi.row[keep]], idx[phi.col[keep]]]).astype(np.int64)
     pt = pair_types(ped, pr[:, 0], pr[:, 1], base_generation=base_generation)
-    keep = pt["kinship"] >= KING_BOUNDS[3] / 2
-    pr = pr[keep]
-    pt = {k: v[keep] for k, v in pt.items()}
     truth = _pedigree_classes(pt)
     n_all = pop.individuals.n
     key = np.minimum(pr[:, 0], pr[:, 1]) * n_all + np.maximum(pr[:, 0], pr[:, 1])
