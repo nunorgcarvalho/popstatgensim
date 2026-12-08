@@ -26,13 +26,14 @@ individual of a generation); it runs `UKB_LIKE["generations"]` generations so th
 member has at least six generations of pedigree above it (relationships and exact IBD to
 third cousins).
 
-**Versions.** ``version=1`` (the default, `UKB_LIKE`) is the recipe above, unchanged.
-``version=2`` (`UKB_LIKE_V2`; fitted, not yet the default) replaces the 1970-cohort mating with the
-``"ukb_parents"`` era recipe (the parents of participants, born about 1900-1945: ONS completed
+**Versions.** ``version=2`` (the default, `UKB_LIKE_V2`) replaces the 1970-cohort mating of the
+recipe above with the ``"ukb_parents"`` era recipe (the parents of participants, born about 1900-1945: ONS completed
 family size of the mothers' cohorts and multi-partner fertility at 0.25 times the 1970
 cohort's, fitted to UK Biobank's second-degree pairs), and
 recruits with age-specific participation (UK Biobank's birth-year deciles) under the
-``"ukb_like_families_v2"`` design; see ``docs/architecture/ukb_like_cohort.md``.
+``"ukb_like_families_v2"`` design. ``version=1`` (`UKB_LIKE`, the recipe described above) stays
+available and unchanged. A version 3, on the ascertainment framework, is planned. See
+``docs/architecture/ukb_like_cohort.md``.
 """
 
 from __future__ import annotations
@@ -41,10 +42,12 @@ import math
 
 from .sampling import SampledCohort, SamplingDesign, sample_cohort
 
-__all__ = ["UKB_LIKE", "UKB_LIKE_V2", "UKB_LIKE_VERSIONS", "ukb_like_recipe", "ukb_like_mating",
-           "ukb_like_birth_years", "ukb_like_population", "ukb_like_cohort"]
+__all__ = ["UKB_LIKE", "UKB_LIKE_V2", "UKB_LIKE_VERSIONS", "DEFAULT_VERSION",
+           "ukb_like_recipe", "ukb_like_mating", "ukb_like_birth_years", "ukb_like_population",
+           "ukb_like_cohort"]
 
-#: The fitted recipe (the sampling design is ``DESIGNS["ukb_like_families"]``).
+#: Version 1, the first fitted recipe (the sampling design is ``DESIGNS["ukb_like_families"]``).
+#: Available as ``version=1``; no longer the default.
 UKB_LIKE: dict = {
     "partners": "uk_1970",
     "offspring": "uk_1970",
@@ -56,7 +59,7 @@ UKB_LIKE: dict = {
     "yield": 0.040,
 }
 
-#: Version 2 (fitted; not yet the default): the era's mating (``"ukb_parents"``: ONS family sizes of the
+#: Version 2 (fitted; the default): the era's mating (``"ukb_parents"``: ONS family sizes of the
 #: participants' mothers' cohorts; multi-partner fertility as the 1970 cohort's times
 #: ``mpf_scale``) and age-specific participation (design ``"ukb_like_families_v2"``).
 UKB_LIKE_V2: dict = {
@@ -74,8 +77,11 @@ UKB_LIKE_V2: dict = {
 #: The recipes by version.
 UKB_LIKE_VERSIONS: dict = {1: UKB_LIKE, 2: UKB_LIKE_V2}
 
+#: The version used when none is given.
+DEFAULT_VERSION: int = 2
 
-def ukb_like_recipe(version: int = 1) -> dict:
+
+def ukb_like_recipe(version: int = DEFAULT_VERSION) -> dict:
     """The recipe dict of ``version`` (`UKB_LIKE_VERSIONS`)."""
     if version not in UKB_LIKE_VERSIONS:
         raise ValueError(f"unknown UK Biobank-like recipe version {version!r}; "
@@ -83,7 +89,8 @@ def ukb_like_recipe(version: int = 1) -> dict:
     return UKB_LIKE_VERSIONS[version]
 
 
-def ukb_like_mating(assortment=None, *, version: int = 1, mpf_scale: float | None = None):
+def ukb_like_mating(assortment=None, *, version: int = DEFAULT_VERSION,
+                    mpf_scale: float | None = None):
     """The recipe's `Mating`. ``assortment`` replaces the age matching (keep ``"age"`` in its
     index, e.g. ``Assortment(r=0.9, on={"age": 1.0, "edu": 0.5})``, or the birth-year spread
     and couple ages change). ``mpf_scale`` (version 2 only) overrides the recipe's scale of
@@ -109,7 +116,7 @@ def ukb_like_mating(assortment=None, *, version: int = 1, mpf_scale: float | Non
                   offspring=Offspring.preset(rec["offspring"]), assortment=assortment)
 
 
-def ukb_like_birth_years(version: int = 1):
+def ukb_like_birth_years(version: int = DEFAULT_VERSION):
     """The recipe's `BirthYearModel` (drawn during the run)."""
     from ..population import BirthYearModel
 
@@ -118,7 +125,7 @@ def ukb_like_birth_years(version: int = 1):
 
 def ukb_like_population(n_cohort: int = 10_000, *, genome=None, seed: int | None = None,
                         traits=None, generations: int | None = None, mating=None,
-                        run: bool = True, version: int = 1, **kwargs):
+                        run: bool = True, version: int = DEFAULT_VERSION, **kwargs):
     """A `Population` sized and set up for a UK Biobank-like cohort of about ``n_cohort``.
 
     Parameters
@@ -132,13 +139,14 @@ def ukb_like_population(n_cohort: int = 10_000, *, genome=None, seed: int | None
     seed, traits : optional
         Passed to `Population`.
     generations : int, optional
-        Default `UKB_LIKE["generations"]`.
+        Default the recipe's ``"generations"``.
     mating : Mating, optional
-        Default `ukb_like_mating()`.
+        Default `ukb_like_mating(version=version)`.
     run : bool
         Run the generations (default); False returns the founders only.
     version : int
-        Recipe version (`UKB_LIKE_VERSIONS`; default 1, `UKB_LIKE`).
+        Recipe version (`UKB_LIKE_VERSIONS`): 2 (the default, `DEFAULT_VERSION`, `UKB_LIKE_V2`)
+        or 1 (`UKB_LIKE`).
     **kwargs
         Passed to `Population` (``storage``, ``keep_genotypes``, ...).
     """
@@ -157,11 +165,11 @@ def ukb_like_population(n_cohort: int = 10_000, *, genome=None, seed: int | None
 
 
 def ukb_like_cohort(n_cohort: int = 10_000, *, pop=None, seed: int | None = None,
-                    sampling_seed: int | None = None, version: int = 1,
+                    sampling_seed: int | None = None, version: int = DEFAULT_VERSION,
                     **kwargs) -> SampledCohort:
     """Simulate a population (`ukb_like_population`, unless ``pop`` is given) and recruit a UK
-    Biobank-like cohort from it with the recipe's design (version 1: ``"ukb_like_families"``;
-    version 2: ``"ukb_like_families_v2"``).
+    Biobank-like cohort from it with the recipe's design (version 2, the default: ``"ukb_like_families_v2"``;
+    version 1: ``"ukb_like_families"``).
 
     ``kwargs`` go to `ukb_like_population`. Tabulate the result with
     ``family_structure(result.cohort)`` and compare with ``.compare()``. A ``pop`` given here

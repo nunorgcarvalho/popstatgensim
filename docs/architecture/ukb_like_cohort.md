@@ -18,16 +18,31 @@ print(fs.compare())                        # beside UK Biobank, per 10,000 and a
 `ukb_like_population`, which builds the `Population` (pass `traits=` for phenotypes,
 `genome=` for the map; default `GenomeMap.human_like(10_000)`). To recruit from a population
 you built yourself with the same recipe, use `ukb_like_cohort(pop=pop)` or
-`sample_cohort(pop, "ukb_like_families")`. The population's size is
-`n / UKB_LIKE["yield"]` per generation (yield 0.040; cohorts come out about 1-2% under `n`).
-Cost at 20,000: about 2.5 minutes and 24 GB on one core (11 generations of 500,000; peak RSS
-of `validation/ukb_family_structure.py` with 4 replicates); at 60,000, 11 minutes and 39 GB.
+`sample_cohort(pop, "ukb_like_families_v2")`. The population's size is
+`n / yield` per generation (`UKB_LIKE_V2["yield"]` = 0.0365; cohorts come out about 1-2% under
+`n`). Cost of version 2 at 20,000: about 5.7 minutes and 15.5 GB on one core (10 generations of
+548,000), and 17.5 minutes and 46 GB at 60,000 (measured with `/usr/bin/time -v` on an Intel
+Xeon E5-2683 v4 at 2.1 GHz; a newer core is faster, about 3 minutes at 20,000 on a Xeon
+Platinum 8468, and timings on a shared node vary by tens of percent). Version 1 at 20,000: 4.7
+minutes and 14.1 GB on the same core. The run-time birth-year draw, which was about a fifth of
+a 20,000 run, is now about 4% of it (about 9 s against 37 s per run; its output is bit
+identical).
 
-**Versions.** `ukb_like_cohort(..., version=1)` (the default) is the recipe this page
-describes first, unchanged. `version=2` refits it for the era of the participants' parents
-(mating from ONS family sizes and a lower multi-partner fertility) and recruits with UK
-Biobank's age-specific participation; see [Version 2](#version-2-the-parents-era-and-age-specific-participation).
-Both are fitted with the shared calibration framework, `cohort/calibration.py`.
+**Versions.** The default is **version 2** (`ukb_like_cohort(..., version=2)`, `DEFAULT_VERSION`):
+the recipe refitted for the era of the participants' parents (mating from ONS family sizes and
+a lower multi-partner fertility) and UK Biobank's age-specific participation; see
+[Version 2](#version-2-the-parents-era-and-age-specific-participation). **Version 1** is the
+first recipe, kept unchanged: ask for it with `ukb_like_cohort(..., version=1)` (also
+`ukb_like_population(..., version=1)`, `ukb_like_mating(version=1)`); it uses the mating
+presets `"uk_1970"` and the sampling design `"ukb_like_families"`, whose names and values are
+unchanged (`sample_cohort(pop, "ukb_like_families")`), and a fixed seed reproduces its previous
+output exactly (`tests/cohort/test_family_structure.py`). Until 2026-12-08 version 1 was the
+default; code that relied on that now passes `version=1`. Its description and results are in
+the sections headed "Version 1" below. Both are fitted with the shared calibration framework,
+`cohort/calibration.py`.
+
+A **version 3**, built on the ascertainment framework (thesisMgr `notes/ascertainment_design.md`),
+is planned; it is not designed or built here.
 
 Rates per participant do not depend on the cohort's size (they depend on the fraction of the
 eligible population recruited, which the preset fixes), so a cohort of any size has UK
@@ -44,7 +59,7 @@ families by the IRI pipeline (thesisMgr `notes/ukb_family_structure_counts.md`).
 lower bound; ancestry not restricted, matching the pair total of 106,923, which is the full
 file less withdrawals).
 
-## The recipe and what sets each count
+## Version 1: the recipe and what sets each count
 
 | piece | setting | what it sets |
 |---|---|---|
@@ -82,7 +97,7 @@ What drove the design:
   (`couple_sd=3`, spouse age SD 7.7) fits as well (fraction 0.026, siblings 0.016,
   parent-offspring 0.007, mates 0.42); the recipe keeps the one with realistic spouse ages.
 
-## Result
+## Version 1: result
 
 Four replicates of 20,000 (seeds 101-104) and one of 60,000 (seed 201), none used in the fit;
 per 10,000 participants (replicate SD), and the 60,000 cohort scaled to UK Biobank's size:
@@ -105,10 +120,10 @@ per 10,000 participants (replicate SD), and the 60,000 cohort scaled to UK Bioba
 | RDR offspring | 946.0 | 968.8 +- 6.2 | 959.4 | 46,131 | 46,788 |
 | offspring + parents | 1058.0 | 1078.8 +- 9.9 | 1076.5 | 51,596 | 52,499 |
 
-Reproduce with `PYTHONPATH=src python validation/ukb_family_structure.py --n-cohort 20000
---reps 4 --seed 101` (the table and closest-relative shares go to `--out`).
+Reproduce with `PYTHONPATH=src python validation/ukb_family_structure.py --version 1
+--n-cohort 20000 --reps 4 --seed 101` (the table and closest-relative shares go to `--out`).
 
-## What does not match, and why
+## Version 1: what does not match, and why
 
 * **Second vs third degree.** Pooled, they match (0.98-1.00). Split, deg2 is 1.45x and deg3
   0.91x UK Biobank's. Of the simulated deg2 pairs, about 57% are half siblings and 39%
@@ -146,7 +161,7 @@ Reproduce with `PYTHONPATH=src python validation/ukb_family_structure.py --n-coh
 
 ## Version 2: the parents' era and age-specific participation
 
-`ukb_like_cohort(n, version=2)`; recipe `UKB_LIKE_V2`, mating presets `"ukb_parents"`,
+The default (since 2026-12-08): `ukb_like_cohort(n)`, or `version=2`; recipe `UKB_LIKE_V2`, mating presets `"ukb_parents"`,
 design `"ukb_like_families_v2"`. Version 1 overstates second-degree pairs by 1.45x, and 57% of
 them are half siblings: its partner and offspring presets describe people born in 1970, while
 the half siblings and cousins of UK Biobank participants come from parents born about
@@ -255,9 +270,11 @@ deciles (1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1963) match UK Biobank'
 Of the KING second-degree pairs, about 25% are half siblings and 70% avuncular (version 1: 57%
 and 39%).
 
-Cost: about 2.7 minutes and 27 GB per 20,000 on one core (10 generations of 548,000), and 9
-minutes and 43 GB at 60,000. Reproduce with `PYTHONPATH=src python
-validation/ukb_family_structure.py --version 2 --n-cohort 20000 --reps 4 --seed 101`.
+Cost: see the top of this page (version 2 at 20,000: about 5.7 minutes and 15.5 GB on one
+older core; 17.5 minutes and 46 GB at 60,000; the 2.7 minutes and 27 GB first recorded for
+this table were per replicate in the validation script, before the birth-year draw was made
+faster, on a faster node). Reproduce with `PYTHONPATH=src python
+validation/ukb_family_structure.py --n-cohort 20000 --reps 4 --seed 101` (`--version 2` is the default).
 
 (An earlier version of `compare_table` misaligned rows when replicates had different family
 keys, such as a two-parent family of three in one replicate only; rows now align by name.
