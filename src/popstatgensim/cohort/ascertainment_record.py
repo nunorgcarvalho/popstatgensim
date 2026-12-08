@@ -35,7 +35,7 @@ from typing import Any
 
 import numpy as np
 
-from .ascertainment import Ascertainment, AscertainmentResult, _relation_hits
+from .ascertainment import CROSS, Ascertainment, AscertainmentResult, _relation_hits
 
 __all__ = ["AscertainmentRecord", "SCHEMA_VERSION"]
 
@@ -52,9 +52,13 @@ def _json_safe(x):
 
 
 def _term_kinds(stage_dict: dict) -> list:
-    """The kind of each term, then each shared effect as ``shared:<grouping>``."""
+    """The kind of each term, then each shared effect as ``shared:<grouping>`` (two crossed
+    groupings: ``shared:<g1>×<g2>``)."""
+    def label(by):
+        return by if isinstance(by, str) else CROSS.join(by)
+
     return ([t.get("kind") for t in stage_dict.get("terms") or ()]
-            + [f"shared:{e.get('by')}" for e in stage_dict.get("shared") or ()])
+            + [f"shared:{label(e.get('by'))}" for e in stage_dict.get("shared") or ()])
 
 
 @dataclass(eq=False)

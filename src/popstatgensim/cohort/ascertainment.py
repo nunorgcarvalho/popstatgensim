@@ -459,6 +459,8 @@ class Spread(Spec):
 #: Groupings a shared effect can be by, besides any integer-coded attribute of the individuals.
 GROUPINGS = ("couple", "sibship", "nuclear_family", "community", "deme", "kinship")
 _GROUPINGS_NOT_YET = ("household",)
+#: Joins the groupings of a crossed shared effect in its label (``nuclear_family×community``).
+CROSS = "\u00d7"
 
 
 class Shared(Term, kind="shared"):
@@ -482,17 +484,29 @@ class Shared(Term, kind="shared"):
     k = k' = ... in general, ``shared / sqrt(k_i k_j)``). A person in none (no union, unknown
     parents, a missing attribute) gets a group of their own.
 
+    **Two groupings at once.** ``by: [g1, g2]`` (any two of the groupings but ``kinship``, e.g.
+    ``[nuclear_family, community]``) crosses them: a group is a pair of a ``g1`` group and a
+    ``g2`` group, so two people share a value only when they share both (relatives share a
+    family value only while they live in the same community). A person's groups are every pair of
+    one of their ``g1`` groups and one of their ``g2`` groups (a group of their own standing in
+    for a grouping they have none of), and the sum over the square root of their number applies
+    as above. The effect's label is ``g1×g2`` (in the default name, the record and the card); the
+    order of the two is part of the effect, so ``[community, nuclear_family]`` draws other
+    values. A spread on a group-level variable names the grouping whose table it reads
+    (``community.cohesion``), as for one grouping, so it is never implied by ``by``.
+
     **Random numbers.** A group's value is a function of the seed, the design's stream, the
     effect's ``name`` and the group's id (a deme, an attribute value, the two parents of a couple
-    or sibship, a person) only: never of array positions or of which people are at risk. Adding
-    a term or a stage leaves every other draw unchanged, and two effects with the same ``name``
-    (in different stages; they must then be by the same grouping) share their values, which is
-    how one family's tendency to join enters several stages. ``name`` defaults to
-    ``"<stage>.<by>"``.
+    or sibship, a person; for two groupings, the pair of the two ids) only: never of array
+    positions or of which people are at risk. Adding a term or a stage leaves every other draw
+    unchanged, and two effects with the same ``name`` (in different stages; they must then be by
+    the same grouping) share their values, which is how one family's tendency to join enters
+    several stages. ``name`` defaults to
+    ``"<stage>.<label>"``.
     """
 
     on: str = "shared"
-    by: str
+    by: str | tuple[str, ...]
     sd: float | Spread | None = None
     variance: float | None = None
     base_generation: int | None = None
@@ -503,11 +517,26 @@ class Shared(Term, kind="shared"):
         return super(Term, cls).from_dict(_yaml_on(data), _loc=_loc)
 
     def validate(self) -> None:
-        if self.by in _GROUPINGS_NOT_YET:
-            raise ValueError(f"grouping {self.by!r} is not supported yet; available: "
-                             f"{GROUPINGS} or an integer-coded attribute")
-        if not self.by:
+        by = _names(self.by)
+        if len(by) == 1:   # a one-element list is the grouping itself (same name and digest)
+            _set(self, "by", by[0])
+        elif len(by) > 2:
+            raise ValueError(f"a shared effect is by one grouping or a pair, got {list(by)}")
+        if not by or not all(by):
             raise ValueError("a shared effect needs by=")
+        for b in by:
+            if b in _GROUPINGS_NOT_YET:
+                raise ValueError(f"grouping {b!r} is not supported yet; available: "
+                                 f"{GROUPINGS} or an integer-coded attribute")
+        if len(by) == 2:
+            if "kinship" in by:
+                raise ValueError("kinship is not a grouping into groups; it cannot be crossed "
+                                 f"with another (by: {list(by)})")
+            if by[0] == by[1] or set(by) == {"community", "deme"}:
+                raise ValueError(f"the two groupings of a shared effect must differ, got "
+                                 f"{list(by)}")
+            if any(CROSS in b for b in by):
+                raise ValueError(f"a grouping's name cannot contain {CROSS!r}")
         if (self.sd is None) == (self.variance is None):
             raise ValueError("a shared effect takes sd or variance")
         if self.variance is not None and self.variance < 0:
@@ -517,9 +546,19 @@ class Shared(Term, kind="shared"):
         if self.by != "kinship" and (self.base_generation is not None or not self.inbreeding):
             raise ValueError("base_generation and inbreeding are options of by: kinship")
 
+    @property
+    def groupings(self) -> tuple[str, ...]:
+        """The grouping, or the two crossed groupings, in the order written."""
+        return _names(self.by)
+
+    @property
+    def label(self) -> str:
+        """``by`` as written in names, the record and the card: ``g`` or ``g1×g2``."""
+        return CROSS.join(self.groupings)
+
     def key(self, stage: str) -> str:
         """The name that keys this effect's random numbers."""
-        return self.name if self.name else f"{stage}.{self.by}"
+        return self.name if self.name else f"{stage}.{self.label}"
 
     def spread(self, ctx) -> np.ndarray | float:
         if self.variance is not None:
@@ -528,7 +567,7 @@ class Shared(Term, kind="shared"):
             s = np.asarray(self.sd.value(ctx), dtype=float)
             bad = ~(s >= 0)
             if bad.any():
-                raise ValueError(f"the sd of shared effect {self.by!r} is negative or undefined "
+                raise ValueError(f"the sd of shared effect {self.label!r} is negative or undefined "
                                  f"for {int(bad.sum())} people at risk")
             return s
         return self.sd
@@ -1001,12 +1040,7 @@ class _Units:
 
     def __init__(self, pop, idx: np.ndarray, by: str):
         k = idx.size
-        pos, ids = _memberships(pop, idx, by)
-        alone = np.setdiff1d(np.arange(k), pos)
-        if alone.size:
-            pos = np.concatenate([pos, alone])
-            ids = np.vstack([ids, np.column_stack([np.full(alone.size, _PERSON), idx[alone],
-                                                   np.zeros(alone.size, dtype=np.int64)])])
+        pos, ids = _memberships_or_alone(pop, idx, by)
         if pos.size:
             self.ids, inv = np.unique(ids, axis=0, return_inverse=True)
             self.inv = np.asarray(inv).reshape(-1)
@@ -1068,6 +1102,35 @@ def _memberships(pop, idx, by: str) -> tuple[np.ndarray, np.ndarray]:
     return pos, ids
 
 
+def _memberships_or_alone(pop, idx, by: str) -> tuple[np.ndarray, np.ndarray]:
+    """`_memberships`, with a group of their own (``_PERSON``) for everyone in no group."""
+    pos, ids = _memberships(pop, idx, by)
+    alone = np.setdiff1d(np.arange(idx.size), pos)
+    if alone.size:
+        pos = np.concatenate([pos, alone])
+        ids = np.vstack([ids, np.column_stack([np.full(alone.size, _PERSON), idx[alone],
+                                               np.zeros(alone.size, dtype=np.int64)])])
+    return pos, ids
+
+
+def _crossed_memberships(pop, idx, by: tuple[str, str]) -> tuple[np.ndarray, np.ndarray]:
+    """(positions into idx, (m, 6) int64 group ids) of every person's crossed groups: each pair
+    of one of their groups of ``by[0]`` and one of ``by[1]`` (a group of their own standing in
+    for a grouping they have none of), the two ids side by side."""
+    k = idx.size
+    p1, i1 = _memberships_or_alone(pop, idx, by[0])
+    p2, i2 = _memberships_or_alone(pop, idx, by[1])
+    o1, o2 = np.argsort(p1, kind="stable"), np.argsort(p2, kind="stable")
+    p1, i1, p2, i2 = p1[o1], i1[o1], p2[o2], i2[o2]
+    c2 = np.bincount(p2, minlength=k)
+    start2 = np.cumsum(c2) - c2
+    rep = c2[p1]                       # each g1 row meets every g2 row of the same person
+    off = np.arange(rep.sum()) - np.repeat(np.cumsum(rep) - rep, rep)
+    pos = np.repeat(p1, rep)
+    ids = np.hstack([np.repeat(i1, rep, axis=0), i2[np.repeat(start2[p1], rep) + off]])
+    return pos, ids
+
+
 class _SharedDraws:
     """The shared effects of one run, keyed by (seed, stream, effect name, group id)."""
 
@@ -1082,8 +1145,12 @@ class _SharedDraws:
                 self._kin[name] = _kinship_liability(self.pop, root, effect.base_generation,
                                                      effect.inbreeding)
             return self._kin[name][idx]
-        pos, ids = _memberships(self.pop, idx, effect.by)
-        z = _keyed_normal(root, ids[:, 0], ids[:, 1], ids[:, 2])
+        by = effect.groupings
+        if len(by) == 2:   # everyone is in at least one crossed group
+            pos, ids = _crossed_memberships(self.pop, idx, by)
+        else:
+            pos, ids = _memberships(self.pop, idx, by[0])
+        z = _keyed_normal(root, *ids.T)
         k = idx.size
         tot = np.bincount(pos, weights=z, minlength=k)
         cnt = np.bincount(pos, minlength=k)
