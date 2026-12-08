@@ -96,6 +96,7 @@ ascertainment:
         - {by: sibship, sd: 0.5}
         - {by: nuclear_family, sd: {base: 0.3, on: community.cohesion, slope: 0.8}}
         - {by: community, sd: 0.4}
+        - {by: [nuclear_family, community], sd: 0.7}   # families take part together where they live together
         - {by: kinship, variance: 0.10, name: liability}
     - name: second_wave
       at_risk: {stage: reach, not_in: take_part}
@@ -106,9 +107,9 @@ ascertainment:
 
 | piece | forms | notes |
 |---|---|---|
-| `by` | `couple` (the partners of a union), `sibship` (children of the same two parents), `nuclear_family` (a couple and their children), `community` or `deme`, `kinship`, or the name of an integer-coded attribute | `household` is not supported yet |
-| spread | `sd: <number>`, `variance: <number>`, or `sd: {base, on, slope}` / `sd: {base, on, levels}` | a spread is evaluated per person, on the person's own value of `on`: a variable of the person, or `<grouping>.<variable>` from `groups`. A spread negative or undefined for someone at risk is refused |
-| `name` | keys the effect's random numbers; default `<stage>.<by>` | two effects with one name (in different stages, by the same grouping) share their values |
+| `by` | `couple` (the partners of a union), `sibship` (children of the same two parents), `nuclear_family` (a couple and their children), `community` or `deme`, `kinship`, or the name of an integer-coded attribute; or two of these at once, `[g1, g2]` (not `kinship`) | `household` is not supported yet. Two groupings: see Two groupings at once |
+| spread | `sd: <number>`, `variance: <number>`, or `sd: {base, on, slope}` / `sd: {base, on, levels}` | a spread is evaluated per person, on the person's own value of `on`: a variable of the person, or `<grouping>.<variable>` from `groups`, which names the grouping whose table it reads (also under two groupings, where it is never implied by `by`). A spread negative or undefined for someone at risk is refused |
+| `name` | keys the effect's random numbers; default `<stage>.<by>` (two groupings: `<stage>.<g1>×<g2>`) | two effects with one name (in different stages, by the same grouping) share their values |
 | `base_generation`, `inbreeding` | options of `by: kinship` | as in `Pedigree.kinship`; `inbreeding: false` skips computing the parents' inbreeding |
 | `groups` | grouping (`community`, `deme` or an integer-coded attribute) -> variable -> level -> value | read by terms and spreads as `<grouping>.<variable>`, and by `base: {by, table: <variable>}`. Part of the design, so of its digest. A person whose level is not in a table gets an undefined value, which is refused |
 
@@ -132,6 +133,22 @@ design that wants a family effect alongside referral uses two stages: a family-e
 the logit link and a `noisy_or` referral stage after it (or a referral term with `log_odds` in
 the logit stage).
 
+**Two groupings at once.** `by: [g1, g2]` crosses two groupings: a group is a pair of one `g1`
+group and one `g2` group, so two people share a value only when they share both. Under
+`[nuclear_family, community]` a parent and child share their family's value only while they live
+in the same community: the effect raises the chance that relatives take part together where they
+live together, and so the share of sampled relative pairs at one community, which a family
+effect alone does not move (it raises the chance that both are in wherever they live). A person's
+crossed groups are every pair of one of their `g1` groups and one of their `g2` groups, with a
+group of their own standing in for a grouping they have none of, and the sum over the square root
+of their number applies as above. With one community per person, two relatives in the same
+community are correlated exactly as under `nuclear_family` alone, and two in different
+communities are uncorrelated. Any two groupings but `kinship` can be crossed, and they must
+differ (`community` and `deme` are one grouping). The order is part of the effect:
+`[community, nuclear_family]` is another effect, with other values. The label `g1×g2` names the
+effect (`<stage>.nuclear_family×community` by default) and appears in the record and the card. A
+one-element list is the grouping itself, with the same values and digest.
+
 **Kinship.** `by: kinship` is simulated down the pedigree like a polygenic value: founders (unknown
 parents, or at or before `base_generation`) draw a standard normal; a child takes the mean of its
 parents' values plus a Mendelian deviation of variance `(1 - (F_mother + F_father)/2) / 2`. The
@@ -140,11 +157,12 @@ The cost is one pass over the population plus the parents' inbreeding.
 
 **Random numbers.** A group's value is a function of the seed, the design's stream, the effect's
 name and the group's id only: a deme, an attribute value, the two parents of a couple, sibship or
-family, or the person. It does not depend on array positions or on who is at risk, so adding a
+family, or the person; under two groupings, the pair of the two ids. It does not depend on array positions or on who is at risk, so adding a
 term or a stage leaves every other draw unchanged, and a cohort's people keep their values
 (`Cohort.ascertain`). `shared_effects(pop, design, seed=...)` returns the standardized values of
 every effect of a design for everyone, as the engine draws them. The record and the card list a
-stage's shared effects as `shared:<grouping>` next to its terms.
+stage's shared effects as `shared:<grouping>` (two groupings: `shared:nuclear_family×community`)
+next to its terms.
 
 ## Random numbers: one per person and stage
 

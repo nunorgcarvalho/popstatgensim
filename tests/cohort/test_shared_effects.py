@@ -352,3 +352,226 @@ def test_record_reports_intercepts_of_a_named_group_table(pop):
         {"name": "reach", "base": {"by": "region", "table": "share"}}]})
     r = ascertain(pop, d, seed=2)
     assert set(r.solved["reach"]["intercept"]) == {"0", "1", "2", "3"}
+
+
+# --- two groupings at once ---------------------------------------------------------------------
+
+N_DEMES = 4
+CROSS = "nuclear_family×community"
+
+
+@pytest.fixture(scope="module")
+def demes_pop():
+    """A UK Biobank-like population in four communities (islands; a quarter of adults mate
+    outside their birth community, so some parents and children live apart)."""
+    import math
+
+    from popstatgensim.cohort.ukb_like import ukb_like_recipe
+    from popstatgensim.population import Structure
+
+    n = int(math.ceil(100 / ukb_like_recipe(2)["yield"]))
+    n += n % 2
+    s = Structure.islands(N_DEMES, n=n // N_DEMES, m=0.3)
+    return ukb_like_population(100, genome=psg.GenomeMap.human_like(50), seed=31, version=2,
+                               generations=5, structure=s,
+                               deme_map=np.full((1, N_DEMES), 1 / N_DEMES))
+
+
+def _child_mother(pop):
+    mo = np.asarray(pop.individuals.mother)
+    kids = np.flatnonzero(mo >= 0)
+    dm = np.asarray(pop.individuals.deme)
+    return kids, mo[kids], dm[kids] == dm[mo[kids]]
+
+
+def test_crossed_effect_in_the_language():
+    d = Ascertainment.from_yaml("""
+ascertainment:
+  groups: {community: {cohesion: {0: 0.2, 1: 1.5}}}
+  stages:
+    - name: take_part
+      base: {rate: 0.05}
+      shared:
+        - {by: [nuclear_family, community], sd: {base: 0.3, on: community.cohesion, slope: 0.8}}
+        - {by: [couple, region], variance: 0.5}
+        - {by: [sibship], sd: 1.0}
+""")
+    a, b, c = d.stage("take_part").shared
+    assert a.by == ("nuclear_family", "community") and a.label == CROSS
+    assert a.key("take_part") == f"take_part.{CROSS}"
+    assert b.groupings == ("couple", "region")
+    assert c.by == "sibship"   # a one-element list is the grouping itself
+    again = Ascertainment.from_dict(d.to_dict())
+    assert again == d and again.digest() == d.digest()
+    assert d.to_dict()["stages"][0]["shared"][0]["by"] == ["nuclear_family", "community"]
+    single = Ascertainment.from_dict({"stages": [{"name": "s", "base": {"rate": 0.1},
+                                                  "shared": [{"by": "sibship", "sd": 1.0}]}]})
+    listed = Ascertainment.from_dict({"stages": [{"name": "s", "base": {"rate": 0.1},
+                                                  "shared": [{"by": ["sibship"], "sd": 1.0}]}]})
+    assert listed.digest() == single.digest()
+    swapped = Ascertainment.from_dict({**d.to_dict(), "stages": [{
+        **d.to_dict()["stages"][0], "shared": [{"by": ["community", "nuclear_family"],
+                                                "sd": 1.0}]}]})
+    assert swapped.digest() != d.digest()
+
+
+@pytest.mark.parametrize("by, match", [
+    (["kinship", "community"], "cannot be crossed"),
+    (["community", "community"], "must differ"),
+    (["community", "deme"], "must differ"),
+    (["couple", "sibship", "community"], "one grouping or a pair"),
+    (["household", "community"], "not supported yet"),
+    ([], "needs by="),
+])
+def test_crossed_effect_refusals(by, match):
+    with pytest.raises(SpecError, match=match):
+        Stage.from_dict({"name": "s", "base": {"rate": 0.1},
+                         "shared": [{"by": by, "sd": 1.0}]})
+
+
+def test_crossed_effect_refuses_kinship_options_and_mismatched_names():
+    with pytest.raises(SpecError, match="options of by: kinship"):
+        Stage.from_dict({"name": "s", "base": {"rate": 0.1}, "shared": [
+            {"by": ["couple", "community"], "sd": 1.0, "base_generation": 2}]})
+    with pytest.raises(SpecError, match="differ in grouping"):
+        _design([{"by": ["nuclear_family", "community"], "sd": 1.0, "name": "family"}], extra=[
+            {"name": "later", "base": {"rate": 0.1},
+             "shared": [{"by": "nuclear_family", "sd": 1.0, "name": "family"}]}])
+    # one name in two stages with the same pair shares its values
+    _design([{"by": ["nuclear_family", "community"], "sd": 1.0, "name": "family"}], extra=[
+        {"name": "later", "base": {"rate": 0.1},
+         "shared": [{"by": ["nuclear_family", "community"], "sd": 2.0, "name": "family"}]}])
+
+
+def test_relatives_share_values_only_within_a_community(demes_pop):
+    """Parent and child in different communities are uncorrelated; in the same community they
+    are correlated as under nuclear_family alone (one community per person, so each crossed
+    group stands for one family)."""
+    kids, mothers, same = _child_mother(demes_pop)
+    assert same.sum() > 2000 and (~same).sum() > 2000
+    zc, zn = [], []
+    for s in range(1, 41):
+        e = shared_effects(demes_pop, _design([{"by": ["nuclear_family", "community"], "sd": 1.0},
+                                               {"by": "nuclear_family", "sd": 1.0}]), seed=s)
+        zc.append(e[f"take_part.{CROSS}"])
+        zn.append(e["take_part.nuclear_family"])
+    zc, zn = np.stack(zc), np.stack(zn)
+    assert abs(zc.mean()) < 0.02 and abs(zc.std() - 1) < 0.02   # every person's spread is 1
+    rc = (zc[:, kids] * zc[:, mothers]).mean(axis=0)
+    rn = (zn[:, kids] * zn[:, mothers]).mean(axis=0)
+    assert abs(rc[~same].mean()) < 0.02
+    assert rn[same].mean() > 0.4
+    assert abs(rc[same].mean() - rn[same].mean()) < 0.03
+    # full siblings are born in one community, so they share the crossed value of their family
+    # of origin exactly when neither has a family of their own
+    um, uf = np.asarray(demes_pop.unions.mother), np.asarray(demes_pop.unions.father)
+    n_fam = np.bincount(np.concatenate([um, uf]), minlength=demes_pop.individuals.n)
+    u = np.asarray(demes_pop.individuals.union)
+    lone = np.flatnonzero((u >= 0) & (n_fam == 0))
+    order = np.argsort(u[lone], kind="stable")
+    a, b = lone[order][:-1], lone[order][1:]
+    sib = u[a] == u[b]
+    assert sib.sum() > 100
+    np.testing.assert_array_equal(zc[:, a[sib]], zc[:, b[sib]])
+
+
+def test_crossed_values_are_keyed_by_the_pair_of_ids(demes_pop):
+    """A child with no family of their own has one crossed group, (parents, community): their
+    value is the keyed normal of that pair of ids. Adding effects or stages, or changing the
+    universe, leaves it unchanged."""
+    from popstatgensim.cohort.ascertainment import _LEVEL, _PAIR, _keyed_normal, _root
+
+    ind = demes_pop.individuals
+    one = _design([{"by": ["nuclear_family", "community"], "sd": 1.0}])
+    more = _design([{"by": "couple", "sd": 1.0},
+                    {"by": ["nuclear_family", "community"], "sd": 0.4},
+                    {"by": ["couple", "community"], "sd": 1.0}], extra=[
+        {"name": "later", "base": {"rate": 0.2},
+         "shared": [{"by": ["sibship", "community"], "sd": 1.0}]}])
+    a = shared_effects(demes_pop, one, seed=7)[f"take_part.{CROSS}"]
+    b = shared_effects(demes_pop, more, seed=7)[f"take_part.{CROSS}"]
+    np.testing.assert_array_equal(a, b)
+    sub = np.sort(np.random.default_rng(2).choice(ind.n, 700, replace=False))
+    c = shared_effects(demes_pop, one, seed=7, universe=sub)[f"take_part.{CROSS}"]
+    np.testing.assert_array_equal(c, a[sub])
+    um, uf = np.asarray(demes_pop.unions.mother), np.asarray(demes_pop.unions.father)
+    n_fam = np.bincount(np.concatenate([um, uf]), minlength=ind.n)
+    mo, fa, dm = np.asarray(ind.mother), np.asarray(ind.father), np.asarray(ind.deme)
+    kids = np.flatnonzero((mo >= 0) & (fa >= 0) & (n_fam == 0))[:500]
+    root = _root(7, "ascertainment", f"take_part.{CROSS}")
+    pair, level = np.full(kids.size, _PAIR), np.full(kids.size, _LEVEL)
+    zero = np.zeros(kids.size, dtype=np.int64)
+    expect = _keyed_normal(root, pair, mo[kids], fa[kids], level, dm[kids], zero)
+    np.testing.assert_array_equal(a[kids], expect)
+    # the order of the two groupings is part of the effect
+    swapped = _design([{"by": ["community", "nuclear_family"], "sd": 1.0, "name": CROSS}])
+    named = _design([{"by": ["nuclear_family", "community"], "sd": 1.0, "name": CROSS}])
+    assert not np.allclose(shared_effects(demes_pop, swapped, seed=7)[CROSS],
+                           shared_effects(demes_pop, named, seed=7)[CROSS])
+
+
+def test_crossed_effect_with_several_families(demes_pop):
+    """A parent with a family of origin and one of their own, in one community, has two crossed
+    groups: the sum over sqrt(2) rule gives them spread 1 as for nuclear_family alone."""
+    ind = demes_pop.individuals
+    d = _design([{"by": ["nuclear_family", "community"], "sd": 1.0}])
+    z = np.stack([shared_effects(demes_pop, d, seed=s)[f"take_part.{CROSS}"]
+                  for s in range(1, 16)])
+    um, uf = np.asarray(demes_pop.unions.mother), np.asarray(demes_pop.unions.father)
+    pairs = np.unique(np.column_stack([um, uf]), axis=0)
+    n_fam = np.bincount(pairs.ravel(), minlength=ind.n)
+    mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
+    k = n_fam + ((mo >= 0) & (fa >= 0))
+    for kk in (1, 2, 3):
+        sel = k == kk
+        assert sel.sum() > 200
+        assert abs(z[:, sel].std() - 1) < 0.03, kk
+
+
+def test_crossed_spread_reads_the_named_grouping(demes_pop):
+    """A spread on community.cohesion: no family effect in communities 0 and 1, a strong one in
+    2 and 3."""
+    dm = np.asarray(demes_pop.individuals.deme)
+    groups = {"community": {"cohesion": {"0": 0.0, "1": 0.0, "2": 2.0, "3": 2.0}}}
+    d = _design([{"by": ["nuclear_family", "community"],
+                  "sd": {"on": "community.cohesion", "slope": 1.0}}], groups=groups, rate=0.2)
+    r = ascertain(demes_pop, d, seed=1, keep_propensity=True)
+    p = r.propensity["take_part"]
+    calm = dm < 2
+    assert np.ptp(p[calm]) < 1e-12 and p[~calm].std() > 0.1
+    assert abs(p.mean() - 0.2) < 1e-9
+
+
+def test_same_community_share_of_sampled_relatives_rises_with_sd(demes_pop):
+    """The share of sampled parent and child pairs who live in one community: the population's
+    share without the effect, higher with it (families take part together only when near)."""
+    kids, mothers, same = _child_mother(demes_pop)
+    share = {}
+    for sd in (0.0, 1.5, 3.0):
+        d = _design([{"by": ["nuclear_family", "community"], "sd": sd}], rate=0.2)
+        x = []
+        for s in range(1, 6):
+            inn = np.zeros(demes_pop.individuals.n, dtype=bool)
+            inn[ascertain(demes_pop, d, seed=s).members] = True
+            x.append(same[inn[kids] & inn[mothers]].mean())
+        share[sd] = np.mean(x)
+    assert abs(share[0.0] - same.mean()) < 0.03
+    assert share[0.0] < share[1.5] < share[3.0]
+    assert share[3.0] - share[0.0] > 0.08
+    # the family effect alone raises how often both are in, not where they live
+    d = _design([{"by": "nuclear_family", "sd": 3.0}], rate=0.2)
+    x = []
+    for s in range(1, 6):
+        inn = np.zeros(demes_pop.individuals.n, dtype=bool)
+        inn[ascertain(demes_pop, d, seed=s).members] = True
+        x.append(same[inn[kids] & inn[mothers]].mean())
+    assert abs(np.mean(x) - same.mean()) < 0.03
+
+
+def test_record_and_card_list_crossed_effects(demes_pop):
+    d = _design([{"by": ["nuclear_family", "community"], "sd": 1.0}])
+    r = ascertain(demes_pop, d, seed=1)
+    assert f"shared:{CROSS}" in r.card()
+    rec = r.to_record(demes_pop)
+    assert rec.info["stages"][0]["terms"] == [f"shared:{CROSS}"]
+    assert rec.info["digest"] == d.digest()
