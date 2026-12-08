@@ -193,11 +193,13 @@ class Cohort:
         the members by a design of the stage language (`cohort.ascertainment.Ascertainment` or
         its dict), run on this cohort as its universe.
 
-        A probability is the one-stage design with an ``identity`` link and a value per member.
-        Without ``seed`` or ``rng`` the draw comes from the population's stream
-        ``("cohort:ascertain", cohort size)``: reproducible, and **repeated calls return the same
-        draw**. Pass ``seed=`` (any int) or an ``rng`` for a different or independent draw. A
-        design draws from the population's streams (or ``seed``) as its ``uniforms`` say.
+        A probability is the one-stage design with an ``identity`` link and a value per member,
+        drawn with per-person numbers (`cohort.ascertainment`): each person of the population
+        has a fixed number, so a member keeps its draw in any cohort it belongs to. Without
+        ``seed`` or ``rng`` the numbers come from the population's stream
+        ``"cohort:ascertain"``: reproducible, and **repeated calls return the same draw**. Pass
+        ``seed=`` (any int) or an ``rng`` for a different or independent draw. A design draws
+        from the population's streams (or ``seed``).
         """
         from collections.abc import Mapping
 
@@ -213,8 +215,8 @@ class Cohort:
         p = np.broadcast_to(np.asarray(p, dtype=np.float64), (self.n,))
         if not np.all((p >= 0) & (p <= 1)):
             raise ValueError("ascertainment probabilities must lie in [0, 1]")
-        rng = self._rng(rng, seed, "cohort:ascertain", self.n)
-        design = Ascertainment(name="ascertain", uniforms="at_risk", stages=(
+        rng = self._rng(rng, seed, "cohort:ascertain")
+        design = Ascertainment(name="ascertain", stages=(
             Stage(name="ascertain", link="identity", terms=(Values(values=p),)),))
         res = ascertain(self.pop, design, universe=self.idx, streams=_FixedStreams(rng))
         return Cohort(self.pop, res.members)

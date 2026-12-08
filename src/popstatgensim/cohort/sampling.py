@@ -7,10 +7,9 @@ to_ascertainment`): a filter stage ``eligible`` on the birth window, a stage ``b
 sampling fraction under a ``log`` link, with a ``match`` term for ``year_quantiles``, or exactly
 ``n``), a referral stage ``relatives`` (``noisy_or`` on parents and children, and full siblings,
 counting the base draw) and a referral stage ``mates`` (``noisy_or`` on mates, counting the base
-draw and the relatives added). Compiled designs use the legacy random numbers
-(``uniforms="at_risk"``, stream ``"sampling"``, keys 0, 1, 2), so every preset draws the members it
-drew before the stage language, under the same seed; ``uniforms="per_person"`` gives the same
-design with fixed per-person numbers (needed for calibration).
+draw and the relatives added). Draws use the engine's per-person random numbers, so a preset's
+members under a given seed differ from those drawn before the stage language (same design, same
+distribution).
 
 A `SamplingDesign` recruits from the individuals born in a window of years (the recruitment
 window of a biobank: UK Biobank recruited people born 1937-1970), each independently with a
@@ -41,7 +40,6 @@ the cohort you want (10^4 sampled at 1% needs about 10^6 eligible).
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import Literal
 
 import numpy as np
 
@@ -102,13 +100,9 @@ class SamplingDesign(Spec):
         year (uniform between quantiles) over the population's density of eligible births in
         that year, scaled so that the expected base draw is still ``fraction`` of the eligible
         (or ``n``). Relatives added by enrichment shift the cohort's years slightly. Default
-        None: the same chance for every eligible birth year. If ``fraction`` times a weight
-        exceeds 1 the design is refused under the legacy numbers (the version before the stage
-        language capped it without re-solving the rate); per-person numbers solve the rate.
-    uniforms : {"at_risk", "per_person"}
-        The random numbers of the compiled design (`cohort.ascertainment`): ``"at_risk"`` (the
-        default) reproduces the members drawn before the stage language; ``"per_person"`` fixes
-        one number per person and stage, which calibration needs.
+        None: the same chance for every eligible birth year. The rate is solved on the
+        eligible: a ``fraction`` that the target distribution cannot meet (a year would need more
+        people than it has) is refused.
     """
 
     name: str = "custom"
@@ -120,7 +114,6 @@ class SamplingDesign(Spec):
     enrich_parent_offspring: float | None = None
     enrich_mates: float = 0.0
     year_quantiles: tuple[float, ...] | None = None
-    uniforms: Literal["at_risk", "per_person"] = "at_risk"
 
     def validate(self) -> None:
         if not 0.0 <= self.fraction <= 1.0:
@@ -163,23 +156,20 @@ class SamplingDesign(Spec):
 
     def to_ascertainment(self) -> Ascertainment:
         """This design in the stage language (see the module notes)."""
-        legacy = self.uniforms == "at_risk"
-        key = (lambda k: k) if legacy else (lambda k: None)
         stages = [Stage(name="eligible", at_risk=AtRisk(birth_year=self.birth_window
                                                         or (None, None)))]
         terms = (() if self.year_quantiles is None
                  else (Match(on="birth_year", quantiles=self.year_quantiles),))
         stages.append(Stage(name="base", at_risk=AtRisk(stage="eligible"), link="log",
                             base=None if self.n is not None else Base(rate=self.fraction),
-                            terms=terms, draw=None if self.n is None else Draw(n=self.n),
-                            stream_key=key(0)))
+                            terms=terms, draw=None if self.n is None else Draw(n=self.n)))
         e_fs = self.enrich if self.enrich_siblings is None else self.enrich_siblings
         e_po = (self.enrich if self.enrich_parent_offspring is None
                 else self.enrich_parent_offspring)
         referrers = ["base"]
         if e_fs > 0 or e_po > 0:
             stages.append(Stage(
-                name="relatives", link="noisy_or", stream_key=key(1),
+                name="relatives", link="noisy_or",
                 at_risk=AtRisk(stage="eligible", relative_of="base",
                                relations=("parent_offspring", "full_siblings")),
                 terms=(RelativesIn(relation="parent_offspring", prob=e_po),
@@ -187,12 +177,11 @@ class SamplingDesign(Spec):
             referrers.append("relatives")
         if self.enrich_mates > 0:
             stages.append(Stage(
-                name="mates", link="noisy_or", stream_key=key(2),
+                name="mates", link="noisy_or",
                 at_risk=AtRisk(stage="eligible", relative_of=tuple(referrers), relations="mates"),
                 terms=(RelativesIn(relation="mates", prob=self.enrich_mates),)))
         return Ascertainment(name=self.name, stages=tuple(stages),
-                             sample=tuple(s.name for s in stages[1:]), uniforms=self.uniforms,
-                             stream="sampling" if legacy else "ascertainment")
+                             sample=tuple(s.name for s in stages[1:]))
 
 
 @dataclass(frozen=True)
@@ -266,13 +255,16 @@ def sample_cohort(pop, design: Ascertainment | SamplingDesign | dict | str, *,
     Draws come from the population's streams (or ``seed``), so they are reproducible. A
     `SamplingDesign` needs the population's birth years (`population.assign_birth_years`).
     """
-    from .cohort import Cohort
-
     if isinstance(design, str):
         design = SamplingDesign.preset(design)
     elif isinstance(design, dict) and "stages" not in design:
         design = SamplingDesign.from_dict(design)
-    res = ascertain(pop, as_ascertainment(design), seed=seed)
+    return _sampled(pop, design, ascertain(pop, as_ascertainment(design), seed=seed))
+
+
+def _sampled(pop, design, res: AscertainmentResult) -> SampledCohort:
+    from .cohort import Cohort
+
     first = res.design.sample[0]
     return SampledCohort(cohort=Cohort(pop, res.members), enriched=res.included_by != 0,
                          n_eligible=int(res.at_risk[first].sum()), design=design, result=res)

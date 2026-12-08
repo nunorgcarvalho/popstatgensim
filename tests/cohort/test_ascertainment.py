@@ -1,5 +1,6 @@
-"""The ascertainment stage language (cohort/ascertainment.py): presets reproduce the legacy
-members, per-person random numbers, solved rates, match, exact n, referral in two passes."""
+"""The ascertainment stage language (cohort/ascertainment.py): per-person random numbers, solved
+rates, match, exact n, referral in two passes; and, through the deprecated compatibility path,
+the presets reproduce the members drawn before the stage language."""
 
 from __future__ import annotations
 
@@ -13,6 +14,7 @@ from popstatgensim.cohort import (Ascertainment, SamplingDesign, Stage, ascertai
 from popstatgensim.cohort.ascertainment import (AtRisk, Base, Draw, Levels, Match,
                                                 RelativesIn, Slope, Term, Values,
                                                 require_per_person)
+from popstatgensim.cohort._legacy_sampling import legacy_cohort_ascertain, legacy_sample_cohort
 from popstatgensim.cohort.sampling import DESIGNS
 from popstatgensim.cohort.ukb_like import ukb_like_population
 from popstatgensim.core.errors import SpecError
@@ -44,17 +46,40 @@ def _variants():
     ]
 
 
-# --- the presets reproduce the members drawn before the stage language ------------------------
+# --- the presets, and the members drawn before the stage language ---------------------------
 
 @pytest.mark.parametrize("seed", [None, 1, 7])
-def test_presets_draw_the_legacy_members(pop, seed):
+def test_legacy_numbers_reproduce_the_old_members(pop, seed):
+    """The engine is the old code: given the old order of random numbers (a deprecated, private
+    path), every preset and variant draws exactly the old members."""
     for d in _variants():
-        sc = sample_cohort(pop, d, seed=seed)
+        with pytest.warns(DeprecationWarning, match="removed"):
+            sc = legacy_sample_cohort(pop, d, seed=seed)
         members, enriched, n_eligible = legacy_sample(pop, d, seed=seed)
         np.testing.assert_array_equal(sc.cohort.idx, members, err_msg=repr(d))
         np.testing.assert_array_equal(sc.enriched, enriched, err_msg=repr(d))
         assert sc.n_eligible == n_eligible
-        assert sc.result.uniforms == "at_risk" and sc.design == d
+        assert sc.result.uniforms == "at_risk"
+
+
+def test_presets_draw_what_they_did_in_distribution(pop):
+    """Per-person numbers change the members under a seed, not the design: the base draw's size
+    is binomial(eligible, fraction) and the referral stages add relatives of the right kinds."""
+    d = SamplingDesign.preset("ukb_like_families_v2")
+    sizes, old = [], []
+    for seed in range(1, 9):
+        sc = sample_cohort(pop, d, seed=seed)
+        assert sc.result.uniforms == "per_person"
+        sizes.append((~sc.enriched).sum())
+        old.append((~legacy_sample(pop, d, seed=seed)[1]).sum())
+        n_e = sc.n_eligible
+    sd = np.sqrt(n_e * d.fraction * (1 - d.fraction))
+    assert abs(np.mean(sizes) - n_e * d.fraction) < 4 * sd / np.sqrt(len(sizes))
+    assert abs(np.mean(sizes) - np.mean(old)) < 4 * sd * np.sqrt(2 / len(sizes))
+    a = sample_cohort(pop, "dense", seed=3)
+    b = sample_cohort(pop, "dense", seed=3)
+    np.testing.assert_array_equal(a.cohort.idx, b.cohort.idx)          # reproducible
+    assert not np.array_equal(a.cohort.idx, sample_cohort(pop, "dense", seed=4).cohort.idx)
 
 
 def test_preset_names_and_dicts_go_through_the_engine(pop1):
@@ -65,22 +90,33 @@ def test_preset_names_and_dicts_go_through_the_engine(pop1):
     for x in (b, c, d):
         np.testing.assert_array_equal(a.cohort.idx, x.cohort.idx)
     assert a.result.counts()["eligible"]["passed"] == a.n_eligible
+    assert a.result.uniforms == "per_person"
     assert a.result.rule == {"eligible": "filter", "base": "independent",
                              "relatives": "independent", "mates": "independent"}
 
 
-def test_cohort_ascertain_draws_the_legacy_members(pop1):
+def test_cohort_ascertain(pop1):
     rng = np.random.default_rng(0)
     c = pop1.cohort(idx=rng.permutation(pop1.individuals.n)[:500])   # not in index order
     p = rng.uniform(size=c.n)
     for prob in (0.3, p, lambda co: p):
         for seed in (None, 4):
-            got = c.ascertain(prob, seed=seed)
+            with pytest.warns(DeprecationWarning):
+                got = legacy_cohort_ascertain(c, prob, seed=seed)       # the old members
             r = (np.random.default_rng(seed) if seed is not None
                  else pop1.streams.get("cohort:ascertain", c.n))
             want = c.idx[r.random(c.n) < np.broadcast_to(p if not np.isscalar(prob) else prob,
                                                          (c.n,))]
             np.testing.assert_array_equal(got.idx, want)
+    # per-person: a member keeps its draw in any cohort it belongs to, and order is kept
+    sub = c.subset(np.arange(0, c.n, 2))
+    assert set(sub.ascertain(0.3).idx) == set(c.ascertain(0.3).idx) & set(sub.idx)
+    kept = c.ascertain(0.5, seed=9).idx
+    np.testing.assert_array_equal(kept, c.idx[np.isin(c.idx, kept)])
+    np.testing.assert_array_equal(c.ascertain(0.5, seed=9).idx,
+                                  c.ascertain(0.5, rng=np.random.default_rng(9)).idx)
+    n = np.mean([c.ascertain(0.3, seed=s).n for s in range(20)])
+    assert abs(n - 0.3 * c.n) < 4 * np.sqrt(c.n * 0.21 / 20)
 
 
 def test_cohort_ascertain_takes_a_design(pop1):
@@ -94,11 +130,11 @@ def test_cohort_ascertain_takes_a_design(pop1):
 
 def test_legacy_cap_is_refused_and_per_person_solves_the_rate(pop1):
     d = SamplingDesign(birth_window=(1937, 1970), fraction=0.9, year_quantiles=DECILES)
-    with pytest.raises(ValueError, match="capped"):
-        sample_cohort(pop1, d, seed=1)
+    with pytest.raises(ValueError, match="capped"), pytest.warns(DeprecationWarning):
+        legacy_sample_cohort(pop1, d, seed=1)
     # with a match alone, capping means the target is out of reach
     with pytest.raises(ValueError, match="cannot both be met"):
-        sample_cohort(pop1, d.replace(uniforms="per_person"), seed=1)
+        sample_cohort(pop1, d, seed=1)
     # with other terms the rate is solved under the cap
     st = Stage(name="s", at_risk=AtRisk(birth_year=(None, None)), link="log",
                base=Base(rate=0.6), terms=(Slope(on="birth_year", slope=-0.2, center=1960.0),))
@@ -152,7 +188,7 @@ def test_yaml_and_round_trip(pop1):
 @pytest.mark.parametrize("bad, msg", [
     ({"stages": [{"name": "a", "at_risk": {"stage": "b"}}]}, "not an earlier stage"),
     ({"stages": [{"name": "a"}, {"name": "a"}]}, "unique"),
-    ({"stages": [{"name": "a", "stream_key": 3, "base": {"rate": 0.1}}]}, "stream_key"),
+    ({"stages": [{"name": "a"}], "uniforms": "at_risk"}, "unknown key"),
     ({"stages": [{"name": "a", "link": "noisy_or", "terms": [{"on": "sex", "slope": 1}]}]},
      "only relatives_in"),
     ({"stages": [{"name": "a"}, {"name": "b", "at_risk": {"relative_of": "a",
@@ -320,6 +356,8 @@ def test_values_term_and_refusal_of_legacy_numbers(pop1):
     v[:100] = 1.0
     d = Ascertainment(stages=(Stage(name="v", link="identity", terms=(Values(values=v),)),))
     np.testing.assert_array_equal(ascertain(pop1, d, seed=1).members, np.arange(100))
-    require_per_person(d, "a stress design")
+    require_per_person(ascertain(pop1, d, seed=1), "a stress design")
+    with pytest.warns(DeprecationWarning):
+        old = legacy_sample_cohort(pop1, "dense", seed=1)
     with pytest.raises(ValueError, match="reshuffles"):
-        require_per_person(Ascertainment.preset("dense"), "a stress design")
+        require_per_person(old.result, "a stress design")

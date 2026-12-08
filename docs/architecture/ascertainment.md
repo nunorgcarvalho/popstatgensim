@@ -4,8 +4,9 @@
 (`Ascertainment`) is an ordered list of **stages**. Each stage says who is at risk, gives each of
 them a propensity, and draws. Everything popstatgensim could do before is a preset of it:
 `SamplingDesign` and its presets compile to a design (`SamplingDesign.to_ascertainment`), and
-`Cohort.ascertain` is a one-stage design. Under the same seed they draw the members they drew
-before the stage language.
+`Cohort.ascertain` is a one-stage design. They draw from the same distributions as before;
+under a given seed their members differ from those drawn before the stage language, because the
+random numbers are now fixed per person (below).
 
 ```python
 from popstatgensim.cohort import Ascertainment, ascertain, sample_cohort
@@ -55,7 +56,7 @@ yet).
 | `link` | `logit` (default), `probit`, `log` (probability `min(1, exp(eta))`), `identity` (terms are probabilities, clipped to [0, 1]), `noisy_or` | `noisy_or`: each relative included brings the person in independently with its `prob`: `p = 1 - (1 - base) prod (1 - prob)^h` |
 | `base` | `rate` (the intercept is solved so that the stage's mean propensity over its at-risk set in the realized population is the rate); `value` (the intercept; under `noisy_or` the chance of passing without any referral); `by` + `table` (a rate per level, solved within each level; levels not in the table get 0) | the rate is the stage's rate before referral terms (below) |
 | own-variable terms | `on:` `birth_year`, `sex`, `deme` (or `community`), `generation`, `trait` (`name`, optional `component`: a genetic value is a component), `ancestry` (`name` = the deme of `ancestry_<deme>`), `attribute` (`name`), or any attribute's name; forms `slope` (+ `center`), `levels` (`{female: 0.24}`, codes as strings), `curve` (points `[x, effect]`, linear between, flat beyond), `match` | |
-| `match` | `quantiles` (equally spaced quantiles, ends included, of an integer-valued variable such as birth year; uniform between them) or `table` (a share per level) | makes the included people's distribution of the variable equal the target, in expectation. Under `log` with no other term it is one step (the legacy `year_quantiles`); otherwise the factors are raked. A rate that the target cannot meet (some bin would need more people than it has at risk) is refused |
+| `match` | `quantiles` (equally spaced quantiles, ends included, of an integer-valued variable such as birth year; uniform between them) or `table` (a share per level) | makes the included people's distribution of the variable equal the target, in expectation. Under `log` with no other term it is one step (what `SamplingDesign.year_quantiles` does); otherwise the factors are raked. A rate that the target cannot meet (some bin would need more people than it has at risk) is refused |
 | `values` | one value per person of the universe, in its order | a probability under `identity` (this is `Cohort.ascertain(prob)`), an effect otherwise |
 | `relatives_in` | `relation` (one or a list of `parents`, `children`, `parent_offspring`, `full_siblings`, `mates`), `prob` (with `noisy_or`) or `log_odds` (other links: the term is `log_odds * h`), `of` (stages whose members count; default the stage's `relative_of`; may name the stage itself) | parents are counted for people whose two parents are recorded; full siblings share both parents; mates are partners in any union. Half-siblings, degree-d relatives and rounds come later |
 | `draw` | `independent` (default), `{n: k}`, `{by: <variable>, quota: {level: k}}` | |
@@ -70,35 +71,34 @@ of UK Biobank-like version 3 (distance from a person's position or deme to the a
 centers), which needs nothing else from the engine. Shared effects (`shared:`) will be a field of
 the stage.
 
-## Random numbers: per person, or the legacy order
+## Random numbers: one per person and stage
 
-A design's `uniforms` field says how the random numbers are drawn.
+Each person has one uniform number per stage, a function of the seed, the person's global index
+and the stage's name only, never of array positions or the order of stages. A person is included
+when their number falls below their propensity. So:
 
-- **`per_person`** (the default for every new design). Each person has one uniform number per
-  stage, a function of the seed, the person's global index and the stage's name only, never of
-  array positions or the order of stages. A person is included when their number falls below
-  their propensity. Raising a rate then only adds people, adding a stage leaves the others'
-  draws unchanged, the same person keeps their number when a design is run on a cohort, and two
-  designs can be compared on the same people. Calibration needs this: the statistics are smooth
-  functions of the knobs for a fixed seed. **UK Biobank-like version 3 will use per-person
-  numbers.**
-- **`at_risk`** (legacy). One number per person at risk, in index order, per stage, from the
-  stream named by the design's `stream` and the stage's `stream_key`. This mode exists only so
-  that the presets re-expressed from `SamplingDesign` (`sparse_window`, `sparse_all_ages`,
-  `dense`, `ukb_like_families`, `ukb_like_families_v2`, and every `SamplingDesign`) draw the
-  members they drew before the stage language. Under it a small change of a knob reshuffles
-  every later draw, because who is at risk moves with the knobs. So `calibrate_design` (and the
-  stress designs to come) refuse it through `ascertainment.require_per_person`. Pass
-  `SamplingDesign(..., uniforms="per_person")` or `design.replace(uniforms="per_person")` for the
-  same design with per-person numbers; it draws different members.
+- raising a rate only adds people, and a stage's draw moves smoothly with its knobs, which is what
+  calibration needs (`calibrate_design` evaluates every step on the same seeds: common random
+  numbers);
+- adding or removing a stage leaves the other stages' draws unchanged;
+- a person keeps their number when a design is run on a cohort (`Cohort.ascertain`), so the same
+  person is drawn or not in every cohort they belong to;
+- two designs can be compared on the same people.
 
-The result records the mode (`AscertainmentResult.uniforms`) and the seed.
+UK Biobank-like version 3 will use these numbers like every other design. The result records them
+(`AscertainmentResult.uniforms` is `"per_person"`) with the seed.
 
-**Legacy cap.** The legacy `SamplingDesign` capped `fraction * weight` at 1 without re-solving the
-rate when `year_quantiles` made a weight large. The stage language solves the rate on the
-at-risk set instead. A compiled `SamplingDesign` whose cap would be reached is refused with an
-error rather than silently drawing a different cohort. (With a match alone, reaching the cap
-means the target is out of reach at that rate, which per-person designs refuse too.)
+**Changed members.** Before the stage language each stage numbered only the people at risk, in
+index order, so a small change of a knob reshuffled every later draw. Because the numbers are now
+fixed per person, the members of every preset under a given seed differ from those drawn before
+(same design, same distribution). `tests/cohort/test_ascertainment.py` checks that the engine, given the old order
+of numbers, draws exactly the old members for every preset and variant, on UK Biobank-like
+version 1 and 2 populations; that order is not part of the API.
+
+**Rates and caps.** `base: {rate}` is solved on the stage's at-risk set in the realized
+population. The sampling before the stage language capped `fraction * weight` at 1 without
+re-solving when `year_quantiles` made a weight large; with a match alone that cap is reached only
+when the target distribution cannot be met at that rate, which is now refused.
 
 ## Exact n
 
@@ -107,8 +107,8 @@ propensity, and takes the `k` largest. This is successive sampling: it ranks peo
 independent draw does, and `k` grows by adding people. The inclusion probability is not
 `k p / sum(p)` when `k` is a large share of those at risk, so the result keeps the propensity
 (`keep_propensity=True`) and the rule (`"exact_n"`), never that ratio. Realized inclusion
-probabilities have to be estimated by redrawing. The legacy mode keeps the legacy draw
-(`Generator.choice` without replacement).
+probabilities have to be estimated by redrawing. Under the `log` link the ranking uses the
+propensity before the cap at 1.
 
 ## Referral
 
@@ -137,15 +137,15 @@ terms never enter the solved intercept, so `base: {rate}` is the stage's rate be
 | `SampledCohort.enriched` | included by a stage other than the first of `sample` (`result.included_by`) |
 | `Cohort.ascertain(prob)` | one stage, `link: identity`, a `values` term; `Cohort.ascertain(design)` runs any design on the cohort |
 | `Cohort.unrelated`, `with_parents`, generations | `at_risk` filters (`unrelated`, `with_parents`, `generation`) |
-| presets `sparse_window`, `sparse_all_ages`, `dense`, `ukb_like_families`, `ukb_like_families_v2` | `Ascertainment.preset(name)`; legacy numbers, stream `"sampling"`, keys 0, 1, 2 |
+| presets `sparse_window`, `sparse_all_ages`, `dense`, `ukb_like_families`, `ukb_like_families_v2` | `Ascertainment.preset(name)` |
 
 The study spec's cohorts (`study.spec.CohortSpec`) still take a probability for `ascertain`;
 taking a design there comes with the cohort record.
 
-**The same members.** `tests/cohort/test_ascertainment.py` draws every preset, and variants
-(exact n with and without `year_quantiles`, siblings only, mates only, `enrich`, a narrow window),
-on UK Biobank-like version 1 and 2 populations under three seeds, and compares the members and
-`enriched` with the code as it was before (kept verbatim in `tests/helpers/legacy_sampling.py`).
-They are identical. The arithmetic was kept so they are identical to the last bit, not only
-close: the match weights are normalized as before, and the `noisy_or` product multiplies in the
-same order.
+**The same draws as before, in distribution.** The compiled presets are the old code's draws
+step for step: given the old order of random numbers, they reproduce the old members exactly,
+for every preset and variant (exact n with and without `year_quantiles`, siblings only, mates
+only, `enrich`, a narrow window), on UK Biobank-like version 1 and 2 populations under three
+seeds (the old code is kept verbatim in `tests/helpers/legacy_sampling.py`). With per-person
+numbers the members change and the distributions do not; the test checks the base draw's size
+against its binomial law and against the old code.

@@ -21,16 +21,11 @@ A stage with no ``base``, no terms and no ``draw`` is a **filter**: everyone at 
 The cohort is the union of the stages named in ``sample`` (default: the last stage). The design is
 a `Spec`: validated, written as a dict or YAML, and round-tripped through ``to_dict``.
 
-**Random numbers** (``uniforms``). ``"per_person"`` (the default): each person has one uniform
-number per stage, a function of the design's seed, the person's global index and the stage's
-name only (never of array positions or of the order of stages), and is included when the number
-falls below the propensity. A knob then moves people in or out monotonically, the same people for
-the same seed, and two designs can be compared on the same people. ``"at_risk"`` is the legacy
-mode: one number per person at risk, in index order, from the stream of the stage's
-``stream_key``. It exists only so that the presets re-expressed from `SamplingDesign` reproduce
-the members they had before the stage language, under the same seed; calibration and stress
-designs refuse it (`require_per_person`), because under it a small change of a knob reshuffles
-every later draw.
+**Random numbers.** Each person has one uniform number per stage, a function of the seed, the
+person's global index and the stage's name only (never of array positions or of the order of
+stages), and is included when the number falls below the propensity. A knob then moves people in
+or out monotonically, the same people for the same seed, adding a stage leaves the others' draws
+unchanged, and two designs can be compared on the same people.
 
 **Exact n.** ``draw: {n}`` ranks the people at risk by the key ``u^(1/p)`` (``u`` the person's
 number, ``p`` the propensity) and takes the ``n`` largest: successive sampling, which ranks people
@@ -393,9 +388,6 @@ class Stage(Spec):
     terms : list of Term
     draw : Draw, optional
         None (or ``"independent"`` in a dict): independently per person.
-    stream_key : int, optional
-        Legacy mode only (``uniforms="at_risk"``): the key of the stage's stream, so that
-        re-expressed presets use the streams they used before.
     """
 
     name: str
@@ -404,7 +396,6 @@ class Stage(Spec):
     base: Base | None = None
     terms: tuple[Term, ...] = ()
     draw: Draw | None = None
-    stream_key: int | None = None
 
     @classmethod
     def from_dict(cls, data, *, _loc=None):
@@ -448,7 +439,7 @@ class Stage(Spec):
 
 
 class Ascertainment(Spec):
-    """A design: stages, the stages whose union is the cohort, and how numbers are drawn.
+    """A design: stages, and the stages whose union is the cohort.
 
     Parameters
     ----------
@@ -456,8 +447,6 @@ class Ascertainment(Spec):
     stages : list of Stage
     sample : str or list of str, optional
         Stages whose union is the cohort (default: the last stage).
-    uniforms : {"per_person", "at_risk"}
-        The random numbers (module notes); ``"at_risk"`` only to reproduce legacy presets.
     stream : str
         Name of the population's random stream the stages draw from.
     targets : str, optional
@@ -467,7 +456,6 @@ class Ascertainment(Spec):
     name: str = "custom"
     stages: tuple[Stage, ...]
     sample: str | tuple[str, ...] | None = None
-    uniforms: Literal["per_person", "at_risk"] = "per_person"
     stream: str = "ascertainment"
     targets: str | None = None
 
@@ -489,9 +477,6 @@ class Ascertainment(Spec):
                         if r not in seen and r != s.name:
                             raise ValueError(f"stage {s.name!r}: relatives_in of {r!r}, which "
                                              "is neither an earlier stage nor this one")
-            if s.stream_key is not None and self.uniforms != "at_risk":
-                raise ValueError(f"stage {s.name!r}: stream_key is for uniforms='at_risk' only; "
-                                 "per-person numbers are keyed by the stage's name")
             seen.add(s.name)
         _set(self, "sample", _names(self.sample) or (names[-1],))
         for r in self.sample:
@@ -510,8 +495,7 @@ class Ascertainment(Spec):
 
     @classmethod
     def preset(cls, name: str, **overrides) -> "Ascertainment":
-        """A preset of `sampling.DESIGNS` as a design (legacy random numbers, so it reproduces
-        the preset's members); ``overrides`` go to `SamplingDesign`."""
+        """A preset of `sampling.DESIGNS` as a design; ``overrides`` go to `SamplingDesign`."""
         from .sampling import SamplingDesign
 
         return SamplingDesign.preset(name, **overrides).to_ascertainment()
@@ -528,17 +512,15 @@ class Ascertainment(Spec):
         return hashlib.sha256(text.encode()).hexdigest()
 
 
-def require_per_person(design, why: str) -> None:
-    """Raise unless ``design`` (an `Ascertainment`, or anything with ``uniforms``) uses per-person
-    random numbers; ``why`` names the caller (calibration, a stress design)."""
-    mode = getattr(design, "uniforms", None)
-    if mode == "at_risk":
+def require_per_person(drawn, why: str) -> None:
+    """Raise unless ``drawn`` (an `AscertainmentResult`, or anything with ``uniforms``) was drawn
+    with per-person random numbers; ``why`` names the caller (calibration, a stress design). Only
+    the deprecated compatibility path draws otherwise."""
+    if getattr(drawn, "uniforms", None) == "at_risk":
         raise ValueError(
-            f"{why} needs uniforms='per_person'; this design uses the legacy 'at_risk' numbers, "
-            "under which a small change of a knob reshuffles every later draw (each stage numbers "
-            "the people at risk in order, and who is at risk moves with the knobs). Use "
-            "design.replace(uniforms='per_person'): the same design with fixed numbers per "
-            "person and stage, which draws different members than the legacy preset")
+            f"{why} needs per-person random numbers; this draw used the deprecated legacy "
+            "numbers, under which a small change of a knob reshuffles every later draw (each "
+            "stage numbers the people at risk in order, and who is at risk moves with the knobs)")
 
 
 # --- the engine ----------------------------------------------------------------------------
@@ -565,7 +547,8 @@ class AscertainmentResult:
         with ``keep_propensity=True``. For ``exact_n`` and ``quota`` it is the ranking weight,
         not an inclusion probability.
     uniforms : str
-        The mode of the random numbers.
+        The random numbers: ``"per_person"`` (``"at_risk"`` only from the deprecated
+        compatibility path).
     seed : int
         The seed of the streams drawn from.
     """
@@ -883,10 +866,9 @@ class _StageEval:
             k = int((p > 1.0).sum())
             raise ValueError(
                 f"stage {self.stage.name!r}: fraction times the match weight exceeds 1 for {k} "
-                "people at risk. The legacy SamplingDesign capped these at 1 without re-solving "
-                "(its realized rate fell short of fraction); the stage language solves the rate "
-                "on the at-risk set, so the two would draw different members. Use "
-                "uniforms='per_person' to accept the solved rate")
+                "people at risk. The legacy sampling capped these at 1 without re-solving (its "
+                "realized rate fell short of fraction); the stage engine solves the rate on the "
+                "at-risk set, so the legacy members cannot be reproduced")
         c = np.exp(_solve_shift(lambda s: np.minimum(1.0, np.exp(s) * w).mean(), r,
                                 -50.0, 50.0))
         return c * w
@@ -961,7 +943,7 @@ class _FixedStreams:
 
 
 def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = None,
-              universe=None, streams=None, keep_propensity: bool = False
+              universe=None, streams=None, keep_propensity: bool = False, _legacy=None
               ) -> AscertainmentResult:
     """Draw a sample from ``pop`` by ``design`` (an `Ascertainment`, its dict, or a preset name).
 
@@ -992,7 +974,10 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     ind = pop.individuals
     N = ind.n
     U = np.arange(N, dtype=np.int64) if universe is None else np.asarray(universe, np.int64)
-    legacy = design.uniforms == "at_risk"
+    # private: {"stream": name, "keys": {stage: key}} draws one number per person at risk, in
+    # order (the deprecated compatibility path of cohort._legacy_sampling)
+    legacy = _legacy is not None
+    stream = _legacy["stream"] if legacy else design.stream
     passed: dict = {}
     at_risk: dict = {}
     rule: dict = {}
@@ -1025,8 +1010,10 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
             continue
         ctx = _Ctx(pop, U, pos, hits)
         ev = _StageEval(st, ctx, legacy)
-        key = st.stream_key if st.stream_key is not None else zlib.crc32(st.name.encode())
-        rng = streams.get(design.stream, key)
+        key = zlib.crc32(st.name.encode())
+        if legacy:
+            key = _legacy["keys"].get(st.name, key)
+        rng = streams.get(stream, key)
         if st.draw is None:
             rule[st.name] = "independent"
         else:
@@ -1043,6 +1030,8 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
                 cache.clear()
             p = ev.with_referral()
             w = p
+        if not legacy and st.link == "log" and st.draw is not None and not ev.rel:
+            p = ev.lin    # exact n ranks by the propensity before the cap at 1
         sel = _draw(st, u, p, w, rng, legacy, pos.size, ctx)
         out = np.zeros(U.size, dtype=bool)
         out[pos[sel]] = True
@@ -1059,7 +1048,8 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     sel = np.flatnonzero(member)
     return AscertainmentResult(design=design, universe=U, members=U[sel], included_by=by[sel],
                                passed=passed, at_risk=at_risk, rule=rule, propensity=props,
-                               uniforms=design.uniforms, seed=getattr(streams, "seed", None))
+                               uniforms="at_risk" if legacy else "per_person",
+                               seed=getattr(streams, "seed", None))
 
 
 def _draw(st: Stage, u, p, w, rng, legacy: bool, k: int, ctx) -> np.ndarray:
