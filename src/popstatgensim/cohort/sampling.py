@@ -56,6 +56,15 @@ class SamplingDesign(Spec):
         Probability that each eligible first-degree relative (parent, child, full sibling) of a
         recruited individual is added too, independently per recruited relative (one round:
         the added do not recruit further).
+    enrich_siblings, enrich_parent_offspring : float, optional
+        The same probability for full siblings only, and for parents and children only
+        (default None: ``enrich``). Family-based recruitment differs by relationship: siblings
+        of one generation are recruited together more readily than parents and children.
+    enrich_mates : float
+        Probability that each eligible mate (a partner in any union, with or without
+        offspring) of a member, recruited or added as a relative, is added too (a second
+        round after the relatives; default 0). Spouses who take part together are what make
+        both parents of a member genotyped.
     """
 
     name: str = "custom"
@@ -63,12 +72,17 @@ class SamplingDesign(Spec):
     fraction: float = 0.01
     n: int | None = None
     enrich: float = 0.0
+    enrich_siblings: float | None = None
+    enrich_parent_offspring: float | None = None
+    enrich_mates: float = 0.0
 
     def validate(self) -> None:
         if not 0.0 <= self.fraction <= 1.0:
             raise ValueError(f"fraction must be in [0, 1], got {self.fraction}")
-        if not 0.0 <= self.enrich <= 1.0:
-            raise ValueError(f"enrich must be in [0, 1], got {self.enrich}")
+        for name in ("enrich", "enrich_siblings", "enrich_parent_offspring", "enrich_mates"):
+            v = getattr(self, name)
+            if v is not None and not 0.0 <= v <= 1.0:
+                raise ValueError(f"{name} must be in [0, 1], got {v}")
         if self.n is not None and self.n < 0:
             raise ValueError(f"n must be >= 0, got {self.n}")
         if self.birth_window is not None and self.birth_window[0] > self.birth_window[1]:
@@ -115,26 +129,42 @@ class SampledCohort:
     design: SamplingDesign
 
 
-def _first_degree_hits(ind, members: np.ndarray, eligible: np.ndarray) -> np.ndarray:
-    """(n,) int64: for every individual, how many members are its parent, child or full
-    sibling (0 outside ``eligible``)."""
+def _first_degree_hits(ind, members: np.ndarray, eligible: np.ndarray
+                       ) -> tuple[np.ndarray, np.ndarray]:
+    """Two (n,) int64 arrays: for every individual, how many members are its parent or child,
+    and how many are its full sibling (0 outside ``eligible`` and for members)."""
     n = ind.n
     mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
     is_m = np.zeros(n, dtype=bool)
     is_m[members] = True
-    hits = np.zeros(n, dtype=np.int64)
+    po = np.zeros(n, dtype=np.int64)
     # parents of members
     for par in (mo[members], fa[members]):
         par = par[par >= 0]
-        hits += np.bincount(par, minlength=n)
+        po += np.bincount(par, minlength=n)
     # children of members
     child = np.flatnonzero((mo >= 0) & (fa >= 0))
-    hits[child] += is_m[mo[child]].astype(np.int64) + is_m[fa[child]].astype(np.int64)
+    po[child] += is_m[mo[child]].astype(np.int64) + is_m[fa[child]].astype(np.int64)
     # full siblings of members (same couple)
+    fs = np.zeros(n, dtype=np.int64)
     key = mo[child] * np.int64(n) + fa[child]
     keys, inv = np.unique(key, return_inverse=True)
     per = np.bincount(inv, weights=is_m[child], minlength=keys.size).astype(np.int64)
-    hits[child] += per[inv] - is_m[child]
+    fs[child] += per[inv] - is_m[child]
+    for h in (po, fs):
+        h[~eligible] = 0
+        h[members] = 0
+    return po, fs
+
+
+def _mate_hits(unions, members: np.ndarray, eligible: np.ndarray, n: int) -> np.ndarray:
+    """(n,) int64: for every individual, how many members are its mates (0 outside
+    ``eligible`` and for members)."""
+    um, uf = np.asarray(unions.mother), np.asarray(unions.father)
+    is_m = np.zeros(n, dtype=bool)
+    is_m[members] = True
+    hits = (np.bincount(um, weights=is_m[uf], minlength=n)
+            + np.bincount(uf, weights=is_m[um], minlength=n)).astype(np.int64)
     hits[~eligible] = 0
     hits[members] = 0
     return hits
@@ -175,11 +205,20 @@ def sample_cohort(pop, design: SamplingDesign | dict | str, *, seed: int | None 
     else:
         base = pool[rng.random(pool.size) < design.fraction]
     added = np.zeros(0, dtype=np.int64)
-    if design.enrich > 0 and base.size:
-        hits = _first_degree_hits(ind, base, eligible)
-        cand = np.flatnonzero(hits)
-        p = 1.0 - (1.0 - design.enrich) ** hits[cand]
+    e_fs = design.enrich if design.enrich_siblings is None else design.enrich_siblings
+    e_po = (design.enrich if design.enrich_parent_offspring is None
+            else design.enrich_parent_offspring)
+    if (e_fs > 0 or e_po > 0) and base.size:
+        h_po, h_fs = _first_degree_hits(ind, base, eligible)
+        cand = np.flatnonzero(h_po + h_fs)
+        p = 1.0 - (1.0 - e_po) ** h_po[cand] * (1.0 - e_fs) ** h_fs[cand]
         added = cand[streams.get("sampling", 1).random(cand.size) < p]
+    if design.enrich_mates > 0 and base.size:
+        so_far = np.union1d(base, added)
+        hits = _mate_hits(pop.unions, so_far, eligible, ind.n)
+        cand = np.flatnonzero(hits)
+        p = 1.0 - (1.0 - design.enrich_mates) ** hits[cand]
+        added = np.union1d(added, cand[streams.get("sampling", 2).random(cand.size) < p])
     members = np.union1d(base, added)
     enriched = np.isin(members, added)
     return SampledCohort(cohort=Cohort(pop, members), enriched=enriched,

@@ -138,6 +138,42 @@ def test_sampling_enrichment_adds_first_degree_relatives(pop):
     assert set(added.tolist()) == want
 
 
+def test_sampling_enrichment_by_relationship(pop):
+    """enrich_siblings / enrich_parent_offspring split ``enrich``; enrich_mates adds partners."""
+    ped = pop.pedigree
+    d = dict(fraction=0.05)
+    base = sample_cohort(pop, SamplingDesign.sparse_all_ages(**d))
+    bset = set(base.cohort.idx.tolist())
+    # the default (None) is ``enrich``: the same draw
+    a = sample_cohort(pop, SamplingDesign.sparse_all_ages(enrich=0.4, **d))
+    b = sample_cohort(pop, SamplingDesign.sparse_all_ages(enrich=0.4, enrich_siblings=0.4,
+                                                          enrich_parent_offspring=0.4, **d))
+    np.testing.assert_array_equal(a.cohort.idx, b.cohort.idx)
+    # siblings only: every added member is a full sibling of a base member
+    sib = sample_cohort(pop, SamplingDesign.sparse_all_ages(enrich_siblings=1.0, **d))
+    fs = R.full_siblings(ped)
+    linked = {int(y) for x, y in np.concatenate([fs, fs[:, ::-1]]).tolist() if int(x) in bset}
+    added = sib.cohort.idx[sib.enriched]
+    assert added.size and set(added.tolist()) <= linked
+    po = sample_cohort(pop, SamplingDesign.sparse_all_ages(enrich_parent_offspring=1.0, **d))
+    pp = R.parent_offspring(ped)
+    linked = {int(y) for x, y in np.concatenate([pp, pp[:, ::-1]]).tolist() if int(x) in bset}
+    added = po.cohort.idx[po.enriched]
+    assert added.size and set(added.tolist()) <= linked
+    # mates: with enrich_mates=1 and no relatives, exactly the eligible partners are added
+    um, uf = np.asarray(pop.unions.mother), np.asarray(pop.unions.father)
+    yob = np.floor(np.asarray(pop.individuals.attrs["birth_year"]))
+    mates = sample_cohort(pop, SamplingDesign.sparse_all_ages(enrich_mates=1.0, **d))
+    want = set()
+    for m, f in zip(um.tolist(), uf.tolist()):
+        for x, y in ((m, f), (f, m)):
+            if x in bset and y not in bset and 1925 <= yob[y] <= 1997:
+                want.add(y)
+    assert want and set(mates.cohort.idx[mates.enriched].tolist()) == want
+    with pytest.raises(SpecError):
+        SamplingDesign(enrich_mates=1.5)
+
+
 def test_sampling_needs_birth_years():
     p = _pop(n=100, generations=1)
     with pytest.raises(MissingDataError, match="birth years"):
