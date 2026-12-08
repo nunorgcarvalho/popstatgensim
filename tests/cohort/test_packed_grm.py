@@ -123,27 +123,33 @@ def _table(res):
     return [(e.name, e.estimate, e.se) for e in res.table()]
 
 
+#: One thread: Falconer's multithreaded reductions are not deterministic (about 1e-14
+#: relative from run to run), and the claim here is bit-for-bit identity.
+ONE = dict(n_threads=1)
+
+
 @needs_falconer
 def test_fits_on_packed_records_equal_fits_on_their_dense_matrices(pop):
     from popstatgensim.estimators import greml, he, rdr
 
     c = pop.cohort()
-    used, R = c.rdr_grms()
+    used, R = c.rdr_grms(n_threads=1)
     assert all(r.packed is not None for r in R)
     dense = [GRM(r.K, r.n_sites, r.individuals, r.label) for r in R]
     y = np.random.default_rng(5).standard_normal(used.n)
-    assert _table(greml(y, R)) == _table(greml(y, dense))
-    assert _table(he(y, R)) == _table(he(y, dense))
-    assert _table(rdr(y, R)) == _table(rdr(y, dense))
+    assert _table(greml(y, R, **ONE)) == _table(greml(y, dense, **ONE))
+    assert _table(he(y, R, **ONE)) == _table(he(y, dense, **ONE))
+    assert _table(rdr(y, R, **ONE)) == _table(rdr(y, dense, **ONE))
     pcs = np.random.default_rng(6).standard_normal((used.n, 2))
-    assert _table(rdr(y, R, pcs=pcs, pc_effect="random")) == \
-        _table(rdr(y, dense, pcs=pcs, pc_effect="random"))
+    assert _table(rdr(y, R, **ONE, pcs=pcs, pc_effect="random")) == \
+        _table(rdr(y, dense, **ONE, pcs=pcs, pc_effect="random"))
     mixed = [R[0], dense[1], R[2]]
-    assert _table(greml(y, mixed)) == _table(greml(y, dense))
-    P = list(grm_partition(c, "maf2"))
+    assert _table(greml(y, mixed, **ONE)) == _table(greml(y, dense, **ONE))
+    P = list(grm_partition(c, "maf2", n_threads=1))
     Pd = [GRM(r.K, r.n_sites, r.individuals, r.label) for r in P]
     yc = np.random.default_rng(7).standard_normal(c.n)
-    assert _table(greml(yc, P, snp_counts="n_sites")) == _table(greml(yc, Pd, snp_counts="n_sites"))
+    assert _table(greml(yc, P, **ONE, snp_counts="n_sites")) == \
+        _table(greml(yc, Pd, **ONE, snp_counts="n_sites"))
     with pytest.raises(ValueError, match="individuals"):
         he(y[:-1], R)
     with pytest.raises(ValueError, match="individuals"):
