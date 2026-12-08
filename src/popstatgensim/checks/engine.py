@@ -186,7 +186,7 @@ import copy
 import math
 import re
 from dataclasses import dataclass, field
-from typing import Any, Iterable, Mapping, Sequence
+from typing import Any, Callable, Iterable, Mapping, Sequence
 
 import numpy as np
 
@@ -1558,13 +1558,38 @@ class Engine:
         spec = complete(spec, completed=True)
         return digest(spec), spec
 
+    def _replicator(self, base: dict, requests: list) -> Callable[[int], tuple[str, dict]]:
+        """``r -> _study(base, requests, r)``, completing once: completion depends on the
+        replicate only through the seed, so the replicates of one completion are stamped into it
+        (`study.complete.with_replicate`)."""
+        from ..study import digest
+        from ..study.complete import seed_digest, with_replicate
+
+        spec0 = self._study(base, requests, 0)[1]
+        pd = seed_digest(spec0["population"])
+
+        def at(replicate: int) -> tuple[str, dict]:
+            spec = with_replicate(spec0, replicate, population_digest=pd)
+            return digest(spec), spec
+        return at
+
     def requirements(self) -> list[Study]:
         """Every study to run: per simulation scenario with checks, its replicates; per sweep,
         its values times its replicates. A study that serves several roles appears once."""
+        return self._requirements()
+
+    def _requirements(self, *, per_replicate: bool = False) -> list[Study]:
+        """`requirements`; ``per_replicate`` completes every replicate's sheet on its own instead
+        of stamping the replicates of one completion (the same studies, slower; kept to test that)."""
         studies: dict[str, Study] = {}
 
-        def add(base: dict, reqs, replicate: int, role: Role) -> None:
-            sid, spec = self._study(base, reqs, replicate)
+        def replicator(base: dict, reqs: list) -> Callable[[int], tuple[str, dict]]:
+            if per_replicate:
+                return lambda r: self._study(base, reqs, r)
+            return self._replicator(base, reqs)
+
+        def add(made: tuple[str, dict], role: Role) -> None:
+            sid, spec = made
             st = studies.setdefault(sid, Study(sid, spec))
             if role not in st.roles:
                 st.roles.append(role)
@@ -1583,15 +1608,22 @@ class Engine:
             # asks for some of them) has the same population node
             full = self._study(base, reqs, 0)[1]["population"]["keep_genotypes"]
             base = {**base, "population": {**base["population"], "keep_genotypes": full}}
-            for r in range(self._replicates(s)):
-                add(base, reqs, r, Role(s, r))
-                # the draws below the population (design 5.8): draw 0 is the population's own study
-                for level in levels:
-                    lreqs = [q for c in checks if c.level == level for q in c.draw_requests()]
-                    for d in range(1, int(counts.get(level, 1))):
-                        spec = copy.deepcopy(base)
-                        spec.setdefault("draws", {})[level] = d
-                        add(spec, lreqs, r, Role(s, r, draws={level: d}))
+            R = self._replicates(s)
+            if R < 1:
+                continue
+            # the population's study, then the draws below the population (design 5.8): draw 0
+            # is the population's own study
+            makers: list[tuple[Callable[[int], tuple[str, dict]], dict | None]] = [
+                (replicator(base, reqs), None)]
+            for level in levels:
+                lreqs = [q for c in checks if c.level == level for q in c.draw_requests()]
+                for d in range(1, int(counts.get(level, 1))):
+                    spec = copy.deepcopy(base)
+                    spec.setdefault("draws", {})[level] = d
+                    makers.append((replicator(spec, lreqs), {level: d}))
+            for r in range(R):
+                for at, draws in makers:
+                    add(at(r), Role(s, r) if draws is None else Role(s, r, draws=draws))
         for sw in self.sweeps:
             try:
                 values, paths = self._sweep_values(sw.block)
@@ -1609,8 +1641,11 @@ class Engine:
                 reqs = [r for c in targets for r in self._for_spec(c, spec).requests()]
                 if drv is not None:
                     reqs += drv.requests()
+                if R < 1:
+                    continue
+                at = replicator(spec, reqs)
                 for r in range(R):
-                    add(spec, reqs, r, Role(sw.scenario, r, {"check": sw.name, "value": values[k]}))
+                    add(at(r), Role(sw.scenario, r, {"check": sw.name, "value": values[k]}))
         return list(studies.values())
 
     def _sweep_values(self, block: Mapping) -> tuple[list, list[str]]:

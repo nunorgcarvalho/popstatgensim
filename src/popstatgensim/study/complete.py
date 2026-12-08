@@ -59,7 +59,8 @@ from .canonical import canonical_json, digest
 from .retention import resolve_keep
 from .spec import POPULATION_SCHEMA, STUDY_SCHEMA, AddedTrait, PopulationSpec, StudySpec, added_trait_is_random
 
-__all__ = ["BEHAVIOR", "complete", "complete_population", "derive_seed"]
+__all__ = ["BEHAVIOR", "complete", "complete_population", "derive_seed", "seed_digest",
+           "with_replicate"]
 
 #: Behavior version per node kind: bump a kind's number by hand when the same complete spec
 #: would produce different output (a changed random stream, a fixed bug in a kernel).
@@ -140,19 +141,44 @@ def complete_population(population: Mapping | PopulationSpec) -> dict:
         spec = spec.replace(storage="dense" if spec.genome.unlinked else "mosaic")
     out = spec.to_dict()
     if seed is None:
-        # Traits that do not drive mating cannot change the pedigree, so they are not part of
-        # what the seed is derived from: studies that differ only in such traits get the same
-        # seed and share one population node in simmgr (`integration.split`).
-        from ..integration.split import split_traits
-
-        # Nor is the retention (what the study asks of the population changes it, not the
-        # pedigree), so the split ignores it too.
-        node = split_traits(out, redraw_traits=True).population
-        without = {k: v for k, v in node.items() if k != "seed"}
-        without["keep_genotypes"] = None
         out["seed"] = {"project": pair[0], "replicate": pair[1],
-                       "value": derive_seed(*pair, digest(without))}
+                       "value": derive_seed(*pair, seed_digest(out))}
     return PopulationSpec.from_dict(out).to_dict()
+
+
+def seed_digest(population: Mapping) -> str:
+    """The digest a derived seed's ``value`` is taken of: the population node's spec (a complete
+    population, as a dict) without its seed and with ``keep_genotypes: null``."""
+    # Traits that do not drive mating cannot change the pedigree, so they are not part of
+    # what the seed is derived from: studies that differ only in such traits get the same
+    # seed and share one population node in simmgr (`integration.split`).
+    from ..integration.split import split_traits
+
+    # Nor is the retention (what the study asks of the population changes it, not the
+    # pedigree), so the split ignores it too.
+    node = split_traits(dict(population), redraw_traits=True).population
+    without = {k: v for k, v in node.items() if k != "seed"}
+    without["keep_genotypes"] = None
+    return digest(without)
+
+
+def with_replicate(spec: Mapping, replicate: int, *, population_digest: str | None = None) -> dict:
+    """A complete study spec at another replicate: a copy with ``population.seed.replicate`` set
+    and the seed's ``value`` derived again. It equals ``complete`` of the sheet with that replicate
+    (completion depends on the replicate only through the seed), without completing again.
+
+    ``spec`` must be complete with a derived seed (``project`` set). ``population_digest`` is
+    `seed_digest` of its population, which does not depend on the replicate; give it to stamp
+    many replicates of one completion."""
+    seed = spec["population"]["seed"]
+    if seed.get("project") is None:
+        raise SpecError("population.seed: a seed given as a plain integer cannot be replicated")
+    pd = seed_digest(spec["population"]) if population_digest is None else population_digest
+    r = _count(replicate, "population.seed.replicate")
+    out = copy.deepcopy(dict(spec))
+    out["population"]["seed"] = {"project": seed["project"], "replicate": r,
+                                 "value": derive_seed(seed["project"], r, pd)}
+    return out
 
 
 def _canonical_measurement(m):
