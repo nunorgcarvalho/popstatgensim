@@ -17,8 +17,8 @@ Falconer when installed (see `cohort.grm` for the agreement, a few 1e-7 to 1e-6,
 
 Memory: natively one ``(n, n)`` float64 accumulator per class (plus one float32 block product), so
 ``K`` classes cost ``K`` times the memory of a single GRM. With Falconer one packed float32
-triangle (``2 n²`` bytes) per class, then the dense ``dtype`` matrices the records hold, expanded
-one class at a time (the records themselves are ``K`` dense matrices either way).
+triangle (``2 n²`` bytes) per class, which the records keep as they are (packed `GRM` records;
+``GRM.K`` expands one to a dense ``dtype`` array on demand).
 """
 
 from __future__ import annotations
@@ -30,7 +30,7 @@ import numpy as np
 
 from ..core.threads import resolve_threads
 from .genotypes import as_view
-from .grm import _dense, _falconer_geno, _site_weights, _symmetrize_upper, _syrk_into
+from .grm import _falconer_geno, _packed_record, _site_weights, _symmetrize_upper, _syrk_into
 from .gwas import _resolve_backend
 from .records import GRM
 
@@ -94,7 +94,7 @@ class GRMPartition:
     def combined(self) -> np.ndarray:
         """``Σ_k D_k K_k / Σ_k D_k``: the single GRM of all the sites the classes cover."""
         w = self.denominators / self.denominators.sum()
-        out = np.zeros_like(np.asarray(self.grms[0].K, dtype=np.float64))
+        out = np.zeros((self.grms[0].n, self.grms[0].n))
         for wk, g in zip(w, self.grms):
             out += wk * g.K
         return out
@@ -298,8 +298,8 @@ def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0
                                     names=labels, alpha=alpha, freq=np.asarray(view.freq),
                                     block_snps=block_size,
                                     n_threads=resolve_threads(n_threads))
-        grms = [GRM(_dense(res, k, np.dtype(dtype)), int(counts[k]), view.individuals,
-                    f"{prefix}{labels[k]}") for k in range(K)]
+        grms = [_packed_record(res, k, int(counts[k]), view.individuals, f"{prefix}{labels[k]}",
+                               np.dtype(dtype)) for k in range(K)]
         return GRMPartition(grms, [g.label for g in grms], counts, D, codes,
                             np.asarray(view.sites), alpha)
     n = view.n

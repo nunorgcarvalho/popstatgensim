@@ -46,7 +46,7 @@ import numpy as np
 
 from ..core.threads import resolve_threads
 from ._falconer import falconer
-from ._inputs import grm_inputs, is_grmset
+from ._inputs import falconer_grms, grm_inputs, is_grmset
 from .result import EstimateResult
 
 __all__ = ["rdr", "RDR_METHODS"]
@@ -160,8 +160,11 @@ def rdr(
         raise ValueError(f"rdr() fits one phenotype; y must be (n,), got shape {y.shape}")
     if not is_grmset(mats):
         for k, Km in enumerate(mats):
-            if np.shape(Km) != (len(y), len(y)):
+            if np.ndim(Km) == 2 and np.shape(Km) != (len(y), len(y)):
                 raise ValueError(f"GRM {labels[k]!r} is {np.shape(Km)}, y has {len(y)} individuals")
+    mats = falconer_grms(mats, labels, n_threads)
+    if is_grmset(mats) and mats.n != len(y):
+        raise ValueError(f"the GRMs are over {mats.n} individuals, y has {len(y)}")
     P = _columns("pcs", pcs, len(y))
     D = _columns("direct_pcs", direct_pcs, len(y))
     X = _columns("covariates", covariates, len(y))
