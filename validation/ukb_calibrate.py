@@ -14,9 +14,10 @@ Collect:        ``PYTHONPATH=src python validation/ukb_calibrate.py --collect d/
 
 **Version 3** (``--version 3``): builds the version-3 population (twins, the map with its
 dispersal kernel), records the twin shares, and fits the six knobs of `UKBLikeDesign`
-(`KNOBS_V3`: the four above, ``enrich_twins`` to the identical-twin pairs and ``family_sd``, the
-shared effect by nuclear family and center, to the share of full-sibling pairs recruited at the
-same center) with `calibration.geography_stats` as extra statistics; the verification adds the
+(`KNOBS_V3`: the four above, ``enrich_twins`` to the identical-twin pairs and ``move``, the
+chance of a later move, to the share of parent-offspring pairs recruited at the same center;
+``--family-sd`` also fits the shared effect by nuclear family and center to the full siblings'
+share) with `calibration.geography_stats` as extra statistics; the verification adds the
 geography statistics against `calibration.UKB_GEO_TARGETS`.
 """
 
@@ -32,7 +33,7 @@ import numpy as np
 
 KNOBS = {"fraction": "deg2+3", "enrich_siblings": "FS", "enrich_parent_offspring": "PO",
          "enrich_mates": "two_parent_ratio"}
-KNOBS_V3 = {**KNOBS, "enrich_twins": "MZ", "family_sd": "same_center_FS"}
+KNOBS_V3 = {**KNOBS, "enrich_twins": "MZ", "move": "same_center_PO"}
 GEO_REPORT = ["same_center_MZ", "same_center_PO", "same_center_FS", "same_center_deg2",
               "same_center_deg3", "same_center_related", "same_center_random",
               "related_per_pair", "relatives_0", "relatives_1", "relatives_2+"]
@@ -129,8 +130,8 @@ def run_point_v3(a):
     places = design.places
     targets = {**UKB_TARGETS, **UKB_GEO_TARGETS}
     knobs = dict(KNOBS_V3)
-    if a.no_family_sd:
-        knobs.pop("family_sd")
+    if a.family_sd:
+        knobs["family_sd"] = "same_center_FS"
 
     def extra(sc, fs):
         return geography_stats(sc.cohort, fs, places)
@@ -142,7 +143,7 @@ def run_point_v3(a):
     res = calibrate_design(pop, design, knobs, targets=targets,
                            seeds=tuple(range(1, a.nseeds + 1)), iters=a.iters,
                            corrections={"deg2+3": kratio}, extra_stats=extra,
-                           bounds={"family_sd": (0.0, 3.0)}, log=log)
+                           bounds={"family_sd": (0.0, 3.0), "move": (0.0, 0.9)}, log=log)
     finals = []
     n_gen = ind.n / (UKB_LIKE_V3["generations"] + 1)
     for k in range(a.nverify):
@@ -199,8 +200,8 @@ def collect(paths):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--version", type=int, choices=[2, 3], default=2)
-    ap.add_argument("--no-family-sd", action="store_true",
-                    help="version 3: do not fit the shared effect by nuclear family and center")
+    ap.add_argument("--family-sd", action="store_true",
+                    help="version 3: also fit the shared effect by nuclear family and center to the same-center share of full siblings")
     ap.add_argument("--mpf-scale", type=float, default=0.25)
     ap.add_argument("--partners", choices=["ukb_parents", "uk_1970"], default="ukb_parents")
     ap.add_argument("--flat-years", action="store_true", help="no age-specific participation")

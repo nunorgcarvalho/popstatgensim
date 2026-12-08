@@ -233,8 +233,8 @@ class UKBLikeDesign(Spec):
     reach_km: float = UKB_REACH_KM
     centers: dict[str, tuple[float, float]] | None = None   # default UKB_CENTERS
     at: Literal["home", "birth"] = "home"
-    move: float = 0.0
-    move_scale: float = 50.0
+    move: float = 0.22
+    move_scale: float = 80.0
     fraction: float = 0.03
     family_sd: float = 0.0
     enrich_siblings: float = 0.0054
