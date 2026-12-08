@@ -1060,7 +1060,7 @@ and a readable `str()`):
   on. Value labels are `"y"`, `"g"`, component names, or
   `"trait.component"`. Every genetic quantity is on the trait's own scale (fixed per-allele
   effects, centered on `p0`); standardized effects use `p0`.
-- `cohort/impute.py`: `impute_parental(cohort, "sibs" | "freq" | "pcs" | callable)` returns
+- `cohort/impute.py`: `impute_parental(cohort, "sibs" | "freq" | "pcs" | "truth" | callable)` returns
   `ParentalImputation` (imputed `x_mother + x_father`, `(n, m)`) scored by `matrix_error`
   against the true parents where they still have genotypes. It also records, per member,
   `theta_perp` (how much the imputation knows about the parents beyond the member's own genotype;
@@ -1071,7 +1071,11 @@ and a readable `str()`):
   `rdr_information` decides, `fam_impute/methods/rdr.md` explains and calibrates it). The count
   left out, by method, goes to the log and to `imputation.diagnostics["rdr_filter"]`; members with
   no `theta_perp` are kept. `freq` and `pcs` have `theta_perp = 0`, so the rule leaves all of them
-  out (RDR on frequency-imputed parents is not identified).
+  out (RDR on frequency-imputed parents is not identified). `"truth"` is the stage-5 truth
+  plug-in: the true parental sums of the members whose parents have genotypes (NaN rows for the
+  others), `theta_perp = 1` (`TRUTH_THETA_PERP`; per parent `Omega~ = I - J/4`, `TRUTH_OMEGA`)
+  and zero error, so any analysis that takes an imputation runs on the true parents through the
+  same code.
   `greml` / `he` with `components="rdr"` take `imputed=` (and `min_theta_perp=`) and route through
   that same call (`estimators._cohort.rdr_matrices`), so a simulated analysis fits RDR exactly as a
   real-data one does; the result reports the probands left out (`messages[0]`,
@@ -1105,6 +1109,36 @@ and a readable `str()`):
     baseline; keep the native matrices as a tested reference only (no new features there); have
     Falconer's benchmarks take the RDR truth from popstatgensim instead of recomputing it. (The
     delegation of the fit to `falconer.rdr.fit` is done, above.)
+- Effective sample sizes (N_eff; decision D-0084, the fam_impute note `neff_design.md` sections
+  6 and 9, P-1). One implementation, `falconer.fam_impute.neff`: popstatgensim does no N_eff
+  arithmetic, `estimators/_neff.py` only picks the inputs and names the outputs. Unit:
+  trio-equivalents (a trio counts 1), with Tan et al.'s unrelated-GWAS unit as a secondary
+  column; headline values at sibling residual correlation `r = 0`; genome-wide summaries are the
+  median (leading) and the harmonic mean over sites.
+  - GWAS (`cohort/gwas.py`): `gwas_arrays` returns `sigma2` (each site's residual variance) and,
+    when Falconer's `fam_impute.neff` is installed (`neff=None`; `True` requires it, `False`
+    skips it), per-site columns: `"population"` `neff_pop`; `"sib_difference"` `neff_dir`,
+    `neff_dir_pred` (the sib-difference value), `neff_dir_tan`; `"trio"` `neff_dir`, `neff_ntc`
+    (the parental effect is the average non-transmitted coefficient), `neff_pop` (direct +
+    parental), `neff_dir_pred` (pooled Model 1 with every offspring's `theta_perp = 1`, i.e. `N`),
+    `neff_dir_tan`. Realized columns use `neff_from_se` with the site's own `sigma2`, so they
+    measure the design. `neff_summary` (one per trait) has the medians and harmonic means, the
+    a-priori values, the realized/predicted ratio and a QC flag when it is off by more than 10%,
+    and the log line; `gwas` writes that line to the `popstatgensim.cohort.gwas` logger, e.g.
+    `gwas y (trio): N_eff (trio units) direct 88 [pred 90] NTC 89 population 82; per proband 0.977;
+    median over 60 sites, harmonic mean direct 86; realized/predicted 0.977`. `TrioSumStats`
+    carries the five columns and `neff_summary`. When Falconer's family GWAS reports these
+    columns itself (NEFF-3), they are to be passed through.
+  - RDR (`estimators.rdr`): `rdr(..., theta_perp=)` (per individual) adds
+    `diagnostics["neff"]`, the N_eff of each component under the null (`v_p`, `v_o`, `c` =
+    `var[op]`; two or three components), and one line in `messages`, e.g. `N_eff (trio units,
+    null) v_p 367 v_o 458 c 394; N 609, Theta 367, per proband 0.603 (a priori from theta_perp)`.
+    `greml` / `he` with `components="rdr"` pass the `theta_perp` of the members used: 1 each with
+    true parents, the imputation's own with `imputed=` (`estimators._cohort.rdr_theta_perp`). A
+    member without a `theta_perp` (`"sibs"`), or with a negative one, makes it unavailable, with
+    the reason. Once `falconer.rdr.fit` reports its own N_eff (NEFF-4), `_neff._fitted` passes it
+    through. The quantity records (`estimator.greml` / `estimator.he` on an `rdr` record) do not
+    report N_eff yet (task P-2, the simmgr record).
 - `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms", backend=...)`, the alpha's
   `get_DGRM`: the assortative-mating *disequilibrium* relationship matrix (not dominance), from
   the in-sample binomially standardized GRM.

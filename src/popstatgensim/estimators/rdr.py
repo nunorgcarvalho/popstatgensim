@@ -30,6 +30,12 @@ Estimates (Falconer's names):
 See ``falconer/rdr.py`` for what each part is and for its standard error. Without PCs,
 ``v_direct = var[o]`` and ``v_nondirect = var[p] + var[op]``, with the standard error of the sum
 from the fit's sampling covariance.
+
+Effective sample sizes: given ``theta_perp`` (per individual; 1 with true parents), the result
+reports the N_eff of each variance component under the null in trio-equivalent units
+(``diagnostics["neff"]``, ``v_p`` leading, decision D-0084) and one log line in ``messages``,
+computed by ``falconer.fam_impute.neff`` (`estimators._neff.rdr_neff`); once ``falconer.rdr.fit``
+reports its own N_eff (task NEFF-4), that is passed through instead.
 """
 
 from __future__ import annotations
@@ -89,6 +95,7 @@ def rdr(
     covariates: np.ndarray | None = None,
     names: Sequence[str] | None = None,
     truth: Mapping[str, float] | None = None,
+    theta_perp: np.ndarray | None = None,
     n_threads: int = 1,
     **options: Any,
 ) -> EstimateResult:
@@ -119,6 +126,11 @@ def rdr(
         Component names overriding the GRM labels.
     truth : dict, optional
         True values under the result's names.
+    theta_perp : (n,) array_like, optional
+        Per individual (rows of the GRMs): the information its parental genotypes carry beyond
+        its own genotype (``ParentalImputation.theta_perp``; 1 with true parents). Gives the
+        N_eff of the components (module docstring); without it, and until ``falconer.rdr.fit``
+        reports its own, there is none.
     n_threads : int
         Threads for Falconer's GRM kernels and BLAS, scoped to the call.
     **options
@@ -134,7 +146,8 @@ def rdr(
         the ``falconer.rdr.RDRResult`` (its ``fit`` the underlying Falconer record).
         ``diagnostics`` are those `greml` or `he` report for the underlying fit, plus ``rdr_fit``:
         ``pc_effect``, ``n_pcs``, ``n_direct_pcs``, ``direct`` and ``nondirect`` (the components
-        of each total) and, with ``direct_pcs``, ``pc_split_corr`` and ``within_family_share``.
+        of each total) and, with ``direct_pcs``, ``pc_split_corr`` and ``within_family_share``;
+        ``neff`` (`estimators._neff.rdr_neff`) with ``theta_perp``.
     """
     if method not in RDR_METHODS:
         raise ValueError(f"method must be 'reml' or 'he', got {method!r}")
@@ -180,4 +193,16 @@ def rdr(
                                        diagnostics=diag)
     if res.n < len(y):
         out.diagnostics["n_dropped_missing"] = int(len(y) - res.n)
+    from ._neff import rdr_neff
+
+    tp = None
+    if theta_perp is not None:
+        tp = np.asarray(theta_perp, dtype=np.float64).reshape(-1)
+        if tp.shape != y.shape:
+            raise ValueError(f"theta_perp must have one entry per individual ({len(y)})")
+        tp = tp[~np.isnan(y)]                       # the individuals the fit used
+    neff = rdr_neff(tp, len(labels), res)
+    if neff is not None:
+        out.diagnostics["neff"] = neff
+        out.messages.append(neff["log"])
     return out
