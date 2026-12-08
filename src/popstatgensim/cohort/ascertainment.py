@@ -930,7 +930,7 @@ class _Ctx:
         return x
 
     def hits(self, relations, of):
-        return self._hits(tuple(relations), tuple(of))[self.idx]
+        return self._hits(tuple(relations), tuple(of), self.idx)[self.idx]
 
     def unit_shared(self, effect: "Shared") -> np.ndarray:
         """The effect's standardized values for the people at risk (spread 1)."""
@@ -1163,30 +1163,18 @@ def _as_design(design) -> "Ascertainment":
 
 
 def _pair_adjacency(pop, relation: str, universe: np.ndarray):
-    """Symmetric 0/1 sparse matrix (positions in ``universe``) of the pairs of a relation among
-    the universe: ``degree_<d>`` by pedigree kinship, a named pair relation by
-    `population.relations.enumerate_relation`."""
+    """Symmetric 0/1 sparse matrix (positions in ``universe``) of the pairs of a named pair
+    relation among the universe (`population.relations.enumerate_relation`)."""
     import scipy.sparse as sp
+    from ..population.relations import enumerate_relation
 
     U = np.asarray(universe, np.int64)
     k = U.size
-    d = degree_of(relation)
-    if d is not None:
-        ped = pop.pedigree
-        thr = 2.0 ** -(d + 1) * (1 - 1e-9)
-        gmin = int(np.asarray(ped.generation)[U].min()) if k else 0
-        base = gmin - d - 1
-        phi = ped.kinship_matrix(U, None if base < 0 else base).tocoo()
-        off = (phi.row != phi.col) & (phi.data >= thr)
-        r, c = phi.row[off], phi.col[off]
-    else:
-        from ..population.relations import enumerate_relation
-
-        pairs = enumerate_relation(pop.pedigree, relation, U)
-        pos = np.full(pop.individuals.n, -1, dtype=np.int64)
-        pos[U] = np.arange(k)
-        r, c = (pos[pairs[:, 0]], pos[pairs[:, 1]]) if len(pairs) else (
-            np.zeros(0, np.int64), np.zeros(0, np.int64))
+    pairs = enumerate_relation(pop.pedigree, relation, U)
+    pos = np.full(pop.individuals.n, -1, dtype=np.int64)
+    pos[U] = np.arange(k)
+    r, c = (pos[pairs[:, 0]], pos[pairs[:, 1]]) if len(pairs) else (
+        np.zeros(0, np.int64), np.zeros(0, np.int64))
     a = sp.coo_matrix((np.ones(r.size), (r, c)), shape=(k, k)).tocsr()
     a = ((a + a.T) > 0).astype(np.float64)
     a.setdiag(0)
@@ -1194,13 +1182,38 @@ def _pair_adjacency(pop, relation: str, universe: np.ndarray):
     return a
 
 
-def _relation_hits(pop, members: np.ndarray, relation: str, universe=None, cache=None
-                   ) -> np.ndarray:
+def _degree_hits(pop, members: np.ndarray, d: int, rows: np.ndarray, universe: np.ndarray
+                 ) -> np.ndarray:
+    """(rows.size,) int64: for each of ``rows`` (global indices), how many members of the
+    universe (``members`` a global bool mask) other than itself have pedigree kinship at least
+    ``2^-(d+1)`` with it, counting common ancestors within ``d + 1`` generations of the younger
+    of the two (`Pedigree.kinship_matrix_within`). Only the rows asked for are computed, against
+    the members only."""
+    cols = universe[members[universe]]
+    if not rows.size or not cols.size:
+        return np.zeros(rows.size, dtype=np.int64)
+    thr = 2.0 ** -(d + 1) * (1 - 1e-9)
+    phi = pop.pedigree.kinship_matrix_within(rows, cols, depth=d + 1, min_kinship=thr).tocoo()
+    off = rows[phi.row] != cols[phi.col]
+    return np.bincount(phi.row[off], minlength=rows.size).astype(np.int64)
+
+
+def _relation_hits(pop, members: np.ndarray, relation: str, universe=None, cache=None,
+                   rows=None) -> np.ndarray:
     """(N,) int64: for every individual, how many of ``members`` (a global bool mask) are its
     ``relation``. ``degree_<d>`` and the pair relations are counted among ``universe`` only
-    (default: everyone), and their pair matrices kept in ``cache`` (a dict) when given."""
+    (default: everyone), and the pair relations' matrices kept in ``cache`` (a dict) when given.
+    ``degree_<d>`` is computed only for ``rows`` (global indices within the universe; default
+    the universe) and is 0 elsewhere."""
     ind = pop.individuals
-    if degree_of(relation) is not None or relation in PAIR_RELATIONS:
+    d = degree_of(relation)
+    if d is not None:
+        U = np.arange(ind.n, dtype=np.int64) if universe is None else np.asarray(universe)
+        R = U if rows is None else np.asarray(rows, dtype=np.int64)
+        h = np.zeros(ind.n, dtype=np.int64)
+        h[R] = _degree_hits(pop, members, d, R, U)
+        return h
+    if relation in PAIR_RELATIONS:
         U = np.arange(ind.n, dtype=np.int64) if universe is None else np.asarray(universe)
         key = (relation, U.size, int(U[0]) if U.size else -1, int(U[-1]) if U.size else -1)
         if cache is not None and key in cache:
@@ -1602,15 +1615,21 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
             g[U[passed[s]]] = True
         return g
 
-    def hits(relations, of):
+    def hits(relations, of, rows=None):
+        """(N,) counts of relatives among the members of ``of``, valid at ``rows`` (global
+        indices; default the universe): ``degree_<d>`` is computed only for rows not yet done."""
         key = (relations, of)
         if key not in cache:
+            cache[key] = (np.zeros(N, dtype=np.int64), np.zeros(N, dtype=bool))
+        h, done = cache[key]
+        want = U if rows is None else np.asarray(rows, dtype=np.int64)
+        miss = want[~done[want]]
+        if miss.size:
             g = global_mask(of)
-            h = np.zeros(N, dtype=np.int64)
             for r in relations:
-                h = h + _relation_hits(pop, g, r, U, adj)
-            cache[key] = h
-        return cache[key]
+                h[miss] += _relation_hits(pop, g, r, U, adj, rows=miss)[miss]
+            done[miss] = True
+        return h
 
     def run_round(st, rd, risk):
         """One round of a stage: (newly passed over the universe, rule, propensity of the people
@@ -1837,7 +1856,7 @@ def _at_risk(pop, U, ar: AtRisk, passed, hits) -> np.ndarray:
         if hi is not None:
             m &= x <= hi
     if ar.relative_of:
-        m &= hits(ar.relations, ar.relative_of)[U] > 0
+        m &= hits(ar.relations, ar.relative_of, U[m])[U] > 0
     for name in ar.excluded:
         m &= ~passed[name]
     if ar.with_parents or ar.unrelated is not None:

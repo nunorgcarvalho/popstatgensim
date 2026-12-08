@@ -55,16 +55,47 @@ def test_pair_relations_match_the_pairs(pop, rel):
 
 @pytest.mark.parametrize("d", [1, 2, 3])
 def test_degree_matches_kinship(pop, d):
+    """Kinship through common ancestors within d + 1 generations of the younger of a pair: per
+    generation y of the younger member, kinship with base generation y - d - 1."""
     m = _members(pop, 0.3)
+    ped = pop.pedigree
     ids = np.arange(pop.individuals.n)
-    phi = pop.pedigree.kinship_matrix(ids).toarray()
-    np.fill_diagonal(phi, 0.0)
-    want = ((phi >= 2.0 ** -(d + 1) * (1 - 1e-9)) @ m.astype(float)).astype(np.int64)
+    gen = np.asarray(ped.generation)
+    thr = 2.0 ** -(d + 1) * (1 - 1e-9)
+    want = np.zeros(ids.size, dtype=np.int64)
+    for y in np.unique(gen):
+        phi = ped.kinship_matrix(ids, base_generation=int(y) - d - 1).tocoo()
+        top = np.maximum(gen[phi.row], gen[phi.col])
+        ok = (phi.row != phi.col) & (phi.data >= thr) & (top == y)
+        want += np.bincount(phi.row[ok], weights=m[phi.col[ok]],
+                            minlength=ids.size).astype(np.int64)
     got = _relation_hits(pop, m, f"degree_{d}")
     np.testing.assert_array_equal(got, want)
     # degrees nest
     if d > 1:
         assert np.all(got >= _relation_hits(pop, m, f"degree_{d - 1}"))
+
+
+@pytest.mark.parametrize("d", [1, 2, 3])
+def test_degree_is_full_kinship_when_the_window_reaches_the_founders(d):
+    """With at most d + 1 generations above the founders, the bound cuts nothing off."""
+    pop = ukb_like_population(60, genome=psg.GenomeMap.human_like(50), seed=43, version=2,
+                              generations=2)
+    m = _members(pop, 0.3)
+    phi = pop.pedigree.kinship_matrix(np.arange(pop.individuals.n)).toarray()
+    np.fill_diagonal(phi, 0.0)
+    want = ((phi >= 2.0 ** -(d + 1) * (1 - 1e-9)) @ m.astype(float)).astype(np.int64)
+    np.testing.assert_array_equal(_relation_hits(pop, m, f"degree_{d}"), want)
+
+
+@pytest.mark.parametrize("rel", ["degree_2", "full_siblings", "avuncular"])
+def test_hits_for_some_rows_only(pop, rel):
+    m = _members(pop, 0.3)
+    U = np.arange(0, pop.individuals.n, 2)
+    rows = U[::3]
+    every = _relation_hits(pop, m, rel, U)
+    some = _relation_hits(pop, m, rel, U, rows=rows)
+    np.testing.assert_array_equal(some[rows], every[rows])
 
 
 def test_degree_one_contains_the_nuclear_relations(pop):
