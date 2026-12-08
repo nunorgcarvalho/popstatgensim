@@ -42,6 +42,24 @@ if TYPE_CHECKING:
 __all__ = ["he"]
 
 
+def check_he_options(se: str, groups) -> None:
+    """The checks of `he`'s ``se`` and ``groups`` (shared with the RDR fit)."""
+    if se not in ("sandwich", "jackknife"):
+        raise ValueError(f"se must be 'sandwich' or 'jackknife', got {se!r}")
+    if groups is not None and se != "jackknife":
+        raise ValueError("groups= sets the jackknife blocks; use it with se='jackknife'")
+
+
+def he_diagnostics(res: Any, labels: Sequence[str]) -> dict[str, Any]:
+    """The diagnostics `he` reports for a ``falconer.he.HEResult`` (shared with the RDR fit)."""
+    diag = dict(n_used=int(res.n), se=str(res.se_method), diagonal=bool(res.diagonal),
+                components=list(labels), covariates=list(res.covariates),
+                cov_theta=np.asarray(res.cov).tolist())
+    if res.se_method == "jackknife":
+        diag["n_blocks"] = int(res.n_blocks)
+    return diag
+
+
 def he(
     y: np.ndarray | Cohort,
     grms: Any,
@@ -69,7 +87,8 @@ def he(
     (``depth``: generations of ancestry the ``"pedigree"`` matrix traces). With
     ``components="rdr"``, ``imputed=`` (a `ParentalImputation` of the cohort) fits RDR on imputed
     parental sums, leaving out the members with ``theta_perp < min_theta_perp`` (default 0.02;
-    None keeps everyone); see `greml`.
+    None keeps everyone); ``components="rdr"`` alone fits through ``falconer.rdr.fit``
+    (``method="he"``); see `greml`.
 
     Parameters
     ----------
@@ -122,10 +141,7 @@ def he(
             or min_theta_perp != RDR_MIN_THETA_PERP):
         raise TypeError("components=, pcs=, depth=, imputed= and min_theta_perp= are used with "
                         "he(cohort, trait, ...)")
-    if se not in ("sandwich", "jackknife"):
-        raise ValueError(f"se must be 'sandwich' or 'jackknife', got {se!r}")
-    if groups is not None and se != "jackknife":
-        raise ValueError("groups= sets the jackknife blocks; use it with se='jackknife'")
+    check_he_options(se, groups)
     fh = falconer("he")
     mats, labels, _ = grm_inputs(grms, names)
     y = np.asarray(y, dtype=np.float64)
@@ -137,11 +153,7 @@ def he(
                 raise ValueError(f"GRM {labels[k]!r} is {np.shape(Km)}, y has {len(y)} individuals")
     res = fh.fit(mats, y, covariates, grm_names=labels, diagonal=bool(diagonal), se=se,
                  groups=groups, n_blocks=n_blocks, chunk_rows=chunk_rows, n_threads=n_threads)
-    diag = dict(n_used=int(res.n), se=str(res.se_method), diagonal=bool(res.diagonal),
-                components=list(labels), covariates=list(res.covariates),
-                cov_theta=np.asarray(res.cov).tolist())
-    if res.se_method == "jackknife":
-        diag["n_blocks"] = int(res.n_blocks)
+    diag = he_diagnostics(res, labels)
     messages = []
     if res.n < len(y):
         diag["n_dropped_missing"] = int(len(y) - res.n)

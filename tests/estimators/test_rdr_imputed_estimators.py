@@ -84,8 +84,8 @@ def test_trios_imputed_equal_the_true_parent_fit(sparse):
     for k in b.params:
         # single-precision products and the near-collinear RDR design amplify the matrices' 2e-5
         # difference (tests/cohort/test_rdr_imputed.py) to about 1e-3 in a variance; the standard
-        # errors are of order 0.1
-        assert a.params[k] == pytest.approx(b.params[k], abs=5e-3)
+        # errors are of order 0.1. h2_direct and h2_nondirect have no standard error (NaN)
+        assert a.params[k] == pytest.approx(b.params[k], abs=5e-3, nan_ok=True)
 
 
 @needs_falconer

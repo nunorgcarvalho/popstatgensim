@@ -24,7 +24,8 @@ Components
                 ``o`` (offspring), ``p`` (parental) and ``op`` (cross). From the true parental
                 genotypes (the members whose parents have genotypes), or, with ``imputed=`` (a
                 `ParentalImputation` of the cohort), from imputed parental sums, exactly as a
-                real-data analysis would run it; see "RDR from imputed parents". Every other
+                real-data analysis would run it; see "RDR from imputed parents". Fitted
+                alone, through ``falconer.rdr.fit`` (see "The RDR fit"). Every other
                 matrix is built on the members used too
 
 RDR from imputed parents
@@ -33,7 +34,7 @@ RDR from imputed parents
 imputation ``r = cohort.impute_parental(method)`` that carry information about their parents:
 `Cohort.rdr_grms` leaves out those with ``theta_perp < min_theta_perp`` (default 0.02, ``None``
 keeps everyone; Falconer's information rule, decisions D-0065 and D-0068). The matrices are
-Falconer's (`falconer.grm.rdr` on the imputed sums), the fit is Falconer's (`greml` / `he`), the
+Falconer's (`falconer.grm.rdr` on the imputed sums), the fit is Falconer's (``falconer.rdr.fit``), the
 rule is Falconer's (`rdr_information`): this module only chooses the members and passes the
 pieces. PCs (``pcs=``) are those of the members used. The result says what was left out:
 ``messages[0]`` (one line) and ``diagnostics["rdr"]`` (``parents``: ``"true"`` or the imputation
@@ -41,15 +42,17 @@ method; with an imputation also ``min_theta_perp``, ``n_imputed``, ``n_kept``, `
 ``excluded_by_source`` and ``n_unknown``). The truth below is the same estimand either way, taken
 over the members used.
 
-Delegating to ``falconer.rdr.fit``. Falconer's RDR fit with PCs as fixed effects and their variance
-returned to the non-direct total, ``falconer.rdr.fit(grms, y, pcs, X, method="reml" | "he", ...)``,
-takes what `cohort_inputs` already assembles (the GRM records of `rdr_matrices`, ``y``, the PC
-columns, the other covariates), so the switch is local to `on_cohort`: for ``comps == ("rdr",)``
-call it in place of ``fn(y, grms, ...)`` (``method`` from ``fn``; ``pcs=used.pca(pcs).scores`` and
-``X=used.design(covariates)`` kept apart, which `cohort_inputs` returns merged), and wrap the
-record with `EstimateResult.from_falconer`. Its extra estimates (``v_direct``, ``v_nondirect``,
-``pc_var``) then need truth entries in `cohort_truth`. Nothing else on the popstatgensim side
-changes.
+The RDR fit. With ``components="rdr"`` alone, `greml` and `he` fit through `estimators.rdr`,
+which calls ``falconer.rdr.fit`` (``method="reml"`` for `greml`, ``"he"`` for `he`): the fit a
+real-data analysis runs, and the one code path of the RDR fit in this package (the
+``estimator.greml`` / ``estimator.he`` quantities on an ``rdr`` record take it too). The PCs
+(``pcs=k``, the leading ``k`` PCs of the members used) go to it apart from the other covariates,
+so the variance along them is returned to the non-direct total (``pc_var``). The estimates are
+those of the plain fit (``var[o]``, ``var[p]``, ``var[op]``, ``var_e``, ``h2[...]``, ``beta[...]``,
+unchanged by the delegation; the PC columns are named ``pc1``, ...) plus ``v_direct``,
+``v_nondirect``, ``h2_direct``, ``h2_nondirect`` and, with PCs, ``pc_var`` and ``pc_var_raw``;
+``diagnostics["rdr_fit"]`` describes the fit. The RDR matrices next to other components
+(``components=("rdr", "snp")``) are a plain multi-component fit, without the totals.
 
 ``ldsc_h2``, ``ldsc_rg`` and ``prscs`` take a cohort the same way (``ldsc_h2(cohort, trait,
 reference=...)``, see `records_on_cohort`): the cohort is the GWAS sample, and the LD Scores or LD
@@ -66,10 +69,15 @@ a trait without a link (on a liability scale the observed-scale target is ambigu
   genotypes, whatever else the trait has (indirect effects, structure-linked environment): the
   gap between estimate and truth is then the bias being studied;
 - several of them: only ``h2``, the total genetic share;
-- ``rdr`` alone: ``var[o] = Var(g)``, and, when every parental effect of the trait is a
-  ``ParentalGenetic`` on both parents (no ``Transmission``), ``var[p] = Var(P)`` and
+- ``rdr`` alone: ``var[o] = v_direct = Var(g)``, and, when every parental effect of the trait is
+  a ``ParentalGenetic`` on both parents (no ``Transmission``), ``var[p] = Var(P)`` and
   ``var[op] = 2 Cov(g, P)`` with ``P`` the sum of the trait's ``ParentalGenetic``
-  components (0 when there are none), each also as ``h2[<label>]`` (over ``Var(y)``).
+  components (0 when there are none), each also as ``h2[<label>]`` (over ``Var(y)``);
+  ``h2_direct = Var(g) / Var(y)``. ``v_nondirect = var[p] + var[op]`` (and ``h2_nondirect``) only
+  when the trait has nothing else that is not direct (its components are ``Additive``,
+  ``ParentalGenetic`` and ``Noise``): an environment along ancestry, say, belongs to the
+  non-direct total by design, and its share there is not set here. ``pc_var`` and the other PC
+  parts are not filled.
 
 ``snp_partition``: the true genic variance ``V_k = Σ 2 p (1 - p) b²`` of the trait's additive
 effects at the sites of class ``k`` (causal sites outside every class are ignored). ``p`` is the
@@ -233,7 +241,8 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
                  partition=None, freq: str = "current") -> dict | None:
     """True values of the parameters whose true value is unambiguous (module docstring).
     ``freq`` (``"current"`` or ``"reference"``) is the allele frequency of the partition truth."""
-    from ..traits.components.genetic import ParentalGenetic
+    from ..traits.components.environmental import Noise
+    from ..traits.components.genetic import Additive, ParentalGenetic
     from ..traits.components.relational import Transmission
 
     t, c = _split(trait)
@@ -259,6 +268,7 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     if comps != ("rdr",):
         return None
     out[estimate_name("var", "o")], out[estimate_name("h2", "o")] = var_A, var_A / var_y
+    out["v_direct"], out["h2_direct"] = var_A, var_A / var_y
     pg = [x for x in tr.components if isinstance(x, ParentalGenetic)]
     if any(isinstance(x, Transmission) for x in tr.components) or any(x.parent != "both" for x in pg):
         return out
@@ -268,6 +278,9 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     for label, v in (("p", var_p), ("op", var_op)):
         out[estimate_name("var", label)] = v
         out[estimate_name("h2", label)] = v / var_y
+    if all(isinstance(x, (Additive, ParentalGenetic, Noise)) for x in tr.components):
+        # nothing else is non-direct (no environment along ancestry, no fixed effect)
+        out["v_nondirect"], out["h2_nondirect"] = var_p + var_op, (var_p + var_op) / var_y
     return out
 
 
@@ -280,9 +293,14 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
     import time
 
     t0 = time.time()
+    comps = _components(("snp",) if components is None else components)
+    fit_rdr = comps == ("rdr",)
+    # the RDR fit takes the PCs apart from the other covariates (their variance goes to the
+    # non-direct total), so they are computed here, on the members used
     used, y, grms, X, comps, messages, part = cohort_inputs(
-        cohort, trait, ("snp",) if components is None else components, covariates, pcs, depth,
-        partition, partition_options, imputed, min_theta_perp)
+        cohort, trait, comps, covariates, 0 if fit_rdr else pcs, depth, partition,
+        partition_options, imputed, min_theta_perp)
+    P = used.pca(int(pcs)).scores if fit_rdr and pcs else None
     t_build = time.time() - t0
     if truth is None:
         truth = cohort_truth(used, trait, comps, [g.label for g in grms], part,
@@ -291,7 +309,13 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
         truth = None
     if part is not None and pass_counts:
         kwargs["snp_counts"] = "n_sites"
-    res = fn(y, grms, covariates=X, truth=truth, **kwargs)
+    if fit_rdr:
+        from .rdr import RDR_METHODS, rdr
+
+        method = {v: k for k, v in RDR_METHODS.items()}[fn.__name__]
+        res = rdr(y, grms, method=method, pcs=P, covariates=X, truth=truth, **kwargs)
+    else:
+        res = fn(y, grms, covariates=X, truth=truth, **kwargs)
     res.messages[:0] = messages
     res.timing["relationship_matrices"] = t_build
     res.diagnostics.update(trait=trait, components=[g.label for g in grms], n_cohort=cohort.n,
