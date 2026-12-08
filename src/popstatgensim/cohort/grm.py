@@ -39,7 +39,7 @@ from .genotypes import as_view
 from .gwas import _parent_rows, _resolve_backend
 from .records import GRM
 
-__all__ = ["dgrm", "grm", "grm_matrix", "rdr_grms"]
+__all__ = ["dgrm", "grm", "grm_matrix", "rdr_grms", "rdr_grms_from_sums"]
 
 #: Rows symmetrized per step when filling the lower triangle (bounds the temporary).
 _SYM_CHUNK = 2048
@@ -374,6 +374,88 @@ def _rdr_native(view, mother, father, block_size, dtype, labels):
         zp = (mother._decode(a, b)[:, cols].astype(np.float64)
               + father._decode(a, b)[:, cols])
         zp -= 4.0 * p_p[a:b][cols]
+        zp *= s_p[a:b][cols]
+        Koo += zo @ zo.T
+        Kpp += zp @ zp.T
+        Kop += zo @ zp.T
+    Koo /= M
+    Kpp /= 2.0 * M
+    Kop = (Kop + Kop.T) / (2.0 * M)
+    ind = view.individuals
+    return [GRM(K.astype(dtype, copy=False), M, ind, lab)
+            for K, lab in zip((Koo, Kpp, Kop), labels)]
+
+
+def rdr_grms_from_sums(view, g_par, *, block_size: int | None = None, dtype=np.float64,
+                       labels: tuple[str, str, str] = ("o", "p", "op"), backend: str = "falconer",
+                       n_threads: int = 1) -> list:
+    """The three RDR relationship matrices from imputed parental genotype sums.
+
+    The same matrices as `rdr_grms` (see there), with the parental sums ``g = x_mother +
+    x_father`` given directly instead of as two genotype views: ``Z_p = (g - 4 p_par) /
+    sqrt(2 p_par (1 - p_par))`` with ``p_par = mean(g) / 4`` over the rows given. Every row must
+    be imputed (no NaN); leaving out the probands with too little information about their parents
+    is the caller's job (`Cohort.rdr_grms` with ``imputed=``).
+
+    Parameters
+    ----------
+    view : GenotypeView (or cohort)
+        The offspring, at the sites of ``g_par``.
+    g_par : (n, m) array
+        Imputed ``x_mother + x_father`` per offspring row and site, on the 0..4 dosage scale of
+        allele ``"A"`` (`ParentalImputation.g_par`).
+    block_size, dtype, labels, backend, n_threads : as in `rdr_grms`
+        ``backend="falconer"`` reads the sums through :func:`falconer.grm.rdr`'s
+        ``parental_sum``.
+    """
+    backend = _resolve_backend(backend)
+    view = as_view(view)
+    g = np.asarray(g_par)
+    if g.shape != (view.n, view.m):
+        raise ValueError(f"g_par must have shape {(view.n, view.m)}, got {g.shape}")
+    if not np.isfinite(g).all():
+        raise ValueError("g_par must be finite for every row used; leave out the members the "
+                         "imputation did not cover")
+    if np.unique(view.individuals).shape[0] != view.n:
+        raise ValueError("the offspring view repeats individuals; a GRM needs distinct rows")
+    if backend == "falconer":
+        from ..estimators._falconer import falconer
+
+        res = falconer("grm").rdr((view.packed_bed(), view.n), parental_sum=g.astype(np.float32),
+                                  names=list(labels), block_snps=block_size, n_threads=n_threads)
+        M = int(res.n_snps[0])
+        return [GRM(_dense(res, k, np.dtype(dtype)), M, view.individuals, lab)
+                for k, lab in enumerate(labels)]
+    return _rdr_native_sums(view, g.astype(np.float64), block_size, dtype, labels)
+
+
+def _rdr_native_sums(view, g, block_size, dtype, labels):
+    from .genotypes import default_block_size
+
+    n = view.n
+    p_o = view.freq
+    p_p = g.mean(axis=0) / 4.0
+    use = (p_o > 0) & (p_o < 1) & (p_p > 0) & (p_p < 1)
+    M = int(use.sum())
+    if M == 0:
+        raise ValueError("no site is polymorphic in both the offspring and their imputed parents")
+    s_o = np.zeros_like(p_o)
+    s_p = np.zeros_like(p_p)
+    s_o[use] = 1.0 / np.sqrt(2.0 * p_o[use] * (1.0 - p_o[use]))
+    s_p[use] = 1.0 / np.sqrt(2.0 * p_p[use] * (1.0 - p_p[use]))
+    Koo = np.zeros((n, n))
+    Kpp = np.zeros((n, n))
+    Kop = np.zeros((n, n))
+    w = default_block_size(n, 8 * 3) if block_size is None else int(block_size)
+    for a in range(0, view.m, w):
+        b = min(view.m, a + w)
+        cols = np.flatnonzero(use[a:b])
+        if cols.size == 0:
+            continue
+        zo = view._decode(a, b)[:, cols].astype(np.float64)
+        zo -= 2.0 * p_o[a:b][cols]
+        zo *= s_o[a:b][cols]
+        zp = g[:, a:b][:, cols] - 4.0 * p_p[a:b][cols]
         zp *= s_p[a:b][cols]
         Koo += zo @ zo.T
         Kpp += zp @ zp.T
