@@ -1,10 +1,15 @@
 """Founders container, the generator base class and shared block-wise sampling machinery.
 
 Generation streams over sites. Frequencies are drawn in fixed chunks of ``_CHUNK`` sites (so the
-frequencies a spec draws do not depend on the number of founders), and alleles in blocks whose
-width is chosen so the temporaries stay below ``_BLOCK_BYTES``; each block is written straight
-into the final storage (bit-packed when large), so drawing 10^5 founders at 10^6 sites never holds
-more than one block unpacked.
+frequencies a spec draws do not depend on the number of founders). Alleles come from 32-bit
+uniforms laid out in *stream blocks*: consecutive runs of ``_block_width(2 n)`` sites whose
+uniforms are drawn row-major (all sites of haplotype 0, then haplotype 1, ...). That layout
+fixes which uniform decides which allele, so it never changes; how the work is scheduled does.
+`_draw_alleles` fills the store in tiles: a slab of rows across a group of consecutive stream
+blocks, drawing each block's slab of uniforms (a contiguous piece of its stream) and
+thresholding, bit packing, counting and storing it in one compiled pass. Each tile writes
+whole bytes of a few rows, so the cost per allele does not grow with the number of founders,
+and the uniforms held at a time stay small (``_SLAB_DRAWS``).
 """
 
 from __future__ import annotations
@@ -22,8 +27,13 @@ __all__ = ["Founders", "FounderSpec"]
 
 #: Sites per frequency chunk. Fixed, so drawn frequencies do not depend on the founder count.
 _CHUNK = 4096
-#: Bound on the temporaries of one allele block (about 8 bytes per haplotype and site).
+#: Sets the stream block width (`_block_width`), which fixes the random stream's layout, and
+#: bounds the temporaries of `Copying`'s blocks and of `Founders.deme_freq`.
 _BLOCK_BYTES = 2**27
+#: Sites a tile spans (consecutive stream blocks drawn together over one slab of rows).
+_TILE_SITES = 512
+#: Uniforms drawn per call: a slab has ``_SLAB_DRAWS // w`` rows for stream blocks of ``w`` sites.
+_SLAB_DRAWS = 2**18
 
 _TWO32 = 4294967296.0
 
@@ -251,13 +261,9 @@ class _FrequencyModel(FounderSpec, abstract=True):
                  packed: bool | None = None) -> Founders:
         r_layout, r_freq, r_alleles = rng.spawn(3)
         layout = self._layout(r_layout)
-        m = map.n_sites
-        k = 2 * layout.n
-        groups, adm = layout.hap_groups(), layout.hap_ancestry()
-        w = _block_width(k)
-        blocks = ((a, _draw_block(r_alleles, p, k, groups, adm))
-                  for a, p in _freq_blocks(self._leaf_freq(m, r_freq), w))
-        haps, freq = _assemble(k, m, packed, blocks)
+        haps, freq = _draw_alleles(r_alleles, self._leaf_freq(map.n_sites, r_freq),
+                                   2 * layout.n, map.n_sites, layout.hap_groups(),
+                                   layout.hap_ancestry(), packed)
         return layout.founders(haps, freq)
 
 
@@ -327,7 +333,11 @@ def check_afs_length(afs, n_sites: int) -> None:
 # ---------------------------------------------------------------------------------------------
 
 def _block_width(rows: int) -> int:
-    """Sites per allele block: a power of two in [8, _CHUNK] keeping temporaries bounded."""
+    """Sites per stream block: a power of two in [8, _CHUNK], ``rows * w * 8 <= _BLOCK_BYTES``.
+
+    This width fixes the layout of the allele stream (see the module docstring), so changing it
+    changes the founders drawn for a seed.
+    """
     w = _CHUNK
     while w > 8 and rows * w * 8 > _BLOCK_BYTES:
         w //= 2
@@ -358,7 +368,8 @@ def _uniform_u32(rng: np.random.Generator, rows: int, w: int) -> np.ndarray:
 def _draw_block(rng: np.random.Generator, p: np.ndarray, rows: int,
                 groups: list[tuple[int, int, int]],
                 adm: tuple[int, np.ndarray] | None = None) -> np.ndarray:
-    """Independent Bernoulli alleles for one block: ``(rows, w)`` uint8.
+    """Independent Bernoulli alleles for one block: ``(rows, w)`` uint8 (used for `Copying`'s
+    panel; `_draw_alleles` draws the same alleles for the same stream, block by block).
 
     ``p`` is ``(L, w)`` leaf frequencies; rows ``r0:r1`` of each ``(r0, r1, leaf)`` in ``groups``
     use that leaf's frequencies; ``adm = (r0, q)`` gives rows ``r0:`` the per-row mixtures
@@ -384,6 +395,106 @@ def _draw_block(rng: np.random.Generator, p: np.ndarray, rows: int,
     return out
 
 
+def _new_store(rows: int, n_sites: int, packed: bool | None) -> tuple[bool, np.ndarray]:
+    if packed is None:
+        packed = rows * n_sites > PACK_THRESHOLD
+    buf = (np.zeros((rows, (n_sites + 7) // 8), dtype=np.uint8) if packed
+           else np.empty((rows, n_sites), dtype=np.uint8))
+    return bool(packed), buf
+
+
+def _finish_store(buf: np.ndarray, n_sites: int, packed: bool) -> FounderHaplotypes:
+    if packed:
+        return FounderHaplotypes.from_packed(buf, n_sites, copy=False)
+    return FounderHaplotypes(buf, packed=False)
+
+
+def _can_jump(bg: np.random.BitGenerator) -> bool:
+    """Whether ``bg.advance(n)`` skips exactly what ``bg.random_raw(n)`` would draw."""
+    return type(bg) in (np.random.PCG64, np.random.PCG64DXSM)
+
+
+def _draw_alleles(rng: np.random.Generator, chunks: Iterable[np.ndarray], rows: int,
+                  n_sites: int, groups: list[tuple[int, int, int]],
+                  adm: tuple[int, np.ndarray] | None,
+                  packed: bool | None) -> tuple[FounderHaplotypes, np.ndarray]:
+    """Draw every allele independently from its row's frequency, straight into the store.
+
+    ``chunks`` yields ``(L, c)`` leaf frequencies of consecutive sites; ``groups`` and ``adm``
+    as in `_draw_block`. Gives exactly the alleles of `_draw_block` over consecutive blocks of
+    ``_block_width(rows)`` sites, collected by `_assemble` (the same uniform decides each
+    allele, and ``rng`` ends in the same state), but scheduled in tiles (see the module
+    docstring). Tiles span several stream blocks only for bit generators that can jump ahead
+    (`_can_jump`: each block's stream is then read through a copy of the generator advanced to
+    the block's start); others draw one block at a time. Returns the haplotypes and the pooled
+    realized frequency of allele 1.
+    """
+    from . import kernels
+
+    packed, buf = _new_store(rows, n_sites, packed)
+    counts = np.zeros(n_sites, dtype=np.int64)
+    w = _block_width(rows)
+    row_thr = np.zeros(rows, dtype=np.int64)
+    for r0, r1, leaf in groups:
+        row_thr[r0:r1] = leaf
+    n_leaf = rows if adm is None else adm[0]
+    if adm is not None:
+        row_thr[n_leaf:] = np.arange(rows - n_leaf)
+    bg = rng.bit_generator
+    per_tile = max(1, _TILE_SITES // w) if _can_jump(bg) else 1
+    spare = [type(bg)() for _ in range(per_tile - 1)]
+
+    def tiles(blocks, streams, r_start, r_stop, p):
+        # slabs of rows over the blocks' sites; an even slab height keeps every slab on whole
+        # 64-bit draws (rows * width is even, as the row count is)
+        widths = np.array([q.shape[1] for _, q in blocks], dtype=np.int64)
+        slab = max(2, (_SLAB_DRAWS // int(widths.sum())) & ~1)
+        thr = np.ascontiguousarray(_thresholds(p))
+        full = np.ascontiguousarray(p >= 1.0, dtype=np.uint8)
+        for s0 in range(r_start, r_stop, slab):
+            s1 = min(s0 + slab, r_stop)
+            sizes = (s1 - s0) * widths
+            off = np.concatenate([[0], np.cumsum(sizes)])
+            u = np.empty(int(off[-1]), dtype=np.uint32)
+            for g, o, n in zip(streams, off, sizes):
+                u[o:o + n] = g.random_raw(int(n) // 2).view(np.uint32)
+            kernels.draw_bits(u, off[:-1], widths, s0, s1, blocks[0][0], row_thr, thr, full,
+                              buf, counts, packed)
+
+    group: list[tuple[int, np.ndarray]] = []
+    done = 0
+
+    def flush():
+        # stream block i starts where block i - 1 ends, rows * w_i / 2 64-bit draws later
+        streams = [bg]
+        for i in range(1, len(group)):
+            g = spare[i - 1]
+            g.state = streams[i - 1].state
+            g.advance(rows * group[i - 1][1].shape[1] // 2)
+            streams.append(g)
+        if n_leaf:
+            tiles(group, streams, 0, n_leaf, np.concatenate([p for _, p in group], axis=1))
+        if adm is not None:
+            for blk, g in zip(group, streams):
+                tiles([blk], [g], n_leaf, rows, np.clip(adm[1] @ blk[1], 0.0, 1.0))
+        if len(streams) > 1:
+            bg.state = streams[-1].state
+
+    for a, p in _freq_blocks(chunks, w):
+        if a != done or a % 8:
+            raise RuntimeError("internal error: allele blocks out of order or misaligned")
+        done = a + p.shape[1]
+        group.append((a, p))
+        if len(group) == per_tile:
+            flush()
+            group = []
+    if group:
+        flush()
+    if done != n_sites:
+        raise RuntimeError("internal error: allele blocks do not cover every site")
+    return _finish_store(buf, n_sites, packed), counts / rows
+
+
 def _assemble(rows: int, n_sites: int, packed: bool | None,
               blocks: Iterable[tuple[int, np.ndarray]]) -> tuple[FounderHaplotypes, np.ndarray]:
     """Write consecutive ``(first site, (rows, w) uint8)`` blocks into the final storage.
@@ -391,26 +502,17 @@ def _assemble(rows: int, n_sites: int, packed: bool | None,
     Every block but the last must start at a multiple of 8 sites. Returns the haplotypes and
     the pooled realized frequency of allele 1.
     """
-    if packed is None:
-        packed = rows * n_sites > PACK_THRESHOLD
-    buf = (np.zeros((rows, (n_sites + 7) // 8), dtype=np.uint8) if packed
-           else np.empty((rows, n_sites), dtype=np.uint8))
+    from . import kernels
+
+    packed, buf = _new_store(rows, n_sites, packed)
     counts = np.zeros(n_sites, dtype=np.int64)
     done = 0
     for a, blk in blocks:
         b = a + blk.shape[1]
         if a != done or (packed and a % 8):
             raise RuntimeError("internal error: allele blocks out of order or misaligned")
-        counts[a:b] = blk.sum(axis=0, dtype=np.int64)
-        if packed:
-            buf[:, a // 8:(b + 7) // 8] = np.packbits(blk, axis=1)
-        else:
-            buf[:, a:b] = blk
+        kernels.pack_bits(np.ascontiguousarray(blk, dtype=np.uint8), a, buf, counts, packed)
         done = b
     if done != n_sites:
         raise RuntimeError("internal error: allele blocks do not cover every site")
-    if packed:
-        haps = FounderHaplotypes.from_packed(buf, n_sites, copy=False)
-    else:
-        haps = FounderHaplotypes(buf, packed=False)
-    return haps, counts / rows
+    return _finish_store(buf, n_sites, packed), counts / rows
