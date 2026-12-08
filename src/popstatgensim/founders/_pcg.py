@@ -492,6 +492,7 @@ class FounderStream:
     thr: np.ndarray
     full: np.ndarray
     dxsm: bool
+    leaf_freq: np.ndarray | None = None     # (L, M) leaf frequencies the thresholds came from
 
     @property
     def n_haplotypes(self) -> int:
@@ -555,4 +556,4 @@ def _stream_from(spec, n_sites: int, layout, r_freq: np.random.Generator,
             pi = np.clip(adm[1] @ q, 0.0, 1.0)
             thr[n_leaves:, a:a + q.shape[1]] = _thresholds(pi)
             full[n_leaves:, a:a + q.shape[1]] = pi >= 1.0
-    return FounderStream(states, starts, widths, row_thr, thr, full, dxsm)
+    return FounderStream(states, starts, widths, row_thr, thr, full, dxsm, p_all)

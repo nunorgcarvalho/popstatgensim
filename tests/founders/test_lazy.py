@@ -122,13 +122,21 @@ def test_materialize_and_pickle():
                           eager.haplotypes.block(0, 203))
 
 
-def test_freq_is_counted_on_first_read():
-    eager, lazy = _pair(SPECS["uniform"], 99, 6)
-    assert "freq" not in lazy.__dict__
-    assert np.array_equal(lazy.freq, eager.freq)
-    assert "freq" in lazy.__dict__
-    with pytest.raises(ValueError, match="on demand"):
-        base_mod.Founders(eager.haplotypes, eager.deme, eager.deme_names, None)
+def test_latent_freq_and_realized_freq_on_demand(monkeypatch):
+    # p0 is the latent frequency, known without counting (D-0099); realized frequencies are
+    # counted only for the stream blocks holding the sites asked for, and kept
+    monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 8 * 8 * 40)      # 8-site stream blocks
+    for name in ("uniform", "islands", "admixed"):
+        eager, lazy = _pair(SPECS[name], 299, 6)
+        assert np.array_equal(lazy.freq, eager.freq)
+        H = lazy.haplotypes
+        assert H._counted is None
+        sites = np.array([290, 5, 5, 140])
+        np.testing.assert_array_equal(lazy.realized_freq(sites),
+                                      eager.haplotypes.block(0, 299).mean(axis=0)[sites])
+        assert 0 < H._counted.sum() < H.n_blocks
+        np.testing.assert_array_equal(lazy.realized_freq(), eager.realized_freq())
+        assert H._counted.all()
 
 
 def test_not_eligible():
@@ -203,8 +211,8 @@ def test_population_without_traits_cohort_genotypes(seed):
                                                       replace=False))
     np.testing.assert_array_equal(lazy.genome.haplotypes(rows), eager.genome.haplotypes(rows))
     np.testing.assert_array_equal(lazy.genome.genotypes(rows), eager.genome.genotypes(rows))
-    # the freq was never needed, so never counted
-    assert "freq" not in lazy.founders.__dict__
+    # the realized frequencies were never needed, so never counted
+    assert lazy.founders.haplotypes._counted is None
 
 
 def test_lazy_option_ignored_where_not_eligible():

@@ -46,7 +46,8 @@ def _assert_same(f, g):
     assert np.array_equal(f.haplotypes.block(0, m), g.haplotypes.block(0, m))
     if f.haplotypes.packed:                       # padding bits too
         assert np.array_equal(f.haplotypes._bits, g.haplotypes._bits)
-    assert np.array_equal(f.freq, g.freq)
+    assert np.allclose(f.freq, g.freq, rtol=1e-12, atol=1e-15)     # latent p0 (D-0099)
+    assert np.array_equal(f.realized_freq(), g.realized_freq())
     assert np.array_equal(f.deme, g.deme) and f.deme_names == g.deme_names
     assert f.attrs.keys() == g.attrs.keys()
     for key in f.attrs:

@@ -166,8 +166,17 @@ class FounderHaplotypes:
         np.bitwise_and(out, np.uint8(1), out=out)
         return out
 
-    def allele_freq(self) -> np.ndarray:
-        """(M,) float64 frequency of allele 1 over the ``K`` founder haplotypes."""
+    def allele_freq(self, sites=None) -> np.ndarray:
+        """Float64 frequency of allele 1 over the ``K`` founder haplotypes: at every site
+        (``(M,)``, the default) or at ``sites`` (an int array)."""
+        if sites is not None:
+            sites = _as_index(sites, self._n_sites, "sites")
+            out = np.empty(sites.shape[0], dtype=np.float64)
+            step = max(1, _CHUNK_BYTES // max(self._n_haps, 1))
+            for s0 in range(0, sites.shape[0], step):
+                blk = self.take(sites[s0:s0 + step])
+                out[s0:s0 + step] = blk.sum(axis=0, dtype=np.int64) / self._n_haps
+            return out
         if not self.packed:
             return self._alleles.sum(axis=0, dtype=np.int64) / self._n_haps
         total = np.zeros(self._n_sites, dtype=np.int64)
