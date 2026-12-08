@@ -1,0 +1,214 @@
+"""Founders drawn on demand (`founders.lazy`) equal the eager full draw, read by read."""
+
+import copy
+import pickle
+
+import numpy as np
+import pytest
+from helpers.populations import rich_arch, same_population
+
+import popstatgensim as psg
+from popstatgensim.founders import Copying, FromArrays, Independent, Structured
+from popstatgensim.founders import base as base_mod
+from popstatgensim.founders import lazy as lazy_mod
+from popstatgensim.founders.lazy import LazyFounderHaplotypes, lazy_founders
+from popstatgensim.genome import GenomeMap
+from popstatgensim.genome.store import decode_mosaic
+
+SPECS = {
+    "uniform": Independent(n=37, afs=("uniform", 0.0, 1.0)),
+    "beta": Independent(n=60, afs=("beta", 0.3, 0.3)),
+    "neutral_fixed": Independent(n=25, afs=("uniform", 0.9, 1.0)),
+    "islands": Structured.islands(3, 11, 0.2),
+    "admixed": Structured.islands(2, 9, 0.2, admixture=np.array([[0.25, 0.75], [1.0, 0.0]])),
+    "dirichlet": Structured.islands(3, 7, 0.1, admixture=("dirichlet", 1.0, 2.0, 0.5),
+                                    n_admixed=13),
+    "all_admixed": Structured.islands(2, 0, 0.2, admixture=("dirichlet", 1.0, 2.0),
+                                      n_admixed=20),
+}
+
+
+def _pair(spec, sites, seed, cls=np.random.PCG64, **kw):
+    genome = GenomeMap.unlinked_sites(sites)
+    eager = spec.generate(genome, np.random.Generator(cls(seed)), packed=True)
+    lazy = lazy_founders(spec, genome, np.random.Generator(cls(seed)), **kw)
+    return eager, lazy
+
+
+def _check_reads(eager, lazy, seed):
+    A = eager.haplotypes.block(0, eager.n_sites)
+    L = lazy.haplotypes
+    k, m = A.shape
+    assert isinstance(L, LazyFounderHaplotypes) and L.packed
+    assert (L.n_haplotypes, L.n_sites) == (k, m)
+    pick = np.random.default_rng(seed + 100)
+    assert np.array_equal(L.block(0, m), A)
+    for _ in range(6):
+        a = int(pick.integers(0, m))
+        b = int(pick.integers(a, m + 1))
+        rows = pick.integers(0, k, int(pick.integers(1, 2 * k)))       # any order, repeats
+        assert np.array_equal(L.block(a, b, rows), A[rows, a:b])
+        assert np.array_equal(L.block(a, b, np.sort(np.unique(rows))), A[np.unique(rows), a:b])
+        sites = pick.integers(0, m, int(pick.integers(1, 3 * m)))
+        assert np.array_equal(L.take(sites, rows), A[np.ix_(rows, sites)])
+        assert np.array_equal(L.take(sites), A[:, sites])
+    contiguous = np.arange(k // 3, k)
+    assert np.array_equal(L.take(np.arange(0, m, 3), contiguous), A[contiguous][:, ::3])
+    assert np.array_equal(L.allele_freq(), eager.haplotypes.allele_freq())
+    assert np.array_equal(lazy.freq, eager.freq)
+    np.testing.assert_array_equal(lazy.deme, eager.deme)
+    assert lazy.deme_names == eager.deme_names
+    assert sorted(lazy.attrs) == sorted(eager.attrs)
+    for name in eager.attrs:
+        np.testing.assert_array_equal(lazy.attrs[name], eager.attrs[name])
+    np.testing.assert_array_equal(lazy.deme_freq(), eager.deme_freq())
+
+
+@pytest.mark.parametrize("name", sorted(SPECS))
+@pytest.mark.parametrize("sites", [8, 203, 4099])
+@pytest.mark.parametrize("block_bytes", [None, 8 * 8 * 64])
+def test_every_read_equals_the_full_draw(monkeypatch, name, sites, block_bytes):
+    # small block budgets give many 8- to 64-site stream blocks; 203 sites leave a 3-site
+    # last block, so odd rows start on the high half of a draw
+    if block_bytes is not None:
+        monkeypatch.setattr(base_mod, "_BLOCK_BYTES", block_bytes)
+    for seed in (0, 7, 31):
+        eager, lazy = _pair(SPECS[name], sites, seed)
+        _check_reads(eager, lazy, seed)
+
+
+@pytest.mark.parametrize("cls", [np.random.PCG64, np.random.PCG64DXSM])
+def test_both_generators(monkeypatch, cls):
+    monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 8 * 8 * 64)
+    for seed in (1, 2):
+        eager, lazy = _pair(SPECS["dirichlet"], 1001, seed, cls)
+        _check_reads(eager, lazy, seed)
+
+
+def test_cache_small_and_disabled(monkeypatch):
+    # a tiny cache evicts constantly, a zero cache never stores: reads stay the same
+    monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 8 * 8 * 64)
+    for cache in (0, 64, 4096):
+        eager, lazy = _pair(SPECS["beta"], 777, 3, cache_bytes=cache)
+        _check_reads(eager, lazy, 3)
+        assert lazy.haplotypes.cached_bytes <= max(cache, 0) or cache == 0
+
+
+def test_cache_makes_rereads_free(monkeypatch):
+    monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 8 * 8 * 64)
+    eager, lazy = _pair(Independent(n=500, afs=("uniform", 0.0, 1.0)), 2000, 4)
+    L = lazy.haplotypes
+    rows = np.random.default_rng(0).choice(1000, 40, replace=False)
+    first = L.block(100, 900, rows)
+    drawn = L.pieces_drawn
+    assert drawn > 0 and L.cached_bytes > 0
+    assert np.array_equal(L.block(100, 900, rows), first)
+    assert np.array_equal(L.block(300, 400, rows[:10]), first[:10, 200:300])
+    assert L.pieces_drawn == drawn
+    L.clear_cache()
+    assert L.cached_bytes == 0
+    assert np.array_equal(L.block(100, 900, rows), eager.haplotypes.block(100, 900, rows))
+
+
+def test_materialize_and_pickle():
+    eager, lazy = _pair(SPECS["islands"], 203, 5)
+    m = lazy.haplotypes.materialize()
+    assert not getattr(m, "lazy", False)
+    assert np.array_equal(m.block(0, 203), eager.haplotypes.block(0, 203))
+    clone = pickle.loads(pickle.dumps(lazy))
+    assert np.array_equal(clone.freq, eager.freq)
+    assert np.array_equal(copy.deepcopy(lazy).haplotypes.block(0, 203),
+                          eager.haplotypes.block(0, 203))
+
+
+def test_freq_is_counted_on_first_read():
+    eager, lazy = _pair(SPECS["uniform"], 99, 6)
+    assert "freq" not in lazy.__dict__
+    assert np.array_equal(lazy.freq, eager.freq)
+    assert "freq" in lazy.__dict__
+    with pytest.raises(ValueError, match="on demand"):
+        base_mod.Founders(eager.haplotypes, eager.deme, eager.deme_names, None)
+
+
+def test_not_eligible():
+    genome = GenomeMap.uniform(300, n_chrom=2, morgans=2.0)
+    rng = np.random.default_rng(0)
+    base = Independent(n=20)
+    assert lazy_founders(Copying(base=base, panel_size=4), genome, rng) is None
+    assert lazy_founders(FromArrays(haplotypes=np.zeros((4, 300), dtype=np.uint8)), genome, rng) is None
+    mt = np.random.Generator(np.random.MT19937(0))
+    assert lazy_founders(base, genome, mt) is None
+
+
+def test_large_admixed_falls_back_to_the_full_draw():
+    eager, lazy = _pair(SPECS["dirichlet"], 300, 8, max_admixed_bytes=10)
+    assert not getattr(lazy.haplotypes, "lazy", False)
+    assert np.array_equal(lazy.haplotypes.block(0, 300), eager.haplotypes.block(0, 300))
+    assert np.array_equal(lazy.freq, eager.freq)
+
+
+def test_decode_mosaic_equal():
+    genome = GenomeMap.uniform(500, n_chrom=1, morgans=1.0)
+    eager = SPECS["beta"].generate(genome, np.random.default_rng(9))
+    lazy = lazy_founders(SPECS["beta"], genome, np.random.default_rng(9))
+    rng = np.random.default_rng(1)
+    from popstatgensim.genome.mosaic import Mosaic
+
+    n, k = 30, eager.haplotypes.n_haplotypes
+    offsets = np.arange(0, 3 * n + 1, 3, dtype=np.int64)
+    left = np.tile(genome.ticks[[0, 100, 300]], n)
+    founder = rng.integers(0, k, 3 * n).astype(np.int32)
+    mos = Mosaic(offsets, left, founder)
+    for sites in (None, np.arange(0, 500, 7)):
+        assert np.array_equal(decode_mosaic(genome, lazy.haplotypes, mos, sites),
+                              decode_mosaic(genome, eager.haplotypes, mos, sites))
+
+
+# ---------------------------------------------------------------------------------------------
+# Whole populations
+# ---------------------------------------------------------------------------------------------
+
+def _population(lazy: bool, seed: int, founders, traits=None, mating=None, structure=None):
+    return psg.Population(genome=psg.GenomeMap.uniform(800, n_chrom=3, morgans=3.0),
+                          founders=founders, traits=traits, mating=mating, structure=structure,
+                          seed=seed, storage_options={"lazy_founders": True} if lazy else None)
+
+
+@pytest.mark.parametrize("seed", [1, 9, 23])
+def test_population_with_traits_and_assortment_is_identical(seed):
+    kw = dict(founders=psg.founders.Structured.islands(2, n=150, fst=0.05), traits=rich_arch(),
+              mating=psg.Mating(assortment=psg.Assortment(on="edu", r=0.4)),
+              structure=psg.Structure.islands(2, n=150, m=0.05))
+    eager = _population(False, seed, **kw).run(3)
+    lazy = _population(True, seed, **kw).run(3)
+    assert getattr(lazy.founders.haplotypes, "lazy", False)
+    assert not getattr(eager.founders.haplotypes, "lazy", False)
+    same_population(eager, lazy)
+    np.testing.assert_array_equal(lazy.p0, eager.p0)
+    last = lazy.individuals.generation_slice(3)
+    sites = np.arange(0, 800, 5)
+    np.testing.assert_array_equal(lazy.genome.genotypes(last, sites),
+                                  eager.genome.genotypes(last, sites))
+
+
+@pytest.mark.parametrize("seed", [2, 5])
+def test_population_without_traits_cohort_genotypes(seed):
+    f = psg.founders.Independent(n=400, afs=("beta", 0.5, 0.5))
+    eager = _population(False, seed, f).run(4)
+    lazy = _population(True, seed, f).run(4)
+    same_population(eager, lazy, genotypes=False)
+    last = lazy.individuals.generation_slice(4)
+    rows = np.sort(np.random.default_rng(seed).choice(np.arange(last.start, last.stop), 50,
+                                                      replace=False))
+    np.testing.assert_array_equal(lazy.genome.haplotypes(rows), eager.genome.haplotypes(rows))
+    np.testing.assert_array_equal(lazy.genome.genotypes(rows), eager.genome.genotypes(rows))
+    # the freq was never needed, so never counted
+    assert "freq" not in lazy.founders.__dict__
+
+
+def test_lazy_option_ignored_where_not_eligible():
+    f = psg.founders.Independent(n=50)
+    pop = psg.Population(genome=psg.GenomeMap.unlinked_sites(100), founders=f, seed=3,
+                         storage_options={"lazy_founders": True})
+    assert not getattr(pop.founders.haplotypes, "lazy", False)
+    assert pop.storage == "dense"

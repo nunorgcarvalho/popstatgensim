@@ -1,0 +1,415 @@
+"""Founder alleles drawn on demand (design note ``genomes_on_demand_design.md``, part A).
+
+`lazy_founders` replaces the full draw of a frequency-model founder spec (`Independent`,
+`Structured`) by a *layout pass*: it draws the layout and the leaf frequencies as `generate`
+does, records the allele stream's state at the start of every stream block and jumps over the
+blocks without drawing (`founders._pcg.founder_stream`). The haplotypes it returns,
+`LazyFounderHaplotypes`, draw the (haplotype, stream block) pieces a read touches when it is
+made, from those states, with the compiled PCG64 of `founders._pcg`. Every allele is the one
+the full draw gives for the same seed: the same uniform is compared with the same threshold
+(module docstring of `founders.base`).
+
+Reads come in two shapes, chosen per request:
+
+- **sparse rows** (a cohort's founder haplotypes): each row jumps to its offset in each block
+  (`_pcg.draw_pieces`); the pieces go into a cache bounded in bytes (packed bits, per stream
+  block, least recently used block evicted first), so reading the same people again is free;
+- **dense rows** (a run of consecutive haplotypes, or all of them): the rows' uniforms are
+  consecutive in each block's stream, so they are drawn in one sweep from one jump
+  (`_draw_range`), and not cached.
+
+The realized frequencies (today's ``p0``) are counted in one sweep when first asked for
+(`LazyFounderHaplotypes.allele_freq`), without storing alleles.
+
+Not eligible (`lazy_founders` returns None, and the caller draws eagerly): specs that are not
+frequency models (`Copying`, `FromArrays`, `Coalescent`), allele streams whose bit generator
+cannot jump (not PCG64 or PCG64DXSM), and admixed founders whose per-row thresholds would exceed
+``max_admixed_bytes``.
+"""
+
+from __future__ import annotations
+
+from collections import OrderedDict
+
+import numpy as np
+from numba import njit, prange
+
+from ..genome.founders import FounderHaplotypes, _as_index
+from ..genome.map import GenomeMap
+from . import _pcg
+from ._pcg import _coeffs, _muladd128, _mult, _next
+
+__all__ = ["LazyFounderHaplotypes", "lazy_founders", "lazy_eligible"]
+
+#: Default bound on the piece cache (packed bits).
+CACHE_BYTES = 2**28
+#: Bound on the unpacked temporary of one dense sweep (rows x sites, uint8).
+_SWEEP_BYTES = 2**27
+#: Default bound on the per-row thresholds of admixed founders (5 bytes per row and site).
+MAX_ADMIXED_BYTES = 2**28
+
+
+# ---------------------------------------------------------------------------------------------
+# Kernels: consecutive rows of a stream block in one sweep
+# ---------------------------------------------------------------------------------------------
+
+@njit(cache=True, inline="always")
+def _sweep_start(states, i, w, r0, dxsm):
+    """State and half-draw flag at uniform ``r0 * w`` of block ``i``: (x, sh, sl, half), where
+    ``half`` = 1 means the next uniform is the high half of ``x``."""
+    m_hi, m_lo = _mult(dxsm)
+    ih, il = states[0, 2], states[0, 3]
+    k0 = r0 * w
+    ah, al, ch, cl = _coeffs(np.uint64(0), np.uint64(k0 >> 1), m_hi, m_lo, ih, il)
+    sh, sl = _muladd128(states[i, 0], states[i, 1], ah, al, ch, cl)
+    x = np.uint64(0)
+    half = 0
+    if k0 & 1:
+        x, sh, sl = _next(sh, sl, ih, il, dxsm)
+        half = 1
+    return x, sh, sl, half
+
+
+@njit(cache=True, parallel=True)
+def _draw_range(states, starts, widths, blocks, cols, r0, r1, row_thr, thr, full, dxsm, out):
+    """Alleles of rows ``r0:r1`` in stream blocks ``blocks`` into ``out[:, cols[b]:...]``."""
+    ih, il = states[0, 2], states[0, 3]
+    for b in prange(blocks.shape[0]):
+        i = blocks[b]
+        w = widths[i]
+        a = starts[i]
+        col = cols[b]
+        x, sh, sl, half = _sweep_start(states, i, w, r0, dxsm)
+        for r in range(r0, r1):
+            t = row_thr[r]
+            for j in range(w):
+                if half == 0:
+                    x, sh, sl = _next(sh, sl, ih, il, dxsm)
+                    u = np.uint32(x & np.uint64(0xFFFFFFFF))
+                    half = 1
+                else:
+                    u = np.uint32(x >> np.uint64(32))
+                    half = 0
+                out[r - r0, col + j] = np.uint8(u < thr[t, a + j]) | full[t, a + j]
+
+
+@njit(cache=True, parallel=True)
+def _count_blocks(states, starts, widths, blocks, n_rows, row_thr, thr, full, dxsm, counts):
+    """Count allele 1 over all ``n_rows`` rows at every site of ``blocks`` into ``counts``."""
+    ih, il = states[0, 2], states[0, 3]
+    for b in prange(blocks.shape[0]):
+        i = blocks[b]
+        w = widths[i]
+        a = starts[i]
+        x, sh, sl, half = _sweep_start(states, i, w, 0, dxsm)
+        for r in range(n_rows):
+            t = row_thr[r]
+            for j in range(w):
+                if half == 0:
+                    x, sh, sl = _next(sh, sl, ih, il, dxsm)
+                    u = np.uint32(x & np.uint64(0xFFFFFFFF))
+                    half = 1
+                else:
+                    u = np.uint32(x >> np.uint64(32))
+                    half = 0
+                counts[a + j] += np.int64((u < thr[t, a + j]) | (full[t, a + j] != 0))
+
+
+# ---------------------------------------------------------------------------------------------
+# The haplotypes
+# ---------------------------------------------------------------------------------------------
+
+class LazyFounderHaplotypes(FounderHaplotypes):
+    """`FounderHaplotypes` whose alleles are drawn when read (see the module docstring).
+
+    Reads (`block`, `take`, `allele_freq`) return exactly what the eagerly drawn store of the
+    same spec and seed returns. `packed` is True, so decoders read only the founder rows they
+    need. Build with `lazy_founders`.
+
+    Parameters
+    ----------
+    stream : founders._pcg.FounderStream
+        The layout pass's result.
+    cache_bytes : int
+        Bound on the cache of drawn pieces (packed bits); 0 disables it.
+    """
+
+    def __init__(self, stream: _pcg.FounderStream, cache_bytes: int = CACHE_BYTES) -> None:
+        self._stream = stream
+        self._n_haps = stream.n_haplotypes
+        self._n_sites = stream.n_sites
+        self._bits = None
+        self._alleles = None
+        self._starts = np.ascontiguousarray(stream.starts, dtype=np.int64)
+        self._widths = np.ascontiguousarray(stream.widths, dtype=np.int64)
+        self._states = np.ascontiguousarray(stream.states, dtype=np.uint64)
+        self._row_thr = np.ascontiguousarray(stream.row_thr, dtype=np.int64)
+        self._thr = np.ascontiguousarray(stream.thr, dtype=np.uint32)
+        self._full = np.ascontiguousarray(stream.full, dtype=np.uint8)
+        self.cache_bytes = int(cache_bytes)
+        self._cache: OrderedDict[int, tuple[np.ndarray, np.ndarray]] = OrderedDict()
+        self._cached = 0
+        self._freq: np.ndarray | None = None
+        #: Pieces drawn so far (rows x stream blocks), sparse and dense reads together.
+        self.pieces_drawn = 0
+
+    # -- shape ------------------------------------------------------------------------------
+
+    @property
+    def packed(self) -> bool:
+        return True
+
+    @property
+    def lazy(self) -> bool:
+        """Always True: alleles are drawn on demand."""
+        return True
+
+    @property
+    def n_blocks(self) -> int:
+        """Number of stream blocks."""
+        return int(self._starts.shape[0])
+
+    @property
+    def nbytes(self) -> int:
+        """Bytes held: block states, thresholds and the piece cache."""
+        return int(self._states.nbytes + self._thr.nbytes + self._full.nbytes
+                   + self._row_thr.nbytes + self._cached)
+
+    @property
+    def cached_bytes(self) -> int:
+        """Bytes held by the piece cache."""
+        return int(self._cached)
+
+    def clear_cache(self) -> None:
+        """Drop every cached piece."""
+        self._cache.clear()
+        self._cached = 0
+
+    # -- drawing ----------------------------------------------------------------------------
+
+    def _block_of(self, sites: np.ndarray) -> np.ndarray:
+        return np.searchsorted(self._starts, sites, side="right") - 1
+
+    def _cols(self, blocks: np.ndarray) -> np.ndarray:
+        w = self._widths[blocks]
+        return np.concatenate([[0], np.cumsum(w)[:-1]]).astype(np.int64)
+
+    def _sweep(self, r0: int, r1: int, blocks: np.ndarray) -> np.ndarray:
+        """Rows ``r0:r1`` in ``blocks``, drawn in one sweep per block: (r1 - r0, W) uint8."""
+        out = np.empty((r1 - r0, int(self._widths[blocks].sum())), dtype=np.uint8)
+        _draw_range(self._states, self._starts, self._widths, blocks, self._cols(blocks),
+                    np.int64(r0), np.int64(r1), self._row_thr, self._thr, self._full,
+                    self._stream.dxsm, out)
+        self.pieces_drawn += (r1 - r0) * blocks.shape[0]
+        return out
+
+    def _jump(self, rows: np.ndarray, blocks: np.ndarray) -> np.ndarray:
+        """Rows ``rows`` in ``blocks``, each row jumped to: (len(rows), W) uint8."""
+        self.pieces_drawn += rows.shape[0] * blocks.shape[0]
+        return _pcg.draw_pieces(self._states, self._starts, self._widths, rows, blocks,
+                                self._row_thr, self._thr, self._full, self._stream.dxsm)
+
+    def _draw(self, rows: np.ndarray, blocks: np.ndarray) -> np.ndarray:
+        """Sorted unique ``rows`` in ``blocks``, without the cache."""
+        r0, r1 = int(rows[0]), int(rows[-1]) + 1
+        if r1 - r0 <= 2 * rows.shape[0]:         # dense enough: sweep the span
+            out = self._sweep(r0, r1, blocks)
+            return out if r1 - r0 == rows.shape[0] else out[rows - r0]
+        return self._jump(rows, blocks)
+
+    def _pieces(self, rows: np.ndarray, blocks: np.ndarray) -> np.ndarray:
+        """Alleles of sorted unique ``rows`` over stream ``blocks`` (sorted, unique):
+        (len(rows), sum of the blocks' widths) uint8, read through the cache when it fits."""
+        if rows.shape[0] == 0 or blocks.shape[0] == 0:
+            return np.zeros((rows.shape[0], int(self._widths[blocks].sum())), dtype=np.uint8)
+        need = rows.shape[0] * int(((self._widths[blocks] + 7) // 8).sum())
+        if 2 * need > self.cache_bytes:
+            return self._draw(rows, blocks)
+        # rows missing from each block's cache entry
+        miss_rows, miss_blocks = [], []
+        for i in blocks.tolist():
+            ent = self._cache.get(i)
+            if ent is None:
+                miss = rows
+            else:
+                pos = np.searchsorted(ent[0], rows)
+                pos[pos == ent[0].shape[0]] = 0
+                miss = rows[ent[0][pos] != rows]
+            if miss.shape[0]:
+                miss_rows.append(miss)
+                miss_blocks.append(i)
+        if miss_blocks:
+            u = np.unique(np.concatenate(miss_rows))
+            mb = np.asarray(miss_blocks, dtype=np.int64)
+            drawn = self._draw(u, mb)
+            col = 0
+            for i in miss_blocks:
+                w = int(self._widths[i])
+                self._store(i, u, drawn[:, col:col + w])
+                col += w
+        out = np.empty((rows.shape[0], int(self._widths[blocks].sum())), dtype=np.uint8)
+        col = 0
+        for i in blocks.tolist():
+            w = int(self._widths[i])
+            crow, cbits = self._cache[i]
+            self._cache.move_to_end(i)
+            pos = np.searchsorted(crow, rows)
+            out[:, col:col + w] = np.unpackbits(cbits[pos], axis=1, count=w)
+            col += w
+        self._evict()
+        return out
+
+    def _store(self, i: int, rows: np.ndarray, alleles: np.ndarray) -> None:
+        bits = np.packbits(alleles, axis=1)
+        ent = self._cache.get(i)
+        if ent is not None:
+            crow, cbits = ent
+            new = ~np.isin(rows, crow, assume_unique=True)
+            rows = np.concatenate([crow, rows[new]])
+            bits = np.concatenate([cbits, bits[new]])
+            order = np.argsort(rows, kind="stable")
+            rows, bits = rows[order], bits[order]
+            self._cached -= crow.nbytes + cbits.nbytes
+        self._cache[i] = (rows, bits)
+        self._cache.move_to_end(i)
+        self._cached += rows.nbytes + bits.nbytes
+
+    def _evict(self) -> None:
+        while self._cached > self.cache_bytes and self._cache:
+            _, (crow, cbits) = self._cache.popitem(last=False)
+            self._cached -= crow.nbytes + cbits.nbytes
+
+    def _read(self, rows, block_list: np.ndarray) -> np.ndarray:
+        """Unique sorted blocks ``block_list``, rows ``rows`` (any order, repeats; None: all):
+        (len(rows), sum of widths) uint8."""
+        if rows is None:
+            urows, inv = np.arange(self._n_haps, dtype=np.int64), None
+        else:
+            urows, inv = np.unique(rows, return_inverse=True)
+            if urows.shape[0] == rows.shape[0]:
+                inv = None if np.array_equal(urows, rows) else inv
+        # slabs of blocks that bound the temporary
+        parts = []
+        per = max(1, _SWEEP_BYTES // max(1, urows.shape[0] * int(self._widths[block_list].max())))
+        for s in range(0, block_list.shape[0], per):
+            parts.append(self._pieces(urows, block_list[s:s + per]))
+        out = parts[0] if len(parts) == 1 else np.concatenate(parts, axis=1)
+        return out if inv is None else out[inv.reshape(-1)]
+
+    # -- reads ------------------------------------------------------------------------------
+
+    def block(self, start: int, stop: int, rows=None) -> np.ndarray:
+        """Alleles at sites ``start:stop`` as (K, stop-start) uint8 (rows ``rows`` if given)."""
+        start, stop = int(start), int(stop)
+        if not 0 <= start <= stop <= self._n_sites:
+            raise IndexError(f"block [{start}, {stop}) out of range [0, {self._n_sites}]")
+        if rows is not None:
+            rows = _as_index(rows, self._n_haps, "rows")
+        k = self._n_haps if rows is None else rows.shape[0]
+        if stop == start or k == 0:
+            return np.zeros((k, stop - start), dtype=np.uint8)
+        b0, b1 = self._block_of(np.array([start, stop - 1]))
+        blocks = np.arange(b0, b1 + 1, dtype=np.int64)
+        out = self._read(rows, blocks)
+        off = start - int(self._starts[b0])
+        if off or out.shape[1] != stop - start:
+            out = np.ascontiguousarray(out[:, off:off + stop - start])
+        return out
+
+    def take(self, sites, rows=None) -> np.ndarray:
+        """Alleles at the given sites as (K, len(sites)) uint8 (rows ``rows`` if given)."""
+        sites = _as_index(sites, self._n_sites, "sites")
+        if rows is not None:
+            rows = _as_index(rows, self._n_haps, "rows")
+        k = self._n_haps if rows is None else rows.shape[0]
+        out = np.empty((k, sites.shape[0]), dtype=np.uint8)
+        if sites.shape[0] == 0 or k == 0:
+            return out
+        blk = self._block_of(sites)
+        ublocks = np.unique(blk)
+        # slabs of blocks bounding the temporary (k rows x the slab's widths)
+        per = max(1, _SWEEP_BYTES // max(1, k * int(self._widths.max())))
+        for s in range(0, ublocks.shape[0], per):
+            sb = ublocks[s:s + per]
+            got = self._read(rows, sb)
+            cols = self._cols(sb)
+            sel = np.flatnonzero((blk >= sb[0]) & (blk <= sb[-1]))
+            sel = sel[np.isin(blk[sel], sb)]
+            j = cols[np.searchsorted(sb, blk[sel])] + (sites[sel] - self._starts[blk[sel]])
+            out[:, sel] = got[:, j]
+        return out
+
+    # -- frequencies ------------------------------------------------------------------------
+
+    def allele_freq(self) -> np.ndarray:
+        """(M,) float64 frequency of allele 1 over the ``K`` founder haplotypes.
+
+        One counting sweep over every stream block (nothing stored but the counts), kept after
+        the first call. This is today's realized ``p0``; nothing reads it unless asked.
+        """
+        if self._freq is None:
+            counts = np.zeros(self._n_sites, dtype=np.int64)
+            _count_blocks(self._states, self._starts, self._widths,
+                          np.arange(self.n_blocks, dtype=np.int64), np.int64(self._n_haps),
+                          self._row_thr, self._thr, self._full, self._stream.dxsm, counts)
+            self._freq = counts / self._n_haps
+            self._freq.setflags(write=False)
+        return self._freq
+
+    def materialize(self, packed: bool | None = None) -> FounderHaplotypes:
+        """The same alleles in an eager `FounderHaplotypes` (draws everything)."""
+        k, m = self._n_haps, self._n_sites
+        if packed is None:
+            packed = True
+        if not packed:
+            return FounderHaplotypes(self.block(0, m), packed=False)
+        bits = np.empty((k, (m + 7) // 8), dtype=np.uint8)
+        step = max(1, _SWEEP_BYTES // max(m, 1))
+        for r0 in range(0, k, step):
+            r1 = min(k, r0 + step)
+            bits[r0:r1] = np.packbits(self.block(0, m, np.arange(r0, r1)), axis=1)
+        return FounderHaplotypes.from_packed(bits, m, copy=False)
+
+    def __repr__(self) -> str:
+        return (f"LazyFounderHaplotypes(n_haplotypes={self._n_haps}, n_sites={self._n_sites}, "
+                f"blocks={self.n_blocks}, cached={self._cached} B)")
+
+
+# ---------------------------------------------------------------------------------------------
+# Building lazy founders
+# ---------------------------------------------------------------------------------------------
+
+def lazy_eligible(spec, rng: np.random.Generator | None = None) -> bool:
+    """Whether ``spec`` can draw its founders on demand: a frequency model (`Independent`,
+    `Structured`) whose allele stream (spawned from ``rng``) can jump."""
+    from .base import _FrequencyModel
+
+    if not isinstance(spec, _FrequencyModel):
+        return False
+    if rng is not None and type(rng.bit_generator) not in (np.random.PCG64, np.random.PCG64DXSM):
+        return False
+    return True
+
+
+def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
+                  packed: bool | None = None, cache_bytes: int = CACHE_BYTES,
+                  max_admixed_bytes: int = MAX_ADMIXED_BYTES):
+    """Founders of ``spec`` on ``map`` with alleles drawn on demand, or None if not eligible.
+
+    Takes ``rng`` as ``spec.generate`` would and gives the same founders (same layout, demes,
+    attributes and alleles). The realized frequencies ``freq`` are counted when first read
+    (`Founders.freq`).
+
+    Returns None, leaving ``rng`` untouched, when `lazy_eligible` is False. Admixed founders
+    whose per-row thresholds (5 bytes per haplotype row and site) would exceed
+    ``max_admixed_bytes`` are drawn eagerly from the same substreams (``packed`` applies
+    then), so the result is always the founders of ``spec.generate(map, rng)``.
+    """
+    if not lazy_eligible(spec, rng):
+        return None
+    r_layout, r_freq, r_alleles = rng.spawn(3)
+    layout = spec._layout(r_layout)
+    if layout.n_admixed and 2 * layout.n_admixed * map.n_sites * 5 > max_admixed_bytes:
+        return spec._generate_from(map, layout, r_freq, r_alleles, packed)
+    stream = _pcg._stream_from(spec, map.n_sites, layout, r_freq, r_alleles)
+    return layout.founders(LazyFounderHaplotypes(stream, cache_bytes=cache_bytes), None)
