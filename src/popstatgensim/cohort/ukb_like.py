@@ -66,7 +66,8 @@ UKB_LIKE_V2: dict = {
     "birth_years": {"method": "forward", "couple_sd": 4.3},
     "generations": 10,
     "design": "ukb_like_families_v2",
-    "yield": 0.040,
+    # cohort members per individual of one generation (measured with the fitted design)
+    "yield": 0.0365,
 }
 
 #: The recipes by version.
@@ -91,10 +92,13 @@ def ukb_like_mating(assortment=None, *, version: int = 1, mpf_scale: float | Non
     rec = ukb_like_recipe(version)
     if assortment is None:
         assortment = Assortment(r=rec["age_assortment"], on="age")
+    if rec["partners"] == "ukb_parents" and mpf_scale is None:
+        return Mating(partners=Partners.preset("ukb_parents"),
+                      offspring=Offspring.preset("ukb_parents"), assortment=assortment)
     if rec["partners"] == "ukb_parents":
         from ..mating.presets import derive_ukb_parents_offspring_pmf, ukb_parents_q
 
-        q = ukb_parents_q(rec["mpf_scale"] if mpf_scale is None else mpf_scale)
+        q = ukb_parents_q(mpf_scale)
         return Mating(partners=Partners(q=q),
                       offspring=Offspring.pmf(derive_ukb_parents_offspring_pmf(q)),
                       assortment=assortment)

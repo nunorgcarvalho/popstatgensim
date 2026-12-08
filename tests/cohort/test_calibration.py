@@ -150,3 +150,12 @@ def test_calibrate_design_moves_toward_targets(pop2):
     assert res.x["fraction"] > 0.01
     assert res.design.fraction == res.x["fraction"]
     assert len(res.history) == 4
+
+
+def test_ukb_parents_presets_are_the_derivation():
+    from popstatgensim.mating import Offspring, Partners
+    assert Partners.preset("ukb_parents").q == P.ukb_parents_q(P.UKB_PARENTS_MPF_SCALE)
+    np.testing.assert_allclose(P.derive_ukb_parents_offspring_pmf(P.UKB_PARENTS_Q),
+                               Offspring.preset("ukb_parents").f, rtol=1e-12)
+    m = ukb_like_mating(version=2)
+    assert m.partners.q == P.UKB_PARENTS_Q

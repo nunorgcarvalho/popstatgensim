@@ -47,9 +47,9 @@ DESIGNS: dict[str, dict] = {
                           "enrich_mates": 0.32},
     # version 2 (under evaluation; cohort.ukb_like version=2 populations): age-specific
     # participation (UK Biobank's birth-year deciles, mating.presets.UKB_BIRTH_YEAR_DECILES)
-    "ukb_like_families_v2": {"birth_window": (1937, 1970), "fraction": 0.026,
-                             "enrich_siblings": 0.015, "enrich_parent_offspring": 0.015,
-                             "enrich_mates": 0.32,
+    "ukb_like_families_v2": {"birth_window": (1937, 1970), "fraction": 0.0254,
+                             "enrich_siblings": 0.0054, "enrich_parent_offspring": 0.016,
+                             "enrich_mates": 0.29,
                              "year_quantiles": (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
                                                 1960, 1964, 1971)},
 }

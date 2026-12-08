@@ -212,6 +212,9 @@ class Offspring(Spec, abstract=True):
         ``"uk_1970"``: the ONS 1969-cohort completed family size allocated across mate pairs
         under the ``Partners.preset("uk_1970")`` survival curve (mean ``2/kappa = 1.660``,
         ``f_0 = 0.209``, ``D = 1.051``).
+        ``"ukb_parents"``: ONS completed family size of the mothers of UK Biobank participants
+        (cohorts 1920-1945) allocated across pairs under ``Partners.preset("ukb_parents")``
+        (mean 1.903, ``f_0 = 0.205``, ``D = 1.199``).
         """
         from .presets import OFFSPRING_PRESETS, _lookup
         return PmfOffspring(f=_lookup(OFFSPRING_PRESETS, name, "Offspring"), fertility=fertility)

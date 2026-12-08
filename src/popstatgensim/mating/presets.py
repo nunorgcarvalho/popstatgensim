@@ -42,6 +42,30 @@ Nordic register data, half sibs overshoot by about 1.5x (the model gives a multi
 coupling) and pedigree step sibs overshoot co-resident step sibs about 8x (definitional:
 partnerships never end in the mate graph). Do not read child-level half- or step-sibling
 prevalences from it as social statistics.
+
+``"ukb_parents"``
+=================
+
+The parents of UK Biobank participants (born about 1900-1945). Use ``Partners.preset(
+"ukb_parents")`` and ``Offspring.preset("ukb_parents")`` together.
+
+**Offspring.** ONS completed family size of the mothers' cohorts (``ONS_FAMILY_SIZE``,
+1920-1945; earlier cohorts as 1920), averaged over the participants' mothers
+(`ukb_parents_parity`: participants' birth-year deciles less a mother's age at the birth of
+27.75 +- 5.25 years), the 4+ class as a geometric tail with each cohort's mean; allocated
+across mate pairs as for ``"uk_1970"`` and tilted to ``2 / kappa`` (mean 1.90, D = 1.20,
+against the 1970 table's 1.66 and 1.05). Full siblings of people born 1937-1970 come out at
+2.28 per person, against the 2.23 UK Biobank participants report (Data-Fields 1873 + 1883).
+
+**Partners.** The ``"uk_1970"`` curve with every later round scaled by 0.25
+(`UKB_PARENTS_MPF_SCALE`), fitted to UK Biobank's KING second-degree pairs with the rest of
+the recipe (a grid over the scale, the design refitted at each point); 4.5% of parents of
+people born 1937-1970 have offspring by two or more partners (the 1970 cohort: 15-17%),
+consistent with the era's marriage statistics (82-85% of marriages in 1950-1969 between
+two never-married partners). The pedigree's half siblings (0.38 per person) still exceed
+register counts of living half siblings for later cohorts (the Netherlands, born 1965-1978:
+0.06-0.12): a multi-partner parent gets each partner's full expected offspring, so the
+children of the few re-partnered parents have many half siblings.
 """
 
 from __future__ import annotations
@@ -50,7 +74,8 @@ import numpy as np
 
 __all__ = ["PARTNER_PRESETS", "OFFSPRING_PRESETS", "derive_uk_1970_offspring_pmf",
            "ONS_FAMILY_SIZE", "UKB_BIRTH_YEAR_DECILES", "parity_pmf", "ukb_parents_parity",
-           "allocate_parity", "ukb_parents_q", "derive_ukb_parents_offspring_pmf"]
+           "allocate_parity", "ukb_parents_q", "derive_ukb_parents_offspring_pmf",
+           "UKB_PARENTS_MPF_SCALE"]
 
 UK_1970_Q = (1.0, 0.1630, 0.0323, 0.0095)
 
@@ -63,8 +88,24 @@ UK_1970_OFFSPRING_PMF = (
     3.2632861360046388e-05,
 )
 
-PARTNER_PRESETS = {"uk_1970": UK_1970_Q}
-OFFSPRING_PRESETS = {"uk_1970": UK_1970_OFFSPRING_PMF}
+#: ``"ukb_parents"`` (see the section below): multi-partner scale fitted to UK Biobank's
+#: second-degree pairs (docs/architecture/ukb_like_cohort.md, version 2).
+UKB_PARENTS_MPF_SCALE = 0.25
+UKB_PARENTS_Q = (1.0, 0.04075, 0.008075, 0.002375)
+
+# derive_ukb_parents_offspring_pmf(UKB_PARENTS_Q) with its defaults (mean 2 / kappa = 1.9026,
+# f_0 = 0.205, D = 1.199)
+UKB_PARENTS_OFFSPRING_PMF = (
+    0.2054111182852481, 0.23421854743242088, 0.27306331590528915,
+    0.15528500057668918, 0.06733457719311838, 0.032731694068807535,
+    0.016132302011226306, 0.007855743744832217, 0.003965954450866863,
+    0.0020136129046165923, 0.00099721628840397, 0.0005041979901124895,
+    0.00024843040703897144, 0.0001212034074719676, 7.504105811219054e-05,
+    4.204427574523246e-05,
+)
+
+PARTNER_PRESETS = {"uk_1970": UK_1970_Q, "ukb_parents": UKB_PARENTS_Q}
+OFFSPRING_PRESETS = {"uk_1970": UK_1970_OFFSPRING_PMF, "ukb_parents": UKB_PARENTS_OFFSPRING_PMF}
 
 
 def _lookup(table: dict, name: str, what: str):
