@@ -56,7 +56,7 @@ any knob is a later step of that plan.
 | own-variable terms | `on:` `birth_year`, `sex`, `deme` (or `community`), `generation`, `trait` (`name`, optional `component`: a genetic value is a component), `ancestry` (`name` = the deme of `ancestry_<deme>`), `attribute` (`name`), or any attribute's name; forms `slope` (+ `center`), `levels` (`{female: 0.24}`, codes as strings), `curve` (points `[x, effect]`, linear between, flat beyond), `match` | |
 | `match` | `quantiles` (equally spaced quantiles, ends included, of an integer-valued variable such as birth year; uniform between them) or `table` (a share per level) | makes the included people's distribution of the variable equal the target, in expectation. Under `log` with no other term it is one step (what `SamplingDesign.year_quantiles` does); otherwise the factors are raked. A rate that the target cannot meet (some bin would need more people than it has at risk) is refused |
 | `values` | one value per person of the universe, in its order | a probability under `identity` (this is `Cohort.ascertain(prob)`), an effect otherwise |
-| `relatives_in` | `relation` (one or a list of `parents`, `children`, `parent_offspring`, `full_siblings`, `half_siblings`, `maternal_half_siblings`, `paternal_half_siblings`, `mates`, `degree_<d>`, or a pair relation: `grandparent_grandchild`, `avuncular`, `half_avuncular`, `first_cousins`, `half_first_cousins`, `first_cousins_once_removed`, `second_cousins`, `step_siblings`, `parents_of_mates`), `prob` (with `noisy_or`) or `log_odds` (other links: the term is `log_odds * h`), `of` (stages whose members count; default the stage's `relative_of`; may name the stage itself) | parents are counted for people whose two parents are recorded; full siblings share both parents; mates are partners in any union; half siblings share exactly one parent (both couples recorded); `degree_<d>` (d from 1 to 6) is everyone with pedigree kinship at least `2^-(d+1)`, so `degree_2` adds grandparents, grandchildren, half siblings, aunts, uncles, nieces and nephews (by kinship, so a few inbred pairs also reach `degree_1`); a pair relation counts both roles of an ordered relation (`avuncular` counts a person's nieces and nephews and their aunts and uncles). The engine counts these among the design's universe |
+| `relatives_in` | `relation` (one or a list of `parents`, `children`, `parent_offspring`, `full_siblings`, `half_siblings`, `maternal_half_siblings`, `paternal_half_siblings`, `mates`, `degree_<d>`, or a pair relation: `grandparent_grandchild`, `avuncular`, `half_avuncular`, `first_cousins`, `half_first_cousins`, `first_cousins_once_removed`, `second_cousins`, `step_siblings`, `parents_of_mates`), `prob` (with `noisy_or`) or `log_odds` (other links: the term is `log_odds * h`), `of` (stages whose members count; default the stage's `relative_of`; may name the stage itself) | parents are counted for people whose two parents are recorded; full siblings share both parents; mates are partners in any union; half siblings share exactly one parent (both couples recorded); `degree_<d>` (d from 1 to 6) is everyone with pedigree kinship at least `2^-(d+1)` through common ancestors within `d + 1` generations of the younger of the two (see Degree relations), so `degree_2` adds grandparents, grandchildren, half siblings, aunts, uncles, nieces and nephews (by kinship, so a few inbred pairs also reach `degree_1`); a pair relation counts both roles of an ordered relation (`avuncular` counts a person's nieces and nephews and their aunts and uncles). The engine counts these among the design's universe |
 | `draw` | `independent` (default), `{n: k}`, `{by: <variable>, quota: {level: k}}`, `{units: <grouping>}` or `{units: <grouping>, n: k}` | whole units: see Whole-unit draws |
 | `rounds` | an integer on a referral stage | repeat the stage in waves: see Rounds |
 | `sample` | the stages whose union is the cohort (default: the last stage) | `SampledCohort.enriched` marks members not included by the first of them |
@@ -267,6 +267,35 @@ card nor the JSON holds an individual's index.
 The card of section 5.1 of the design is larger (rates by community, pair excess by relationship,
 selection on each trait, the ten named statements). Those lines belong to the deferred inference
 work (section 8.1 of the design); the record is the framework they will read from.
+
+## Degree relations
+
+`degree_<d>` is pedigree kinship at least `2^-(d+1)`, the analog of how real data name degrees
+from estimated kinship. The kinship counts only **common ancestors within `d + 1` generations of the
+younger member of the pair**: it is `Pedigree.kinship` with the base generation set, per pair, to
+`max(generation of the two) - (d + 1)`, so everyone of that generation or earlier counts as an
+unrelated, non-inbred founder (`Pedigree.kinship_within`, `Pedigree.kinship_matrix_within`).
+Generations are the pedigree's labels; with overlapping generations a parent may be more than one
+label up, so the window holds at most `d + 1` steps of ancestry.
+
+Every relationship of degree `d` or closer through one line has its common ancestors inside the
+window (a direct ancestor `d` generations up; the shared grandparents of first cousins; and so on),
+and so has the same kinship as with the whole pedigree, unless the pair is also related through
+other lines. The result differs from full kinship only for **pairs related through several remote
+lines**: what they share through ancestors outside the window is left out. Two consequences: a pair
+whose kinship reaches `2^-(d+1)` only by summing remote lines (for example, a grandparent who is
+also a great-grandparent twice over, in a small inbred population) is not counted; and an
+ancestor's inbreeding through lines outside the window does not raise the kinship of its
+descendants. In a large population with few related couples neither is common; on a pedigree whose
+founders are within `d + 1` generations of everyone, the two definitions agree exactly.
+
+The bound makes the work per person independent of the size of the pedigree: each person is traced
+at most `d + 1` generations up (at most `2^(d+2) - 1` ancestors). The engine also computes only what
+a stage uses: the rows of the people at risk (for `at_risk.relative_of`, the people still eligible
+after the other filters) against the columns of the members of the stages named. Without the bound,
+a universe that includes the first generations was traced from the founders and its whole
+universe-by-universe kinship matrix was built, which at UK Biobank-like scale (about 6 million
+people over ten generations) does not fit in memory.
 
 ## Rounds
 

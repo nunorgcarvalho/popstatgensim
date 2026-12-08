@@ -2168,3 +2168,161 @@ class Pedigree:
         A =(T @ sp.diags(d) @ T.T).tocsr()
         A.eliminate_zeros()
         return (0.5 * A).tocsr()
+
+
+    # -- kinship within a depth -----------------------------------------------------------
+
+    def kinship_within(self, a, b, depth: int) -> np.ndarray:
+        """Kinship of each pair ``(a[k], b[k])`` through common ancestors within ``depth``
+        generations of the younger member: :meth:`kinship` with base generation
+        ``max(generation[a[k]], generation[b[k]]) - depth``.
+
+        Parameters
+        ----------
+        a, b : (k,) int
+            Global indices; broadcast against each other.
+        depth : int
+            Generations above the younger member of a pair that count.
+
+        Returns
+        -------
+        (k,) float64
+
+        Notes
+        -----
+        Everyone of generation ``max(g_a, g_b) - depth`` or earlier is treated as an unrelated,
+        non-inbred founder, so the work per person is bounded by its ancestors within ``depth``
+        generations (at most ``2^(depth+1) - 1``; the older member, fewer), whatever the size of
+        the pedigree. Equal to :meth:`kinship` for every pair whose ancestry within that window
+        ends in true founders; otherwise it leaves out what the pair shares through earlier
+        ancestors, which matters only for pairs related through several remote lines.
+        """
+        depth = self._check_depth(depth)
+        a, b = np.broadcast_arrays(np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64))
+        shape = a.shape
+        a, b = a.ravel(), b.ravel()
+        out = np.zeros(a.size, dtype=np.float64)
+        top = np.maximum(self.generation[a], self.generation[b]) if a.size else a
+        for g in np.unique(top):
+            k = np.flatnonzero(top == g)
+            out[k] = self.kinship(a[k], b[k], base_generation=int(g) - depth)
+        return out.reshape(shape)
+
+    def kinship_matrix_within(self, rows, cols=None, *, depth: int, min_kinship: float = 0.0,
+                              chunk: int = 20_000):
+        """Sparse kinship of ``rows`` against ``cols`` through common ancestors within ``depth``
+        generations of the younger member of each pair (as :meth:`kinship_within`).
+
+        Parameters
+        ----------
+        rows : (r,) int
+            Global indices of the rows.
+        cols : (c,) int, optional
+            Global indices of the columns (default ``rows``).
+        depth : int
+            Generations above the younger member of a pair that count.
+        min_kinship : float
+            Keep only entries at least this (default: every nonzero entry).
+        chunk : int
+            Rows computed at a time; only the kept entries of a chunk are stored.
+
+        Returns
+        -------
+        scipy.sparse.csr_matrix, (r, c) float64
+
+        Notes
+        -----
+        For each generation ``y``, the pairs whose younger member is of generation ``y`` are
+        computed as in :meth:`kinship_matrix` with base generation ``y - depth``: Henderson's
+        ``2 Phi = T D T'``, each person traced up to the base only (an older member at or before
+        the base is not traced at all).
+        """
+        import scipy.sparse as sp
+
+        depth = self._check_depth(depth)
+        rows = _as_index(rows, "rows")
+        cols = rows if cols is None else _as_index(cols, "cols")
+        shape = (rows.size, cols.size)
+        gr, gc = self.generation[rows], self.generation[cols]
+        floor = min_kinship if min_kinship > 0 else 1e-15
+        pr, pc, pv = [np.zeros(0, np.int64)], [np.zeros(0, np.int64)], [np.zeros(0)]
+        for y in np.unique(np.concatenate([gr, gc])):
+            base = int(y) - depth
+            for ri, ci in ((np.flatnonzero(gr == y), np.flatnonzero(gc <= y)),
+                           (np.flatnonzero(gr < y), np.flatnonzero(gc == y))):
+                if not ri.size or not ci.size:
+                    continue
+                r, c, v = self._kinship_block(rows[ri], cols[ci], base, floor, chunk)
+                pr.append(ri[r])
+                pc.append(ci[c])
+                pv.append(v)
+        return sp.csr_matrix((np.concatenate(pv), (np.concatenate(pr), np.concatenate(pc))),
+                             shape=shape)
+
+    @staticmethod
+    def _check_depth(depth) -> int:
+        d = int(depth)
+        if d != depth or d < 0:
+            raise ValueError(f"depth must be a nonnegative integer, got {depth!r}")
+        return d
+
+    def _trace_to_base(self, ids: np.ndarray, base: int):
+        """Sparse ``(ids.size, n)`` matrix ``T``: the expected fraction of the genome of each of
+        ``ids`` inherited from each ancestor, tracing up to ``base`` (as in
+        :meth:`kinship_matrix`)."""
+        import scipy.sparse as sp
+
+        n, gen, mo, fa = self.n, self.generation, self.mother, self.father
+        k = ids.size
+        fr, fn, fw = np.arange(k, dtype=np.int64), ids, np.ones(k)
+        parts = [(fr, fn, fw)]
+        while fr.size:
+            live = gen[fn] > base
+            fr, fn, fw = fr[live], fn[live], fw[live]
+            nr, nn, nw = [], [], []
+            for par in (mo, fa):
+                ok = par[fn] >= 0
+                nr.append(fr[ok])
+                nn.append(par[fn[ok]])
+                nw.append(0.5 * fw[ok])
+            fr, fn, fw = np.concatenate(nr), np.concatenate(nn), np.concatenate(nw)
+            if fr.size:
+                key, inv = np.unique(fr * np.int64(n) + fn, return_inverse=True)
+                fw = np.bincount(inv.reshape(-1), weights=fw, minlength=key.size)
+                fr, fn = key // n, key % n
+                parts.append((fr, fn, fw))
+        r, c, w = (np.concatenate(x) for x in zip(*parts))
+        t = sp.csr_matrix((w, (r, c)), shape=(k, n))
+        t.sum_duplicates()
+        return t
+
+    def _kinship_block(self, rows, cols, base: int, floor: float, chunk: int):
+        """Entries at least ``floor`` of the kinship (relative to ``base``) of ``rows`` against
+        ``cols``: ``(row positions, column positions, values)``."""
+        import scipy.sparse as sp
+
+        gen, mo, fa = self.generation, self.mother, self.father
+        tc = self._trace_to_base(cols, base)
+        anc = np.unique(tc.indices)
+        ta = []
+        for lo in range(0, rows.size, chunk):
+            ta.append(self._trace_to_base(rows[lo:lo + chunk], base))
+        anc = np.unique(np.concatenate([anc] + [t.indices for t in ta]))
+        inner = anc[gen[anc] > base]
+        parents = np.concatenate([mo[inner], fa[inner]])
+        parents = np.unique(parents[parents >= 0])
+        F = self.inbreeding(parents, base)
+        d = np.zeros(self.n, dtype=np.float64)
+        d[anc] = 1.0
+        for par in (mo, fa):
+            ok = par[inner] >= 0
+            d[inner[ok]] -= 0.25 * (1.0 + F[np.searchsorted(parents, par[inner[ok]])])
+        right = (sp.diags(0.5 * d) @ tc.T).tocsr()
+        pr, pc, pv = [], [], []
+        for j, t in enumerate(ta):
+            a = (t @ right).tocoo()
+            keep = a.data >= floor
+            pr.append(a.row[keep] + j * chunk)
+            pc.append(a.col[keep])
+            pv.append(a.data[keep])
+        return np.concatenate(pr), np.concatenate(pc), np.concatenate(pv)
