@@ -1,4 +1,4 @@
-"""Estimators: thin wrappers around Falconer (GREML, Haseman-Elston, LDSC, PRS-CS), plus the
+"""Estimators: thin wrappers around Falconer (GREML, Haseman-Elston, RDR, LDSC, PRS-CS), plus the
 native even/odd-chromosome PGS correlation.
 
 Every estimator returns an :class:`EstimateResult` (PRS-CS returns a :class:`PolygenicScore`,
@@ -13,11 +13,14 @@ from .greml import GREML_DEFAULTS, GremlSession, greml
 from .he import he
 from .ldsc import ld_scores, ldsc_h2, ldsc_rg
 from .prscs import PolygenicScore, prscs
+from .rdr import rdr
 from .registry import RECORD_KINDS, Entry, Registry, available, get, register, run
 from .result import Estimate, EstimateResult, estimate_name, versions
 
 register("greml", greml, requires={"y": "phenotype", "grms": "grm"}, dependencies=("falconer",))
 register("he", he, requires={"y": "phenotype", "grms": "grm"}, dependencies=("falconer",))
+register("rdr", rdr, requires={"y": "phenotype", "grms": "grm"}, dependencies=("falconer",),
+         description="RDR (REML or HE) with the PC variance returned to the non-direct total")
 register("eo_am", eo_am, requires={"genotypes": "genotypes"},
          description="Even/odd-chromosome PGS correlation (assortative mating); also takes weights=")
 register("gwas", gwas, requires={"view": "genotypes", "y": "phenotype"}, dependencies=("falconer",),
@@ -49,6 +52,7 @@ __all__ = [
     "ldsc_h2",
     "ldsc_rg",
     "prscs",
+    "rdr",
     "register",
     "run",
     "versions",

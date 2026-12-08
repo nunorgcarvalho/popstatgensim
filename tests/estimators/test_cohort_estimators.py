@@ -64,9 +64,15 @@ def test_truth_rules(pop):
     assert z["var[p]"] == pytest.approx(T.var["z.parental_genetic"])
     assert z["var[op]"] == pytest.approx(2 * T.covariance("z.g", "z.parental_genetic"))
     assert z["h2[p]"] == pytest.approx(z["var[p]"] / vy)
+    # the totals of the RDR fit (falconer.rdr.fit): direct = var[o]; non-direct = var[p] + var[op]
+    # when nothing else is non-direct
+    assert z["v_direct"] == z["var[o]"] and z["h2_direct"] == z["h2[o]"]
+    assert z["v_nondirect"] == pytest.approx(z["var[p]"] + z["var[op]"])
+    assert z["h2_nondirect"] == pytest.approx(z["v_nondirect"] / vy)
     y = cohort_truth(c, "y", ("rdr",), ["o", "p", "op"])
-    assert y["var[p]"] == 0.0 and y["var[op]"] == 0.0
-    assert set(cohort_truth(c, "v", ("rdr",), ["o", "p", "op"])) == {"var[o]", "h2[o]"}
+    assert y["var[p]"] == 0.0 and y["var[op]"] == 0.0 and y["v_nondirect"] == 0.0
+    assert set(cohort_truth(c, "v", ("rdr",), ["o", "p", "op"])) == {"var[o]", "h2[o]",
+                                                                     "v_direct", "h2_direct"}
 
 
 @pytest.mark.skipif(not falconer_available(), reason="Falconer is not installed")

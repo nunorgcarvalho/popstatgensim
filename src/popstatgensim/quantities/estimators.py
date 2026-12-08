@@ -54,7 +54,10 @@ only, so the record is a JSON spec and content-addressed by it), and ``min_theta
 0.02, ``null`` keeps everyone) is the information rule of ``Cohort.rdr_grms``: the probands it
 leaves out are not in the record's individuals, and the estimators fit on the individuals the
 record holds. The same code path as ``estimators.greml(cohort, trait, components="rdr",
-imputed=...)``, so a simulated study runs RDR as a real-data analysis would.
+imputed=...)``, so a simulated study runs RDR as a real-data analysis would. ``estimator.greml``
+and ``estimator.he`` on one ``rdr`` record alone fit through ``falconer.rdr.fit``
+(`estimators.rdr`, with ``pcs`` passed apart from the other covariates), so their rows include
+``v_direct`` and ``v_nondirect`` (and, with ``pcs``, ``pc_var``).
 
 Truth. For ``greml`` and ``he`` the truth is that of `estimators._cohort.cohort_truth`; for
 ``ldsc_h2`` it is the heritability ``Var(g) / Var(y)`` of the summary statistics' trait among the
@@ -385,13 +388,27 @@ def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth):
     y = coh.phenotype(t, c or None)
     if np.isnan(y).any():
         raise MissingDataError(f"{trait!r} is undefined for {int(np.isnan(y).sum())} members")
-    X = coh.design(covariates, pcs=int(pcs))
+    # the RDR fit (one rdr record alone) takes the PCs apart from the other covariates: their
+    # variance goes to the non-direct total (`estimators.rdr`)
+    fit_rdr = comps == ["rdr"]
+    X = coh.design(covariates, pcs=0 if fit_rdr else int(pcs))
+    P = coh.pca(int(pcs)).scores if fit_rdr and pcs else None
     labels = [g.label for g in mats]
     if truth is None:
         truth = cohort_truth(coh, trait, tuple(dict.fromkeys(comps)), labels, used.partition)
     elif truth is False:
         truth = None
-    return coh, y, mats, X, truth, comps
+    return coh, y, mats, X, truth, fit_rdr, P
+
+
+def _fit(method, fn, y, mats, X, truth, fit_rdr, P, options):
+    """``fn`` (`estimators.greml` or `estimators.he`), or for an rdr record the RDR fit
+    (`estimators.rdr`, the path of ``greml(cohort, trait, components="rdr")``)."""
+    if fit_rdr:
+        from ..estimators.rdr import rdr
+
+        return rdr(y, mats, method=method, pcs=P, covariates=X, truth=truth, **options)
+    return fn(y, mats, covariates=X, truth=truth, **options)
 
 
 def _finish(res, used: _Used, **diag):
@@ -408,10 +425,11 @@ def greml(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None,
     from ..estimators import greml as fit
 
     used = _Used(ctx)
-    coh, y, mats, X, truth, _ = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs, truth)
+    coh, y, mats, X, truth, fit_rdr, P = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
+                                                         truth)
     if used.partition is not None:
         options.setdefault("snp_counts", "n_sites")
-    res = fit(y, mats, covariates=X, truth=truth, **options)
+    res = _fit("reml", fit, y, mats, X, truth, fit_rdr, P, options)
     return _finish(res, used, trait=trait, n_cohort=int(coh.n))
 
 
@@ -422,8 +440,9 @@ def he(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, **
     from ..estimators import he as fit
 
     used = _Used(ctx)
-    coh, y, mats, X, truth, _ = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs, truth)
-    res = fit(y, mats, covariates=X, truth=truth, **options)
+    coh, y, mats, X, truth, fit_rdr, P = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
+                                                         truth)
+    res = _fit("he", fit, y, mats, X, truth, fit_rdr, P, options)
     return _finish(res, used, trait=trait, n_cohort=int(coh.n))
 
 
