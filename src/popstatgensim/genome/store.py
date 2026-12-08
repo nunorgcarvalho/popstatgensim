@@ -1063,16 +1063,31 @@ class MosaicStore(GenomeStore):
             ids_g = need[g]
             local = ids_g - self._starts[g]
             t = self._meiosis_records(g, _hap_rows(local).reshape(-1))
-            upar, pidx = np.unique(self._meiosis_parents(g, local), return_inverse=True)
-            parents = self._gather(upar, built)
-            built[g] = (ids_g, self._compose(parents, pidx.reshape(-1), t))
-            del parents, t
+            parents, pidx = self._parents_of(self._meiosis_parents(g, local), built)
+            built[g] = (ids_g, self._compose(parents, pidx, t))
+            del parents, pidx, t
             if g in targets:
                 self._keep(g, targets[g], built)
             for gp in [h for h, u in last_use.items() if u == g]:
                 if gp in targets or gp not in asked:   # asked rows not kept are still needed
                     del built[gp]
         return self._gather(ids, built)
+
+    def _parents_of(self, pog: np.ndarray, built: dict):
+        """``(parents, pidx)`` for `_compose` from parent-of-gamete global ids: read in place
+        when one generation's cached or just-built mosaics hold every parent, else gathered."""
+        g_lo, g_hi = (int(x) for x in np.searchsorted(self._starts, [pog.min(), pog.max()],
+                                                      side="right") - 1)
+        if g_lo == g_hi:
+            if self._available(g_lo):
+                return self._generation_mosaic(g_lo), pog - self._starts[g_lo]
+            if g_lo in built:
+                b_ids, b_rep = built[g_lo]
+                pos = np.minimum(np.searchsorted(b_ids, pog), b_ids.shape[0] - 1)
+                if np.array_equal(b_ids[pos], pog):
+                    return b_rep, pos
+        upar, pidx = np.unique(pog, return_inverse=True)
+        return self._gather(upar, built), pidx.reshape(-1)
 
     def _keep(self, g: int, target: np.ndarray | None, built: dict) -> None:
         """Store the requested mosaics of generation ``g`` just composed into ``built``: the
