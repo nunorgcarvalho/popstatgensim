@@ -26,6 +26,7 @@ import numpy as np
 
 from ..genome.store import genome_resolution
 from .coding import SexCoding, sex_coding
+from .ascertainment import member_stage_names, write_ascertainment
 from .context import ExportContext
 from .layout import Layout
 from .writers import WriterInfo, resolve_writer
@@ -95,20 +96,25 @@ def _prepare(path: Path, overwrite: bool, what: str) -> None:
     path.mkdir(parents=True)
 
 
-def _truth_tables(ctx: ExportContext) -> None:
+def _truth_tables(ctx: ExportContext, person: bool = False) -> None:
     s, v = ctx.samples, ctx.variants
+    extra = {}
+    if person:
+        names = member_stage_names(ctx.cohort)
+        if names is not None:
+            extra["ascertained_by"] = names
     ctx.add_truth("samples.tsv", {
         "FID": s.fid, "IID": s.iid, "withdrawn": s.withdrawn, "global_index": s.idx,
         "generation": np.asarray(ctx.cohort.attr("generation")).astype(np.int64),
         "sex": np.asarray(ctx.cohort.attr("sex")).astype(np.int64),
-        "sex_written": s.sex.astype(np.int64)})
+        "sex_written": s.sex.astype(np.int64), **extra})
     ctx.add_truth("variants.tsv", {
         "ID": v.id, "CHROM": v.label, "POS": v.pos, "REF": v.ref, "ALT": v.alt,
         "site": v.sites, "cm": v.cm, "missing_rate": v.missing_rate})
 
 
 def export_cohort(cohort, root, layout, *, seed: int, sites=None, truth_root=None,
-                  overwrite: bool = False) -> ExportResult:
+                  overwrite: bool = False, person: bool = False) -> ExportResult:
     """Write ``cohort`` in the files and conventions of ``layout``.
 
     Parameters
@@ -130,6 +136,12 @@ def export_cohort(cohort, root, layout, *, seed: int, sites=None, truth_root=Non
         The truth sidecar (default ``<root>.truth``); must be outside ``root``.
     overwrite : bool
         Replace existing ``root`` and ``truth_root``.
+    person : bool
+        A cohort drawn by an ascertainment design has its record written to the truth sidecar
+        (``ascertainment.json`` and the card ``ascertainment.md``: counts only,
+        `export.ascertainment`). ``person=True`` also adds the column ``ascertained_by`` (the
+        stage that included the sample) to the truth ``samples.tsv``, when the cohort's members
+        are those of the draw.
 
     Returns
     -------
@@ -167,7 +179,8 @@ def export_cohort(cohort, root, layout, *, seed: int, sites=None, truth_root=Non
                 records.append({"path": Path(p), "writer": info.name, "kind": info.kind,
                                 "truth": info.truth, "chrom": c,
                                 "sex_coding": None if coding is None else coding.name})
-    _truth_tables(ctx)
+    _truth_tables(ctx, person)
+    ctx.truth_files += write_ascertainment(cohort, truth_root)
     records += [{"path": p, "writer": "truth", "kind": "other", "truth": True, "chrom": None,
                  "sex_coding": None} for p in ctx.truth_files]
     from .. import __version__

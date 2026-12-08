@@ -76,8 +76,20 @@ class Cohort:
         self.pop = pop
         self.idx = a
         self._view: GenotypeView | None = None
+        self._ascertainment = None
 
     # -- basics ---------------------------------------------------------------------------------
+
+    @property
+    def ascertainment(self):
+        """The `AscertainmentRecord` of the draw that made this cohort (`Cohort.ascertain` with a
+        design or a probability, `sampling.sample_cohort`), or None. Counts and the design, never
+        individuals; exports write it next to the cohort. A cohort derived from this one
+        (`subset`, `where`, `sample`, ...) has none: its members are not those of the draw."""
+        a = self._ascertainment
+        if a is not None and not hasattr(a, "info"):       # an AscertainmentResult: record lazily
+            a = self._ascertainment = a.to_record(self.pop)
+        return a
 
     @property
     def n(self) -> int:
@@ -210,7 +222,9 @@ class Cohort:
             if rng is not None:
                 raise ValueError("a design draws from streams; give seed=, not rng=")
             res = ascertain(self.pop, prob, seed=seed, universe=self.idx)
-            return Cohort(self.pop, res.members)
+            out = Cohort(self.pop, res.members)
+            out._ascertainment = res
+            return out
         p = prob(self) if callable(prob) else prob
         p = np.broadcast_to(np.asarray(p, dtype=np.float64), (self.n,))
         if not np.all((p >= 0) & (p <= 1)):
@@ -219,7 +233,9 @@ class Cohort:
         design = Ascertainment(name="ascertain", stages=(
             Stage(name="ascertain", link="identity", terms=(Values(values=p),)),))
         res = ascertain(self.pop, design, universe=self.idx, streams=_FixedStreams(rng))
-        return Cohort(self.pop, res.members)
+        out = Cohort(self.pop, res.members)
+        out._ascertainment = res
+        return out
 
     def unrelated(self, max_kinship: float = 0.05, *, base_generation="auto") -> "Cohort":
         """A large subset in which no pair has pedigree kinship above ``max_kinship``.

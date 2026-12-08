@@ -81,7 +81,9 @@ class StudyResult:
         """Write the run to the directory ``out``: ``spec.json`` (the complete spec, canonical
         JSON), ``cohorts.npz`` (each cohort's global member indices), ``measurements.jsonl`` (one
         record per line), ``records/`` (the records the estimators built, as ``.npz``) and,
-        unless ``population=False``, ``population/`` (`Population.save`); a study with ``exports``
+        unless ``population=False``, ``population/`` (`Population.save`); ``ascertainment/`` with
+        ``<cohort>.json`` (the record) and ``<cohort>.md`` (the card) of each cohort drawn by an
+        ``ascertain`` step (counts only; `export.ascertainment`); a study with ``exports``
         also gets its bundles in ``exports/export_<i>/`` (`export`)."""
         out = Path(out)
         if out.exists() and any(out.iterdir()) and not overwrite:
@@ -93,6 +95,10 @@ class StudyResult:
             for m in self.measurements:
                 rec = m.to_dict() if hasattr(m, "to_dict") else m
                 fh.write(canonical_json(rec) + "\n")
+        from ..export.ascertainment import write_ascertainment
+
+        for name, c in self.cohorts.items():        # the records of drawn cohorts, counts only
+            write_ascertainment(c, out / "ascertainment", stem=name)
         if self.records is not None and self.records.n_built:
             self.records.save(out / "records")
         if self.spec.get("exports"):
@@ -138,15 +144,30 @@ def _build(pop, name: str, spec: CohortSpec, parent, draw: int = 0):
         c = c.where(np.isin(c.attr("generation"), gens))
     if spec.unrelated is not None:
         c = c.unrelated(spec.unrelated.max_kinship, base_generation=spec.unrelated.base_generation)
-    if spec.ascertain is not None:
+    record, then = None, []
+    if isinstance(spec.ascertain, dict):
+        # a design (a number is one stage with a value per person): its own streams, keyed by
+        # the cohort's seed_key (0 draws from the population's streams, as `ascertain(pop, d)`)
+        seed = (None if spec.seed_key == 0 else
+                int(pop.streams.get("study:ascertain", spec.seed_key, c.n).integers(1 << 53)))
+        c = c.ascertain(spec.ascertain, seed=seed)
+        record = c.ascertainment
+    elif spec.ascertain is not None:
         c = c.ascertain(spec.ascertain,
                         rng=pop.streams.get("study:ascertain", spec.seed_key, c.n))
+        record = c.ascertainment
     if spec.with_parents:
         c = c.with_parents()[0]
+        then.append("with_parents")
     if spec.n is not None:
         if spec.n > c.n:
             raise SpecError(f"{where}.n: cannot sample {spec.n} of {c.n} members")
         c = c.sample(spec.n, rng=pop.streams.get("study:sample", spec.seed_key, c.n, spec.n))
+        then.append("n")
+    if record is not None:
+        if then:        # the members are no longer those of the draw: say so in the record
+            record.info["then"] = then
+        c._ascertainment = record
     return c
 
 
