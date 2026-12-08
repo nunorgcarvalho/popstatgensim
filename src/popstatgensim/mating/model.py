@@ -13,6 +13,7 @@ from .context import MatingContext, MatingResult
 from .offspring import EqualOffspring, Offspring
 from .pairing import GroupState, pair_group
 from .partners import Partners
+from .twins import Twins
 
 __all__ = ["Mating", "kinship_threshold"]
 
@@ -53,6 +54,9 @@ class Mating(Spec):
     repair_window : int
         How many following rank positions a rejected pair may swap with (default 32; see
         :mod:`popstatgensim.mating.pairing` for why it does not scale with deme size).
+    twins : Twins, optional
+        Twin births among the children of a union (`mating.Twins`; stream ``("twins", g)``).
+        None (default): no twins, and nothing is drawn for them.
 
     Notes
     -----
@@ -79,6 +83,13 @@ class Mating(Spec):
     avoid_relatives: int | None = None
     forbid_cycles: bool = True
     repair_window: int = 32
+    twins: Twins | None = None
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        if self.twins is None:      # a model without twins keeps the dict (and digests) it had
+            del out["twins"]
+        return out
 
     def validate(self):
         if self.avoid_relatives is not None and self.avoid_relatives < 1:
@@ -270,11 +281,18 @@ class Mating(Spec):
                 "demes": [res["diag"] for res in results if res["diag"]["deme"] >= 0],
                 "pooled": pooled_info}
         diag["rounds"] = _pool_rounds(results, len(self.partners.q))
+        co_twin = twin_mz = None
+        if self.twins is not None:
+            co_twin, twin_mz, diag["twins"] = self.twins.draw(
+                child_union, ctx.streams.get("twins", ctx.generation))
+            second = np.flatnonzero((twin_mz == 1) & (co_twin < np.arange(co_twin.size)))
+            sex[second] = sex[co_twin[second]]        # identical twins share their sex
         return MatingResult(
             generation=ctx.generation, union_mother=um, union_father=uf,
             union_round=cat(ur, np.int32), union_deme=cat(ud, np.int32),
             union_n_offspring=cat(un, np.int32), mother=um[child_union], father=uf[child_union],
-            union=child_union, sex=sex, deme=child_deme, diagnostics=diag)
+            union=child_union, sex=sex, deme=child_deme, diagnostics=diag,
+            co_twin=co_twin, twin_mz=twin_mz)
 
 
 def _ancestors_at_depth(ped, individuals: np.ndarray, d: int) -> np.ndarray | None:

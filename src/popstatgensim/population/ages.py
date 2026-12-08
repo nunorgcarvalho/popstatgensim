@@ -98,12 +98,38 @@ from ..core.rng import Streams
 from ..core.spec import Spec
 
 __all__ = ["BirthYearModel", "BirthYears", "assign_birth_years", "age_gap_stats",
-           "BIRTH_YEAR_ATTR"]
+           "share_twin_years", "BIRTH_YEAR_ATTR"]
 
 log = logging.getLogger(__name__)
 
 #: The individual attribute that holds birth years (decimal years).
 BIRTH_YEAR_ATTR = "birth_year"
+
+
+def _twin_years(ind, year: np.ndarray, rows: slice | None = None) -> np.ndarray:
+    """``year`` with each twin after the first given its co-twin's year (twins are born
+    together), on ``rows`` (default everyone); unchanged when the population has no twins."""
+    from ..mating.twins import twin_columns
+
+    tw = twin_columns(ind)
+    if tw is None:
+        return year
+    co = tw[0]
+    ids = np.arange(co.size) if rows is None else np.arange(rows.start, rows.stop)
+    second = ids[(co[ids] >= 0) & (co[ids] < ids)]
+    if second.size:
+        year = np.array(year, dtype=np.float64, copy=True)
+        year[second] = year[co[second]]
+    return year
+
+
+def share_twin_years(ind, rows: slice) -> None:
+    """Give each twin of ``rows`` (a generation just born) its co-twin's birth year, in the
+    stored column (``BIRTH_YEAR_ATTR``)."""
+    year = np.asarray(ind.attrs[BIRTH_YEAR_ATTR], dtype=np.float64)
+    new = _twin_years(ind, year, rows)
+    if new is not year:
+        ind.add_attr(BIRTH_YEAR_ATTR, new[rows], generation=ind.n_generations - 1)
 
 
 class BirthYearModel(Spec):
@@ -768,6 +794,7 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
         center[un[ch]] = cen[ch] + shift
     else:
         center[S.used] = x[S.n:] + shift
+    year = _twin_years(ind, year)
     if store:
         ind.add_attr(BIRTH_YEAR_ATTR, year)
     return BirthYears(year=year, center=center, model=model, redraw_rounds=rounds,

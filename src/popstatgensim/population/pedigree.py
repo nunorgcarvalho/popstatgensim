@@ -440,15 +440,31 @@ class Pedigree:
     labels : sequence of str, optional
         A distinct name per individual (a pedigree built by :meth:`from_spec` keeps the spec's
         ids); :meth:`index` maps names to indices and :meth:`label` back.
+    co_twin : (n,) int, optional
+        Global index of each individual's co-twin, -1 for none (`mating.Twins`). A twin pair
+        has the same parents and generation, and each names the other.
+    twin_mz : (n,) int, optional
+        1 for identical (monozygotic) twins, 0 fraternal, -1 not a twin. Required with
+        ``co_twin``.
 
     Notes
     -----
+    **Identical twins.** The relationships of the pedigree (paths, most recent common
+    ancestors, `pair_types`) are structural: identical twins are a pair of full siblings born
+    together, and a twin's child is the co-twin's nephew or niece. Kinship is genetic: identical
+    twins have one genome, so every kinship computation (:meth:`kinship`,
+    :meth:`kinship_matrix`, :meth:`inbreeding`, :meth:`kinship_within`,
+    :meth:`kinship_matrix_within`) treats the second twin of a pair (the larger index) as the
+    first: their kinship is ``(1 + F)/2``, as with oneself, and a twin's child has kinship 1/4
+    with the co-twin, as with its parent. :attr:`mz_alias` maps each individual to the one whose
+    genome it carries.
+
     A couple mated more than once (two union rows) is one mate edge, keeping its earliest
     round. Memory is O(n + u).
     """
 
     def __init__(self, mother, father, generation, sex=None, union=None, *,
-                 mates=None, mate_round=None, labels=None) -> None:
+                 mates=None, mate_round=None, labels=None, co_twin=None, twin_mz=None) -> None:
         mother = _as_index(mother, "mother")
         father = _as_index(father, "father")
         generation = np.ascontiguousarray(np.asarray(generation, dtype=np.int32).ravel())
@@ -520,11 +536,63 @@ class Pedigree:
                 raise ValueError("labels must be distinct.")
         self.labels = labels
         self._label_index = None if labels is None else {x: k for k, x in enumerate(labels)}
+        self._set_twins(co_twin, twin_mz)
         self._memo_F: dict = {}       # base generation -> F per individual (see kinship)
         self._memo_S: dict = {}       # base generation -> path count between own alleles
         self._allele_graph = None
 
     # -- construction -------------------------------------------------------------------
+
+    def _set_twins(self, co_twin, twin_mz) -> None:
+        """Validate the twin columns and build the genetic graph (`mz_alias`, the parents of
+        the kinship computations)."""
+        n = self.n
+        self.co_twin = self.twin_mz = None
+        self.mz_alias = None
+        self._kmother, self._kfather = self.mother, self.father
+        if co_twin is None:
+            if twin_mz is not None:
+                raise ValueError("twin_mz requires co_twin.")
+            return
+        co = _as_index(co_twin, "co_twin")
+        if twin_mz is None:
+            raise ValueError("co_twin requires twin_mz.")
+        mz = np.ascontiguousarray(np.asarray(twin_mz, dtype=np.int8).ravel())
+        if co.size != n or mz.size != n:
+            raise ValueError("co_twin and twin_mz must have one entry per individual.")
+        has = np.flatnonzero(co >= 0)
+        c = co[has]
+        if np.any(c >= n) or np.any(c == has) or np.any(co[c] != has):
+            raise ValueError("co_twin must pair individuals with each other (each naming the "
+                             "other).")
+        if (np.any(self.mother[c] != self.mother[has]) or np.any(self.father[c] != self.father[has])
+                or np.any(self.generation[c] != self.generation[has])):
+            raise ValueError("twins must have the same parents and generation.")
+        if np.any(~np.isin(mz[has], (0, 1))) or np.any(mz[c] != mz[has]) or np.any(mz[co < 0] != -1):
+            raise ValueError("twin_mz must be 0 or 1 for both twins of a pair and -1 otherwise.")
+        if self.sex is not None and np.any((mz[has] == 1) & (self.sex[c] != self.sex[has])):
+            raise ValueError("identical twins must have the same sex.")
+        self.co_twin, self.twin_mz = co, mz
+        second = has[(mz[has] == 1) & (c < has)]
+        if not second.size:
+            return
+        alias = np.arange(n, dtype=np.int64)
+        alias[second] = co[second]
+        self.mz_alias = alias
+        self._kmother = np.where(self.mother >= 0, alias[np.maximum(self.mother, 0)], -1)
+        self._kfather = np.where(self.father >= 0, alias[np.maximum(self.father, 0)], -1)
+
+    def _genetic(self, x) -> np.ndarray:
+        """Indices with each identical twin mapped to the one whose genome it carries."""
+        x = np.asarray(x, dtype=np.int64)
+        return x if self.mz_alias is None else self.mz_alias[x]
+
+    def mz_pairs(self, i, j) -> np.ndarray:
+        """Bool per pair ``(i[k], j[k])``: are the two identical twins of each other?"""
+        i, j = np.broadcast_arrays(np.asarray(i, dtype=np.int64), np.asarray(j, dtype=np.int64))
+        if self.co_twin is None:
+            return np.zeros(i.shape, dtype=bool)
+        return (self.co_twin[i] == j) & (self.twin_mz[i] == 1)
 
     def _build_mates(self, mates, mate_round, couple_lo, couple_hi) -> None:
         n = self.n
@@ -603,9 +671,13 @@ class Pedigree:
                 has = u >= 0
                 if np.any(um[u[has]] != mother[has]) or np.any(uf[u[has]] != father[has]):
                     raise ValueError("individuals' union rows disagree with their parents.")
+        co_twin = twin_mz = None
+        attrs = getattr(individuals, "attrs", None)
+        if attrs is not None and "co_twin" in attrs:
+            co_twin, twin_mz = attrs["co_twin"], attrs["twin_mz"]
         return cls(mother, father, individuals.generation,
                    sex=getattr(individuals, "sex", None), union=union,
-                   mates=mates, mate_round=mate_round)
+                   mates=mates, mate_round=mate_round, co_twin=co_twin, twin_mz=twin_mz)
 
     @classmethod
     def from_spec(cls, spec: Mapping) -> "Pedigree":
@@ -1299,13 +1371,16 @@ class Pedigree:
     #: memory of a chunk is about 100 bytes per entry.
     sweep_budget = 4_000_000
 
-    def _graph(self, allele: bool):
+    def _graph(self, allele: bool, genetic: bool = False):
         """``(generation, parent_1, parent_2)`` per node of the individual or the allele graph.
 
         Allele ``2 x + s`` is ``x``'s maternal (``s = 0``) or paternal (``s = 1``) allele; its
-        parents are the two alleles of ``x``'s mother, or of its father.
+        parents are the two alleles of ``x``'s mother, or of its father. ``genetic`` (individual
+        graph only): parents through `mz_alias` (the graph of the kinship computations).
         """
         if not allele:
+            if genetic:
+                return self.generation, self._kmother, self._kfather
             return self.generation, self.mother, self.father
         if self._allele_graph is None:
             par = np.empty(2 * self.n, dtype=np.int64)
@@ -1316,7 +1391,8 @@ class Pedigree:
                                   np.where(par >= 0, 2 * par + 1, -1))
         return self._allele_graph
 
-    def _sweep(self, tags, nodes, base: int, *, allele: bool = False, weights=(), stop=None):
+    def _sweep(self, tags, nodes, base: int, *, allele: bool = False, weights=(), stop=None,
+               genetic: bool = False):
         """Every ancestor-or-self of each ``(tag, node)``, back to the base generation.
 
         Nodes are expanded one generation at a time, most recent first, so each ancestor is
@@ -1338,7 +1414,7 @@ class Pedigree:
         tag, node, list of weight arrays
             Unique ``(tag, node)``, in no particular order.
         """
-        gen, p1, p2 = self._graph(allele)
+        gen, p1, p2 = self._graph(allele, genetic)
         m = gen.size
         t = np.asarray(tags, dtype=np.int64).ravel()
         x = np.asarray(nodes, dtype=np.int64).ravel()
@@ -1425,12 +1501,12 @@ class Pedigree:
             members, inv = np.unique(np.concatenate([a[idx], b[idx]]), return_inverse=True)
             yield idx, inv, members
 
-    def _rows(self, nodes, base: int, *, allele: bool = False, weights=()):
+    def _rows(self, nodes, base: int, *, allele: bool = False, weights=(), genetic: bool = False):
         """CSR rows ``(indptr, ancestor, [weights])`` of ``nodes``, ancestors sorted per row."""
         nodes = np.asarray(nodes, dtype=np.int64)
         m = self._graph(allele)[0].size
         t, x, ws = self._sweep(np.arange(nodes.size), nodes, base, allele=allele,
-                               weights=weights)
+                               weights=weights, genetic=genetic)
         order = np.argsort(t * m + x, kind="stable")
         t, x, ws = t[order], x[order], [w[order] for w in ws]
         indptr = np.zeros(nodes.size + 1, dtype=np.int64)
@@ -1508,13 +1584,14 @@ class Pedigree:
 
     def _inbreedable(self, base: int) -> np.ndarray:
         """Individuals after the base generation with both parents known."""
-        return (self.generation > base) & (self.mother >= 0) & (self.father >= 0)
+        return (self.generation > base) & (self._kmother >= 0) & (self._kfather >= 0)
 
     def _strict_ancestors(self, members, base: int) -> np.ndarray:
         """Every parent of an ancestor-or-self of ``members`` within the window, sorted."""
-        _, anc, _ = self._sweep(np.zeros(len(members), dtype=np.int64), members, base)
+        _, anc, _ = self._sweep(np.zeros(len(members), dtype=np.int64), members, base,
+                                genetic=True)
         anc = anc[self.generation[anc] > base]
-        par = np.concatenate([self.mother[anc], self.father[anc]])
+        par = np.concatenate([self._kmother[anc], self._kfather[anc]])
         return np.unique(par[par >= 0])
 
     def _inbreeding_memo(self, base: int) -> np.ndarray:
@@ -1533,13 +1610,13 @@ class Pedigree:
         gens = self.generation[need]
         for g in np.unique(gens):
             grp = need[gens == g]
-            F[grp] = self._kinship_pairs(self.mother[grp], self.father[grp], base)
+            F[grp] = self._kinship_pairs(self._kmother[grp], self._kfather[grp], base)
         return F
 
     def _ind_resid(self, base: int):
         """``r(x) = D_x / 2``, with ``D_x`` the Mendelian-sampling variance: ``1/2`` for a founder,
         else ``1/2 - sum over known parents (1 + F_parent) / 8``."""
-        F, gen, mo, fa = self._inbreeding_memo(base), self.generation, self.mother, self.father
+        F, gen, mo, fa = self._inbreeding_memo(base), self.generation, self._kmother, self._kfather
 
         def resid(x):
             out = np.full(x.size, 0.5)
@@ -1560,7 +1637,8 @@ class Pedigree:
         out = np.zeros(a.size, dtype=np.float64)
         resid = self._ind_resid(base)
         for idx, inv, members in self._pair_chunks(a, b, base):
-            indptr, anc, (w,) = self._rows(members, base, weights=((0.5, np.float64),))
+            indptr, anc, (w,) = self._rows(members, base, weights=((0.5, np.float64),),
+                                           genetic=True)
             rows = (indptr, anc, self._row_keys(indptr, anc, self.n))
             k = idx.size
             out[idx] = self._pair_dot(rows, inv[:k], inv[k:], [(w, resid, False)])[0]
@@ -2073,7 +2151,7 @@ class Pedigree:
         """
         a, b = np.broadcast_arrays(np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64))
         shape = a.shape
-        a, b = a.ravel(), b.ravel()
+        a, b = self._genetic(a.ravel()), self._genetic(b.ravel())
         base = self._base(base_generation)
         if not a.size:
             return np.zeros(shape, dtype=np.float64)
@@ -2088,12 +2166,13 @@ class Pedigree:
         or the individual is at or before ``base_generation``)."""
         ind = _as_index(individuals, "individuals")
         out = np.zeros(ind.size, dtype=np.float64)
-        ok = (self.mother[ind] >= 0) & (self.father[ind] >= 0)
+        mo, fa = self._kmother, self._kfather
+        ok = (mo[ind] >= 0) & (fa[ind] >= 0)
         if base_generation is not None:
             base_generation = self._base(base_generation)
             ok &= self.generation[ind] > base_generation
         if ok.any():
-            out[ok] = self.kinship(self.mother[ind[ok]], self.father[ind[ok]], base_generation)
+            out[ok] = self.kinship(mo[ind[ok]], fa[ind[ok]], base_generation)
         return out
 
     def kinship_matrix(self, individuals, base_generation: int | None = None):
@@ -2123,10 +2202,10 @@ class Pedigree:
         """
         import scipy.sparse as sp
 
-        ind = _as_index(individuals, "individuals")
+        ind = self._genetic(_as_index(individuals, "individuals"))
         k = ind.size
         base = self._base(base_generation)
-        gen, mo, fa = self.generation, self.mother, self.father
+        gen, mo, fa = self.generation, self._kmother, self._kfather
         rows, cols, vals = [np.arange(k, dtype=np.int64)], [ind], [np.ones(k)]
         fr, fn, fw = rows[0], ind, vals[0]
         while fr.size:
@@ -2240,8 +2319,8 @@ class Pedigree:
         import scipy.sparse as sp
 
         depth = self._check_depth(depth)
-        rows = _as_index(rows, "rows")
-        cols = rows if cols is None else _as_index(cols, "cols")
+        rows = self._genetic(_as_index(rows, "rows"))
+        cols = rows if cols is None else self._genetic(_as_index(cols, "cols"))
         shape = (rows.size, cols.size)
         gr, gc = self.generation[rows], self.generation[cols]
         floor = min_kinship if min_kinship > 0 else 1e-15
@@ -2272,7 +2351,7 @@ class Pedigree:
         :meth:`kinship_matrix`)."""
         import scipy.sparse as sp
 
-        n, gen, mo, fa = self.n, self.generation, self.mother, self.father
+        n, gen, mo, fa = self.n, self.generation, self._kmother, self._kfather
         k = ids.size
         fr, fn, fw = np.arange(k, dtype=np.int64), ids, np.ones(k)
         parts = [(fr, fn, fw)]
@@ -2301,7 +2380,7 @@ class Pedigree:
         ``cols``: ``(row positions, column positions, values)``."""
         import scipy.sparse as sp
 
-        gen, mo, fa = self.generation, self.mother, self.father
+        gen, mo, fa = self.generation, self._kmother, self._kfather
         tc = self._trace_to_base(cols, base)
         anc = np.unique(tc.indices)
         ta = []

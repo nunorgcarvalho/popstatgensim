@@ -30,8 +30,10 @@ the number of offspring in families (offspring whose mean parental genotype can 
 from a genotyped parent or a sibling, the RDR sample of the IRI notebook) and
 ``family_members`` the distinct offspring and parents.
 
-Monozygotic twins are not simulated, so the MZ class is 0 (UK Biobank: 179 pairs, 3.7 per
-10,000).
+Identical twins (`mating.Twins`) have one genome, so KING calls them MZ (kinship 1/2) and the
+pedigree truth labels them MZ. Like UK Biobank's assembly, an MZ pair is not a full-sibling pair:
+two twins without another sibling in the cohort form no full-sibling group. A population without
+twins has no MZ pairs (UK Biobank: 179 pairs, 3.7 per 10,000).
 """
 
 from __future__ import annotations
@@ -230,6 +232,7 @@ def _classes_from_kinship(kin, ibd0_ok_po):
 def _pedigree_classes(pt) -> np.ndarray:
     label, degree, kin = pt["label"], pt["degree"], pt["kinship"]
     out = np.full(label.shape, "", dtype=object)
+    out[label == "MZ"] = "MZ"
     out[label == "PO"] = "PO"
     out[label == "FS"] = "FS"
     simple = degree >= 0

@@ -192,6 +192,26 @@ def _concat_records(parts: list):
                         np.concatenate([p.switches for p in parts]))
 
 
+def _clone_gametes(clone, mother: np.ndarray, father: np.ndarray) -> np.ndarray:
+    """Gamete rows (maternal ``2 j``, paternal ``2 j + 1``) with offspring ``j`` taking the
+    gametes of offspring ``clone[j]`` where ``clone[j] >= 0`` (see `GenomeStore.add_generation`)."""
+    n = mother.shape[0]
+    c = np.asarray(clone, dtype=np.int64).reshape(-1)
+    if c.shape != (n,):
+        raise ValueError(f"clone must have one entry per offspring ({n}), got {c.shape}")
+    j = np.flatnonzero(c >= 0)
+    i = c[j]
+    if i.size and (i.max() >= n or (c[i] >= 0).any()):
+        raise ValueError("clone must name offspring of this generation that are not clones "
+                         "themselves")
+    if (mother[i] != mother[j]).any() or (father[i] != father[j]).any():
+        raise ValueError("an offspring can only be a clone of an offspring of the same parents")
+    rows = np.arange(2 * n, dtype=np.int64)
+    rows[2 * j] = 2 * i
+    rows[2 * j + 1] = 2 * i + 1
+    return rows
+
+
 class GenomeStore(ABC):
     """The genome of the whole population across generations.
 
@@ -310,7 +330,8 @@ class GenomeStore(ABC):
     # -- adding generations ------------------------------------------------------------------
 
     def add_generation(self, mother: np.ndarray, father: np.ndarray, rng: np.random.Generator,
-                       transmission: Transmission | UnlinkedTransmission | None = None) -> None:
+                       transmission: Transmission | UnlinkedTransmission | None = None,
+                       clone: np.ndarray | None = None) -> None:
         """Append ``n`` offspring of the given parents.
 
         Parameters
@@ -324,6 +345,11 @@ class GenomeStore(ABC):
             draw. Must match the map: `Transmission` for a linked map, `UnlinkedTransmission`
             for an unlinked one (a site-resolution `MosaicStore` also takes the strand bits at
             the sites as an `UnlinkedTransmission`).
+        clone : (n,) int, optional
+            ``clone[j] = i`` gives offspring ``j`` the two gametes of offspring ``i`` of the same
+            generation (identical twins: one genome); -1 keeps ``j``'s own. Applied to the drawn
+            records after the draw, which is unchanged; the stored record holds the copies.
+            Offspring ``i`` must have the same parents as ``j`` and must not be a clone itself.
         """
         mother = self._as_individuals(mother)
         father = self._as_individuals(father)
@@ -336,6 +362,8 @@ class GenomeStore(ABC):
         else:
             self._check_transmission(transmission, 2 * n)
             transmission = self._own_record(transmission)
+        if clone is not None:
+            transmission = transmission.take(_clone_gametes(clone, mother, father))
         g = self.n_generations
         self._add(g, pog, transmission)
         start = self.n_individuals
