@@ -184,7 +184,14 @@ def compare_table(sims: list[dict], target: dict | None = None, *, scale: int = 
     adds the replicate SD of the rate."""
     target = UKB_FAMILY_COUNTS if target is None else target
     t_n = target["n"]
+    # every replicate gets every family and group key (0 where absent), so rows align by name
+    fam_keys = set().union(*(s["families"] for s in sims))
+    size_keys = set().union(*(s["fs_group_sizes"] for s in sims))
+    sims = [{**s, "families": {k: s["families"].get(k, 0) for k in fam_keys},
+             "fs_group_sizes": {k: s["fs_group_sizes"].get(k, 0) for k in size_keys}}
+            for s in sims]
     per = [_rows(s, target) for s in sims]
+    assert all([r[0] for r in p] == [r[0] for r in per[0]] for p in per)
     n_tot = sum(s["n"] for s in sims)
     lines = [f"| quantity | target per {scale:,} | simulated per {scale:,} | ratio | "
              f"target count | simulated at {t_n:,} |",

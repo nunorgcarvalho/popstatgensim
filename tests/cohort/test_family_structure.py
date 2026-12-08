@@ -113,3 +113,14 @@ def test_ukb_like_cohort_recipe():
         ukb_like_cohort(400, pop=pop, generations=3)
     again = ukb_like_cohort(pop=pop)
     np.testing.assert_array_equal(again.cohort.idx, c.idx)
+
+
+def test_compare_table_aligns_replicates_with_different_families():
+    a = {"n": 1000, "pairs": {"MZ": 0, "PO": 5, "FS": 9, "deg2": 3, "deg3": 20},
+         "related_individuals": 40, "fs_group_sizes": {2: 8, 3: 1},
+         "families": {(0, 2): 8, (0, 3): 1, (2, 3): 1}, "rdr_offspring": 30,
+         "family_members": 35}
+    b = {**a, "fs_group_sizes": {2: 9}, "families": {(0, 2): 9}, "rdr_offspring": 30}
+    tab = compare_table([a, b])
+    row = [l for l in tab.split("\n") if l.startswith("| RDR offspring")][0]
+    assert "| 300.00 ± 0.0 |" in row

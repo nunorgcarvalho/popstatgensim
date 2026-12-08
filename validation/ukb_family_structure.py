@@ -64,11 +64,13 @@ def main():
     ap.add_argument("--seed", type=int, default=1, help="seed of the first replicate")
     ap.add_argument("--sites", type=int, default=2000, help="sites on the human-like map")
     ap.add_argument("--no-distant", action="store_true", help="skip the closest-relative check")
+    ap.add_argument("--version", type=int, default=1, help="recipe version (cohort.ukb_like)")
     ap.add_argument("--out", default="validation_out")
     a = ap.parse_args()
 
     import popstatgensim as psg
     from popstatgensim.cohort import ukb_like_cohort
+    from popstatgensim.cohort.calibration import UKB_FACTS, population_stats
     from popstatgensim.cohort.family_structure import (UKB_FAMILY_COUNTS, compare_table,
                                                        family_structure)
 
@@ -76,11 +78,14 @@ def main():
     counts, reps = [], []
     for r in range(a.reps):
         t0 = time.time()
-        sc = ukb_like_cohort(a.n_cohort, seed=a.seed + r,
+        sc = ukb_like_cohort(a.n_cohort, seed=a.seed + r, version=a.version,
                              genome=psg.GenomeMap.human_like(a.sites))
         fs = family_structure(sc.cohort)
         rec = fs.to_dict()
         rec.update(seed=a.seed + r, n_eligible=sc.n_eligible, n_enriched=int(sc.enriched.sum()))
+        rec["population"] = population_stats(sc.cohort.pop)
+        yb = np.floor(sc.cohort.attr("birth_year"))
+        rec["birth_year_deciles"] = np.percentile(yb, np.arange(10, 100, 10)).tolist()
         if not a.no_distant:
             rec["closest_relative"] = closest_relative_shares(sc.cohort.pop, sc.cohort.idx)
         counts.append(fs.as_counts())
@@ -88,7 +93,8 @@ def main():
         print(f"replicate {r}: n={fs.n} pairs={fs.pairs} ({time.time() - t0:.0f}s)", flush=True)
 
     table = compare_table(counts, UKB_FAMILY_COUNTS)
-    lines = [f"# UK Biobank-like cohorts: {a.reps} replicate(s) of about {a.n_cohort:,}", "",
+    lines = [f"# UK Biobank-like cohorts (recipe version {a.version}): {a.reps} replicate(s) of "
+             f"about {a.n_cohort:,}", "",
              table, ""]
     if not a.no_distant:
         lines += ["| closest relative shares at least | UKB | simulated |", "|---|---|---|"]
@@ -96,6 +102,16 @@ def main():
         for t, u in ref.items():
             v = [rec["closest_relative"][t] for rec in reps]
             lines.append(f"| {t} cM | {u:.1%} | {np.mean(v):.1%} |")
+    ps = [rec["population"] for rec in reps]
+    dec = np.mean([rec["birth_year_deciles"] for rec in reps], axis=0)
+    lines += ["", "| population (born 1937-1970) | UKB / literature | simulated |", "|---|---|---|",
+              f"| full siblings | {UKB_FACTS['full_sibs_reported']:.2f} (reported) | "
+              f"{np.mean([p['full_sibs'] for p in ps]):.2f} |",
+              f"| half siblings | - | {np.mean([p['half_sibs'] for p in ps]):.2f} |",
+              f"| parents with offspring by 2+ partners | - | "
+              f"{np.mean([p['parents_mpf'] for p in ps]):.3f} |",
+              f"| cohort birth-year deciles | {UKB_FACTS['birth_year_deciles'][1:-1]} | "
+              f"{tuple(int(round(x)) for x in dec)} |"]
     md = "\n".join(lines)
     print(md)
     with open(os.path.join(a.out, "ukb_family_structure.md"), "w") as f:

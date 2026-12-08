@@ -113,6 +113,8 @@ class Partners(Spec):
 
         ``"uk_1970"``: UK multi-partner fertility (1970 British Cohort Study at age 42),
         ``q = (1, 0.1630, 0.0323, 0.0095)``, ``kappa = 1.2048``.
+        ``"ukb_parents"``: the parents of UK Biobank participants (born about 1900-1945), the
+        1970 curve with later rounds scaled by 0.25, ``q = (1, 0.04075, 0.008075, 0.002375)``.
         """
         from .presets import PARTNER_PRESETS, _lookup
         return cls(q=_lookup(PARTNER_PRESETS, name, "Partners"))
