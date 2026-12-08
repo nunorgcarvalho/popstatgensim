@@ -97,6 +97,9 @@ class FamilyStructure:
         ``pair_types``: ``PO``, ``FS``, ``HS``, ``GP``, ``AV``, ``1C``, ``deg4``, ...).
     extra : dict
         Anything else the caller records (design, seeds, sizes).
+    pair_index, pair_class : ndarray
+        The classified pairs ((m, 2) global indices, smaller first) and their classes (""
+        for a pair outside `PAIR_CLASSES`), for statistics on pairs (not saved by `to_dict`).
     """
 
     n: int
@@ -110,6 +113,8 @@ class FamilyStructure:
     classify: str = "pedigree"
     king_by_truth: dict = field(default_factory=dict)
     extra: dict = field(default_factory=dict)
+    pair_index: np.ndarray | None = field(default=None, repr=False, compare=False)
+    pair_class: np.ndarray | None = field(default=None, repr=False, compare=False)
 
     # -- summaries ------------------------------------------------------------------------------
 
@@ -332,7 +337,8 @@ def family_structure(cohort, *, classify: str | None = None, base_generation: in
                            fs_group_sizes=fs_sizes, families=families,
                            related_individuals=int(related.size), rdr_offspring=rdr,
                            family_members=members, classify=classify,
-                           king_by_truth=king_by_truth)
+                           king_by_truth=king_by_truth,
+                           pair_index=pairs_arr, pair_class=cls)
 
 
 def _families(pop, idx, pairs_arr, cls):
