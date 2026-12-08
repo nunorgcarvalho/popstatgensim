@@ -153,3 +153,36 @@ def test_ticks_to_bp_interpolates_and_clamps(pop):
     got = R.ticks_to_bp(mp, c, np.asarray(mp.ticks, dtype=np.int64)[sites])
     np.testing.assert_array_equal(got, np.asarray(mp.pos_bp)[sites])
     assert R.ticks_to_bp(mp, [0], [0])[0] == mp.pos_bp[0]
+
+
+def _lexsort_order(*keys):
+    return np.lexsort(keys[::-1])
+
+
+def test_packed_order_equals_lexsort_including_ties_and_fallback():
+    rng = np.random.default_rng(0)
+    for n, hi in [(1, 3), (50, 4), (5000, 7), (5000, 10**6)]:
+        ks = [rng.integers(0, hi, n) for _ in range(4)]
+        np.testing.assert_array_equal(R._packed_order(*ks), _lexsort_order(*ks))
+    assert R._packed_order(np.zeros(0, np.int64)).size == 0
+    # fields too wide to pack in 63 bits fall back to lexsort
+    wide = [rng.integers(0, 2**40, 300) for _ in range(2)]
+    wide[0][:150] = wide[0][150:]
+    np.testing.assert_array_equal(R._packed_order(*wide), _lexsort_order(*wide))
+    # negative values fall back too
+    neg = [rng.integers(-3, 3, 400), rng.integers(0, 5, 400)]
+    np.testing.assert_array_equal(R._packed_order(*neg), _lexsort_order(*neg))
+
+
+def test_exact_ibd_output_identical_to_the_lexsort_implementation(pop, idx, monkeypatch):
+    for sub, cm in [(idx, 0.0), (idx[::2], 2.0)]:
+        new = R.ibd_segments_among(pop, sub, cm)
+        new_st = R.ibd_states(pop, new)
+        with monkeypatch.context() as mp:
+            mp.setattr(R, "_packed_order", _lexsort_order)
+            old = R.ibd_segments_among(pop, sub, cm)
+            old_st = R.ibd_states(pop, old)
+        assert new.n > 0
+        for a, b in [(new, old), (new_st, old_st)]:
+            for f in a.__dataclass_fields__:
+                np.testing.assert_array_equal(getattr(a, f), getattr(b, f))

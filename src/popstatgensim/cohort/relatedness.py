@@ -179,6 +179,32 @@ def _cm(map, chrom, ticks) -> np.ndarray:
     return (np.asarray(ticks, dtype=np.int64) - base) * (100.0 / map.ticks_per_morgan)
 
 
+def _packed_order(*keys) -> np.ndarray:
+    """Stable ordering by ``keys`` (most significant first), equal to
+    ``np.lexsort(keys[::-1])``, with one argsort on a packed 64-bit key when the fields fit.
+
+    Each field must be a non-negative integer array; its width is the bit length of its
+    maximum. If the widths sum to more than 63 bits (or a field is negative) the function falls
+    back to ``np.lexsort``, so the result is always the lexsort result.
+    """
+    keys = [np.asarray(k) for k in keys]
+    n = keys[0].size
+    if n == 0:
+        return np.zeros(0, dtype=np.intp)
+    widths = []
+    for k in keys:
+        if int(k.min()) < 0:
+            return np.lexsort(keys[::-1])
+        widths.append(int(k.max()).bit_length())
+    if sum(widths) > 63:
+        return np.lexsort(keys[::-1])
+    packed = np.zeros(n, dtype=np.int64)
+    for k, w in zip(keys, widths):
+        packed <<= w
+        packed |= k.astype(np.int64)
+    return np.argsort(packed, kind="stable")
+
+
 def ibd_segments_among(pop, idx, min_cm: float = 0.0) -> HaplotypeSegments:
     """Exact IBD segments of length at least ``min_cm`` between the haplotypes of every pair of
     the individuals ``idx`` (global indices).
@@ -214,7 +240,7 @@ def ibd_segments_among(pop, idx, min_cm: float = 0.0) -> HaplotypeSegments:
         end[:-1] = start[1:]
         end[off[1:] - 1] = total
     founder = mosaic.founder
-    order = np.lexsort((start, founder))
+    order = _packed_order(founder, start)
     hap, start, end, founder = hap[order], start[order], end[order], founder[order]
     cut = np.flatnonzero(founder[1:] != founder[:-1]) + 1
     group_off = np.concatenate([[0], cut, [founder.size]]).astype(np.int64)
@@ -233,7 +259,7 @@ def ibd_segments_among(pop, idx, min_cm: float = 0.0) -> HaplotypeSegments:
     ea, eb, es, ee = ea[keep], eb[keep], es[keep], ee[keep]
     swap = ea > eb
     ea, eb = np.where(swap, eb, ea), np.where(swap, ea, eb)
-    order = np.lexsort((es, eb, ea))
+    order = _packed_order(ea, eb, es)
     ea, eb, es, ee = ea[order], eb[order], es[order], ee[order]
     if ea.size:
         brk = np.ones(ea.size, dtype=bool)
@@ -245,7 +271,7 @@ def ibd_segments_among(pop, idx, min_cm: float = 0.0) -> HaplotypeSegments:
     scm, ecm = _cm(mp, chrom, st), _cm(mp, chrom, en)
     ok = (ecm - scm) >= min_cm
     ea, eb, chrom, st, en, scm, ecm = (x[ok] for x in (ea, eb, chrom, st, en, scm, ecm))
-    order = np.lexsort((st, chrom, eb // 2, ea // 2))
+    order = _packed_order(ea // 2, eb // 2, chrom, st)
     ea, eb, chrom, st, en, scm, ecm = (x[order] for x in (ea, eb, chrom, st, en, scm, ecm))
     return HaplotypeSegments(i=idx[ea // 2], j=idx[eb // 2], hap_i=(ea % 2).astype(np.int8),
                              hap_j=(eb % 2).astype(np.int8), chrom=chrom, start_tick=st,
@@ -261,7 +287,7 @@ def ibd_states(pop, segments: HaplotypeSegments) -> StateSegments:
         z = np.zeros(0, np.int64)
         return StateSegments(z, z, z.astype(np.int32), z, z, z.astype(float), z.astype(float),
                              z.astype(np.int8))
-    order = np.lexsort((s.start_tick, s.chrom, s.j, s.i))
+    order = _packed_order(s.i, s.j, s.chrom, s.start_tick)
     i, j, c = s.i[order], s.j[order], s.chrom[order]
     combo = (2 * s.hap_i[order].astype(np.int64) + s.hap_j[order]).astype(np.int64)
     st, en = s.start_tick[order], s.end_tick[order]
