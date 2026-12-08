@@ -122,6 +122,15 @@ the same spread, and two people who share one group, out of k and k' groups each
 `1 / sqrt(k k')`. A person in no group of the kind (no union, unknown parents, a missing
 attribute) gets a group of their own.
 
+A shared effect's `sd` is each person's total spread, not the spread of one group's value. When a
+person is in k groups of one kind, two people who share one group are correlated `1/sqrt(k k')`,
+so a within-family correlation is fitted to targets, not read off `sd`.
+
+Shared effects need a `logit`, `probit` or `log` link, so a `noisy_or` stage cannot carry one. A
+design that wants a family effect alongside referral uses two stages: a family-effect stage on
+the logit link and a `noisy_or` referral stage after it (or a referral term with `log_odds` in
+the logit stage).
+
 **Kinship.** `by: kinship` is simulated down the pedigree like a polygenic value: founders (unknown
 parents, or at or before `base_generation`) draw a standard normal; a child takes the mean of its
 parents' values plus a Mendelian deviation of variance `(1 - (F_mother + F_father)/2) / 2`. The
