@@ -62,7 +62,7 @@ from ..core.spec import Spec, field
 __all__ = ["Ascertainment", "Stage", "AtRisk", "Base", "Draw", "Unrelated", "Term", "Slope",
            "Levels", "Curve", "Match", "Values", "RelativesIn", "Shared", "Spread",
            "AscertainmentResult", "ascertain", "shared_effects", "require_per_person", "LINKS",
-           "RELATIONS", "GROUPINGS"]
+           "RELATIONS", "PAIR_RELATIONS", "GROUPINGS", "degree_of"]
 
 log = logging.getLogger(__name__)
 
@@ -71,9 +71,28 @@ LINKS = ("logit", "probit", "log", "identity", "noisy_or")
 #: Relations a referral can count: the person's parents (counted for people whose two parents
 #: are recorded), children, both (``parent_offspring``), full siblings (same two parents) and
 #: mates (partners in any union).
-RELATIONS = ("parents", "children", "parent_offspring", "full_siblings", "mates")
-_NOT_YET = ("half_siblings", "maternal_half_siblings", "paternal_half_siblings",
-            "grandparent_grandchild", "avuncular", "first_cousins", "degree")
+RELATIONS = ("parents", "children", "parent_offspring", "full_siblings", "mates",
+             "half_siblings", "maternal_half_siblings", "paternal_half_siblings")
+#: Further relations, counted through the pairs of `population.relations` (both roles of an
+#: ordered relation count: ``avuncular`` counts a person's nieces and nephews and their aunts and
+#: uncles), and ``degree_<d>``: everyone within degree d (pedigree kinship at least ``2^-(d+1)``,
+#: so ``degree_1`` is parents, children and full siblings and ``degree_2`` adds grandparents,
+#: grandchildren, half siblings, aunts, uncles, nieces and nephews), see `degree_of`.
+PAIR_RELATIONS = ("grandparent_grandchild", "avuncular", "half_avuncular", "first_cousins",
+                  "half_first_cousins", "first_cousins_once_removed", "second_cousins",
+                  "step_siblings", "parents_of_mates")
+MAX_DEGREE = 6
+
+
+def degree_of(relation: str) -> int | None:
+    """``d`` for the relation ``"degree_<d>"`` (1 to `MAX_DEGREE`), else None."""
+    if isinstance(relation, str) and relation.startswith("degree_"):
+        try:
+            d = int(relation[len("degree_"):])
+        except ValueError:
+            return None
+        return d if 1 <= d <= MAX_DEGREE else None
+    return None
 #: Variables a term or a stratum can be on; any other name is an attribute of the individuals.
 VARIABLES = ("birth_year", "sex", "deme", "community", "generation", "trait", "ancestry",
              "attribute")
@@ -159,10 +178,9 @@ class AtRisk(Spec):
 
 def _check_relations(rel) -> None:
     for r in rel:
-        if r in _NOT_YET:
-            raise ValueError(f"relation {r!r} is not supported yet; available: {RELATIONS}")
-        if r not in RELATIONS:
-            raise ValueError(f"unknown relation {r!r}; available: {RELATIONS}")
+        if r not in RELATIONS and r not in PAIR_RELATIONS and degree_of(r) is None:
+            raise ValueError(f"unknown relation {r!r}; available: {RELATIONS}, "
+                             f"{PAIR_RELATIONS} and degree_1 ... degree_{MAX_DEGREE}")
 
 
 class Base(Spec):
@@ -192,16 +210,30 @@ class Base(Spec):
 
 
 class Draw(Spec):
-    """How a stage draws: independently (the default, no `Draw`), exactly ``n`` people, or
-    ``quota[level]`` people of each level of the variable ``by``."""
+    """How a stage draws: independently (the default, no `Draw`), exactly ``n`` people,
+    ``quota[level]`` people of each level of the variable ``by``, or **whole units**.
+
+    ``units`` names a grouping (`GROUPINGS` but ``kinship``, or an integer-coded attribute): the
+    draw is made once per group, and a chosen group takes in every member at risk. Alone, each
+    group is drawn independently; with ``n``, exactly ``n`` groups are chosen. A person in several
+    groups of the kind (a family of origin and one of their own, under ``nuclear_family``) is in
+    when any of them is chosen; a person in none is a group of their own. The group's linear
+    predictor is the mean of its members' at risk, its marginal ``rate`` is the rate of groups,
+    and its random number is keyed by (seed, stage, group id)."""
 
     n: int | None = None
     by: str | None = None
     quota: dict[str, int] | None = None
+    units: str | None = None
 
     def validate(self) -> None:
-        if (self.n is None) == (self.quota is None):
-            raise ValueError("give n, or by and quota")
+        if self.units is not None:
+            if self.quota is not None or self.by is not None:
+                raise ValueError("units takes no quota or by (optionally n groups)")
+            if self.units == "kinship" or self.units in _GROUPINGS_NOT_YET:
+                raise ValueError(f"cannot draw whole units by {self.units!r}")
+        elif (self.n is None) == (self.quota is None):
+            raise ValueError("give n, by and quota, or units")
         if (self.quota is None) != (self.by is None):
             raise ValueError("quota and by go together")
         if self.n is not None and self.n < 0:
@@ -517,6 +549,14 @@ class Stage(Spec):
         Shared effects by group (under the ``logit``, ``probit`` and ``log`` links).
     draw : Draw, optional
         None (or ``"independent"`` in a dict): independently per person.
+    rounds : int, optional
+        Repeat a referral stage this many times (a cascade of waves). Round ``r`` evaluates
+        everyone at risk against the membership at the start of the round, all at once (so the
+        order of people never matters), then adds those it draws; the stage's own name in
+        ``relative_of``, ``of`` or ``stage`` means the members of earlier rounds. Round 1 uses
+        the stage's random numbers as they would be without ``rounds``, round ``r`` its own, so
+        adding a round leaves the earlier rounds as they were. A person passes at most once.
+        Without ``rounds``, a stage that names itself in ``of`` runs the two passes above.
     """
 
     name: str
@@ -526,6 +566,7 @@ class Stage(Spec):
     terms: tuple[Term, ...] = ()
     shared: tuple[Shared, ...] = ()
     draw: Draw | None = None
+    rounds: int | None = None
 
     @classmethod
     def from_dict(cls, data, *, _loc=None):
@@ -540,8 +581,8 @@ class Stage(Spec):
     @property
     def self_referral(self) -> bool:
         """Whether a referral term counts members of this stage itself (two passes)."""
-        return any(isinstance(t, RelativesIn) and t.of and self.name in t.of
-                   for t in self.terms)
+        return self.rounds is None and any(
+            isinstance(t, RelativesIn) and t.of and self.name in t.of for t in self.terms)
 
     def validate(self) -> None:
         if not self.name:
@@ -560,6 +601,25 @@ class Stage(Spec):
             raise ValueError(f"relatives_in terms under {self.link} need log_odds")
         if self.link == "identity" and any(isinstance(t, Match) for t in own):
             raise ValueError("match needs a log, logit or probit link")
+        if self.rounds is not None:
+            if self.rounds < 1:
+                raise ValueError(f"rounds must be >= 1, got {self.rounds}")
+            if not rel and not self.at_risk.relative_of:
+                raise ValueError("rounds repeats a referral stage: give relatives_in terms or "
+                                 "at_risk.relative_of")
+            if self.draw is not None and self.draw.units is None:
+                raise ValueError("a stage with rounds draws independently or by units, not an "
+                                 "exact n or quotas")
+            if self.draw is not None and self.draw.n is not None:
+                raise ValueError("a stage with rounds cannot draw an exact number of units")
+        if self.draw is not None and self.draw.units is not None:
+            if self.link == "noisy_or":
+                raise ValueError("whole-unit draws need a logit, probit, log or identity link "
+                                 "(a noisy_or has no linear predictor to average over a unit)")
+            if any(isinstance(t, Match) for t in self.terms):
+                raise ValueError("match terms cannot go with a whole-unit draw")
+            if self.base is not None and self.base.table is not None:
+                raise ValueError("base: {by, table} cannot go with a whole-unit draw")
         if self.self_referral and self.draw is not None:
             raise ValueError("a stage whose referral terms count its own members draws "
                              "independently (no draw=)")
@@ -645,8 +705,9 @@ class Ascertainment(Spec):
                 if var not in self.groups.get(gname, {}):
                     raise ValueError(f"stage {s.name!r}: {on!r} names a group-level variable "
                                      f"that is not in groups (groups: {self._group_vars()})")
+            own_ok = s.name if s.rounds is not None else None
             for r in s.at_risk.references():
-                if r not in seen:
+                if r not in seen and r != own_ok:
                     raise ValueError(f"stage {s.name!r}: at_risk names {r!r}, which is not an "
                                      f"earlier stage")
             for t in s.terms:
@@ -760,7 +821,12 @@ class AscertainmentResult:
         Per drawing stage: ``intercept`` (the solved intercept on the link's scale, None without
         one; a dict by level under ``base.table``), ``mean_propensity`` and ``expected_passed``
         (the sum of the propensities; None for exact n and quota). Read by the ascertainment
-        record (`cohort.ascertainment_record`).
+        record (`cohort.ascertainment_record`). A stage drawn by whole units adds ``units``,
+        ``units_passed`` and ``mean_unit_propensity`` (its propensity is then each person's
+        chance that one of their units is chosen); a stage with ``rounds`` adds ``rounds``, a
+        list of per-round dicts of the same fields with ``round``, ``at_risk`` and ``passed``.
+    round_of : dict of str -> (U,) int16
+        For each stage with ``rounds``: the round in which each person passed, 0 for no round.
     """
 
     design: Ascertainment
@@ -774,6 +840,7 @@ class AscertainmentResult:
     uniforms: str = "per_person"
     seed: int | None = None
     solved: dict = dc_field(default_factory=dict)
+    round_of: dict = dc_field(default_factory=dict)
 
     def to_record(self, pop=None, *, person: bool = False):
         """The `ascertainment_record.AscertainmentRecord` of this draw (counts only; ``pop``
@@ -914,6 +981,51 @@ def _keyed_normal(root: int, *cols) -> np.ndarray:
 _PAIR, _PERSON, _LEVEL = 0, 1, 2   # tags of group ids, so that id spaces never collide
 
 
+def _keyed_uniform(root: int, ids: np.ndarray) -> np.ndarray:
+    """A uniform in (0, 1) per row of ``ids`` ((m, 3) int64), a function of ``root`` and the row."""
+    h = np.full(ids.shape[0], np.uint64(root), dtype=np.uint64)
+    for j in range(ids.shape[1]):
+        h = _mix64(h ^ ids[:, j].astype(np.int64).astype(np.uint64))
+    return ((h >> np.uint64(11)).astype(np.float64) + 0.5) * 2.0 ** -53
+
+
+class _Units:
+    """The groups ("units") of a kind among the people at risk, for a whole-unit draw: every
+    person at risk is in at least one (a person in none is a group of their own)."""
+
+    def __init__(self, pop, idx: np.ndarray, by: str):
+        k = idx.size
+        pos, ids = _memberships(pop, idx, by)
+        alone = np.setdiff1d(np.arange(k), pos)
+        if alone.size:
+            pos = np.concatenate([pos, alone])
+            ids = np.vstack([ids, np.column_stack([np.full(alone.size, _PERSON), idx[alone],
+                                                   np.zeros(alone.size, dtype=np.int64)])])
+        if pos.size:
+            self.ids, inv = np.unique(ids, axis=0, return_inverse=True)
+            self.inv = np.asarray(inv).reshape(-1)
+        else:
+            self.ids, self.inv = np.zeros((0, 3), dtype=np.int64), np.zeros(0, dtype=np.int64)
+        self.pos, self.k, self.n = pos, k, self.ids.shape[0]
+        self.size = np.bincount(self.inv, minlength=self.n)
+
+    def mean(self, x: np.ndarray) -> np.ndarray:
+        """The mean of a per-person array over each unit's members at risk."""
+        return np.bincount(self.inv, weights=np.asarray(x, dtype=float)[self.pos],
+                           minlength=self.n) / np.maximum(self.size, 1)
+
+    def persons(self, chosen: np.ndarray) -> np.ndarray:
+        """Positions (among the people at risk) of everyone in a chosen unit."""
+        return np.unique(self.pos[chosen[self.inv]])
+
+    def person_prob(self, p: np.ndarray) -> np.ndarray:
+        """Each person's chance that one of their units is chosen, given independent units."""
+        with np.errstate(divide="ignore"):
+            lg = np.log1p(-np.minimum(p, 1.0))
+        tot = np.bincount(self.pos, weights=lg[self.inv], minlength=self.k)
+        return 1.0 - np.exp(tot)
+
+
 def _memberships(pop, idx, by: str) -> tuple[np.ndarray, np.ndarray]:
     """(positions into idx, (m, 3) int64 group ids) of every person's groups of a kind."""
     ind = pop.individuals
@@ -1044,10 +1156,56 @@ def _as_design(design) -> "Ascertainment":
     return design
 
 
-def _relation_hits(pop, members: np.ndarray, relation: str) -> np.ndarray:
+def _pair_adjacency(pop, relation: str, universe: np.ndarray):
+    """Symmetric 0/1 sparse matrix (positions in ``universe``) of the pairs of a relation among
+    the universe: ``degree_<d>`` by pedigree kinship, a named pair relation by
+    `population.relations.enumerate_relation`."""
+    import scipy.sparse as sp
+
+    U = np.asarray(universe, np.int64)
+    k = U.size
+    d = degree_of(relation)
+    if d is not None:
+        ped = pop.pedigree
+        thr = 2.0 ** -(d + 1) * (1 - 1e-9)
+        gmin = int(np.asarray(ped.generation)[U].min()) if k else 0
+        base = gmin - d - 1
+        phi = ped.kinship_matrix(U, None if base < 0 else base).tocoo()
+        off = (phi.row != phi.col) & (phi.data >= thr)
+        r, c = phi.row[off], phi.col[off]
+    else:
+        from ..population.relations import enumerate_relation
+
+        pairs = enumerate_relation(pop.pedigree, relation, U)
+        pos = np.full(pop.individuals.n, -1, dtype=np.int64)
+        pos[U] = np.arange(k)
+        r, c = (pos[pairs[:, 0]], pos[pairs[:, 1]]) if len(pairs) else (
+            np.zeros(0, np.int64), np.zeros(0, np.int64))
+    a = sp.coo_matrix((np.ones(r.size), (r, c)), shape=(k, k)).tocsr()
+    a = ((a + a.T) > 0).astype(np.float64)
+    a.setdiag(0)
+    a.eliminate_zeros()
+    return a
+
+
+def _relation_hits(pop, members: np.ndarray, relation: str, universe=None, cache=None
+                   ) -> np.ndarray:
     """(N,) int64: for every individual, how many of ``members`` (a global bool mask) are its
-    ``relation``."""
+    ``relation``. ``degree_<d>`` and the pair relations are counted among ``universe`` only
+    (default: everyone), and their pair matrices kept in ``cache`` (a dict) when given."""
     ind = pop.individuals
+    if degree_of(relation) is not None or relation in PAIR_RELATIONS:
+        U = np.arange(ind.n, dtype=np.int64) if universe is None else np.asarray(universe)
+        key = (relation, U.size, int(U[0]) if U.size else -1, int(U[-1]) if U.size else -1)
+        if cache is not None and key in cache:
+            a = cache[key]
+        else:
+            a = _pair_adjacency(pop, relation, U)
+            if cache is not None:
+                cache[key] = a
+        h = np.zeros(ind.n, dtype=np.int64)
+        h[U] = np.rint(a @ members[U].astype(np.float64)).astype(np.int64)
+        return h
     n = ind.n
     mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
     is_m = members
@@ -1072,6 +1230,17 @@ def _relation_hits(pop, members: np.ndarray, relation: str) -> np.ndarray:
         per = np.bincount(inv, weights=is_m[child], minlength=inv.max() + 1 if inv.size else 0)
         h[child] += per.astype(np.int64)[inv] - is_m[child]
         return h
+    if relation in ("half_siblings", "maternal_half_siblings", "paternal_half_siblings"):
+        # exactly one parent in common, both couples complete (as population.relatives)
+        full = _relation_hits(pop, members, "full_siblings")
+        out = np.zeros(n, dtype=np.int64)
+        for par, name in ((mo, "maternal_half_siblings"), (fa, "paternal_half_siblings")):
+            if relation not in (name, "half_siblings"):
+                continue
+            key = par[child]
+            per = np.bincount(key, weights=is_m[child], minlength=n)
+            out[child] += per.astype(np.int64)[key] - is_m[child] - full[child]
+        return out
     if relation == "mates":
         um, uf = np.asarray(pop.unions.mother), np.asarray(pop.unions.father)
         return (np.bincount(um, weights=is_m[uf], minlength=n)
@@ -1117,8 +1286,9 @@ def _solve_shift(f, target: float, lo: float, hi: float) -> float:
 class _StageEval:
     """A drawing stage's propensity over its people at risk."""
 
-    def __init__(self, stage: Stage, ctx: _Ctx, legacy: bool):
+    def __init__(self, stage: Stage, ctx: _Ctx, legacy: bool, units: "_Units | None" = None):
         self.stage, self.ctx, self.legacy = stage, ctx, legacy
+        self.units = units
         self.k = ctx.idx.size
         terms = stage.terms
         self.matches = [t for t in terms if isinstance(t, Match)]
@@ -1132,6 +1302,10 @@ class _StageEval:
                 raise ValueError(f"stage {stage.name!r}: a {t.kind} term on {t.on!r} is "
                                  "undefined (NaN) for some people at risk")
             self.other = e if self.other is None else self.other + e
+        if units is not None:   # the propensity is that of a unit: the mean over its members
+            if self.other is not None:
+                self.other = units.mean(self.other)
+            self.k = units.n
         self.bins = []
         for m in self.matches:
             k, target = m.bins(ctx)
@@ -1188,6 +1362,8 @@ class _StageEval:
         for t in self.rel:
             e = t.log_odds * self.ctx.hits(t.relation, self._of(t))
             out = e if out is None else out + e
+        if out is not None and self.units is not None:
+            out = self.units.mean(out)
         return out
 
     def _of(self, t):
@@ -1410,7 +1586,9 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     rule: dict = {}
     props: dict = {}
     solved: dict = {}
+    rounds_of: dict = {}
     cache: dict = {}
+    adj: dict = {}
 
     def global_mask(stages) -> np.ndarray:
         g = np.zeros(N, dtype=bool)
@@ -1424,31 +1602,37 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
             g = global_mask(of)
             h = np.zeros(N, dtype=np.int64)
             for r in relations:
-                h = h + _relation_hits(pop, g, r)
+                h = h + _relation_hits(pop, g, r, U, adj)
             cache[key] = h
         return cache[key]
 
-    for st in design.stages:
-        risk = _at_risk(pop, U, st.at_risk, passed, hits)
-        at_risk[st.name] = risk
+    def run_round(st, rd, risk):
+        """One round of a stage: (newly passed over the universe, rule, propensity of the people
+        at risk or None, solved dict)."""
         pos = np.flatnonzero(risk)
         if st.is_filter:
-            passed[st.name] = risk.copy()
-            rule[st.name] = "filter"
-            continue
+            return risk.copy(), "filter", None, None
         ctx = _Ctx(pop, U, pos, hits, stage=st.name, groups=design.groups, shared=shared)
-        ev = _StageEval(st, ctx, legacy)
-        key = zlib.crc32(st.name.encode())
+        by_units = st.draw is not None and st.draw.units is not None
+        units = _Units(pop, ctx.idx, st.draw.units) if by_units else None
+        ev = _StageEval(st, ctx, legacy, units)
+        rkey = st.name if rd == 1 else f"{st.name}\x00round{rd}"
+        key = zlib.crc32(rkey.encode())
         if legacy:
             key = _legacy["keys"].get(st.name, key)
         rng = streams.get(stream, key)
         if st.draw is None:
-            rule[st.name] = "independent"
+            rule = "independent"
+        elif by_units:
+            rule = "units" if st.draw.n is None else "units_exact_n"
         else:
-            rule[st.name] = "exact_n" if st.draw.n is not None else "quota"
+            rule = "exact_n" if st.draw.n is not None else "quota"
         p, w = ev.propensity()
         u = None
-        if st.draw is None or not legacy:
+        if by_units:
+            u = _keyed_uniform(_root(_shared_seed(streams, stream), stream, f"unit:{rkey}"),
+                               units.ids)
+        elif st.draw is None or not legacy:
             u = (rng.random(pos.size) if legacy else rng.random(N)[U[pos]])
         if ev.rel:
             if st.self_referral:   # first pass without referral terms; its members count
@@ -1460,16 +1644,76 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
             w = p
         if not legacy and st.link == "log" and st.draw is not None and not ev.rel:
             p = ev.lin    # exact n ranks by the propensity before the cap at 1
-        solved[st.name] = {"intercept": _intercept(ev),
-                           "mean_propensity": float(p.mean()) if p.size else None,
-                           "expected_passed": float(p.sum()) if st.draw is None else None}
-        sel = _draw(st, u, p, w, rng, legacy, pos.size, ctx)
         out = np.zeros(U.size, dtype=bool)
+        if by_units:
+            chosen = (u < p) if st.draw.n is None else _exact_n(
+                np.arange(units.n), st.draw.n, u, p, rng, False)
+            if st.draw.n is not None:
+                m = np.zeros(units.n, dtype=bool)
+                m[chosen] = True
+                chosen = m
+            out[pos[units.persons(chosen)]] = True
+            pp = units.person_prob(p)
+            info = {"intercept": _intercept(ev), "mean_propensity": float(pp.mean()),
+                    "expected_passed": float(pp.sum()) if st.draw.n is None else None,
+                    "units": int(units.n), "units_passed": int(chosen.sum()),
+                    "mean_unit_propensity": float(p.mean())}
+            return out, rule, pp, info
+        info = {"intercept": _intercept(ev),
+                "mean_propensity": float(p.mean()) if p.size else None,
+                "expected_passed": float(p.sum()) if st.draw is None else None}
+        sel = _draw(st, u, p, w, rng, legacy, pos.size, ctx)
         out[pos[sel]] = True
-        passed[st.name] = out
-        cache.clear()
-        if keep_propensity:
-            props[st.name] = p
+        return out, rule, p, info
+
+    for st in design.stages:
+        if st.rounds is not None:
+            passed[st.name] = np.zeros(U.size, dtype=bool)
+        total_risk = np.zeros(U.size, dtype=bool)
+        round_of = np.zeros(U.size, dtype=np.int16)
+        infos: list = []
+        last_p = np.full(U.size, np.nan)
+        for rd in range(1, (st.rounds or 1) + 1):
+            risk = _at_risk(pop, U, st.at_risk, passed, hits)
+            if st.rounds is not None:
+                risk &= ~passed[st.name]   # a person passes at most once
+            total_risk |= risk
+            new, rule_, p, info = run_round(st, rd, risk)
+            if rd == 1:
+                rule[st.name] = rule_
+                at_risk[st.name] = risk
+            if st.rounds is None:
+                passed[st.name] = new
+                at_risk[st.name] = risk
+            else:
+                round_of[new] = rd
+                passed[st.name] = passed[st.name] | new
+                at_risk[st.name] = total_risk
+                infos.append({"round": rd, "at_risk": int(risk.sum()), "passed": int(new.sum()),
+                              **(info or {})})
+            cache.clear()
+            if info is not None:
+                if st.rounds is None:
+                    solved[st.name] = info
+                if keep_propensity:
+                    if st.rounds is None:
+                        props[st.name] = p
+                    else:   # the latest round's propensity of everyone ever at risk
+                        last_p[risk] = p
+        if st.rounds is not None:
+            rounds_of[st.name] = round_of
+            if keep_propensity and not st.is_filter:
+                props[st.name] = last_p[total_risk]
+            if not st.is_filter:
+                ic = {f"round {i['round']}": i["intercept"] for i in infos
+                      if i.get("intercept") is not None}
+                ep = [i["expected_passed"] for i in infos]
+                solved[st.name] = {
+                    "intercept": ic or None, "mean_propensity": None,
+                    "expected_passed": (None if any(e is None for e in ep) else float(sum(ep))),
+                    "rounds": infos}
+            else:
+                solved[st.name] = {"rounds": infos}
     member = np.zeros(U.size, dtype=bool)
     by = np.full(U.size, -1, dtype=np.int64)
     for j, s in enumerate(design.sample):
@@ -1480,7 +1724,8 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     return AscertainmentResult(design=design, universe=U, members=U[sel], included_by=by[sel],
                                passed=passed, at_risk=at_risk, rule=rule, propensity=props,
                                uniforms="at_risk" if legacy else "per_person",
-                               seed=getattr(streams, "seed", None), solved=solved)
+                               seed=getattr(streams, "seed", None), solved=solved,
+                               round_of=rounds_of)
 
 
 def _intercept(ev):

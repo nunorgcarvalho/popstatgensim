@@ -43,8 +43,8 @@ pop.cohort(idx=...).ascertain(design)     # a design run on a cohort as its univ
 
 The design is a `Spec`: it is validated, written as a dict or YAML, round-tripped through
 `to_dict` / `from_dict`, and `design.digest()` is its SHA-256 provenance key. The design is
-`notes/ascertainment_design.md` of the coordination layer (sections 1, 2 and 10). Rounds of
-referral, whole-unit draws and calibration of any knob are later steps of that plan.
+`notes/ascertainment_design.md` of the coordination layer (sections 1, 2 and 10). Calibration of
+any knob is a later step of that plan.
 
 ## The pieces
 
@@ -56,8 +56,9 @@ referral, whole-unit draws and calibration of any knob are later steps of that p
 | own-variable terms | `on:` `birth_year`, `sex`, `deme` (or `community`), `generation`, `trait` (`name`, optional `component`: a genetic value is a component), `ancestry` (`name` = the deme of `ancestry_<deme>`), `attribute` (`name`), or any attribute's name; forms `slope` (+ `center`), `levels` (`{female: 0.24}`, codes as strings), `curve` (points `[x, effect]`, linear between, flat beyond), `match` | |
 | `match` | `quantiles` (equally spaced quantiles, ends included, of an integer-valued variable such as birth year; uniform between them) or `table` (a share per level) | makes the included people's distribution of the variable equal the target, in expectation. Under `log` with no other term it is one step (what `SamplingDesign.year_quantiles` does); otherwise the factors are raked. A rate that the target cannot meet (some bin would need more people than it has at risk) is refused |
 | `values` | one value per person of the universe, in its order | a probability under `identity` (this is `Cohort.ascertain(prob)`), an effect otherwise |
-| `relatives_in` | `relation` (one or a list of `parents`, `children`, `parent_offspring`, `full_siblings`, `mates`), `prob` (with `noisy_or`) or `log_odds` (other links: the term is `log_odds * h`), `of` (stages whose members count; default the stage's `relative_of`; may name the stage itself) | parents are counted for people whose two parents are recorded; full siblings share both parents; mates are partners in any union. Half-siblings, degree-d relatives and rounds come later |
-| `draw` | `independent` (default), `{n: k}`, `{by: <variable>, quota: {level: k}}` | |
+| `relatives_in` | `relation` (one or a list of `parents`, `children`, `parent_offspring`, `full_siblings`, `half_siblings`, `maternal_half_siblings`, `paternal_half_siblings`, `mates`, `degree_<d>`, or a pair relation: `grandparent_grandchild`, `avuncular`, `half_avuncular`, `first_cousins`, `half_first_cousins`, `first_cousins_once_removed`, `second_cousins`, `step_siblings`, `parents_of_mates`), `prob` (with `noisy_or`) or `log_odds` (other links: the term is `log_odds * h`), `of` (stages whose members count; default the stage's `relative_of`; may name the stage itself) | parents are counted for people whose two parents are recorded; full siblings share both parents; mates are partners in any union; half siblings share exactly one parent (both couples recorded); `degree_<d>` (d from 1 to 6) is everyone with pedigree kinship at least `2^-(d+1)`, so `degree_2` adds grandparents, grandchildren, half siblings, aunts, uncles, nieces and nephews (by kinship, so a few inbred pairs also reach `degree_1`); a pair relation counts both roles of an ordered relation (`avuncular` counts a person's nieces and nephews and their aunts and uncles). The engine counts these among the design's universe |
+| `draw` | `independent` (default), `{n: k}`, `{by: <variable>, quota: {level: k}}`, `{units: <grouping>}` or `{units: <grouping>, n: k}` | whole units: see Whole-unit draws |
+| `rounds` | an integer on a referral stage | repeat the stage in waves: see Rounds |
 | `sample` | the stages whose union is the cohort (default: the last stage) | `SampledCohort.enriched` marks members not included by the first of them |
 
 A stage with no `base`, no terms and no `draw` is a **filter**: everyone at risk passes.
@@ -248,3 +249,62 @@ card nor the JSON holds an individual's index.
 The card of section 5.1 of the design is larger (rates by community, pair excess by relationship,
 selection on each trait, the ten named statements). Those lines belong to the deferred inference
 work (section 8.1 of the design); the record is the framework they will read from.
+
+## Rounds
+
+`rounds: k` on a stage repeats it in k waves, which is snowball recruitment: a participant brings
+a relative, who brings another. The stage's own name in `at_risk.relative_of`, in a term's `of`
+or in `stage` means the members of the earlier rounds.
+
+```yaml
+- name: referred
+  link: noisy_or
+  rounds: 3
+  at_risk: {relative_of: [take_part, referred], relations: [parent_offspring, full_siblings]}
+  terms:
+    - {on: relatives_in, relation: parent_offspring, prob: 0.2, of: [take_part, referred]}
+    - {on: relatives_in, relation: full_siblings, prob: 0.1, of: [take_part, referred]}
+```
+
+Round `r` is the stage once, with everyone at risk evaluated at once against the membership at the
+start of the round, so the order of people never matters (the two passes of the previous section
+are for a stage without `rounds`). A person passes at most once, so those already in are not at
+risk again. Random numbers: round 1 uses the stage's own numbers, round `r > 1` numbers keyed
+by (seed, person, stage, round), so adding a round leaves the earlier rounds as they were, and a
+stage with `rounds: 1` equals the same stage without it (apart from the two passes). A round
+that finds nobody at risk ends the cascade, and later rounds are empty. A stage with rounds draws
+independently or by units, never an exact n; shared effects keep the same values in every round.
+
+A `base: {rate}` is solved in each round on that round's at-risk set, before the referral terms;
+use `base: {value}` (or none, under `noisy_or`) when the same chance should apply to every round.
+The result has `round_of[stage]` (the round each person passed, 0 for none), the record lists
+every round's at-risk and passed counts, intercept and expected number, and the card has a
+table "Rounds of <stage>".
+
+## Whole-unit draws
+
+`draw: {units: <grouping>}` draws groups instead of people: a chosen group takes in every member at
+risk, so whole sibships, couples or families come in together (a family study). The grouping is
+`couple`, `sibship`, `nuclear_family`, `community`, `deme` or an integer-coded attribute (not
+`kinship`; `household` is not supported yet).
+
+```yaml
+- name: family_study
+  base: {rate: 0.02}                     # the rate of families, not of people
+  terms: [{on: sex, levels: {female: 0.3}}]
+  shared: [{by: nuclear_family, sd: 1.0}]
+  draw: {units: nuclear_family}          # or {units: nuclear_family, n: 500} for exactly 500
+```
+
+The groups are those among the people at risk. A person in several groups of the kind (a family
+of origin and one they started, under `nuclear_family`; several unions, under `couple`) is in
+when any of them is chosen; a person in none is a group of their own. A group's linear predictor
+is the mean of its members', so terms on people and shared effects work as before, and `base:
+{rate}` is solved so that the mean propensity of the groups is that rate. Each group's random
+number is keyed by (seed, stage, group id), never by position, so the draw does not depend on
+the order of people or on other stages. With `n`, exactly `n` groups are chosen by the ranking
+of Exact n. The propensity kept with `keep_propensity` and recorded as the mean is each person's
+chance that one of their groups is chosen. A whole-unit draw needs a link with a linear predictor
+(not `noisy_or`), and takes no `match` terms, no `base: {by, table}` and no `quota`. The record
+gives the rule (`units`, or `units_exact_n`), the grouping, the number of groups at risk and the
+number chosen, and the card has a section "Whole-unit draws".
