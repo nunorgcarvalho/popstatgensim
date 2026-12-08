@@ -109,6 +109,10 @@ print(rdr.get("v_nondirect"))                     # the fit is falconer.rdr.fit:
 imputed = cohort.impute_parental("falconer:best")
 rdr_imp = psg.estimators.greml(cohort, "y", components="rdr", imputed=imputed)
 print(rdr_imp.messages[0], rdr_imp.diagnostics["rdr"]["n_excluded"])
+# with PCs: the parents' PCs as fixed effects and the probands' own next to them (pc_set="both",
+# the default; or "parental", "proband"); the direct signal along them is pc_direct
+rdr_pc = psg.estimators.greml(cohort, "y", components="rdr", pcs=10)
+print(rdr_pc.get("pc_direct"), rdr_pc.get("v_direct"))
 ```
 
 Estimates are named as Falconer names them, `param[label](traits)`: `var[snp]`, `h2[snp]`,
