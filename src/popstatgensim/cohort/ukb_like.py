@@ -25,6 +25,13 @@ The population is sized from the cohort wanted (`UKB_LIKE["yield"]` participants
 individual of a generation); it runs `UKB_LIKE["generations"]` generations so that every
 member has at least six generations of pedigree above it (relationships and exact IBD to
 third cousins).
+
+**Versions.** ``version=1`` (the default, `UKB_LIKE`) is the recipe above, unchanged.
+``version=2`` (`UKB_LIKE_V2`, under evaluation) replaces the 1970-cohort mating with the
+``"ukb_parents"`` era recipe (the parents of participants, born about 1900-1945: ONS completed
+family size of the mothers' cohorts and multi-partner fertility scaled by ``mpf_scale``), and
+recruits with age-specific participation (UK Biobank's birth-year deciles) under the
+``"ukb_like_families_v2"`` design; see ``docs/architecture/ukb_like_cohort.md``.
 """
 
 from __future__ import annotations
@@ -33,8 +40,8 @@ import math
 
 from .sampling import SampledCohort, SamplingDesign, sample_cohort
 
-__all__ = ["UKB_LIKE", "ukb_like_mating", "ukb_like_birth_years", "ukb_like_population",
-           "ukb_like_cohort"]
+__all__ = ["UKB_LIKE", "UKB_LIKE_V2", "UKB_LIKE_VERSIONS", "ukb_like_recipe", "ukb_like_mating",
+           "ukb_like_birth_years", "ukb_like_population", "ukb_like_cohort"]
 
 #: The fitted recipe (the sampling design is ``DESIGNS["ukb_like_families"]``).
 UKB_LIKE: dict = {
@@ -48,36 +55,72 @@ UKB_LIKE: dict = {
     "yield": 0.040,
 }
 
+#: Version 2 (under evaluation): the era's mating (``"ukb_parents"``: ONS family sizes of the
+#: participants' mothers' cohorts; multi-partner fertility as the 1970 cohort's times
+#: ``mpf_scale``) and age-specific participation (design ``"ukb_like_families_v2"``).
+UKB_LIKE_V2: dict = {
+    "partners": "ukb_parents",
+    "offspring": "ukb_parents",
+    "mpf_scale": 0.25,
+    "age_assortment": 0.9,
+    "birth_years": {"method": "forward", "couple_sd": 4.3},
+    "generations": 10,
+    "design": "ukb_like_families_v2",
+    "yield": 0.040,
+}
 
-def ukb_like_mating(assortment=None):
+#: The recipes by version.
+UKB_LIKE_VERSIONS: dict = {1: UKB_LIKE, 2: UKB_LIKE_V2}
+
+
+def ukb_like_recipe(version: int = 1) -> dict:
+    """The recipe dict of ``version`` (`UKB_LIKE_VERSIONS`)."""
+    if version not in UKB_LIKE_VERSIONS:
+        raise ValueError(f"unknown UK Biobank-like recipe version {version!r}; "
+                         f"available: {sorted(UKB_LIKE_VERSIONS)}")
+    return UKB_LIKE_VERSIONS[version]
+
+
+def ukb_like_mating(assortment=None, *, version: int = 1, mpf_scale: float | None = None):
     """The recipe's `Mating`. ``assortment`` replaces the age matching (keep ``"age"`` in its
     index, e.g. ``Assortment(r=0.9, on={"age": 1.0, "edu": 0.5})``, or the birth-year spread
-    and couple ages change)."""
+    and couple ages change). ``mpf_scale`` (version 2 only) overrides the recipe's scale of
+    multi-partner fertility; the offspring pmf is derived for the resulting partner curve."""
     from ..mating import Assortment, Mating, Offspring, Partners
 
+    rec = ukb_like_recipe(version)
     if assortment is None:
-        assortment = Assortment(r=UKB_LIKE["age_assortment"], on="age")
-    return Mating(partners=Partners.preset(UKB_LIKE["partners"]),
-                  offspring=Offspring.preset(UKB_LIKE["offspring"]), assortment=assortment)
+        assortment = Assortment(r=rec["age_assortment"], on="age")
+    if rec["partners"] == "ukb_parents":
+        from ..mating.presets import derive_ukb_parents_offspring_pmf, ukb_parents_q
+
+        q = ukb_parents_q(rec["mpf_scale"] if mpf_scale is None else mpf_scale)
+        return Mating(partners=Partners(q=q),
+                      offspring=Offspring.pmf(derive_ukb_parents_offspring_pmf(q)),
+                      assortment=assortment)
+    if mpf_scale is not None:
+        raise ValueError(f"mpf_scale applies to version 2, not {version}")
+    return Mating(partners=Partners.preset(rec["partners"]),
+                  offspring=Offspring.preset(rec["offspring"]), assortment=assortment)
 
 
-def ukb_like_birth_years():
+def ukb_like_birth_years(version: int = 1):
     """The recipe's `BirthYearModel` (drawn during the run)."""
     from ..population import BirthYearModel
 
-    return BirthYearModel(**UKB_LIKE["birth_years"])
+    return BirthYearModel(**ukb_like_recipe(version)["birth_years"])
 
 
 def ukb_like_population(n_cohort: int = 10_000, *, genome=None, seed: int | None = None,
                         traits=None, generations: int | None = None, mating=None,
-                        run: bool = True, **kwargs):
+                        run: bool = True, version: int = 1, **kwargs):
     """A `Population` sized and set up for a UK Biobank-like cohort of about ``n_cohort``.
 
     Parameters
     ----------
     n_cohort : int
-        Cohort size wanted; each generation has ``ceil(n_cohort / UKB_LIKE["yield"])``
-        individuals (the cohort's size varies by about 1% between seeds).
+        Cohort size wanted; each generation has ``ceil(n_cohort / yield)`` individuals (the
+        recipe's ``"yield"``; the cohort's size varies by about 1% between seeds).
     genome : GenomeMap, optional
         Default ``GenomeMap.human_like(10_000)`` (22 autosomes, 35.6 Morgans: realistic spread
         of realized kinship, which moves pairs across KING's degree bounds).
@@ -89,33 +132,40 @@ def ukb_like_population(n_cohort: int = 10_000, *, genome=None, seed: int | None
         Default `ukb_like_mating()`.
     run : bool
         Run the generations (default); False returns the founders only.
+    version : int
+        Recipe version (`UKB_LIKE_VERSIONS`; default 1, `UKB_LIKE`).
     **kwargs
         Passed to `Population` (``storage``, ``keep_genotypes``, ...).
     """
     import popstatgensim as psg
 
-    n = int(math.ceil(n_cohort / UKB_LIKE["yield"]))
+    rec = ukb_like_recipe(version)
+    n = int(math.ceil(n_cohort / rec["yield"]))
     n += n % 2
     genome = psg.GenomeMap.human_like(10_000) if genome is None else genome
     pop = psg.Population(genome=genome, founders=psg.founders.Independent(n=n), traits=traits,
-                         mating=ukb_like_mating() if mating is None else mating, seed=seed,
-                         birth_years=ukb_like_birth_years(), **kwargs)
+                         mating=ukb_like_mating(version=version) if mating is None else mating,
+                         seed=seed, birth_years=ukb_like_birth_years(version), **kwargs)
     if run:
-        pop.run(UKB_LIKE["generations"] if generations is None else generations)
+        pop.run(rec["generations"] if generations is None else generations)
     return pop
 
 
 def ukb_like_cohort(n_cohort: int = 10_000, *, pop=None, seed: int | None = None,
-                    sampling_seed: int | None = None, **kwargs) -> SampledCohort:
+                    sampling_seed: int | None = None, version: int = 1,
+                    **kwargs) -> SampledCohort:
     """Simulate a population (`ukb_like_population`, unless ``pop`` is given) and recruit a UK
-    Biobank-like cohort from it with the ``"ukb_like_families"`` design.
+    Biobank-like cohort from it with the recipe's design (version 1: ``"ukb_like_families"``;
+    version 2: ``"ukb_like_families_v2"``).
 
     ``kwargs`` go to `ukb_like_population`. Tabulate the result with
-    ``family_structure(result.cohort)`` and compare with ``.compare()``.
+    ``family_structure(result.cohort)`` and compare with ``.compare()``. A ``pop`` given here
+    should come from the same version's recipe (the design was fitted to it).
     """
+    rec = ukb_like_recipe(version)
     if pop is None:
-        pop = ukb_like_population(n_cohort, seed=seed, **kwargs)
+        pop = ukb_like_population(n_cohort, seed=seed, version=version, **kwargs)
     elif kwargs:
         raise TypeError("population arguments given together with pop=")
-    return sample_cohort(pop, SamplingDesign.preset(UKB_LIKE["design"]), seed=sampling_seed)
+    return sample_cohort(pop, SamplingDesign.preset(rec["design"]), seed=sampling_seed)
 

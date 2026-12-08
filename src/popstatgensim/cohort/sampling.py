@@ -18,6 +18,8 @@ around 1985, so the generation before is born around 1955 and the one before tha
   of siblings, parents and children, and partners fitted to UK Biobank's family structure. The fit
   holds for the population of `cohort.ukb_like` (its mating and birth years); use
   `cohort.ukb_like_cohort` to get both.
+* ``ukb_like_families_v2``: the same knobs refitted for `cohort.ukb_like` version 2, with
+  UK Biobank's age-specific participation (``year_quantiles``).
 
 The sampled cohort's size is the fraction times the number eligible, so scale the population to
 the cohort you want (10^4 sampled at 1% needs about 10^6 eligible).
@@ -43,6 +45,13 @@ DESIGNS: dict[str, dict] = {
     # fitted in docs/architecture/ukb_like_cohort.md; for cohort.ukb_like populations
     "ukb_like_families": {"birth_window": (1937, 1970), "fraction": 0.026, "enrich": 0.015,
                           "enrich_mates": 0.32},
+    # version 2 (under evaluation; cohort.ukb_like version=2 populations): age-specific
+    # participation (UK Biobank's birth-year deciles, mating.presets.UKB_BIRTH_YEAR_DECILES)
+    "ukb_like_families_v2": {"birth_window": (1937, 1970), "fraction": 0.026,
+                             "enrich_siblings": 0.015, "enrich_parent_offspring": 0.015,
+                             "enrich_mates": 0.32,
+                             "year_quantiles": (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
+                                                1960, 1964, 1971)},
 }
 
 
@@ -72,6 +81,14 @@ class SamplingDesign(Spec):
         offspring) of a member, recruited or added as a relative, is added too (a second
         round after the relatives; default 0). Spouses who take part together are what make
         both parents of a member genotyped.
+    year_quantiles : tuple of float, optional
+        Age-specific participation: equally spaced quantiles (first and last included, e.g. the
+        deciles 0, 0.1, ..., 1 as 11 years) of the birth years the base draw should have. Each
+        eligible individual's chance is then proportional to the target density of its birth
+        year (uniform between quantiles) over the population's density of eligible births in
+        that year, scaled so that the expected base draw is still ``fraction`` of the eligible
+        (or ``n``). Relatives added by enrichment shift the cohort's years slightly. Default
+        None: the same chance for every eligible birth year.
     """
 
     name: str = "custom"
@@ -82,6 +99,7 @@ class SamplingDesign(Spec):
     enrich_siblings: float | None = None
     enrich_parent_offspring: float | None = None
     enrich_mates: float = 0.0
+    year_quantiles: tuple[float, ...] | None = None
 
     def validate(self) -> None:
         if not 0.0 <= self.fraction <= 1.0:
@@ -94,6 +112,10 @@ class SamplingDesign(Spec):
             raise ValueError(f"n must be >= 0, got {self.n}")
         if self.birth_window is not None and self.birth_window[0] > self.birth_window[1]:
             raise ValueError(f"birth_window must be (first, last), got {self.birth_window}")
+        if self.year_quantiles is not None:
+            yq = np.asarray(self.year_quantiles, dtype=float)
+            if yq.ndim != 1 or yq.size < 2 or np.any(np.diff(yq) <= 0):
+                raise ValueError("year_quantiles must be at least two increasing years")
 
     @classmethod
     def preset(cls, name: str, **overrides) -> "SamplingDesign":
@@ -138,6 +160,30 @@ class SampledCohort:
     enriched: np.ndarray
     n_eligible: int
     design: SamplingDesign
+
+
+def _year_weights(yob: np.ndarray, quantiles) -> np.ndarray:
+    """Relative participation weights (mean 1 over ``yob``) that give the integer birth years
+    ``yob`` the distribution with equally spaced ``quantiles`` (uniform between them)."""
+    qs = np.asarray(quantiles, dtype=float)
+    years = np.arange(np.floor(qs[0]), np.ceil(qs[-1]))
+    # target mass of [y, y + 1): the piecewise-linear quantile function's CDF
+    cdf = np.interp(np.append(years, years[-1] + 1), qs, np.linspace(0.0, 1.0, qs.size))
+    target = np.diff(cdf)
+    yi = yob.astype(np.int64)
+    lo = int(years[0])
+    have = np.bincount(np.clip(yi - lo, 0, years.size), minlength=years.size + 1)[:years.size]
+    dens = np.zeros(years.size)
+    ok = have > 0
+    dens[ok] = target[ok] / (have[ok] / yob.size)
+    k = yi - lo
+    inside = (k >= 0) & (k < years.size)
+    w = np.zeros(yob.size)
+    w[inside] = dens[k[inside]]
+    m = w.mean()
+    if m <= 0:
+        raise ValueError("no eligible birth year inside year_quantiles")
+    return w / m
 
 
 def _first_degree_hits(ind, members: np.ndarray, eligible: np.ndarray
@@ -209,12 +255,16 @@ def sample_cohort(pop, design: SamplingDesign | dict | str, *, seed: int | None 
     pool = np.flatnonzero(eligible)
     streams = Streams(seed) if seed is not None else pop.streams
     rng = streams.get("sampling", 0)
+    w = (None if design.year_quantiles is None
+         else _year_weights(np.floor(year[pool]), design.year_quantiles))
     if design.n is not None:
         if design.n > pool.size:
             raise ValueError(f"cannot recruit {design.n} of {pool.size} eligible individuals")
-        base = np.sort(rng.choice(pool, size=design.n, replace=False))
+        p = None if w is None else w / w.sum()
+        base = np.sort(rng.choice(pool, size=design.n, replace=False, p=p))
     else:
-        base = pool[rng.random(pool.size) < design.fraction]
+        p = design.fraction if w is None else np.minimum(1.0, design.fraction * w)
+        base = pool[rng.random(pool.size) < p]
     added = np.zeros(0, dtype=np.int64)
     e_fs = design.enrich if design.enrich_siblings is None else design.enrich_siblings
     e_po = (design.enrich if design.enrich_parent_offspring is None
