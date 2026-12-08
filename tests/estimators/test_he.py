@@ -80,7 +80,7 @@ def test_sandwich_matches_dense_reference(small, diagonal):
     """Cov(theta) = M^-1 Cov(q) M^-T with Cov(q_a, q_b) = 2 tr(P A_a P V P A_b P V)."""
     Ka, Kb, y, C = small
     n = len(y)
-    r = he(y, [Ka, Kb], covariates=C, diagonal=diagonal)
+    r = he(y, [Ka, Kb], covariates=C, diagonal=diagonal, n_probes=0)
     C1 = np.column_stack([np.ones(n), C])
     Q, _ = np.linalg.qr(C1)
     P = np.eye(n) - Q @ Q.T
@@ -99,7 +99,23 @@ def test_sandwich_matches_dense_reference(small, diagonal):
     tot = th.sum()
     g = np.array([1 / tot - th[0] / tot**2, -th[0] / tot**2, -th[0] / tot**2])
     assert r.get("h2", "a").se == pytest.approx(np.sqrt(g @ cov @ g), rel=RTOL)
-    assert r.diagnostics["se"] == "sandwich"
+    assert r.diagnostics["se"] == "sandwich" and r.diagnostics["se_detail"] == "sandwich (exact)"
+
+
+def test_default_sandwich_uses_probes_close_to_exact(small):
+    """The default sandwich estimates its traces with 200 random probes (seed 0); its standard
+    errors stay within 3% of the exact ones (0.2% at scale, a few times that at n = 90) and
+    the estimates are untouched."""
+    Ka, Kb, y, C = small
+    d = he(y, [Ka, Kb], covariates=C)
+    e = he(y, [Ka, Kb], covariates=C, n_probes=0)
+    assert d.diagnostics["se_detail"] == "sandwich (200 probes)" and d.diagnostics["se_probes"] == 200
+    assert e.diagnostics["se_detail"] == "sandwich (exact)"
+    for k in d.params:
+        assert d.params[k][0] == pytest.approx(e.params[k][0], rel=RTOL)
+        assert d.params[k][1] == pytest.approx(e.params[k][1], rel=0.03)
+    again = he(y, [Ka, Kb], covariates=C)
+    assert again.diagnostics["cov_theta"] == d.diagnostics["cov_theta"]      # seed 0 is fixed
 
 
 def test_groups_stay_in_one_block(small):

@@ -10,8 +10,10 @@ ported to Falconer from this package, with the same moment equations and standar
   exactly in expectation; one equation per GRM and one for the total variance (``A = I``);
 * ``diagonal=False`` (default, classic cross-product regression): the GRM equations use only
   pairs of distinct individuals; ``diagonal=True`` also uses the squares ``r_i^2``;
-* ``se="sandwich"`` (default): ``Cov(theta) = M^-1 Cov(q) M^-T`` with the exact covariance of
-  the quadratic forms of a Gaussian phenotype at the fitted ``V``, calibrated for polygenic
+* ``se="sandwich"`` (default): ``Cov(theta) = M^-1 Cov(q) M^-T`` with the covariance of
+  the quadratic forms of a Gaussian phenotype at the fitted ``V``; its traces are estimated with
+  ``n_probes=200`` random probes (seed ``seed=0``, Falconer's default), or exact with
+  ``n_probes=0`` (about 0.2% off the exact standard errors at 200 probes). Calibrated for polygenic
   traits (mean SE 1.04 times the SD of the estimates over 300 replicates); ``se="jackknife"``:
   delete-one-block jackknife over individuals (``groups=`` keeps families whole), which needs
   no distributional assumption but overstates the SE by about 28% in weakly related samples.
@@ -58,6 +60,11 @@ def he_diagnostics(res: Any, labels: Sequence[str]) -> dict[str, Any]:
                 cov_theta=np.asarray(res.cov).tolist())
     if res.se_method == "jackknife":
         diag["n_blocks"] = int(res.n_blocks)
+        diag["se_detail"] = f"jackknife ({int(res.n_blocks)} blocks)"
+    else:
+        probes = int(res.se_probes or 0)
+        diag["se_probes"] = probes
+        diag["se_detail"] = f"sandwich ({probes} probes)" if probes else "sandwich (exact)"
     return diag
 
 
@@ -71,6 +78,8 @@ def he(
     se: str = "sandwich",
     n_blocks: int = 100,
     groups: np.ndarray | None = None,
+    n_probes: int = 200,
+    seed: int = 0,
     truth: Mapping[str, float] | None = None,
     chunk_rows: int | None = None,
     n_threads: int | None = None,
@@ -106,8 +115,13 @@ def he(
         Use the squares ``r_i^2`` in the GRM equations too (see the module docstring); default
         False, the classic cross-product regression over distinct pairs.
     se : {"sandwich", "jackknife"}
-        Standard errors (see the module docstring): the exact Gaussian sandwich (default) or a
-        block jackknife over individuals.
+        Standard errors (see the module docstring): the Gaussian sandwich (default; random-probe
+        traces, see ``n_probes``) or a block jackknife over individuals.
+    n_probes : int
+        Random probes for the sandwich traces; default 200 (Falconer's); 0 computes them exactly.
+        ``se="sandwich"`` only; the result's ``diagnostics["se"]`` names the method.
+    seed : int
+        Seed of the probes (default 0, so repeated fits agree).
     n_blocks : int
         Jackknife blocks (capped at the number of individuals or groups); ``se="jackknife"``.
     groups : (n,) array_like, optional
@@ -127,7 +141,8 @@ def he(
         ``method="he"``; parameters ``var[<name>]`` per GRM, ``var_e``, ``h2[<name>]`` and
         ``h2``, each with a standard error; ``raw`` the ``falconer.he.HEResult``.
         ``diagnostics``: ``n_used``, ``se`` (the method), ``diagonal``, ``components``,
-        ``n_covariates`` (including the intercept), ``condition`` (of the moment matrix),
+        ``n_covariates`` (including the intercept), ``se_detail`` (e.g. ``"sandwich (200 probes)"``, ``"sandwich (exact)"``), ``se_probes``,
+        ``condition`` (of the moment matrix),
         ``cov_theta`` (the sampling covariance of the variance components), and with the
         jackknife ``n_blocks``.
     """
@@ -138,6 +153,7 @@ def he(
 
         return on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
                          depth=depth, diagonal=diagonal, se=se, n_blocks=n_blocks, groups=groups,
+                         n_probes=n_probes, seed=seed,
                          chunk_rows=chunk_rows, n_threads=n_threads, imputed=imputed,
                          min_theta_perp=min_theta_perp, pc_set=pc_set)
     if (components is not None or pcs or depth != DEFAULT_DEPTH or imputed is not None
@@ -159,7 +175,7 @@ def he(
         raise ValueError(f"the GRMs are over {mats.n} individuals, y has {len(y)}")
     res = fh.fit(mats, y, covariates, grm_names=labels, diagonal=bool(diagonal), se=se,
                  groups=groups, n_blocks=n_blocks, chunk_rows=chunk_rows,
-                 n_threads=resolve_threads(n_threads))
+                 n_threads=resolve_threads(n_threads), n_probes=int(n_probes), seed=int(seed))
     diag = he_diagnostics(res, labels)
     messages = []
     if res.n < len(y):
