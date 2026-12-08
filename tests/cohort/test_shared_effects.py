@@ -337,3 +337,18 @@ def test_cohort_ascertain_with_shared_effects(pop):
     out = c.ascertain(d, seed=3)
     assert 0 < out.n < c.n
     assert isinstance(Shared.from_dict({"by": "couple", "sd": 1.0}), Shared)
+
+
+def test_record_and_card_list_shared_effects(pop):
+    d = _design([{"by": "couple", "sd": 1.0}, {"by": "kinship", "variance": 0.1}])
+    r = ascertain(pop, d, seed=1)
+    card = r.card()
+    assert "shared:couple" in card and "shared:kinship" in card
+
+
+def test_record_reports_intercepts_of_a_named_group_table(pop):
+    groups = {"region": {"share": {"0": 0.5, "1": 0.1, "2": 0.0, "3": 0.2}}}
+    d = Ascertainment.from_dict({"groups": groups, "stages": [
+        {"name": "reach", "base": {"by": "region", "table": "share"}}]})
+    r = ascertain(pop, d, seed=2)
+    assert set(r.solved["reach"]["intercept"]) == {"0", "1", "2", "3"}

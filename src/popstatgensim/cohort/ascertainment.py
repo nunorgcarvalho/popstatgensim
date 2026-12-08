@@ -1145,6 +1145,7 @@ class _StageEval:
         if b is not None and b.table is not None:
             lv = ctx.levels(b.by)
             table = ctx.groups[b.by][b.table] if isinstance(b.table, str) else b.table
+            self.table = table   # resolved: a group table named by base.table
             self.strata = [(lv == _level_code(b.by, key), r) for key, r in table.items()]
             covered = np.zeros(self.k, dtype=bool)
             for m, _ in self.strata:
@@ -1496,14 +1497,14 @@ def _intercept(ev):
         lin, beta = np.asarray(ev.lin, dtype=float), None
         if ev.strata is not None:
             return {str(k): (float(np.log(lin[m].mean())) if m.any() and lin[m].mean() > 0
-                             else None) for (m, _), k in zip(ev.strata, b.table)}
+                             else None) for (m, _), k in zip(ev.strata, ev.table)}
         return float(np.log(lin.mean())) if lin.size and lin.mean() > 0 else None
     beta = ev.beta
     if beta is None:
         return None
     if ev.strata is not None:
         return {str(k): (float(np.asarray(beta)[m][0]) if m.any() else None)
-                for (m, _), k in zip(ev.strata, b.table)}
+                for (m, _), k in zip(ev.strata, ev.table)}
     return float(beta)
 
 
