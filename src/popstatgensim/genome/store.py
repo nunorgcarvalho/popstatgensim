@@ -589,9 +589,10 @@ class GenomeStore(ABC):
 class GenotypeReader:
     """Decoder of one fixed set of individuals of a `GenomeStore`, at any sites.
 
-    Obtained from `GenomeStore.reader`. What decoding needs is resolved once at construction
-    (a `MosaicStore` gathers the individuals' mosaics, rebuilding uncached generations), so a
-    reader is the efficient way to decode the same individuals block after block. A reader is
+    Obtained from `GenomeStore.reader`. What decoding needs is resolved once (a `MosaicStore`
+    gathers the individuals' mosaics, composing those not at hand, when mosaics are first
+    decoded; reads of tracked sites need none), so a reader is the efficient way to decode the
+    same individuals block after block. A reader is
     a snapshot: it is not updated if the store later drops the individuals' generation.
 
     Attributes
