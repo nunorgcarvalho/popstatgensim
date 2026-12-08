@@ -565,22 +565,33 @@ def _run_generation(ind, model: BirthYearModel, g: int, streams: Streams) -> dic
     sib_dof = int(ch.size - ucnt.size)
     t_sib = model.sibling_gap_sd()
 
+    # loop invariants of the calibration below (a few solves, each of up to max_redraws + 1
+    # rounds): the parents' years and their mean, the sexes' positions, the children's center
+    # without the noise, and each round's fresh noise (the same in every solve, so drawn once
+    # and kept: at most max_redraws arrays of the generation's size)
+    ym, yp = year[m], year[p]
+    pmid = 0.5 * (ym + yp)
+    fi, mi = np.flatnonzero(fem), np.flatnonzero(~fem)
+    dsum = d[m] + d[p]
+    bo = base + off
+    fresh = {}
+
     def adjust(yr):
-        """Pin the sexes' mean difference and the mean gap (see the docstring)."""
-        yr = yr.copy()
+        """Pin the sexes' mean difference and the mean gap (see the docstring), in place."""
         if both:
-            gap = yr[fem].mean() - yr[~fem].mean() - 2.0 * half
-            yr[fem] -= 0.5 * gap
-            yr[~fem] += 0.5 * gap
+            hg = 0.5 * (yr[fi].mean() - yr[mi].mean() - 2.0 * half)
+            yr[fi] -= hg
+            yr[mi] += hg
         if yr.size:
-            yr += mid_gap - float(np.mean(yr - 0.5 * (year[m] + year[p])))
+            yr += mid_gap - float(np.mean(yr - pmid))
         return yr
 
     def bad_of(yr):
-        gm, gf = yr - year[m], yr - year[p]
-        b = np.zeros(ch.size, dtype=bool)
+        gm = yr - ym
         if model.min_parent_age is not None:
-            b |= (gm < model.min_parent_age) | (gf < model.min_parent_age)
+            b = (gm < model.min_parent_age) | ((yr - yp) < model.min_parent_age)
+        else:
+            b = np.zeros(ch.size, dtype=bool)
         if model.max_mother_age is not None:
             b |= gm > model.max_mother_age
         return b
@@ -589,17 +600,18 @@ def _run_generation(ind, model: BirthYearModel, g: int, streams: Streams) -> dic
         """The generation's years with interval and noise spreads ``sd_i``, ``sd_n`` (the same
         noise in every call)."""
         s_, V_ = _lineage(model, sd_i, sd_n, r_used)
-        lin = s_ * (d[m] + d[p]) + w
+        bol = bo + (s_ * dsum + w)
         e = sd_n * z0
-        yr = adjust(base + off + lin + e)
+        yr = adjust(bol + e)
         bad = bad_of(yr)
         redrawn = bad.copy()
         rounds = 0
         while bad.any() and rounds < model.max_redraws:
             rounds += 1
-            fresh = _noise(model, streams.get(_RUN_STREAM, g, rounds), ch.size)
-            e[bad] = sd_n * fresh[bad]
-            yr = adjust(base + off + lin + e)
+            if rounds not in fresh:
+                fresh[rounds] = _noise(model, streams.get(_RUN_STREAM, g, rounds), ch.size)
+            e[bad] = sd_n * fresh[rounds][bad]
+            yr = adjust(bol + e)
             bad = bad_of(yr)
             redrawn |= bad
         return yr, bad, redrawn, rounds, s_, V_
