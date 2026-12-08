@@ -1094,6 +1094,8 @@ def _memberships(pop, idx, by: str) -> tuple[np.ndarray, np.ndarray]:
             sel = p >= 0
             pos.append(p[sel])
             ids.append(np.column_stack([np.full(int(sel.sum()), _PAIR), um[sel], uf[sel]]))
+    if len(pos) == 1:   # at most one row per person, in order: already what unique would give
+        return pos[0], np.asarray(ids[0], dtype=np.int64)
     pos = np.concatenate(pos) if pos else np.zeros(0, dtype=np.int64)
     ids = np.concatenate(ids) if ids else np.zeros((0, 3), dtype=np.int64)
     if pos.size:   # one row per person and group (a couple with several union rows)
@@ -1105,7 +1107,7 @@ def _memberships(pop, idx, by: str) -> tuple[np.ndarray, np.ndarray]:
 def _memberships_or_alone(pop, idx, by: str) -> tuple[np.ndarray, np.ndarray]:
     """`_memberships`, with a group of their own (``_PERSON``) for everyone in no group."""
     pos, ids = _memberships(pop, idx, by)
-    alone = np.setdiff1d(np.arange(idx.size), pos)
+    alone = np.flatnonzero(np.bincount(pos, minlength=idx.size) == 0)
     if alone.size:
         pos = np.concatenate([pos, alone])
         ids = np.vstack([ids, np.column_stack([np.full(alone.size, _PERSON), idx[alone],
