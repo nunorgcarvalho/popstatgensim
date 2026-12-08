@@ -18,7 +18,10 @@ print(fs.compare())                        # beside UK Biobank, per 10,000 and a
 `ukb_like_population`, which builds the `Population` (pass `traits=` for phenotypes,
 `genome=` for the map; default `GenomeMap.human_like(10_000)`). To recruit from a population
 you built yourself with the same recipe, use `ukb_like_cohort(pop=pop)` or
-`sample_cohort(pop, "ukb_like_families_v2")`. The population's size is
+`sample_cohort(pop, "ukb_like_families_v2")`. The recruitment designs are presets of the stage
+language for ascertainment ([ascertainment.md](ascertainment.md)); see
+[Members and the stage engine](#members-and-the-stage-engine) for what that changed. The
+population's size is
 `n / yield` per generation (`UKB_LIKE_V2["yield"]` = 0.0365; cohorts come out about 1-2% under
 `n`). Cost of version 2 at 20,000: about 5.7 minutes and 15.5 GB on one core (10 generations of
 548,000), and 17.5 minutes and 46 GB at 60,000 (measured with `/usr/bin/time -v` on an Intel
