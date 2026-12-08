@@ -1,0 +1,622 @@
+{
+ "schema_version": 2,
+ "source": "relative_covariance.tex",
+ "labels": [
+  "eq:additive-pheno",
+  "eq:additive-pheno-e",
+  "eq:additive-pheno-g",
+  "eq:additive-pheno-y",
+  "eq:allele-freq",
+  "eq:centered",
+  "eq:centered-allele",
+  "eq:centered-genotype",
+  "eq:genetic-value",
+  "eq:genotype",
+  "eq:standardized",
+  "eq:standardized-effect",
+  "eq:var-x"
+ ],
+ "categories": {
+  "S-eq": {
+   "family": "structural",
+   "label": "structural equation"
+  },
+  "S-dom": {
+   "family": "structural",
+   "label": "domain restriction"
+  },
+  "S-law": {
+   "family": "structural",
+   "label": "law"
+  },
+  "P-in": {
+   "family": "parameter",
+   "label": "input"
+  },
+  "P-meas": {
+   "family": "parameter",
+   "label": "measured"
+  },
+  "R-mom": {
+   "family": "result",
+   "label": "moment"
+  },
+  "Q": {
+   "family": "other",
+   "label": "question"
+  },
+  "R-alg": {
+   "family": "result",
+   "label": "algebra"
+  }
+ },
+ "items": [
+  {
+   "id": "eq:additive-pheno",
+   "type": "subequations",
+   "category": null,
+   "line": 10,
+   "parts": [
+    "eq:additive-pheno-y",
+    "eq:additive-pheno-g",
+    "eq:additive-pheno-e"
+   ]
+  },
+  {
+   "id": "Additive-phenotype",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-eq",
+   "name": "Additive phenotype",
+   "aliases": [
+    "eq:additive-pheno-y"
+   ],
+   "line": 11,
+   "lines": [
+    {
+     "tex": "y_i \\;:=\\; g_i + e_i",
+     "via": []
+    }
+   ],
+   "tex": "y_i \\;:=\\; g_i + e_i",
+   "contains": [
+    "eq:additive-pheno-g",
+    "eq:additive-pheno-e"
+   ],
+   "anchor": "assumption.Additive-phenotype"
+  },
+  {
+   "id": "eq:additive-pheno-y",
+   "type": "display",
+   "category": null,
+   "line": 12,
+   "box": "Additive-phenotype",
+   "statement_of": "Additive-phenotype",
+   "tex": "y_i \\;:=\\; g_i + e_i",
+   "lines": [
+    {
+     "tex": "y_i \\;:=\\; g_i + e_i",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "eq:additive-pheno-g",
+   "type": "display",
+   "category": "S-dom",
+   "line": 13,
+   "box": "Additive-phenotype",
+   "dependson": [
+    "Additive-phenotype"
+   ],
+   "tex": "g_i \\;:=\\; f_g(\\Ginfo_i) - \\E\\big[f_g(\\Ginfo_i)\\big]",
+   "lines": [
+    {
+     "tex": "g_i \\;:=\\; f_g(\\Ginfo_i) - \\E\\big[f_g(\\Ginfo_i)\\big]",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "eq:additive-pheno-e",
+   "type": "display",
+   "category": "S-dom",
+   "line": 14,
+   "box": "Additive-phenotype",
+   "dependson": [
+    "Additive-phenotype"
+   ],
+   "tex": "e_i \\;:=\\; f_e(\\Einfo_i) - \\E\\big[f_e(\\Einfo_i)\\big]",
+   "lines": [
+    {
+     "tex": "e_i \\;:=\\; f_e(\\Einfo_i) - \\E\\big[f_e(\\Einfo_i)\\big]",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "genetic-value-mean",
+   "type": "hidden",
+   "category": "P-meas",
+   "line": 15,
+   "approximate": true,
+   "over": "individuals",
+   "tex": "\\E[g] = 0",
+   "dependson": [
+    "eq:additive-pheno-g"
+   ]
+  },
+  {
+   "id": "GE-indep-within",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "P-meas",
+   "line": 16,
+   "over": "individuals",
+   "independent": [
+    [
+     "g_i",
+     "e_i"
+    ]
+   ],
+   "dependson": [
+    "Additive-phenotype"
+   ],
+   "tex": "g_i \\perp e_i",
+   "lines": [
+    {
+     "tex": "g_i \\perp e_i",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "Env-indep",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "P-meas",
+   "line": 17,
+   "over": "individuals",
+   "independent": [
+    [
+     "e_i",
+     "e_j"
+    ]
+   ],
+   "dependson": [
+    "Additive-phenotype"
+   ],
+   "tex": "e_i \\perp e_j \\ \\ (i \\neq j).",
+   "lines": [
+    {
+     "tex": "e_i \\perp e_j \\ \\ (i \\neq j).",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "Biallelic",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-dom",
+   "line": 18,
+   "domain": "G^{(u)}_{ik} \\in \\{0,1\\}"
+  },
+  {
+   "id": "Additivity",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-eq",
+   "line": 19,
+   "aliases": [
+    "eq:additivity"
+   ],
+   "tex": "f_g(\\Ginfo_i) \\;=\\; \\sum_{k=1}^{M} f_g^{(k)}(G_{ik}^{(m)},G_{ik}^{(p)})",
+   "lines": [
+    {
+     "tex": "f_g(\\Ginfo_i) \\;=\\; \\sum_{k=1}^{M} f_g^{(k)}(G_{ik}^{(m)},G_{ik}^{(p)})",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "eq:genotype",
+   "type": "display",
+   "category": null,
+   "line": 20,
+   "tex": "G_{ik} \\;:=\\; G_{ik}^{(m)} + G_{ik}^{(p)}",
+   "lines": [
+    {
+     "tex": "G_{ik} \\;:=\\; G_{ik}^{(m)} + G_{ik}^{(p)}",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "Linearity",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-eq",
+   "line": 21,
+   "aliases": [
+    "eq:linearity"
+   ],
+   "dependson": [
+    "Additivity",
+    "eq:genotype"
+   ],
+   "tex": "f_g^{(k)}\\big(G_{ik}^{(m)}, G_{ik}^{(p)}\\big) \\;=\\; \\beta_k\\, G_{ik} .",
+   "lines": [
+    {
+     "tex": "f_g^{(k)}\\big(G_{ik}^{(m)}, G_{ik}^{(p)}\\big) \\;=\\; \\beta_k\\, G_{ik} .",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "eq:allele-freq",
+   "type": "display",
+   "category": null,
+   "line": 22,
+   "tex": "p_k \\;:=\\; \\E[G_{ik}^{(u)}] \\qquad \\text{for } u \\in \\{m, p\\}",
+   "lines": [
+    {
+     "tex": "p_k \\;:=\\; \\E[G_{ik}^{(u)}] \\qquad \\text{for } u \\in \\{m, p\\}",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "q-def",
+   "type": "hidden",
+   "category": null,
+   "line": 23,
+   "tex": "q_k := 1 - p_k"
+  },
+  {
+   "id": "eq:centered",
+   "type": "subequations",
+   "category": null,
+   "line": 24,
+   "parts": [
+    "eq:centered-allele",
+    "eq:centered-genotype"
+   ]
+  },
+  {
+   "id": "eq:centered-allele",
+   "type": "display",
+   "category": null,
+   "line": 25,
+   "tex": "x_{ik}^{(u)} \\;&:=\\; G_{ik}^{(u)} - p_k",
+   "lines": [
+    {
+     "tex": "x_{ik}^{(u)} \\;&:=\\; G_{ik}^{(u)} - p_k",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "eq:centered-genotype",
+   "type": "display",
+   "category": null,
+   "line": 25,
+   "tex": "x_{ik} \\;&:=\\; x_{ik}^{(m)} + x_{ik}^{(p)} \\;=\\; G_{ik} - 2 p_k",
+   "lines": [
+    {
+     "tex": "x_{ik} \\;&:=\\; x_{ik}^{(m)} + x_{ik}^{(p)} \\;=\\; G_{ik} - 2 p_k",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "eq:standardized",
+   "type": "display",
+   "category": null,
+   "line": 26,
+   "tex": "\\tilde{x}_{ik}^{(u)} \\;:=\\; \\frac{x_{ik}^{(u)}}{\\sqrt{2 p_k q_k}} , \\qquad \\tilde{x}_{ik} \\;:=\\; \\frac{x_{ik}}{\\sqrt{2 p_k q_k}}",
+   "lines": [
+    {
+     "tex": "\\tilde{x}_{ik}^{(u)} \\;:=\\; \\frac{x_{ik}^{(u)}}{\\sqrt{2 p_k q_k}} , \\qquad \\tilde{x}_{ik} \\;:=\\; \\frac{x_{ik}}{\\sqrt{2 p_k q_k}}",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "eq:standardized-effect",
+   "type": "display",
+   "category": null,
+   "line": 27,
+   "tex": "\\tilde{\\beta}_k \\;:=\\; \\beta_k \\sqrt{2 p_k q_k}",
+   "lines": [
+    {
+     "tex": "\\tilde{\\beta}_k \\;:=\\; \\beta_k \\sqrt{2 p_k q_k}",
+     "via": []
+    }
+   ]
+  },
+  {
+   "id": "genotype-mean",
+   "type": "inline",
+   "category": "R-mom",
+   "line": 28,
+   "follows": "identity",
+   "dependson": [
+    "eq:genotype",
+    "eq:allele-freq",
+    "Biallelic"
+   ],
+   "tex": "\\E[G_{ik}] = 2 p_k"
+  },
+  {
+   "id": "allele-var",
+   "type": "inline",
+   "category": "R-mom",
+   "line": 29,
+   "follows": "identity",
+   "dependson": [
+    "Biallelic",
+    "eq:allele-freq"
+   ],
+   "tex": "\\Var[G_{ik}^{(u)}] = p_k q_k"
+  },
+  {
+   "id": "wrong-var",
+   "type": "inline",
+   "category": "R-mom",
+   "line": 30,
+   "follows": "identity",
+   "dependson": [
+    "eq:centered-allele",
+    "allele-var"
+   ],
+   "tex": "\\Var[x_{ik}^{(u)}] = 2 p_k q_k",
+   "note": "deliberately wrong (the test fixture's failure)"
+  },
+  {
+   "id": "eq:genetic-value",
+   "type": "display",
+   "category": "R-alg",
+   "line": 31,
+   "follows": "identity",
+   "tex": [
+    "g_i \\;=\\; f_g(\\Ginfo_i) - \\E\\big[f_g(\\Ginfo_i)\\big] \\;&=\\; \\sum_{k=1}^{M} \\beta_k \\big(G_{ik} - 2p_k\\big)",
+    "\\;&=\\; \\sum_{k=1}^{M} \\beta_k\\, x_{ik}",
+    "\\;&=\\; \\sum_{k=1}^{M} \\tilde{\\beta}_k\\, \\tilde{x}_{ik}"
+   ],
+   "lines": [
+    {
+     "tex": "g_i \\;=\\; f_g(\\Ginfo_i) - \\E\\big[f_g(\\Ginfo_i)\\big] \\;&=\\; \\sum_{k=1}^{M} \\beta_k \\big(G_{ik} - 2p_k\\big)",
+     "via": [
+      "eq:additive-pheno-g",
+      "Additivity",
+      "Linearity",
+      "genotype-mean"
+     ]
+    },
+    {
+     "tex": "\\;&=\\; \\sum_{k=1}^{M} \\beta_k\\, x_{ik}",
+     "via": [
+      "eq:centered-genotype",
+      "Biallelic"
+     ]
+    },
+    {
+     "tex": "\\;&=\\; \\sum_{k=1}^{M} \\tilde{\\beta}_k\\, \\tilde{x}_{ik}",
+     "via": [
+      "eq:standardized",
+      "eq:standardized-effect"
+     ]
+    }
+   ]
+  },
+  {
+   "id": "eq:var-x",
+   "type": "display",
+   "category": null,
+   "line": 40,
+   "tex": [
+    "\\Var[x_{ik}] \\;&\\approx\\; 2 p_k q_k"
+   ],
+   "lines": [
+    {
+     "tex": "\\Var[x_{ik}] \\;&\\approx\\; 2 p_k q_k",
+     "via": []
+    }
+   ]
+  }
+ ],
+ "definitions": [
+  {
+   "id": "genetic-value",
+   "symbol": "g_i",
+   "forms": [
+    "g"
+   ],
+   "kind": "model-variable",
+   "label": "eq:additive-pheno-g",
+   "symbols_yaml": [
+    "g"
+   ],
+   "box": "Additive-phenotype",
+   "line": 13
+  },
+  {
+   "id": "genotype",
+   "symbol": "G_{ik}",
+   "kind": "model-variable",
+   "domain": "\\{0,1,2\\}",
+   "label": "eq:genotype",
+   "symbols_yaml": [
+    "G"
+   ],
+   "box": null,
+   "line": 20
+  },
+  {
+   "id": "number-of-variants",
+   "symbol": "M",
+   "kind": "input-parameter",
+   "domain": "\\mathbb{Z}_{>0}",
+   "symbols_yaml": [
+    "M"
+   ],
+   "box": null,
+   "line": 19
+  }
+ ],
+ "terms": [],
+ "revokes": [],
+ "edges": [
+  {
+   "from": "eq:additive-pheno",
+   "to": "eq:additive-pheno-y",
+   "kind": "part"
+  },
+  {
+   "from": "eq:additive-pheno",
+   "to": "eq:additive-pheno-g",
+   "kind": "part"
+  },
+  {
+   "from": "eq:additive-pheno",
+   "to": "eq:additive-pheno-e",
+   "kind": "part"
+  },
+  {
+   "from": "eq:additive-pheno-g",
+   "to": "Additive-phenotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:additive-pheno-e",
+   "to": "Additive-phenotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "genetic-value-mean",
+   "to": "eq:additive-pheno-g",
+   "kind": "dependson"
+  },
+  {
+   "from": "GE-indep-within",
+   "to": "Additive-phenotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "Env-indep",
+   "to": "Additive-phenotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "Linearity",
+   "to": "Additivity",
+   "kind": "dependson"
+  },
+  {
+   "from": "Linearity",
+   "to": "eq:genotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:centered",
+   "to": "eq:centered-allele",
+   "kind": "part"
+  },
+  {
+   "from": "eq:centered",
+   "to": "eq:centered-genotype",
+   "kind": "part"
+  },
+  {
+   "from": "genotype-mean",
+   "to": "eq:genotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "genotype-mean",
+   "to": "eq:allele-freq",
+   "kind": "dependson"
+  },
+  {
+   "from": "genotype-mean",
+   "to": "Biallelic",
+   "kind": "dependson"
+  },
+  {
+   "from": "allele-var",
+   "to": "Biallelic",
+   "kind": "dependson"
+  },
+  {
+   "from": "allele-var",
+   "to": "eq:allele-freq",
+   "kind": "dependson"
+  },
+  {
+   "from": "wrong-var",
+   "to": "eq:centered-allele",
+   "kind": "dependson"
+  },
+  {
+   "from": "wrong-var",
+   "to": "allele-var",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "eq:additive-pheno-g",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "Additivity",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "Linearity",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "genotype-mean",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "eq:centered-genotype",
+   "kind": "via",
+   "line": 1
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "Biallelic",
+   "kind": "via",
+   "line": 1
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "eq:standardized",
+   "kind": "via",
+   "line": 2
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "eq:standardized-effect",
+   "kind": "via",
+   "line": 2
+  }
+ ],
+ "warnings": []
+}
