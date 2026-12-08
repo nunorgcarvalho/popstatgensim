@@ -100,6 +100,37 @@ def _draw_range(states, starts, widths, blocks, cols, r0, r1, row_thr, thr, full
 
 
 @njit(cache=True, parallel=True)
+def _sweep_select(states, starts, widths, blocks, ptr, jpos, ocol, r0, r1, row_thr, thr, full,
+                  dxsm, out):
+    """Rows ``r0:r1`` at selected sites only: block ``blocks[b]``'s in-block positions
+    ``jpos[ptr[b]:ptr[b+1]]`` go to columns ``ocol[...]`` of ``out``. Every uniform of the rows
+    is drawn (the stream is sequential), but only the selected ones are compared and stored."""
+    ih, il = states[0, 2], states[0, 3]
+    wmax = 0
+    for b in range(blocks.shape[0]):
+        wmax = max(wmax, widths[blocks[b]])
+    for b in prange(blocks.shape[0]):
+        i = blocks[b]
+        w = widths[i]
+        a = starts[i]
+        buf = np.empty(wmax, dtype=np.uint32)
+        x, sh, sl, half = _sweep_start(states, i, w, r0, dxsm)
+        for r in range(r0, r1):
+            t = row_thr[r]
+            for j in range(w):
+                if half == 0:
+                    x, sh, sl = _next(sh, sl, ih, il, dxsm)
+                    buf[j] = np.uint32(x & np.uint64(0xFFFFFFFF))
+                    half = 1
+                else:
+                    buf[j] = np.uint32(x >> np.uint64(32))
+                    half = 0
+            for q in range(ptr[b], ptr[b + 1]):
+                j = jpos[q]
+                out[r - r0, ocol[q]] = np.uint8(buf[j] < thr[t, a + j]) | full[t, a + j]
+
+
+@njit(cache=True, parallel=True)
 def _count_blocks(states, starts, widths, blocks, n_rows, row_thr, thr, full, dxsm, counts):
     """Count allele 1 over all ``n_rows`` rows at every site of ``blocks`` into ``counts``."""
     ih, il = states[0, 2], states[0, 3]
@@ -387,6 +418,18 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         if sites.shape[0] == 0 or k == 0:
             return out
         blk = self._block_of(sites)
+        if rows is None or (rows.shape[0] and np.all(np.diff(rows) == 1)):
+            # a run of consecutive rows: one sweep per block, storing only the sites asked for
+            r0 = 0 if rows is None else int(rows[0])
+            order = np.argsort(blk, kind="stable")
+            ublocks, first = np.unique(blk[order], return_index=True)
+            ptr = np.append(first, order.shape[0]).astype(np.int64)
+            jpos = (sites[order] - self._starts[blk[order]]).astype(np.int64)
+            _sweep_select(self._states, self._starts, self._widths, ublocks.astype(np.int64), ptr,
+                          jpos, order.astype(np.int64), np.int64(r0), np.int64(r0 + k),
+                          self._row_thr, self._thr, self._full, self._stream.dxsm, out)
+            self.pieces_drawn += k * ublocks.shape[0]
+            return out
         ublocks = np.unique(blk)
         # slabs of blocks bounding the temporary (k rows x the slab's widths)
         per = max(1, _SWEEP_BYTES // max(1, k * int(self._widths.max())))
