@@ -60,8 +60,9 @@ from ..core.rng import Streams
 from ..core.spec import Spec, field
 
 __all__ = ["Ascertainment", "Stage", "AtRisk", "Base", "Draw", "Unrelated", "Term", "Slope",
-           "Levels", "Curve", "Match", "Values", "RelativesIn", "AscertainmentResult",
-           "ascertain", "require_per_person", "LINKS", "RELATIONS"]
+           "Levels", "Curve", "Match", "Values", "RelativesIn", "Shared", "Spread",
+           "AscertainmentResult", "ascertain", "shared_effects", "require_per_person", "LINKS",
+           "RELATIONS", "GROUPINGS"]
 
 log = logging.getLogger(__name__)
 
@@ -168,12 +169,14 @@ class Base(Spec):
     """The base level of a stage: exactly one of ``rate`` (the stage's marginal rate on its
     at-risk set; the intercept is solved), ``value`` (the intercept itself; for ``noisy_or`` the
     probability of passing without any referral) or ``table`` (a rate per level of the variable
-    ``by``, solved within each level; levels missing from the table get rate 0)."""
+    ``by``, solved within each level; levels missing from the table get rate 0). ``table`` may
+    name a variable of the design's ``groups`` tables for the grouping ``by``
+    (``{by: community, table: reach_share}``)."""
 
     rate: float | None = None
     value: float | None = None
     by: str | None = None
-    table: dict[str, float] | None = None
+    table: dict[str, float] | str | None = None
 
     def validate(self) -> None:
         given = [k for k in ("rate", "value", "table") if getattr(self, k) is not None]
@@ -183,7 +186,7 @@ class Base(Spec):
             raise ValueError("table and by go together")
         if self.rate is not None and not 0.0 <= self.rate <= 1.0:
             raise ValueError(f"rate must be in [0, 1], got {self.rate}")
-        for k, v in (self.table or {}).items():
+        for k, v in (self.table if isinstance(self.table, dict) else {}).items():
             if not 0.0 <= v <= 1.0:
                 raise ValueError(f"table[{k!r}] must be a rate in [0, 1], got {v}")
 
@@ -229,10 +232,11 @@ class Term(Spec, abstract=True):
 
     @classmethod
     def from_dict(cls, data, *, _loc=None):
-        if isinstance(data, Mapping) and True in data and "on" not in data:
-            data = {("on" if k is True else k): v for k, v in data.items()}   # YAML 1.1 reads on: as True
+        data = _yaml_on(data)
         if cls is Term and isinstance(data, Mapping) and "kind" not in data:
             data = dict(data)
+            if "by" in data:
+                return Shared.from_dict(data, _loc=_loc)
             if data.get("on") == "relatives_in":
                 data["kind"] = "relatives_in"
             else:
@@ -373,6 +377,129 @@ class RelativesIn(Term, kind="relatives_in"):
             raise ValueError(f"prob must be in [0, 1], got {self.prob}")
 
 
+def _yaml_on(data):
+    """YAML 1.1 reads the key ``on:`` as True; give it back its name."""
+    if isinstance(data, Mapping) and True in data and "on" not in data:
+        return {("on" if k is True else k): v for k, v in data.items()}
+    return data
+
+
+class Spread(Spec):
+    """A standard deviation that depends on a variable: ``base + slope * x`` or ``base +
+    levels[x]`` (levels not listed: ``base``), evaluated per person.
+
+    ``on`` is a variable of the person, as for terms (``name`` and ``component`` where needed),
+    or a group-level variable written ``<grouping>.<variable>`` and read from the design's
+    ``groups`` tables, by the person's level of the grouping (``community.cohesion``). A spread
+    that comes out negative for someone at risk is refused."""
+
+    base: float = 0.0
+    on: str
+    name: str | None = None
+    component: str | None = None
+    slope: float | None = None
+    levels: dict[str, float] | None = None
+
+    @classmethod
+    def from_dict(cls, data, *, _loc=None):
+        return super().from_dict(_yaml_on(data), _loc=_loc)
+
+    def validate(self) -> None:
+        if (self.slope is None) == (self.levels is None):
+            raise ValueError("a spread takes slope or levels")
+
+    def value(self, ctx) -> np.ndarray:
+        if self.slope is not None:
+            return self.base + self.slope * ctx.variable(self.on, self.name, self.component)
+        lv = ctx.levels(self.on, self.name, self.component)
+        out = np.full(lv.size, self.base)
+        for k, v in self.levels.items():
+            out[lv == _level_code(self.on, k)] = self.base + v
+        return out
+
+
+#: Groupings a shared effect can be by, besides any integer-coded attribute of the individuals.
+GROUPINGS = ("couple", "sibship", "nuclear_family", "community", "deme", "kinship")
+_GROUPINGS_NOT_YET = ("household",)
+
+
+class Shared(Term, kind="shared"):
+    """A shared effect: one normal value per group, with standard deviation ``sd`` (a number or a
+    `Spread`) or variance ``variance``, added to the linear predictor of every member at risk.
+
+    ``by`` is the grouping (`GROUPINGS`, or the name of an integer-coded attribute):
+
+    * ``couple``: the partners of a union (a pair of parents); ``sibship``: children of the same
+      two parents; ``nuclear_family``: a couple and their children, so a person belongs to the
+      family they were born into and to each family they started;
+    * ``community`` (or ``deme``): the person's deme; an attribute: its integer value;
+    * ``kinship``: a heritable liability, simulated down the pedigree like a polygenic value, so
+      the correlation of two people's effects is twice their pedigree kinship (``base_generation``
+      as in `Pedigree.kinship`; ``inbreeding=False`` treats parents as non-inbred, which skips
+      computing their inbreeding).
+
+    A person in several groups of the kind (several unions; a family of origin and of their own)
+    gets the sum of those groups' values over the square root of their number, so every person's
+    effect has the same spread and two people sharing one of k groups are correlated 1/k (for
+    k = k' = ... in general, ``shared / sqrt(k_i k_j)``). A person in none (no union, unknown
+    parents, a missing attribute) gets a group of their own.
+
+    **Random numbers.** A group's value is a function of the seed, the design's stream, the
+    effect's ``name`` and the group's id (a deme, an attribute value, the two parents of a couple
+    or sibship, a person) only: never of array positions or of which people are at risk. Adding
+    a term or a stage leaves every other draw unchanged, and two effects with the same ``name``
+    (in different stages; they must then be by the same grouping) share their values, which is
+    how one family's tendency to join enters several stages. ``name`` defaults to
+    ``"<stage>.<by>"``.
+    """
+
+    on: str = "shared"
+    by: str
+    sd: float | Spread | None = None
+    variance: float | None = None
+    base_generation: int | None = None
+    inbreeding: bool = True
+
+    @classmethod
+    def from_dict(cls, data, *, _loc=None):
+        return super(Term, cls).from_dict(_yaml_on(data), _loc=_loc)
+
+    def validate(self) -> None:
+        if self.by in _GROUPINGS_NOT_YET:
+            raise ValueError(f"grouping {self.by!r} is not supported yet; available: "
+                             f"{GROUPINGS} or an integer-coded attribute")
+        if not self.by:
+            raise ValueError("a shared effect needs by=")
+        if (self.sd is None) == (self.variance is None):
+            raise ValueError("a shared effect takes sd or variance")
+        if self.variance is not None and self.variance < 0:
+            raise ValueError(f"variance must be >= 0, got {self.variance}")
+        if isinstance(self.sd, float) and self.sd < 0:
+            raise ValueError(f"sd must be >= 0, got {self.sd}")
+        if self.by != "kinship" and (self.base_generation is not None or not self.inbreeding):
+            raise ValueError("base_generation and inbreeding are options of by: kinship")
+
+    def key(self, stage: str) -> str:
+        """The name that keys this effect's random numbers."""
+        return self.name if self.name else f"{stage}.{self.by}"
+
+    def spread(self, ctx) -> np.ndarray | float:
+        if self.variance is not None:
+            return float(np.sqrt(self.variance))
+        if isinstance(self.sd, Spread):
+            s = np.asarray(self.sd.value(ctx), dtype=float)
+            bad = ~(s >= 0)
+            if bad.any():
+                raise ValueError(f"the sd of shared effect {self.by!r} is negative or undefined "
+                                 f"for {int(bad.sum())} people at risk")
+            return s
+        return self.sd
+
+    def eta(self, ctx):
+        z = ctx.unit_shared(self)
+        return self.spread(ctx) * z
+
+
 class Stage(Spec):
     """One step of selection (see the module notes).
 
@@ -386,6 +513,8 @@ class Stage(Spec):
         One of `LINKS` (default ``"logit"``).
     base : Base, optional
     terms : list of Term
+    shared : list of Shared
+        Shared effects by group (under the ``logit``, ``probit`` and ``log`` links).
     draw : Draw, optional
         None (or ``"independent"`` in a dict): independently per person.
     """
@@ -395,6 +524,7 @@ class Stage(Spec):
     link: Literal["logit", "probit", "log", "identity", "noisy_or"] = "logit"
     base: Base | None = None
     terms: tuple[Term, ...] = ()
+    shared: tuple[Shared, ...] = ()
     draw: Draw | None = None
 
     @classmethod
@@ -405,7 +535,7 @@ class Stage(Spec):
 
     @property
     def is_filter(self) -> bool:
-        return self.base is None and not self.terms and self.draw is None
+        return self.base is None and not self.terms and not self.shared and self.draw is None
 
     @property
     def self_referral(self) -> bool:
@@ -436,6 +566,14 @@ class Stage(Spec):
         for t in rel:
             if t.of is None and not self.at_risk.relative_of:
                 raise ValueError("relatives_in needs of=, or the stage's at_risk.relative_of")
+        if any(isinstance(t, Shared) for t in self.terms):
+            raise ValueError("shared effects go under shared:, not terms:")
+        if self.shared and self.link in ("noisy_or", "identity"):
+            raise ValueError(f"shared effects need a logit, probit or log link, not {self.link}")
+        keys = [e.key(self.name) for e in self.shared]
+        if len(set(keys)) != len(keys):
+            raise ValueError(f"two shared effects of stage {self.name!r} have the same name "
+                             f"{keys}; give them distinct name=")
 
 
 class Ascertainment(Spec):
@@ -451,6 +589,12 @@ class Ascertainment(Spec):
         Name of the population's random stream the stages draw from.
     targets : str, optional
         Name of the targets the design's knobs were fitted to (provenance only).
+    groups : dict, optional
+        Group-level tables: grouping (``community``, ``deme`` or an integer-coded attribute) ->
+        variable -> level -> value, e.g. ``{community: {cohesion: {"0": 0.2, "1": 1.5}}}``.
+        Terms and spreads read them as the variable ``<grouping>.<variable>``, by each person's
+        level of the grouping; ``base: {by: <grouping>, table: <variable>}`` reads a rate per
+        level. They are part of the design, so of its digest.
     """
 
     name: str = "custom"
@@ -458,6 +602,17 @@ class Ascertainment(Spec):
     sample: str | tuple[str, ...] | None = None
     stream: str = "ascertainment"
     targets: str | None = None
+    groups: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data, *, _loc=None):
+        if isinstance(data, Mapping) and isinstance(data.get("groups"), Mapping):
+            # YAML reads deme codes as ints; levels are written as strings, as for `Levels`
+            data = {**data, "groups": {
+                g: ({v: ({str(k): x for k, x in lv.items()} if isinstance(lv, Mapping) else lv)
+                     for v, lv in tab.items()} if isinstance(tab, Mapping) else tab)
+                for g, tab in data["groups"].items()}}
+        return super().from_dict(data, _loc=_loc)
 
     def validate(self) -> None:
         if not self.stages:
@@ -465,8 +620,31 @@ class Ascertainment(Spec):
         names = [s.name for s in self.stages]
         if len(set(names)) != len(names):
             raise ValueError(f"stage names must be unique, got {names}")
+        for g in self.groups:
+            if g in ("couple", "sibship", "nuclear_family", "kinship"):
+                raise ValueError(f"groups: tables are by a grouping with a level per person "
+                                 f"(community, deme or an attribute), not {g!r}")
+        for g, tab in self.groups.items():
+            for var, lv in tab.items():
+                for k in lv:
+                    _level_code(g, k)
+        _check_shared_names(self.stages)
         seen: set = set()
         for s in self.stages:
+            b = s.base
+            if b is not None and isinstance(b.table, str):
+                tab = self.groups.get(b.by, {}).get(b.table)
+                if tab is None:
+                    raise ValueError(f"stage {s.name!r}: base table {b.table!r} is not a "
+                                     f"variable of groups[{b.by!r}]")
+                if any(not 0.0 <= v <= 1.0 for v in tab.values()):
+                    raise ValueError(f"stage {s.name!r}: base table groups[{b.by!r}]"
+                                     f"[{b.table!r}] must hold rates in [0, 1]")
+            for on in _group_refs(s):
+                gname, _, var = on.partition(".")
+                if var not in self.groups.get(gname, {}):
+                    raise ValueError(f"stage {s.name!r}: {on!r} names a group-level variable "
+                                     f"that is not in groups (groups: {self._group_vars()})")
             for r in s.at_risk.references():
                 if r not in seen:
                     raise ValueError(f"stage {s.name!r}: at_risk names {r!r}, which is not an "
@@ -500,6 +678,9 @@ class Ascertainment(Spec):
 
         return SamplingDesign.preset(name, **overrides).to_ascertainment()
 
+    def _group_vars(self) -> list[str]:
+        return [f"{g}.{v}" for g, tab in self.groups.items() for v in tab]
+
     def stage(self, name: str) -> Stage:
         for s in self.stages:
             if s.name == name:
@@ -510,6 +691,30 @@ class Ascertainment(Spec):
         """SHA-256 of the canonical JSON form: the design's provenance key."""
         text = json.dumps(self.to_dict(), sort_keys=True, separators=(",", ":"))
         return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _group_refs(stage: Stage) -> list[str]:
+    """The ``<grouping>.<variable>`` names a stage's terms and spreads read."""
+    out = []
+    for t in stage.terms:
+        if "." in (t.on or "") and t.on not in VARIABLES:
+            out.append(t.on)
+    for e in stage.shared:
+        if isinstance(e.sd, Spread) and "." in e.sd.on:
+            out.append(e.sd.on)
+    return out
+
+
+def _check_shared_names(stages) -> None:
+    """Shared effects that share a name (and so their values) must be by the same grouping."""
+    by: dict = {}
+    for s in stages:
+        for e in s.shared:
+            k = e.key(s.name)
+            spec = (e.by, e.base_generation, e.inbreeding)
+            if by.setdefault(k, (spec, s.name))[0] != spec:
+                raise ValueError(f"shared effects named {k!r} in stages {by[k][1]!r} and "
+                                 f"{s.name!r} differ in grouping; one name is one set of values")
 
 
 def require_per_person(drawn, why: str) -> None:
@@ -605,17 +810,33 @@ def _level_code(on: str, key) -> object:
 
 
 class _Ctx:
-    """The people at risk at one stage and access to their variables and relatives."""
+    """The people at risk at one stage and access to their variables, relatives and shared
+    effects."""
 
-    def __init__(self, pop, universe, pos, hits_fn):
+    def __init__(self, pop, universe, pos, hits_fn, *, stage: str = "", groups=None,
+                 shared=None):
         self.pop = pop
         self.universe = universe
         self.pos = pos
         self.idx = universe[pos]
         self._hits = hits_fn
+        self.stage = stage
+        self.groups = groups or {}
+        self._shared = shared    # _SharedDraws of the run
 
     def variable(self, on: str, name: str | None = None, component: str | None = None):
         ind = self.pop.individuals
+        gname, dot, var = on.partition(".")
+        if dot and gname in self.groups:
+            tab = self.groups[gname].get(var)
+            if tab is None:
+                raise ValueError(f"no group-level variable {on!r}; groups: "
+                                 f"{[f'{g}.{v}' for g, t in self.groups.items() for v in t]}")
+            lv = _group_level(self.pop, gname, self.idx)
+            out = np.full(self.idx.size, np.nan)
+            for k, v in tab.items():
+                out[lv == _level_code(gname, k)] = v
+            return out
         if on in ("sex", "deme", "community", "generation"):
             col = "deme" if on == "community" else on
             return np.asarray(getattr(ind, col))[self.idx].astype(float)
@@ -637,6 +858,190 @@ class _Ctx:
 
     def hits(self, relations, of):
         return self._hits(tuple(relations), tuple(of))[self.idx]
+
+    def unit_shared(self, effect: "Shared") -> np.ndarray:
+        """The effect's standardized values for the people at risk (spread 1)."""
+        if self._shared is None:
+            raise ValueError("shared effects are drawn by the stage engine (ascertain)")
+        return self._shared.unit(effect, effect.key(self.stage), self.idx)
+
+
+def _group_level(pop, grouping: str, idx) -> np.ndarray:
+    """Each person's level of a grouping with one level per person (deme or an attribute)."""
+    ind = pop.individuals
+    if grouping in ("community", "deme"):
+        return np.asarray(ind.deme)[idx].astype(float)
+    if grouping not in ind.attrs:
+        raise MissingDataError(f"no grouping {grouping!r}: not one of {GROUPINGS} nor an "
+                               f"attribute; attributes: {list(ind.attrs)}")
+    return np.asarray(ind.attrs[grouping], dtype=float)[idx]
+
+
+# --- shared effects: values keyed by (seed, stream, effect name, group id) ---------------------
+
+_GOLDEN = np.uint64(0x9E3779B97F4A7C15)
+_MIX1 = np.uint64(0xBF58476D1CE4E5B9)
+_MIX2 = np.uint64(0x94D049BB133111EB)
+
+
+def _mix64(x: np.ndarray) -> np.ndarray:
+    """SplitMix64's finalizer, elementwise on uint64 (wrapping arithmetic)."""
+    with np.errstate(over="ignore"):
+        x = x + _GOLDEN
+        x = (x ^ (x >> np.uint64(30))) * _MIX1
+        x = (x ^ (x >> np.uint64(27))) * _MIX2
+    return x ^ (x >> np.uint64(31))
+
+
+def _root(seed: int, stream: str, name: str) -> int:
+    h = hashlib.blake2b(f"{seed}\x00{stream}\x00{name}".encode(), digest_size=8).digest()
+    return int.from_bytes(h, "little")
+
+
+def _keyed_normal(root: int, *cols) -> np.ndarray:
+    """A standard normal per row, a function of ``root`` and the row's integer key columns
+    only (``cols``: int arrays of one length)."""
+    n = np.asarray(cols[0]).size
+    h = np.full(n, np.uint64(root), dtype=np.uint64)
+    for c in cols:
+        h = _mix64(h ^ np.asarray(c, dtype=np.int64).astype(np.uint64))
+    u = ((h >> np.uint64(11)).astype(np.float64) + 0.5) * 2.0 ** -53
+    from scipy.special import ndtri
+
+    return ndtri(u)
+
+
+_PAIR, _PERSON, _LEVEL = 0, 1, 2   # tags of group ids, so that id spaces never collide
+
+
+def _memberships(pop, idx, by: str) -> tuple[np.ndarray, np.ndarray]:
+    """(positions into idx, (m, 3) int64 group ids) of every person's groups of a kind."""
+    ind = pop.individuals
+    k = idx.size
+    pos, ids = [], []
+    if by in ("community", "deme") or by not in GROUPINGS:
+        lv = _group_level(pop, by, idx)
+        ok = np.isfinite(lv)
+        if ok.any() and not np.all(lv[ok] == np.floor(lv[ok])):
+            raise ValueError(f"shared effects by {by!r} need an integer-coded grouping")
+        p = np.flatnonzero(ok)
+        pos.append(p)
+        ids.append(np.column_stack([np.full(p.size, _LEVEL), lv[ok].astype(np.int64),
+                                    np.zeros(p.size, dtype=np.int64)]))
+    if by in ("sibship", "nuclear_family"):   # the family one was born into: two parents
+        mo, fa = np.asarray(ind.mother)[idx], np.asarray(ind.father)[idx]
+        p = np.flatnonzero((mo >= 0) & (fa >= 0))
+        pos.append(p)
+        ids.append(np.column_stack([np.full(p.size, _PAIR), mo[p], fa[p]]))
+    if by in ("couple", "nuclear_family"):    # each union one is a partner of
+        um, uf = np.asarray(pop.unions.mother), np.asarray(pop.unions.father)
+        where = np.full(ind.n, -1, dtype=np.int64)
+        where[idx] = np.arange(k)
+        for partner in (um, uf):
+            p = where[partner]
+            sel = p >= 0
+            pos.append(p[sel])
+            ids.append(np.column_stack([np.full(int(sel.sum()), _PAIR), um[sel], uf[sel]]))
+    pos = np.concatenate(pos) if pos else np.zeros(0, dtype=np.int64)
+    ids = np.concatenate(ids) if ids else np.zeros((0, 3), dtype=np.int64)
+    if pos.size:   # one row per person and group (a couple with several union rows)
+        rows = np.unique(np.column_stack([pos, ids]), axis=0)
+        pos, ids = rows[:, 0], rows[:, 1:]
+    return pos, ids
+
+
+class _SharedDraws:
+    """The shared effects of one run, keyed by (seed, stream, effect name, group id)."""
+
+    def __init__(self, pop, seed: int, stream: str):
+        self.pop, self.seed, self.stream = pop, seed, stream
+        self._kin: dict = {}
+
+    def unit(self, effect: "Shared", name: str, idx: np.ndarray) -> np.ndarray:
+        root = _root(self.seed, self.stream, name)
+        if effect.by == "kinship":
+            if name not in self._kin:
+                self._kin[name] = _kinship_liability(self.pop, root, effect.base_generation,
+                                                     effect.inbreeding)
+            return self._kin[name][idx]
+        pos, ids = _memberships(self.pop, idx, effect.by)
+        z = _keyed_normal(root, ids[:, 0], ids[:, 1], ids[:, 2])
+        k = idx.size
+        tot = np.bincount(pos, weights=z, minlength=k)
+        cnt = np.bincount(pos, minlength=k)
+        out = np.empty(k)
+        has = cnt > 0
+        out[has] = tot[has] / np.sqrt(cnt[has])
+        alone = np.flatnonzero(~has)   # a group of one's own
+        out[alone] = _keyed_normal(root, np.full(alone.size, _PERSON), idx[alone],
+                                   np.zeros(alone.size, dtype=np.int64))
+        return out
+
+
+def _kinship_liability(pop, root: int, base_generation, inbreeding: bool) -> np.ndarray:
+    """(N,) a liability with covariance ``2 phi_ij`` (``1 + F_i`` on the diagonal), down the
+    pedigree: founders (unknown parents, or at or before ``base_generation``) draw a standard
+    normal; a child takes the mean of its parents plus a Mendelian deviation of variance
+    ``(1 - (F_mother + F_father)/2) / 2`` (one known parent: half its value, plus variance
+    ``3/4 - F_parent/4``). Each person's deviation is keyed by (root, person)."""
+    ind = pop.individuals
+    N = ind.n
+    mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
+    gen = np.asarray(ind.generation)
+    z = _keyed_normal(root, np.full(N, _PERSON), np.arange(N), np.zeros(N, dtype=np.int64))
+    founder = (mo < 0) & (fa < 0)
+    if base_generation is not None:
+        founder |= gen <= base_generation
+    F = np.zeros(N)
+    if inbreeding:
+        par = np.unique(np.concatenate([mo[~founder], fa[~founder]]))
+        par = par[par >= 0]
+        if par.size:
+            F[par] = pop.pedigree.inbreeding(par, base_generation)
+    a = np.zeros(N)
+    for g in np.unique(gen):   # parents precede their children's generation
+        sl = np.flatnonzero(gen == g)
+        m, f, zz = mo[sl], fa[sl], z[sl]
+        fo = founder[sl]
+        both = ~fo & (m >= 0) & (f >= 0)
+        one = ~fo & ~both
+        out = zz.copy()
+        mb, fb = m[both], f[both]
+        out[both] = 0.5 * (a[mb] + a[fb]) + np.sqrt(0.5 * (1 - 0.5 * (F[mb] + F[fb]))) * zz[both]
+        p = np.where(m[one] >= 0, m[one], f[one])
+        out[one] = 0.5 * a[p] + np.sqrt(0.75 - 0.25 * F[p]) * zz[one]
+        a[sl] = out
+    return a
+
+
+def shared_effects(pop, design: "Ascertainment | Mapping | str", *, seed: int | None = None,
+                   universe=None, streams=None) -> dict:
+    """The standardized values (spread 1) of every shared effect of a design, for everyone in
+    the universe: ``{effect name: (U,) float64}``, the numbers `ascertain` draws with the same
+    seed. Multiply by the effect's sd to get its contribution to the linear predictor."""
+    design = _as_design(design)
+    if streams is None:
+        streams = Streams(seed) if seed is not None else pop.streams
+    U = (np.arange(pop.individuals.n, dtype=np.int64) if universe is None
+         else np.asarray(universe, np.int64))
+    draws = _SharedDraws(pop, _shared_seed(streams, design.stream), design.stream)
+    return {e.key(st.name): draws.unit(e, e.key(st.name), U)
+            for st in design.stages for e in st.shared}
+
+
+def _shared_seed(streams, stream: str) -> int:
+    seed = getattr(streams, "seed", None)
+    if seed is None:
+        seed = int(streams.get(stream, zlib.crc32(b"shared")).integers(2 ** 63))
+    return int(seed)
+
+
+def _as_design(design) -> "Ascertainment":
+    if isinstance(design, str):
+        return Ascertainment.preset(design)
+    if not isinstance(design, Ascertainment):
+        return Ascertainment.from_dict(design)
+    return design
 
 
 def _relation_hits(pop, members: np.ndarray, relation: str) -> np.ndarray:
@@ -719,6 +1124,7 @@ class _StageEval:
         self.matches = [t for t in terms if isinstance(t, Match)]
         self.rel = [t for t in terms if isinstance(t, RelativesIn)]
         self.own = [t for t in terms if not isinstance(t, (Match, RelativesIn))]
+        self.own += list(stage.shared)
         self.other = None
         for t in self.own:
             e = np.asarray(t.eta(ctx), dtype=float)
@@ -738,7 +1144,8 @@ class _StageEval:
         b = stage.base
         if b is not None and b.table is not None:
             lv = ctx.levels(b.by)
-            self.strata = [(lv == _level_code(b.by, key), r) for key, r in b.table.items()]
+            table = ctx.groups[b.by][b.table] if isinstance(b.table, str) else b.table
+            self.strata = [(lv == _level_code(b.by, key), r) for key, r in table.items()]
             covered = np.zeros(self.k, dtype=bool)
             for m, _ in self.strata:
                 covered |= m
@@ -805,7 +1212,7 @@ class _StageEval:
             self.beta = None
         else:
             log.warning("stage %r: match terms did not converge in 200 raking steps", st.name)
-        uniform = not st.terms and (st.base is None or st.base.table is None)
+        uniform = not st.terms and not st.shared and (st.base is None or st.base.table is None)
         return p, (None if uniform else w)
 
     def with_referral(self) -> np.ndarray:
@@ -985,10 +1392,7 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     -------
     AscertainmentResult
     """
-    if isinstance(design, str):
-        design = Ascertainment.preset(design)
-    elif not isinstance(design, Ascertainment):
-        design = Ascertainment.from_dict(design)
+    design = _as_design(design)
     if streams is None:
         streams = Streams(seed) if seed is not None else pop.streams
     ind = pop.individuals
@@ -998,6 +1402,8 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     # order (the deprecated compatibility path of cohort._legacy_sampling)
     legacy = _legacy is not None
     stream = _legacy["stream"] if legacy else design.stream
+    shared = (_SharedDraws(pop, _shared_seed(streams, stream), stream)
+              if any(st.shared for st in design.stages) else None)
     passed: dict = {}
     at_risk: dict = {}
     rule: dict = {}
@@ -1029,7 +1435,7 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
             passed[st.name] = risk.copy()
             rule[st.name] = "filter"
             continue
-        ctx = _Ctx(pop, U, pos, hits)
+        ctx = _Ctx(pop, U, pos, hits, stage=st.name, groups=design.groups, shared=shared)
         ev = _StageEval(st, ctx, legacy)
         key = zlib.crc32(st.name.encode())
         if legacy:
