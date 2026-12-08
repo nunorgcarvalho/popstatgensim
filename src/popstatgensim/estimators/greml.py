@@ -43,6 +43,7 @@ import numpy as np
 
 from ..cohort.impute import RDR_MIN_THETA_PERP
 from ..cohort.records import GRM
+from ..core.threads import resolve_threads
 from ._falconer import falconer
 from ._inputs import check_name, grm_inputs
 from .result import EstimateResult
@@ -89,7 +90,8 @@ def _partition_set(fg, grms, mats, labels, snp_counts, n_threads):
     if len(counts) != len(mats) or not all(c > 0 for c in counts):
         raise ValueError("snp_counts needs one positive count per GRM")
     return fg.GRMSet.from_arrays([np.asarray(K) * c for K, c in zip(mats, counts)], wt=counts,
-                                 names=labels, n_threads=n_threads)
+                                 names=labels,
+                                 n_threads=resolve_threads(n_threads))
 
 
 # --------------------------------------------------------------------------------------------
@@ -101,7 +103,7 @@ def greml(
     *,
     covariates: np.ndarray | None = None,
     names: Sequence[str] | None = None,
-    n_threads: int = 1,
+    n_threads: int | None = None,
     traits: Sequence[str] | None = None,
     truth: Mapping[str, float] | None = None,
     components: Sequence[str] | str | None = None,
@@ -147,8 +149,9 @@ def greml(
         ``add_intercept=True``; pass ``add_intercept=False`` to supply your own).
     names : sequence of str, optional
         Component names overriding the GRM labels (any distinct non-empty strings).
-    n_threads : int
+    n_threads : int or None
         Threads for Falconer's GRM kernels and BLAS, scoped to the call.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
     traits : sequence of str, optional
         Names of the columns of ``y``; default ``y`` (T = 1) or ``y1``, ``y2``, .... They
         appear in the parameter names only when T > 1.
@@ -232,7 +235,8 @@ def greml(
     if len(set(traits)) != T:
         raise ValueError(f"trait names must be distinct, got {traits}")
     opts = {**GREML_DEFAULTS, **options}
-    res = fg.fit(mats, y, covariates, n_threads=n_threads, traits=traits, grm_names=labels, **opts)
+    res = fg.fit(mats, y, covariates, n_threads=resolve_threads(n_threads), traits=traits,
+                 grm_names=labels, **opts)
     diag = _diagnostics(res, labels, individuals)
     diag["double"] = bool(opts.get("double")) and res.solver in ("direct", "eigen")
     return EstimateResult.from_falconer(res, "greml", truth=truth, diagnostics=diag)
@@ -261,8 +265,9 @@ class GremlSession:
         refuses one with ``ValueError`` (use :func:`greml`).
     name : str, optional
         Component name; default the GRM's label (``grm1`` for an array).
-    n_threads : int
+    n_threads : int or None
         BLAS threads for the decomposition and the fits.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
 
     Attributes
     ----------
@@ -273,14 +278,15 @@ class GremlSession:
         ``{"eigen": seconds}``.
     """
 
-    def __init__(self, grm: GRM | np.ndarray, *, name: str | None = None, n_threads: int = 1) -> None:
+    def __init__(self, grm: GRM | np.ndarray, *, name: str | None = None,
+                 n_threads: int | None = None) -> None:
         fg = falconer("greml")
         if not isinstance(grm, (GRM, np.ndarray)):
             raise TypeError("GremlSession takes one GRM record or one (n, n) array")
         mats, labels, individuals = grm_inputs(grm, None if name is None else [name])
         self.label = labels[0]
         self.individuals = individuals
-        self.n_threads = int(n_threads)
+        self.n_threads = resolve_threads(n_threads)
         t0 = time.time()
         try:
             self._eig = fg.eigen(mats[0], n_threads=self.n_threads)

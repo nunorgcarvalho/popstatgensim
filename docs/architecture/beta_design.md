@@ -1015,7 +1015,7 @@ unit expected diagonal, so the components are `Var(g_o)`, `Var(g_par)` and `2 Co
 **Falconer backends of the relationship matrices and PCA.** `grm` (with `loco=True`),
 `grm_partition`, `rdr_grms`, `dgrm` and `pca` take `backend="falconer"` (the default; Falconer's
 `grm.build`, `grm.rdr`, `grm.dgrm` and `pca.pca` on the packed genotypes, `n_threads=` for its
-kernel), `"native"` (the numpy streaming reference) or `"auto"` (Falconer when installed), as
+kernel and BLAS), `"native"` (the numpy streaming reference) or `"auto"` (Falconer when installed), as
 `gwas` does; a missing Falconer raises `OptionalDependencyError`. The matrices agree with the
 native ones to single-precision rounding (a few 1e-7 for matrices of unit scale), and the exact
 PCA to about 1e-14 (eigenvalues, vectors with signs, loadings, trace). Details worth knowing:
@@ -1191,7 +1191,7 @@ is a legal GRM, annotation or LD-panel label and none can collide with the plain
 building or parsing names. Wrappers take the rows straight from Falconer's `table()`.
 
 ```python
-greml(y, grms, *, covariates=None, names=None, n_threads=1, **options) -> EstimateResult
+greml(y, grms, *, covariates=None, names=None, n_threads=None, **options) -> EstimateResult
     # y: (n,) or (n, T); grms: a GRM or a list of GRM records (aligned to y). Parameters: "var[<name>]",
     # "var_e", "h2[<name>]" (share of total), "h2", "beta[<covariate>]"; for T > 1 each with its
     # trait(s) in parentheses, plus "cov[<name>](t1,t2)" and "rg[<name>](t1,t2)", "rg_e", "rg_g".
@@ -1201,11 +1201,11 @@ greml(cohort, trait, components=("snp",), ...)    # convenience: builds the GRMs
 GremlSession(grm).fit(y)                          # one GRM, many phenotypes or replicates: one
                                                   # eigendecomposition, O(n²) per fit
 
-ld_scores(view, *, window_cm=1.0, annot=None, backend="falconer", n_threads=1) -> LDScores
+ld_scores(view, *, window_cm=1.0, annot=None, backend="falconer", n_threads=None) -> LDScores
 ldsc_h2(sumstats, ld, *, intercept=None, n_blocks=200, ...) -> EstimateResult     # "h2", "intercept", "ratio", "h2[<annot>]", ...
 ldsc_rg(sumstats_1, sumstats_2, ld, ...) -> EstimateResult                         # "rg", "gencov", "gencov_intercept", "h2_1", "h2_2"
 
-prscs(sumstats, ld_blocks, *, phi=None, n_iter=1000, n_burnin=500, seed=None, n_threads=1) -> PolygenicScore
+prscs(sumstats, ld_blocks, *, phi=None, n_iter=1000, n_burnin=500, seed=None, n_threads=None) -> PolygenicScore
 PolygenicScore:  site (m,), weights (m,) per allele, method, info
     def score(self, view_or_cohort) -> np.ndarray
     def evaluate(self, cohort, trait) -> EstimateResult   # "r2_phenotype", "r2_genetic" (against the true genetic value)

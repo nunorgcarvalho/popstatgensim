@@ -306,7 +306,11 @@ def test_measurement_records_equal_those_of_the_local_executor(run):
     assert {r["id"] for r in local} == set(mine)
     for r in local:
         m = mine[r["id"]]
-        assert m["value"] == r["value"] and m["se"] == r["se"] and m["quantity"] == r["quantity"]
+        # equal to rounding: with more than one thread Falconer's REML and HE kernels sum
+        # per-thread partials in a timing-dependent order (about 1e-13; bitwise at one thread)
+        assert m["quantity"] == r["quantity"]
+        assert m["value"] == pytest.approx(r["value"], rel=1e-12, abs=1e-14, nan_ok=True)
+        assert m["se"] == pytest.approx(r["se"], rel=1e-12, abs=1e-14, nan_ok=True)
         assert m["provenance"]["node"] == ids["estimate:h" if r["id"].startswith("h") else
                                               "measure:*" if r["id"] == "vz" else "measure:s"]
         assert m["provenance"]["tool"].startswith("popstatgensim ")

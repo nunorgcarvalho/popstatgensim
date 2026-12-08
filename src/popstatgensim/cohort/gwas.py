@@ -67,6 +67,7 @@ from typing import Any
 
 import numpy as np
 
+from ..core.threads import resolve_threads
 from .genotypes import GenotypeView, as_view, default_block_size
 from .records import SumStats
 
@@ -196,7 +197,8 @@ def _resolve_backend(backend: str) -> str:
 
 def gwas_arrays(view, y, *, covariates=None, design: str = "population", family=None,
                 mother=None, father=None, block_size: int | None = None,
-                backend: str = "falconer", n_threads: int = 1, neff: bool | None = None) -> dict:
+                backend: str = "falconer", n_threads: int | None = None,
+                neff: bool | None = None) -> dict:
     """The numerics of `gwas`, returning a dict of plain arrays.
 
     Keys: ``beta``, ``se`` ((m, k); for ``"trio"`` also ``beta_parental``, ``se_parental``,
@@ -205,7 +207,8 @@ def gwas_arrays(view, y, *, covariates=None, design: str = "population", family=
     ``neff_summary`` (one dict per trait).
 
     ``backend`` is ``"falconer"`` (default), ``"native"`` or ``"auto"`` (see the module
-    docstring); ``n_threads`` is the thread count of Falconer's kernel. The two backends
+    docstring); ``n_threads`` is the thread count of Falconer's kernel (``None``: the
+    environment's, `core.threads`). The two backends
     reject the same arguments with the same errors, except that Falconer also needs at least two
     families with two or more members for ``"sib_difference"``. ``neff``: None adds the N_eff
     columns when Falconer's ``fam_impute.neff`` is installed, True requires it, False skips it.
@@ -389,7 +392,7 @@ def _gwas_falconer(view, Y, C, design, groups, mother, father, n_threads) -> dic
                   father=np.concatenate([fa, np.full(pad, -1)]))
     else:
         kw = dict(design=design, family=groups) if design == "sib_difference" else {}
-    res = fg.assoc((view.packed_bed(), view.n), Y, C, n_threads=n_threads, **kw)
+    res = fg.assoc((view.packed_bed(), view.n), Y, C, n_threads=resolve_threads(n_threads), **kw)
     out = dict(beta=res.beta, se=res.se, freq=res.freq, n_used=int(res.n), df=int(res.df))
     if trio:
         out.update(beta_parental=res.beta_parental, se_parental=res.se_parental, cov=res.cov)
@@ -398,7 +401,7 @@ def _gwas_falconer(view, Y, C, design, groups, mother, father, n_threads) -> dic
 
 def gwas(view, y, *, covariates=None, design: str = "population", family=None, mother=None,
          father=None, trait=None, block_size: int | None = None, backend: str = "falconer",
-         n_threads: int = 1, neff: bool | None = None) -> Any:
+         n_threads: int | None = None, neff: bool | None = None) -> Any:
     """Per-site association statistics, one streaming pass over the genotypes.
 
     Parameters
@@ -422,8 +425,9 @@ def gwas(view, y, *, covariates=None, design: str = "population", family=None, m
     backend : {"falconer", "native", "auto"}
         :func:`falconer.gwas.assoc` on the packed genotypes (default; needs Falconer, an optional
         dependency), the numpy reference, or Falconer when installed and numpy otherwise.
-    n_threads : int
+    n_threads : int or None
         Threads of Falconer's kernel.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
     neff : bool or None
         Effective sample sizes (module docstring): None when Falconer's ``fam_impute.neff`` is
         installed, True always, False never. One log line per trait goes to this module's logger.

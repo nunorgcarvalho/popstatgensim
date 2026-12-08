@@ -31,6 +31,7 @@ from typing import TYPE_CHECKING, Any, Mapping, overload
 import numpy as np
 
 from ..cohort.records import LDBlocks, SumStats, intersect
+from ..core.threads import resolve_threads
 from ._falconer import falconer
 from .result import Estimate, EstimateResult, versions
 
@@ -208,7 +209,7 @@ def prscs(
     n_iter: int = 1000,
     n_burnin: int = 500,
     seed: int | np.random.Generator | None = None,
-    n_threads: int = 1,
+    n_threads: int | None = None,
     by_chromosome: bool = False,
     truth: Mapping[str, float] | None = None,
     **options: Any,
@@ -229,7 +230,7 @@ def prscs(
     n_iter: int = 1000,
     n_burnin: int = 500,
     seed: int | np.random.Generator | None = None,
-    n_threads: int = 1,
+    n_threads: int | None = None,
     by_chromosome: bool = False,
     truth: Mapping[str, float] | None = None,
     **options: Any,
@@ -249,7 +250,7 @@ def prscs(
     n_iter: int = 1000,
     n_burnin: int = 500,
     seed: int | np.random.Generator | None = None,
-    n_threads: int = 1,
+    n_threads: int | None = None,
     by_chromosome: bool = False,
     truth: Mapping[str, float] | None = None,
     **options: Any,
@@ -276,8 +277,9 @@ def prscs(
     seed : int, numpy Generator or None
         Seed of every chain (Falconer draws from ``RandomState(seed)``, as PRS-CS); a Generator
         is used to draw it. None is not reproducible.
-    n_threads : int
+    n_threads : int or None
         Falconer's kernel threads (results do not depend on it).
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
     by_chromosome : bool
         One chain per chromosome, each with its own ``phi`` and ``sigma``, as the PRS-CS command
         does; default False shares them over the whole genome (a block must not span two
@@ -307,6 +309,7 @@ def prscs(
                                n_iter=n_iter, n_burnin=n_burnin, seed=seed, n_threads=n_threads,
                                by_chromosome=by_chromosome, truth=truth, **options)
     fp = falconer("prscs")
+    n_threads = resolve_threads(n_threads)
     t0 = time.time()
     if ld_blocks.freq is None:
         raise ValueError("ld_blocks.freq (the LD panel's allele frequencies) is needed to convert "

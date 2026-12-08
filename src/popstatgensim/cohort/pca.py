@@ -37,6 +37,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..core.threads import resolve_threads
 from .genotypes import as_view
 from .grm import _falconer_geno, _symmetrize_upper, _syrk_into
 from .gwas import _resolve_backend
@@ -154,7 +155,7 @@ def _randomized(view, k: int, oversample: int, n_iter: int, rng, block_size):
 def pca(view, k: int = 10, method: str = "auto", *, oversample: int | None = None,
         n_iter: int | None = None, rng: np.random.Generator | None = None,
         block_size: int | None = None, backend: str = "falconer", tol: float = 1e-4,
-        max_iter: int = 50, n_threads: int = 1) -> PCAResult:
+        max_iter: int = 50, n_threads: int | None = None) -> PCAResult:
     """Leading ``k`` principal components of a genotype view (or a cohort).
 
     Parameters
@@ -184,8 +185,9 @@ def pca(view, k: int = 10, method: str = "auto", *, oversample: int | None = Non
         Falconer's randomized method: stop when every one of the ``k`` Ritz pairs has relative
         residual at most ``tol`` (eigenvalues then accurate to about ``tol²``), or after
         ``max_iter`` Krylov blocks.
-    n_threads : int
+    n_threads : int or None
         Threads of Falconer's kernel and BLAS.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
 
     Returns
     -------
@@ -225,7 +227,7 @@ def pca(view, k: int = 10, method: str = "auto", *, oversample: int | None = Non
 
 
 def falconer_pca(view, k: int = 10, method: str = "auto", *, rng=None, tol: float = 1e-4,
-                 max_iter: int = 50, n_threads: int = 1):
+                 max_iter: int = 50, n_threads: int | None = None):
     """Falconer's own ``falconer.pca.PCAResult`` of a genotype view (or a cohort): what
     `pca` with the Falconer backend computes, with the allele frequencies and
     ``PCAResult.project`` that new rows (a mid-parent, an imputed parental sum / 2) are
@@ -235,7 +237,8 @@ def falconer_pca(view, k: int = 10, method: str = "auto", *, rng=None, tol: floa
 
     seed = 0 if rng is None else int(rng.integers(2 ** 32))
     return falconer("pca").pca(_falconer_geno(as_view(view)), int(k), method, tol=tol,
-                               max_iter=max_iter, seed=seed, n_threads=n_threads)
+                               max_iter=max_iter, seed=seed,
+                               n_threads=resolve_threads(n_threads))
 
 
 def _pca_falconer(view, k, method, rng, tol, max_iter, n_threads) -> PCAResult:

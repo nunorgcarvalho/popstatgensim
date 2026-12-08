@@ -32,6 +32,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 import numpy as np
 
 from ..cohort.impute import RDR_MIN_THETA_PERP
+from ..core.threads import resolve_threads
 from ._falconer import falconer
 from ._inputs import grm_inputs
 from .result import EstimateResult
@@ -72,7 +73,7 @@ def he(
     groups: np.ndarray | None = None,
     truth: Mapping[str, float] | None = None,
     chunk_rows: int | None = None,
-    n_threads: int = 1,
+    n_threads: int | None = None,
     components: Sequence[str] | str | None = None,
     pcs: int = 0,
     depth: int = 3,
@@ -116,8 +117,9 @@ def he(
         True values under the result's names.
     chunk_rows : int, optional
         Rows of the n x n matrices processed at a time; default about 32 MB per temporary.
-    n_threads : int
+    n_threads : int or None
         Threads for Falconer's GRM kernels and BLAS, scoped to the call.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
 
     Returns
     -------
@@ -153,7 +155,8 @@ def he(
             if np.shape(Km) != (len(y), len(y)):
                 raise ValueError(f"GRM {labels[k]!r} is {np.shape(Km)}, y has {len(y)} individuals")
     res = fh.fit(mats, y, covariates, grm_names=labels, diagonal=bool(diagonal), se=se,
-                 groups=groups, n_blocks=n_blocks, chunk_rows=chunk_rows, n_threads=n_threads)
+                 groups=groups, n_blocks=n_blocks, chunk_rows=chunk_rows,
+                 n_threads=resolve_threads(n_threads))
     diag = he_diagnostics(res, labels)
     messages = []
     if res.n < len(y):
