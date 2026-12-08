@@ -6,7 +6,8 @@ A saved population is a directory::
       manifest.json       format, versions, the population's spec, every piece of JSON state,
                           and the dtype, shape and SHA-256 of every array
       log.json            pop.log (per-generation diagnostics, recorder outputs, timing)
-      map.npz             chrom, pos_bp, pos_cm, chrom_cm
+      map.npz             chrom, pos_bp, pos_cm, chrom_cm (and, for sex-specific maps given
+                          as arrays, pos_cm_female, pos_cm_male, chrom_cm_female, chrom_cm_male)
       founders.npz        haplotypes (bit-packed along sites), deme, freq, founder and site
                           attribute columns
       tables.npz          the individual table (one row per individual, all generations) and
@@ -54,6 +55,7 @@ FORMAT_VERSION = 2
 
 #: Rows of founder haplotypes packed per chunk (bounds the unpacked temporary).
 _PACK_BYTES = 2**26
+_SEX_MAP_ARRAYS = ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male")
 
 
 # ---------------------------------------------------------------------------------------------
@@ -227,6 +229,14 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
         d = mp.to_dict()
         state["map"] = {"unlinked": bool(mp.unlinked),
                         "recipe": None if d.get("kind") == "arrays" else d}
+        if mp.sex_specific and d.get("kind") == "arrays":
+            # sex-specific maps (written only when present, so other saves are unchanged)
+            if mp.sex_ratio_fm is not None:
+                state["map"]["sex_ratio_fm"] = mp.sex_ratio_fm
+            else:
+                for k in _SEX_MAP_ARRAYS:
+                    w.add("map.npz", k, getattr(mp, k))
+                state["map"]["sex_arrays"] = True
 
         # founders
         f = pop.founders
@@ -410,8 +420,10 @@ def read_population(path, *, verify: bool = True) -> dict:
                 raise ValueError(f"{path}: the map's recipe {ms['recipe']} does not reproduce the "
                                  "saved map arrays (the GenomeMap constructors changed?)")
         else:
+            sex = ({k: r.get("map.npz", k) for k in _SEX_MAP_ARRAYS}
+                   if ms.get("sex_arrays") else {})
             mp = GenomeMap(arrays["chrom"], arrays["pos_bp"], arrays["pos_cm"], arrays["chrom_cm"],
-                           unlinked=ms["unlinked"])
+                           unlinked=ms["unlinked"], sex_ratio_fm=ms.get("sex_ratio_fm"), **sex)
 
         # founders
         fs = state["founders"]

@@ -151,6 +151,19 @@ def _interleave(a: np.ndarray, b: np.ndarray) -> np.ndarray:
     return out
 
 
+def _concat_records(parts: list):
+    """Concatenate records of one kind (gametes in order)."""
+    if isinstance(parts[0], UnlinkedTransmission):
+        return UnlinkedTransmission(np.concatenate([p.strand_bits for p in parts]))
+    off = [np.zeros(1, dtype=np.int64)]
+    base = 0
+    for p in parts:
+        off.append(p.offsets[1:] + base)
+        base += int(p.offsets[-1])
+    return Transmission(np.concatenate([p.start for p in parts]), np.concatenate(off),
+                        np.concatenate([p.switches for p in parts]))
+
+
 class GenomeStore(ABC):
     """The genome of the whole population across generations.
 
@@ -430,6 +443,97 @@ class GenomeStore(ABC):
         dose -= got
         return dose
 
+    # -- per-meiosis truth -------------------------------------------------------------------
+
+    def meioses(self, individuals) -> Transmission | UnlinkedTransmission:
+        """The records of the meioses that made ``individuals``: row ``2*i`` is the gamete
+        individual ``i`` (its position in ``individuals``) got from its mother, row ``2*i+1``
+        the one from its father.
+
+        Strand 0/1 is the parent's haplotype 0 (the one it got from its own mother) / 1. Works
+        for every non-founder, whether sampled into a cohort or not. A `Transmission` on a
+        linked map (at site resolution, the site-resolution record; see `MosaicStore`), an
+        `UnlinkedTransmission` on an unlinked one. Raises ``ValueError`` for founders.
+        """
+        ind = self._as_individuals(individuals)
+        gens = self.generation_of(ind)
+        if np.any(gens == 0):
+            raise ValueError("founders have no meioses in the store")
+        n = ind.shape[0]
+        parts, order = [], []
+        for g in np.unique(gens):
+            if self._records[g] is None:
+                raise ValueError(f"the record of generation {g} was dropped by retain")
+            pos = np.flatnonzero(gens == g)
+            local = ind[pos] - self._starts[g]
+            parts.append(self._view_record(self._records[g].take(_interleave(2 * local,
+                                                                              2 * local + 1))))
+            order.append(_interleave(2 * pos, 2 * pos + 1))
+        if n == 0:
+            return self._view_record(self._empty_record())
+        rows = np.concatenate(order)
+        rec = parts[0] if len(parts) == 1 else _concat_records(parts)
+        inv = np.empty_like(rows)
+        inv[rows] = np.arange(rows.shape[0])
+        return rec.take(inv)
+
+    def transmitted_strands(self, individuals, sites=None) -> np.ndarray:
+        """(n, 2, m) uint8: which haplotype of its mother (``[:, 0]``) and of its father
+        (``[:, 1]``) each individual received at each site, 0 for the parent's maternal
+        haplotype and 1 for its paternal one (see `meioses`)."""
+        rec = self.meioses(individuals)
+        sv = _Sites(self.map, sites)
+        if isinstance(rec, Transmission):
+            rec = strand_bits_of(rec, self.map)
+        st = rec.strand(self.n_sites)
+        st = st[:, sv.start:sv.stop] if sv.is_range else st[:, sv.idx]
+        return st.reshape(-1, 2, st.shape[1])
+
+    def crossovers(self, individuals) -> dict:
+        """The crossovers of the meioses that made ``individuals``, one row per crossover.
+
+        Returns a dict of equal-length arrays: ``individual`` (position in ``individuals``),
+        ``parent`` (0 mother, 1 father; the parent's sex, so the map the meiosis used),
+        ``chrom``, ``tick``, ``pos_cm`` (sex-averaged cM from the chromosome's start) and
+        ``pos_cm_parent`` (the same place on the parent's sex-specific map; equal to
+        ``pos_cm`` on a map without sex-specific maps). Rows are sorted by individual, parent
+        and position.
+
+        The independent-assortment switches at chromosome starts are not crossovers and are
+        left out (a crossover drawn at exactly a chromosome's first tick is indistinguishable
+        from one and is left out too; it changes no site). At site resolution a crossover's
+        position is the midpoint between the two sites it separates, and an even number of
+        crossovers between two adjacent sites leaves no trace. Linked maps only.
+        """
+        if self.map.unlinked:
+            raise ValueError("an unlinked map has no crossover positions")
+        ind = self._as_individuals(individuals)
+        rec = self.meioses(ind)
+        cnt = rec.n_switches
+        gam = np.repeat(np.arange(rec.n_gametes, dtype=np.int64), cnt)
+        tick = rec.switches.astype(np.int64)
+        ct = self.map.chrom_ticks.astype(np.int64)
+        chrom = np.searchsorted(ct, tick, side="right") - 1
+        keep = tick != ct[chrom]
+        gam, tick, chrom = gam[keep], tick[keep], chrom[keep]
+        pos = (tick - ct[chrom]) * (100.0 / self.map.ticks_per_morgan)
+        parent = (gam & 1).astype(np.int8)
+        pos_par = pos.copy()
+        for k in (0, 1):
+            sel = parent == k
+            pos_par[sel] = self.map.to_sex_cm(k, chrom[sel], pos[sel])
+        return {"individual": gam >> 1, "parent": parent, "chrom": chrom.astype(np.int32),
+                "tick": tick.astype(np.uint32), "pos_cm": pos, "pos_cm_parent": pos_par}
+
+    def _view_record(self, t):
+        """A stored record in the form `transmission` returns."""
+        return t
+
+    def _empty_record(self):
+        if self.map.unlinked or getattr(self, "_site", False):
+            return UnlinkedTransmission(np.zeros((0, (self.n_sites + 7) // 8), dtype=np.uint8))
+        return Transmission(np.zeros(0, np.uint8), np.zeros(1, np.int64), np.zeros(0, np.uint32))
+
     # -- retention ---------------------------------------------------------------------------
 
     @abstractmethod
@@ -683,6 +787,9 @@ class MosaicStore(GenomeStore):
         if not self._site or isinstance(t, UnlinkedTransmission):
             return t
         return strand_bits_of(t, self.map)
+
+    def _view_record(self, t):
+        return site_transmission(t, self.map) if self._site else t
 
     def transmission(self, generation: int) -> Transmission:
         """The transmission record that produced ``generation`` (>= 1; negative from the latest).
