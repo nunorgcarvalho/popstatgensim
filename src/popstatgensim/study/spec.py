@@ -430,7 +430,8 @@ class RecordSpec(Spec, abstract=True):
 
 
 class GrmRecord(RecordSpec, kind="grm"):
-    """A relationship matrix (args: component, sites, alpha, label, depth)."""
+    """A relationship matrix (args: component, sites, alpha, label, depth; for component ``rdr``
+    also imputed and min_theta_perp, which build the RDR matrices from imputed parents)."""
 
 
 class GrmPartitionRecord(RecordSpec, kind="grm_partition"):

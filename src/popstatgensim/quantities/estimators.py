@@ -36,7 +36,8 @@ kind           args (all optional unless marked)
 ``grm``        ``component`` (``snp`` default, ``ibd``, ``pedigree``, ``rdr``),
                ``sites`` (``all`` or global site indices; ``snp`` only), ``alpha``,
                ``label`` (default the component; ``rdr`` gives ``o``, ``p``, ``op``),
-               ``depth`` (``pedigree``)
+               ``depth`` (``pedigree``), ``imputed`` and ``min_theta_perp`` (``rdr`` only:
+               fit on imputed parental genotypes, see below)
 ``sumstats``   ``trait`` (required), ``design``, ``covariates``, ``pcs``, ``sites``
 ``grm_partition``  ``partition`` (required: a preset name such as ``maf3`` or ``ld_quartiles``, or
                ``[kind, spec]`` as in `cohort.partition.PARTITION_PRESETS`), ``names``, ``rest``,
@@ -45,6 +46,15 @@ kind           args (all optional unless marked)
 ``ld_scores``  ``window_cm``, ``backend``, ``sites``
 ``ld_blocks``  ``sites``, ``block_cm``, ``boundaries``, ``max_sites``
 =============  =====================================================================
+
+RDR from imputed parents. An ``rdr`` GRM record with ``imputed`` builds the three matrices from
+the parental genotypes imputed by ``Cohort.impute_parental``: ``imputed`` is a method name
+(``"falconer:best"``) or a mapping ``{method: ..., <impute_parental options>}`` (plain values
+only, so the record is a JSON spec and content-addressed by it), and ``min_theta_perp`` (default
+0.02, ``null`` keeps everyone) is the information rule of ``Cohort.rdr_grms``: the probands it
+leaves out are not in the record's individuals, and the estimators fit on the individuals the
+record holds. The same code path as ``estimators.greml(cohort, trait, components="rdr",
+imputed=...)``, so a simulated study runs RDR as a real-data analysis would.
 
 Truth. For ``greml`` and ``he`` the truth is that of `estimators._cohort.cohort_truth`; for
 ``ldsc_h2`` it is the heritability ``Var(g) / Var(y)`` of the summary statistics' trait among the
@@ -73,7 +83,8 @@ __all__ = ["RECORD_KINDS", "RecordStore", "attach_records", "record_store", "mea
 RECORD_KINDS = ("grm", "grm_partition", "sumstats", "ld_scores", "ld_blocks")
 
 _ARGS = {
-    "grm": {"component", "sites", "alpha", "label", "depth", "block_size"},
+    "grm": {"component", "sites", "alpha", "label", "depth", "block_size", "imputed",
+            "min_theta_perp"},
     "grm_partition": {"partition", "names", "rest", "alpha", "prefix", "ld_window_cm", "block_size"},
     "sumstats": {"trait", "design", "covariates", "pcs", "sites", "block_size"},
     "ld_scores": {"window_cm", "backend", "sites", "block_size"},
@@ -115,10 +126,28 @@ def _normalize(spec: Mapping, where: str) -> dict:
         raise ValueError(f"{where}: a sumstats record needs args.trait")
     if kind == "grm" and args.get("component", "snp") not in _GRM_COMPONENTS:
         raise ValueError(f"{where}: component is one of {_GRM_COMPONENTS}, got {args['component']!r}")
+    if kind == "grm" and args.get("component", "snp") != "rdr" and \
+            {"imputed", "min_theta_perp"} & set(args):
+        raise ValueError(f"{where}: imputed and min_theta_perp go with component 'rdr'")
+    if kind == "grm" and "min_theta_perp" in args and "imputed" not in args:
+        raise ValueError(f"{where}: min_theta_perp goes with imputed")
+    if kind == "grm" and "imputed" in args:
+        _imputed_spec(args["imputed"], where)
     on = dict(spec.get("on") or {})
     if set(on) - {"cohort"}:
         raise ValueError(f"{where}: on is {{cohort: <name>}}, got {sorted(on)}")
     return {"kind": kind, "on": on, "args": args}
+
+
+def _imputed_spec(value, where: str = "imputed"):
+    """``(method, options)`` of an ``imputed`` argument: a method name or ``{method, ...options}``
+    of plain values."""
+    if isinstance(value, str):
+        return value, {}
+    if isinstance(value, Mapping) and isinstance(value.get("method"), str):
+        return value["method"], {k: v for k, v in value.items() if k != "method"}
+    raise ValueError(f"{where}: imputed is a method name or {{method: <name>, <options>}}, "
+                     f"got {value!r}")
 
 
 def _sites(value):
@@ -221,8 +250,10 @@ def _build_grm(cohort, a: dict):
 
     comp = a.get("component", "snp")
     label = a.get("label", comp)
-    if comp != "snp" and set(a) - {"component", "label", "depth"}:
-        raise ValueError(f"a {comp} GRM takes component, label and depth only")
+    extra = {"imputed", "min_theta_perp"} if comp == "rdr" else set()
+    if comp != "snp" and set(a) - {"component", "label", "depth"} - extra:
+        raise ValueError(f"a {comp} GRM takes component, label and depth only"
+                         + (" (and imputed, min_theta_perp)" if extra else ""))
     if comp == "snp":
         opts = {k: a[k] for k in ("alpha", "block_size") if k in a}
         return grm(cohort.view(_sites(a.get("sites"))), label=label, **opts)
@@ -234,7 +265,14 @@ def _build_grm(cohort, a: dict):
         base = pedigree_base(cohort, a.get("depth", DEFAULT_DEPTH))
         return GRM(2.0 * cohort.pedigree_kinship(base_generation=base).toarray(), 0, cohort.idx,
                    label)
-    _, mats = cohort.rdr_grms()
+    from ..estimators._cohort import rdr_matrices
+    from ..cohort.impute import RDR_MIN_THETA_PERP
+
+    imputed = None
+    if "imputed" in a:
+        method, opts = _imputed_spec(a["imputed"])
+        imputed = cohort.impute_parental(method, **opts)
+    _, mats, _ = rdr_matrices(cohort, imputed, a.get("min_theta_perp", RDR_MIN_THETA_PERP))
     return mats
 
 
