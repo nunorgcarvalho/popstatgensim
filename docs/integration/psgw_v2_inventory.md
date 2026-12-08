@@ -75,7 +75,7 @@ Read-only inventory: nothing in psgw was edited, built, staged or committed.
   code), **partial** (a related quantity with a different convention), **no**.
 - psgs conventions that matter throughout: haplotype 0 of an individual is the maternal gamete
   and haplotype 1 the paternal one (founders: arbitrary); genetic values are centered on the
-  reference frequencies `p0` (the realized founder frequencies, pooled over demes); variances
+  reference frequencies `p0` (since D-0099, 2026-12-08: the founder model's latent frequencies, pooled over demes by founder share; before, the realized founder frequencies); variances
   use `ddof=0`.
 
 ---
@@ -110,7 +110,7 @@ IDs `S<n>` are referenced from Parts 3 and 5.
 
 | ID | Symbol / term | Macro | Definition | Kind | Where | psgs today |
 |---|---|---|---|---|---|---|
-| S18 | `p_k`, allele frequency | | `p_k \;:=\; \E[G_{ik}^{(u)}] \qquad \text{for } u \in \{m, p\}`, `p_k \in (0,1)`; "the expected allele of an individual" | site parameter | `eq:allele-freq` L294-L297 | partial: `pop.p0` (realized founder frequency) is the only fixed per-site frequency; `founders` spec `afs` draws it. Which is `p_k` is a decision (Part 5, V1) |
+| S18 | `p_k`, allele frequency | | `p_k \;:=\; \E[G_{ik}^{(u)}] \qquad \text{for } u \in \{m, p\}`, `p_k \in (0,1)`; "the expected allele of an individual" | site parameter | `eq:allele-freq` L294-L297 | partial: `pop.p0` (since D-0099 the founder model's latent frequency; before, the realized founder frequency) is the only fixed per-site frequency; `founders` spec `afs` draws it. Which is `p_k` is a decision (Part 5, V1) |
 | S19 | `q_k` | | `q_k := 1 - p_k`; `\Var[G_{ik}^{(u)}] = p_k q_k` | site parameter | L299 | derivable |
 | S20 | `x_{ik}^{(u)}`, centered allele | | `x_{ik}^{(u)} \;:=\; G_{ik}^{(u)} - p_k`, `\in (-1,1)` | allele RV | `eq:centered-allele` L303 | derivable: haplotypes minus `p0` |
 | S21 | `x_{ik}`, centered genotype | | `x_{ik} \;:=\; x_{ik}^{(m)} + x_{ik}^{(p)} \;=\; G_{ik} - 2 p_k`, `\in (-2,2)` | genotype RV | `eq:centered-genotype` L304 | derivable: dosage minus `2 p0`; `GenotypeView.blocks(standardize=False)` gives raw dosages |
@@ -1161,7 +1161,7 @@ R18, R21, R27-R48, R55-R60. Every Section 2 result (R29-R47) is in that set.
 
 | ID | What is vague | Where | Options |
 |---|---|---|---|
-| V1 | What `p_k` is in a simulation: the model's expected allele (`eq:allele-freq`), the founder spectrum's draw, or psgs's realized founder frequency `p0` | S18, A12, every standardized quantity | `p0` matches psgs centering and the earlier decision D-0009 (pinned base standardization) |
+| V1 | What `p_k` is in a simulation: the model's expected allele (`eq:allele-freq`), the founder spectrum's draw, or psgs's realized founder frequency `p0` | S18, A12, every standardized quantity | `p0` matches psgs centering and the earlier decision D-0009 (pinned base standardization). Since D-0099 (2026-12-08) `p0` is the founder model's latent frequency |
 | V2 | Which reading of `Constant-freq` a check enforces: the stated expectation (holds under neutral drift) or realized frequencies (fail with drift), and with what tolerance | A12, C3 | realized drift against a tolerance tied to the downstream effect on `V_A` (a sensitivity check) |
 | V3 | `V_A` and `\VAo`: realized `\Var[g]` in the population (`eq:additive-variance`) vs genic `\sum 2p_kq_k\beta_k^2` (L1661) vs `M\sigma_\beta^2` (A30) | S31, S108, C5 | psgs has all three; each row of Part 3 needs one named |
 | V4 | `Random-mating` across sexes: the box makes every pair equally likely and lists "no modeling of sex"; psgs pairs only females with males | A21, R32 | accept sex-stratified random pairing as satisfying A21, or flag it |

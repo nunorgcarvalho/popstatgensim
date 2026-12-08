@@ -55,10 +55,15 @@ class Founders:
     deme_names : list of str
         Name of each deme index (at least ``deme.max() + 1`` entries).
     freq : (M,) float64
-        Reference allele frequency ``p0``: the realized frequency of allele 1 over all founder
-        haplotypes, pooled over demes. Used for centering and effect-size calibration. May be
-        given as None when the haplotypes are drawn on demand (`founders.lazy`); it is then
-        counted from them the first time it is read.
+        Reference allele frequency ``p0`` of allele 1, used for centering and effect-size
+        calibration. For a frequency model (`Independent`, `Structured`) it is the model's
+        latent frequency, not a count over the drawn alleles: the expected frequency of allele 1
+        over the founder haplotypes given the leaf frequencies the model drew, i.e. the mixture
+        of leaf frequencies weighted by each leaf's share of founders (an admixed founder counts
+        towards each leaf in its ancestry proportions); with one deme, the site's frequency
+        itself (user decision D-0099). It differs from the realized frequency by the sampling
+        noise of ``2 n`` alleles. Other specs (`Copying`, `FromArrays`) give the realized
+        frequency (pending a rule for them). The realized frequency is `realized_freq`.
     attrs : dict of str -> (n,) array
         Optional per-founder columns, e.g. ``"x"``, ``"y"`` (grid coordinates) or
         ``"ancestry_<deme name>"`` (admixture proportions).
@@ -88,15 +93,9 @@ class Founders:
         names = [str(s) for s in self.deme_names]
         if deme.size and (deme.min() < 0 or deme.max() >= len(names)):
             raise ValueError("deme labels must index deme_names")
-        lazy_freq = self.freq is None
-        if lazy_freq:
-            if not getattr(self.haplotypes, "lazy", False):
-                raise ValueError("freq may be None only for haplotypes drawn on demand")
-            freq = None
-        else:
-            freq = np.asarray(self.freq, dtype=np.float64)
-            if freq.shape != (self.haplotypes.n_sites,):
-                raise ValueError(f"freq must have shape ({self.haplotypes.n_sites},)")
+        freq = np.asarray(self.freq, dtype=np.float64)
+        if freq.shape != (self.haplotypes.n_sites,):
+            raise ValueError(f"freq must have shape ({self.haplotypes.n_sites},)")
         attrs = {}
         for name, values in dict(self.attrs).items():
             a = np.asarray(values)
@@ -112,16 +111,16 @@ class Founders:
             site_attrs[str(name)] = a
         self.deme, self.deme_names, self.freq = deme, names, freq
         self.attrs, self.site_attrs = attrs, site_attrs
-        if lazy_freq:
-            del self.freq                       # counted on first read (`__getattr__`)
 
-    def __getattr__(self, name: str):
-        # only reached when ``freq`` was left to be counted from on-demand haplotypes
-        if name == "freq" and "haplotypes" in self.__dict__:
-            freq = np.asarray(self.haplotypes.allele_freq(), dtype=np.float64)
-            self.freq = freq
-            return freq
-        raise AttributeError(name)
+    def realized_freq(self, sites=None) -> np.ndarray:
+        """Realized frequency of allele 1 over all founder haplotypes, pooled over demes.
+
+        ``sites`` is None (every site) or an int array; returns float64 of that length. Counted
+        from the alleles each call, for diagnostics and tests; the reference frequency used for
+        centering and effect sizes is `freq` (``p0``). Founders drawn on demand
+        (`founders.lazy`) count only the stream blocks holding the sites asked for.
+        """
+        return np.asarray(self.haplotypes.allele_freq(sites), dtype=np.float64)
 
     @property
     def n(self) -> int:
@@ -226,6 +225,21 @@ class _Layout:
             return None
         return 2 * int(self.leaf_n.sum()), np.repeat(self.ancestry, 2, axis=0)
 
+    def leaf_weights(self) -> np.ndarray:
+        """(L,) share of the founder haplotypes drawn from each leaf's frequencies: a leaf
+        founder counts for its leaf, an admixed founder for each leaf in its proportions."""
+        w = self.leaf_n.astype(np.float64)
+        if self.n_admixed:
+            w = w + self.ancestry.sum(axis=0)
+        return w / self.n
+
+    def latent_freq(self, leaf_freq: np.ndarray) -> np.ndarray:
+        """(M,) latent pooled frequency of allele 1 from ``(L, M)`` leaf frequencies: the
+        expected realized frequency given them (see `Founders.freq`)."""
+        if self.n_leaves == 1:
+            return np.clip(np.array(leaf_freq[0], dtype=np.float64), 0.0, 1.0)
+        return np.clip(self.leaf_weights() @ leaf_freq, 0.0, 1.0)
+
     def founders(self, haplotypes: FounderHaplotypes, freq: np.ndarray,
                  site_attrs: dict | None = None) -> Founders:
         deme = self.deme()
@@ -251,7 +265,8 @@ class _FrequencyModel(FounderSpec, abstract=True):
 
     Subclasses implement ``_layout(rng)`` and ``_leaf_freq(n_sites, rng)``; `generate` draws
     every allele independently from its leaf's frequency (admixed founders: from the mixture of
-    leaf frequencies given by their ancestry proportions).
+    leaf frequencies given by their ancestry proportions). The founders' reference frequency
+    ``freq`` is the latent pooled frequency (`_Layout.latent_freq`), not a count of alleles.
 
     Random substreams: ``rng.spawn(3)`` gives, in order, the layout stream (admixture
     proportions), the frequency stream and the allele stream. `Copying` spawns its own streams
@@ -283,10 +298,17 @@ class _FrequencyModel(FounderSpec, abstract=True):
     def _generate_from(self, map: GenomeMap, layout: _Layout, r_freq: np.random.Generator,
                        r_alleles: np.random.Generator, packed: bool | None) -> Founders:
         """`generate` after the layout is drawn (shared with `founders.lazy`)."""
-        haps, freq = _draw_alleles(r_alleles, self._leaf_freq(map.n_sites, r_freq),
-                                   2 * layout.n, map.n_sites, layout.hap_groups(),
-                                   layout.hap_ancestry(), packed)
-        return layout.founders(haps, freq)
+        chunks: list[np.ndarray] = []
+
+        def kept(it):
+            for p in it:
+                chunks.append(p)
+                yield p
+
+        haps, _ = _draw_alleles(r_alleles, kept(self._leaf_freq(map.n_sites, r_freq)),
+                                2 * layout.n, map.n_sites, layout.hap_groups(),
+                                layout.hap_ancestry(), packed)
+        return layout.founders(haps, layout.latent_freq(np.concatenate(chunks, axis=1)))
 
 
 # ---------------------------------------------------------------------------------------------
