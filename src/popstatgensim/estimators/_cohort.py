@@ -40,7 +40,9 @@ pieces. PCs (``pcs=``) are those of the members used. The result says what was l
 ``messages[0]`` (one line) and ``diagnostics["rdr"]`` (``parents``: ``"true"`` or the imputation
 method; with an imputation also ``min_theta_perp``, ``n_imputed``, ``n_kept``, ``n_excluded``,
 ``excluded_by_source`` and ``n_unknown``). The truth below is the same estimand either way, taken
-over the members used.
+over the members used. The fit also reports the N_eff of each component (``diagnostics["neff"]``
+and a line in ``messages``; `estimators.rdr`) from the ``theta_perp`` of the members used: 1 each
+with true parents (the truth plug-in), the imputation's own with ``imputed=``.
 
 The RDR fit. With ``components="rdr"`` alone, `greml` and `he` fit through `estimators.rdr`,
 which calls ``falconer.rdr.fit`` (``method="reml"`` for `greml`, ``"he"`` for `he`): the fit a
@@ -120,7 +122,7 @@ from .result import estimate_name
 
 __all__ = ["COMPONENTS", "DEFAULT_DEPTH", "RDR_PC_SETS", "is_cohort", "cohort_inputs",
            "cohort_truth", "on_cohort", "pedigree_base", "rdr_matrices", "rdr_pcs",
-           "ldsc_on_cohort", "prscs_on_cohort"]
+           "rdr_theta_perp", "ldsc_on_cohort", "prscs_on_cohort"]
 
 COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
 
@@ -184,6 +186,23 @@ def rdr_matrices(cohort, imputed=None, min_theta_perp: float | None = RDR_MIN_TH
         return used, rdr, msgs
     used, rdr = cohort.rdr_grms(imputed=imputed, min_theta_perp=min_theta_perp)
     return used, rdr, [imputed.diagnostics["rdr_filter"]["message"]]
+
+
+def rdr_theta_perp(used, imputed=None) -> np.ndarray:
+    """``theta_perp`` of the members ``used`` by an RDR fit (the cohort `rdr_matrices`
+    returns): 1 with true parents (the truth plug-in), else the imputation's own per member
+    (NaN where its method does not report one), for the N_eff of the fit (`estimators.rdr`)."""
+    from ._neff import truth_theta_perp
+
+    if imputed is None:
+        return truth_theta_perp(used.n)
+    pos = np.full(used.pop.individuals.n, -1, dtype=np.int64)
+    pos[np.asarray(imputed.individuals)] = np.arange(len(imputed.individuals))
+    rows = pos[used.idx]
+    if (rows < 0).any():
+        raise ValueError("the imputation does not cover every member used")
+    tp = imputed.theta_perp
+    return np.full(used.n, np.nan) if tp is None else np.asarray(tp, dtype=np.float64)[rows]
 
 
 def rdr_pc_set(pc_set: str | None, fit_rdr: bool) -> str:
@@ -401,7 +420,7 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
 
         method = {v: k for k, v in RDR_METHODS.items()}[fn.__name__]
         res = rdr(y, grms, method=method, pcs=P, direct_pcs=D, covariates=X, truth=truth,
-                  **kwargs)
+                  theta_perp=rdr_theta_perp(used, imputed), **kwargs)
     else:
         res = fn(y, grms, covariates=X, truth=truth, **kwargs)
     res.messages[:0] = messages
