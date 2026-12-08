@@ -27,9 +27,10 @@ member has at least six generations of pedigree above it (relationships and exac
 third cousins).
 
 **Versions.** ``version=1`` (the default, `UKB_LIKE`) is the recipe above, unchanged.
-``version=2`` (`UKB_LIKE_V2`, under evaluation) replaces the 1970-cohort mating with the
+``version=2`` (`UKB_LIKE_V2`; fitted, not yet the default) replaces the 1970-cohort mating with the
 ``"ukb_parents"`` era recipe (the parents of participants, born about 1900-1945: ONS completed
-family size of the mothers' cohorts and multi-partner fertility scaled by ``mpf_scale``), and
+family size of the mothers' cohorts and multi-partner fertility at 0.25 times the 1970
+cohort's, fitted to UK Biobank's second-degree pairs), and
 recruits with age-specific participation (UK Biobank's birth-year deciles) under the
 ``"ukb_like_families_v2"`` design; see ``docs/architecture/ukb_like_cohort.md``.
 """
@@ -55,7 +56,7 @@ UKB_LIKE: dict = {
     "yield": 0.040,
 }
 
-#: Version 2 (under evaluation): the era's mating (``"ukb_parents"``: ONS family sizes of the
+#: Version 2 (fitted; not yet the default): the era's mating (``"ukb_parents"``: ONS family sizes of the
 #: participants' mothers' cohorts; multi-partner fertility as the 1970 cohort's times
 #: ``mpf_scale``) and age-specific participation (design ``"ukb_like_families_v2"``).
 UKB_LIKE_V2: dict = {

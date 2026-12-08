@@ -226,3 +226,66 @@ Run a grid point: `PYTHONPATH=src python validation/ukb_calibrate.py --mpf-scale
 --iters 12 --out DIR` (about 10 minutes and 10.5 GB on one core at 400,000 per generation);
 collect: `--collect "DIR/*.json"`.
 
+### Result
+
+Version 2 on new population seeds, none used in the fit: four replicates of 20,000 (seeds
+101-104) and one of 60,000 (seed 201); per 10,000 participants (replicate SD), version 1's
+result beside them.
+
+| quantity | UKB per 10k | v2, 4 x 20k | v2, 60k | v1, 4 x 20k | v1, 60k |
+|---|---|---|---|---|---|
+| PO pairs | 128.1 | 126.0 +- 9.4 | 128.9 | 122.7 | 132.6 |
+| FS pairs | 463.8 | 473.0 +- 15.9 | 467.8 | 467.4 | 463.4 |
+| deg2 pairs | 227.2 | 229.1 +- 5.3 | 212.5 | 326.8 | 338.7 |
+| deg3 pairs | 1369.8 | 1392.1 +- 34.3 | 1382.4 | 1235.7 | 1261.5 |
+| deg2 + deg3 | 1597.0 | 1621.1 +- 39.0 | 1594.9 | 1562.5 | 1600.1 |
+| related individuals (deg <= 3) | 3023 | 3400 +- 45 | 3355 | 3323 | 3364 |
+| FS groups | 412.2 | 429.4 +- 14.4 | 414.6 | 427.2 | 418.1 |
+| of 3 / 4 | 20.8 / 1.31 | 18.9 / 1.14 | 20.8 / 2.01 | 17.5 / 1.0 | 19.2 / 1.4 |
+| of 5 / 6 | 0.21 / 0.04 | 0 / 0 | 0.17 / 0 | 0 / 0 | 0 / 0 |
+| families, 0 / 1 / 2 parents | 407.8 / 80.7 / 21.0 | 425.4 / 80.7 / 20.1 | 411.4 / 84.4 / 20.3 | 423.2 / 79.6 / 19.2 | 414.1 / 82.3 / 23.0 |
+| RDR offspring | 946.0 | 976.8 +- 25.6 | 956.1 | 968.8 | 959.4 |
+| offspring + parents | 1058.0 | 1064.4 +- 45.7 | 1070.7 | 1078.8 | 1076.5 |
+| closest relative >= 630 cM | 30.2% | 33.9% | 33.5% | 33% | 33% |
+
+Demography of the simulated population (people born 1937-1970): 2.29 full siblings per person
+(UK Biobank participants report 2.23), 0.37 half siblings, 4.5% of their parents with offspring
+by two or more partners, mother's age at a birth 28.1 (SD 6.0); the cohort's birth-year
+deciles (1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1963) match UK Biobank's to a year.
+Of the KING second-degree pairs, about 25% are half siblings and 70% avuncular (version 1: 57%
+and 39%).
+
+Cost: about 2.7 minutes and 27 GB per 20,000 on one core (10 generations of 548,000), and 9
+minutes and 43 GB at 60,000. Reproduce with `PYTHONPATH=src python
+validation/ukb_family_structure.py --version 2 --n-cohort 20000 --reps 4 --seed 101`.
+
+(An earlier version of `compare_table` misaligned rows when replicates had different family
+keys, such as a two-parent family of three in one replicate only; rows now align by name.
+Version 1's table above shows no sign of it: its replicate SD of RDR offspring is 6.)
+
+### What is still off, and why
+
+* **Related individuals: 1.11-1.12x** (v1: 1.10x), the same pairs spread over more people.
+  UK Biobank's relatives are concentrated in fewer participants: participation runs in
+  families beyond the first degree and in places (invitations went to people within 25 miles
+  of 22 centers; relatives live close, Nait Saada et al. 2020). The model recruits every
+  relative beyond the first degree at the base rate wherever they live. Geographic structure
+  with recruitment by area is follow-up task-20261208-042209.
+* **Distant relatives** are far too many against Nait Saada et al.'s curve (64% vs 23.4% at
+  226.5 cM), for the same reason and those given for version 1; not a fit target.
+* **Half siblings in the pedigree (0.37 per person)** are more than register data suggest for
+  later cohorts (Netherlands, born 1965-1978: 0.06-0.12 living). The fit fixes their number in
+  the cohort through UK Biobank's deg2 count, but the model makes them in fewer, larger
+  clusters: each union of a multi-partner parent draws its offspring from the full per-pair
+  distribution. Only 4.5% of parents have children by two partners, against the 1970
+  cohort's 15-17%. KING's blurring of second and third degree (flagged in the IRI notebook)
+  is emulated only through realized kinship, not estimation noise, so the split in the real
+  file could be somewhat off too.
+* **Sibling groups of five or six** now occur (0.17 per 10,000 at 60,000; UKB 0.25), but are
+  too rare to fit; groups of four vary between 0.9 and 1.5x.
+* **MZ twins** are not simulated (UKB: 3.7 pairs per 10,000; 2.27% of participants report a
+  multiple birth). Follow-up task-20261208-042209.
+* **Not modeled:** participation by sex (54.4% of participants are women), deprivation and
+  region (Fry et al. 2017), and the parent-child age gap is a little wide (SD 6.0 against
+  ONS's 4.9-5.6 for the mothers' cohorts).
+

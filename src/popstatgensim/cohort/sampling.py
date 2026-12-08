@@ -45,7 +45,7 @@ DESIGNS: dict[str, dict] = {
     # fitted in docs/architecture/ukb_like_cohort.md; for cohort.ukb_like populations
     "ukb_like_families": {"birth_window": (1937, 1970), "fraction": 0.026, "enrich": 0.015,
                           "enrich_mates": 0.32},
-    # version 2 (under evaluation; cohort.ukb_like version=2 populations): age-specific
+    # version 2 (fitted, not yet the default; cohort.ukb_like version=2): age-specific
     # participation (UK Biobank's birth-year deciles, mating.presets.UKB_BIRTH_YEAR_DECILES)
     "ukb_like_families_v2": {"birth_window": (1937, 1970), "fraction": 0.0254,
                              "enrich_siblings": 0.0054, "enrich_parent_offspring": 0.016,
