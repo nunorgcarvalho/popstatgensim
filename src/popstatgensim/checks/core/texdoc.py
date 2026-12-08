@@ -269,6 +269,7 @@ class TexDoc:
         self._ghost: set[int] = set()    # offsets of unwrapped typed macros: no text, not even a space
         self.clean = self._blank_typed(self._blank_revisions(self._blank_notes(commented)))
         self._items: dict[str, Any] | None = None
+        self._sent_cache: tuple[str, list[int], list[int]] | None = None
         self._envs = self._scan_envs()
         self.headings = self._scan_headings()
         self.boxes = self._scan_boxes()
@@ -745,9 +746,17 @@ class TexDoc:
 
     def _sentence_around(self, pos: int) -> tuple[int, int]:
         text = self.clean
-        a = 0
-        for m in _SENT_BREAK.finditer(text, 0, pos):
-            a = m.end()
+        if self._sent_cache is None or self._sent_cache[0] is not text:
+            # The sentence breaks are found once. A break is visible to a scan that stops at `pos`
+            # when it ends by `pos`; a full stop also needs the whitespace after it, one more character.
+            ends, visible = [], []
+            for m in _SENT_BREAK.finditer(text):
+                ends.append(m.end())
+                visible.append(m.end() + (1 if m.group(0)[:1] in ".!?" else 0))
+            self._sent_cache = (text, ends, visible)
+        _, ends, visible = self._sent_cache
+        k = bisect.bisect_right(visible, pos)
+        a = ends[k - 1] if k else 0
         m = _SENT_BREAK.search(text, pos)
         b = m.start() + (1 if m.group(0)[:1] in ".!?" else 0) if m else len(text)
         return a, b

@@ -2,7 +2,7 @@
 
 The plain records of section 10 of the design (``GRM``, ``SumStats``, ``LDScores``,
 ``LDBlocks``) and their alignment helper; the streaming genotype view (``GenotypeView``) and the
-analysis functions that produce the records (``grm``, ``gwas``, ``ld_scores``, ``ld_blocks``,
+analysis functions that produce the records (``grm``, ``gwas``, ``ld_blocks``,
 ``pca``, ``rdr_grms``, ``dgrm``); measured quantities next to the assortative-mating theory
 (``compare_to_theory``, ``compare_trajectory``; module ``measure``; the measurements themselves
 are `popstatgensim.quantities`); parental-genotype imputation (``impute_parental``); and
@@ -22,7 +22,7 @@ from .grm import dgrm, grm, rdr_grms
 from .partition import GRMPartition, grm_partition
 from .gwas import TrioSumStats, gwas
 from .impute import ParentalImputation, impute_parental, matrix_error
-from .ld import ld_blocks, ld_scores
+from .ld import ld_blocks
 from .measure import TheoryComparison, TrajectoryComparison, compare_to_theory, compare_trajectory
 from .pca import PCAResult, pca
 from . import relatedness
@@ -35,7 +35,7 @@ from .ukb_like import ukb_like_cohort, ukb_like_population
 from .records import GRM, LDBlocks, LDScores, SumStats, intersect, load, site_names
 
 __all__ = ["Cohort", "rdr_grms", "grm_partition", "GRMPartition", "GRM", "LDBlocks", "LDScores", "SumStats", "intersect", "load", "site_names",
-           "GenotypeView", "grm", "gwas", "TrioSumStats", "ld_scores", "ld_blocks", "pca",
+           "GenotypeView", "grm", "gwas", "TrioSumStats", "ld_blocks", "pca",
            "PCAResult", "dgrm", "ParentalImputation", "impute_parental", "matrix_error",
            "TheoryComparison", "TrajectoryComparison", "compare_to_theory", "compare_trajectory",
            "SamplingDesign", "SampledCohort", "sample_cohort", "DESIGNS", "relatedness",

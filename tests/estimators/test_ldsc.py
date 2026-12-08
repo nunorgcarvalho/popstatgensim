@@ -7,6 +7,7 @@ import numpy as np
 import pytest
 
 from helpers import estimator_sims as S
+from helpers.native_reference import ld_scores_native
 
 from popstatgensim import estimators as est
 from popstatgensim.cohort import LDScores, intersect
@@ -77,13 +78,13 @@ def _within(r, name, truth):
 
 
 # ---- LD Scores ----
-def test_native_ld_scores_small_case_by_hand():
+def test_reference_ld_scores_small_case_by_hand():
     rng = np.random.default_rng(0)
     D = rng.binomial(2, 0.3, (40, 5))
     D[:, 3] = 0                                                       # monomorphic: dropped
     chrom = np.array([1, 1, 1, 2, 2])
     cm = np.array([0.0, 0.5, 2.0, 0.0, 0.1])
-    L = ld_scores(D, map=(chrom, cm), window_cm=1.0, backend="native", sites=[2, 4, 6, 8, 10])
+    L = ld_scores_native(D, map=(chrom, cm), window_cm=1.0, sites=[2, 4, 6, 8, 10])
     assert L.site.tolist() == [2, 4, 6, 10] and L.n_ref == 40 and L.m_total == 4.0
     r = np.corrcoef(D[:, [0, 1]], rowvar=False)[0, 1]
     r2 = r * r - (1 - r * r) / 38
@@ -91,7 +92,7 @@ def test_native_ld_scores_small_case_by_hand():
     assert L.l2[2] == pytest.approx(1.0) and L.l2[3] == pytest.approx(1.0)  # alone in its window
 
 
-def test_native_and_falconer_agree(panel):
+def test_reference_and_falconer_agree(panel):
     pytest.importorskip("falconer")
     rng = np.random.default_rng(1)
     ref = panel["ref"][:, :1200].copy()
@@ -100,7 +101,7 @@ def test_native_and_falconer_agree(panel):
     annot = np.column_stack([rng.random(1200) < 0.3, rng.uniform(0, 1, 1200)])
     for kw in ({}, {"annot": annot, "annot_names": ["bin", "cont"]}):
         a = ld_scores(ref, map=(chrom, cm), window_cm=0.5, **kw)
-        b = ld_scores(ref, map=(chrom, cm), window_cm=0.5, backend="native", **kw)
+        b = ld_scores_native(ref, map=(chrom, cm), window_cm=0.5, **kw)
         assert a.m == b.m == 1199 and np.array_equal(a.site, b.site) and 7 not in a.site
         assert np.allclose(a.l2, b.l2, rtol=1e-9, atol=1e-9)
         assert np.allclose(a.m_total, b.m_total) and np.allclose(a.m_common, b.m_common)
@@ -110,7 +111,7 @@ def test_native_and_falconer_agree(panel):
     v = ld_scores(view, window_cm=0.5)
     assert np.array_equal(v.site, np.delete(np.arange(100, 1300), 7))
     assert np.allclose(v.l2, ld_scores(ref, map=(chrom, cm), window_cm=0.5).l2, rtol=1e-9, atol=1e-9)
-    assert np.allclose(ld_scores(view, window_cm=0.5, backend="native").l2, v.l2, rtol=1e-9, atol=1e-9)
+    assert np.allclose(ld_scores_native(view, window_cm=0.5).l2, v.l2, rtol=1e-9, atol=1e-9)
 
 
 def test_ld_scores_validation_and_optional_falconer(monkeypatch):
@@ -118,11 +119,10 @@ def test_ld_scores_validation_and_optional_falconer(monkeypatch):
     with pytest.raises(ValueError, match="map"):
         ld_scores(D)
     with pytest.raises(ValueError, match="contiguous"):
-        ld_scores(D, map=(np.array([1, 2, 1, 2, 1, 2]), np.zeros(6)), backend="native")
+        ld_scores(D, map=(np.array([1, 2, 1, 2, 1, 2]), np.zeros(6)))
     with pytest.raises(ValueError, match="decrease"):
-        ld_scores(D, map=(np.ones(6), np.array([0, 1, 0.5, 2, 3, 4.0])), backend="native")
+        ld_scores(D, map=(np.ones(6), np.array([0, 1, 0.5, 2, 3, 4.0])))
     monkeypatch.setitem(sys.modules, "falconer", None)
-    assert ld_scores(D, map=(np.ones(6), np.arange(6.0)), backend="native").m == 6
     with pytest.raises(OptionalDependencyError):
         ld_scores(D, map=(np.ones(6), np.arange(6.0)))
 

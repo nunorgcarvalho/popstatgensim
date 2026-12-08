@@ -697,7 +697,9 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
         mark = np.zeros(k, dtype=np.uint8)
         row_of = np.full(k, -1, dtype=np.int32)
         bound = max(8, (founder_block_bytes // max(1, k)) // 8 * 8)
-        width = min(DECODE_BLOCK, bound)
+        # founders drawn on demand pay for every (row, stream block) a window reads: they ask
+        # for narrower windows, so each window needs fewer rows
+        width = min(DECODE_BLOCK, bound, int(getattr(fh, "decode_width", DECODE_BLOCK)))
     for c0, c1 in sv.blocks(width):
         ticks = sv.ticks[c0:c1]
         tix, tsh = _tick_index(ticks)

@@ -56,7 +56,9 @@ class Founders:
         Name of each deme index (at least ``deme.max() + 1`` entries).
     freq : (M,) float64
         Reference allele frequency ``p0``: the realized frequency of allele 1 over all founder
-        haplotypes, pooled over demes. Used for centering and effect-size calibration.
+        haplotypes, pooled over demes. Used for centering and effect-size calibration. May be
+        given as None when the haplotypes are drawn on demand (`founders.lazy`); it is then
+        counted from them the first time it is read.
     attrs : dict of str -> (n,) array
         Optional per-founder columns, e.g. ``"x"``, ``"y"`` (grid coordinates) or
         ``"ancestry_<deme name>"`` (admixture proportions).
@@ -86,9 +88,15 @@ class Founders:
         names = [str(s) for s in self.deme_names]
         if deme.size and (deme.min() < 0 or deme.max() >= len(names)):
             raise ValueError("deme labels must index deme_names")
-        freq = np.asarray(self.freq, dtype=np.float64)
-        if freq.shape != (self.haplotypes.n_sites,):
-            raise ValueError(f"freq must have shape ({self.haplotypes.n_sites},)")
+        lazy_freq = self.freq is None
+        if lazy_freq:
+            if not getattr(self.haplotypes, "lazy", False):
+                raise ValueError("freq may be None only for haplotypes drawn on demand")
+            freq = None
+        else:
+            freq = np.asarray(self.freq, dtype=np.float64)
+            if freq.shape != (self.haplotypes.n_sites,):
+                raise ValueError(f"freq must have shape ({self.haplotypes.n_sites},)")
         attrs = {}
         for name, values in dict(self.attrs).items():
             a = np.asarray(values)
@@ -104,6 +112,16 @@ class Founders:
             site_attrs[str(name)] = a
         self.deme, self.deme_names, self.freq = deme, names, freq
         self.attrs, self.site_attrs = attrs, site_attrs
+        if lazy_freq:
+            del self.freq                       # counted on first read (`__getattr__`)
+
+    def __getattr__(self, name: str):
+        # only reached when ``freq`` was left to be counted from on-demand haplotypes
+        if name == "freq" and "haplotypes" in self.__dict__:
+            freq = np.asarray(self.haplotypes.allele_freq(), dtype=np.float64)
+            self.freq = freq
+            return freq
+        raise AttributeError(name)
 
     @property
     def n(self) -> int:
@@ -260,7 +278,11 @@ class _FrequencyModel(FounderSpec, abstract=True):
     def generate(self, map: GenomeMap, rng: np.random.Generator, *,
                  packed: bool | None = None) -> Founders:
         r_layout, r_freq, r_alleles = rng.spawn(3)
-        layout = self._layout(r_layout)
+        return self._generate_from(map, self._layout(r_layout), r_freq, r_alleles, packed)
+
+    def _generate_from(self, map: GenomeMap, layout: _Layout, r_freq: np.random.Generator,
+                       r_alleles: np.random.Generator, packed: bool | None) -> Founders:
+        """`generate` after the layout is drawn (shared with `founders.lazy`)."""
         haps, freq = _draw_alleles(r_alleles, self._leaf_freq(map.n_sites, r_freq),
                                    2 * layout.n, map.n_sites, layout.hap_groups(),
                                    layout.hap_ancestry(), packed)

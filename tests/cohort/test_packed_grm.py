@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from helpers.native_reference import grm_native
 from helpers.populations import falconer_available, small_population
 
 from popstatgensim.cohort import GRM, dgrm, grm, grm_partition, rdr_grms
@@ -116,7 +117,7 @@ def test_falconer_records_are_packed_and_equal_the_dense_path(pop):
         assert lo[ch].packed is not None and np.array_equal(lo[ch].K, Kc)
     assert dgrm(c).packed is not None
     assert all(r.packed is not None for r in grm_partition(c, "maf2"))
-    assert grm(c, backend="native").packed is None             # native records stay dense
+    assert grm_native(c).packed is None                        # reference records stay dense
 
 
 def _table(res):

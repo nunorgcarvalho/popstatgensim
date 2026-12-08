@@ -1,11 +1,14 @@
-"""ld_scores and ld_blocks (design section 10) against dense all-pairs computations."""
+"""The streaming LD Score reference and ld_blocks (design section 10) against dense all-pairs
+computations."""
 
 import numpy as np
 import pytest
 from helpers.cohort_data import small_pop
 
+from helpers.native_reference import COMMON_MAF, ld_scores_arrays
+
 from popstatgensim.cohort.genotypes import GenotypeView
-from popstatgensim.cohort.ld import COMMON_MAF, _corr, block_bounds, ld_scores_arrays
+from popstatgensim.cohort.ld import _corr, block_bounds
 from popstatgensim.genome import GenomeMap
 
 

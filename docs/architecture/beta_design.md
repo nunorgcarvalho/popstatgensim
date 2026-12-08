@@ -983,9 +983,8 @@ class GenotypeView:
 Analysis functions take a `GenotypeView` (or a cohort) and return plain records:
 
 ```python
-grm(view, *, alpha=-1.0, loco=False, dtype=np.float64, backend="falconer") -> GRM   # K = X Xᵀ / m (alpha = −1), (n, n)
-gwas(view, y, *, covariates=None, design="population", backend="falconer") -> SumStats   # designs: "population", "sib_difference", "trio"
-ld_scores(view, *, window_cm=1.0, annot=None) -> LDScores                # unbiased r² sums in a cM window
+grm(view, *, alpha=-1.0, loco=False, dtype=np.float64) -> GRM   # K = X Xᵀ / m (alpha = −1), (n, n)
+gwas(view, y, *, covariates=None, design="population") -> SumStats   # designs: "population", "sib_difference", "trio"
 ld_blocks(view, *, block_cm=1.0 | boundaries=...) -> LDBlocks            # dense within-block correlation matrices
 pca(view, k=10, method="auto", backend="falconer") -> PCAResult
 ibd_kinship(cohort) / pedigree_kinship(cohort) -> sparse matrix          # exact realized and expected relatedness
@@ -1014,35 +1013,34 @@ pedigree kinship matrix, tracing kinship only `ceil((1 - log2 max_kinship) / 2)`
 the cohort (`None` for exact). `with_parents()` keeps members whose two parents still have
 genotypes. `gwas(trait, component=None, design=..., covariates=None, pcs=0, sites=None)`:
 `"sib_difference"` gets full-sibship labels from the pedigree, `"trio"` the members with parents
-and their parents' views. `gwas(..., backend="falconer"|"native"|"auto")` runs Falconer's kernel on
-the packed genotypes by default (a trio analysis packs each distinct individual once; Falconer
-is optional, so a missing install raises `OptionalDependencyError`) and keeps the numpy pass as
-the reference (`"native"`); the two agree to about 1e-13. `ld_scores(..., backend="auto"|"falconer"|"native")` routes to
-Falconer when installed, else to the native streaming implementation, and returns the same record
-either way, in Falconer's (LDSC's) convention: sites without a score (monomorphic) are left out
-and `m_common` counts MAF > 5% computed as Falconer does (the native `cohort.ld_scores` function
-itself keeps every site with l2 = 0 for monomorphic ones). `ibd_kinship()` needs a mosaic store;
+and their parents' views. `gwas` runs Falconer's kernel on
+the packed genotypes (a trio analysis packs each distinct individual once; Falconer is required,
+a missing install raises `OptionalDependencyError`); the numpy pass it agrees with to about 1e-13
+lives in `tests/helpers/native_reference.py` as a reference. `ld_scores` is Falconer's, with its
+(LDSC's) convention: sites without a score (monomorphic) are left out and `m_common` counts
+MAF > 5% computed as Falconer does. `ibd_kinship()` needs a mosaic store;
 `pedigree_kinship(base_generation=None)`. `cohort.grm.rdr_grms(view, mother, father)` builds
 `R_oo`, `R_pp`, `R_op` (labels `o`, `p`, `op`) by streaming, with in-sample binomial
 standardization (offspring `p_o`, parents `p_par = mean(g)/4`, `Z_p` of variance 2), each with
 unit expected diagonal, so the components are `Var(g_o)`, `Var(g_par)` and `2 Cov(g_o, g_par)`.
 
-**Falconer backends of the relationship matrices and PCA.** `grm` (with `loco=True`),
-`grm_partition`, `rdr_grms`, `dgrm` and `pca` take `backend="falconer"` (the default; Falconer's
-`grm.build`, `grm.rdr`, `grm.dgrm` and `pca.pca` on the packed genotypes, `n_threads=` for its
-kernel and BLAS), `"native"` (the numpy streaming reference) or `"auto"` (Falconer when installed), as
-`gwas` does; a missing Falconer raises `OptionalDependencyError`. The matrices agree with the
-native ones to single-precision rounding (a few 1e-7 for matrices of unit scale), and the exact
+**Falconer for the relationship matrices and PCA.** `grm` (with `loco=True`), `rdr_grms`,
+`rdr_grms_from_sums` and `dgrm` always use Falconer's `grm.build`, `grm.rdr` and `grm.dgrm` on the
+packed genotypes (`n_threads=` for its kernel and BLAS; no `backend=` argument, and a missing
+Falconer raises `OptionalDependencyError`; the numpy implementations are test references in
+`tests/helpers/native_reference.py`). `grm_partition` and `pca` still take
+`backend="falconer"` (the default), `"native"` or `"auto"`. The matrices agree with the
+numpy ones to single-precision rounding (a few 1e-7 for matrices of unit scale), and the exact
 PCA to about 1e-14 (eigenvalues, vectors with signs, loadings, trace). Details worth knowing:
 the psgs records keep dense `(n, n)` matrices, so each Falconer result (a packed float32 triangle)
 is expanded to the requested `dtype` one matrix at a time; `dgrm` always passes `method`
-explicitly (Falconer's own default is `"between_chroms"`, psgs's `"genome_wide"`), uses the native
-construction when a precomputed `grm=` is given, and its `"between_chroms"` construction
-does not grow with the number of chromosomes (one n x n x n product per chromosome natively);
+explicitly (Falconer's own default is `"between_chroms"`, psgs's `"genome_wide"`), applies its closed form
+to a precomputed `grm=` when one is given, and its `"between_chroms"` construction
+does not grow with the number of chromosomes (one n x n x n product per chromosome in the numpy reference);
 the randomized `pca` is Falconer's block Krylov method with a residual stop (`tol=1e-4`,
 `max_iter=50`), which recovers the within-group components that the native range finder with four
 power iterations leaves a few percent off (`oversample=` and `n_iter=` are native-only);
-`block_dtype=` of `grm_matrix` is native-only; with `loco=True` Falconer lists only chromosomes
+with `loco=True` Falconer lists only chromosomes
 with a polymorphic site.
 
 **PCA plots.** `cohort.plot_pca(color_by=None, *, pcs=(1, 2), ...)` (also `PCAResult.plot(color)`
@@ -1110,9 +1108,8 @@ and a readable `str()`):
     default `"both"` (the parents' PCs as `pcs`, the probands' own as `direct_pcs`), or
     `"parental"` / `"proband"` alone; the parental PCs are `falconer.rdr.parental_pcs` of the true
     or imputed parental sums on one `falconer.pca` of the members used (`estimators._cohort.rdr_pcs`).
-  - *Still duplicated in popstatgensim:* (1) the NumPy reference RDR matrices
-    (`_rdr_native`, `_rdr_native_sums`, `backend="native"`): the fallback without Falconer and the
-    independent check in the tests; (2) the number 0.02 (`RDR_MIN_THETA_PERP`, a test keeps it equal
+  - *Still duplicated in popstatgensim:* (1) the NumPy reference RDR matrices, now only in
+    `tests/helpers/native_reference.py` as the independent check (no library fallback); (2) the number 0.02 (`RDR_MIN_THETA_PERP`, a test keeps it equal
     to Falconer's); (3) the built-in imputers `sibs`, `freq` and `pcs` with their hand-set
     `theta_perp` (0 or unknown), which Falconer's `lin_eq2`, `uaf_pop` and `uaf_pc` cover with
     Falconer's own `theta_perp`; (4) the simulator-side truth of the RDR components
@@ -1164,7 +1161,7 @@ and a readable `str()`):
     kept in the `.npz`. A summary is plain JSON: a number that is not finite (the ratio of a
     population GWAS, which has no a-priori value) is `null` (`_neff.json_safe`), also for the
     RDR block when it reaches a row.
-- `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms", backend=...)`, the alpha's
+- `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms")`, the alpha's
   `get_DGRM`: the assortative-mating *disequilibrium* relationship matrix (not dominance), from
   the in-sample binomially standardized GRM.
 - `traits.Truth` gains `effects_A[trait] = (sites, b)` (per-allele effects of `g`) and
@@ -1226,7 +1223,7 @@ greml(cohort, trait, components=("snp",), ...)    # convenience: builds the GRMs
 GremlSession(grm).fit(y)                          # one GRM, many phenotypes or replicates: one
                                                   # eigendecomposition, O(n²) per fit
 
-ld_scores(view, *, window_cm=1.0, annot=None, backend="falconer", n_threads=None) -> LDScores
+ld_scores(view, *, window_cm=1.0, annot=None, n_threads=None) -> LDScores
 ldsc_h2(sumstats, ld, *, intercept=None, n_blocks=200, ...) -> EstimateResult     # "h2", "intercept", "ratio", "h2[<annot>]", ...
 ldsc_rg(sumstats_1, sumstats_2, ld, ...) -> EstimateResult                         # "rg", "gencov", "gencov_intercept", "h2_1", "h2_2"
 

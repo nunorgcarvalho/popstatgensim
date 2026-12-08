@@ -26,16 +26,14 @@ degrees of freedom ``n_used - n_nuisance - n_genotype_terms``; standard errors a
 ones (homoskedastic, independent residuals within the reduced model). Sites where a genotype
 regressor has no variation left after reduction get NaN.
 
-Backends
+Falconer
 --------
-``backend="falconer"`` (the default) runs :func:`falconer.gwas.assoc`, whose C kernel works on
-the 2-bit packed genotypes without decoding them (`GenotypeView.packed_bed`, about 5x faster than
-decoding blocks to floating point and, with Falconer's kernel, several times faster than the
-whole native pass). ``backend="native"`` is the numpy implementation below, the reference the
-Falconer backend is tested against (they agree to about 1e-13), and it needs nothing optional;
-``backend="auto"`` picks Falconer when it is installed. With Falconer, a trio GWAS packs each
+The statistics come from :func:`falconer.gwas.assoc`, whose C kernel works on the 2-bit packed
+genotypes without decoding them (`GenotypeView.packed_bed`); Falconer is required (a missing
+install raises `OptionalDependencyError`). The numpy implementation it was checked against (they
+agree to about 1e-13) lives in ``tests/helpers/native_reference.py``. A trio GWAS packs each
 distinct individual of the offspring and both parental views once (parents are shared among
-siblings), and ``block_size`` is ignored (the kernel does not decode).
+siblings).
 
 Effective sample sizes
 ----------------------
@@ -68,7 +66,7 @@ from typing import Any
 import numpy as np
 
 from ..core.threads import resolve_threads
-from .genotypes import GenotypeView, as_view, default_block_size
+from .genotypes import GenotypeView, as_view
 from .records import SumStats
 
 __all__ = ["gwas", "gwas_arrays", "TrioSumStats"]
@@ -186,6 +184,7 @@ def _as_matrix(name: str, a, n: int) -> np.ndarray:
 
 
 def _resolve_backend(backend: str) -> str:
+    """Backend choice of the estimators that still have a numpy path (`pca`, `grm_partition`)."""
     if backend not in ("falconer", "native", "auto"):
         raise ValueError(f"backend must be 'falconer', 'native' or 'auto', got {backend!r}")
     if backend == "auto":
@@ -195,29 +194,12 @@ def _resolve_backend(backend: str) -> str:
     return backend
 
 
-def gwas_arrays(view, y, *, covariates=None, design: str = "population", family=None,
-                mother=None, father=None, block_size: int | None = None,
-                backend: str = "falconer", n_threads: int | None = None,
-                neff: bool | None = None) -> dict:
-    """The numerics of `gwas`, returning a dict of plain arrays.
-
-    Keys: ``beta``, ``se`` ((m, k); for ``"trio"`` also ``beta_parental``, ``se_parental``,
-    ``cov``), ``sigma2`` ((m, k) residual variance), ``freq`` (m,) in the rows used, ``n_used``,
-    ``df``; with N_eff (module docstring) the design's ``neff_*`` columns ((m, k)) and
-    ``neff_summary`` (one dict per trait).
-
-    ``backend`` is ``"falconer"`` (default), ``"native"`` or ``"auto"`` (see the module
-    docstring); ``n_threads`` is the thread count of Falconer's kernel (``None``: the
-    environment's, `core.threads`). The two backends
-    reject the same arguments with the same errors, except that Falconer also needs at least two
-    families with two or more members for ``"sib_difference"``. ``neff``: None adds the N_eff
-    columns when Falconer's ``fam_impute.neff`` is installed, True requires it, False skips it.
-    """
-    backend = _resolve_backend(backend)
+def _validate_gwas_inputs(view, y, covariates, design, family, mother, father):
+    """Check the arguments of `gwas_arrays`: ``(view, Y, C, groups, mother, father)``."""
     view = as_view(view)
     if design not in _DESIGNS:
         raise ValueError(f"design must be one of {_DESIGNS}")
-    n, m = view.n, view.m
+    n = view.n
     Y = _as_matrix("y", y, n)
     C = None if covariates is None else _as_matrix("covariates", covariates, n)
     groups = None
@@ -240,13 +222,30 @@ def gwas_arrays(view, y, *, covariates=None, design: str = "population", family=
                 raise ValueError(f"{nm} view must have the same sites and number of rows")
     elif mother is not None or father is not None:
         raise ValueError("mother= and father= are only used by design='trio'")
+    return view, Y, C, groups, mother, father
 
-    if backend == "falconer":
-        out = _gwas_falconer(view, Y, C, design, groups, mother, father, n_threads)
-        red = _Reducer(n, groups, C)
-    else:
-        red = _Reducer(n, groups, C)
-        out = _gwas_native(view, Y, red, trio, mother, father, block_size)
+
+def gwas_arrays(view, y, *, covariates=None, design: str = "population", family=None,
+                mother=None, father=None, n_threads: int | None = None,
+                neff: bool | None = None) -> dict:
+    """The numerics of `gwas`, returning a dict of plain arrays.
+
+    Keys: ``beta``, ``se`` ((m, k); for ``"trio"`` also ``beta_parental``, ``se_parental``,
+    ``cov``), ``sigma2`` ((m, k) residual variance), ``freq`` (m,) in the rows used, ``n_used``,
+    ``df``; with N_eff (module docstring) the design's ``neff_*`` columns ((m, k)) and
+    ``neff_summary`` (one dict per trait).
+
+    ``n_threads`` is the thread count of Falconer's kernel (``None``: the environment's,
+    `core.threads`); ``"sib_difference"`` needs at least two families with two or more members.
+    ``neff``: None adds the N_eff columns when Falconer's ``fam_impute.neff`` is installed, True
+    requires it, False skips it.
+    """
+    view, Y, C, groups, mother, father = _validate_gwas_inputs(
+        view, y, covariates, design, family, mother, father)
+    n = view.n
+    trio = design == "trio"
+    out = _gwas_falconer(view, Y, C, design, groups, mother, father, n_threads)
+    red = _Reducer(n, groups, C)
     _add_sigma2(out, Y, red, trio)
     if _neff_wanted(neff):
         from ..estimators._neff import gwas_columns
@@ -277,7 +276,7 @@ def _add_sigma2(out: dict, Y: np.ndarray, red: _Reducer, trio: bool) -> None:
     """``out["sigma2"]``: the residual variance of each site's fit, ``(y'M y - b'X'M y) / df``,
     from the reduced phenotype and the estimates. With ``b'X'M y = sigma2 W``, ``W`` the Wald
     statistic of the genotype terms (``t^2``; in trios the two-term form with ``cov``), it is
-    ``y'M y / (df + W)``; NaN where the site is undefined. The same for both backends."""
+    ``y'M y / (df + W)``; NaN where the site is undefined."""
     Yr = red.reduce(Y[red.keep])
     yy = np.einsum("ij,ij->j", Yr, Yr)[None, :]
     b, se = out["beta"], out["se"]
@@ -289,69 +288,6 @@ def _add_sigma2(out: dict, Y: np.ndarray, red: _Reducer, trio: bool) -> None:
         else:
             W = (b / se) ** 2
         out["sigma2"] = yy / (out["df"] + W)
-
-
-def _gwas_native(view, Y, red: _Reducer, trio: bool, mother, father,
-                 block_size: int | None) -> dict:
-    """`gwas_arrays` by the numpy reference on decoded blocks."""
-    n, m = view.n, view.m
-    keep = red.keep
-    n_terms = 2 if trio else 1
-    df = red.n_used - red.rank - n_terms
-    if df < 1:
-        raise ValueError(f"no residual degrees of freedom ({red.n_used} individuals used)")
-    Yr = red.reduce(Y[keep])
-    yy = np.einsum("ij,ij->j", Yr, Yr)
-    k = Y.shape[1]
-    out = {name: np.full((m, k), np.nan) for name in ("beta", "se")}
-    if trio:
-        for name in ("beta_parental", "se_parental", "cov"):
-            out[name] = np.full((m, k), np.nan)
-    freq = np.empty(m)
-    all_rows = red.n_used == n
-    bs = default_block_size(n, 8 * (3 if trio else 1)) if block_size is None else block_size
-
-    def reduced(v: GenotypeView, sl: slice):
-        x = v._decode(sl.start, sl.stop)
-        x = x if all_rows else x[keep]
-        xf = x.astype(np.float64)
-        return x, red.reduce(xf)
-
-    tol = 1e-9
-    for sl in view.block_slices(bs):
-        x, xr = reduced(view, sl)
-        freq[sl] = x.sum(axis=0, dtype=np.int64) / (2.0 * red.n_used)
-        sxy = xr.T @ Yr                                 # (w, k)
-        sxx = np.einsum("ij,ij->j", xr, xr)             # (w,)
-        if not trio:
-            ok = sxx > tol * red.n_used
-            b = sxy[ok] / sxx[ok, None]
-            s2 = (yy[None, :] - b * sxy[ok]) / df
-            out["beta"][sl][ok] = b
-            out["se"][sl][ok] = np.sqrt(s2 / sxx[ok, None])
-            continue
-        _, tm = reduced(mother, sl)
-        _, tf = reduced(father, sl)
-        tr = tm + tf
-        sty = tr.T @ Yr
-        stt = np.einsum("ij,ij->j", tr, tr)
-        sxt = np.einsum("ij,ij->j", xr, tr)
-        det = sxx * stt - sxt ** 2
-        ok = (sxx > tol * red.n_used) & (stt > tol * red.n_used) & (det > tol * sxx * stt)
-        with np.errstate(divide="ignore", invalid="ignore"):
-            inv = np.where(ok, 1.0 / det, np.nan)[:, None]
-            bd = (stt[:, None] * sxy - sxt[:, None] * sty) * inv
-            bp = (sxx[:, None] * sty - sxt[:, None] * sxy) * inv
-            s2 = (yy[None, :] - bd * sxy - bp * sty) / df
-            out["beta"][sl] = bd
-            out["beta_parental"][sl] = bp
-            out["se"][sl] = np.sqrt(s2 * stt[:, None] * inv)
-            out["se_parental"][sl] = np.sqrt(s2 * sxx[:, None] * inv)
-            out["cov"][sl] = -s2 * sxt[:, None] * inv
-    out["freq"] = freq
-    out["n_used"] = red.n_used
-    out["df"] = df
-    return out
 
 
 def _parent_rows(view: GenotypeView, mother: GenotypeView, father: GenotypeView):
@@ -400,8 +336,8 @@ def _gwas_falconer(view, Y, C, design, groups, mother, father, n_threads) -> dic
 
 
 def gwas(view, y, *, covariates=None, design: str = "population", family=None, mother=None,
-         father=None, trait=None, block_size: int | None = None, backend: str = "falconer",
-         n_threads: int | None = None, neff: bool | None = None) -> Any:
+         father=None, trait=None, n_threads: int | None = None,
+         neff: bool | None = None) -> Any:
     """Per-site association statistics, one streaming pass over the genotypes.
 
     Parameters
@@ -420,13 +356,8 @@ def gwas(view, y, *, covariates=None, design: str = "population", family=None, m
         Parental genotypes for ``"trio"``: row ``i`` is the parent of ``view``'s row ``i``.
     trait : str or sequence of str, optional
         Trait name(s) recorded in the result (one per column of ``y``).
-    block_size : int, optional
-        Sites per block (native backend).
-    backend : {"falconer", "native", "auto"}
-        :func:`falconer.gwas.assoc` on the packed genotypes (default; needs Falconer, an optional
-        dependency), the numpy reference, or Falconer when installed and numpy otherwise.
     n_threads : int or None
-        Threads of Falconer's kernel.
+        Threads of Falconer's kernel (:func:`falconer.gwas.assoc` on the packed genotypes).
         ``None`` (the default) uses the environment's thread count (`core.threads`).
     neff : bool or None
         Effective sample sizes (module docstring): None when Falconer's ``fam_impute.neff`` is
@@ -442,8 +373,7 @@ def gwas(view, y, *, covariates=None, design: str = "population", family=None, m
     """
     view = as_view(view)
     res = gwas_arrays(view, y, covariates=covariates, design=design, family=family,
-                      mother=mother, father=father, block_size=block_size, backend=backend,
-                      n_threads=n_threads, neff=neff)
+                      mother=mother, father=father, n_threads=n_threads, neff=neff)
     multi = np.ndim(y) == 2
     k = res["beta"].shape[1]
     if trait is None or isinstance(trait, str):

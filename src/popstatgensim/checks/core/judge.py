@@ -89,6 +89,7 @@ from statistics import NormalDist
 from typing import Any, Mapping, Sequence
 
 import numpy as np
+from scipy.special import betainc as _scipy_betainc
 
 from .plan import DEFAULT_TOLERANCE
 
@@ -213,44 +214,14 @@ def bonferroni_z(z: float, n: int) -> float:
     return float(NormalDist().inv_cdf(1.0 - alpha / (2.0 * n)))
 
 
-def _betacf(a: float, b: float, x: float) -> float:
-    """Continued fraction of the incomplete beta function (modified Lentz)."""
-    tiny = 1e-300
-    qab, qap, qam = a + b, a + 1.0, a - 1.0
-    c, d = 1.0, 1.0 - qab * x / qap
-    d = 1.0 / (d if abs(d) > tiny else tiny)
-    h = d
-    for m in range(1, 20000):
-        m2 = 2 * m
-        aa = m * (b - m) * x / ((qam + m2) * (a + m2))
-        d = 1.0 + aa * d
-        d = 1.0 / (d if abs(d) > tiny else tiny)
-        c = 1.0 + aa / c
-        c = c if abs(c) > tiny else tiny
-        h *= d * c
-        aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
-        d = 1.0 + aa * d
-        d = 1.0 / (d if abs(d) > tiny else tiny)
-        c = 1.0 + aa / c
-        c = c if abs(c) > tiny else tiny
-        delta = d * c
-        h *= delta
-        if abs(delta - 1.0) < 1e-15:
-            break
-    return h
-
-
 def _betainc(a: float, b: float, x: float) -> float:
-    """The regularized incomplete beta function ``I_x(a, b)``."""
+    """The regularized incomplete beta function ``I_x(a, b)`` (``scipy.special.betainc``; it agrees
+    with the continued fraction this replaced to about 1e-12 relative, see ``tests/checks/test_judge.py``)."""
     if x <= 0.0:
         return 0.0
     if x >= 1.0:
         return 1.0
-    ln_front = (math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
-                + a * math.log(x) + b * math.log1p(-x))
-    if x < (a + 1.0) / (a + b + 2.0):
-        return math.exp(ln_front) * _betacf(a, b, x) / a
-    return 1.0 - math.exp(ln_front) * _betacf(b, a, 1.0 - x) / b
+    return float(_scipy_betainc(a, b, x))
 
 
 def _t_two_sided_tail(x: float, df: float) -> float:
@@ -266,8 +237,7 @@ def student_quantile(z: float, df: float | None) -> float:
     standard error rests on many units). The tail is taken as ``erfc(z / sqrt 2)`` rather than a
     confidence near one, so nothing cancels at large ``z``. Degrees of freedom 1 and 2 use the
     closed forms (``tan(pi p / 2)`` and ``sqrt(2) p / sqrt(1 - p^2)``, with ``p`` the confidence);
-    others invert the Student tail (regularized incomplete beta) by bisection. Standard library
-    only, like the rest of `checks.core`."""
+    others invert the Student tail (regularized incomplete beta, from scipy) by bisection."""
     z = float(z)
     if df is None or not math.isfinite(z) or df < 1 or df > 1e5 or z <= 0:
         return z
