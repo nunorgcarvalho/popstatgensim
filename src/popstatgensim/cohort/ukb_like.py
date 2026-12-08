@@ -123,7 +123,7 @@ UKB_LIKE_V3: dict = {
     "generations": 10,
     # twin births per child with an unpaired younger sibling (fitted to UK Biobank's 2.27%
     # reporting a multiple birth, a third of twin births identical)
-    "twins": {"mz": 0.0055, "dz": 0.011},
+    "twins": {"mz": 0.0063, "dz": 0.0127},
     # 40 x 60 cells of 10 km from (200, 120) km: easting 200-600, northing 120-720
     "map": {"nx": 40, "ny": 60, "cell": 10.0, "origin": (200.0, 120.0)},
     # stay in the birth cell, else move exp(-d / scale) or anywhere (long); fitted to UK
@@ -210,8 +210,10 @@ class UKBLikeDesign(Spec):
     `Ascertainment` (`to_ascertainment`) with the stages
 
     * ``eligible``: born in ``birth_window``;
-    * ``reach`` (a filter): living (`Population.positions`, ``at="home"``) within ``reach_km``
-      of the nearest center of ``centers`` (the ``center`` and ``center_distance`` variables);
+    * ``reach`` (a filter): living (`Population.positions`, ``at="home"``, after a later move
+      with probability ``move`` over a mean distance ``move_scale``: `Places`) within
+      ``reach_km`` of the nearest center of ``centers`` (the ``center`` and
+      ``center_distance`` variables);
     * ``base``: taking part, at the marginal rate ``fraction`` of those reached (``log`` link),
       with ``match`` terms that give the participants UK Biobank's shares by center
       (``center_shares``), birth-year deciles (``year_quantiles``) and female share
@@ -231,6 +233,8 @@ class UKBLikeDesign(Spec):
     reach_km: float = UKB_REACH_KM
     centers: dict[str, tuple[float, float]] | None = None   # default UKB_CENTERS
     at: Literal["home", "birth"] = "home"
+    move: float = 0.0
+    move_scale: float = 50.0
     fraction: float = 0.03
     family_sd: float = 0.0
     enrich_siblings: float = 0.0054
@@ -258,6 +262,8 @@ class UKBLikeDesign(Spec):
                 raise ValueError(f"{k} must be in [0, 1], got {getattr(self, k)}")
         if self.family_sd < 0:
             raise ValueError(f"family_sd must be >= 0, got {self.family_sd}")
+        if not 0.0 <= self.move <= 1.0 or self.move_scale <= 0:
+            raise ValueError("move must be a probability and move_scale > 0")
         if self.reach_km <= 0:
             raise ValueError(f"reach_km must be > 0, got {self.reach_km}")
         if self.female_share is not None and not 0.0 < self.female_share < 1.0:
@@ -265,7 +271,8 @@ class UKBLikeDesign(Spec):
 
     @property
     def places(self) -> Places:
-        return Places(points={k: tuple(v) for k, v in self.centers.items()}, at=self.at)
+        return Places(points={k: tuple(v) for k, v in self.centers.items()}, at=self.at,
+                      move=self.move, move_scale=self.move_scale if self.move else 0.0)
 
     def to_ascertainment(self) -> Ascertainment:
         """This design in the stage language (see the class notes)."""
@@ -320,7 +327,8 @@ def ukb_like_centers(pop, idx, design=None):
 
     design = ukb_like_design(3) if design is None else design
     pl = design.places
-    return pl.nearest(pop.positions(np.asarray(idx, dtype=np.int64), at=pl.at))
+    idx = np.asarray(idx, dtype=np.int64)
+    return pl.nearest(pl.moved(pop.positions(idx, at=pl.at), idx, "center"))
 
 
 def ukb_like_population(n_cohort: int = 10_000, *, genome=None, seed: int | None = None,

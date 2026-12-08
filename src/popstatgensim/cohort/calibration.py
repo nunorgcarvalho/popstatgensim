@@ -117,7 +117,8 @@ def _bin_shares(d: np.ndarray, prefix: str) -> dict:
 
 
 def geography_stats(cohort, fs: FamilyStructure, places, *, center_names=None,
-                    random_pairs: int = 200_000, seed: int = 0) -> dict:
+                    place_name: str = "center", random_pairs: int = 200_000,
+                    seed: int = 0) -> dict:
     """Statistics of a cohort's relatives by place, in the units of `UKB_GEO_TARGETS`.
 
     Parameters
@@ -131,12 +132,14 @@ def geography_stats(cohort, fs: FamilyStructure, places, *, center_names=None,
         born, as ``places.at`` says).
     center_names : sequence of str, optional
         Default the names of ``places.points``.
+    place_name : str
+        The places' name in the design (it keys their later moves, `Places.moved`).
     random_pairs, seed : int
         Random pairs of members drawn for the ``random`` statistics.
     """
     pop = cohort.pop
     idx = np.asarray(cohort.idx, dtype=np.int64)
-    code, _ = places.nearest(pop.positions(idx, at=places.at))
+    code, _ = places.nearest(places.moved(pop.positions(idx, at=places.at), idx, place_name))
     birth = pop.positions(idx, at="birth")
     names = list(places.points) if center_names is None else list(center_names)
     pos = lambda g: np.searchsorted(idx, g)  # noqa: E731 - cohort indices are sorted

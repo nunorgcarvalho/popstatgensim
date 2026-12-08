@@ -120,3 +120,24 @@ def test_population_group_tables_are_read_when_the_design_has_none():
     r2 = ascertain(pop, own, seed=1)
     assert r2.group_sources["deme.share"]["source"] == "design" and r2.digest == own.digest()
     assert (np.asarray(pop.individuals.deme)[r2.members] == 0).all()
+
+
+def test_places_later_moves_are_fixed_per_person_and_spread_people():
+    from popstatgensim.cohort.ascertainment import Places
+
+    pts = {"a": [0.0, 0.0]}
+    xy = np.zeros((20_000, 2))
+    idx = np.arange(20_000)
+    still = Places(points=pts)
+    np.testing.assert_array_equal(still.moved(xy, idx), xy)
+    assert "move" not in still.to_dict()
+    pl = Places(points=pts, move=0.3, move_scale=50.0)
+    a = pl.moved(xy, idx, "center")
+    np.testing.assert_array_equal(a, pl.moved(xy, idx, "center"))      # fixed per person
+    np.testing.assert_array_equal(a[5:9], pl.moved(xy[5:9], idx[5:9], "center"))
+    r = np.sqrt((a ** 2).sum(axis=1))
+    assert np.mean(r > 0) == pytest.approx(0.3, abs=0.02)
+    assert r[r > 0].mean() == pytest.approx(50.0, rel=0.05)
+    assert Places.from_dict(pl.to_dict()) == pl
+    with pytest.raises(Exception):
+        Places(points=pts, move=0.3)

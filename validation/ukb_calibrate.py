@@ -11,6 +11,13 @@ compared across grid points (``--collect``) to choose the multi-partner scale.
 
 Run one point:  ``PYTHONPATH=src python validation/ukb_calibrate.py --mpf-scale 0.25 --out d``
 Collect:        ``PYTHONPATH=src python validation/ukb_calibrate.py --collect d/*.json``
+
+**Version 3** (``--version 3``): builds the version-3 population (twins, the map with its
+dispersal kernel), records the twin shares, and fits the six knobs of `UKBLikeDesign`
+(`KNOBS_V3`: the four above, ``enrich_twins`` to the identical-twin pairs and ``family_sd``, the
+shared effect by nuclear family and center, to the share of full-sibling pairs recruited at the
+same center) with `calibration.geography_stats` as extra statistics; the verification adds the
+geography statistics against `calibration.UKB_GEO_TARGETS`.
 """
 
 from __future__ import annotations
@@ -25,6 +32,10 @@ import numpy as np
 
 KNOBS = {"fraction": "deg2+3", "enrich_siblings": "FS", "enrich_parent_offspring": "PO",
          "enrich_mates": "two_parent_ratio"}
+KNOBS_V3 = {**KNOBS, "enrich_twins": "MZ", "family_sd": "same_center_FS"}
+GEO_REPORT = ["same_center_MZ", "same_center_PO", "same_center_FS", "same_center_deg2",
+              "same_center_deg3", "same_center_related", "same_center_random",
+              "related_per_pair", "relatives_0", "relatives_1", "relatives_2+"]
 REPORT = ["PO", "FS", "deg2", "deg3", "deg2+3", "two_parent_ratio", "fs_groups",
           "fs_groups_3plus", "fs_groups_5plus", "related", "rdr_offspring"]
 
@@ -87,6 +98,79 @@ def run_point(a):
         json.dump(out, f, indent=1, default=str)
 
 
+def run_point_v3(a):
+    import popstatgensim as psg
+    from popstatgensim.cohort import family_structure, sample_cohort
+    from popstatgensim.cohort.calibration import (UKB_GEO_TARGETS, UKB_TARGETS, calibrate_design,
+                                                  cohort_stats, geography_stats,
+                                                  population_stats, target_table)
+    from popstatgensim.cohort.ukb_like import UKB_LIKE_V3, ukb_like_design, ukb_like_population
+
+    t0 = time.time()
+
+    def log(m):
+        print(f"[{time.time() - t0:7.0f}s] {m}", flush=True)
+
+    pop = ukb_like_population(a.n_gen * UKB_LIKE_V3["yield"],
+                              genome=psg.GenomeMap.human_like(a.sites), seed=a.seed, version=3)
+    log(f"built version 3: {pop}")
+    ps = population_stats(pop)
+    ind = pop.individuals
+    yb = np.floor(np.asarray(ind.attrs["birth_year"]))
+    win = (yb >= 1937) & (yb <= 1970)
+    co, mz = np.asarray(ind.attrs["co_twin"]), np.asarray(ind.attrs["twin_mz"])
+    ps["twin_share"] = float(np.mean(co[win] >= 0))
+    ps["mz_share_of_twins"] = float(np.mean(mz[win & (co >= 0)] == 1))
+    log(f"population: {ps}")
+
+    design = ukb_like_design(3)
+    if a.start:
+        design = design.replace(**json.loads(a.start))
+    places = design.places
+    targets = {**UKB_TARGETS, **UKB_GEO_TARGETS}
+    knobs = dict(KNOBS_V3)
+    if a.no_family_sd:
+        knobs.pop("family_sd")
+
+    def extra(sc, fs):
+        return geography_stats(sc.cohort, fs, places)
+
+    fs = family_structure(sample_cohort(pop, design, seed=999).cohort)
+    st = cohort_stats(fs)
+    kratio = st["deg2+3"] / max(st["ped_deg2"] + st["ped_deg3"], 1e-9)
+    log(f"KING/pedigree deg2+3 ratio {kratio:.3f}")
+    res = calibrate_design(pop, design, knobs, targets=targets,
+                           seeds=tuple(range(1, a.nseeds + 1)), iters=a.iters,
+                           corrections={"deg2+3": kratio}, extra_stats=extra,
+                           bounds={"family_sd": (0.0, 3.0)}, log=log)
+    finals = []
+    n_gen = ind.n / (UKB_LIKE_V3["generations"] + 1)
+    for k in range(a.nverify):
+        sc = sample_cohort(pop, res.design, seed=5000 + k)
+        fs = family_structure(sc.cohort)
+        s = cohort_stats(fs)
+        s.update(geography_stats(sc.cohort, fs, places, seed=k))
+        s["yield"] = s["n"] / n_gen
+        yb = np.floor(np.asarray(ind.attrs["birth_year"])[sc.cohort.idx])
+        s["birth_year_deciles"] = np.percentile(yb, np.arange(10, 100, 10)).tolist()
+        s["female_share"] = float(np.mean(np.asarray(ind.sex)[sc.cohort.idx] == 0))
+        s["king_by_truth"] = fs.king_by_truth
+        finals.append(s)
+        log(f"verify {k}: n={s['n']} yield={s['yield']:.4f} "
+            + " ".join(f"{r}={s.get(r, np.nan):.3f}" for r in REPORT + ["MZ"] + GEO_REPORT))
+    log("\n" + target_table(finals, UKB_TARGETS, REPORT + ["MZ"]))
+    geo_names = [k for k in UKB_GEO_TARGETS if not k.startswith("center_share")]
+    log("\n" + target_table(finals, UKB_GEO_TARGETS, geo_names))
+    log("\n" + target_table(finals, UKB_GEO_TARGETS,
+                             [k for k in UKB_GEO_TARGETS if k.startswith("center_share")]))
+    os.makedirs(a.out, exist_ok=True)
+    out = {"label": "v3", "args": vars(a), "population": ps, "king_ratio_deg23": kratio,
+           "x": res.x, "history": [{"x": h["x"], "stats": h["stats"]} for h in res.history],
+           "verify": finals, "seconds": time.time() - t0}
+    with open(os.path.join(a.out, f"calib_v3_seed{a.seed}.json"), "w") as f:
+        json.dump(out, f, indent=1, default=str)
+
+
 def collect(paths):
     from popstatgensim.cohort.calibration import UKB_FACTS, UKB_TARGETS
 
@@ -114,6 +198,9 @@ def collect(paths):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--version", type=int, choices=[2, 3], default=2)
+    ap.add_argument("--no-family-sd", action="store_true",
+                    help="version 3: do not fit the shared effect by nuclear family and center")
     ap.add_argument("--mpf-scale", type=float, default=0.25)
     ap.add_argument("--partners", choices=["ukb_parents", "uk_1970"], default="ukb_parents")
     ap.add_argument("--flat-years", action="store_true", help="no age-specific participation")
@@ -129,6 +216,8 @@ def main():
     a = ap.parse_args()
     if a.collect is not None:
         collect([p for g in a.collect for p in glob.glob(g)])
+    elif a.version == 3:
+        run_point_v3(a)
     else:
         run_point(a)
 
