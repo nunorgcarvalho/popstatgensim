@@ -39,7 +39,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from numba import njit, prange
+from llvmlite import ir
+from numba import njit, prange, types
+from numba.extending import intrinsic
 
 __all__ = [
     "PCG64_MULT",
@@ -75,19 +77,19 @@ _MASK128 = (1 << 128) - 1
 # 128-bit arithmetic on two uint64 halves
 # ---------------------------------------------------------------------------------------------
 
-@njit(cache=True, inline="always")
-def _mulhi(a, b):
-    """High 64 bits of the 128-bit product of uint64 ``a`` and ``b``."""
-    a0 = a & np.uint64(0xFFFFFFFF)
-    a1 = a >> np.uint64(32)
-    b0 = b & np.uint64(0xFFFFFFFF)
-    b1 = b >> np.uint64(32)
-    p00 = a0 * b0
-    p01 = a0 * b1
-    p10 = a1 * b0
-    p11 = a1 * b1
-    mid = (p00 >> np.uint64(32)) + (p01 & np.uint64(0xFFFFFFFF)) + (p10 & np.uint64(0xFFFFFFFF))
-    return p11 + (p01 >> np.uint64(32)) + (p10 >> np.uint64(32)) + (mid >> np.uint64(32))
+@intrinsic
+def _mulhi(typingctx, a, b):
+    """High 64 bits of the 128-bit product of uint64 ``a`` and ``b`` (one native multiply)."""
+    if a != types.uint64 or b != types.uint64:
+        return None
+    sig = types.uint64(types.uint64, types.uint64)
+
+    def codegen(context, builder, signature, args):
+        i128 = ir.IntType(128)
+        p = builder.mul(builder.zext(args[0], i128), builder.zext(args[1], i128))
+        return builder.trunc(builder.lshr(p, ir.Constant(i128, 64)), ir.IntType(64))
+
+    return sig, codegen
 
 
 @njit(cache=True, inline="always")
