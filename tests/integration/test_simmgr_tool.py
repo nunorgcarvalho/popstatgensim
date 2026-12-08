@@ -412,6 +412,7 @@ def test_psgs_and_simmgr_agree_on_the_digest_and_the_node_ids(simmgr):
                                             "export"}
 
 
+@pytest.mark.checks  # the engine's SimmgrExecutor
 def test_simmgr_expands_our_sheet_to_one_study_per_digest(simmgr):
     from popstatgensim.checks.executors import SimmgrExecutor
 
@@ -456,6 +457,7 @@ def test_simmgr_expands_replicates_of_population_traits_and_cohort(simmgr):
     assert count["cohort"] == 2 * (1 + 2) and count["measure"] >= 2 * 3
 
 
+@pytest.mark.checks  # the engine's SimmgrExecutor
 def test_simmgr_expands_a_sheet_of_trait_redraw_and_export_studies(simmgr):
     # a traits redraw writes ``redraw_traits`` into the complete spec, and a study may carry
     # ``exports``; the sheet must state both (an empty list where a study has none) so that every
@@ -479,6 +481,7 @@ def test_simmgr_expands_a_sheet_of_trait_redraw_and_export_studies(simmgr):
         assert [s.plan.complete for s in exp.studies] == [s["spec"] for s in studies]
 
 
+@pytest.mark.checks  # the engine's SimmgrExecutor
 def test_a_written_sheet_of_founder_redraw_studies_expands_from_the_file(simmgr, tmp_path):
     # simmgr applies a set's overrides in file order, and ``draws.founders`` needs ``redraw``
     # first: a sheet written with sorted keys cannot expand, so write_sheet keeps the order.

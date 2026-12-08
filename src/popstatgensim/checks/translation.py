@@ -22,6 +22,7 @@ from collections.abc import Mapping
 from pathlib import Path
 from typing import Any
 
+from ..core.yamlio import yaml_loader
 from .core.compile import Translation, compile_plan, make_lock, sync
 from .core.synclock import LOCK_FILE, dump_lock, load_lock
 from .core.texdoc import SyncReport, TexDoc
@@ -29,29 +30,6 @@ from .core.texdoc import SyncReport, TexDoc
 __all__ = ["yaml_loader", "load_translation", "load_tex", "sync_directory", "accept_directory", "compile_directory", "evaluators"]
 
 _FILES = ("document", "symbols", "assumptions", "claims", "scenarios")
-
-
-def yaml_loader():
-    """A safe YAML loader in which only ``true`` and ``false`` are booleans.
-
-    PyYAML implements YAML 1.1, where ``on``, ``off``, ``yes`` and ``no`` are booleans too: a
-    sheet's ``assortment: {on: y}`` would read as ``{True: y}`` and a symbol's ``on:`` key would
-    be lost. The translation files, and the study sheets `cli.read_sheet` reads, are read as YAML
-    1.2 would read them.
-    """
-    import re
-
-    import yaml
-
-    class Loader(yaml.SafeLoader):
-        pass
-
-    tag = "tag:yaml.org,2002:bool"
-    Loader.yaml_implicit_resolvers = {
-        ch: [(t, rx) for t, rx in resolvers if t != tag]
-        for ch, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()}
-    Loader.add_implicit_resolver(tag, re.compile(r"^(?:true|false)$"), list("tf"))
-    return Loader
 
 
 def _read_yaml(path: Path) -> Any:

@@ -71,7 +71,7 @@ def read_sheet(path: str) -> dict:
     except ImportError:
         raise SpecError(f"{path}: reading YAML needs PyYAML, which is not installed; give JSON "
                         "or install PyYAML") from None
-    from .checks.translation import yaml_loader
+    from .core.yamlio import yaml_loader
 
     try:
         # YAML 1.2 booleans (only true and false): `assortment: {on: y}` must not become {True: y}

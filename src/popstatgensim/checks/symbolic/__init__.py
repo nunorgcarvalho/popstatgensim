@@ -6,14 +6,14 @@ step symbolically: it rewrites ``lhs - rhs`` with the premises the step cites (d
 structural equations, moment facts, domains, independences) and reports ``verified``,
 ``failed`` (with the residual) or ``not_checkable``. See ``docs/architecture/symbolic_checks.md``.
 
-Install with ``pip install popstatgensim[symbolic]``.
+Install with ``pip install popstatgensim[checks]`` (the verification engine's extra).
 """
 
 try:
     import sympy  # noqa: F401
 except ImportError as err:  # pragma: no cover - exercised only without sympy
     raise ImportError("popstatgensim.checks.symbolic needs SymPy: "
-                      "pip install 'popstatgensim[symbolic]'") from err
+                      "pip install 'popstatgensim[checks]'") from err
 
 from .domains import Domain
 from .operators import Cov, DRAWS, E, INDIVIDUALS, VARIANTS, Var, over_symbol
