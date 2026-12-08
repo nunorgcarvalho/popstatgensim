@@ -253,8 +253,10 @@ def family_structure(cohort, *, classify: str | None = None, base_generation: in
         How pairs get their class (module notes); default ``"king"`` when the population has a
         mosaic store (exact IBD), else ``"pedigree"``.
     base_generation : int, optional
-        Pedigree truth relative to this generation (`relatedness.pair_types`); default the
-        true founders.
+        Pedigree truth relative to this generation (`relatedness.pair_types`). Default: six
+        generations above the cohort's earliest, which holds every common ancestor of a pair up
+        to fourth degree (the classes only need those) and keeps the kinship computation
+        local in deep pedigrees (the true founders when that is before generation 0).
     """
     from .relatedness import (ibd_segments_among, pair_ibd_summary, pair_types,
                               related_pairs)
@@ -269,6 +271,10 @@ def family_structure(cohort, *, classify: str | None = None, base_generation: in
     if classify == "king" and not has_ibd:
         raise ValueError("classify='king' needs exact IBD (a mosaic store)")
     ped = pop.pedigree
+    if base_generation is None and idx.size:
+        base_generation = int(np.asarray(pop.individuals.generation)[idx].min()) - 6
+    if base_generation is not None and base_generation < 0:
+        base_generation = None
 
     # pedigree relatives with kinship of at least half the third-degree bound (fourth degree
     # and closer): the candidates of every class, truth and KING alike
