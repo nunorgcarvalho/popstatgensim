@@ -52,7 +52,9 @@ def _json_safe(x):
 
 
 def _term_kinds(stage_dict: dict) -> list:
-    return [t.get("kind") for t in stage_dict.get("terms") or ()]
+    """The kind of each term, then each shared effect as ``shared:<grouping>``."""
+    return ([t.get("kind") for t in stage_dict.get("terms") or ()]
+            + [f"shared:{e.get('by')}" for e in stage_dict.get("shared") or ()])
 
 
 @dataclass(eq=False)

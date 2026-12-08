@@ -43,10 +43,8 @@ pop.cohort(idx=...).ascertain(design)     # a design run on a cohort as its univ
 
 The design is a `Spec`: it is validated, written as a dict or YAML, round-tripped through
 `to_dict` / `from_dict`, and `design.digest()` is its SHA-256 provenance key. The design is
-`notes/ascertainment_design.md` of the coordination layer (sections 1, 2 and 10). Shared
-effects by group, rounds of referral, whole-unit draws, the full record and card, and
-calibration of any knob are later steps of that plan (`shared:` is not part of the language
-yet).
+`notes/ascertainment_design.md` of the coordination layer (sections 1, 2 and 10). Rounds of
+referral, whole-unit draws and calibration of any knob are later steps of that plan.
 
 ## The pieces
 
@@ -68,8 +66,75 @@ New kinds of terms subclass `ascertainment.Term` with a `kind` and implement `et
 contribution of each person at risk on the link's scale; `ctx.idx` are their global indices and
 `ctx.variable(on, name, component)` reads their variables. This is the hook for the `reach` term
 of UK Biobank-like version 3 (distance from a person's position or deme to the assessment
-centers), which needs nothing else from the engine. Shared effects (`shared:`) will be a field of
-the stage.
+centers), which needs nothing else from the engine. Shared effects are a `Term` kind too
+(`Shared`, kind `shared`), but are written under the stage's `shared:` (next section).
+
+## Shared effects and group-level tables
+
+A stage's `shared:` adds, for each effect, one normal value per group to the linear predictor of
+every member at risk. This is how couples, families and communities register together, and how
+a heritable liability to take part is written.
+
+```yaml
+ascertainment:
+  name: family_participation
+  groups:                                  # group-level tables: grouping -> variable -> level
+    community:
+      cohesion: {0: 0.2, 1: 1.5, 2: 0.6}
+      reach_share: {0: 0.4, 1: 0.1, 2: 0.3}
+  stages:
+    - name: reach
+      base: {by: community, table: reach_share}     # a rate per community, from the table
+    - name: take_part
+      at_risk: {stage: reach}
+      base: {rate: 0.05}
+      terms:
+        - {on: community.cohesion, slope: 0.2}      # a term on a group-level variable
+      shared:
+        - {by: couple, sd: 1.8}
+        - {by: sibship, sd: 0.5}
+        - {by: nuclear_family, sd: {base: 0.3, on: community.cohesion, slope: 0.8}}
+        - {by: community, sd: 0.4}
+        - {by: kinship, variance: 0.10, name: liability}
+    - name: second_wave
+      at_risk: {stage: reach, not_in: take_part}
+      base: {rate: 0.01}
+      shared:
+        - {by: kinship, variance: 0.10, name: liability}   # the same values as in take_part
+```
+
+| piece | forms | notes |
+|---|---|---|
+| `by` | `couple` (the partners of a union), `sibship` (children of the same two parents), `nuclear_family` (a couple and their children), `community` or `deme`, `kinship`, or the name of an integer-coded attribute | `household` is not supported yet |
+| spread | `sd: <number>`, `variance: <number>`, or `sd: {base, on, slope}` / `sd: {base, on, levels}` | a spread is evaluated per person, on the person's own value of `on`: a variable of the person, or `<grouping>.<variable>` from `groups`. A spread negative or undefined for someone at risk is refused |
+| `name` | keys the effect's random numbers; default `<stage>.<by>` | two effects with one name (in different stages, by the same grouping) share their values |
+| `base_generation`, `inbreeding` | options of `by: kinship` | as in `Pedigree.kinship`; `inbreeding: false` skips computing the parents' inbreeding |
+| `groups` | grouping (`community`, `deme` or an integer-coded attribute) -> variable -> level -> value | read by terms and spreads as `<grouping>.<variable>`, and by `base: {by, table: <variable>}`. Part of the design, so of its digest. A person whose level is not in a table gets an undefined value, which is refused |
+
+Shared effects take the `logit`, `probit` and `log` links. They enter the linear predictor before
+the intercept is solved, so `base: {rate}` is still the stage's marginal rate, given the realized
+effects.
+
+**Several groups of a kind.** A person in several groups of the kind (a parent of children by two
+partners; anyone with a family of origin and a family of their own, under `nuclear_family`) gets
+the sum of those groups' values over the square root of their number. Every person's effect has
+the same spread, and two people who share one group, out of k and k' groups each, are correlated
+`1 / sqrt(k k')`. A person in no group of the kind (no union, unknown parents, a missing
+attribute) gets a group of their own.
+
+**Kinship.** `by: kinship` is simulated down the pedigree like a polygenic value: founders (unknown
+parents, or at or before `base_generation`) draw a standard normal; a child takes the mean of its
+parents' values plus a Mendelian deviation of variance `(1 - (F_mother + F_father)/2) / 2`. The
+covariance of two people's values is then `2 phi` times the variance (`1 + F` on the diagonal).
+The cost is one pass over the population plus the parents' inbreeding.
+
+**Random numbers.** A group's value is a function of the seed, the design's stream, the effect's
+name and the group's id only: a deme, an attribute value, the two parents of a couple, sibship or
+family, or the person. It does not depend on array positions or on who is at risk, so adding a
+term or a stage leaves every other draw unchanged, and a cohort's people keep their values
+(`Cohort.ascertain`). `shared_effects(pop, design, seed=...)` returns the standardized values of
+every effect of a design for everyone, as the engine draws them. The record and the card list a
+stage's shared effects as `shared:<grouping>` next to its terms.
 
 ## Random numbers: one per person and stage
 
