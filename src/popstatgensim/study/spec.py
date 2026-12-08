@@ -88,6 +88,17 @@ replacement). Sampling and ascertainment draw from the population's streams
 ``("study:sample", seed_key, size, n)`` and ``("study:ascertain", seed_key, size)``, never from a
 seed of their own, so a cohort is reproducible from the population's seed and its ``seed_key``.
 
+``ascertain`` is a probability (each member kept independently, a one-stage design) or a design of
+the stage language (`cohort.ascertainment.Ascertainment`): inline as a dict or YAML text, or the
+name of a preset (`cohort.sampling.DESIGNS`; the presets need birth years, so the population has
+``birth_years``). A design is stored in the spec as its canonical dict, a preset name expanded, so
+the study's digest follows the design and not its spelling; a spec that does not use a design
+keeps its digest. A design draws from the streams of its own ``stream`` (seed derived from
+``("study:ascertain", seed_key, size)``; ``seed_key: 0`` draws as ``ascertain(pop, design)``
+does). The cohort carries the design's record (``cohort.ascertainment``), which exports and
+`StudyResult.write` write as JSON and as a markdown card, counts only (`export.ascertainment`).
+A later ``with_parents`` or ``n`` step keeps the record and lists itself under ``then``.
+
 Measurements
 ------------
 ``{id, quantity, on, args}``: the quantity is a request of the quantity API (text or dict form),

@@ -308,3 +308,43 @@ chance that one of their groups is chosen. A whole-unit draw needs a link with a
 (not `noisy_or`), and takes no `match` terms, no `base: {by, table}` and no `quota`. The record
 gives the rule (`units`, or `units_exact_n`), the grouping, the number of groups at risk and the
 number chosen, and the card has a section "Whole-unit draws".
+
+
+## In a study spec, and in exports
+
+`cohorts.<name>.ascertain` of a study spec takes a probability (one stage, as before), a design
+inline (dict or YAML text), or a preset name:
+
+```yaml
+cohorts:
+  latest: {generations: [-1]}
+  volunteers:
+    from: latest
+    seed_key: 3
+    ascertain:
+      name: volunteers
+      stages:
+        - {name: base, link: logit, base: {rate: 0.2}}
+        - name: kin
+          link: noisy_or
+          at_risk: {not_in: [base], relative_of: base, relations: [full_siblings]}
+          terms: [{kind: relatives_in, relation: full_siblings, prob: 0.5}]
+      sample: [base, kin]
+exports:
+  - {cohort: volunteers, options: {genotype_format: bed, person: true}}
+```
+
+The spec keeps the design as its canonical dict (a preset name is expanded), so the study's digest
+changes when the design changes and not when its spelling does; a spec without a design keeps the
+digest it always had. The cohort the run builds carries the record (`cohort.ascertainment`; a
+later `with_parents` or `n` step lists itself under `then`, and a cohort derived by `subset`,
+`where` or `sample` has none).
+
+Exports write the record next to the cohort, counts only: `export_cohort` into the truth sidecar
+(`ascertainment.json` and the card `ascertainment.md`, both in `export.json`'s file list),
+`export_bundle` into the bundle (same names, `bundle.json` gets the design's digest under
+`ascertainment`), `StudyResult.write` into `ascertainment/<cohort>.json` and `.md`. With
+`person=True`, where the export already writes per-sample files, the truth `samples.tsv` of
+`export_cohort` gets the column `ascertained_by` and the bundle gets `ascertainment.tsv`
+(`FID IID ascertained_by`): the stage that included each sample, only while the cohort's members are
+those of the draw. A cohort with no record writes nothing.
