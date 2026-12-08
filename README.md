@@ -102,6 +102,12 @@ rdr = psg.estimators.greml(cohort, "y", components=("rdr",))
 for name, est, se, true, z in snp.compare() + rdr.compare():
     print(f"{name:10s} {est:6.3f} ({se:.3f})  truth {true:6.3f}")
 print(rdr.get("var", "op"))                       # Estimate(name='var[op]', estimate=..., se=..., ...)
+
+# The same RDR fit on imputed parents, as a real-data analysis runs it (probands the imputation
+# knows too little about are left out, and counted in the result):
+imputed = cohort.impute_parental("falconer:best")
+rdr_imp = psg.estimators.greml(cohort, "y", components="rdr", imputed=imputed)
+print(rdr_imp.messages[0], rdr_imp.diagnostics["rdr"]["n_excluded"])
 ```
 
 Estimates are named as Falconer names them, `param[label](traits)`: `var[snp]`, `h2[snp]`,

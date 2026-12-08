@@ -989,6 +989,31 @@ and a readable `str()`):
   left out, by method, goes to the log and to `imputation.diagnostics["rdr_filter"]`; members with
   no `theta_perp` are kept. `freq` and `pcs` have `theta_perp = 0`, so the rule leaves all of them
   out (RDR on frequency-imputed parents is not identified).
+  `greml` / `he` with `components="rdr"` take `imputed=` (and `min_theta_perp=`) and route through
+  that same call (`estimators._cohort.rdr_matrices`), so a simulated analysis fits RDR exactly as a
+  real-data one does; the result reports the probands left out (`messages[0]`,
+  `diagnostics["rdr"]`). An `rdr` GRM record in a study takes `imputed` (a method name or
+  `{method, ...options}`) and `min_theta_perp` the same way. Shared-module status for RDR:
+  - *Shared (called, not reimplemented):* the matrices (`falconer.grm.rdr` on true parents or
+    imputed sums), the information rule (`falconer.fam_impute.rdr_information`), the family
+    imputers (`falconer:<key>`), the PCs (`falconer.pca`), the REML and HE fits
+    (`falconer.greml.fit`, `falconer.he.fit`).
+  - *Still duplicated in popstatgensim:* (1) the NumPy reference RDR matrices
+    (`_rdr_native`, `_rdr_native_sums`, `backend="native"`): the fallback without Falconer and the
+    independent check in the tests; (2) the number 0.02 (`RDR_MIN_THETA_PERP`, a test keeps it equal
+    to Falconer's); (3) the built-in imputers `sibs`, `freq` and `pcs` with their hand-set
+    `theta_perp` (0 or unknown), which Falconer's `lin_eq2`, `uaf_pop` and `uaf_pc` cover with
+    Falconer's own `theta_perp`; (4) the simulator-side truth of the RDR components
+    (`cohort_truth`), which Falconer's benchmarks (`fam_impute/bench/vs_popstatgensim.py`,
+    `pc_downstream.py`) re-derive from a simulated population rather than read.
+  - *Proposal:* read the default threshold from Falconer when it is installed (one constant,
+    popstatgensim keeps a literal only as the fallback); retire `freq`/`pcs` as separate code by
+    routing them to `falconer:uaf_pop` / `falconer:uaf_pc` and keep `sibs` as the cheap native
+    baseline; keep the native matrices as a tested reference only (no new features there); once
+    `falconer.rdr.fit` (PCs as fixed effects, variance returned to the non-direct total) is
+    merged, delegate to it in `estimators._cohort.on_cohort` (see the module docstring), add its
+    `v_direct`, `v_nondirect` and `pc_var` truths to `cohort_truth`, and have Falconer's benchmarks
+    take that truth from popstatgensim instead of recomputing it.
 - `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms", backend=...)`, the alpha's
   `get_DGRM`: the assortative-mating *disequilibrium* relationship matrix (not dominance), from
   the in-sample binomially standardized GRM.

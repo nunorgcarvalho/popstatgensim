@@ -20,9 +20,36 @@ Components
                 labeled by class; alone, never with another component. `greml` passes them to
                 Falconer with their polymorphic SNP counts, so ``enrichment[<class>]`` is
                 reported
-``"rdr"``       the three relatedness-disequilibrium matrices (`cohort.grm.rdr_grms`), labels
-                ``o`` (offspring), ``p`` (parental) and ``op`` (cross); uses the members whose
-                parents have genotypes, and every other matrix is then built on them too
+``"rdr"``       the three relatedness-disequilibrium matrices (`Cohort.rdr_grms`), labels
+                ``o`` (offspring), ``p`` (parental) and ``op`` (cross). From the true parental
+                genotypes (the members whose parents have genotypes), or, with ``imputed=`` (a
+                `ParentalImputation` of the cohort), from imputed parental sums, exactly as a
+                real-data analysis would run it; see "RDR from imputed parents". Every other
+                matrix is built on the members used too
+
+RDR from imputed parents
+------------------------
+``greml(cohort, "y", components="rdr", imputed=r)`` (and ``he``) fits RDR on the members of the
+imputation ``r = cohort.impute_parental(method)`` that carry information about their parents:
+`Cohort.rdr_grms` leaves out those with ``theta_perp < min_theta_perp`` (default 0.02, ``None``
+keeps everyone; Falconer's information rule, decisions D-0065 and D-0068). The matrices are
+Falconer's (`falconer.grm.rdr` on the imputed sums), the fit is Falconer's (`greml` / `he`), the
+rule is Falconer's (`rdr_information`): this module only chooses the members and passes the
+pieces. PCs (``pcs=``) are those of the members used. The result says what was left out:
+``messages[0]`` (one line) and ``diagnostics["rdr"]`` (``parents``: ``"true"`` or the imputation
+method; with an imputation also ``min_theta_perp``, ``n_imputed``, ``n_kept``, ``n_excluded``,
+``excluded_by_source`` and ``n_unknown``). The truth below is the same estimand either way, taken
+over the members used.
+
+Delegating to ``falconer.rdr.fit``. Falconer's RDR fit with PCs as fixed effects and their variance
+returned to the non-direct total, ``falconer.rdr.fit(grms, y, pcs, X, method="reml" | "he", ...)``,
+takes what `cohort_inputs` already assembles (the GRM records of `rdr_matrices`, ``y``, the PC
+columns, the other covariates), so the switch is local to `on_cohort`: for ``comps == ("rdr",)``
+call it in place of ``fn(y, grms, ...)`` (``method`` from ``fn``; ``pcs=used.pca(pcs).scores`` and
+``X=used.design(covariates)`` kept apart, which `cohort_inputs` returns merged), and wrap the
+record with `EstimateResult.from_falconer`. Its extra estimates (``v_direct``, ``v_nondirect``,
+``pc_var``) then need truth entries in `cohort_truth`. Nothing else on the popstatgensim side
+changes.
 
 ``ldsc_h2``, ``ldsc_rg`` and ``prscs`` take a cohort the same way (``ldsc_h2(cohort, trait,
 reference=...)``, see `records_on_cohort`): the cohort is the GWAS sample, and the LD Scores or LD
@@ -61,10 +88,11 @@ from typing import Any, Sequence
 import numpy as np
 
 from ..core.errors import MissingDataError
+from ..cohort.impute import RDR_MIN_THETA_PERP
 from .result import estimate_name
 
 __all__ = ["COMPONENTS", "DEFAULT_DEPTH", "is_cohort", "cohort_inputs", "cohort_truth",
-           "on_cohort", "pedigree_base", "ldsc_on_cohort", "prscs_on_cohort"]
+           "on_cohort", "pedigree_base", "rdr_matrices", "ldsc_on_cohort", "prscs_on_cohort"]
 
 COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
 
@@ -106,10 +134,30 @@ def pedigree_base(cohort, depth: int) -> int | None:
     return None if base < 0 else base
 
 
+def rdr_matrices(cohort, imputed=None, min_theta_perp: float | None = RDR_MIN_THETA_PERP):
+    """``(cohort used, [GRM o, p, op], messages)``: the RDR matrices of a cohort from its true
+    parents (``imputed=None``) or from a `ParentalImputation` with the information rule
+    (`Cohort.rdr_grms`, which does the work), and what was left out as one-line messages. The
+    cohort-side half of every RDR fit; the fit itself is Falconer's."""
+    if imputed is None:
+        if min_theta_perp != RDR_MIN_THETA_PERP:
+            raise TypeError("min_theta_perp= is used with imputed=")
+        used, rdr = cohort.rdr_grms()
+        msgs = []
+        if used.n < cohort.n:
+            msgs.append(f"rdr: {cohort.n - used.n} of {cohort.n} members lack parents with "
+                        "genotypes and were left out")
+        return used, rdr, msgs
+    used, rdr = cohort.rdr_grms(imputed=imputed, min_theta_perp=min_theta_perp)
+    return used, rdr, [imputed.diagnostics["rdr_filter"]["message"]]
+
+
 def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
-                  depth: int = DEFAULT_DEPTH, partition=None, partition_options=None):
+                  depth: int = DEFAULT_DEPTH, partition=None, partition_options=None,
+                  imputed=None, min_theta_perp: float | None = RDR_MIN_THETA_PERP):
     """``(cohort used, y, list of GRM, covariates or None, components, messages, partition)``
-    (``partition``: the `GRMPartition` for ``"snp_partition"``, else None)."""
+    (``partition``: the `GRMPartition` for ``"snp_partition"``, else None). ``imputed`` and
+    ``min_theta_perp`` go with ``"rdr"`` (module docstring)."""
     from ..cohort.records import GRM
 
     comps = _components(components)
@@ -122,15 +170,15 @@ def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
                          "cohort.grm_partition)")
     if partition is not None and "snp_partition" not in comps:
         raise ValueError("partition= is used with components='snp_partition'")
+    if "rdr" not in comps and (imputed is not None or min_theta_perp != RDR_MIN_THETA_PERP):
+        raise ValueError("imputed= and min_theta_perp= are used with components='rdr'")
     t, c = _split(trait)
     messages: list[str] = []
     used = cohort
     grms = []
     if "rdr" in comps:
-        used, rdr = cohort.rdr_grms()
-        if used.n < cohort.n:
-            messages.append(f"rdr: {cohort.n - used.n} of {cohort.n} members lack parents with "
-                            "genotypes and were left out")
+        used, rdr, msgs = rdr_matrices(cohort, imputed, min_theta_perp)
+        messages.extend(msgs)
     for comp in comps:
         if comp == "snp_partition":
             part = used.grm_partition(partition, **(partition_options or {}))
@@ -225,7 +273,8 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
 
 def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs: int = 0,
               depth: int = DEFAULT_DEPTH, partition=None, partition_options=None,
-              partition_freq: str = "current", pass_counts: bool = False, **kwargs):
+              partition_freq: str = "current", pass_counts: bool = False, imputed=None,
+              min_theta_perp: float | None = RDR_MIN_THETA_PERP, **kwargs):
     """``fn(y, grms, ...)`` on a cohort's phenotype and relationship matrices (``greml``,
     ``he``), with the truth attached (module docstring)."""
     import time
@@ -233,7 +282,7 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
     t0 = time.time()
     used, y, grms, X, comps, messages, part = cohort_inputs(
         cohort, trait, ("snp",) if components is None else components, covariates, pcs, depth,
-        partition, partition_options)
+        partition, partition_options, imputed, min_theta_perp)
     t_build = time.time() - t0
     if truth is None:
         truth = cohort_truth(used, trait, comps, [g.label for g in grms], part,
@@ -249,6 +298,10 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
                            n_used_cohort=used.n)
     if "pedigree" in comps:
         res.diagnostics["pedigree_depth"] = int(depth)
+    if "rdr" in comps:
+        res.diagnostics["rdr"] = ({"parents": "true"} if imputed is None else
+                                  {"parents": imputed.method,
+                                   **imputed.diagnostics["rdr_filter"]})
     return res
 
 

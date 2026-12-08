@@ -41,6 +41,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 
 import numpy as np
 
+from ..cohort.impute import RDR_MIN_THETA_PERP
 from ..cohort.records import GRM
 from ._falconer import falconer
 from ._inputs import check_name, grm_inputs
@@ -105,6 +106,8 @@ def greml(
     truth: Mapping[str, float] | None = None,
     components: Sequence[str] | str | None = None,
     snp_counts: Sequence[float] | str | None = None,
+    imputed: Any = None,
+    min_theta_perp: float | None = RDR_MIN_THETA_PERP,
     **options: Any,
 ) -> EstimateResult:
     """REML variance components of one or several GRMs, by :func:`falconer.greml.fit`.
@@ -117,7 +120,11 @@ def greml(
     phenotype is the cohort's ``trait`` (or ``"trait.component"``), ``covariates`` may name
     attributes (``"deme"``, ``"sex"``, ...; see `Cohort.design`) and ``pcs`` adds principal
     components. ``truth=None`` fills the simulator's true values where they are unambiguous,
-    ``truth=False`` leaves them out, a dict is used as given.
+    ``truth=False`` leaves them out, a dict is used as given. ``components="rdr"`` takes
+    ``imputed=`` (a `ParentalImputation` of the cohort) to fit RDR on imputed parental sums,
+    leaving out the members with ``theta_perp < min_theta_perp`` (default 0.02; None keeps
+    everyone), the way a real-data analysis runs it; the count left out is in ``messages`` and
+    ``diagnostics["rdr"]``.
 
     Parameters
     ----------
@@ -142,6 +149,11 @@ def greml(
         appear in the parameter names only when T > 1.
     truth : dict of str to float, optional
         True values under this module's parameter names, for ``compare()``.
+    imputed : ParentalImputation, optional
+        With ``greml(cohort, trait, components="rdr", ...)``: fit RDR on these imputed parental
+        genotype sums instead of the true parents (`Cohort.rdr_grms`).
+    min_theta_perp : float or None
+        With ``imputed``: the information threshold of the RDR rule (see above).
     snp_counts : sequence of float or ``"n_sites"``, optional
         Declare the GRMs a partition of the SNPs with these SNP counts (``"n_sites"``: the
         records' own counts); they go to Falconer unnormalized with the counts as weights, so
@@ -186,9 +198,13 @@ def greml(
 
     if is_cohort(y):
         return on_cohort(greml, y, grms, components, covariates=covariates, truth=truth,
-                         n_threads=n_threads, pass_counts=True, **options)
-    if components is not None:
-        raise TypeError("components= is used with greml(cohort, trait, ...)")
+                         n_threads=n_threads, pass_counts=True, imputed=imputed,
+                         min_theta_perp=min_theta_perp, **options)
+    if components is not None or imputed is not None:
+        raise TypeError("components= and imputed= are used with greml(cohort, trait, ...)")
+    if min_theta_perp != RDR_MIN_THETA_PERP:
+        raise TypeError("min_theta_perp= is used with greml(cohort, trait, components='rdr', "
+                        "imputed=...)")
     fg = falconer("greml")
     mats, labels, individuals = grm_inputs(grms, names)
     if snp_counts is not None:
