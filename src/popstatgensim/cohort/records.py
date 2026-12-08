@@ -23,6 +23,7 @@ munged ``.sumstats`` table for :class:`SumStats`.
 from __future__ import annotations
 
 import gzip
+import json
 import os
 from dataclasses import dataclass
 from typing import Any
@@ -288,6 +289,12 @@ class SumStats:
         Name of the trait.
     a1, a2 : str
         Effect (counted) and other allele names, ``"A"`` and ``"C"`` by convention.
+    neff_summary : dict, optional
+        The N_eff summary of this trait's GWAS (`estimators._neff.gwas_columns`: medians and
+        harmonic means over sites, the a-priori value, the realized/predicted ratio, the QC
+        flag), plain JSON values. Set by `cohort.gwas` for the designs that return a plain
+        `SumStats`; kept in the ``.npz`` file; dropped by `subset` (it summarizes the sites the
+        GWAS ran on).
     """
 
     site: np.ndarray
@@ -302,6 +309,7 @@ class SumStats:
     trait: str | None = None
     a1: str = "A"
     a2: str = "C"
+    neff_summary: dict | None = None
 
     def __post_init__(self) -> None:
         self.site = _sites("SumStats.site", self.site)
@@ -345,14 +353,19 @@ class SumStats:
     # ---- files ----
     def save(self, path: str | os.PathLike) -> None:
         """Write the record to a ``.npz`` file."""
-        _save(path, "SumStats", {**{k: getattr(self, k) for k in _SUMSTATS_ARRAYS}, **self._meta()})
+        extra = {} if self.neff_summary is None else {
+            "neff_summary": json.dumps(self.neff_summary, sort_keys=True)}
+        _save(path, "SumStats", {**{k: getattr(self, k) for k in _SUMSTATS_ARRAYS}, **self._meta(),
+                                 **extra})
 
     @classmethod
     def load(cls, path: str | os.PathLike) -> "SumStats":
         """Read a record written by :meth:`save`."""
         d = _open(path, "SumStats")
+        neff = _scalar(d, "neff_summary", str)
         return cls(**{k: d[k] for k in _SUMSTATS_ARRAYS}, design=str(d["design"]),
-                   trait=_scalar(d, "trait", str), a1=str(d["a1"]), a2=str(d["a2"]))
+                   trait=_scalar(d, "trait", str), a1=str(d["a1"]), a2=str(d["a2"]),
+                   neff_summary=None if neff is None else json.loads(neff))
 
     def to_ldsc(self, path: str | os.PathLike) -> str:
         """Write the LDSC munged-summary-statistics table (``SNP A1 A2 N Z``, tab-separated).

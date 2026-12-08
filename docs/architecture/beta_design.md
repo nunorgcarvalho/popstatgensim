@@ -1137,8 +1137,18 @@ and a readable `str()`):
     true parents, the imputation's own with `imputed=` (`estimators._cohort.rdr_theta_perp`). A
     member without a `theta_perp` (`"sibs"`), or with a negative one, makes it unavailable, with
     the reason. Once `falconer.rdr.fit` reports its own N_eff (NEFF-4), `_neff._fitted` passes it
-    through. The quantity records (`estimator.greml` / `estimator.he` on an `rdr` record) do not
-    report N_eff yet (task P-2, the simmgr record).
+    through.
+  - In measurement records (simmgr's `simmgr.neff/1` finds the block at `provenance.neff`).
+    `estimator.greml` / `estimator.he` on an `rdr` record fit with the same `theta_perp`
+    (`rdr_theta_perp` of the record's members and its imputation) and every row of the fit
+    carries `diagnostics["neff"]` as `provenance["neff"]`. `estimator.gwas_neff` (record
+    `sumstats`) gives one row per sumstats record and trait, `n_eff[dir](<trait>)` (`[pop]` for
+    a population GWAS), valued at the median over sites of the realized direct (population)
+    N_eff, with the whole `neff_summary` in `provenance["neff"]`. `SumStats.neff_summary` (set by
+    `cohort.gwas` for the population and sib-difference designs; `TrioSumStats` has its own) is
+    kept in the `.npz`. A summary is plain JSON: a number that is not finite (the ratio of a
+    population GWAS, which has no a-priori value) is `null` (`_neff.json_safe`), also for the
+    RDR block when it reaches a row.
 - `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms", backend=...)`, the alpha's
   `get_DGRM`: the assortative-mating *disequilibrium* relationship matrix (not dominance), from
   the in-sample binomially standardized GRM.
