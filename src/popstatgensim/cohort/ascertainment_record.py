@@ -42,7 +42,7 @@ __all__ = ["AscertainmentRecord", "SCHEMA_VERSION"]
 #: Version of the record's dict form.
 SCHEMA_VERSION = 1
 
-_RELATIONS = ("parents", "children", "full_siblings", "mates")
+_RELATIONS = ("parents", "children", "full_siblings", "half_siblings", "mates")
 
 
 def _json_safe(x):
@@ -102,6 +102,10 @@ class AscertainmentRecord:
                 "intercept": s.get("intercept"),
                 "mean_propensity": s.get("mean_propensity"),
                 "expected_passed": s.get("expected_passed"),
+                "units": (st.draw.units if st.draw is not None else None),
+                "units_drawn": s.get("units"),
+                "units_passed": s.get("units_passed"),
+                "rounds": res.solved.get(name, {}).get("rounds") if st.rounds else None,
             })
         by = np.asarray(res.included_by)
         per_stage = {nm: int((by == j).sum()) for j, nm in enumerate(design.sample)}
@@ -215,6 +219,23 @@ class AscertainmentRecord:
         for nm, k in e["by_stage"].items():
             lines.append(f"- {nm}: {k:,} members first included here")
         lines.append(f"- enriched (not included by {e['first_stage']}): {e['enriched']:,}")
+        units = [s for s in i["stages"] if s.get("units")]
+        if units:
+            lines += ["", "## Whole-unit draws", ""]
+            for s in units:
+                lines.append(f"- {s['name']}: whole {s['units']} units; "
+                             f"{_num(s.get('units_drawn'), 0)} units among those at risk, "
+                             f"{_num(s.get('units_passed'), 0)} chosen, {s['passed']:,} people "
+                             "in")
+        for s in i["stages"]:
+            if s.get("rounds"):
+                lines += ["", f"## Rounds of {s['name']}", "",
+                          "| round | at risk | passed | intercept | expected |",
+                          "|---:|---:|---:|---|---:|"]
+                for r in s["rounds"]:
+                    lines.append(f"| {r['round']} | {r['at_risk']:,} | {r['passed']:,} | "
+                                 f"{_icpt(r.get('intercept'))} | "
+                                 f"{_num(r.get('expected_passed'), 1)} |")
         comp = i.get("composition")
         if comp:
             lines += ["", "## Composition (counts: at risk at "
@@ -298,6 +319,8 @@ def _person_arrays(res: AscertainmentResult) -> dict:
     for j, nm in enumerate(res.design.sample):
         inc[(inc < 0) & res.passed[nm]] = j
     out = {"universe": U.astype(np.int64), "last_stage": last, "included_by": inc}
+    for nm, r in res.round_of.items():
+        out[f"round__{nm}"] = r
     for nm, p in res.propensity.items():
         full = np.full(U.size, np.nan)
         full[res.at_risk[nm]] = p
