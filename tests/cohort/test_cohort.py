@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from helpers.native_reference import (cohort_ld_scores_native, cohort_rdr_grms_native,
+                                      ld_scores_arrays, native_gwas,
+                                      rdr_grms_native)
 from helpers.populations import falconer_available, rich_arch, simple_arch, small_population
 
 import popstatgensim as psg
@@ -167,13 +170,14 @@ def _records(r):
 @pytest.mark.skipif(not falconer_available(), reason="Falconer is not installed")
 @pytest.mark.parametrize("generations", [None, [-2, -1]])
 @pytest.mark.parametrize("design", ["population", "sib_difference", "trio"])
-def test_gwas_backends_agree(pop, design, generations):
-    """The default (Falconer) and the native backend give the same record. With two generations
-    in the cohort, the parents of the offspring are rows of the cohort themselves."""
+def test_gwas_agrees_with_the_reference(pop, design, generations):
+    """Falconer's record equals the numpy reference's. With two generations in the cohort, the
+    parents of the offspring are rows of the cohort themselves."""
     c = pop.cohort() if generations is None else pop.cohort(generations=generations)
-    a = c.gwas("edu", design=design, covariates="deme", backend="native")
+    with native_gwas():
+        a = c.gwas("edu", design=design, covariates="deme")
     b = c.gwas("edu", design=design, covariates="deme")
-    d = c.gwas("edu", design=design, covariates="deme", backend="auto", n_threads=2)
+    d = c.gwas("edu", design=design, covariates="deme", n_threads=2)
     assert type(a) is type(b) is type(d)
     for other in (b, d):
         for u, w in zip(_records(a), _records(other)):
@@ -188,14 +192,16 @@ def test_gwas_backends_agree(pop, design, generations):
         np.testing.assert_allclose(a.cov, b.cov, rtol=1e-9, atol=1e-14, equal_nan=True)
 
 
-@pytest.mark.parametrize("backend, tol", [
-    ("native", 1e-10),
-    pytest.param("falconer", 2e-6, marks=pytest.mark.skipif(not falconer_available(),
-                                                            reason="Falconer is not installed"))])
-def test_rdr_grms_against_a_dense_reference(backend, tol):
+@pytest.mark.parametrize("native, tol", [
+    (True, 1e-10),
+    pytest.param(False, 2e-6, marks=pytest.mark.skipif(not falconer_available(),
+                                                      reason="Falconer is not installed"))])
+def test_rdr_grms_against_a_dense_reference(native, tol):
+    """The numpy reference (float64) and Falconer (single precision) against a dense formula."""
     pop = small_population(n=60, sites=300, demes=1, generations=1)
     c = pop.cohort()
-    kept, (Ko, Kp, Kop) = c.rdr_grms(backend=backend)
+    rdr = rdr_grms_native if native else rdr_grms
+    kept, (Ko, Kp, Kop) = cohort_rdr_grms_native(c) if native else c.rdr_grms()
     assert kept.n == c.n and [g.label for g in (Ko, Kp, Kop)] == ["o", "p", "op"]
     X = pop.genome.genotypes(c.idx).astype(float)
     par = pop.individuals.parents_of(c.idx)
@@ -209,48 +215,44 @@ def test_rdr_grms_against_a_dense_reference(backend, tol):
     np.testing.assert_allclose(Kp.K, Zp @ Zp.T / (2 * M), atol=tol)
     np.testing.assert_allclose(Kop.K, (Zo @ Zp.T + Zp @ Zo.T) / (2 * M), atol=tol)
     assert Ko.n_sites == M
-    small = rdr_grms(c.genotypes, GenotypeView(pop.genome, par[:, 0]),
-                     GenotypeView(pop.genome, par[:, 1]), block_size=17, backend=backend)
+    small = rdr(c.genotypes, GenotypeView(pop.genome, par[:, 0]),
+                GenotypeView(pop.genome, par[:, 1]), **({"block_size": 17} if native else {}))
     np.testing.assert_allclose(small[2].K, Kop.K, atol=tol)
     with pytest.raises(ValueError, match="sites"):
-        rdr_grms(c.genotypes, GenotypeView(pop.genome, par[:, 0], np.arange(10)),
-                 GenotypeView(pop.genome, par[:, 1]))
-    with pytest.raises(MissingDataError):
-        pop.cohort(generation=0).rdr_grms()
+        rdr(c.genotypes, GenotypeView(pop.genome, par[:, 0], np.arange(10)),
+            GenotypeView(pop.genome, par[:, 1]))
+    if not native:
+        with pytest.raises(MissingDataError):
+            pop.cohort(generation=0).rdr_grms()
 
 
 def test_ld_scores_native_record_convention(pop):
+    """The streaming numpy reference follows Falconer's record conventions."""
     c = pop.cohort()
-    L = c.ld_scores(backend="native", window_cm=1.0)
+    L = cohort_ld_scores_native(c, window_cm=1.0)
     p = c.genotypes.freq
     poly = (p > 0) & (p < 1)
     np.testing.assert_array_equal(L.site, c.genotypes.sites[poly])
     assert L.m_total == poly.sum() and L.n_ref == c.n
     maf = np.minimum(p, 1 - p)[poly]
     assert L.m_common == pytest.approx((maf > 0.05).sum(), abs=2)
-    from popstatgensim.cohort import ld_scores
-
-    full = ld_scores(c.genotypes, window_cm=1.0)
-    np.testing.assert_allclose(L.l2, full.l2[poly])
-    La = c.ld_scores(backend="native", annot=np.column_stack([np.ones(800), np.arange(800) % 2]),
-                     annot_names=["all", "odd"])
+    full = ld_scores_arrays(c.genotypes, window_cm=1.0)
+    np.testing.assert_allclose(L.l2, full["l2"][poly])
+    La = cohort_ld_scores_native(c, annot=np.column_stack([np.ones(800), np.arange(800) % 2]),
+                                 annot_names=["all", "odd"])
     assert La.l2.shape == (poly.sum(), 2) and La.annot_names == ["all", "odd"]
     np.testing.assert_allclose(La.l2[:, 0], L.l2)
-    with pytest.raises(ValueError, match="backend"):
-        c.ld_scores(backend="ldsc")
 
 
 @pytest.mark.skipif(not falconer_available(), reason="Falconer is not installed")
-def test_ld_scores_backends_agree(pop):
+def test_ld_scores_agree_with_the_reference(pop):
     c = pop.cohort()
     for sites in (None, np.arange(0, 800, 3)):
-        a = c.ld_scores(backend="native", sites=sites)
-        b = c.ld_scores(backend="falconer", sites=sites)
-        auto = c.ld_scores(sites=sites)
+        a = cohort_ld_scores_native(c, sites=sites)
+        b = c.ld_scores(sites=sites)
         np.testing.assert_array_equal(a.site, b.site)
         np.testing.assert_allclose(a.l2, b.l2, rtol=1e-9, atol=1e-9)
         assert (a.m_total, a.m_common, a.n_ref) == (b.m_total, b.m_common, b.n_ref)
-        np.testing.assert_array_equal(auto.l2, b.l2)
 
 
 def test_ld_blocks_pca_and_grm_forward(pop):

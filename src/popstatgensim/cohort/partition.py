@@ -128,9 +128,12 @@ def _resolve(view, partition, names, rest, ld_scores, ld_window_cm, poly):
             labels = _bin_labels("maf", edges, 0.0, 0.5)
         else:
             if ld_scores is None:
-                from .ld import ld_scores_arrays
+                from ..estimators.ldsc import ld_scores as falconer_ld_scores
 
-                l2 = np.asarray(ld_scores_arrays(view, window_cm=ld_window_cm)["l2"]).reshape(m, -1)[:, 0]
+                sc = falconer_ld_scores(view, window_cm=ld_window_cm)
+                l2 = np.zeros(m)                  # monomorphic sites get no score (and no class)
+                order = np.argsort(view.sites)
+                l2[order[np.searchsorted(view.sites[order], sc.site)]] = sc.l2
             else:
                 l2 = np.asarray(getattr(ld_scores, "l2", ld_scores), dtype=np.float64)
                 if l2.ndim == 2 and l2.shape[1] == 1:
@@ -237,7 +240,7 @@ def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0
         dependency), the numpy reference, or Falconer when installed and numpy otherwise. The
         view's own in-sample frequencies are handed to Falconer, so both backends agree on which
         sites are monomorphic. The LD Scores of an ``"ld"`` partition are computed on the view
-        by `cohort.ld.ld_scores_arrays` whatever the backend.
+        by Falconer (`estimators.ld_scores`) whatever the backend.
     n_threads : int or None
         Threads of Falconer's kernel and BLAS.
         ``None`` (the default) uses the environment's thread count (`core.threads`).

@@ -246,7 +246,7 @@ class GRM:
     Storage
     -------
     A record holds its matrix in one of two ways. *Dense*: the ``(n, n)`` array given, returned
-    as is by ``K``. *Packed* (`GRM.from_packed`; what the Falconer backends of `cohort.grm`,
+    as is by ``K``. *Packed* (`GRM.from_packed`; what the builders of `cohort.grm`,
     `rdr_grms`, `dgrm` and `grm_partition` return): the lower triangle in single precision,
     column by column (``2 n²`` bytes, a quarter of a float64 matrix), which the estimators hand
     to Falconer as it is; ``K`` then expands it to a fresh dense array of ``dtype`` on every

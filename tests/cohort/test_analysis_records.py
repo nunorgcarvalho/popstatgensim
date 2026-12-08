@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 from helpers.cohort_data import small_pop
+from helpers.native_reference import ld_scores_arrays, ld_scores_view_native as ld_scores
 
 from popstatgensim.cohort import (
     GRM,
@@ -15,12 +16,11 @@ from popstatgensim.cohort import (
     gwas,
     intersect,
     ld_blocks,
-    ld_scores,
     pca,
 )
 from popstatgensim.cohort.grm import grm_matrix
 from popstatgensim.cohort.gwas import gwas_arrays
-from popstatgensim.cohort.ld import block_bounds, ld_scores_arrays
+from popstatgensim.cohort.ld import block_bounds
 
 
 @pytest.fixture(scope="module")

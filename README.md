@@ -59,10 +59,11 @@ pip install -e .
 pip install -e "<popstatgensim>[estimators]"   # pandas, h5py
 ```
 
-Everything else works without Falconer. `ld_scores` falls back to a native implementation when
-asked (`backend="auto"` or `"native"`), `gwas` likewise (it runs Falconer's kernel by default,
-`backend="native"` is the numpy reference), and the estimators and the default backends raise
-`OptionalDependencyError` with this instruction.
+Falconer is required for the GRM, the RDR matrices, the DGRM, GWAS and LD Scores
+(there is no numpy fallback: the numpy versions are test references only), and for the
+estimators; without it these raise `OptionalDependencyError` with this instruction. Everything
+else (simulation, pedigrees, cohorts, PCA and GRM partitions with their native backends) works
+without it.
 
 Threads: the Numba kernels and every Falconer-backed call (`n_threads=None`, the default) use
 `numba.get_num_threads()`, which is `NUMBA_NUM_THREADS` when set and otherwise the CPUs the

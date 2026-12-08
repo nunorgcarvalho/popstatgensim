@@ -23,6 +23,8 @@ classifiers = [
 plot = ["matplotlib"]
 coalescent = ["msprime", "tskit"]
 estimators = ["pandas", "h5py"]      # plus a checkout of falconer (see docs/architecture/beta_design.md)
+# falconer is required for grm, rdr_grms, dgrm, gwas and ld_scores; it is not on PyPI, so it is
+# installed from a checkout (README) rather than listed in `dependencies`
 export = ["pgenlib"]                 # PLINK 2 .pgen/.pvar/.psam output (the export bundle default)
 symbolic = ["sympy>=1.12"]           # SymPy checks of the document's identity steps (checks.symbolic)
 test = ["pytest"]

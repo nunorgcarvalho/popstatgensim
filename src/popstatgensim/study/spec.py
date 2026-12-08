@@ -481,7 +481,7 @@ class SumstatsRecord(RecordSpec, kind="sumstats"):
 
 
 class LdScoresRecord(RecordSpec, kind="ld_scores"):
-    """LD Scores of the cohort as a reference panel (args: window_cm, backend, sites)."""
+    """LD Scores of the cohort as a reference panel (args: window_cm, sites)."""
 
 
 class LdBlocksRecord(RecordSpec, kind="ld_blocks"):
