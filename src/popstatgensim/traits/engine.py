@@ -511,6 +511,9 @@ class RealizedArchitecture:
         """``sum_j T_ij b_j`` of every genetic component (of ``traits``, default all) for the
         generation's individuals."""
         k = _kernels()
+        track = getattr(ctx.store, "track_sites", None)
+        if track is not None:  # the store carries the causal sites through meiosis as bits
+            track(self.sites())
         out: dict[str, np.ndarray] = {}
         plans = [(self._own, False), (self._par, True)]
         if traits is not None:
