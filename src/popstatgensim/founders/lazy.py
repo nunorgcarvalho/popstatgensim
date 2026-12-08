@@ -227,11 +227,13 @@ class LazyFounderHaplotypes(FounderHaplotypes):
             return self._draw(rows, blocks)
         # rows missing from each block's cache entry
         miss_rows, miss_blocks = [], []
+        fresh = True                             # no block has a cache entry yet
         for i in blocks.tolist():
             ent = self._cache.get(i)
             if ent is None:
                 miss = rows
             else:
+                fresh = False
                 pos = np.searchsorted(ent[0], rows)
                 pos[pos == ent[0].shape[0]] = 0
                 miss = rows[ent[0][pos] != rows]
@@ -247,6 +249,9 @@ class LazyFounderHaplotypes(FounderHaplotypes):
                 w = int(self._widths[i])
                 self._store(i, u, drawn[:, col:col + w])
                 col += w
+            if fresh:                            # drawn is the answer: same rows and blocks
+                self._evict()
+                return drawn
         out = np.empty((rows.shape[0], int(self._widths[blocks].sum())), dtype=np.uint8)
         col = 0
         for i in blocks.tolist():
