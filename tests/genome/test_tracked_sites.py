@@ -15,6 +15,7 @@ from popstatgensim.genome import (
     draw_unlinked_transmission,
     kernels,
 )
+from popstatgensim.genome import store as store_mod
 
 sys.path.insert(0, str(Path(__file__).parent))
 from test_genome_store import random_pedigree_run, tricky_map  # noqa: E402
@@ -129,7 +130,8 @@ def test_splice_kernels_match_dense_apply():
     want = np.empty((12, 2, m), dtype=np.uint8)
     kernels.dense_apply_linked(P, pidx, t.start, t.offsets, t.switches, map.ticks, want)
     got = np.zeros((12, 2, W), dtype=np.uint64)
-    kernels.splice_linked_words(Pw, pidx, t.start, t.offsets, t.switches, map.ticks, got)
+    tix, tsh = store_mod._tick_index(map.ticks)
+    kernels.splice_linked_words(Pw, pidx, t.start, t.offsets, t.switches, map.ticks, tix, tsh, got)
     pos = np.arange(m, dtype=np.int64)
     rows = np.arange(12, dtype=np.int64)
     back = np.empty((12, 2, m), dtype=np.uint8)

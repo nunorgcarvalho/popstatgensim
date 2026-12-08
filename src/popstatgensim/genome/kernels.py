@@ -773,26 +773,6 @@ def decode_labels_origin(L, ident, hap_rows, out_rows, cols, out, out_col0):
 # from one generation to the next needs no mosaic walk and no founder reads.
 # ---------------------------------------------------------------------------------------------
 
-@njit(cache=True)
-def _copy_bits(dst, src, a, b):
-    """Copy bits ``[a, b)`` of the word row ``src`` into ``dst`` (same positions)."""
-    if a >= b:
-        return
-    ones = ~np.uint64(0)
-    wa = a >> 6
-    wb = (b - 1) >> 6
-    lo = ones << np.uint64(a & 63)
-    hi = ones >> np.uint64(63 - ((b - 1) & 63))
-    if wa == wb:
-        mk = lo & hi
-        dst[wa] = (dst[wa] & ~mk) | (src[wa] & mk)
-        return
-    dst[wa] = (dst[wa] & ~lo) | (src[wa] & lo)
-    for w in range(wa + 1, wb):
-        dst[w] = src[w]
-    dst[wb] = (dst[wb] & ~hi) | (src[wb] & hi)
-
-
 @njit(cache=True, parallel=True)
 def pack_haplotype_words(X, out):
     """Pack (n, 2, m) uint8 alleles (0/1) into (n, 2, W) uint64 word rows (``out`` zeroed)."""
@@ -808,26 +788,47 @@ def pack_haplotype_words(X, out):
 
 
 @njit(cache=True, parallel=True)
-def splice_linked_words(P, pidx, start, t_off, sw, ticks, out):
+def splice_linked_words(P, pidx, start, t_off, sw, ticks, tindex, tshift, out):
     """Carry word rows through linked transmission records (as `dense_apply_linked`, on bits).
 
     Gamete ``q`` (offspring ``q // 2``, haplotype ``q % 2``) copies row ``P[pidx[q], start[q]]``
     up to the first tracked site whose tick is ``>=`` its first switch, then the other strand,
-    and so on. ``ticks`` (m,) are the tracked sites' ticks, non-decreasing; ``out`` (n, 2, W)
-    is zeroed.
+    and so on. ``ticks`` (m,) are the tracked sites' ticks, non-decreasing, with their bucket
+    index ``tindex``, ``tshift`` (`build_tick_index`). Every word of ``out`` (n, 2, W) is
+    written, word by word: a mask of the bits copied from strand 1, flipped at each switch.
+    Padding bits are 0.
     """
     m = ticks.shape[0]
+    n_w = out.shape[2]
+    if m == 0:
+        out[...] = 0
+        return
+    ones = ~np.uint64(0)
+    zero = np.uint64(0)
+    tail = ones >> np.uint64((64 - (m & 63)) & 63)    # valid bits of the last word
     for q in prange(pidx.shape[0]):
-        dst = out[q >> 1, q & 1]
+        i = q >> 1
+        k = q & 1
         p = pidx[q]
-        s = np.int64(start[q])
-        prev = 0
-        for e in range(t_off[q], t_off[q + 1]):
-            j = _lower_bound(ticks, prev, m, np.int64(sw[e]))
-            _copy_bits(dst, P[p, s], prev, j)
-            prev = j
-            s ^= 1
-        _copy_bits(dst, P[p, s], prev, m)
+        state = ones if start[q] else zero
+        e = t_off[q]
+        e1 = t_off[q + 1]
+        nj = _BIG
+        if e < e1:
+            nj = np.int64(_tick_lower_bound(ticks, tindex, tshift, np.int64(sw[e])))
+        for w in range(n_w):
+            base = np.int64(w) << 6
+            end = base + 64
+            mask = state
+            while nj < end:
+                mask ^= ones << np.uint64(nj - base)
+                state = ~state
+                e += 1
+                nj = _BIG
+                if e < e1:
+                    nj = np.int64(_tick_lower_bound(ticks, tindex, tshift, np.int64(sw[e])))
+            out[i, k, w] = (P[p, 0, w] & ~mask) | (P[p, 1, w] & mask)
+        out[i, k, n_w - 1] &= tail
 
 
 @njit(cache=True, parallel=True)

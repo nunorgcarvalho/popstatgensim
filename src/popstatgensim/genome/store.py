@@ -130,11 +130,11 @@ def _readonly_c(a: np.ndarray) -> np.ndarray:
     return v
 
 
-def _tick_index(ticks: np.ndarray) -> tuple[np.ndarray, int]:
-    """Bucket index of sorted ticks (about one bucket per site) for the decode kernels."""
+def _tick_index(ticks: np.ndarray, finer: int = 0) -> tuple[np.ndarray, int]:
+    """Bucket index of sorted ticks (about ``2**finer`` buckets per site) for the kernels."""
     w = ticks.shape[0]
     span = int(ticks[-1]) - int(ticks[0]) + 1
-    shift = (-(-span // w) - 1).bit_length()
+    shift = max(0, (-(-span // w) - 1).bit_length() - finer)
     table = np.empty(((span - 1) >> shift) + 2, dtype=np.int64)
     _k.build_tick_index(ticks, shift, table)
     return table, shift
@@ -1092,6 +1092,8 @@ class MosaicStore(GenomeStore):
         s.setflags(write=False)
         self._tracked = s
         self._tracked_ticks = _readonly_c(self.map.ticks[s])
+        # about 8 buckets per site: each switch of a meiosis is looked up once
+        self._tracked_tindex = _tick_index(self._tracked_ticks, finer=3)
         self._hcache = {}
 
     @property
@@ -1161,8 +1163,9 @@ class MosaicStore(GenomeStore):
             if self._site:
                 _k.splice_site_words(P, pidx, t.strand_bits, self._tracked, out)
             else:
+                tix, tsh = self._tracked_tindex
                 _k.splice_linked_words(P, pidx, t.start, t.offsets, t.switches,
-                                       self._tracked_ticks, out)
+                                       self._tracked_ticks, tix, tsh, out)
         self._hcache[g] = out
 
     def _decode_tracked(self, ind: np.ndarray, n: int, sv: _Sites, what: str) -> np.ndarray | None:
