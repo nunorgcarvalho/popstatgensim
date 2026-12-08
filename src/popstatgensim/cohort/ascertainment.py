@@ -40,6 +40,12 @@ same intercept, counting relatives included in the first pass (and in the other 
 The result does not depend on any visiting order, and with nonnegative referral terms the second
 pass can only add people.
 
+**Rounds and whole units.** ``rounds: k`` repeats a referral stage in waves, each evaluated at once
+against the membership at its start, with round-keyed random numbers (round 1 keeps the stage's
+own). ``draw: {units: <grouping>}`` draws whole groups (sibships, couples, families, communities):
+a chosen group takes in all its members at risk; the group's number is keyed by (seed, stage,
+group id).
+
 See ``docs/architecture/ascertainment.md`` for the language with examples, and
 ``notes/ascertainment_design.md`` of the coordination layer for the design.
 """
