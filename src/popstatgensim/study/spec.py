@@ -345,6 +345,25 @@ class UnrelatedSpec(Spec):
             raise ValueError(f"max_kinship must be in [0, 1], got {self.max_kinship}")
 
 
+def _design_dict(a) -> dict:
+    """The canonical dict of an ascertainment design given as a dict, YAML text or a preset name
+    (`cohort.ascertainment.Ascertainment`; names are those of `cohort.sampling.DESIGNS`)."""
+    from ..cohort.ascertainment import Ascertainment
+    from ..cohort.sampling import DESIGNS, SamplingDesign, as_ascertainment
+
+    if isinstance(a, str):
+        if "\n" in a or ":" in a:
+            return Ascertainment.from_yaml(a).to_dict()
+        if a not in DESIGNS:
+            raise ValueError(f"ascertain names {a!r}, which is not a preset design "
+                             f"(presets: {sorted(DESIGNS)}); give a probability, a design as a "
+                             "dict or YAML, or a preset name")
+        return SamplingDesign.preset(a).to_ascertainment().to_dict()
+    if "ascertainment" in a and len(a) == 1:
+        a = a["ascertainment"]
+    return as_ascertainment(dict(a)).to_dict()
+
+
 class CohortSpec(Spec):
     """A named set of individuals; see the module docstring. In dicts the key ``source`` is
     written ``from``."""
@@ -352,7 +371,7 @@ class CohortSpec(Spec):
     source: str | None = None
     generations: tuple[int, ...] | None = None
     unrelated: UnrelatedSpec | None = None
-    ascertain: float | None = None
+    ascertain: float | dict[str, Any] | str | None = None
     with_parents: bool = False
     n: int | None = None
     seed_key: int = 0
@@ -360,8 +379,14 @@ class CohortSpec(Spec):
     def validate(self):
         if self.n is not None and self.n < 0:
             raise ValueError(f"n must be >= 0, got {self.n}")
-        if self.ascertain is not None and not 0 <= self.ascertain <= 1:
-            raise ValueError(f"ascertain must be a probability, got {self.ascertain}")
+        a = self.ascertain
+        if isinstance(a, float):
+            if not 0 <= a <= 1:
+                raise ValueError(f"ascertain must be a probability, got {a}")
+        elif a is not None:
+            # a design: kept as its canonical dict, so that the study's digest follows the design
+            # (a preset name is expanded, so the digest does not follow later edits of the preset)
+            object.__setattr__(self, "ascertain", _design_dict(a))
         if self.seed_key < 0:
             raise ValueError(f"seed_key must be >= 0, got {self.seed_key}")
         if self.generations is not None and len(set(self.generations)) != len(self.generations):
@@ -454,7 +479,7 @@ class LdBlocksRecord(RecordSpec, kind="ld_blocks"):
 
 #: The options of `io.export_bundle` an export may set (the rest of its arguments are the node's).
 EXPORT_OPTIONS = ("id_prefix", "fid", "by_chromosome", "genotype_format", "ibd_min_kinship",
-                  "label_min_kinship", "relatives", "block_size")
+                  "label_min_kinship", "relatives", "block_size", "person")
 
 
 class ExportSpec(Spec):

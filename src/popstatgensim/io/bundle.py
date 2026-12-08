@@ -20,6 +20,9 @@
       variants.tsv         id site chrom pos cm ref_freq freq maf typed beta_<trait>.<component> ...
       ibd_pairs.tsv        ID1 ID2 kinship relatedness ibd1 ibd2 shared_cm pedigree_kinship
                            relationship rel_class degree
+      ascertainment.json   the ascertainment record of the draw (design, digest, counts), and
+      ascertainment.md     its card; only for a cohort drawn by a design (counts, no individuals);
+                           with person=True also ascertainment.tsv (FID IID ascertained_by)
       truth.json           {"truth": Truth.to_dict() of the cohort, "spec": the population spec,
                             "population": ..., "cohort": ...}
       population/          the saved population (Population.save), with save_population=True
@@ -230,7 +233,7 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
                   typed=None,
                   ibd_min_kinship: float = 0.0, label_min_kinship: float = 2.0**-5,
                   relatives=(), save_population: bool = False, overwrite: bool = False,
-                  block_size: int | None = None) -> dict:
+                  block_size: int | None = None, person: bool = False) -> dict:
     """Write the export bundle of ``cohort`` to the directory ``path`` (see the module notes).
 
     Parameters
@@ -267,6 +270,11 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
         Replace an existing bundle at ``path``.
     block_size : int, optional
         Sites per streamed genotype block.
+    person : bool
+        A cohort drawn by an ascertainment design has its record written next to the cohort
+        (``ascertainment.json`` and the card ``ascertainment.md``, counts only). ``person=True``
+        also writes ``ascertainment.tsv`` (``FID IID ascertained_by``: the stage that included
+        each sample), when the cohort's members are those of the draw.
 
     Returns
     -------
@@ -347,6 +355,18 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
         _write_columns(tmp / "ibd_pairs.tsv", pairs)
         files.append("ibd_pairs.tsv")
 
+        # the ascertainment record of the draw, if the cohort has one
+        from ..export.ascertainment import member_stage_names, write_ascertainment
+
+        asc = [p.name for p in write_ascertainment(cohort, tmp)]
+        files += asc
+        if asc and person:
+            names = member_stage_names(cohort)
+            if names is not None:
+                write_table(tmp / "ascertainment.tsv", table["FID"], table["IID"],
+                            {"ascertained_by": names})
+                files.append("ascertainment.tsv")
+
         # truth
         truth = cohort.truth(relatives=relatives).to_dict() if traits else None
         info = {
@@ -389,6 +409,8 @@ def export_bundle(cohort, path, traits=None, *, sites=None, id_prefix: str = DEF
             "population": "population" if save_population else None,
             "files": listing,
         }
+        if asc:         # only a cohort drawn by a design: other bundles keep their manifest
+            manifest["ascertainment"] = cohort.ascertainment.digest
         (tmp / "bundle.json").write_text(json.dumps(manifest, indent=1), encoding="utf-8")
         if path.exists():
             old = path.with_name(f".{path.name}.old-{os.getpid()}")

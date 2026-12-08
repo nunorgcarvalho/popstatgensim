@@ -240,7 +240,9 @@ class SampledCohort:
         design = rec.design
         n_e = int(next(s["at_risk"] for s in rec.info["stages"]
                        if s["name"] == design.sample[0]))
-        return SampledCohort(cohort=rec.cohort(pop), enriched=rec.included_by != 0,
+        cohort = rec.cohort(pop)
+        cohort._ascertainment = rec
+        return SampledCohort(cohort=cohort, enriched=rec.included_by != 0,
                              n_eligible=n_e, design=design, result=None, loaded_record=rec)
 
 
@@ -298,5 +300,7 @@ def _sampled(pop, design, res: AscertainmentResult) -> SampledCohort:
     from .cohort import Cohort
 
     first = res.design.sample[0]
-    return SampledCohort(cohort=Cohort(pop, res.members), enriched=res.included_by != 0,
+    cohort = Cohort(pop, res.members)
+    cohort._ascertainment = res
+    return SampledCohort(cohort=cohort, enriched=res.included_by != 0,
                          n_eligible=int(res.at_risk[first].sum()), design=design, result=res)
