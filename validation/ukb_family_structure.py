@@ -1,0 +1,108 @@
+"""Simulate UK Biobank-like cohorts and tabulate their family structure beside UK Biobank's.
+
+Each replicate builds a population with `cohort.ukb_like_population` (its own seed), recruits
+a cohort with the ``"ukb_like_families"`` design and tabulates it with
+`cohort.family_structure.family_structure` (KING classes from exact IBD). The table gives UK
+Biobank's counts (`UKB_FAMILY_COUNTS`, aggregates) and the simulated ones per 10,000
+participants (replicates pooled, with the replicate SD) and scaled to UK Biobank's 487,661.
+
+Distant relatives are checked against Nait Saada et al. 2020 (Nat Commun 11:6130, Fig. 3a):
+the share of participants whose closest relative (largest total IBD, in cM) shares at least
+the expected amount of a second cousin (226.5 cM; UKB 23.4%) or a third cousin (56.6 cM; UKB
+64.6%). These are reported, not fitted: the simulation's IBD comes only from its pedigree (about
+ten generations of unrelated founders), while UK Biobank's also comes from deeper shared
+ancestry and from regional recruitment, and FastSMC's totals for close relatives run low. A
+third threshold, 630 cM (KING's third-degree bound, kinship 0.0442, as total IBD on the 35.6 M
+map), is compared with KING's share of participants with a relative up to third degree (147,428
+of 487,661, 30.2%); Nait Saada et al.'s curve has fewer participants at 226.5 cM (23.4%) than
+KING has at 630 cM, so its totals for close relatives cannot be read as KING's.
+
+Run: ``PYTHONPATH=src python validation/ukb_family_structure.py --n-cohort 10000 --reps 4``
+(about 4 minutes and 10 GB per replicate at 10,000; ``--n-cohort 2000 --reps 1`` for a quick
+look). Writes ``ukb_family_structure.{md,json}`` to ``--out``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import time
+
+import numpy as np
+
+#: Nait Saada et al. 2020, Fig. 3a: share of participants whose closest relative shares at
+#: least this many cM (expected sharing of second and third cousins, 2 G (1/2)^(2(k+1))).
+NAIT_SAADA_CLOSEST = {226.5: 0.234, 56.6: 0.646}
+#: KING's third-degree bound as total IBD (4 x 0.0442 x 3562 cM), and UK Biobank's share of
+#: participants with a KING relative up to third degree.
+KING_DEG3_CM, KING_DEG3_SHARE = 630.0, 147_428 / 487_661
+
+
+def closest_relative_shares(pop, idx, thresholds=(KING_DEG3_CM, *NAIT_SAADA_CLOSEST), min_cm=2.0):
+    """Share of ``idx`` whose largest total IBD (sum of haplotype segments of at least
+    ``min_cm``, cM) with any other member reaches each threshold."""
+    from popstatgensim.cohort.relatedness import ibd_segments_among
+
+    seg = ibd_segments_among(pop, idx, min_cm=min_cm)
+    n_all = pop.individuals.n
+    key = seg.i * n_all + seg.j
+    keys, inv = np.unique(key, return_inverse=True)
+    tot = np.bincount(inv, weights=seg.end_cm - seg.start_cm, minlength=keys.size)
+    best = {}
+    for a, b, t in zip((keys // n_all).tolist(), (keys % n_all).tolist(), tot.tolist()):
+        best[a] = max(best.get(a, 0.0), t)
+        best[b] = max(best.get(b, 0.0), t)
+    vals = np.array(list(best.values()) + [0.0] * (len(idx) - len(best)))
+    return {float(t): float(np.mean(vals >= t)) for t in thresholds}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--n-cohort", type=int, default=10_000)
+    ap.add_argument("--reps", type=int, default=4)
+    ap.add_argument("--seed", type=int, default=1, help="seed of the first replicate")
+    ap.add_argument("--sites", type=int, default=2000, help="sites on the human-like map")
+    ap.add_argument("--no-distant", action="store_true", help="skip the closest-relative check")
+    ap.add_argument("--out", default="validation_out")
+    a = ap.parse_args()
+
+    import popstatgensim as psg
+    from popstatgensim.cohort import ukb_like_cohort
+    from popstatgensim.cohort.family_structure import (UKB_FAMILY_COUNTS, compare_table,
+                                                       family_structure)
+
+    os.makedirs(a.out, exist_ok=True)
+    counts, reps = [], []
+    for r in range(a.reps):
+        t0 = time.time()
+        sc = ukb_like_cohort(a.n_cohort, seed=a.seed + r,
+                             genome=psg.GenomeMap.human_like(a.sites))
+        fs = family_structure(sc.cohort)
+        rec = fs.to_dict()
+        rec.update(seed=a.seed + r, n_eligible=sc.n_eligible, n_enriched=int(sc.enriched.sum()))
+        if not a.no_distant:
+            rec["closest_relative"] = closest_relative_shares(sc.cohort.pop, sc.cohort.idx)
+        counts.append(fs.as_counts())
+        reps.append(rec)
+        print(f"replicate {r}: n={fs.n} pairs={fs.pairs} ({time.time() - t0:.0f}s)", flush=True)
+
+    table = compare_table(counts, UKB_FAMILY_COUNTS)
+    lines = [f"# UK Biobank-like cohorts: {a.reps} replicate(s) of about {a.n_cohort:,}", "",
+             table, ""]
+    if not a.no_distant:
+        lines += ["| closest relative shares at least | UKB | simulated |", "|---|---|---|"]
+        ref = {KING_DEG3_CM: KING_DEG3_SHARE, **NAIT_SAADA_CLOSEST}
+        for t, u in ref.items():
+            v = [rec["closest_relative"][t] for rec in reps]
+            lines.append(f"| {t} cM | {u:.1%} | {np.mean(v):.1%} |")
+    md = "\n".join(lines)
+    print(md)
+    with open(os.path.join(a.out, "ukb_family_structure.md"), "w") as f:
+        f.write(md + "\n")
+    with open(os.path.join(a.out, "ukb_family_structure.json"), "w") as f:
+        json.dump({"args": vars(a), "replicates": reps}, f, indent=1, default=str)
+
+
+if __name__ == "__main__":
+    main()
