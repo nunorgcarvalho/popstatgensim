@@ -13,6 +13,20 @@ mate in. Each generation (design section 6.2):
 
 Merging, splitting and admixing populations are changes of ``sizes`` and ``migration`` between
 runs; a structure is a spec, so it can be replaced at any time.
+
+**A map with dispersal by distance.** `Structure.map` lays demes out as square cells of a grid
+with positions in kilometers and replaces the migration matrix with a `Dispersal` kernel: an adult
+stays in its birth deme, moves locally with a chance that falls exponentially with distance, or
+moves anywhere on the map. The matrix is computed from the kernel when first needed (it is not
+part of the spec, which stays small at thousands of demes). Under a structure with a kernel the
+population records each adult's mating deme as the individual attribute ``"home_deme"``: where
+the adult lives, which recruitment by distance reads (`Population.positions`).
+
+**Group tables.** ``groups`` carries group-level variables of the population, by grouping
+(``community`` or ``deme``, or an integer-coded attribute) -> variable -> level -> value, e.g. a
+community's cohesion. An ascertainment design reads them as ``<grouping>.<variable>`` when its own
+``groups`` does not define the variable, so a quantity that also shapes the population is written
+once (`cohort.ascertainment`).
 """
 
 from __future__ import annotations
@@ -20,9 +34,65 @@ from __future__ import annotations
 import numpy as np
 from numpy.typing import NDArray
 
-from ..core.spec import Spec
+from ..core.spec import Spec, field
 
-__all__ = ["Structure"]
+__all__ = ["Structure", "Dispersal", "HOME_DEME_ATTR"]
+
+#: Individual attribute: the deme an adult mated in (where it lives), recorded under a structure
+#: with a `Dispersal` kernel; -1 for people who never mated (the latest generation).
+HOME_DEME_ATTR = "home_deme"
+
+
+class Dispersal(Spec):
+    """Where an adult lives relative to its birth deme, by distance on the map.
+
+    An adult stays in its birth deme with probability ``stay``; moves locally with probability
+    ``1 - stay - long``, to another deme ``l`` with chance proportional to ``exp(-d / scale)``
+    (``d`` the distance between the demes' positions); and moves anywhere with probability
+    ``long``, to deme ``l`` with chance proportional to its size (a move that can land at home).
+
+    Parameters
+    ----------
+    stay, long : float
+        Probabilities, with ``stay + long <= 1``.
+    scale : float
+        Length scale of local moves, in the units of the structure's coordinates (> 0).
+    """
+
+    stay: float = 0.5
+    scale: float = 10.0
+    long: float = 0.1
+
+    def validate(self):
+        if not (0.0 <= self.stay <= 1.0 and 0.0 <= self.long <= 1.0
+                and self.stay + self.long <= 1.0 + 1e-12):
+            raise ValueError(f"stay and long must be probabilities with stay + long <= 1, got "
+                             f"{self.stay}, {self.long}")
+        if not (np.isfinite(self.scale) and self.scale > 0):
+            raise ValueError(f"scale must be > 0, got {self.scale}")
+
+    def matrix(self, coords: np.ndarray, sizes) -> np.ndarray:
+        """(D, D) migration matrix on demes at ``coords`` with ``sizes``."""
+        xy = np.asarray(coords, dtype=np.float64)
+        D = xy.shape[0]
+        w = np.asarray(sizes, dtype=np.float64)
+        M = np.zeros((D, D))
+        if w.sum() > 0:
+            M += self.long * (w / w.sum())[None, :]
+        local = 1.0 - self.stay - self.long
+        if D > 1 and local > 0:
+            for a in range(0, D, 512):
+                d = np.sqrt(((xy[a:a + 512, None, :] - xy[None, :, :]) ** 2).sum(-1))
+                k = np.exp(-d / self.scale)
+                k[np.arange(k.shape[0]), np.arange(a, a + k.shape[0])] = 0.0
+                M[a:a + 512] += local * k / k.sum(axis=1, keepdims=True)
+        else:
+            self_share = local
+            M[np.arange(D), np.arange(D)] += self_share
+        M[np.arange(D), np.arange(D)] += self.stay
+        if w.sum() <= 0:
+            M[np.arange(D), np.arange(D)] += self.long
+        return M
 
 
 class Structure(Spec):
@@ -37,25 +107,49 @@ class Structure(Spec):
         ``migration[k, l]`` is the probability that an adult born in deme ``k`` mates in deme
         ``l``; rows sum to 1. None means no migration (the identity).
     coords : (D, 2) float64 array or None
-        Deme positions, for ``Field`` components and plots.
+        Deme positions, for ``Field`` components, plots and a `Dispersal` kernel.
     names : tuple of str or None
         Deme names (unique). None means no names are given (`deme_names` then reports
         ``"deme0", "deme1", ...``). The presets name their demes as the founder generators do:
         ``"deme<k>"`` (`panmictic`, `islands`) and ``"x<ix>y<iy>"`` (`grid`), so founder deme ``k``
         and structure deme ``k`` carry the same name; a `Population` refuses a structure whose
         names differ from the founders' (or the previous structure's) unless given a ``deme_map``.
+    dispersal : Dispersal or None
+        A kernel that makes the migration matrix from ``coords`` and ``sizes`` (instead of
+        ``migration``, which must then be None). See the module notes.
+    groups : dict, optional
+        Group-level tables of the population (module notes): grouping -> variable -> level ->
+        value.
 
     Examples
     --------
     >>> Structure.panmictic(1000)                      # one deme, no structure
     >>> Structure.islands(4, n=250, m=0.01)             # island model
     >>> Structure.grid(8, 8, n=100, m=0.05)             # stepping stone on an 8 x 8 grid
+    >>> Structure.map(40, 60, n=250, cell=10.0, dispersal=Dispersal(stay=0.5, scale=8, long=0.15))
     """
 
     sizes: tuple[int, ...]
     migration: NDArray[np.float64] | None = None
     coords: NDArray[np.float64] | None = None
     names: tuple[str, ...] | None = None
+    dispersal: Dispersal | None = None
+    groups: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
+
+    @classmethod
+    def from_dict(cls, data, *, _loc=None):
+        if isinstance(data, dict) and isinstance(data.get("groups"), dict):
+            data = {**data, "groups": {g: {v: {str(k): x for k, x in lv.items()}
+                                           for v, lv in tab.items()}
+                                       for g, tab in data["groups"].items()}}
+        return super().from_dict(data, _loc=_loc)
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        for k, empty in (("dispersal", None), ("groups", {})):
+            if out.get(k) == empty:       # a structure without them keeps the dict it had
+                del out[k]
+        return out
 
     def validate(self):
         D = len(self.sizes)
@@ -81,6 +175,17 @@ class Structure(Spec):
                 raise ValueError(f"names must have {D} entries, got {len(self.names)}")
             if len(set(self.names)) != D:
                 raise ValueError("names must be unique")
+        if self.dispersal is not None:
+            if self.migration is not None:
+                raise ValueError("give migration or a dispersal kernel, not both")
+            if self.coords is None:
+                raise ValueError("a dispersal kernel needs coords")
+        for g, tab in self.groups.items():
+            for var, lv in tab.items():
+                for k, v in lv.items():
+                    float(k)
+                    if not np.isfinite(float(v)):
+                        raise ValueError(f"groups[{g!r}][{var!r}][{k!r}] must be finite")
 
     # --- constructors ------------------------------------------------------------------------
 
@@ -156,6 +261,50 @@ class Structure(Spec):
         names = tuple(f"x{a}y{b}" for a, b in zip(ix.tolist(), iy.tolist()))
         return cls(sizes=_sizes(n, D), migration=M, coords=coords, names=names)
 
+    @classmethod
+    def map(cls, nx: int, ny: int, n, cell: float, dispersal: Dispersal,
+            origin=(0.0, 0.0), groups=None) -> "Structure":
+        """Demes as the square cells of an ``nx`` by ``ny`` grid with side ``cell`` (kilometers,
+        say), migration by a `Dispersal` kernel.
+
+        Demes are numbered row-major (``deme = iy * nx + ix``) and named ``"x<ix>y<iy>"``, as
+        `grid`; ``coords[deme]`` is the center of the cell, ``origin + cell * (ix + 1/2, iy +
+        1/2)``.
+
+        Parameters
+        ----------
+        nx, ny : int
+            Grid dimensions.
+        n : int or sequence of int
+            Offspring per deme (one value for all, or one per deme), or, as a float, the
+            total per generation spread as evenly as possible over the demes.
+        cell : float
+            Side of a cell.
+        dispersal : Dispersal
+        origin : (float, float)
+            Corner of the map.
+        groups : dict, optional
+            Group-level tables (module notes).
+        """
+        nx, ny = int(nx), int(ny)
+        if nx < 1 or ny < 1:
+            raise ValueError(f"grid dimensions must be >= 1, got {nx} x {ny}")
+        if not (np.isfinite(cell) and cell > 0):
+            raise ValueError(f"cell must be > 0, got {cell}")
+        D = nx * ny
+        ix, iy = np.arange(D) % nx, np.arange(D) // nx
+        coords = np.column_stack([origin[0] + cell * (ix + 0.5),
+                                  origin[1] + cell * (iy + 0.5)]).astype(np.float64)
+        if isinstance(n, float):
+            total = int(round(n))
+            base = total // D
+            sizes = np.full(D, base, dtype=np.int64)
+            sizes[:total - base * D] += 1
+            n = sizes.tolist()
+        names = tuple(f"x{a}y{b}" for a, b in zip(ix.tolist(), iy.tolist()))
+        return cls(sizes=_sizes(n, D), coords=coords, names=names, dispersal=dispersal,
+                   groups=dict(groups or {}))
+
     # --- derived -----------------------------------------------------------------------------
 
     @property
@@ -172,10 +321,20 @@ class Structure(Spec):
         return self.names if self.names is not None else tuple(f"deme{k}" for k in range(self.n_demes))
 
     def migration_matrix(self) -> np.ndarray:
-        """(D, D) float64 migration matrix (the identity when ``migration`` is None)."""
+        """(D, D) float64 migration matrix (from the `Dispersal` kernel when there is one; the
+        identity when there is neither)."""
+        if self.dispersal is not None:
+            return np.array(self._kernel_matrix())
         if self.migration is None:
             return np.eye(self.n_demes)
         return np.array(self.migration)
+
+    def _kernel_matrix(self) -> np.ndarray:
+        M = self.__dict__.get("_kernel_cache")
+        if M is None:
+            M = self.dispersal.matrix(self.coords, self.sizes)
+            object.__setattr__(self, "_kernel_cache", M)
+        return M
 
     def migrate(self, birth_deme, rng: np.random.Generator) -> np.ndarray:
         """Draw each adult's mating deme from its birth deme's migration row.
@@ -200,9 +359,10 @@ class Structure(Spec):
         if birth.size and (birth.min() < 0 or birth.max() >= D):
             raise ValueError(f"birth_deme values must be in 0..{D - 1} for this structure")
         u = rng.random(birth.size)
-        if self.migration is None:
+        if self.migration is None and self.dispersal is None:
             return birth.astype(np.int32)
-        cum = np.cumsum(self.migration, axis=1)
+        cum = np.cumsum(self._kernel_matrix() if self.dispersal is not None else self.migration,
+                        axis=1)
         cum[:, -1] = np.inf  # rows sum to 1 up to rounding; never fall off the end
         out = np.empty(birth.size, np.int32)
         for k in np.unique(birth):

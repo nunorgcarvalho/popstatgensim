@@ -541,6 +541,45 @@ class Population:
         del g
         return self._coords[generation]
 
+    def positions(self, individuals, at: str = "home") -> np.ndarray:
+        """(k, 2) positions of ``individuals`` on the map (NaN where unknown).
+
+        ``at="birth"``: the coordinates of the birth deme, under the structure in force when the
+        person was born. ``at="home"``: where the person lives as an adult, the deme it mated in
+        (the attribute ``"home_deme"``, recorded under a structure with a `Dispersal` kernel),
+        under the structure in force when its children were born; the birth deme for people who
+        never mated (the latest generation) or when no home was recorded.
+        """
+        from ..population.structure import HOME_DEME_ATTR
+
+        if at not in ("home", "birth"):
+            raise ValueError(f"at must be 'home' or 'birth', got {at!r}")
+        ind = self.individuals
+        idx = np.asarray(individuals, dtype=np.int64).reshape(-1)
+        gen = np.asarray(ind.generation)[idx]
+        deme = np.asarray(ind.deme)[idx].astype(np.int64)
+        out = np.full((idx.size, 2), np.nan)
+        use_gen = gen.copy()
+        if at == "home" and HOME_DEME_ATTR in ind.attrs:
+            home = np.asarray(ind.attrs[HOME_DEME_ATTR])[idx].astype(np.int64)
+            has = home >= 0
+            deme = np.where(has, home, deme)
+            use_gen = np.where(has, gen + 1, gen)
+        for g in np.unique(use_gen):
+            c = self._coords[int(g)] if 0 <= g < len(self._coords) else None
+            if c is None:
+                continue
+            sel = np.flatnonzero(use_gen == g)
+            ok = sel[deme[sel] < c.shape[0]]
+            out[ok] = c[deme[ok], :2]
+        return out
+
+    def group_tables(self) -> dict:
+        """The population's group-level tables (`Structure` ``groups`` of the structure in
+        force): grouping -> variable -> level -> value."""
+        S = self.structure
+        return {} if S is None else S.groups
+
     def __repr__(self) -> str:
         traits = self.architecture.spec.trait_names
         S = "none" if self.structure is None else f"{self.structure.n_demes} demes"
@@ -650,6 +689,11 @@ class Population:
                                         structure=S, unions=self.unions, birth_deme=birth,
                                         sources=sources)
         res = self.mating.pair(ctx)
+        if S is not None and S.dispersal is not None:   # where each adult lives
+            from ..population.structure import HOME_DEME_ATTR
+
+            self.individuals.add_attr(HOME_DEME_ATTR, ctx.mating_deme.astype(np.int32),
+                                      generation=g - 1)
         t = self._stage("mating", g, t, timing)
         # (2) meiosis
         self.genome.add_generation(res.mother, res.father, self.streams.get("meiosis", g),

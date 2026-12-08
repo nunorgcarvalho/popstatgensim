@@ -131,6 +131,8 @@ class AscertainmentRecord:
             "stages": stages,
             "enrichment": enrichment,
         }
+        if res.group_sources:   # group-level variables read, with their source and values
+            info["group_sources"] = res.group_sources
         rec = cls(info=_json_safe(info), members=np.asarray(res.members, np.int64),
                   included_by=by.astype(np.int64))
         if pop is not None:
