@@ -979,7 +979,16 @@ and a readable `str()`):
   effects, centered on `p0`); standardized effects use `p0`.
 - `cohort/impute.py`: `impute_parental(cohort, "sibs" | "freq" | "pcs" | callable)` returns
   `ParentalImputation` (imputed `x_mother + x_father`, `(n, m)`) scored by `matrix_error`
-  against the true parents where they still have genotypes.
+  against the true parents where they still have genotypes. It also records, per member,
+  `theta_perp` (how much the imputation knows about the parents beyond the member's own genotype;
+  NaN when the method does not report it) and `source` (the method that imputed it).
+  `Cohort.rdr_grms(imputed=imputation)` builds the RDR matrices from the imputed sums
+  (`cohort.grm.rdr_grms_from_sums`) and, as Falconer's own RDR path does, leaves out the members
+  with `theta_perp < min_theta_perp` (default 0.02, `None` keeps everyone; falconer's
+  `rdr_information` decides, `fam_impute/methods/rdr.md` explains and calibrates it). The count
+  left out, by method, goes to the log and to `imputation.diagnostics["rdr_filter"]`; members with
+  no `theta_perp` are kept. `freq` and `pcs` have `theta_perp = 0`, so the rule leaves all of them
+  out (RDR on frequency-imputed parents is not identified).
 - `cohort/grm.py`: `dgrm(view, method="genome_wide" | "between_chroms", backend=...)`, the alpha's
   `get_DGRM`: the assortative-mating *disequilibrium* relationship matrix (not dominance), from
   the in-sample binomially standardized GRM.
