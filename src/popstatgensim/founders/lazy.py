@@ -48,8 +48,9 @@ __all__ = ["LazyFounderHaplotypes", "lazy_founders", "lazy_eligible"]
 CACHE_BYTES = 0
 #: Bound on the unpacked temporary of one dense sweep (rows x sites, uint8).
 _SWEEP_BYTES = 2**27
-#: Default `LazyFounderHaplotypes.decode_width` (sites).
-DECODE_WIDTH = 64
+#: Default `LazyFounderHaplotypes.decode_width` (sites). UK Biobank-like cohort (21,194 people,
+#: 10,000 sites, 8-site stream blocks): 23 s at 8, 9.4 s at 32, 7.4 s at 64, 6.8 s at 128.
+DECODE_WIDTH = 128
 #: Default bound on the per-row thresholds of admixed founders (5 bytes per row and site).
 MAX_ADMIXED_BYTES = 2**28
 
