@@ -28,5 +28,9 @@
   `@njit(cache=True)` (with `parallel=True` only where a `prange` earns it), and each has a plain
   numpy reference implementation in the tests.
 - **Threads:** the node is shared. Cap with `NUMBA_NUM_THREADS`, `OMP_NUM_THREADS` and
-  `OPENBLAS_NUM_THREADS` as your brief says.
+  `OPENBLAS_NUM_THREADS` as your brief says. A function that calls Falconer takes
+  `n_threads: int | None = None` and passes `core.threads.resolve_threads(n_threads)` to it:
+  `None` is `numba.get_num_threads()`, the count the Numba kernels use, so `NUMBA_NUM_THREADS`
+  caps both. Pass the caller's `n_threads` on to every Falconer-backed step a convenience
+  form builds (matrices, PCs, GWAS), and give each worker of a process pool its share.
 - **Commits:** small and coherent, plain messages, no task IDs.

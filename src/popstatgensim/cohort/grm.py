@@ -15,7 +15,8 @@ Backends
 accumulators as GCTA/MPH, agreeing with the native matrices to single-precision rounding (about
 1e-6). ``backend="native"`` is the numpy implementation below, the reference the Falconer backend
 is tested against, and needs nothing optional; ``backend="auto"`` picks Falconer when it is
-installed. ``n_threads`` is the thread count of Falconer's kernel and BLAS.
+installed. ``n_threads`` is the thread count of Falconer's kernel and BLAS; ``None`` (the
+default of every function here) is the environment's count (`core.threads`).
 
 Memory. Native: one ``(n, n)`` float64 accumulator (``loco=True``: one per chromosome, plus one,
 since the output is one matrix per chromosome) and one ``(n, n)`` float32 block product, plus one
@@ -35,6 +36,7 @@ import math
 
 import numpy as np
 
+from ..core.threads import resolve_threads
 from .genotypes import as_view
 from .gwas import _parent_rows, _resolve_backend
 from .records import GRM
@@ -117,7 +119,7 @@ def _grm_matrix_falconer(view, alpha, loco, block_size, dtype, n_threads):
     geno = _falconer_geno(view)
     chrom = _chrom_labels(view) if loco else None
     res = fg.build(geno, alpha=float(alpha), loco=loco, chrom=chrom, block_snps=block_size,
-                   n_threads=n_threads)
+                   n_threads=resolve_threads(n_threads))
     if not loco:
         return _dense(res, 0, dtype), int(res.n_snps[0])
     bounds = view.chrom_bounds
@@ -135,7 +137,7 @@ def _grm_matrix_falconer(view, alpha, loco, block_size, dtype, n_threads):
 
 
 def grm_matrix(view, *, alpha: float = -1.0, loco: bool = False, block_size: int | None = None,
-               block_dtype=np.float32, backend: str = "falconer", n_threads: int = 1,
+               block_dtype=np.float32, backend: str = "falconer", n_threads: int | None = None,
                dtype=np.float64):
     """The numerics of `grm`, returning plain arrays.
 
@@ -218,7 +220,7 @@ def _grm_matrix_native(view, alpha, loco, block_size, block_dtype):
 
 def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
         block_size: int | None = None, label: str = "snp", backend: str = "falconer",
-        n_threads: int = 1):
+        n_threads: int | None = None):
     """Genetic relationship matrix of a genotype view (or a cohort), by streaming.
 
     Parameters
@@ -243,8 +245,9 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
         :func:`falconer.grm.build` on the packed genotypes (default; needs Falconer, an optional
         dependency), the numpy reference, or Falconer when installed and numpy otherwise. See
         the module docstring for the memory of each.
-    n_threads : int
+    n_threads : int or None
         Threads of Falconer's kernel and BLAS.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
 
     Returns
     -------
@@ -276,7 +279,7 @@ def grm(view, *, alpha: float = -1.0, loco: bool = False, dtype=np.float64,
 
 def rdr_grms(view, mother, father, *, block_size: int | None = None, dtype=np.float64,
              labels: tuple[str, str, str] = ("o", "p", "op"), backend: str = "falconer",
-             n_threads: int = 1) -> list:
+             n_threads: int | None = None) -> list:
     """The three relationship matrices of relatedness disequilibrium regression (RDR).
 
     For offspring genotypes ``x_o`` (``view``) and parental genotype sums
@@ -308,8 +311,9 @@ def rdr_grms(view, mother, father, *, block_size: int | None = None, dtype=np.fl
         over the packed genotypes of the offspring and each distinct parent, which are shared
         among siblings), the numpy reference, or Falconer when installed and numpy otherwise.
         They agree to about 1e-6.
-    n_threads : int
+    n_threads : int or None
         Threads of Falconer's kernel and BLAS.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
 
     Returns
     -------
@@ -339,7 +343,7 @@ def _rdr_falconer(view, mother, father, block_size, dtype, labels, n_threads):
     pad = np.full(both.n - view.n, -1, dtype=np.int64)    # parents not among the offspring
     res = fg.rdr((both.packed_bed(), both.n), np.concatenate([mo, pad]), np.concatenate([fa, pad]),
                  rows=np.arange(view.n), names=list(labels),
-                 block_snps=block_size, n_threads=n_threads)
+                 block_snps=block_size, n_threads=resolve_threads(n_threads))
     M = int(res.n_snps[0])
     return [GRM(_dense(res, k, np.dtype(dtype)), M, view.individuals, lab)
             for k, lab in enumerate(labels)]
@@ -388,7 +392,7 @@ def _rdr_native(view, mother, father, block_size, dtype, labels):
 
 def rdr_grms_from_sums(view, g_par, *, block_size: int | None = None, dtype=np.float64,
                        labels: tuple[str, str, str] = ("o", "p", "op"), backend: str = "falconer",
-                       n_threads: int = 1) -> list:
+                       n_threads: int | None = None) -> list:
     """The three RDR relationship matrices from imputed parental genotype sums.
 
     The same matrices as `rdr_grms` (see there), with the parental sums ``g = x_mother +
@@ -422,7 +426,8 @@ def rdr_grms_from_sums(view, g_par, *, block_size: int | None = None, dtype=np.f
         from ..estimators._falconer import falconer
 
         res = falconer("grm").rdr((view.packed_bed(), view.n), parental_sum=g.astype(np.float32),
-                                  names=list(labels), block_snps=block_size, n_threads=n_threads)
+                                  names=list(labels), block_snps=block_size,
+                                  n_threads=resolve_threads(n_threads))
         M = int(res.n_snps[0])
         return [GRM(_dense(res, k, np.dtype(dtype)), M, view.individuals, lab)
                 for k, lab in enumerate(labels)]
@@ -469,7 +474,8 @@ def _rdr_native_sums(view, g, block_size, dtype, labels):
 
 
 def dgrm(view, *, method: str = "genome_wide", grm=None, block_size: int | None = None,
-         dtype=np.float64, label: str = "dgrm", backend: str = "falconer", n_threads: int = 1):
+         dtype=np.float64, label: str = "dgrm", backend: str = "falconer",
+         n_threads: int | None = None):
     """The assortative-mating disequilibrium relationship matrix (DGRM) of a genotype view.
 
     The alpha's ``Population.get_DGRM`` (``alpha_inventory.md`` section 4). Under assortative
@@ -514,8 +520,9 @@ def dgrm(view, *, method: str = "genome_wide", grm=None, block_size: int | None 
         construction does not grow with the number of chromosomes (thousands of one-site
         chromosomes are fine), and the two agree where both are feasible. A given ``grm=`` is
         used by the native construction (that is what it is for), whatever the backend.
-    n_threads : int
+    n_threads : int or None
         Threads of Falconer's kernel and BLAS.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
 
     Returns
     -------
@@ -603,5 +610,5 @@ def _dgrm_falconer(view, method, block_size, dtype, label, n_threads):
     if method == "between_chroms" and view.chrom_bounds.shape[0] < 3:
         raise ValueError("method='between_chroms' needs sites on at least two chromosomes")
     res = fg.dgrm(_falconer_geno(view), method=method, chrom=_chrom_labels(view),
-                  block_snps=block_size, n_threads=n_threads)
+                  block_snps=block_size, n_threads=resolve_threads(n_threads))
     return GRM(_dense(res, 0, np.dtype(dtype)), int(res.n_snps[0]), view.individuals, label)

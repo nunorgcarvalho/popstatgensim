@@ -45,6 +45,7 @@ from typing import TYPE_CHECKING, Any, Mapping, Sequence
 import numpy as np
 
 from ..cohort.records import LDScores, SumStats, intersect
+from ..core.threads import resolve_threads
 from ._falconer import falconer
 from .result import EstimateResult
 
@@ -117,7 +118,7 @@ def ld_scores(
     annot: np.ndarray | None = None,
     annot_names: Sequence[str] | None = None,
     backend: str = "falconer",
-    n_threads: int = 1,
+    n_threads: int | None = None,
 ) -> LDScores:
     """LD Scores of a reference panel in exact cM windows.
 
@@ -141,8 +142,9 @@ def ld_scores(
         Names of the k annotations (default ``annot1``, ...).
     backend : {"falconer", "native"}
         Falconer's C kernel, or the numpy reference.
-    n_threads : int
+    n_threads : int or None
         Threads for Falconer's kernel and BLAS.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
 
     Returns
     -------
@@ -198,7 +200,7 @@ def ld_scores(
         fl = falconer("ldsc")
         geno = (packed, n) if packed is not None else D
         res = fl.ld_scores(geno, float(window_cm), coords=pos, annot=A, chunk=1, chrom=chrom,
-                           n_threads=n_threads)
+                           n_threads=resolve_threads(n_threads))
         l2 = np.asarray(res.l2, dtype=np.float64).reshape(m, k)
         M = np.asarray(res.M, dtype=np.float64).reshape(k)
         M_common = np.asarray(res.M_5_50, dtype=np.float64).reshape(k)
@@ -279,7 +281,7 @@ def ldsc_h2(
     m: str | Sequence[float] = "all",
     intercept: float | None = None,
     n_blocks: int = 200,
-    n_threads: int = 1,
+    n_threads: int | None = None,
     truth: Mapping[str, float] | None = None,
     **options: Any,
 ) -> EstimateResult:
@@ -310,7 +312,9 @@ def ldsc_h2(
         None estimates the intercept; a value fixes it (1.0 for "no intercept").
     n_blocks : int
         Jackknife blocks of consecutive sites.
-    n_threads : int
+    n_threads : int or None
+        Threads for Falconer's kernel and BLAS. ``None`` (the default) uses the environment's
+        thread count (`core.threads`).
     truth : dict, optional
         True values (``h2``, ``h2[<annot>]``, ...).
     **options
@@ -350,7 +354,8 @@ def ldsc_h2(
     messages: list[str] = []
     fl, (ss,), ref, M, convention = _reference([sumstats], ld, weights, m, messages)
     options.setdefault("warn_small", False)
-    raw = fl.h2(ss.z, ss.n, ref, n_blocks=n_blocks, intercept=intercept, n_threads=n_threads, **options)
+    raw = fl.h2(ss.z, ss.n, ref, n_blocks=n_blocks, intercept=intercept,
+                n_threads=resolve_threads(n_threads), **options)
     diag = _diag_common(ref, M, convention, raw)
     diag["intercept_constrained"] = bool(raw.intercept_constrained)
     er = EstimateResult.from_falconer(raw, "ldsc_h2", truth=truth, diagnostics=diag)
@@ -373,7 +378,7 @@ def ldsc_rg(
     m: str | Sequence[float] = "all",
     intercepts: tuple = (None, None, None),
     n_blocks: int = 200,
-    n_threads: int = 1,
+    n_threads: int | None = None,
     truth: Mapping[str, float] | None = None,
     **options: Any,
 ) -> EstimateResult:
@@ -423,7 +428,7 @@ def ldsc_rg(
     fl, (s1, s2), ref, M, convention = _reference([sumstats_1, sumstats_2], ld, weights, m, messages)
     options.setdefault("warn_small", False)
     raw = fl.rg(s1.z, s1.n, s2.z, s2.n, ref, n_blocks=n_blocks, intercepts=tuple(intercepts),
-                n_threads=n_threads, **options)
+                n_threads=resolve_threads(n_threads), **options)
     diag = _diag_common(ref, M, convention, raw)
     diag.update(out_of_bounds=bool(raw.out_of_bounds), h2_out_of_bounds=bool(raw.h2_out_of_bounds),
                 intercepts=[None if v is None else float(v) for v in intercepts])

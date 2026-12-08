@@ -170,21 +170,23 @@ def pedigree_base(cohort, depth: int) -> int | None:
     return None if base < 0 else base
 
 
-def rdr_matrices(cohort, imputed=None, min_theta_perp: float | None = RDR_MIN_THETA_PERP):
+def rdr_matrices(cohort, imputed=None, min_theta_perp: float | None = RDR_MIN_THETA_PERP,
+                 n_threads: int | None = None):
     """``(cohort used, [GRM o, p, op], messages)``: the RDR matrices of a cohort from its true
     parents (``imputed=None``) or from a `ParentalImputation` with the information rule
-    (`Cohort.rdr_grms`, which does the work), and what was left out as one-line messages. The
-    cohort-side half of every RDR fit; the fit itself is Falconer's."""
+    (`Cohort.rdr_grms`, which does the work, on ``n_threads``), and what was left out as one-line
+    messages. The cohort-side half of every RDR fit; the fit itself is Falconer's."""
     if imputed is None:
         if min_theta_perp != RDR_MIN_THETA_PERP:
             raise TypeError("min_theta_perp= is used with imputed=")
-        used, rdr = cohort.rdr_grms()
+        used, rdr = cohort.rdr_grms(n_threads=n_threads)
         msgs = []
         if used.n < cohort.n:
             msgs.append(f"rdr: {cohort.n - used.n} of {cohort.n} members lack parents with "
                         "genotypes and were left out")
         return used, rdr, msgs
-    used, rdr = cohort.rdr_grms(imputed=imputed, min_theta_perp=min_theta_perp)
+    used, rdr = cohort.rdr_grms(imputed=imputed, min_theta_perp=min_theta_perp,
+                                n_threads=n_threads)
     return used, rdr, [imputed.diagnostics["rdr_filter"]["message"]]
 
 
@@ -217,7 +219,7 @@ def rdr_pc_set(pc_set: str | None, fit_rdr: bool) -> str:
     return pc_set
 
 
-def rdr_pcs(used, k: int, pc_set: str = "both", imputed=None):
+def rdr_pcs(used, k: int, pc_set: str = "both", imputed=None, n_threads: int | None = None):
     """``(pcs, direct_pcs)`` of the RDR fit (``falconer.rdr.fit``) on the members ``used`` (the
     cohort `rdr_matrices` returns): the leading ``k`` PCs by ``pc_set`` (module docstring).
 
@@ -225,14 +227,15 @@ def rdr_pcs(used, k: int, pc_set: str = "both", imputed=None):
     the same PCA as ``used.pca(k)`` with true parents) gives the probands' scores; the parental
     PCs are ``falconer.rdr.parental_pcs`` of the true parents' genotype sums (``imputed=None``,
     every member used has both) or of ``imputed.g_par`` (a `ParentalImputation` whose members
-    include ``used``), in blocks of rows. No PC arithmetic of its own."""
+    include ``used``), in blocks of rows. No PC arithmetic of its own. ``n_threads`` is the
+    PCA's (`core.threads`)."""
     from ..cohort.pca import falconer_pca
     from ._falconer import falconer
 
     if pc_set not in RDR_PC_SETS:
         raise ValueError(f"pc_set must be one of {RDR_PC_SETS}, got {pc_set!r}")
     sites = None if imputed is None else imputed.sites
-    pca = falconer_pca(used.view(sites), int(k))
+    pca = falconer_pca(used.view(sites), int(k), n_threads=n_threads)
     C = pca.scores
     if pc_set == "proband":
         return C, None
@@ -264,10 +267,12 @@ def rdr_pcs(used, k: int, pc_set: str = "both", imputed=None):
 
 def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
                   depth: int = DEFAULT_DEPTH, partition=None, partition_options=None,
-                  imputed=None, min_theta_perp: float | None = RDR_MIN_THETA_PERP):
+                  imputed=None, min_theta_perp: float | None = RDR_MIN_THETA_PERP,
+                  n_threads: int | None = None):
     """``(cohort used, y, list of GRM, covariates or None, components, messages, partition)``
     (``partition``: the `GRMPartition` for ``"snp_partition"``, else None). ``imputed`` and
-    ``min_theta_perp`` go with ``"rdr"`` (module docstring)."""
+    ``min_theta_perp`` go with ``"rdr"`` (module docstring). ``n_threads`` is that of every
+    matrix and PCA built here (`core.threads`)."""
     from ..cohort.records import GRM
 
     comps = _components(components)
@@ -287,14 +292,15 @@ def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
     used = cohort
     grms = []
     if "rdr" in comps:
-        used, rdr, msgs = rdr_matrices(cohort, imputed, min_theta_perp)
+        used, rdr, msgs = rdr_matrices(cohort, imputed, min_theta_perp, n_threads)
         messages.extend(msgs)
     for comp in comps:
         if comp == "snp_partition":
-            part = used.grm_partition(partition, **(partition_options or {}))
+            part = used.grm_partition(partition, **{"n_threads": n_threads,
+                                                    **(partition_options or {})})
             grms.extend(part)
         elif comp == "snp":
-            grms.append(used.grm())
+            grms.append(used.grm(n_threads=n_threads))
         elif comp == "ibd":
             grms.append(GRM(2.0 * used.ibd_kinship().toarray(), 0, used.idx, "ibd"))
         elif comp == "pedigree":
@@ -307,7 +313,7 @@ def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
     if np.isnan(y).any():
         raise MissingDataError(f"{trait!r} is undefined for {int(np.isnan(y).sum())} of the "
                                "cohort's members")
-    X = used.design(covariates, pcs=pcs)
+    X = used.design(covariates, pcs=pcs, n_threads=n_threads)
     return used, y, grms, X, comps, messages, part
 
 
@@ -401,12 +407,13 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
     pc_set = rdr_pc_set(pc_set, fit_rdr)
     # the RDR fit takes the PCs apart from the other covariates (their variance goes to the
     # totals), so they are computed here, on the members used
+    n_threads = kwargs.get("n_threads")
     used, y, grms, X, comps, messages, part = cohort_inputs(
         cohort, trait, comps, covariates, 0 if fit_rdr else pcs, depth, partition,
-        partition_options, imputed, min_theta_perp)
+        partition_options, imputed, min_theta_perp, n_threads)
     P = D = None
     if fit_rdr and pcs:
-        P, D = rdr_pcs(used, int(pcs), pc_set, imputed)
+        P, D = rdr_pcs(used, int(pcs), pc_set, imputed, n_threads)
     t_build = time.time() - t0
     if truth is None:
         truth = cohort_truth(used, trait, comps, [g.label for g in grms], part,
@@ -440,9 +447,10 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
 
 # -- LDSC and PRS-CS on cohorts: the records are built here ---------------------------------------
 
-def _gwas(cohort, trait: str, design: str, covariates, pcs: int):
+def _gwas(cohort, trait: str, design: str, covariates, pcs: int, n_threads: int | None = None):
     t, c = _split(trait)
-    return cohort.gwas(t, component=c, design=design, covariates=covariates, pcs=pcs)
+    return cohort.gwas(t, component=c, design=design, covariates=covariates, pcs=pcs,
+                       n_threads=n_threads)
 
 
 def _h2_truth(cohort, trait: str) -> dict | None:
@@ -466,8 +474,9 @@ def ldsc_on_cohort(fn, cohort, traits, *, reference=None, window_cm: float = 1.0
 
     names = (traits,) if isinstance(traits, str) else tuple(traits)
     ld = reference if isinstance(reference, LDScores) else \
-        (cohort if reference is None else reference).ld_scores(window_cm=window_cm)
-    ss = [_gwas(cohort, n, design, covariates, pcs) for n in names]
+        (cohort if reference is None else reference).ld_scores(window_cm=window_cm,
+                                                               n_threads=kwargs.get("n_threads"))
+    ss = [_gwas(cohort, n, design, covariates, pcs, kwargs.get("n_threads")) for n in names]
     if truth is None and len(names) == 1:
         truth = _h2_truth(cohort, names[0])
     elif truth is False:
@@ -487,4 +496,5 @@ def prscs_on_cohort(fn, cohort, trait: str, *, reference=None, block_cm: float =
 
     blocks = reference if isinstance(reference, LDBlocks) else \
         (cohort if reference is None else reference).ld_blocks(block_cm=block_cm)
-    return fn(_gwas(cohort, trait, design, covariates, pcs), blocks, **kwargs)
+    return fn(_gwas(cohort, trait, design, covariates, pcs, kwargs.get("n_threads")), blocks,
+              **kwargs)

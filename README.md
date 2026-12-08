@@ -62,8 +62,13 @@ pip install -e "<popstatgensim>[estimators]"   # pandas, h5py
 Everything else works without Falconer. `ld_scores` falls back to a native implementation when
 asked (`backend="auto"` or `"native"`), `gwas` likewise (it runs Falconer's kernel by default,
 `backend="native"` is the numpy reference), and the estimators and the default backends raise
-`OptionalDependencyError` with this instruction. Cap threads on shared
-machines with `NUMBA_NUM_THREADS`, `OMP_NUM_THREADS` and `OPENBLAS_NUM_THREADS`.
+`OptionalDependencyError` with this instruction.
+
+Threads: the Numba kernels and every Falconer-backed call (`n_threads=None`, the default) use
+`numba.get_num_threads()`, which is `NUMBA_NUM_THREADS` when set and otherwise the CPUs the
+process may run on (on Slurm, the job's allocation); pass `n_threads=` to override one call.
+Cap threads on shared machines with `NUMBA_NUM_THREADS` (which caps both), `OMP_NUM_THREADS`
+and `OPENBLAS_NUM_THREADS`.
 
 ## Example
 

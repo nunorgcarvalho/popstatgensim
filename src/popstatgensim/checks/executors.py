@@ -16,8 +16,9 @@ this is psgs standing alone. It runs the same node graph simmgr runs (`integrati
 `integration.simmgr`) and keeps finished nodes in memory by identity, so studies that share a
 population simulate it once: a ``draws.traits`` study costs an effect redraw on the stored
 genomes, a ``draws.founders`` study a founder-allele redraw on the stored transmissions, a
-``draws.cohort`` study a cohort. With a pool, studies that share a node run in one process.
-One request that cannot be served (a missing variable, data the population did not keep) does
+``draws.cohort`` study a cohort. With a pool, studies that share a node run in one process,
+and each worker process gets an equal share of this process's threads (`core.threads`; at
+least one), so ``jobs`` workers do not each use the whole allocation. One request that cannot be served (a missing variable, data the population did not keep) does
 not cost the others: it is listed in ``errors`` and the engine reports the checks that needed it
 as ``error`` with that message. A study whose population cannot be built lists every one of its
 requests there. `run_one` is the one-study reference: it simulates the study whole with
@@ -116,6 +117,20 @@ def _code() -> str:
     return code_version()
 
 
+def _limit_threads(n: int) -> None:
+    """Pool-worker initializer: this process's share ``n`` of the threads. Numba's count is what
+    every ``n_threads=None`` resolves to (`core.threads`), so it caps Falconer's kernels and BLAS
+    in the worker as well as the Numba kernels; the process-wide BLAS limit caps plain numpy."""
+    import numba
+
+    numba.set_num_threads(max(1, min(int(n), numba.config.NUMBA_NUM_THREADS)))
+    try:
+        from threadpoolctl import threadpool_limits
+    except ImportError:
+        return
+    threadpool_limits(limits=max(1, int(n)))
+
+
 def _run_group(studies: list[dict]):
     """Run studies that share nodes in one `NodeRunner` (in a worker process): plain data in and
     out, with the runner's statistics. Every record names the code this process ran
@@ -168,9 +183,15 @@ class LocalExecutor:
         else:
             import multiprocessing
 
+            from ..core.threads import default_threads
+
             # spawn, not fork: a fork of a process that already ran threaded numerics can die
             ctx = multiprocessing.get_context("spawn")
-            with ProcessPoolExecutor(max_workers=min(self.jobs, len(groups)), mp_context=ctx) as pool:
+            workers = min(self.jobs, len(groups))
+            # each worker gets its share of this process's threads, not all of them each
+            share = max(1, default_threads() // workers)
+            with ProcessPoolExecutor(max_workers=workers, mp_context=ctx,
+                                     initializer=_limit_threads, initargs=(share,)) as pool:
                 results = list(pool.map(_run_group, [[studies[i] for i in g] for g in groups]))
         for g, (got, stats) in zip(groups, results):
             _add_stats(self.stats, stats)

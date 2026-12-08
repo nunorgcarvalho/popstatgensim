@@ -44,6 +44,7 @@ from typing import Any, Mapping, Sequence
 
 import numpy as np
 
+from ..core.threads import resolve_threads
 from ._falconer import falconer
 from ._inputs import grm_inputs, is_grmset
 from .result import EstimateResult
@@ -96,7 +97,7 @@ def rdr(
     names: Sequence[str] | None = None,
     truth: Mapping[str, float] | None = None,
     theta_perp: np.ndarray | None = None,
-    n_threads: int = 1,
+    n_threads: int | None = None,
     **options: Any,
 ) -> EstimateResult:
     """RDR variance components, with the variance along the PCs returned to the non-direct
@@ -131,8 +132,9 @@ def rdr(
         its own genotype (``ParentalImputation.theta_perp``; 1 with true parents). Gives the
         N_eff of the components (module docstring); without it, and until ``falconer.rdr.fit``
         reports its own, there is none.
-    n_threads : int
+    n_threads : int or None
         Threads for Falconer's GRM kernels and BLAS, scoped to the call.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
     **options
         Passed to :func:`falconer.rdr.fit` (``pc_effect``, ``min_segregation``, ``direct``,
         ``nondirect``, ``covariate_names``, ``log``) and through it to the underlying fit (REML:
@@ -172,7 +174,7 @@ def rdr(
 
         check_he_options(options.get("se", "sandwich"), options.get("groups"))
     res = fr.fit(mats, y, P, X, direct_pcs=D, method=method, grm_names=labels,
-                 n_threads=n_threads, **options)
+                 n_threads=resolve_threads(n_threads), **options)
     if method == "reml":
         from .greml import _diagnostics
 

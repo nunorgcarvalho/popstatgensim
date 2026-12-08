@@ -302,14 +302,16 @@ class Cohort:
 
     # -- covariates -----------------------------------------------------------------------------
 
-    def design(self, covariates=None, *, pcs: int = 0) -> np.ndarray | None:
+    def design(self, covariates=None, *, pcs: int = 0,
+               n_threads: int | None = None) -> np.ndarray | None:
         """(n, q) covariate matrix (no intercept), or None.
 
         ``covariates`` is an (n, q) array, or a name or list of names: ``"deme"`` and
         ``"generation"`` become indicator columns (one level dropped), other names
         (``"sex"``, ``"x"``, ``"ancestry_<deme>"``, ...) numeric columns, and
         ``"trait"`` / ``"trait.component"`` the stored values. ``pcs`` appends the leading
-        principal components of the members' genotypes. Constant columns are dropped.
+        principal components of the members' genotypes (`cohort.pca` on ``n_threads``, ``None``:
+        the environment's, `core.threads`). Constant columns are dropped.
         """
         cols = []
         if covariates is not None:
@@ -324,7 +326,7 @@ class Cohort:
         if pcs:
             from .pca import pca
 
-            cols.append(pca(self.genotypes, k=int(pcs)).scores)
+            cols.append(pca(self.genotypes, k=int(pcs), n_threads=n_threads).scores)
         if not cols:
             return None
         X = np.column_stack(cols).astype(np.float64)
@@ -410,16 +412,16 @@ class Cohort:
     def gwas(self, trait: str, *, component: str | None = None,
              design: Literal["population", "sib_difference"] = "population", covariates=None,
              pcs: int = 0, sites=None, block_size: int | None = None,
-             backend: str = "falconer", n_threads: int = 1) -> "SumStats": ...
+             backend: str = "falconer", n_threads: int | None = None) -> "SumStats": ...
 
     @overload
     def gwas(self, trait: str, *, component: str | None = None, design: Literal["trio"],
              covariates=None, pcs: int = 0, sites=None, block_size: int | None = None,
-             backend: str = "falconer", n_threads: int = 1) -> "TrioSumStats": ...
+             backend: str = "falconer", n_threads: int | None = None) -> "TrioSumStats": ...
 
     def gwas(self, trait: str, *, component: str | None = None, design: str = "population",
              covariates=None, pcs: int = 0, sites=None, block_size: int | None = None,
-             backend: str = "falconer", n_threads: int = 1):
+             backend: str = "falconer", n_threads: int | None = None):
         """Per-site association of a trait (`cohort.gwas`), with the family design filled in.
 
         Parameters
@@ -437,7 +439,7 @@ class Cohort:
             Falconer's kernel on the packed genotypes (default; Falconer is optional and a
             missing install raises `OptionalDependencyError`), the numpy reference, or Falconer
             when installed and numpy otherwise. Same results to about 1e-13.
-        n_threads : threads of Falconer's kernel
+        n_threads : threads of Falconer's kernel (``None``: the environment's, `core.threads`)
         """
         from .gwas import gwas
 
@@ -447,19 +449,19 @@ class Cohort:
             if kept.n == 0:
                 raise MissingDataError("design='trio' needs members whose parents have genotypes")
             store = self.pop.genome
-            X = kept.design(covariates, pcs=pcs)
+            X = kept.design(covariates, pcs=pcs, n_threads=n_threads)
             return gwas(kept.view(sites), kept.phenotype(trait, component), covariates=X,
                         design="trio", mother=GenotypeView(store, mo, sites),
                         father=GenotypeView(store, fa, sites), trait=label, block_size=block_size,
                         backend=backend, n_threads=n_threads)
-        X = self.design(covariates, pcs=pcs)
+        X = self.design(covariates, pcs=pcs, n_threads=n_threads)
         family = self.family("sibship") if design == "sib_difference" else None
         return gwas(self.view(sites), self.phenotype(trait, component), covariates=X,
                     design=design, family=family, trait=label, block_size=block_size,
                     backend=backend, n_threads=n_threads)
 
     def ld_scores(self, *, window_cm: float = 1.0, annot=None, annot_names=None,
-                  backend: str = "auto", n_threads: int = 1, sites=None,
+                  backend: str = "auto", n_threads: int | None = None, sites=None,
                   block_size: int | None = None):
         """LD Scores of the members as a reference panel.
 

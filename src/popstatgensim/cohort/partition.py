@@ -28,6 +28,7 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.threads import resolve_threads
 from .genotypes import as_view
 from .grm import _dense, _falconer_geno, _site_weights, _symmetrize_upper, _syrk_into
 from .gwas import _resolve_backend
@@ -203,7 +204,7 @@ def _resolve(view, partition, names, rest, ld_scores, ld_window_cm, poly):
 def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0,
                   block_size: int | None = None, dtype=np.float64, ld_scores=None,
                   ld_window_cm: float = 1.0, prefix: str = "", backend: str = "falconer",
-                  n_threads: int = 1) -> GRMPartition:
+                  n_threads: int | None = None) -> GRMPartition:
     """One GRM per class of a partition of the view's sites, in one streaming pass.
 
     Parameters
@@ -237,8 +238,9 @@ def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0
         view's own in-sample frequencies are handed to Falconer, so both backends agree on which
         sites are monomorphic. The LD Scores of an ``"ld"`` partition are computed on the view
         by `cohort.ld.ld_scores_arrays` whatever the backend.
-    n_threads : int
+    n_threads : int or None
         Threads of Falconer's kernel and BLAS.
+        ``None`` (the default) uses the environment's thread count (`core.threads`).
 
     Returns
     -------
@@ -294,7 +296,8 @@ def grm_partition(view, partition, *, names=None, rest=None, alpha: float = -1.0
 
         res = falconer("grm").build(_falconer_geno(view), classes=codes, class_names=list(range(K)),
                                     names=labels, alpha=alpha, freq=np.asarray(view.freq),
-                                    block_snps=block_size, n_threads=n_threads)
+                                    block_snps=block_size,
+                                    n_threads=resolve_threads(n_threads))
         grms = [GRM(_dense(res, k, np.dtype(dtype)), int(counts[k]), view.individuals,
                     f"{prefix}{labels[k]}") for k in range(K)]
         return GRMPartition(grms, [g.label for g in grms], counts, D, codes,
