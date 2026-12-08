@@ -234,6 +234,8 @@ class Term(Spec, abstract=True):
 
     @classmethod
     def from_dict(cls, data, *, _loc=None):
+        if isinstance(data, Mapping) and True in data and "on" not in data:
+            data = {("on" if k is True else k): v for k, v in data.items()}   # YAML 1.1 reads on: as True
         if cls is Term and isinstance(data, Mapping) and "kind" not in data:
             data = dict(data)
             if data.get("on") == "relatives_in":
@@ -566,8 +568,6 @@ class AscertainmentResult:
         The mode of the random numbers.
     seed : int
         The seed of the streams drawn from.
-    digest : str
-        The design's `Ascertainment.digest`.
     """
 
     design: Ascertainment
@@ -580,7 +580,11 @@ class AscertainmentResult:
     propensity: dict = dc_field(default_factory=dict)
     uniforms: str = "per_person"
     seed: int | None = None
-    digest: str = ""
+
+    @property
+    def digest(self) -> str:
+        """The design's `Ascertainment.digest`."""
+        return self.design.digest()
 
     def counts(self) -> dict:
         """Per stage: ``{"at_risk": k, "passed": m}``."""
@@ -741,6 +745,24 @@ class _StageEval:
             self.uncovered = ~covered
         self.beta = None   # solved intercept(s), kept for a second pass
 
+    def _check_feasible(self) -> None:
+        """Refuse a rate that a match cannot meet: at rate ``r`` a bin with target share ``t``
+        needs ``r t k`` of its people at risk, so ``r`` can be at most ``have / (t k)``."""
+        b = self.stage.base
+        if self.legacy or b is None or b.rate is None or not self.bins:
+            return
+        for k, target, ok, _ in self.bins:
+            t = np.where(ok, target, 0.0)
+            t = t / t.sum()
+            have = np.bincount(k[k >= 0], minlength=t.size)[:t.size]
+            pos = t > 0
+            rmax = float(np.min(have[pos] / (t[pos] * self.k)))
+            if b.rate > rmax * (1 + 1e-12):
+                raise ValueError(
+                    f"stage {self.stage.name!r}: a rate of {b.rate:g} and the match target cannot "
+                    f"both be met: some bins would need more people than are at risk in them "
+                    f"(the largest feasible rate is {rmax:.4g})")
+
     def _match_factor(self):
         W = None
         for k, _, _, dens in self.bins:
@@ -769,6 +791,7 @@ class _StageEval:
             leak = 0.0 if st.base is None else st.base.value
             self.lin = np.full(self.k, leak)
             return self.lin.copy(), None
+        self._check_feasible()
         for _ in range(200):
             p, w = self._once()
             # an exact-n draw ranks by the uncapped product under the log link
@@ -1036,8 +1059,7 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     sel = np.flatnonzero(member)
     return AscertainmentResult(design=design, universe=U, members=U[sel], included_by=by[sel],
                                passed=passed, at_risk=at_risk, rule=rule, propensity=props,
-                               uniforms=design.uniforms, seed=getattr(streams, "seed", None),
-                               digest=design.digest())
+                               uniforms=design.uniforms, seed=getattr(streams, "seed", None))
 
 
 def _draw(st: Stage, u, p, w, rng, legacy: bool, k: int, ctx) -> np.ndarray:

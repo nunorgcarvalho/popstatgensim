@@ -23,6 +23,7 @@ from typing import Callable, Mapping, Sequence
 import numpy as np
 
 from .family_structure import UKB_FAMILY_COUNTS, FamilyStructure, family_structure
+from .ascertainment import require_per_person
 from .sampling import SamplingDesign, sample_cohort
 
 __all__ = ["UKB_TARGETS", "UKB_FACTS", "cohort_stats", "population_stats", "CalibrationResult",
@@ -206,7 +207,10 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
     pop : Population
         With birth years; the design is drawn from it repeatedly.
     design : SamplingDesign
-        Starting design; the knobs' starting values are its fields.
+        Starting design; the knobs' starting values are its fields. It must use per-person
+        random numbers (``design.replace(uniforms="per_person")``): under the legacy numbers a
+        small change of a knob reshuffles every later draw, so the statistics are not smooth in
+        the knobs (`ascertainment.require_per_person`).
     knobs : mapping
         Design field -> target name (one target per knob: a square system), e.g.
         ``{"fraction": "deg2+3", "enrich_siblings": "FS", "enrich_parent_offspring": "PO",
@@ -242,6 +246,7 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
     -------
     CalibrationResult
     """
+    require_per_person(design, "calibrate_design")
     names = list(knobs)
     tnames = [knobs[k] for k in names]
     tvec = np.array([targets[t] for t in tnames], dtype=float)

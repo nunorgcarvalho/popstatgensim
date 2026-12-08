@@ -189,18 +189,35 @@ class Cohort:
     def ascertain(self, prob, rng: np.random.Generator | None = None, *,
                   seed: int | None = None) -> "Cohort":
         """Keep each member independently with probability ``prob`` ((n,) array, a scalar, or a
-        callable of the cohort returning one), e.g. ``lambda c: c.phenotype("y") > 1``.
+        callable of the cohort returning one), e.g. ``lambda c: c.phenotype("y") > 1``; or draw
+        the members by a design of the stage language (`cohort.ascertainment.Ascertainment` or
+        its dict), run on this cohort as its universe.
 
+        A probability is the one-stage design with an ``identity`` link and a value per member.
         Without ``seed`` or ``rng`` the draw comes from the population's stream
         ``("cohort:ascertain", cohort size)``: reproducible, and **repeated calls return the same
-        draw**. Pass ``seed=`` (any int) or an ``rng`` for a different or independent draw.
+        draw**. Pass ``seed=`` (any int) or an ``rng`` for a different or independent draw. A
+        design draws from the population's streams (or ``seed``) as its ``uniforms`` say.
         """
+        from collections.abc import Mapping
+
+        from .ascertainment import (Ascertainment, Stage, Values, _FixedStreams,
+                                    ascertain)
+
+        if isinstance(prob, (Ascertainment, Mapping)):
+            if rng is not None:
+                raise ValueError("a design draws from streams; give seed=, not rng=")
+            res = ascertain(self.pop, prob, seed=seed, universe=self.idx)
+            return Cohort(self.pop, res.members)
         p = prob(self) if callable(prob) else prob
         p = np.broadcast_to(np.asarray(p, dtype=np.float64), (self.n,))
         if not np.all((p >= 0) & (p <= 1)):
             raise ValueError("ascertainment probabilities must lie in [0, 1]")
         rng = self._rng(rng, seed, "cohort:ascertain", self.n)
-        return self.where(rng.random(self.n) < p)
+        design = Ascertainment(name="ascertain", uniforms="at_risk", stages=(
+            Stage(name="ascertain", link="identity", terms=(Values(values=p),)),))
+        res = ascertain(self.pop, design, universe=self.idx, streams=_FixedStreams(rng))
+        return Cohort(self.pop, res.members)
 
     def unrelated(self, max_kinship: float = 0.05, *, base_generation="auto") -> "Cohort":
         """A large subset in which no pair has pedigree kinship above ``max_kinship``.

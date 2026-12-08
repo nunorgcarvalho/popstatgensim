@@ -146,7 +146,10 @@ def test_cohort_and_population_stats(pop2):
 
 
 def test_calibrate_design_moves_toward_targets(pop2):
-    d = SamplingDesign.preset("ukb_like_families_v2", fraction=0.01)
+    d = SamplingDesign.preset("ukb_like_families_v2", fraction=0.01, uniforms="per_person")
+    with pytest.raises(ValueError, match="per_person"):
+        calibrate_design(pop2, d.replace(uniforms="at_risk"), {"fraction": "deg2+3"},
+                         targets={"deg2+3": 1.0}, seeds=(1,), iters=1, log=None)
     st0 = cohort_stats(family_structure(sample_cohort(pop2, d, seed=1).cohort,
                                         classify="pedigree"))
     # a target twice the starting rate: the fit must raise the fraction

@@ -53,7 +53,8 @@ def run_point(a):
     ps = population_stats(pop)
     log(f"population: {ps}")
 
-    design = SamplingDesign.preset("ukb_like_families_v2")
+    # calibration needs fixed per-person random numbers (cohort.ascertainment)
+    design = SamplingDesign.preset("ukb_like_families_v2", uniforms="per_person")
     if a.flat_years:
         design = design.replace(year_quantiles=None)
     if a.start:
