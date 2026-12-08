@@ -26,7 +26,29 @@ Built-in methods (the alpha's ``Population.impute_Gpar``):
   below 1 and cannot flatter the method. ``"falconer:uaf_pop"`` equals ``"freq"`` on the members
   that have a known parent. The Falconer result is ``ParentalImputation.detail``.
 - a callable ``fn(cohort, sites) -> (n, m) array`` (or a dict with ``"g_par"`` and optional
-  ``"diagnostics"``), so an external imputer (``glaive``) plugs in and gets the same scoring.
+  ``"diagnostics"`` and ``"theta_perp"``), so an external imputer (``glaive``) plugs in and gets
+  the same scoring.
+
+RDR from imputed parents
+------------------------
+`Cohort.rdr_grms(imputed=...)` builds the three RDR matrices from an imputation's ``g_par`` instead
+of true parental genotypes, and, like Falconer's own RDR path, **leaves out the probands whose
+imputation knows almost nothing about their parents beyond their own genotype** (decision D-0065;
+``falconer/fam_impute/methods/rdr.md``). The measure is ``theta_perp`` (``1 - tau2 / tau2_self``,
+the share of the parental variance left after the proband's own genotype that the imputation
+recovers): 0 for a lone proband imputed from frequencies, 1 for a trio. Probands below
+``min_theta_perp`` (default `RDR_MIN_THETA_PERP`, 0.02; ``None`` keeps everyone) are left out, and
+the count by method goes to the log and to ``diagnostics["rdr_filter"]``. Each imputation records
+``theta_perp`` and ``source`` per member (`ParentalImputation.rdr_filter`):
+
+- ``"falconer:<key>"``: the result's own ``theta_perp`` and ``source`` (the method that imputed
+  each proband);
+- ``"freq"`` and ``"pcs"``: ``theta_perp = 0`` for every member (``x_o`` plus a mean says
+  nothing the genotype does not), so the rule leaves all of them out;
+- ``"sibs"``: 0 for a member without a sibling (``2 x_o``), unknown (NaN) for the rest;
+- a callable: unknown unless it returns ``"theta_perp"``.
+
+A member with no ``theta_perp`` is kept, as in Falconer (D-0068).
 """
 
 from __future__ import annotations
@@ -38,9 +60,13 @@ from typing import Callable
 
 import numpy as np
 
-__all__ = ["ParentalImputation", "impute_parental", "matrix_error"]
+__all__ = ["ParentalImputation", "RDR_MIN_THETA_PERP", "impute_parental", "matrix_error"]
 
 _FALCONER = "falconer:"
+
+#: Default ``min_theta_perp`` of the RDR information rule (D-0065, D-0068); the same number as
+#: ``falconer.fam_impute.RDR_MIN_THETA_PERP`` (a test keeps the two equal).
+RDR_MIN_THETA_PERP = 0.02
 
 
 @dataclass(eq=False)
@@ -67,6 +93,12 @@ class ParentalImputation:
     detail : object or None
         The imputer's own result (a ``falconer.fam_impute.FamImputeResult`` for ``"falconer:..."``
         methods), not summarized by `to_dict`.
+    theta_perp : (n,) float64 or None
+        Per member, the information the imputation has about its parents beyond the member's own
+        genotype (``1 - tau2 / tau2_self``; 0 for ``x_o`` plus a mean, 1 for a trio); NaN where
+        the method does not report it. None only for an imputation built by hand.
+    source : (n,) str or None
+        Per member, the method that imputed it (``""`` for a member left without an imputation).
     """
 
     g_par: np.ndarray = field(repr=False)
@@ -77,6 +109,44 @@ class ParentalImputation:
     error: dict | None = None
     n_evaluated: int = 0
     detail: object | None = field(default=None, repr=False)
+    theta_perp: np.ndarray | None = field(default=None, repr=False)
+    source: np.ndarray | None = field(default=None, repr=False)
+
+    def rdr_filter(self, min_theta_perp: float | None = RDR_MIN_THETA_PERP) -> dict:
+        """The members RDR uses and those it leaves out for want of information about their
+        parents (Falconer's ``rdr_information`` on each member's ``theta_perp`` and ``source``;
+        decisions D-0065 and D-0068).
+
+        Parameters
+        ----------
+        min_theta_perp : float or None
+            Members with ``theta_perp`` below this are left out (default 0.02); None keeps every
+            imputed member. A member with no ``theta_perp`` (NaN) is kept.
+
+        Returns
+        -------
+        dict
+            ``keep`` ((n,) bool over the members: imputed and informative), ``min_theta_perp``,
+            ``n_imputed``, ``n_kept``, ``n_excluded``, ``excluded_by_source`` ({method: count}),
+            ``n_unknown`` (kept for lack of a ``theta_perp``) and ``message`` (one line).
+        """
+        from ..estimators._falconer import falconer
+
+        n = self.g_par.shape[0]
+        src = self.source if self.source is not None else np.full(n, self.method)
+        tp = self.theta_perp if self.theta_perp is not None else np.full(n, np.nan)
+        covered = np.isfinite(self.g_par).any(axis=1) if self.g_par.shape[1] else \
+            np.zeros(n, dtype=bool)
+        src = np.where(covered, np.asarray(src).astype(str), "")
+        if min_theta_perp is None:
+            # the opt-out needs nothing from Falconer
+            n_imp = int(covered.sum())
+            return {"keep": covered, "min_theta_perp": None, "n_imputed": n_imp,
+                    "n_kept": n_imp, "n_excluded": 0, "excluded_by_source": {},
+                    "n_unknown": int((covered & np.isnan(tp)).sum()),
+                    "message": f"RDR: all {n_imp} imputed probands used (no information "
+                               "threshold)"}
+        return falconer("fam_impute").rdr_information(tp, src, min_theta_perp)
 
     def to_dict(self) -> dict:
         """Summary as plain JSON (the matrix itself is left out)."""
@@ -200,7 +270,7 @@ def matrix_error(true: np.ndarray, imputed: np.ndarray) -> dict:
             "n_defined_col_corr": int(np.isfinite(cc).sum()), **cov}
 
 
-def _sibs(cohort, view, x: np.ndarray) -> tuple[np.ndarray, dict]:
+def _sibs(cohort, view, x: np.ndarray) -> tuple[np.ndarray, dict, np.ndarray]:
     fam = cohort.family("sibship")
     out = 2.0 * x.astype(np.float64)
     single = fam < 0
@@ -221,7 +291,8 @@ def _sibs(cohort, view, x: np.ndarray) -> tuple[np.ndarray, dict]:
         warnings.warn(f"impute_parental(method='sibs'): {n_single} of {cohort.n} members have no "
                       "full sibling in the cohort; their imputed g_par is 2 x their own genotype, "
                       "perfectly collinear with it", UserWarning, stacklevel=3)
-    return out, {"n_singletons": n_single, "n_sibships": n_fam, "mean_sibship_size": mean_size}
+    return (out, {"n_singletons": n_single, "n_sibships": n_fam, "mean_sibship_size": mean_size},
+            single)
 
 
 def _pcs(cohort, view, x: np.ndarray, k: int, clip: bool) -> tuple[np.ndarray, dict]:
@@ -282,6 +353,7 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
     view = cohort.view(sites)
     sites_arr = np.asarray(view.sites)
     detail = None
+    theta = src = None
     if isinstance(method, str) and method.strip().lower().startswith(_FALCONER):
         from .famimpute import fam_impute_input
 
@@ -291,31 +363,52 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
         name = _FALCONER + key
         g_par, diag, detail = fam_impute_input(cohort, sites, window=window).impute_parental(
             key, options=falconer_options)
+        theta = np.full(cohort.n, np.nan)
+        src = np.full(cohort.n, "", dtype=object)
+        if len(detail.individuals):
+            rows = np.asarray(detail.individuals, dtype=np.int64)
+            theta[rows] = np.asarray(detail.theta_perp, dtype=np.float64)[detail.target]
+            src[rows] = np.asarray(detail.source).astype(str)
     elif callable(method):
         name = getattr(method, "__name__", "callable")
         res = method(cohort, sites_arr)
         diag = {}
         if isinstance(res, dict):
             diag = dict(res.get("diagnostics", {}))
+            if res.get("theta_perp") is not None:
+                theta = np.asarray(res["theta_perp"], dtype=np.float64).reshape(-1)
+                if theta.shape != (cohort.n,):
+                    raise ValueError(f"theta_perp must have one entry per member "
+                                     f"({cohort.n}), got shape {theta.shape}")
             res = res["g_par"]
         g_par = np.asarray(res, dtype=np.float64)
     else:
         name = str(method).strip().lower()
         x = view.dosages()
         if name == "sibs":
-            g_par, diag = _sibs(cohort, view, x)
+            g_par, diag, single = _sibs(cohort, view, x)
+            theta = np.where(single, 0.0, np.nan)      # 2 x_o says nothing beyond x_o
         elif name == "freq":
             g_par, diag = x + 2.0 * np.asarray(view.freq)[None, :], {}
+            theta = np.zeros(cohort.n)
         elif name == "pcs":
             g_par, diag = _pcs(cohort, view, x.astype(np.float64), n_pcs, clip)
+            theta = np.zeros(cohort.n)
         else:
             raise ValueError(f"method must be 'sibs', 'freq', 'pcs', 'falconer:<key>' or a "
                              f"callable, got {method!r}")
     if g_par.shape != (cohort.n, sites_arr.size):
         raise ValueError(f"the imputed matrix must have shape {(cohort.n, sites_arr.size)}, "
                          f"got {g_par.shape}")
-    out = ParentalImputation(g_par=np.ascontiguousarray(g_par), individuals=cohort.idx,
-                             sites=sites_arr, method=name, diagnostics=diag, detail=detail)
+    g_par = np.ascontiguousarray(g_par)
+    if theta is None:
+        theta = np.full(cohort.n, np.nan)
+    if src is None:
+        covered = np.isfinite(g_par).any(axis=1) if g_par.shape[1] else np.zeros(cohort.n, bool)
+        src = np.where(covered, name, "")
+    out = ParentalImputation(g_par=g_par, individuals=cohort.idx, sites=sites_arr, method=name,
+                             diagnostics=diag, detail=detail, theta_perp=theta,
+                             source=np.asarray(src).astype(str))
     if evaluate:
         kept, mo, fa = cohort.with_parents()
         if kept.n:

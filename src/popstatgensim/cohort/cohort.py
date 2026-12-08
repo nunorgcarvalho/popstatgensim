@@ -31,6 +31,7 @@ import numpy as np
 
 from ..core.errors import MissingDataError
 from .genotypes import GenotypeView
+from .impute import RDR_MIN_THETA_PERP
 
 if TYPE_CHECKING:
     from .gwas import TrioSumStats
@@ -360,11 +361,44 @@ class Cohort:
 
         return grm_partition(self.genotypes, partition, **options)
 
-    def rdr_grms(self, **options):
-        """The three RDR relationship matrices (`cohort.grm.rdr_grms`) of the members with
-        parents (`with_parents`); returns ``(cohort_with_parents, [GRM o, p, op])``."""
-        from .grm import rdr_grms
+    def rdr_grms(self, imputed=None, *, min_theta_perp: float | None = RDR_MIN_THETA_PERP,
+                 **options):
+        """The three RDR relationship matrices (`cohort.grm.rdr_grms`).
 
+        Without ``imputed``: of the members whose parents have genotypes (`with_parents`), from
+        those true parental genotypes. With ``imputed`` (a `ParentalImputation` of this cohort,
+        from `impute_parental`): of the members the imputation covers, from its imputed parental
+        sums, leaving out the members whose imputation knows almost nothing about their parents
+        beyond their own genotype (``theta_perp < min_theta_perp``; decisions D-0065 and D-0068,
+        see `cohort.impute`). Returns ``(cohort_used, [GRM o, p, op])``.
+
+        Parameters
+        ----------
+        imputed : ParentalImputation, optional
+        min_theta_perp : float or None
+            ``imputed`` only. Default 0.02, the same threshold as Falconer's RDR path; None keeps
+            every imputed member. The number left out, by method, goes to the log and to
+            ``imputed.diagnostics["rdr_filter"]``. A member with no ``theta_perp`` is kept.
+        **options : `cohort.grm.rdr_grms` options (``backend``, ``block_size``, ``n_threads``,
+            ``dtype``, ``labels``)
+        """
+        from .grm import rdr_grms, rdr_grms_from_sums
+
+        if imputed is not None:
+            if not np.array_equal(imputed.individuals, self.idx):
+                raise ValueError("imputed is not an imputation of this cohort's members")
+            flt = imputed.rdr_filter(min_theta_perp)
+            imputed.diagnostics["rdr_filter"] = {k: v for k, v in flt.items() if k != "keep"}
+            log.info("%s", flt["message"])
+            if flt["n_imputed"] and not flt["n_kept"]:
+                raise ValueError(flt["message"] + "; none is left (min_theta_perp=None keeps "
+                                 "them)")
+            if not flt["n_imputed"]:
+                raise MissingDataError("the imputation covers no member")
+            keep = np.flatnonzero(flt["keep"])
+            kept = self.subset(keep)
+            return kept, rdr_grms_from_sums(kept.view(imputed.sites), imputed.g_par[keep],
+                                            **options)
         kept, mo, fa = self.with_parents()
         if kept.n == 0:
             raise MissingDataError("no member has both parents with genotypes")
