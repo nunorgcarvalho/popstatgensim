@@ -23,6 +23,12 @@ you built yourself with the same recipe, use `ukb_like_cohort(pop=pop)` or
 Cost at 20,000: about 2.5 minutes and 24 GB on one core (11 generations of 500,000; peak RSS
 of `validation/ukb_family_structure.py` with 4 replicates); at 60,000, 11 minutes and 39 GB.
 
+**Versions.** `ukb_like_cohort(..., version=1)` (the default) is the recipe this page
+describes first, unchanged. `version=2` refits it for the era of the participants' parents
+(mating from ONS family sizes and a lower multi-partner fertility) and recruits with UK
+Biobank's age-specific participation; see [Version 2](#version-2-the-parents-era-and-age-specific-participation).
+Both are fitted with the shared calibration framework, `cohort/calibration.py`.
+
 Rates per participant do not depend on the cohort's size (they depend on the fraction of the
 eligible population recruited, which the preset fixes), so a cohort of any size has UK
 Biobank's relative structure, and its counts times 487,661 / n are UK Biobank-sized counts.
@@ -137,3 +143,86 @@ Reproduce with `PYTHONPATH=src python validation/ukb_family_structure.py --n-coh
   with demes and recruitment by deme) would be the way to model that.
 * **Age-specific participation** (UK Biobank's older invitees took part more) is not modeled:
   every eligible birth year has the same base fraction.
+
+## Version 2: the parents' era and age-specific participation
+
+`ukb_like_cohort(n, version=2)`; recipe `UKB_LIKE_V2`, mating presets `"ukb_parents"`,
+design `"ukb_like_families_v2"`. Version 1 overstates second-degree pairs by 1.45x, and 57% of
+them are half siblings: its partner and offspring presets describe people born in 1970, while
+the half siblings and cousins of UK Biobank participants come from parents born about
+1900-1945, who had larger families and far fewer children by several partners. Version 2
+takes those from public data, adds UK Biobank's age-specific participation, and refits.
+
+### Parameters and their sources
+
+Public sources only; aggregates. "Use" says how the recipe uses each: **fit** (a knob the fit
+sets), **input** (taken as given), **check** (compared, not fitted), **not modeled**.
+
+| parameter | value | source | use |
+|---|---|---|---|
+| UK Biobank related pairs, sibling groups, families | `family_structure.UKB_FAMILY_COUNTS` | KING to third degree (Bycroft et al. 2018, Nature 562:203), families from the IRI pipeline (thesisMgr `notes/ukb_family_structure_counts.md`) | fit targets |
+| Participants' birth years | deciles 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964 (median 1950) | UK Biobank showcase, Data-Field 34 (501,938 participants) | input: `year_quantiles` |
+| Participation by age, sex, deprivation, region | 5.45% overall; 3% at 40-44 vs 9% at 60+; women 6.4%, men 5.1%; 8.3% least vs 3.1% most deprived areas; 4.3% (West Scotland) to 9.6% (South West England) | Fry et al. 2017, Am J Epidemiol 186:1026 | age: input (through the birth-year deciles); sex, deprivation, region: not modeled |
+| Share female | 54.4% (273,037 of 501,938) | showcase, Data-Field 31 | not modeled |
+| Completed family size of participants' mothers | ONS cohorts 1920-1945: e.g. born 1920: 0/1/2/3/4+ = 21/21/27/16/15%, mean 2.00; 1935: 12/15/32/21/20%, 2.42; 1945: 10/14/43/21/12%, 2.19 | ONS, Childbearing for women born in different years, England and Wales: 2018 (Figures 1 and 3) | input: `ukb_parents` offspring pmf (cohorts averaged over participants' mothers; 4+ as a geometric tail with the cohort's mean, 4.6-5.1; pre-1920 cohorts as 1920) |
+| Mother's age at a birth | cohort 1925: mean 28.3, SD 5.6; 1935: 27.2, 4.9; 1946: 26.0, 5.2 | ONS 2018, Figure 5 (age-specific fertility by cohort) | input to the cohort weights (27.75, 5.25); check against the simulated gap (v1 and v2: 28.1, SD 6.0) |
+| Spouses' age gap | mean age at marriage 1950-1970: men 29.5 to 27.2, women 26.4 to 24.7 (gap 2.5-3.1 years, all marriages) | ONS, Marriages in England and Wales: 2017 (Figure 4) | check (simulated 3.0, SD 3.9) |
+| Participants' full siblings (reported) | 2.23 per participant (brothers 1.157 + sisters 1.077, including deceased and twins) | showcase, Data-Fields 1873 and 1883 (instance 0, 493,682 participants) | check |
+| Multi-partner fertility, 1970 cohort | 12-14% of men and 15-18% of women by age 42 | Stannard, Berrington and Alwan 2024, Eur J Popul, doi:10.1007/s10680-024-09708-4 (1970 British Cohort Study) | the `uk_1970` preset (v1); the scale's reference point in v2 |
+| Remarriage, 1950-1969 (the parents' era) | of 340-408 thousand marriages a year, 82-85% between two never-married partners, 5-7% between two previously married; divorces 23-51 thousand a year | ONS, Marriages in England and Wales: 2017 (Figure 5) | bound on the era's multi-partner fertility (well below the 1970 cohort's) |
+| Half siblings, register data | Netherlands, born 1965-1978 (ages 40-53 in 2018): 0.06-0.12 living half siblings per person (paternal, maternal and unmatched) against 1.4-1.7 full siblings; born 1985: 0.16 in the Netherlands, 0.7 in Sweden | de Bel et al. 2025, Demographic Research 52:915 (Appendix D, Figure A-4 data), replicating Kolk et al. 2023, Demography 60:1359 | check on the fitted scale (no UK register exists) |
+| Multiple births | 2.27% of participants (11,217 of 493,686) report being a twin or triplet; 179 MZ pairs genotyped (3.7 per 10,000) | showcase, Data-Field 1777; KING counts | not modeled (no twins in the simulator) |
+| Geographic clustering of relatives | invited: within 25 miles of 22 centers (9.2 million); closest relative at least a second cousin (226.5 cM): median distance between birth places 5 km; third cousin (56.6 cM): 17 km; a random pair about 200 km | Fry et al. 2017; Nait Saada et al. 2020, Nat Commun 11:6130 (Fig. 3) | not modeled |
+
+### What changed
+
+| piece | version 1 | version 2 |
+|---|---|---|
+| offspring per pair | `uk_1970`: ONS women born 1969 (mean 1.66 per pair, D = 1.05) | `ukb_parents`: ONS women born 1920-1945, averaged over participants' mothers (mean 1.90, D = 1.20) |
+| partners | `uk_1970`: 1970 cohort's multi-partner fertility, q = (1, 0.163, 0.032, 0.0095) | `ukb_parents`: the same curve with later rounds x 0.25, q = (1, 0.041, 0.0081, 0.0024) (fitted) |
+| participation by age | flat over 1937-1970 | `year_quantiles`: base draw weighted to UK Biobank's birth-year deciles |
+| design knobs | fraction 0.026, first-degree 0.015, mates 0.32 | fraction 0.0254, siblings 0.0054, parents and children 0.016, mates 0.29 (refitted) |
+| yield (members per individual of a generation) | 0.040 | 0.0365 |
+| birth years, age assortment, window | `realistic_couples`, r = 0.9, 1937-1970 | unchanged |
+
+### The fit
+
+Two levels, with the targets and statistics of `cohort/calibration.py` (`UKB_TARGETS`,
+`cohort_stats`, `population_stats`) and the loop of `validation/ukb_calibrate.py`:
+
+* **Inner (design, on a fixed population):** `calibrate_design` fits the four knobs to pooled
+  deg2+3 (KING/pedigree ratio measured once and applied), FS, PO and the two-parent ratio
+  (offspring with two genotyped parents per offspring with one), by damped Newton steps with
+  one finite-difference Jacobian and common sampling seeds (6 cohorts per step, 12 steps,
+  the median of the last half). Re-estimating the Jacobian near the solution let the noise of
+  the two-parent ratio (about 100 offspring per step) throw steps far off; estimating it once
+  removed that.
+* **Outer (population):** the multi-partner scale needs a new population per value. A grid of
+  populations (400,000 per generation, 10 generations), the design refitted on each, then KING
+  classes on 3-4 fresh cohorts per point:
+
+| multi-partner scale | parents with offspring by 2+ partners | half sibs per person | full sibs per person | KING deg2 / UKB | deg3 / UKB | deg2 that are HS |
+|---|---|---|---|---|---|---|
+| 0 | 0 | 0 | 2.34 | 0.80 | 1.02 | 0 |
+| 0.1 | 0.019 | 0.16 | 2.32 | 0.89 | 1.06 | 0.11 |
+| 0.15 | 0.027 | 0.23 | 2.30 | 0.94 | 1.03 | 0.18 |
+| 0.2 | 0.037 | 0.30 | 2.29 | 1.00 | 1.04 | 0.23 |
+| 0.25 | 0.045 | 0.37-0.38 | 2.28 | 0.99-1.01 | 1.00-1.01 | 0.25-0.26 |
+| 0.3 | 0.054 | 0.45 | 2.26 | 1.00 | 1.00 | 0.29 |
+| 0.35 | 0.063 | 0.51 | 2.26 | 1.12 | 0.99 | 0.32 |
+| 0.5 | 0.088 | 0.69 | 2.22 | 1.11 | 0.95 | 0.37 |
+| 1 (1970 cohort) | 0.163 | 1.17 | 2.10 | 1.38 | 0.93 | 0.54 |
+| `uk_1970` mating, age participation | 0.170 | 1.17 | 1.75 | 1.29 | 0.82 | 0.60 |
+
+A line through the points up to 0.5 (deg2 ratio 0.83 + 0.66 x scale) reaches 1 at 0.255; the
+recipe uses 0.25. With no half siblings at all, avuncular pairs alone give 80% of UK Biobank's
+second-degree count, so the count leaves room for few half siblings: a quarter of the
+1970 cohort's multi-partner fertility. Age-specific participation alone (last row against
+version 1's 1.45) lowers deg2 to 1.29: fewer of the youngest, who are the nieces and nephews
+of the oldest. Repeating version 1's flat design on its own population reproduced version 1's
+knobs (0.027 / 0.016 / 0.016 / 0.33), a check of the loop.
+
+Run a grid point: `PYTHONPATH=src python validation/ukb_calibrate.py --mpf-scale 0.25 --nseeds 6
+--iters 12 --out DIR` (about 10 minutes and 10.5 GB on one core at 400,000 per generation);
+collect: `--collect "DIR/*.json"`.
+
