@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import numpy as np
 from numba import njit, prange
 
-__all__ = ["copy_block"]
+__all__ = ["copy_block", "draw_bits", "pack_bits"]
 
 
 @njit(cache=True)
@@ -78,3 +79,149 @@ def copy_block(panel, carry, ev_off, ev_col, ev_src, dcol, dprob, du, row_leaf, 
                 e += 1
             out[r, j] = panel[s, j]
         carry[r] = s
+
+
+_MAGIC = np.uint64(0x8040201008040201)   # gathers the low bits of 8 bytes, first byte on top
+
+
+@njit(cache=True, inline="always")
+def _bit(x, t, f):
+    return np.int64(x < t) | f
+
+
+@njit(cache=True)
+def _draw_run(u, o, wi, r0, ra, rb, a, c, t, f, out, counts, packed):
+    """Rows ``ra:rb`` (one threshold row ``t``, ``f``) of one segment: see `draw_bits`.
+
+    Byte columns of 8 sites, rows innermost: the 8 thresholds and counts stay in registers and
+    each row costs one contiguous read of 8 uniforms and one byte store."""
+    nb = wi >> 3
+    for jb in range(nb):
+        j = c + (jb << 3)
+        t0, t1, t2, t3 = t[j], t[j + 1], t[j + 2], t[j + 3]
+        t4, t5, t6, t7 = t[j + 4], t[j + 5], t[j + 6], t[j + 7]
+        f0, f1, f2, f3 = np.int64(f[j]), np.int64(f[j + 1]), np.int64(f[j + 2]), np.int64(f[j + 3])
+        f4, f5, f6, f7 = np.int64(f[j + 4]), np.int64(f[j + 5]), np.int64(f[j + 6]), np.int64(f[j + 7])
+        n0 = n1 = n2 = n3 = n4 = n5 = n6 = n7 = 0
+        col = (a + j) >> 3
+        for r in range(ra, rb):
+            q = o + (r - r0) * wi + (jb << 3)
+            b0, b1 = _bit(u[q], t0, f0), _bit(u[q + 1], t1, f1)
+            b2, b3 = _bit(u[q + 2], t2, f2), _bit(u[q + 3], t3, f3)
+            b4, b5 = _bit(u[q + 4], t4, f4), _bit(u[q + 5], t5, f5)
+            b6, b7 = _bit(u[q + 6], t6, f6), _bit(u[q + 7], t7, f7)
+            n0 += b0
+            n1 += b1
+            n2 += b2
+            n3 += b3
+            n4 += b4
+            n5 += b5
+            n6 += b6
+            n7 += b7
+            if packed:
+                out[r, col] = ((b0 << 7) | (b1 << 6) | (b2 << 5) | (b3 << 4) | (b4 << 3)
+                               | (b5 << 2) | (b6 << 1) | b7)
+            else:
+                out[r, a + j], out[r, a + j + 1] = b0, b1
+                out[r, a + j + 2], out[r, a + j + 3] = b2, b3
+                out[r, a + j + 4], out[r, a + j + 5] = b4, b5
+                out[r, a + j + 6], out[r, a + j + 7] = b6, b7
+        counts[a + j] += n0
+        counts[a + j + 1] += n1
+        counts[a + j + 2] += n2
+        counts[a + j + 3] += n3
+        counts[a + j + 4] += n4
+        counts[a + j + 5] += n5
+        counts[a + j + 6] += n6
+        counts[a + j + 7] += n7
+    rem = wi - (nb << 3)
+    if rem:                                       # a partial last byte (only at the map's end)
+        j = c + (nb << 3)
+        for r in range(ra, rb):
+            q = o + (r - r0) * wi + (nb << 3)
+            byte = 0
+            for s in range(rem):
+                bit = _bit(u[q + s], t[j + s], np.int64(f[j + s]))
+                counts[a + j + s] += bit
+                byte = (byte << 1) | bit
+                if not packed:
+                    out[r, a + j + s] = bit
+            if packed:
+                out[r, (a + j) >> 3] = byte << (8 - rem)
+
+
+@njit(cache=True)
+def draw_bits(u, seg_off, seg_w, r0, r1, a, row_thr, thr, full, out, counts, packed):
+    """Bernoulli alleles of rows ``r0:r1`` at sites ``a:a + W``, written straight into storage.
+
+    Thresholding, bit packing, column counts and the copy into the store in one pass. The
+    ``W`` sites are consecutive segments (stream blocks) of ``seg_w[i]`` sites, each with its
+    own row-major uniforms.
+
+    Parameters
+    ----------
+    u : (N,) uint32
+        Uniform 32-bit integers: ``u[seg_off[i] + (r - r0) * seg_w[i] + j]`` decides row ``r``
+        at site ``j`` of segment ``i``.
+    seg_off, seg_w : (S,) int64
+        Offset in ``u`` and width of each segment; the widths sum to ``W``, and every one but
+        the last is a multiple of 8.
+    r0, r1 : int
+        Rows to fill.
+    a : int
+        First site, a multiple of 8.
+    row_thr : (K,) int64
+        Row of ``thr`` and ``full`` used by each haplotype row (rows sharing one are handled
+        together, so consecutive rows of one deme are fastest).
+    thr : (T, W) uint32
+        Allele 1 is drawn when ``u < thr`` ...
+    full : (T, W) uint8
+        ... or when ``full`` is 1 (frequency 1).
+    out : (K, M) uint8, or (K, ceil(M / 8)) uint8 when ``packed``
+        The store: alleles, or ``np.packbits(alleles, axis=1)`` (most significant bit first);
+        the bytes of sites ``a:a + W`` are overwritten, trailing bits of a partial byte with 0.
+    counts : (M,) int64, updated in place
+        ``counts[a + j]`` is increased by the number of allele-1 draws at site ``a + j``.
+    packed : bool
+    """
+    ra = r0
+    while ra < r1:
+        k = row_thr[ra]
+        rb = ra + 1
+        while rb < r1 and row_thr[rb] == k:
+            rb += 1
+        t = thr[k]
+        f = full[k]
+        c = 0
+        for i in range(seg_w.shape[0]):
+            _draw_run(u, seg_off[i], seg_w[i], r0, ra, rb, a, c, t, f, out, counts, packed)
+            c += seg_w[i]
+        ra = rb
+
+
+@njit(cache=True)
+def pack_bits(blk, a, out, counts, packed):
+    """Write a ``(K, w)`` uint8 block of alleles at sites ``a:a + w`` into the store.
+
+    ``out``, ``counts`` and ``packed`` as in `draw_bits`; nonzero entries count as allele 1 in
+    the packed store (as ``np.packbits`` does), and ``counts`` adds the entries themselves.
+    """
+    k, w = blk.shape
+    nb = (w + 7) >> 3
+    b0 = a >> 3
+    bits = np.zeros(nb * 8, dtype=np.uint8)
+    bits64 = bits.view(np.uint64)
+    local = np.zeros(w, dtype=np.int64)
+    for r in range(k):
+        for j in range(w):
+            v = blk[r, j]
+            local[j] += v
+            bits[j] = np.uint8(v != 0)
+        if packed:
+            for jb in range(nb):
+                out[r, b0 + jb] = np.uint8((bits64[jb] * _MAGIC) >> np.uint64(56))
+        else:
+            for j in range(w):
+                out[r, a + j] = blk[r, j]
+    for j in range(w):
+        counts[a + j] += local[j]

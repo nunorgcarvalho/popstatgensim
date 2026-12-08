@@ -514,6 +514,17 @@ realized frequency in the founders, pooled over groups.
   multiples of 1/P, so realistic LD needs small panels and loses rare variants (a miscopy
   parameter that redraws alleles from the deme frequency would decouple the two; not built).
 - `Coalescent` is declared but not implemented.
+- Allele draws (`Independent`, `Structured`): allele 1 is drawn when a 32-bit uniform is below
+  `floor(p · 2³²)`. The uniforms come in *stream blocks* of `_block_width(2n)` sites (a power of
+  two from 4,096 down to 8 as `n` grows), each drawn row-major with `random_raw`; that layout
+  fixes which uniform decides which allele, so it does not change. The work is scheduled in
+  tiles: a slab of rows across a group of consecutive stream blocks (`_TILE_SITES` sites). Each
+  block's slab is a contiguous piece of its stream, and one Numba pass
+  (`founders/kernels.py:draw_bits`) thresholds, bit-packs, counts and stores the tile. With
+  PCG64 or PCG64DXSM (numpy's default), a tile spans several blocks by reading each through a
+  copy of the generator advanced to the block's start; other bit generators draw one block at a
+  time. The cost per allele no longer grows with `n`, and the uniforms held at a time are
+  bounded by `_SLAB_DRAWS` (1 MB).
 
 ### 6.2 Structure after the founders (`population/structure.py`)
 

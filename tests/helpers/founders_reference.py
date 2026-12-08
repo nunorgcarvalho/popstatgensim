@@ -59,3 +59,43 @@ def copy_block_reference(panel, carry, ev_off, ev_col, ev_src, dcol, dprob, du, 
             out[r, j] = panel[s, j]
         carry[r] = s
     return out, carry
+
+
+def assemble_reference(rows, n_sites, packed, blocks):
+    """The numpy block assembly ``founders.base._assemble`` used before its compiled kernel:
+    returns (haplotypes, pooled frequency)."""
+    from popstatgensim.genome.founders import PACK_THRESHOLD, FounderHaplotypes
+
+    if packed is None:
+        packed = rows * n_sites > PACK_THRESHOLD
+    buf = (np.zeros((rows, (n_sites + 7) // 8), dtype=np.uint8) if packed
+           else np.empty((rows, n_sites), dtype=np.uint8))
+    counts = np.zeros(n_sites, dtype=np.int64)
+    for a, blk in blocks:
+        b = a + blk.shape[1]
+        counts[a:b] = blk.sum(axis=0, dtype=np.int64)
+        if packed:
+            buf[:, a // 8:(b + 7) // 8] = np.packbits(blk, axis=1)
+        else:
+            buf[:, a:b] = blk
+    haps = (FounderHaplotypes.from_packed(buf, n_sites, copy=False) if packed
+            else FounderHaplotypes(buf, packed=False))
+    return haps, counts / rows
+
+
+def frequency_model_reference(spec, genome, rng, packed=None):
+    """Founders of a frequency-model spec (`Independent`, `Structured`) drawn the way
+    ``_FrequencyModel.generate`` drew them before the tiled kernel: one ``_draw_block`` per
+    stream block of ``_block_width(2 n)`` sites, assembled with numpy. The oracle for the
+    bit-for-bit identity of the founder stream."""
+    from popstatgensim.founders import base
+
+    r_layout, r_freq, r_alleles = rng.spawn(3)
+    layout = spec._layout(r_layout)
+    m, k = genome.n_sites, 2 * layout.n
+    groups, adm = layout.hap_groups(), layout.hap_ancestry()
+    w = base._block_width(k)
+    blocks = ((a, base._draw_block(r_alleles, p, k, groups, adm))
+              for a, p in base._freq_blocks(spec._leaf_freq(m, r_freq), w))
+    haps, freq = assemble_reference(k, m, packed, blocks)
+    return layout.founders(haps, freq), r_alleles
