@@ -6,13 +6,16 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-__all__ = ["GenomeMap"]
+__all__ = ["GenomeMap", "SEXES"]
 
 #: Ticks per Morgan are chosen so the whole linked genome spans at most 2**31 ticks ...
 _AXIS_TICKS = 2**31
 #: ... and at most this many ticks per Morgan (so short maps keep a sensible resolution).
 _MAX_TICKS_PER_MORGAN = 2**26
 _TINY = 1e-300
+#: Parent sexes, as the rows of a sex-specific map and the codes of `draw_transmission`'s
+#: ``parent_sex``: 0 female (a mother's meioses), 1 male (a father's).
+SEXES = ("female", "male")
 
 # Approximate sex-averaged genetic lengths (cM) of human autosomes 1-22, in the proportions of
 # the HapMap II (GRCh37) recombination map. `human_like` rescales them so that all 22 sum to
@@ -58,6 +61,19 @@ class GenomeMap:
     unlinked : bool
         True when every site assorts independently (free recombination). The tick axis is then
         unused by the simulator; it is still defined from the positions given.
+    pos_cm_female, pos_cm_male : (M,) float64, optional
+        Sex-specific genetic positions (cM from the chromosome's start), non-decreasing within a
+        chromosome: meioses of mothers draw their crossovers on the female map, meioses of
+        fathers on the male map. Give both or neither. Without them (the default) every meiosis
+        uses ``pos_cm``, as before.
+    chrom_cm_female, chrom_cm_male : (C,) float64, optional
+        Sex-specific chromosome lengths. Default: each chromosome's last sex-specific position
+        plus the sex-averaged tail beyond its last site (``chrom_cm - last pos_cm``) scaled by
+        the chromosome's sex-specific to sex-averaged ratio at that site (1 when that is 0/0).
+    sex_ratio_fm : float, optional
+        Shortcut for proportional sex-specific maps: female positions ``pos_cm * 2 r / (1 + r)``
+        and male positions ``pos_cm * 2 / (1 + r)`` for ``r = sex_ratio_fm``, so the female map
+        is ``r`` times the male one everywhere and their mean is ``pos_cm``. Excludes the arrays.
 
     Notes
     -----
@@ -65,6 +81,17 @@ class GenomeMap:
     ``min(floor(2**31 / max(L, tiny)), 2**26)`` where ``L`` is the sum of ``chrom_cm`` in Morgans
     (for a linked map ``L == morgans``). Every chromosome spans at least one tick, so a
     chromosome of length 0 still has a place on the axis.
+
+    **Sex-specific maps.** ``pos_cm`` and ``chrom_cm`` stay the sex-averaged map: they define the
+    tick axis, so mosaics, IBD segments and every position-to-cM conversion are in sex-averaged
+    cM, as real IBD callers report them. A sex-specific meiosis draws its crossovers on its own
+    map (Poisson counts with mean its chromosome lengths in Morgans, positions uniform in its
+    cM) and places them on the shared axis through the piecewise-linear correspondence between
+    the two maps at the sites (and the chromosome ends). Between adjacent sites the
+    probability of a crossover is therefore exactly that of the sex-specific map. The
+    sex-averaged map should be the mean of the two (as with ``sex_ratio_fm``, and as published
+    maps are built); this is not enforced. A chromosome of sex-averaged length 0 must have
+    sex-specific length 0.
     """
 
     chrom: np.ndarray
@@ -72,6 +99,11 @@ class GenomeMap:
     pos_cm: np.ndarray
     chrom_cm: np.ndarray
     unlinked: bool = False
+    pos_cm_female: np.ndarray | None = None
+    pos_cm_male: np.ndarray | None = None
+    chrom_cm_female: np.ndarray | None = None
+    chrom_cm_male: np.ndarray | None = None
+    sex_ratio_fm: float | None = None
     _ticks: np.ndarray = field(init=False, repr=False, compare=False)
     _chrom_ticks: np.ndarray = field(init=False, repr=False, compare=False)
     _tpm: float = field(init=False, repr=False, compare=False)
@@ -135,6 +167,70 @@ class GenomeMap:
         set_(self, "_chrom_ticks", _readonly(chrom_ticks.astype(np.uint32)))
         set_(self, "_tpm", tpm)
         set_(self, "_site_offsets", _readonly(site_offsets))
+        self._init_sex_maps(chrom, pos_cm, chrom_cm)
+
+    def _init_sex_maps(self, chrom: np.ndarray, pos_cm: np.ndarray, chrom_cm: np.ndarray) -> None:
+        """Validate and store the optional sex-specific maps (see the class notes)."""
+        set_ = object.__setattr__
+        set_(self, "_sex_scale", None)
+        set_(self, "_sex_knots", {})
+        arrays = (self.pos_cm_female, self.pos_cm_male, self.chrom_cm_female, self.chrom_cm_male)
+        ratio = self.sex_ratio_fm
+        if ratio is None and all(a is None for a in arrays):
+            return
+        if self.unlinked:
+            raise ValueError("an unlinked map cannot have sex-specific maps (no crossovers)")
+        if ratio is not None:
+            if any(a is not None for a in arrays):
+                raise ValueError("give either sex_ratio_fm or the sex-specific arrays, not both")
+            ratio = float(ratio)
+            if not np.isfinite(ratio) or ratio <= 0:
+                raise ValueError("sex_ratio_fm must be finite and positive")
+            scale = (2.0 * ratio / (1.0 + ratio), 2.0 / (1.0 + ratio))
+            set_(self, "sex_ratio_fm", ratio)
+            set_(self, "_sex_scale", scale)
+            pos = [pos_cm * scale[0], pos_cm * scale[1]]
+            lengths = [chrom_cm * scale[0], chrom_cm * scale[1]]
+        else:
+            if self.pos_cm_female is None or self.pos_cm_male is None:
+                raise ValueError("give both pos_cm_female and pos_cm_male")
+            same = chrom[1:] == chrom[:-1]
+            n_chrom = chrom_cm.shape[0]
+            pos, lengths = [], []
+            for sex, p_in, l_in in ((SEXES[0], self.pos_cm_female, self.chrom_cm_female),
+                                    (SEXES[1], self.pos_cm_male, self.chrom_cm_male)):
+                p = np.array(p_in, dtype=np.float64, copy=True).reshape(-1)
+                if p.shape[0] != chrom.shape[0]:
+                    raise ValueError(f"pos_cm_{sex} must have one entry per site")
+                if not np.all(np.isfinite(p)) or np.any(p < 0):
+                    raise ValueError(f"pos_cm_{sex} must be finite and non-negative")
+                if np.any(np.diff(p)[same] < 0):
+                    raise ValueError(f"pos_cm_{sex} must be non-decreasing within a chromosome")
+                if l_in is None:
+                    last = self._site_offsets[1:] - 1
+                    has = self._site_offsets[1:] > self._site_offsets[:-1]
+                    lf = np.where(has, p[np.maximum(last, 0)], 0.0)
+                    la = np.where(has, pos_cm[np.maximum(last, 0)], 0.0)
+                    r = np.divide(lf, la, out=np.ones(n_chrom), where=la > 0)
+                    length = lf + (chrom_cm - la) * r
+                else:
+                    length = np.array(l_in, dtype=np.float64, copy=True).reshape(-1)
+                    if length.shape[0] != n_chrom:
+                        raise ValueError(f"chrom_cm_{sex} must have one entry per chromosome")
+                    if not np.all(np.isfinite(length)) or np.any(length < 0):
+                        raise ValueError(f"chrom_cm_{sex} must be finite and non-negative")
+                    if np.any(p > length[chrom] * (1 + 1e-12) + 1e-12):
+                        raise ValueError(f"chrom_cm_{sex} must be at least the last pos_cm_{sex} "
+                                         "of each chromosome")
+                if np.any((chrom_cm == 0) & (length > 0)):
+                    raise ValueError(f"a chromosome of sex-averaged length 0 must have "
+                                     f"chrom_cm_{sex} 0")
+                pos.append(p)
+                lengths.append(length)
+        set_(self, "pos_cm_female", _readonly(pos[0]))
+        set_(self, "pos_cm_male", _readonly(pos[1]))
+        set_(self, "chrom_cm_female", _readonly(lengths[0]))
+        set_(self, "chrom_cm_male", _readonly(lengths[1]))
 
     # -- derived quantities -----------------------------------------------------------------
 
@@ -177,6 +273,123 @@ class GenomeMap:
     def chrom_sites(self) -> np.ndarray:
         """(C+1,) int64: sites of chromosome ``c`` are ``chrom_sites[c]:chrom_sites[c+1]``."""
         return self._site_offsets
+
+    # -- sex-specific maps ------------------------------------------------------------------
+
+    @property
+    def sex_specific(self) -> bool:
+        """Whether meioses draw crossovers on sex-specific maps (see the class notes)."""
+        return self.pos_cm_female is not None
+
+    @staticmethod
+    def _sex_index(sex) -> int:
+        if isinstance(sex, str):
+            if sex not in SEXES:
+                raise ValueError(f"sex must be one of {SEXES} (or 0/1), got {sex!r}")
+            return SEXES.index(sex)
+        if sex in (0, 1) and not isinstance(sex, bool):
+            return int(sex)
+        raise ValueError(f"sex must be one of {SEXES} (or 0/1), got {sex!r}")
+
+    def sex_map(self, sex) -> tuple[np.ndarray, np.ndarray]:
+        """``(pos_cm, chrom_cm)`` of the map a ``sex`` (``"female"``/``"male"`` or 0/1)
+        parent's meioses use: the sex-specific map, or the sex-averaged one when the map has none."""
+        k = self._sex_index(sex)
+        if not self.sex_specific:
+            return self.pos_cm, self.chrom_cm
+        if k == 0:
+            return self.pos_cm_female, self.chrom_cm_female
+        return self.pos_cm_male, self.chrom_cm_male
+
+    def sex_morgans(self, sex) -> float:
+        """Total map length in Morgans of a ``sex`` parent's meioses (0.0 when unlinked); the
+        expected number of crossovers per such meiosis."""
+        if self.unlinked:
+            return 0.0
+        return float(self.sex_map(sex)[1].sum()) / 100.0
+
+    def with_sex_ratio(self, ratio_fm: float = 1.6) -> "GenomeMap":
+        """This map with proportional sex-specific maps: the female map ``ratio_fm`` times the
+        male one, their mean the sex-averaged map (``sex_ratio_fm``). About 1.6 genome-wide in
+        humans (Kong et al. 2010; Bherer et al. 2017). A map made by a named constructor keeps
+        its recipe, so `to_dict` writes the call plus ``sex_ratio_fm``."""
+        base = self.sex_averaged()
+        out = GenomeMap(base.chrom, base.pos_bp, base.pos_cm, base.chrom_cm,
+                        unlinked=base.unlinked, sex_ratio_fm=ratio_fm)
+        recipe = getattr(base, "_recipe", None)
+        if recipe is not None:
+            out._with_recipe(**recipe)
+        return out
+
+    def with_sex_maps(self, pos_cm_female, pos_cm_male, chrom_cm_female=None,
+                      chrom_cm_male=None) -> "GenomeMap":
+        """This map with the given sex-specific positions (and lengths; see the class)."""
+        return GenomeMap(self.chrom, self.pos_bp, self.pos_cm, self.chrom_cm,
+                         unlinked=self.unlinked, pos_cm_female=pos_cm_female,
+                         pos_cm_male=pos_cm_male, chrom_cm_female=chrom_cm_female,
+                         chrom_cm_male=chrom_cm_male)
+
+    def sex_averaged(self) -> "GenomeMap":
+        """This map without its sex-specific maps (itself when it has none)."""
+        if not self.sex_specific:
+            return self
+        out = GenomeMap(self.chrom, self.pos_bp, self.pos_cm, self.chrom_cm,
+                        unlinked=self.unlinked)
+        recipe = getattr(self, "_recipe", None)
+        if recipe is not None:
+            out._with_recipe(**recipe)
+        return out
+
+    def to_sex_cm(self, sex, chrom, pos_cm) -> np.ndarray:
+        """Positions on the ``sex`` parent's map of sex-averaged positions ``pos_cm`` (cM from
+        the start of chromosomes ``chrom``): piecewise linear between the sites, as meioses
+        place crossovers. Unchanged on a map without sex-specific maps; where the sex-averaged
+        map is flat the leftmost matching position is returned."""
+        k = self._sex_index(sex)
+        chrom = np.asarray(chrom, dtype=np.int64)
+        pos = np.asarray(pos_cm, dtype=np.float64)
+        if not self.sex_specific:
+            return pos.copy()
+        if self._sex_scale is not None:
+            return pos * self._sex_scale[k]
+        x, y, x_off, y_off, _, _ = self._sex_axis(k)
+        g = y_off[chrom] + pos
+        j = np.clip(np.searchsorted(y, g, side="left"), 1, y.shape[0] - 1)
+        y0, y1, x0, x1 = y[j - 1], y[j], x[j - 1], x[j]
+        t = np.divide(g - y0, y1 - y0, out=np.zeros_like(g), where=y1 > y0)
+        return x0 + t * (x1 - x0) - x_off[chrom]
+
+    def _sex_axis(self, sex: int):
+        """Knots mapping a ``sex`` meiosis's crossovers onto the sex-averaged axis, or None when
+        the map is proportional (`sex_ratio_fm`: a crossover's fraction of its chromosome is
+        the same on both maps).
+
+        Returns ``(x, y, x_off, y_off, x_len, y_len)``: the chromosomes laid end to end, ``x``
+        the sex-specific and ``y`` the sex-averaged cumulative cM of the knots (each
+        chromosome's start, its sites and its end), ``*_off`` (C,) the chromosome starts and
+        ``*_len`` (C,) the lengths.
+        """
+        if self._sex_scale is not None:
+            return None
+        hit = self._sex_knots.get(sex)
+        if hit is not None:
+            return hit
+        pos_s, len_s = self.sex_map(sex)
+        off = self._site_offsets
+        x_off = np.concatenate([[0.0], np.cumsum(len_s)[:-1]])
+        y_off = np.concatenate([[0.0], np.cumsum(self.chrom_cm)[:-1]])
+        xs, ys = [], []
+        for c in range(self.n_chrom):
+            a, b = off[c], off[c + 1]
+            xs.append([x_off[c]]); xs.append(x_off[c] + pos_s[a:b]); xs.append([x_off[c] + len_s[c]])
+            ys.append([y_off[c]]); ys.append(y_off[c] + self.pos_cm[a:b])
+            ys.append([y_off[c] + self.chrom_cm[c]])
+        x = np.maximum.accumulate(np.concatenate(xs))   # guard against round-off reversals
+        y = np.maximum.accumulate(np.concatenate(ys))
+        out = (x, y, x_off, y_off, np.asarray(len_s, dtype=np.float64),
+               np.asarray(self.chrom_cm, dtype=np.float64))
+        self._sex_knots[sex] = out
+        return out
 
     # -- constructors -----------------------------------------------------------------------
 
@@ -248,16 +461,107 @@ class GenomeMap:
                                                           n_chrom=n_chrom)
 
     @classmethod
-    def from_arrays(cls, chrom, pos_bp, pos_cm, chrom_cm=None) -> "GenomeMap":
-        """Build a map from arrays; ``chrom_cm`` defaults to each chromosome's last ``pos_cm``."""
+    def from_arrays(cls, chrom, pos_bp, pos_cm, chrom_cm=None, *, pos_cm_female=None,
+                    pos_cm_male=None, chrom_cm_female=None, chrom_cm_male=None,
+                    sex_ratio_fm=None) -> "GenomeMap":
+        """Build a map from arrays; ``chrom_cm`` (and ``chrom_cm_female``/``chrom_cm_male``
+        when their positions are given) default to each chromosome's last position. The
+        sex-specific arguments are those of the class."""
         chrom = np.asarray(chrom)
         pos_cm = np.asarray(pos_cm, dtype=np.float64)
-        if chrom_cm is None:
+
+        def last(p):
             if chrom.size == 0:
-                raise ValueError("cannot infer chrom_cm from no sites")
-            chrom_cm = np.zeros(int(chrom.max()) + 1)
-            np.maximum.at(chrom_cm, chrom.astype(np.int64), pos_cm)
-        return cls(chrom, pos_bp, pos_cm, chrom_cm)
+                raise ValueError("cannot infer chromosome lengths from no sites")
+            out = np.zeros(int(chrom.max()) + 1)
+            np.maximum.at(out, chrom.astype(np.int64), np.asarray(p, dtype=np.float64))
+            return out
+
+        if chrom_cm is None:
+            chrom_cm = last(pos_cm)
+        if pos_cm_female is not None and chrom_cm_female is None:
+            chrom_cm_female = last(pos_cm_female)
+        if pos_cm_male is not None and chrom_cm_male is None:
+            chrom_cm_male = last(pos_cm_male)
+        return cls(chrom, pos_bp, pos_cm, chrom_cm, pos_cm_female=pos_cm_female,
+                   pos_cm_male=pos_cm_male, chrom_cm_female=chrom_cm_female,
+                   chrom_cm_male=chrom_cm_male, sex_ratio_fm=sex_ratio_fm)
+
+    @classmethod
+    def from_genetic_maps(cls, average=None, female=None, male=None, *, n_sites=None,
+                          sites=None) -> "GenomeMap":
+        """A map whose genetic positions are read off published genetic maps.
+
+        Parameters
+        ----------
+        average, female, male : list of (pos_bp, cm) pairs, optional
+            Per chromosome (in order; chromosome ``c`` is the ``c``-th entry), a genetic map as
+            knots: physical positions (increasing) and cumulative cM (non-decreasing), e.g. the
+            ``pos`` and ``cM`` columns of Bherer et al. (2017) or HapMap II. Positions between
+            knots are interpolated linearly in bp and clamped outside them. Give ``average``
+            alone for a sex-averaged map, ``female`` and ``male`` for a sex-specific one
+            (``average`` then defaults to their mean at the sites).
+        n_sites : int, optional
+            Place this many sites evenly in bp over each chromosome's knot range, allocated to
+            chromosomes in proportion to the ranges' bp lengths (as `human_like`).
+        sites : (chrom, pos_bp) pair of arrays, optional
+            Place sites at these positions instead (chromosome indices into the lists, sorted).
+
+        Chromosome lengths are the maps' cM at the end of the knot range; positions are the
+        maps' cM values (published maps start near 0 at the first marker).
+        """
+        given = [m for m in (average, female, male) if m is not None]
+        if not given:
+            raise ValueError("give average, or female and male, or all three")
+        if (female is None) != (male is None):
+            raise ValueError("give both female and male maps, or neither")
+        n_chrom = len(given[0])
+        if any(len(m) != n_chrom for m in given):
+            raise ValueError("every map must have the same number of chromosomes")
+        knots = [[(np.asarray(b, dtype=np.int64), np.asarray(c, dtype=np.float64))
+                  for b, c in m] for m in given]
+        lo = np.array([min(k[c][0][0] for k in knots) for c in range(n_chrom)], dtype=np.int64)
+        hi = np.array([max(k[c][0][-1] for k in knots) for c in range(n_chrom)], dtype=np.int64)
+        if (n_sites is None) == (sites is None):
+            raise ValueError("give exactly one of n_sites and sites")
+        if sites is not None:
+            chrom = np.asarray(sites[0], dtype=np.int64)
+            pos_bp = np.asarray(sites[1], dtype=np.int64)
+        else:
+            n_sites = int(n_sites)
+            if n_sites < 1:
+                raise ValueError("n_sites must be positive")
+            span = (hi - lo).astype(np.float64)
+            share = n_sites * span / span.sum()
+            per = np.floor(share).astype(np.int64)
+            rest = n_sites - int(per.sum())
+            per[np.argsort(-(share - per), kind="stable")[:rest]] += 1
+            chrom = np.repeat(np.arange(n_chrom, dtype=np.int64), per)
+            k = np.arange(n_sites) - np.repeat(np.cumsum(per) - per, per)
+            frac = (k + 0.5) / np.repeat(np.maximum(per, 1), per)
+            pos_bp = lo[chrom] + np.floor(frac * span[chrom]).astype(np.int64)
+
+        def at(m):
+            pos = np.empty(chrom.shape[0])
+            length = np.empty(n_chrom)
+            for c, (b, cm) in enumerate(m):
+                sel = chrom == c
+                pos[sel] = np.interp(pos_bp[sel], b, cm)
+                length[c] = np.interp(hi[c], b, cm)
+            return np.maximum(pos, 0.0), np.maximum(length, 0.0)
+
+        sex = {}
+        if female is not None:
+            (pf, lf), (pm, lm) = at(female), at(male)
+            sex = {"pos_cm_female": pf, "pos_cm_male": pm, "chrom_cm_female": lf,
+                   "chrom_cm_male": lm}
+        if average is not None:
+            pos_cm, chrom_cm = at(average)
+            chrom_cm = np.maximum(chrom_cm, [pos_cm[chrom == c].max(initial=0.0)
+                                             for c in range(n_chrom)])
+        else:
+            pos_cm, chrom_cm = (pf + pm) / 2.0, (lf + lm) / 2.0
+        return cls(chrom, pos_bp, pos_cm, chrom_cm, **sex)
 
     def subset(self, sites) -> "GenomeMap":
         """The map restricted to ``sites`` (a slice or sorted int array), on the same tick axis."""
@@ -270,8 +574,15 @@ class GenomeMap:
             raise ValueError("sites must be strictly increasing")
         if idx[0] < 0 or idx[-1] >= self.n_sites:
             raise IndexError("site index out of range")
+        if self._sex_scale is not None:
+            sex = {"sex_ratio_fm": self.sex_ratio_fm}
+        elif self.sex_specific:
+            sex = {"pos_cm_female": self.pos_cm_female[idx], "pos_cm_male": self.pos_cm_male[idx],
+                   "chrom_cm_female": self.chrom_cm_female, "chrom_cm_male": self.chrom_cm_male}
+        else:
+            sex = {}
         return GenomeMap(self.chrom[idx], self.pos_bp[idx], self.pos_cm[idx], self.chrom_cm,
-                         unlinked=self.unlinked)
+                         unlinked=self.unlinked, **sex)
 
     # -- plain-JSON form ---------------------------------------------------------------------
 
@@ -285,31 +596,42 @@ class GenomeMap:
         A map made by `uniform`, `human_like` or `unlinked_sites` is written as that call
         (``{"kind": "uniform", "n_sites": ..., ...}``); any other map as its arrays
         (``{"kind": "arrays", "chrom": [...], "pos_bp": [...], "pos_cm": [...],
-        "chrom_cm": [...], "unlinked": ...}``).
+        "chrom_cm": [...], "unlinked": ...}``). A sex-specific map adds ``"sex_ratio_fm"``
+        (proportional maps) or, for arrays, ``"pos_cm_female"``, ``"pos_cm_male"``,
+        ``"chrom_cm_female"`` and ``"chrom_cm_male"``; a map without them writes neither.
         """
         recipe = getattr(self, "_recipe", None)
-        if recipe is not None:
-            return dict(recipe)
-        return {"kind": "arrays", "chrom": self.chrom.tolist(), "pos_bp": self.pos_bp.tolist(),
-                "pos_cm": self.pos_cm.tolist(), "chrom_cm": self.chrom_cm.tolist(),
-                "unlinked": bool(self.unlinked)}
+        if recipe is not None and (not self.sex_specific or self._sex_scale is not None):
+            out = dict(recipe)
+            if self.sex_specific:
+                out["sex_ratio_fm"] = self.sex_ratio_fm
+            return out
+        out = {"kind": "arrays", "chrom": self.chrom.tolist(), "pos_bp": self.pos_bp.tolist(),
+               "pos_cm": self.pos_cm.tolist(), "chrom_cm": self.chrom_cm.tolist(),
+               "unlinked": bool(self.unlinked)}
+        if self._sex_scale is not None:
+            out["sex_ratio_fm"] = self.sex_ratio_fm
+        elif self.sex_specific:
+            for k in ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male"):
+                out[k] = getattr(self, k).tolist()
+        return out
 
     @classmethod
     def from_dict(cls, data: dict) -> "GenomeMap":
         """Rebuild a map from `to_dict`'s output."""
         d = dict(data)
         kind = d.pop("kind", "arrays")
-        if kind == "uniform":
-            return cls.uniform(**d)
-        if kind == "human_like":
-            return cls.human_like(**d)
-        if kind == "unlinked_sites":
-            return cls.unlinked_sites(**d)
+        ratio = d.pop("sex_ratio_fm", None)
+        if kind in ("uniform", "human_like", "unlinked_sites"):
+            mp = getattr(cls, kind)(**d)
+            return mp if ratio is None else mp.with_sex_ratio(ratio)
         if kind == "arrays":
+            sex = {k: np.asarray(d[k], dtype=np.float64) for k in
+                   ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male") if k in d}
             return cls(np.asarray(d["chrom"], dtype=np.int64), np.asarray(d["pos_bp"], dtype=np.int64),
                        np.asarray(d["pos_cm"], dtype=np.float64),
                        np.asarray(d["chrom_cm"], dtype=np.float64),
-                       unlinked=bool(d.get("unlinked", False)))
+                       unlinked=bool(d.get("unlinked", False)), sex_ratio_fm=ratio, **sex)
         raise ValueError(f"unknown GenomeMap kind {kind!r}; expected 'uniform', 'human_like', "
                          "'unlinked_sites' or 'arrays'")
 
@@ -322,8 +644,15 @@ class GenomeMap:
                 and np.array_equal(self.chrom, other.chrom)
                 and np.array_equal(self.pos_bp, other.pos_bp)
                 and np.array_equal(self.pos_cm, other.pos_cm)
-                and np.array_equal(self.chrom_cm, other.chrom_cm))
+                and np.array_equal(self.chrom_cm, other.chrom_cm)
+                and self.sex_ratio_fm == other.sex_ratio_fm
+                and self.sex_specific == other.sex_specific
+                and (not self.sex_specific or all(
+                    np.array_equal(getattr(self, k), getattr(other, k)) for k in
+                    ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male"))))
 
     def __repr__(self) -> str:
         kind = "unlinked" if self.unlinked else f"{self.morgans:.4g} Morgans"
+        if self.sex_specific:
+            kind += (f" (female {self.sex_morgans(0):.4g}, male {self.sex_morgans(1):.4g})")
         return f"GenomeMap(n_sites={self.n_sites}, n_chrom={self.n_chrom}, {kind})"

@@ -192,7 +192,50 @@ def _uniform_blocks(per: np.ndarray, limit: int):
         a = b
 
 
-def _draw(map: GenomeMap, n_gametes: int, rng: np.random.Generator, sink) -> np.ndarray:
+def _parent_sex(map: GenomeMap, n_gametes: int, parent_sex) -> np.ndarray | None:
+    """(n_gametes,) int8 sex (0 female, 1 male) of each gamete's parent, or None when the map
+    has no sex-specific maps (every meiosis then uses the sex-averaged map)."""
+    if not map.sex_specific:
+        return None
+    if parent_sex is None:
+        return (np.arange(n_gametes) & 1).astype(np.int8)   # maternal, paternal, ...
+    sex = np.asarray(parent_sex)
+    if sex.shape != (n_gametes,):
+        raise ValueError(f"parent_sex must have one entry per gamete ({n_gametes})")
+    if sex.size and (sex.dtype.kind not in "biu" or sex.min() < 0 or sex.max() > 1):
+        raise ValueError("parent_sex must hold 0 (female) or 1 (male)")
+    return sex.astype(np.int8)
+
+
+def _to_average_axis(map: GenomeMap, u: np.ndarray, counts: np.ndarray, sex: np.ndarray
+                     ) -> np.ndarray:
+    """Turn crossover uniforms on the sex-specific maps into uniforms on the sex-averaged one.
+
+    ``u`` holds the uniforms of gametes with crossover counts ``counts`` (G, C) and parent
+    sexes ``sex`` (G,), gamete-major then by chromosome (the order of the kernels). A uniform is
+    the crossover's fraction of its chromosome's sex-specific length; the result is the
+    fraction of the sex-averaged length at the same place (piecewise linear between the
+    knots of `GenomeMap._sex_axis`), clipped into ``[0, 1)``.
+    """
+    n_g, n_c = counts.shape
+    chrom = np.repeat(np.tile(np.arange(n_c), n_g), counts.ravel())
+    usex = np.repeat(np.repeat(sex, n_c), counts.ravel())
+    out = np.empty_like(u)
+    for k in (0, 1):
+        sel = usex == k
+        if not sel.any():
+            continue
+        x, y, x_off, y_off, x_len, y_len = map._sex_axis(k)
+        c = chrom[sel]
+        pos = np.interp(x_off[c] + u[sel] * x_len[c], x, y)
+        frac = np.divide(pos - y_off[c], y_len[c], out=np.zeros_like(pos), where=y_len[c] > 0)
+        out[sel] = frac
+    np.clip(out, 0.0, np.nextafter(1.0, 0.0), out=out)
+    return out
+
+
+def _draw(map: GenomeMap, n_gametes: int, rng: np.random.Generator, sink,
+          parent_sex=None) -> np.ndarray:
     """The random-number order of `draw_transmission`, with the uniforms drawn in blocks.
 
     Draws ``start`` for all gametes, then per chunk ``[g0, g1)`` of `DRAW_CHUNK` gametes the
@@ -201,18 +244,32 @@ def _draw(map: GenomeMap, n_gametes: int, rng: np.random.Generator, sink) -> np.
     ``sink.chunk(g0, g1, counts, per)``, then ``sink.uniforms(a, b, u, u_off)`` per block of
     chunk gametes ``[a, b)``, then ``sink.boundaries(bnd)``. Returns ``start`` (the sink may
     update it in place).
+
+    On a sex-specific map the counts of a gamete have the means of its parent's map, and its
+    uniforms are moved onto the sex-averaged axis (`_to_average_axis`; not needed for
+    proportional maps) before the sink sees them; the random numbers drawn are the same calls
+    in the same order.
     """
+    sex = _parent_sex(map, n_gametes, parent_sex)
     lam = map.chrom_cm / 100.0
+    if sex is not None:
+        lam_sex = np.stack([map.chrom_cm_female, map.chrom_cm_male]) / 100.0
+        proportional = map._sex_axis(0) is None
     n_c = map.n_chrom
     start = rng.integers(0, 2, size=n_gametes, dtype=np.uint8)
     sink.start = start
     for g0 in range(0, n_gametes, DRAW_CHUNK):
         g1 = min(n_gametes, g0 + DRAW_CHUNK)
-        counts = rng.poisson(lam, size=(g1 - g0, n_c))
+        if sex is None:
+            counts = rng.poisson(lam, size=(g1 - g0, n_c))
+        else:
+            counts = rng.poisson(lam_sex[sex[g0:g1]], size=(g1 - g0, n_c))
         per = counts.sum(axis=1)
         sink.chunk(g0, g1, counts, per)
         for a, b, cum in _uniform_blocks(per, UNIFORM_BLOCK):
             u = rng.random(int(cum[b] - cum[a]))
+            if sex is not None and not proportional:
+                u = _to_average_axis(map, u, counts[a:b], sex[g0 + a:g0 + b])
             sink.uniforms(a, b, u, cum[a:b] - cum[a])
         sink.boundaries(rng.integers(0, 2, size=(g1 - g0, n_c - 1), dtype=np.uint8))
     return start
@@ -284,13 +341,21 @@ def _check_draw(map: GenomeMap, n_gametes) -> int:
     return n_gametes
 
 
-def draw_transmission(map: GenomeMap, n_gametes: int, rng: np.random.Generator) -> Transmission:
+def draw_transmission(map: GenomeMap, n_gametes: int, rng: np.random.Generator,
+                      parent_sex=None) -> Transmission:
     """Draw the recombination outcome of ``n_gametes`` independent meioses on a linked map.
 
     On each chromosome the number of crossovers is Poisson with mean its length in Morgans
     (``chrom_cm / 100``), at positions uniform on the chromosome's ticks; at every chromosome
     boundary except the first the strand switches with probability 1/2. Coincident switches
     cancel in pairs, and a switch at tick 0 is folded into ``start`` (Bernoulli(1/2)).
+
+    On a sex-specific map (`GenomeMap.sex_specific`) each meiosis uses its parent's map: the
+    counts have mean the sex-specific lengths and the positions are uniform in sex-specific cM,
+    placed on the (sex-averaged) tick axis as `GenomeMap` describes. ``parent_sex`` (n_gametes,)
+    gives each gamete's parent sex, 0 female or 1 male; by default gametes alternate
+    female, male, ..., the layout of a generation's record (gamete ``2*j`` maternal). It is
+    ignored on a map without sex-specific maps, whose draws are unchanged.
 
     Random-number order: ``start`` for all gametes, then per chunk of `DRAW_CHUNK` gametes the
     crossover counts ``(chunk, C)``, the crossover uniforms, and the boundary bits ``(chunk, C-1)``.
@@ -299,7 +364,7 @@ def draw_transmission(map: GenomeMap, n_gametes: int, rng: np.random.Generator) 
     """
     n_gametes = _check_draw(map, n_gametes)
     sink = _SwitchSink(map, n_gametes)
-    start = _draw(map, n_gametes, rng, sink)
+    start = _draw(map, n_gametes, rng, sink, parent_sex)
     offsets = np.zeros(n_gametes + 1, dtype=np.int64)
     np.cumsum(sink.n_out, out=offsets[1:])
     if len(sink.pieces) == 1:
@@ -311,18 +376,19 @@ def draw_transmission(map: GenomeMap, n_gametes: int, rng: np.random.Generator) 
     return Transmission(start, offsets, switches)
 
 
-def draw_site_strands(map: GenomeMap, n_gametes: int, rng: np.random.Generator
-                      ) -> UnlinkedTransmission:
+def draw_site_strands(map: GenomeMap, n_gametes: int, rng: np.random.Generator,
+                      parent_sex=None) -> UnlinkedTransmission:
     """The strands at the sites of `draw_transmission`'s meioses, without their switch lists.
 
-    Consumes exactly the random numbers of ``draw_transmission(map, n_gametes, rng)`` and
+    Consumes exactly the random numbers of ``draw_transmission(map, n_gametes, rng,
+    parent_sex)`` and
     returns, as strand bits, ``UnlinkedTransmission`` of its records' strands at the sites
     (``Transmission.strand(map.ticks)``, packed): what a site-resolution `MosaicStore` keeps.
     Memory is the bit matrix plus one block of uniforms, whatever the map's length.
     """
     n_gametes = _check_draw(map, n_gametes)
     sink = _StrandSink(map, n_gametes)
-    _draw(map, n_gametes, rng, sink)
+    _draw(map, n_gametes, rng, sink, parent_sex)
     return UnlinkedTransmission(sink.bits)
 
 
