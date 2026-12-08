@@ -183,3 +183,40 @@ def test_rdr_record_with_imputed_parents_runs_through_the_estimators(sparse):
     d = {k: store.digest(_rdr_record(imputed="falconer:best", **kw), sparse.idx)
          for k, kw in (("default", {}), ("loose", {"min_theta_perp": None}))}
     assert d["default"] != d["loose"]
+
+
+@needs_falconer
+def test_a_study_runs_rdr_on_imputed_parents_as_a_record():
+    """The declarative path: an rdr record with imputed parents, fitted by estimator.he."""
+    from popstatgensim.study import run_study
+
+    sheet = {
+        "population": {
+            "genome": {"kind": "uniform", "n_sites": 600, "n_chrom": 3, "morgans": 3.0},
+            "founders": {"kind": "independent", "n": 300},
+            "traits": {"traits": [{"name": "y", "components": [
+                {"kind": "additive", "var": 0.4, "n_causal": 200},
+                {"kind": "parental_genetic", "var": 0.2, "n_causal": 200},
+                {"kind": "noise", "var": 0.4}]}]},
+            "seed": 5, "schedule": [{"generations": 3}]},
+        "cohorts": {"latest": {"generations": [-1]}},
+        "records": {"rdr_imp": {"kind": "grm", "on": {"cohort": "latest"},
+                                "args": {"component": "rdr", "imputed": "falconer:best"}},
+                    "rdr_true": {"kind": "grm", "on": {"cohort": "latest"},
+                                 "args": {"component": "rdr"}}},
+        "measurements": [
+            {"id": "imp", "quantity": "estimator.he", "on": {"cohort": "latest"},
+             "args": {"trait": "y", "grms": ["rdr_imp"]}},
+            {"id": "true", "quantity": "estimator.he", "on": {"cohort": "latest"},
+             "args": {"trait": "y", "grms": ["rdr_true"]}}]}
+    r = run_study(sheet)
+    assert r.records.n_built["grm"] == 2
+    rows = {m.id: m for m in r.measurements}
+    for lab in ("o", "p", "op"):
+        a, b = rows[f"imp:var[{lab}]"], rows[f"true:var[{lab}]"]
+        assert a.provenance["truth"] == b.provenance["truth"] is not None
+        assert a.provenance["records"]["grms"][0]["digest"] != b.provenance["records"]["grms"][0]["digest"]
+    # the parents here are not genotyped: the imputation (falconer's cascade) is all there is, and
+    # it carries enough information about every proband for the rule to keep them
+    assert rows["imp:var[o]"].n_units == rows["true:var[o]"].n_units == 300
+    assert np.isfinite([rows[f"imp:var[{lab}]"].value for lab in ("o", "p", "op")]).all()
