@@ -67,8 +67,9 @@ asked (`backend="auto"` or `"native"`), `gwas` likewise (it runs Falconer's kern
 Threads: the Numba kernels and every Falconer-backed call (`n_threads=None`, the default) use
 `numba.get_num_threads()`, which is `NUMBA_NUM_THREADS` when set and otherwise the CPUs the
 process may run on (on Slurm, the job's allocation); pass `n_threads=` to override one call.
-Fits are bitwise reproducible at `n_threads=1` and agree to about 1e-13 above one thread
-(see `popstatgensim.core.threads`).
+Fits are bitwise reproducible at `n_threads=1`; a rerun at the same count above one agrees to
+about 1e-13, and runs at different counts to about 1e-6 relative (see
+`popstatgensim.core.threads`).
 Cap threads on shared machines with `NUMBA_NUM_THREADS` (which caps both), `OMP_NUM_THREADS`
 and `OPENBLAS_NUM_THREADS`.
 
