@@ -492,9 +492,10 @@ class Shared(Term, kind="shared"):
     family value only while they live in the same community). A person's groups are every pair of
     one of their ``g1`` groups and one of their ``g2`` groups (a group of their own standing in
     for a grouping they have none of), and the sum over the square root of their number applies
-    as above. The effect's label is ``g1×g2`` (in the default name, the record and the card); the
-    order of the two is part of the effect, so ``[community, nuclear_family]`` draws other
-    values. A spread on a group-level variable names the grouping whose table it reads
+    as above. The pair is unordered: the two names are sorted when the effect is built, so
+    ``[community, nuclear_family]`` and ``[nuclear_family, community]`` are one effect (same
+    group ids, keys, values, record and card). The effect's label is the sorted pair joined,
+    ``community×nuclear_family`` (in the default name, the record and the card). A spread on a group-level variable names the grouping whose table it reads
     (``community.cohesion``), as for one grouping, so it is never implied by ``by``.
 
     **Random numbers.** A group's value is a function of the seed, the design's stream, the
@@ -524,6 +525,8 @@ class Shared(Term, kind="shared"):
             _set(self, "by", by[0])
         elif len(by) > 2:
             raise ValueError(f"a shared effect is by one grouping or a pair, got {list(by)}")
+        else:   # a pair is unordered: store it sorted, so both spellings are one effect
+            _set(self, "by", tuple(sorted(by)))
         if not by or not all(by):
             raise ValueError("a shared effect needs by=")
         for b in by:
@@ -550,7 +553,7 @@ class Shared(Term, kind="shared"):
 
     @property
     def groupings(self) -> tuple[str, ...]:
-        """The grouping, or the two crossed groupings, in the order written."""
+        """The grouping, or the two crossed groupings, sorted (the order written is not kept)."""
         return _names(self.by)
 
     @property

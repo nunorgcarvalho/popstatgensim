@@ -109,7 +109,7 @@ ascertainment:
 |---|---|---|
 | `by` | `couple` (the partners of a union), `sibship` (children of the same two parents), `nuclear_family` (a couple and their children), `community` or `deme`, `kinship`, or the name of an integer-coded attribute; or two of these at once, `[g1, g2]` (not `kinship`) | `household` is not supported yet. Two groupings: see Two groupings at once |
 | spread | `sd: <number>`, `variance: <number>`, or `sd: {base, on, slope}` / `sd: {base, on, levels}` | a spread is evaluated per person, on the person's own value of `on`: a variable of the person, or `<grouping>.<variable>` from `groups`, which names the grouping whose table it reads (also under two groupings, where it is never implied by `by`). A spread negative or undefined for someone at risk is refused |
-| `name` | keys the effect's random numbers; default `<stage>.<by>` (two groupings: `<stage>.<g1>×<g2>`) | two effects with one name (in different stages, by the same grouping) share their values |
+| `name` | keys the effect's random numbers; default `<stage>.<by>` (two groupings: `<stage>.<g1>×<g2>`, the two sorted) | two effects with one name (in different stages, by the same grouping) share their values |
 | `base_generation`, `inbreeding` | options of `by: kinship` | as in `Pedigree.kinship`; `inbreeding: false` skips computing the parents' inbreeding |
 | `groups` | grouping (`community`, `deme` or an integer-coded attribute) -> variable -> level -> value | read by terms and spreads as `<grouping>.<variable>`, and by `base: {by, table: <variable>}`. Part of the design, so of its digest. A person whose level is not in a table gets an undefined value, which is refused |
 
@@ -144,9 +144,11 @@ group of their own standing in for a grouping they have none of, and the sum ove
 of their number applies as above. With one community per person, two relatives in the same
 community are correlated exactly as under `nuclear_family` alone, and two in different
 communities are uncorrelated. Any two groupings but `kinship` can be crossed, and they must
-differ (`community` and `deme` are one grouping). The order is part of the effect:
-`[community, nuclear_family]` is another effect, with other values. The label `g1×g2` names the
-effect (`<stage>.nuclear_family×community` by default) and appears in the record and the card. A
+differ (`community` and `deme` are one grouping). The order does not matter:
+the two names are sorted when the design is built, so `[community, nuclear_family]` and
+`[nuclear_family, community]` are one effect (same group ids, random numbers, values, record, card
+and digest). The sorted label `g1×g2` names the effect (`<stage>.community×nuclear_family` by
+default; an explicit `name` is used as written) and appears in the record and the card. A
 one-element list is the grouping itself, with the same values and digest.
 
 **Kinship.** `by: kinship` is simulated down the pedigree like a polygenic value: founders (unknown
@@ -161,7 +163,7 @@ family, or the person; under two groupings, the pair of the two ids. It does not
 term or a stage leaves every other draw unchanged, and a cohort's people keep their values
 (`Cohort.ascertain`). `shared_effects(pop, design, seed=...)` returns the standardized values of
 every effect of a design for everyone, as the engine draws them. The record and the card list a
-stage's shared effects as `shared:<grouping>` (two groupings: `shared:nuclear_family×community`)
+stage's shared effects as `shared:<grouping>` (two groupings: `shared:community×nuclear_family`)
 next to its terms.
 
 ## Random numbers: one per person and stage

@@ -357,7 +357,7 @@ def test_record_reports_intercepts_of_a_named_group_table(pop):
 # --- two groupings at once ---------------------------------------------------------------------
 
 N_DEMES = 4
-CROSS = "nuclear_family×community"
+CROSS = "community×nuclear_family"   # the pair is sorted
 
 
 @pytest.fixture(scope="module")
@@ -397,22 +397,24 @@ ascertainment:
         - {by: [sibship], sd: 1.0}
 """)
     a, b, c = d.stage("take_part").shared
-    assert a.by == ("nuclear_family", "community") and a.label == CROSS
+    assert a.by == ("community", "nuclear_family") and a.label == CROSS
     assert a.key("take_part") == f"take_part.{CROSS}"
-    assert b.groupings == ("couple", "region")
+    assert b.groupings == ("couple", "region")   # already sorted
     assert c.by == "sibship"   # a one-element list is the grouping itself
     again = Ascertainment.from_dict(d.to_dict())
     assert again == d and again.digest() == d.digest()
-    assert d.to_dict()["stages"][0]["shared"][0]["by"] == ["nuclear_family", "community"]
+    assert d.to_dict()["stages"][0]["shared"][0]["by"] == ["community", "nuclear_family"]
     single = Ascertainment.from_dict({"stages": [{"name": "s", "base": {"rate": 0.1},
                                                   "shared": [{"by": "sibship", "sd": 1.0}]}]})
     listed = Ascertainment.from_dict({"stages": [{"name": "s", "base": {"rate": 0.1},
                                                   "shared": [{"by": ["sibship"], "sd": 1.0}]}]})
     assert listed.digest() == single.digest()
-    swapped = Ascertainment.from_dict({**d.to_dict(), "stages": [{
-        **d.to_dict()["stages"][0], "shared": [{"by": ["community", "nuclear_family"],
-                                                "sd": 1.0}]}]})
-    assert swapped.digest() != d.digest()
+    def one(by):
+        return Ascertainment.from_dict({**d.to_dict(), "stages": [{
+            **d.to_dict()["stages"][0], "shared": [{"by": by, "sd": 1.0}]}]})
+    assert one(["community", "nuclear_family"]) == one(["nuclear_family", "community"])
+    assert (one(["community", "nuclear_family"]).digest()
+            == one(["nuclear_family", "community"]).digest())
 
 
 @pytest.mark.parametrize("by, match", [
@@ -501,13 +503,27 @@ def test_crossed_values_are_keyed_by_the_pair_of_ids(demes_pop):
     root = _root(7, "ascertainment", f"take_part.{CROSS}")
     pair, level = np.full(kids.size, _PAIR), np.full(kids.size, _LEVEL)
     zero = np.zeros(kids.size, dtype=np.int64)
-    expect = _keyed_normal(root, pair, mo[kids], fa[kids], level, dm[kids], zero)
+    expect = _keyed_normal(root, level, dm[kids], zero, pair, mo[kids], fa[kids])
     np.testing.assert_array_equal(a[kids], expect)
-    # the order of the two groupings is part of the effect
+    # the order of the two groupings does not matter: same values under an explicit name
     swapped = _design([{"by": ["community", "nuclear_family"], "sd": 1.0, "name": CROSS}])
     named = _design([{"by": ["nuclear_family", "community"], "sd": 1.0, "name": CROSS}])
-    assert not np.allclose(shared_effects(demes_pop, swapped, seed=7)[CROSS],
-                           shared_effects(demes_pop, named, seed=7)[CROSS])
+    np.testing.assert_array_equal(shared_effects(demes_pop, swapped, seed=7)[CROSS],
+                                  shared_effects(demes_pop, named, seed=7)[CROSS])
+
+
+def test_crossed_effect_order_of_the_pair_is_irrelevant(demes_pop):
+    """Both spellings: same default name, values, digest, record and card."""
+    ab = _design([{"by": ["nuclear_family", "community"], "sd": 1.0}], rate=0.2)
+    ba = _design([{"by": ["community", "nuclear_family"], "sd": 1.0}], rate=0.2)
+    assert ab == ba and ab.digest() == ba.digest()
+    za, zb = shared_effects(demes_pop, ab, seed=7), shared_effects(demes_pop, ba, seed=7)
+    assert list(za) == list(zb) == [f"take_part.{CROSS}"]
+    np.testing.assert_array_equal(za[f"take_part.{CROSS}"], zb[f"take_part.{CROSS}"])
+    ra, rb = ascertain(demes_pop, ab, seed=7), ascertain(demes_pop, ba, seed=7)
+    np.testing.assert_array_equal(ra.included_by, rb.included_by)
+    assert ra.card() == rb.card() and f"shared:{CROSS}" in ra.card()
+    assert ra.to_record(demes_pop).info == rb.to_record(demes_pop).info
 
 
 def test_crossed_effect_with_several_families(demes_pop):
