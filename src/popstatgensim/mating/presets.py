@@ -48,7 +48,9 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["PARTNER_PRESETS", "OFFSPRING_PRESETS", "derive_uk_1970_offspring_pmf"]
+__all__ = ["PARTNER_PRESETS", "OFFSPRING_PRESETS", "derive_uk_1970_offspring_pmf",
+           "ONS_FAMILY_SIZE", "UKB_BIRTH_YEAR_DECILES", "parity_pmf", "ukb_parents_parity",
+           "allocate_parity", "ukb_parents_q", "derive_ukb_parents_offspring_pmf"]
 
 UK_1970_Q = (1.0, 0.1630, 0.0323, 0.0095)
 
@@ -117,3 +119,148 @@ def derive_uk_1970_offspring_pmf(n_women: int = 400_000, seed: int = 0) -> np.nd
     f_raw = np.bincount(np.array(per_pair), minlength=kmax + 1).astype(float)
     f_raw /= f_raw.sum()
     return tilt_pmf(f_raw, 2.0 / q.sum())
+
+
+# --- "ukb_parents": the parents of UK Biobank participants (born about 1900-1945) ---------------
+
+#: ONS, "Childbearing for women born in different years, England and Wales: 2018" (Figures 1 and
+#: 3): percent of women with 0 / 1 / 2 / 3 / 4+ live-born children on completion of childbearing,
+#: and their mean completed family size, by the woman's year of birth.
+ONS_FAMILY_SIZE: dict[int, tuple[tuple[int, int, int, int, int], float]] = {
+    1920: ((21, 21, 27, 16, 15), 2.00), 1921: ((18, 22, 28, 16, 15), 2.05),
+    1922: ((18, 22, 28, 16, 15), 2.05), 1923: ((16, 23, 28, 17, 16), 2.10),
+    1924: ((17, 22, 28, 16, 16), 2.11), 1925: ((17, 22, 28, 17, 16), 2.12),
+    1926: ((16, 21, 29, 17, 17), 2.18), 1927: ((16, 21, 28, 17, 18), 2.20),
+    1928: ((15, 20, 29, 18, 18), 2.24), 1929: ((15, 19, 29, 18, 19), 2.26),
+    1930: ((13, 18, 30, 19, 20), 2.35), 1931: ((14, 18, 30, 19, 20), 2.34),
+    1932: ((14, 17, 30, 19, 20), 2.34), 1933: ((13, 16, 31, 20, 20), 2.39),
+    1934: ((11, 16, 32, 21, 20), 2.42), 1935: ((12, 15, 32, 21, 20), 2.42),
+    1936: ((12, 15, 32, 22, 20), 2.40), 1937: ((12, 14, 33, 22, 19), 2.39),
+    1938: ((11, 14, 34, 22, 19), 2.39), 1939: ((12, 13, 35, 22, 18), 2.36),
+    1940: ((11, 13, 36, 22, 18), 2.36), 1941: ((11, 13, 37, 22, 17), 2.34),
+    1942: ((11, 13, 38, 22, 16), 2.29), 1943: ((12, 12, 40, 21, 15), 2.24),
+    1944: ((11, 13, 42, 21, 13), 2.21), 1945: ((10, 14, 43, 21, 12), 2.19),
+    1946: ((9, 14, 44, 21, 12), 2.19), 1947: ((12, 14, 43, 20, 11), 2.08),
+    1948: ((11, 13, 44, 20, 11), 2.11), 1949: ((13, 13, 44, 20, 11), 2.08),
+    1950: ((14, 13, 44, 20, 10), 2.07),
+}
+
+#: UK Biobank participants' year of birth (Data-Field 34, showcase summary of 501,938): the
+#: deciles, with the recruitment window's ends (born 1937-1970, ages 40-69) as the 0th and 10th.
+UKB_BIRTH_YEAR_DECILES = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971)
+
+#: Mother's age at a birth, England and Wales cohorts born 1925 and 1935 (ONS 2018, Figure 5,
+#: live births per 1,000 women by age; mean and SD of the age at birth: 28.3 / 5.6 and
+#: 27.2 / 4.9), averaged.
+UKB_MOTHER_AGE = (27.75, 5.25)
+
+
+def parity_pmf(percent, cfs: float, kmax: int = 15) -> np.ndarray:
+    """Completed family size pmf from ONS's 0 / 1 / 2 / 3 / 4+ percentages and the mean ``cfs``.
+
+    The 4+ class gets a geometric tail (4, 5, ... up to ``kmax``) whose mean makes the pmf's
+    mean ``cfs`` (for the 1920-1945 cohorts the tail mean is 4.6-5.1, a parity progression ratio
+    beyond four of about 0.4-0.5).
+    """
+    p = np.asarray(percent, dtype=float)
+    p = p / p.sum()
+    mean_4plus = (cfs - float((p[:4] * np.arange(4)).sum())) / p[4]
+    if mean_4plus <= 4.0:
+        raise ValueError(f"mean of the 4+ class must exceed 4, got {mean_4plus:.3f}")
+    a = 1.0 - 1.0 / (mean_4plus - 3.0)          # continuation probability beyond 4
+    f = np.zeros(kmax + 1)
+    f[:4] = p[:4]
+    k = np.arange(4, kmax + 1)
+    f[4:] = p[4] * (1.0 - a) * a ** (k - 4)
+    return f / f.sum()
+
+
+def ukb_parents_parity(kmax: int = 15) -> np.ndarray:
+    """Completed family size of the mothers of UK Biobank participants.
+
+    The ONS distributions (`ONS_FAMILY_SIZE`, each made a pmf by `parity_pmf`) averaged over
+    mothers' years of birth: participants' years of birth from `UKB_BIRTH_YEAR_DECILES`
+    (uniform within deciles) less the mother's age at the birth (normal, `UKB_MOTHER_AGE`).
+    A participant's mother is a size-biased draw from her cohort, so each cohort is weighted by
+    its share of participants' mothers divided by its mean family size (the share of its
+    women). Cohorts before 1920, which ONS does not cover, take the 1920 distribution.
+    """
+    from scipy import stats
+
+    dec = np.asarray(UKB_BIRTH_YEAR_DECILES, dtype=float)
+    years = np.arange(1895, 1951)
+    mean_age, sd_age = UKB_MOTHER_AGE
+    # P(mother born in year c) = sum over deciles of 0.1 * P(birth year - age in [c, c+1))
+    w = np.zeros(years.size)
+    for lo, hi in zip(dec[:-1], dec[1:]):
+        for b in np.arange(lo, hi, 0.25) + 0.125:
+            w += 0.1 / ((hi - lo) / 0.25) * (stats.norm.cdf(b - years, mean_age, sd_age)
+                                            - stats.norm.cdf(b - years - 1, mean_age, sd_age))
+    f = np.zeros(kmax + 1)
+    first = min(ONS_FAMILY_SIZE)
+    for c, wc in zip(years, w):
+        pct, cfs = ONS_FAMILY_SIZE[max(first, min(int(c), max(ONS_FAMILY_SIZE)))]
+        f += wc / cfs * parity_pmf(pct, cfs, kmax)
+    return f / f.sum()
+
+
+def allocate_parity(f_woman, q, n_women: int = 400_000, seed: int = 0) -> np.ndarray:
+    """Offspring-per-mate-pair pmf from women's completed family size ``f_woman`` and the
+    partner survival curve ``q``, by the Monte Carlo of the ``"uk_1970"`` derivation (module
+    notes): a woman's number of pairs ``K`` from ``q``, her children ``C`` from ``f_woman``; with
+    ``K = 1`` the pair gets ``C``; with ``C >= K`` every pair gets one and the other ``C - K`` are
+    split by a uniform composition; with ``C < K`` the children go to distinct pairs. Not
+    tilted. Vectorized; for the ``"uk_1970"`` table itself use
+    `derive_uk_1970_offspring_pmf`, which keeps the original draw order."""
+    f_woman = np.asarray(f_woman, dtype=float)
+    f_woman = f_woman / f_woman.sum()
+    q = np.asarray(q, dtype=float)
+    qext = np.append(q, 0.0)
+    p_mates = qext[:-1] - qext[1:]
+    rng = np.random.default_rng(seed)
+    C = rng.choice(f_woman.size, size=n_women, p=f_woman)
+    K = rng.choice(np.arange(1, p_mates.size + 1), size=n_women, p=p_mates / p_mates.sum())
+    counts = [C[K == 1]]
+    for k in range(2, p_mates.size + 1):
+        c = C[K == k]
+        if not c.size:
+            continue
+        per = np.zeros((c.size, k), dtype=np.int64)
+        many = c >= k
+        if many.any():
+            extra = c[many] - k
+            # uniform composition of `extra` into k parts: sorted uniform cut points
+            cuts = np.sort(rng.integers(0, extra[:, None] + 1, size=(extra.size, k - 1)), axis=1)
+            edges = np.concatenate([np.zeros((extra.size, 1), np.int64), cuts, extra[:, None]],
+                                   axis=1)
+            per[many] = np.diff(edges, axis=1) + 1
+        few = ~many
+        if few.any():
+            # c < k children to distinct pairs: the first c of a random permutation
+            order = np.argsort(rng.random((int(few.sum()), k)), axis=1)
+            per[few] = (np.argsort(order, axis=1) < c[few][:, None]).astype(np.int64)
+        counts.append(per.ravel())
+    allc = np.concatenate(counts)
+    f = np.bincount(allc, minlength=f_woman.size).astype(float)
+    return f / f.sum()
+
+
+def ukb_parents_q(mpf_scale: float) -> tuple[float, ...]:
+    """Partner survival curve for the parents of UK Biobank participants: the ``"uk_1970"`` curve
+    with every round after the first scaled by ``mpf_scale`` (1 = the 1970 cohort's
+    multi-partner fertility)."""
+    if not 0.0 <= mpf_scale <= 1.0 / UK_1970_Q[1]:
+        raise ValueError(f"mpf_scale must be in [0, {1 / UK_1970_Q[1]:.3f}], got {mpf_scale}")
+    return (1.0,) + tuple(float(round(mpf_scale * x, 6)) for x in UK_1970_Q[1:])
+
+
+def derive_ukb_parents_offspring_pmf(q, n_women: int = 400_000, seed: int = 0) -> np.ndarray:
+    """Offspring-per-pair pmf for the ``"ukb_parents"`` presets: `ukb_parents_parity` allocated
+    across mate pairs under ``q`` (`allocate_parity`), tilted to mean ``2 / sum(q)`` (the
+    simulator's constant population size; the mothers' cohorts averaged 2.2 children per woman,
+    so the tilt lowers the mean by a few percent and keeps the shape)."""
+    from .offspring import tilt_pmf
+
+    q = tuple(q)
+    f = allocate_parity(ukb_parents_parity(), q, n_women=n_women, seed=seed)
+    return tilt_pmf(f, 2.0 / float(np.sum(q)))
