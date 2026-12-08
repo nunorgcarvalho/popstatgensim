@@ -1,0 +1,122 @@
+"""Structure.map with a Dispersal kernel, home demes, positions, places and population group
+tables read by designs."""
+
+from __future__ import annotations
+
+import numpy as np
+import pytest
+
+import popstatgensim as psg
+from popstatgensim.cohort import Ascertainment, ascertain
+from popstatgensim.population.structure import Dispersal, Structure
+
+
+def _map(n=6000.0, **kw):
+    return Structure.map(10, 8, n, 10.0, Dispersal(**{"stay": 0.5, "scale": 8.0, "long": 0.1, **kw}))
+
+
+def _pop(S=None, generations=3, seed=2):
+    S = _map() if S is None else S
+    D = S.n_demes
+    pop = psg.Population(genome=psg.GenomeMap.human_like(100),
+                         founders=psg.founders.Independent(n=S.n), structure=S,
+                         deme_map=np.full((1, D), 1.0 / D), seed=seed)
+    pop.run(generations)
+    return pop
+
+
+def test_kernel_matrix_rows_and_shares():
+    S = _map()
+    M = S.migration_matrix()
+    np.testing.assert_allclose(M.sum(axis=1), 1.0)
+    d = np.sqrt(((S.coords[:, None] - S.coords[None]) ** 2).sum(-1))
+    # stay plus the long moves that land at home
+    np.testing.assert_allclose(np.diag(M), 0.5 + 0.1 * np.asarray(S.sizes) / S.n)
+    # local moves fall with distance
+    row = M[44].copy()
+    row[44] = 0
+    near, far = row[d[44] <= 10.5].mean(), row[d[44] > 50].mean()
+    assert near > 10 * far
+    assert sum(S.sizes) == 6000 and max(S.sizes) - min(S.sizes) <= 1
+
+
+def test_spec_is_small_and_round_trips_and_validates():
+    S = _map()
+    d = S.to_dict()
+    assert d["migration"] is None and d["dispersal"]["scale"] == 8.0
+    assert Structure.from_dict(d) == S
+    assert "dispersal" not in Structure.grid(2, 2, n=10, m=0.1).to_dict()
+    with pytest.raises(Exception):
+        Dispersal(stay=0.8, long=0.3)
+    with pytest.raises(Exception):
+        Structure(sizes=(5, 5), dispersal=Dispersal())          # no coords
+
+
+def test_home_demes_follow_the_kernel():
+    pop = _pop()
+    ind = pop.individuals
+    home = np.asarray(ind.attrs["home_deme"])
+    last = ind.generation_slice(-1)
+    assert (home[last] == -1).all() and (home[: last.start] >= 0).all()
+    # children are born in their parents' home deme (the union's mating deme)
+    kids = np.arange(ind.generation_slice(1).start, last.stop)
+    mo = np.asarray(ind.mother)[kids]
+    np.testing.assert_array_equal(np.asarray(ind.deme)[kids], home[mo])
+    adults = np.arange(ind.generation_slice(1).start, last.start)
+    stayed = (home[adults] == np.asarray(ind.deme)[adults]).mean()
+    assert 0.5 < stayed < 0.62                           # stay 0.5, plus long moves home
+    pos = pop.positions(adults)
+    np.testing.assert_allclose(pos, pop.structure.coords[home[adults]])
+    np.testing.assert_allclose(pop.positions(adults, at="birth"),
+                               pop.structure.coords[np.asarray(ind.deme)[adults]])
+    lp = pop.positions(np.arange(last.start, last.stop))   # never mated: birth deme
+    assert np.isfinite(lp).all()
+
+
+def test_places_give_nearest_point_and_distance():
+    pop = _pop()
+    pts = {"a": [15.0, 15.0], "b": [85.0, 65.0]}
+    design = Ascertainment.from_dict({
+        "name": "near", "places": {"center": {"points": pts}},
+        "stages": [{"name": "reach", "at_risk": {"generation": [-2],
+                                                 "attribute": {"center_distance": [None, 20.0]}}},
+                   {"name": "take", "at_risk": {"stage": "reach"}, "base": {
+                       "by": "center", "table": {"0": 1.0, "1": 0.0}}}]})
+    assert "places" in design.to_dict()
+    assert "places" not in Ascertainment.from_dict({"stages": [{"name": "s"}]}).to_dict()
+    res = ascertain(pop, design, seed=3)
+    g = np.flatnonzero(res.at_risk["reach"])
+    xy = pop.positions(res.universe[g])
+    P = np.array(list(pts.values()))
+    d = np.sqrt(((xy[:, None] - P[None]) ** 2).sum(-1))
+    assert (d.min(axis=1) <= 20.0).all() and g.size > 0
+    members = res.members
+    mxy = pop.positions(members)
+    assert np.all(np.sqrt(((mxy - P[0]) ** 2).sum(-1)) <= 20.0)   # only center a takes part
+    gen = np.asarray(pop.individuals.generation)
+    others = np.flatnonzero(gen == gen.max() - 1)
+    oxy = pop.positions(others)
+    od = np.sqrt(((oxy[:, None] - P[None]) ** 2).sum(-1)).min(axis=1)
+    assert res.at_risk["reach"].sum() == int((od <= 20.0).sum())
+
+
+def test_population_group_tables_are_read_when_the_design_has_none():
+    S = _map().replace(groups={"deme": {"share": {str(k): (1.0 if k < 40 else 0.0)
+                                                  for k in range(80)}}})
+    assert Structure.from_dict(S.to_dict()) == S
+    pop = _pop(S, generations=2)
+    stage = {"name": "s", "at_risk": {"generation": [-1]}, "base": {"by": "deme",
+                                                                     "table": "share"}}
+    d = Ascertainment.from_dict({"stages": [stage]})
+    res = ascertain(pop, d, seed=1)
+    deme = np.asarray(pop.individuals.deme)[res.members]
+    assert res.members.size and (deme < 40).all()
+    assert res.group_sources["deme.share"]["source"] == "population"
+    assert res.digest != d.digest()
+    rec = res.to_record(pop)
+    assert rec.info["group_sources"]["deme.share"]["source"] == "population"
+    # the design's own table wins, and the digest is the design's
+    own = Ascertainment.from_dict({"groups": {"deme": {"share": {"0": 1.0}}}, "stages": [stage]})
+    r2 = ascertain(pop, own, seed=1)
+    assert r2.group_sources["deme.share"]["source"] == "design" and r2.digest == own.digest()
+    assert (np.asarray(pop.individuals.deme)[r2.members] == 0).all()
