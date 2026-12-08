@@ -42,8 +42,10 @@ def test_rdr_is_falconer_rdr_fit(trios):
 
     _, kept, mats = trios
     y = kept.phenotype("z")
-    res = rdr(y, mats)
-    raw = falconer.rdr.fit([g.K for g in mats], y, solver="direct", grm_names=["o", "p", "op"])
+    # one thread on both sides: threaded BLAS rounds differently, and the check is to 1e-10
+    res = rdr(y, mats, n_threads=1)
+    raw = falconer.rdr.fit([g.K for g in mats], y, solver="direct", grm_names=["o", "p", "op"],
+                           n_threads=1)
     assert isinstance(res.raw, falconer.rdr.RDRResult) and res.method == "greml"
     ref = {r.name: (r.estimate, r.se) for r in list(raw.fit.table()) + list(raw.table())}
     assert {"v_direct", "v_nondirect", "h2_direct", "h2_nondirect", "var[o]", "h2[o]",
@@ -125,7 +127,11 @@ def test_both_pc_sets_are_the_default(trios, fit, method):
         res.estimate("var[p]") + res.estimate("var[op]") + res.estimate("pc_var"))
     assert res.diagnostics["rdr_fit"]["n_pcs"] == res.diagnostics["rdr_fit"]["n_direct_pcs"] == 2
     assert res.diagnostics["rdr"] == {"parents": "true", "pc_set": "both"}
-    assert fit(c, "z", components="rdr", pcs=2, covariates="sex", pc_set="both").params == res.params
+    # the same fit again: equal to rounding (with more than one thread Falconer's REML and HE
+    # kernels sum per-thread partials in a timing-dependent order, about 1e-13; bitwise at one)
+    again = fit(c, "z", components="rdr", pcs=2, covariates="sex", pc_set="both").params
+    assert set(again) == set(res.params)
+    _same(again, res.params, rel=1e-12)
     # the truth of the PC parts stays unfilled; v_direct's is the direct genetic variance
     assert not any(k.startswith("pc_") for k in res.truth)
     assert res.truth["v_direct"] == res.truth["var[o]"]

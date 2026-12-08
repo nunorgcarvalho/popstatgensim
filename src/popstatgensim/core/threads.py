@@ -9,6 +9,12 @@ the simulation's kernels and in Falconer's kernels and BLAS alike, and capping
 
 Falconer scopes the count to each call (its BLAS limit is restored on return), so nothing is
 set process-wide here.
+
+Reproducibility. The relationship matrices, the PCA and the GWAS do not depend on the thread
+count. The REML and HE fits (`estimators.greml`, `he`, `rdr`) are bitwise reproducible at
+``n_threads=1``; above one thread, Falconer's fit kernels sum per-thread partials in an order
+that depends on timing, so a repeated fit agrees to about 1e-13 (absolute, on estimates of
+order 1), far inside any sampling error. Pass ``n_threads=1`` where bitwise equality matters.
 """
 
 from __future__ import annotations

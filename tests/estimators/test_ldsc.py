@@ -207,7 +207,9 @@ def test_mismatched_sites_are_intersected(panel, ld):
     r = est.ldsc_h2(ss_sub, ld_sub, intercept=1.0)
     a, b = intersect(ss_sub, ld_sub)
     ref = est.ldsc_h2(a, b, intercept=1.0)
-    assert r.params == ref.params
+    assert set(r.params) == set(ref.params)
+    for k, v in ref.params.items():          # equal to rounding at more than one thread
+        assert r.params[k] == pytest.approx(v, rel=1e-12, nan_ok=True), k
     assert r.diagnostics["n_snp"] == a.m == len(np.intersect1d(ss_sub.site, ld_sub.site))
     assert any("common" in m for m in r.messages)
     disjoint = LDScores(site=ld.site + 10**6, l2=ld.l2, m_total=ld.m_total, m_common=ld.m_common,
