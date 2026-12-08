@@ -27,6 +27,7 @@ from .measure import TheoryComparison, TrajectoryComparison, compare_to_theory, 
 from .pca import PCAResult, pca
 from . import relatedness
 from . import ascertainment
+from .ascertainment_record import AscertainmentRecord
 from .ascertainment import Ascertainment, AscertainmentResult, AtRisk, Stage, ascertain
 from .sampling import DESIGNS, SampledCohort, SamplingDesign, as_ascertainment, sample_cohort
 from .family_structure import FamilyStructure, family_structure
@@ -39,5 +40,5 @@ __all__ = ["Cohort", "rdr_grms", "grm_partition", "GRMPartition", "GRM", "LDBloc
            "TheoryComparison", "TrajectoryComparison", "compare_to_theory", "compare_trajectory",
            "SamplingDesign", "SampledCohort", "sample_cohort", "DESIGNS", "relatedness",
            "ascertainment", "Ascertainment", "AscertainmentResult", "AtRisk", "Stage",
-           "ascertain", "as_ascertainment",
+           "ascertain", "as_ascertainment", "AscertainmentRecord",
            "FamilyStructure", "family_structure", "ukb_like_cohort", "ukb_like_population"]

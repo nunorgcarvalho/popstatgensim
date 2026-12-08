@@ -551,6 +551,11 @@ class AscertainmentResult:
         compatibility path).
     seed : int
         The seed of the streams drawn from.
+    solved : dict of str -> dict
+        Per drawing stage: ``intercept`` (the solved intercept on the link's scale, None without
+        one; a dict by level under ``base.table``), ``mean_propensity`` and ``expected_passed``
+        (the sum of the propensities; None for exact n and quota). Read by the ascertainment
+        record (`cohort.ascertainment_record`).
     """
 
     design: Ascertainment
@@ -563,6 +568,18 @@ class AscertainmentResult:
     propensity: dict = dc_field(default_factory=dict)
     uniforms: str = "per_person"
     seed: int | None = None
+    solved: dict = dc_field(default_factory=dict)
+
+    def to_record(self, pop=None, *, person: bool = False):
+        """The `ascertainment_record.AscertainmentRecord` of this draw (counts only; ``pop``
+        adds the composition by sex, community and birth year)."""
+        from .ascertainment_record import AscertainmentRecord
+
+        return AscertainmentRecord.from_result(self, pop, person=person)
+
+    def card(self, pop=None) -> str:
+        """The ascertainment card as markdown (`AscertainmentRecord.card`)."""
+        return self.to_record(pop).card()
 
     @property
     def digest(self) -> str:
@@ -985,6 +1002,7 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     at_risk: dict = {}
     rule: dict = {}
     props: dict = {}
+    solved: dict = {}
     cache: dict = {}
 
     def global_mask(stages) -> np.ndarray:
@@ -1035,6 +1053,9 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
             w = p
         if not legacy and st.link == "log" and st.draw is not None and not ev.rel:
             p = ev.lin    # exact n ranks by the propensity before the cap at 1
+        solved[st.name] = {"intercept": _intercept(ev),
+                           "mean_propensity": float(p.mean()) if p.size else None,
+                           "expected_passed": float(p.sum()) if st.draw is None else None}
         sel = _draw(st, u, p, w, rng, legacy, pos.size, ctx)
         out = np.zeros(U.size, dtype=bool)
         out[pos[sel]] = True
@@ -1052,7 +1073,32 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     return AscertainmentResult(design=design, universe=U, members=U[sel], included_by=by[sel],
                                passed=passed, at_risk=at_risk, rule=rule, propensity=props,
                                uniforms="at_risk" if legacy else "per_person",
-                               seed=getattr(streams, "seed", None))
+                               seed=getattr(streams, "seed", None), solved=solved)
+
+
+def _intercept(ev):
+    """The solved intercept of a drawing stage on its link's scale: the log of the mean uncapped
+    product under ``log``, the shift under the other links, the passing-without-referral chance
+    under ``noisy_or``; a dict by level under ``base.table``; None without a base."""
+    st = ev.stage
+    b = st.base
+    if b is None:
+        return None
+    if b.value is not None:
+        return float(b.value)
+    if st.link == "log":
+        lin, beta = np.asarray(ev.lin, dtype=float), None
+        if ev.strata is not None:
+            return {str(k): (float(np.log(lin[m].mean())) if m.any() and lin[m].mean() > 0
+                             else None) for (m, _), k in zip(ev.strata, b.table)}
+        return float(np.log(lin.mean())) if lin.size and lin.mean() > 0 else None
+    beta = ev.beta
+    if beta is None:
+        return None
+    if ev.strata is not None:
+        return {str(k): (float(np.asarray(beta)[m][0]) if m.any() else None)
+                for (m, _), k in zip(ev.strata, b.table)}
+    return float(beta)
 
 
 def _draw(st: Stage, u, p, w, rng, legacy: bool, k: int, ctx) -> np.ndarray:

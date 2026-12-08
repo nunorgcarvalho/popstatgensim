@@ -149,3 +149,28 @@ only, `enrich`, a narrow window), on UK Biobank-like version 1 and 2 populations
 seeds (the old code is kept verbatim in `tests/helpers/legacy_sampling.py`). With per-person
 numbers the members change and the distributions do not; the test checks the base draw's size
 against its binomial law and against the old code.
+
+## The record and the card
+
+What a run records about how its sample was drawn is an `AscertainmentRecord`
+(`cohort.ascertainment_record`), made by `result.to_record(pop)` or, for a `SampledCohort`,
+`sc.ascertainment_record()`. It holds counts and plain values only:
+
+| field of `record.info` | content |
+|---|---|
+| `schema`, `design`, `digest`, `seed`, `stream`, `uniforms` | the design as a dict, its SHA-256 digest, the seed and stream, and `per_person` (or the deprecated `at_risk`) |
+| `universe_size`, `n_members`, `sample` | sizes and the stages whose union is the cohort |
+| `stages` | per stage in design order: `name`, `rule`, `link`, `terms` (the `kind` of each term, so new kinds appear unchanged), `at_risk`, `passed`, `intercept` (solved, on the link's scale; by level under `base.table`), `mean_propensity`, `expected_passed` (None for exact n and quota) |
+| `enrichment` | members by the stage that first included them, and the number not included by the first sample stage |
+| `composition` (given `pop`) | at risk at the first sample stage and members, by sex, community and 5-year birth-year bin, and members with a member relative of each kind |
+
+`sc.save(path)` writes the record, the members and the stage that first included each to an
+`.npz` (`SampledCohort.load(path, pop)` and `cohort.records.load(path)` read it back);
+`person=True` adds population-sized arrays (last stage passed, the including stage, each drawing
+stage's propensity where it was kept), only on request. `record.card()` (also `sc.card()`) is the
+ascertainment card, a short markdown summary of the design and its realized counts. Neither the
+card nor the JSON holds an individual's index.
+
+The card of section 5.1 of the design is larger (rates by community, pair excess by relationship,
+selection on each trait, the ten named statements). Those lines belong to the deferred inference
+work (section 8.1 of the design); the record is the framework they will read from.
