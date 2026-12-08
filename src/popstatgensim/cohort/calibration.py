@@ -149,8 +149,8 @@ class CalibrationResult:
     design : SamplingDesign
         The fitted design (``x`` applied to the starting design).
     x : dict
-        Fitted knob values (the mean of the last half of the iterates, rounded to 4 significant
-        digits).
+        Fitted knob values (the median of the last half of the iterates, rounded to 4
+        significant digits).
     stats : dict
         Statistics at the last evaluation (`cohort_stats` pooled over its seeds).
     history : list of dict
@@ -192,8 +192,8 @@ def _evaluate(pop, design: SamplingDesign, x: Mapping[str, float], seeds: Sequen
 
 def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
                      targets: Mapping[str, float] = UKB_TARGETS, seeds: Sequence[int] = (1, 2, 3),
-                     iters: int = 10, damp: float = 0.7, jacobian_every: int = 4,
-                     rel_step: float = 0.15, classify: str = "pedigree",
+                     iters: int = 10, damp: float = 0.7, jacobian_every: int = 0,
+                     rel_step: float = 0.3, classify: str = "pedigree",
                      corrections: Mapping[str, float] | None = None,
                      base_generation: int | None = None,
                      bounds: Mapping[str, tuple[float, float]] | None = None,
@@ -220,7 +220,9 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
         Newton iterations and the step's damping factor.
     jacobian_every : int
         Re-estimate the Jacobian (forward differences, one evaluation per knob, relative step
-        ``rel_step``) every this many iterations.
+        ``rel_step``) every this many iterations; 0 (default) estimates it once, at the start.
+        Re-estimating near the solution is risky when a target is a small count (the
+        two-parent ratio): its noise enters the Jacobian and can throw a step far off.
     classify : {"pedigree", "king"}
         Pair classes of the evaluations (`family_structure`); "pedigree" is fast.
     corrections : mapping, optional
@@ -270,7 +272,7 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
         if log:
             log(f"iter {it}: x={ {k: round(v, 5) for k, v in zip(names, x)} } "
                 f"rel={ {t: round(v, 3) for t, v in zip(tnames, m / tvec)} }")
-        if J is None or (it % jacobian_every == 0):
+        if J is None or (jacobian_every and it % jacobian_every == 0):
             J = np.zeros((len(names), len(names)))
             for j in range(len(names)):
                 h = max(abs(x[j]) * rel_step, 1e-3 if names[j] != "fraction" else 1e-4)
@@ -286,7 +288,7 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
         st = stats_at(x)
     history.append({"x": dict(zip(names, x.tolist())), "stats": st})
     tail = np.array([[h["x"][k] for k in names] for h in history[len(history) // 2:]])
-    xf = {k: float(f"{v:.4g}") for k, v in zip(names, tail.mean(axis=0))}
+    xf = {k: float(f"{v:.4g}") for k, v in zip(names, np.median(tail, axis=0))}
     final = stats_at(np.array([xf[k] for k in names]))
     if log:
         log(f"final x={xf} rel={ {t: round(final[t] / targets[t], 3) for t in tnames} }")
