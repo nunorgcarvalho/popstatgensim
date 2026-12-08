@@ -224,12 +224,22 @@ def pca(view, k: int = 10, method: str = "auto", *, oversample: int | None = Non
                      method=method)
 
 
-def _pca_falconer(view, k, method, rng, tol, max_iter, n_threads) -> PCAResult:
+def falconer_pca(view, k: int = 10, method: str = "auto", *, rng=None, tol: float = 1e-4,
+                 max_iter: int = 50, n_threads: int = 1):
+    """Falconer's own ``falconer.pca.PCAResult`` of a genotype view (or a cohort): what
+    `pca` with the Falconer backend computes, with the allele frequencies and
+    ``PCAResult.project`` that new rows (a mid-parent, an imputed parental sum / 2) are
+    projected with (``falconer.rdr.parental_pcs``). Same arguments and defaults as `pca`, so its
+    ``scores`` are those of ``pca(view, k, method)``."""
     from ..estimators._falconer import falconer
 
     seed = 0 if rng is None else int(rng.integers(2 ** 32))
-    res = falconer("pca").pca(_falconer_geno(view), k, method, tol=tol, max_iter=max_iter,
-                              seed=seed, n_threads=n_threads)
+    return falconer("pca").pca(_falconer_geno(as_view(view)), int(k), method, tol=tol,
+                               max_iter=max_iter, seed=seed, n_threads=n_threads)
+
+
+def _pca_falconer(view, k, method, rng, tol, max_iter, n_threads) -> PCAResult:
+    res = falconer_pca(view, k, method, rng=rng, tol=tol, max_iter=max_iter, n_threads=n_threads)
     return PCAResult(vectors=res.vectors, values=res.values, loadings=res.loadings,
                      trace=float(res.trace), individuals=view.individuals, sites=view.sites,
                      n_sites=int(res.n_sites), method=res.method)

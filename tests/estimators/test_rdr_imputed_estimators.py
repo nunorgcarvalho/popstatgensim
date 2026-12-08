@@ -88,6 +88,52 @@ def test_trios_imputed_equal_the_true_parent_fit(sparse):
         assert a.params[k] == pytest.approx(b.params[k], abs=5e-3, nan_ok=True)
 
 
+def _imputed_reference_pcs(kept, r, k):
+    """By hand: Falconer's PCA of the members used over the imputation's sites and
+    falconer.rdr.parental_pcs of their imputed parental sums."""
+    import falconer.rdr
+
+    from popstatgensim.cohort.pca import falconer_pca
+
+    pca = falconer_pca(kept.view(r.sites), k)
+    rows = np.searchsorted(r.individuals, kept.idx)
+    assert np.array_equal(r.individuals[rows], kept.idx)
+    return falconer.rdr.parental_pcs(pca, r.g_par[rows]), pca.scores
+
+
+@needs_falconer
+@pytest.mark.parametrize("pc_set", ["both", "parental", "proband"])
+def test_imputed_parental_pcs_come_from_the_imputation(sparse, pc_set):
+    from popstatgensim.estimators import rdr
+
+    r = sparse.impute_parental("falconer:best")
+    res = he(sparse, "z", components="rdr", imputed=r, pcs=2, pc_set=pc_set)
+    kept, mats = sparse.rdr_grms(imputed=r)
+    P, C = _imputed_reference_pcs(kept, r, 2)
+    pcs, direct = {"both": (P, C), "parental": (P, None), "proband": (C, None)}[pc_set]
+    ref = rdr(kept.phenotype("z"), mats, method="he", pcs=pcs, direct_pcs=direct)
+    assert set(res.params) == set(ref.params)
+    for k in ref.params:
+        assert res.params[k] == pytest.approx(ref.params[k], rel=1e-8, nan_ok=True), k
+    assert res.diagnostics["rdr"]["parents"] == "falconer:best"
+    assert res.diagnostics["rdr"]["pc_set"] == pc_set
+    assert ("pc_direct" in res.params) == (pc_set == "both")
+
+
+@needs_falconer
+def test_imputed_pcs_are_over_the_imputation_sites(sparse):
+    """The PCA is over the sites of the RDR matrices, so the parental sums project onto it."""
+    from popstatgensim.estimators import rdr
+
+    r = sparse.impute_parental("sibs", sites=np.arange(0, sparse.pop.genome.n_sites, 2))
+    res = greml(sparse, "z", components="rdr", imputed=r, pcs=2)
+    kept, mats = sparse.rdr_grms(imputed=r)
+    P, C = _imputed_reference_pcs(kept, r, 2)
+    ref = rdr(kept.phenotype("z"), mats, pcs=P, direct_pcs=C)
+    for k in ref.params:
+        assert res.params[k] == pytest.approx(ref.params[k], rel=1e-8, nan_ok=True), k
+
+
 @needs_falconer
 def test_true_parent_behavior_is_unchanged(pop):
     c = pop.cohort(generations=[0, 1])
@@ -186,6 +232,32 @@ def test_rdr_record_with_imputed_parents_runs_through_the_estimators(sparse):
     d = {k: store.digest(_rdr_record(imputed="falconer:best", **kw), sparse.idx)
          for k, kw in (("default", {}), ("loose", {"min_theta_perp": None}))}
     assert d["default"] != d["loose"]
+
+
+@needs_falconer
+def test_rdr_record_with_imputed_parents_takes_pc_set(sparse):
+    from popstatgensim.quantities.estimators import RecordStore
+
+    pop = sparse.pop
+    rec = _rdr_record(imputed="falconer:best")
+    rows = Q.evaluate(pop, sparse, [
+        {"id": "rdr", "quantity": "estimator.he", "args": {"trait": "z", "grms": [rec], "pcs": 2}}])
+    direct = he(sparse, "z", components="rdr", pcs=2,
+                imputed=sparse.impute_parental("falconer:best"))
+    by_id = {r.id: r for r in rows}
+    assert {f"rdr:{r.name}" for r in direct.table()} == set(by_id) and "rdr:pc_direct" in by_id
+    for row in direct.table():
+        assert by_id[f"rdr:{row.name}"].value == pytest.approx(row.estimate, rel=1e-8)
+    # the store keeps the imputation the record was built from, and makes it again for a record
+    # it was given
+    store = RecordStore(pop)
+    mats = store.get(rec, sparse.idx)
+    imp = store.imputation(rec, sparse.idx)
+    assert imp is store.imputation(rec, sparse.idx) and imp.method == "falconer:best"
+    other = RecordStore(pop)
+    other.put(rec, sparse.idx, mats)
+    np.testing.assert_array_equal(other.imputation(rec, sparse.idx).g_par, imp.g_par)
+    assert store.imputation(_rdr_record(), sparse.idx) is None
 
 
 @needs_falconer

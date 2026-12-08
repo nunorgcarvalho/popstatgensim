@@ -108,6 +108,7 @@ def greml(
     snp_counts: Sequence[float] | str | None = None,
     imputed: Any = None,
     min_theta_perp: float | None = RDR_MIN_THETA_PERP,
+    pc_set: str | None = None,
     **options: Any,
 ) -> EstimateResult:
     """REML variance components of one or several GRMs, by :func:`falconer.greml.fit`.
@@ -126,7 +127,9 @@ def greml(
     everyone), the way a real-data analysis runs it; the count left out is in ``messages`` and
     ``diagnostics["rdr"]``. ``components="rdr"`` alone fits through ``falconer.rdr.fit``
     (`estimators.rdr`): the estimates of the plain fit plus ``v_direct``, ``v_nondirect`` and, with
-    ``pcs``, the variance along the PCs (``pc_var``) returned to the non-direct total.
+    ``pcs``, the variance along the PCs returned to the totals; ``pc_set`` chooses the PCs (default
+    ``"both"``: the parents' PCs as fixed effects and the probands' own next to them, their
+    variance ``pc_direct`` going to the direct total; see :mod:`popstatgensim.estimators._cohort`).
 
     Parameters
     ----------
@@ -156,6 +159,11 @@ def greml(
         genotype sums instead of the true parents (`Cohort.rdr_grms`).
     min_theta_perp : float or None
         With ``imputed``: the information threshold of the RDR rule (see above).
+    pc_set : {"both", "parental", "proband"}, optional
+        With ``greml(cohort, trait, components="rdr", pcs=k)``: the PCs of the RDR fit, default
+        ``"both"`` (parental PCs as ``pcs``, the probands' as ``direct_pcs``); ``"parental"`` or
+        ``"proband"`` fit one set as ``pcs``. Parental PCs come from the true parents, or from
+        ``imputed``'s sums.
     snp_counts : sequence of float or ``"n_sites"``, optional
         Declare the GRMs a partition of the SNPs with these SNP counts (``"n_sites"``: the
         records' own counts); they go to Falconer unnormalized with the counts as weights, so
@@ -201,9 +209,10 @@ def greml(
     if is_cohort(y):
         return on_cohort(greml, y, grms, components, covariates=covariates, truth=truth,
                          n_threads=n_threads, pass_counts=True, imputed=imputed,
-                         min_theta_perp=min_theta_perp, **options)
-    if components is not None or imputed is not None:
-        raise TypeError("components= and imputed= are used with greml(cohort, trait, ...)")
+                         min_theta_perp=min_theta_perp, pc_set=pc_set, **options)
+    if components is not None or imputed is not None or pc_set is not None:
+        raise TypeError("components=, imputed= and pc_set= are used with greml(cohort, trait, "
+                        "...)")
     if min_theta_perp != RDR_MIN_THETA_PERP:
         raise TypeError("min_theta_perp= is used with greml(cohort, trait, components='rdr', "
                         "imputed=...)")

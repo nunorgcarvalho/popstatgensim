@@ -1083,10 +1083,14 @@ and a readable `str()`):
     (`falconer.greml.fit`, `falconer.he.fit`), and the RDR fit itself: `greml` / `he` with
     `components="rdr"` alone, and the `estimator.greml` / `estimator.he` quantities on an `rdr`
     record, go through `estimators.rdr`, a thin wrapper of `falconer.rdr.fit` (PCs passed apart
-    from the other covariates, their variance returned to the non-direct total; results add
-    `v_direct`, `v_nondirect`, `h2_direct`, `h2_nondirect` and, with PCs, `pc_var`, `pc_var_raw`;
+    from the other covariates, their variance returned to the totals; results add
+    `v_direct`, `v_nondirect`, `h2_direct`, `h2_nondirect` and, with PCs, `pc_var`, `pc_var_raw`
+    and, with both PC sets, `pc_direct`, `pc_parental`, `pc_cross`, `pc_total`, `pc_seg_*`;
     `cohort_truth` fills `v_direct`, `h2_direct` and, when nothing else is non-direct,
-    `v_nondirect`, `h2_nondirect`).
+    `v_nondirect`, `h2_nondirect`, never the PC parts). Which PCs: `pc_set` (decision D-0083),
+    default `"both"` (the parents' PCs as `pcs`, the probands' own as `direct_pcs`), or
+    `"parental"` / `"proband"` alone; the parental PCs are `falconer.rdr.parental_pcs` of the true
+    or imputed parental sums on one `falconer.pca` of the members used (`estimators._cohort.rdr_pcs`).
   - *Still duplicated in popstatgensim:* (1) the NumPy reference RDR matrices
     (`_rdr_native`, `_rdr_native_sums`, `backend="native"`): the fallback without Falconer and the
     independent check in the tests; (2) the number 0.02 (`RDR_MIN_THETA_PERP`, a test keeps it equal

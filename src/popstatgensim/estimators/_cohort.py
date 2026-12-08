@@ -46,13 +46,32 @@ The RDR fit. With ``components="rdr"`` alone, `greml` and `he` fit through `esti
 which calls ``falconer.rdr.fit`` (``method="reml"`` for `greml`, ``"he"`` for `he`): the fit a
 real-data analysis runs, and the one code path of the RDR fit in this package (the
 ``estimator.greml`` / ``estimator.he`` quantities on an ``rdr`` record take it too). The PCs
-(``pcs=k``, the leading ``k`` PCs of the members used) go to it apart from the other covariates,
-so the variance along them is returned to the non-direct total (``pc_var``). The estimates are
-those of the plain fit (``var[o]``, ``var[p]``, ``var[op]``, ``var_e``, ``h2[...]``, ``beta[...]``,
-unchanged by the delegation; the PC columns are named ``pc1``, ...) plus ``v_direct``,
-``v_nondirect``, ``h2_direct``, ``h2_nondirect`` and, with PCs, ``pc_var`` and ``pc_var_raw``;
+(``pcs=k``) go to it apart from the other covariates, so the variance along them is returned to
+the totals. The estimates are those of the plain fit (``var[o]``, ``var[p]``, ``var[op]``,
+``var_e``, ``h2[...]``, ``beta[...]``; the PC columns are named ``pc1``, ..., the probands' own
+next to parental PCs ``dpc1``, ...) plus ``v_direct``, ``v_nondirect``, ``h2_direct``,
+``h2_nondirect`` and, with PCs, the PC parts of ``falconer.rdr.fit`` (`estimators.rdr`);
 ``diagnostics["rdr_fit"]`` describes the fit. The RDR matrices next to other components
 (``components=("rdr", "snp")``) are a plain multi-component fit, without the totals.
+
+Which PCs (``pc_set``, decision D-0083). One Falconer PCA of the members used, over the sites of
+the RDR matrices (all sites with true parents, the imputation's sites with ``imputed=``), gives
+the probands' own scores ``C``; the parental PCs ``P`` are the parental sums / 2 projected onto
+the same components by ``falconer.rdr.parental_pcs`` (the true parents' genotypes, or the
+imputation's ``g_par`` with ``imputed=``):
+
+- ``"both"`` (the default): ``P`` as ``pcs`` and ``C`` as ``direct_pcs``. Given the parents'
+  PCs, the probands' PC effects are identified within families and are direct, so the variance
+  along them (``pc_direct``) goes to the direct total and the rest (``pc_parental``,
+  ``pc_cross``) to the non-direct total; ``pc_seg_*`` are reported too (the two sets are on the
+  same axes). With imputed parents, use a PC-aware imputation: it keeps the imputation error
+  along ancestry, which the probands' PCs would otherwise pick up, small (see ``falconer.rdr``
+  and ``falconer/fam_impute/methods/rdr.md``).
+- ``"parental"``: ``P`` as ``pcs``, its variance (``pc_var``) to the non-direct total.
+- ``"proband"``: ``C`` as ``pcs``, its variance (``pc_var``) to the non-direct total, which also
+  moves any direct effect along ancestry there.
+
+``diagnostics["rdr"]["pc_set"]`` records the set (with PCs).
 
 ``ldsc_h2``, ``ldsc_rg`` and ``prscs`` take a cohort the same way (``ldsc_h2(cohort, trait,
 reference=...)``, see `records_on_cohort`): the cohort is the GWAS sample, and the LD Scores or LD
@@ -77,7 +96,7 @@ a trait without a link (on a liability scale the observed-scale target is ambigu
   when the trait has nothing else that is not direct (its components are ``Additive``,
   ``ParentalGenetic`` and ``Noise``): an environment along ancestry, say, belongs to the
   non-direct total by design, and its share there is not set here. ``pc_var`` and the other PC
-  parts are not filled.
+  parts (``pc_direct``, ``pc_parental``, ...) are not filled, whatever ``pc_set``.
 
 ``snp_partition``: the true genic variance ``V_k = Σ 2 p (1 - p) b²`` of the trait's additive
 effects at the sites of class ``k`` (causal sites outside every class are ignored). ``p`` is the
@@ -99,10 +118,17 @@ from ..core.errors import MissingDataError
 from ..cohort.impute import RDR_MIN_THETA_PERP
 from .result import estimate_name
 
-__all__ = ["COMPONENTS", "DEFAULT_DEPTH", "is_cohort", "cohort_inputs", "cohort_truth",
-           "on_cohort", "pedigree_base", "rdr_matrices", "ldsc_on_cohort", "prscs_on_cohort"]
+__all__ = ["COMPONENTS", "DEFAULT_DEPTH", "RDR_PC_SETS", "is_cohort", "cohort_inputs",
+           "cohort_truth", "on_cohort", "pedigree_base", "rdr_matrices", "rdr_pcs",
+           "ldsc_on_cohort", "prscs_on_cohort"]
 
 COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
+
+#: ``pc_set=`` of the RDR fit, the default first (decision D-0083; module docstring).
+RDR_PC_SETS = ("both", "parental", "proband")
+
+#: Rows of parental sums projected at a time (``falconer.rdr.parental_pcs``).
+_PROJECT_ROWS = 1024
 
 #: Generations of ancestry the pedigree matrix traces by default: kinship >= 1/64 (second
 #: cousins, whose closest common ancestors are great-grandparents) is captured.
@@ -158,6 +184,63 @@ def rdr_matrices(cohort, imputed=None, min_theta_perp: float | None = RDR_MIN_TH
         return used, rdr, msgs
     used, rdr = cohort.rdr_grms(imputed=imputed, min_theta_perp=min_theta_perp)
     return used, rdr, [imputed.diagnostics["rdr_filter"]["message"]]
+
+
+def rdr_pc_set(pc_set: str | None, fit_rdr: bool) -> str:
+    """``pc_set`` checked against the fit: None is the default (``"both"``); a value is used
+    with the RDR fit alone (``components="rdr"``, or one ``rdr`` record)."""
+    if pc_set is None:
+        return RDR_PC_SETS[0]
+    if not fit_rdr:
+        raise ValueError("pc_set= is used with the RDR fit (components='rdr' alone)")
+    if pc_set not in RDR_PC_SETS:
+        raise ValueError(f"pc_set must be one of {RDR_PC_SETS}, got {pc_set!r}")
+    return pc_set
+
+
+def rdr_pcs(used, k: int, pc_set: str = "both", imputed=None):
+    """``(pcs, direct_pcs)`` of the RDR fit (``falconer.rdr.fit``) on the members ``used`` (the
+    cohort `rdr_matrices` returns): the leading ``k`` PCs by ``pc_set`` (module docstring).
+
+    One Falconer PCA of ``used`` over the sites of the RDR matrices (`cohort.pca.falconer_pca`,
+    the same PCA as ``used.pca(k)`` with true parents) gives the probands' scores; the parental
+    PCs are ``falconer.rdr.parental_pcs`` of the true parents' genotype sums (``imputed=None``,
+    every member used has both) or of ``imputed.g_par`` (a `ParentalImputation` whose members
+    include ``used``), in blocks of rows. No PC arithmetic of its own."""
+    from ..cohort.pca import falconer_pca
+    from ._falconer import falconer
+
+    if pc_set not in RDR_PC_SETS:
+        raise ValueError(f"pc_set must be one of {RDR_PC_SETS}, got {pc_set!r}")
+    sites = None if imputed is None else imputed.sites
+    pca = falconer_pca(used.view(sites), int(k))
+    C = pca.scores
+    if pc_set == "proband":
+        return C, None
+    fr = falconer("rdr")
+    P = np.empty_like(C)
+    if imputed is None:
+        from ..cohort.genotypes import GenotypeView
+
+        kept, mo, fa = used.with_parents()
+        if kept.n != used.n:
+            raise ValueError("parental PCs need both parents' genotypes for every member used")
+        store = used.pop.genome
+        for lo in range(0, used.n, _PROJECT_ROWS):
+            hi = min(used.n, lo + _PROJECT_ROWS)
+            S = (GenotypeView(store, mo[lo:hi]).dosages().astype(np.float64)
+                 + GenotypeView(store, fa[lo:hi]).dosages())
+            P[lo:hi] = fr.parental_pcs(pca, S)
+    else:
+        pos = np.full(used.pop.individuals.n, -1, dtype=np.int64)
+        pos[np.asarray(imputed.individuals)] = np.arange(len(imputed.individuals))
+        rows = pos[used.idx]
+        if (rows < 0).any():
+            raise ValueError("the imputation does not cover every member used")
+        for lo in range(0, used.n, _PROJECT_ROWS):
+            hi = min(used.n, lo + _PROJECT_ROWS)
+            P[lo:hi] = fr.parental_pcs(pca, imputed.g_par[rows[lo:hi]])
+    return (P, C) if pc_set == "both" else (P, None)
 
 
 def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
@@ -287,7 +370,8 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
 def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs: int = 0,
               depth: int = DEFAULT_DEPTH, partition=None, partition_options=None,
               partition_freq: str = "current", pass_counts: bool = False, imputed=None,
-              min_theta_perp: float | None = RDR_MIN_THETA_PERP, **kwargs):
+              min_theta_perp: float | None = RDR_MIN_THETA_PERP, pc_set: str | None = None,
+              **kwargs):
     """``fn(y, grms, ...)`` on a cohort's phenotype and relationship matrices (``greml``,
     ``he``), with the truth attached (module docstring)."""
     import time
@@ -295,12 +379,15 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
     t0 = time.time()
     comps = _components(("snp",) if components is None else components)
     fit_rdr = comps == ("rdr",)
+    pc_set = rdr_pc_set(pc_set, fit_rdr)
     # the RDR fit takes the PCs apart from the other covariates (their variance goes to the
-    # non-direct total), so they are computed here, on the members used
+    # totals), so they are computed here, on the members used
     used, y, grms, X, comps, messages, part = cohort_inputs(
         cohort, trait, comps, covariates, 0 if fit_rdr else pcs, depth, partition,
         partition_options, imputed, min_theta_perp)
-    P = used.pca(int(pcs)).scores if fit_rdr and pcs else None
+    P = D = None
+    if fit_rdr and pcs:
+        P, D = rdr_pcs(used, int(pcs), pc_set, imputed)
     t_build = time.time() - t0
     if truth is None:
         truth = cohort_truth(used, trait, comps, [g.label for g in grms], part,
@@ -313,7 +400,8 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
         from .rdr import RDR_METHODS, rdr
 
         method = {v: k for k, v in RDR_METHODS.items()}[fn.__name__]
-        res = rdr(y, grms, method=method, pcs=P, covariates=X, truth=truth, **kwargs)
+        res = rdr(y, grms, method=method, pcs=P, direct_pcs=D, covariates=X, truth=truth,
+                  **kwargs)
     else:
         res = fn(y, grms, covariates=X, truth=truth, **kwargs)
     res.messages[:0] = messages
@@ -326,6 +414,8 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
         res.diagnostics["rdr"] = ({"parents": "true"} if imputed is None else
                                   {"parents": imputed.method,
                                    **imputed.diagnostics["rdr_filter"]})
+        if fit_rdr and pcs:
+            res.diagnostics["rdr"]["pc_set"] = pc_set
     return res
 
 
