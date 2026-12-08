@@ -125,6 +125,10 @@ class GenomeMap:
     pos_cm: np.ndarray       # (M,) float64, non-decreasing within a chromosome, from its start
     chrom_cm: np.ndarray     # (C,) float64, map length of each chromosome (>= its last pos_cm)
     unlinked: bool = False   # True: every site assorts independently (free recombination)
+    # optional sex-specific maps (section 4.2.1); None by default
+    pos_cm_female, pos_cm_male: np.ndarray | None        # (M,) float64
+    chrom_cm_female, chrom_cm_male: np.ndarray | None    # (C,) float64
+    sex_ratio_fm: float | None                           # proportional shortcut
 
     n_sites, n_chrom                      # properties
     morgans: float                        # total map length (0.0 when unlinked)
@@ -140,8 +144,22 @@ class GenomeMap:
     def human_like(cls, n_sites, n_chrom=22) -> "GenomeMap"     # chromosome lengths in the human
                                                                # proportions, ~35.6 Morgans total
     @classmethod
-    def from_arrays(cls, chrom, pos_bp, pos_cm, chrom_cm=None) -> "GenomeMap"
+    def from_arrays(cls, chrom, pos_bp, pos_cm, chrom_cm=None, *, pos_cm_female=None,
+                    pos_cm_male=None, chrom_cm_female=None, chrom_cm_male=None,
+                    sex_ratio_fm=None) -> "GenomeMap"
+    @classmethod
+    def from_genetic_maps(cls, average=None, female=None, male=None, *, n_sites=None,
+                          sites=None) -> "GenomeMap"   # published maps as (pos_bp, cM) knots
     def subset(self, sites) -> "GenomeMap"      # same tick axis, fewer sites
+
+    sex_specific: bool                          # sex-specific maps present
+    def with_sex_ratio(self, ratio_fm=1.6) -> "GenomeMap"
+    def with_sex_maps(self, pos_cm_female, pos_cm_male, chrom_cm_female=None,
+                      chrom_cm_male=None) -> "GenomeMap"
+    def sex_averaged(self) -> "GenomeMap"
+    def sex_map(self, sex) -> tuple[np.ndarray, np.ndarray]   # (pos_cm, chrom_cm) of "female"/"male"
+    def sex_morgans(self, sex) -> float
+    def to_sex_cm(self, sex, chrom, pos_cm) -> np.ndarray     # sex-averaged -> sex-specific cM
 ```
 
 **The tick axis.** All chromosomes are laid end to end on one integer axis of type `uint32`.
@@ -151,6 +169,34 @@ one tick is about a base pair for a human-sized map. Chromosome `c` occupies
 `round(pos_cm / 100 * ticks_per_morgan)`, clipped inside the chromosome. A crossover *at* tick `x`
 means the gamete switches strand for all positions `>= x`. Integer positions make every comparison
 exact and halve the storage of a float64 axis. For an unlinked map the tick axis is unused.
+
+#### 4.2.1 Sex-specific maps
+
+Female meioses recombine about 1.6 times as much as male ones genome-wide (Kong et al. 2010;
+Bherer et al. 2017), and the female-to-male ratio varies along the genome (male crossovers
+concentrate near telomeres). A map may therefore carry a female and a male map besides the
+sex-averaged one. Without them (the default) nothing changes: every meiosis uses `pos_cm`, with
+the same random numbers as before, bit for bit.
+
+- **Which map.** A mother's meioses use the female map and a father's the male map. Mothers are
+  female and fathers male in the individual table (section 4.7), so every meiosis, of sampled,
+  unsampled and latent pedigree members alike, uses its parent's sex's map.
+- **The shared axis.** `pos_cm`/`chrom_cm` stay the sex-averaged map and alone define the tick
+  axis. Mosaics, IBD segments, `relatedness` outputs and every tick-to-cM conversion are
+  therefore in sex-averaged cM, as real IBD callers report them. The sex-averaged map should be
+  the mean of the two (true of `sex_ratio_fm` and of published maps); this is not enforced.
+- **Forms.** Per-site arrays `pos_cm_female`/`pos_cm_male` (any ratio along the genome) with
+  chromosome lengths `chrom_cm_female`/`chrom_cm_male` (by default the last site's position plus
+  the sex-averaged tail scaled by the local ratio), or `sex_ratio_fm = r`: female positions
+  `pos_cm * 2r/(1+r)`, male `pos_cm * 2/(1+r)`, one ratio everywhere.
+- **Real maps.** `io.load_genetic_maps(directory, n_sites=...)` reads per-chromosome files of
+  `pos` and `cM` columns, by default Bherer et al. (2017)'s `{female,male,sexavg}_chr{c}.txt`
+  (on O2 under `/n/groups/price/nuno/resources/gmap/Bherer2017_b37`), through
+  `GenomeMap.from_genetic_maps`: sites evenly spaced in bp, each sex's cM interpolated linearly in
+  bp. HapMap II's sex-averaged files load with the same function.
+- **Persistence.** `to_dict` (and the study's `GenomeSpec`) writes `sex_ratio_fm` or the four
+  arrays only when present, so maps, specs and study digests without them are unchanged; saved
+  populations keep them (`map.npz`).
 
 ### 4.3 Founder haplotypes (`genome/founders.py`)
 
@@ -183,11 +229,24 @@ class Transmission:
 def draw_transmission(map: GenomeMap, n_gametes: int, rng) -> Transmission
 ```
 
-Model: on each chromosome the number of crossovers is Poisson with mean equal to its length in
-Morgans, positions uniform on the chromosome's ticks (no interference; sex-averaged map). At every
-chromosome boundary except the first the strand switches with probability 1/2 (independent
-assortment), recorded as a switch at the boundary tick. Coincident switches cancel in pairs, so the
-stored list is strictly increasing. `start` is Bernoulli(1/2).
+Model (Haldane): on each chromosome the number of crossovers is Poisson with mean equal to its
+length in Morgans, positions uniform on the chromosome's ticks, independent of each other: there
+is **no crossover interference**, on any map. (If interference is ever added, it must sit behind
+a flag that turns it off and keeps these draws.) At every chromosome boundary except the first
+the strand switches with probability 1/2 (independent assortment), recorded as a switch at the
+boundary tick. Coincident switches cancel in pairs, so the stored list is strictly increasing.
+`start` is Bernoulli(1/2).
+
+On a sex-specific map (section 4.2.1) the same model runs on the transmitting parent's map:
+`draw_transmission(map, n, rng, parent_sex=None)` gives gamete `q` the female map when
+`parent_sex[q] == 0` and the male map when it is 1, by default alternating female, male (the
+record layout below). Its counts are Poisson with the sex-specific chromosome lengths; each
+crossover's uniform is its fraction of the sex-specific chromosome length, moved onto the
+sex-averaged axis by the piecewise-linear correspondence of the two maps at the sites and the
+chromosome ends. So between adjacent sites the crossover probability is exactly the
+sex-specific map's. The random-number calls and their order are those of the default draw; for
+`sex_ratio_fm` the move is the identity and is skipped, and `sex_ratio_fm = 1` reproduces the
+default draws exactly.
 
 For an unlinked map the record is instead a packed bit matrix:
 
@@ -243,6 +302,11 @@ class GenomeStore(ABC):
     def iter_genotypes(self, individuals, block_size=4096)         # yields (slice, (n, w) uint8)
     def allele_freq(self, individuals) -> np.ndarray               # (M,) float64
     def untransmitted(self, individuals, parent: str, sites=None) -> np.ndarray
+    # per-meiosis truth (any non-founder, sampled or not):
+    def meioses(self, individuals) -> Transmission | UnlinkedTransmission   # rows 2i maternal, 2i+1 paternal
+    def transmitted_strands(self, individuals, sites=None) -> np.ndarray     # (n, 2, m) uint8: parent's hap 0/1 passed on
+    def crossovers(self, individuals) -> dict   # individual, parent (0 mother, 1 father), chrom,
+                                                # tick, pos_cm (sex-averaged), pos_cm_parent (parent's map)
         # (n, m) uint8: the allele of the parent ('mother'|'father') that was NOT passed on
     def retain(self, generations) -> None                          # drop what a backend can drop
     def has_genotypes(self, individuals) -> bool
