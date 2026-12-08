@@ -216,3 +216,25 @@ def test_couple_term_posthoc_forward():
     st = age_gap_stats(pop, by.year)
     assert st["sibling_sd"] == pytest.approx(4.95, rel=0.02)
     assert st["parent_sd"] == pytest.approx(6.1, rel=0.02)
+
+
+@pytest.mark.parametrize("model", [
+    FORWARD,
+    BirthYearModel.realistic_couples(),
+    BirthYearModel(method="forward", noise="t", max_redraws=5),
+    BirthYearModel(method="forward", min_parent_age=None),
+    BirthYearModel(method="forward", max_mother_age=None, min_parent_age=20.0),
+], ids=["default", "couples", "t-noise", "no-min-age", "no-max-age"])
+def test_run_draw_matches_the_reference_bit_for_bit(model, monkeypatch):
+    """The calibration loop of `_run_generation` (hoisted invariants, cached redraw noise)
+    reproduces the straightforward version exactly: same years, same diagnostics."""
+    import popstatgensim.population.ages as ages
+    from helpers.ages_reference import run_generation_reference
+
+    fast = _run(n=800, generations=3, seed=11, birth_years=model)
+    monkeypatch.setattr(ages, "_run_generation", run_generation_reference)
+    ref = _run(n=800, generations=3, seed=11, birth_years=model)
+    np.testing.assert_array_equal(np.asarray(fast.individuals.attrs["birth_year"]),
+                                  np.asarray(ref.individuals.attrs["birth_year"]))
+    assert [e["birth_years"] for e in fast.log[1:]] == [e["birth_years"] for e in ref.log[1:]]
+    assert sum(e["birth_years"]["redraw_rounds"] for e in fast.log[1:]) > 0   # redraws exercised
