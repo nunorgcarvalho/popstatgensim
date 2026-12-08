@@ -81,9 +81,11 @@ RELATIONS = ("parents", "children", "parent_offspring", "full_siblings", "mates"
              "half_siblings", "maternal_half_siblings", "paternal_half_siblings")
 #: Further relations, counted through the pairs of `population.relations` (both roles of an
 #: ordered relation count: ``avuncular`` counts a person's nieces and nephews and their aunts and
-#: uncles), and ``degree_<d>``: everyone within degree d (pedigree kinship at least ``2^-(d+1)``,
-#: so ``degree_1`` is parents, children and full siblings and ``degree_2`` adds grandparents,
-#: grandchildren, half siblings, aunts, uncles, nieces and nephews), see `degree_of`.
+#: uncles), and ``degree_<d>``: everyone within degree d (pedigree kinship at least ``2^-(d+1)``
+#: through common ancestors within d + 1 generations of the younger of the two, see
+#: `Pedigree.kinship_within`; so ``degree_1`` is parents, children and full siblings and
+#: ``degree_2`` adds grandparents, grandchildren, half siblings, aunts, uncles, nieces and
+#: nephews), see `degree_of`.
 PAIR_RELATIONS = ("grandparent_grandchild", "avuncular", "half_avuncular", "first_cousins",
                   "half_first_cousins", "first_cousins_once_removed", "second_cousins",
                   "step_siblings", "parents_of_mates")
