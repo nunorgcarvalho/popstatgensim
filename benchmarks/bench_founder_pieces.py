@@ -116,7 +116,8 @@ def main() -> None:
         t_dense = time.perf_counter() - t
         ok = True
         for c in range(0, r, 4096):
-            ok &= np.array_equal(got[c:c + 4096], f.haplotypes.block(0, args.sites, rows[c:c + 4096]))
+            ref = f.haplotypes.block(0, args.sites, rows[c:c + 4096])
+            ok &= np.array_equal(got[c:c + 4096], ref)
         del got
         _report("dense", t_dense, cohort_haps=r, pieces=r * nb, identical=bool(ok))
 

@@ -71,6 +71,8 @@ JUMP_STEP = 0x9E3779B97F4A7C15F39CC0605CEDC835
 _MASK64 = (1 << 64) - 1
 _MASK128 = (1 << 128) - 1
 
+# Compiled code spells its uint64 constants as ``np.uint64(...)`` calls: numpy scalar globals
+# are frozen as int64 literals, and mixing int64 with uint64 gives float64 in Numba.
 
 
 # ---------------------------------------------------------------------------------------------
@@ -162,11 +164,12 @@ def _dxsm(hi, lo):
 @njit(cache=True, inline="always")
 def _next(sh, sl, ih, il, dxsm):
     """One ``random_raw`` draw: (output, new state hi, new state lo)."""
-    if dxsm:
+    mh, ml = _mult(dxsm)
+    if dxsm:                                     # output of the old state, then step
         out = _dxsm(sh, sl)
-        sh, sl = _muladd128(sh, sl, np.uint64(0), np.uint64(0xDA942042E4DD58B5), ih, il)
+        sh, sl = _muladd128(sh, sl, mh, ml, ih, il)
         return out, sh, sl
-    sh, sl = _muladd128(sh, sl, np.uint64(0x2360ED051FC65DA4), np.uint64(0x4385DF649FCCF645), ih, il)
+    sh, sl = _muladd128(sh, sl, mh, ml, ih, il)  # step, then output of the new state
     return _xsl_rr(sh, sl), sh, sl
 
 
