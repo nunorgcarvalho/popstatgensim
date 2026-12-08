@@ -78,6 +78,7 @@ def he(
     depth: int = 3,
     imputed: Any = None,
     min_theta_perp: float | None = RDR_MIN_THETA_PERP,
+    pc_set: str | None = None,
 ) -> EstimateResult:
     """Haseman-Elston regression of one phenotype on one or several GRMs, by
     :func:`falconer.he.fit`.
@@ -88,7 +89,7 @@ def he(
     ``components="rdr"``, ``imputed=`` (a `ParentalImputation` of the cohort) fits RDR on imputed
     parental sums, leaving out the members with ``theta_perp < min_theta_perp`` (default 0.02;
     None keeps everyone); ``components="rdr"`` alone fits through ``falconer.rdr.fit``
-    (``method="he"``); see `greml`.
+    (``method="he"``), with ``pc_set`` choosing its PCs (default ``"both"``); see `greml`.
 
     Parameters
     ----------
@@ -136,11 +137,11 @@ def he(
         return on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
                          depth=depth, diagonal=diagonal, se=se, n_blocks=n_blocks, groups=groups,
                          chunk_rows=chunk_rows, n_threads=n_threads, imputed=imputed,
-                         min_theta_perp=min_theta_perp)
+                         min_theta_perp=min_theta_perp, pc_set=pc_set)
     if (components is not None or pcs or depth != DEFAULT_DEPTH or imputed is not None
-            or min_theta_perp != RDR_MIN_THETA_PERP):
-        raise TypeError("components=, pcs=, depth=, imputed= and min_theta_perp= are used with "
-                        "he(cohort, trait, ...)")
+            or min_theta_perp != RDR_MIN_THETA_PERP or pc_set is not None):
+        raise TypeError("components=, pcs=, depth=, imputed=, min_theta_perp= and pc_set= are "
+                        "used with he(cohort, trait, ...)")
     check_he_options(se, groups)
     fh = falconer("he")
     mats, labels, _ = grm_inputs(grms, names)

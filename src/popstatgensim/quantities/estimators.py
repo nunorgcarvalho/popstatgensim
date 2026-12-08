@@ -57,7 +57,11 @@ record holds. The same code path as ``estimators.greml(cohort, trait, components
 imputed=...)``, so a simulated study runs RDR as a real-data analysis would. ``estimator.greml``
 and ``estimator.he`` on one ``rdr`` record alone fit through ``falconer.rdr.fit``
 (`estimators.rdr`, with ``pcs`` passed apart from the other covariates), so their rows include
-``v_direct`` and ``v_nondirect`` (and, with ``pcs``, ``pc_var``).
+``v_direct`` and ``v_nondirect`` and, with ``pcs``, the PC parts. ``pc_set`` (``"both"``, the
+default, ``"parental"`` or ``"proband"``) chooses the PCs as ``greml(cohort, trait,
+components="rdr", pc_set=...)`` does (`estimators._cohort`): the parental PCs come from the
+record's true parents, or from its imputation (kept by the store with the record, and imputed
+again if the record was given to the store from elsewhere).
 
 Truth. For ``greml`` and ``he`` the truth is that of `estimators._cohort.cohort_truth`; for
 ``ldsc_h2`` it is the heritability ``Var(g) / Var(y)`` of the summary statistics' trait among the
@@ -188,6 +192,7 @@ class RecordStore:
                 raise ValueError(f"records[{k!r}].on.cohort names {c!r}, which is not a cohort; "
                                  f"cohorts: {sorted(self.cohorts)}")
         self._built: dict[str, Any] = {}
+        self._imputed: dict[str, Any] = {}
         self.n_built: Counter = Counter()
 
     def spec(self, ref) -> tuple[str | None, dict]:
@@ -219,9 +224,28 @@ class RecordStore:
         if key not in self._built:
             _, spec = self.spec(ref)
             ids = self._individuals(spec, np.asarray(default_ids, dtype=np.int64))
-            self._built[key] = _BUILDERS[spec["kind"]](self.pop.cohort(idx=ids), dict(spec["args"]))
+            args = dict(spec["args"])
+            if _is_imputed_rdr(spec):
+                self._built[key] = _build_grm(self.pop.cohort(idx=ids), args,
+                                              self.imputation(ref, default_ids))
+            else:
+                self._built[key] = _BUILDERS[spec["kind"]](self.pop.cohort(idx=ids), args)
             self.n_built[spec["kind"]] += 1
         return self._built[key]
+
+    def imputation(self, ref, default_ids):
+        """The `ParentalImputation` an ``rdr`` GRM record with ``imputed`` is built from (on the
+        record's cohort, before the information rule), or None for any other record. Kept with
+        the record; made again (``Cohort.impute_parental``) for a record given by `put`."""
+        _, spec = self.spec(ref)
+        if not _is_imputed_rdr(spec):
+            return None
+        key = self.digest(ref, default_ids)
+        if key not in self._imputed:
+            ids = self._individuals(spec, np.asarray(default_ids, dtype=np.int64))
+            method, opts = _imputed_spec(spec["args"]["imputed"])
+            self._imputed[key] = self.pop.cohort(idx=ids).impute_parental(method, **opts)
+        return self._imputed[key]
 
     def put(self, ref, default_ids, record) -> None:
         """Give the store a record built elsewhere (for example loaded from a simmgr artifact),
@@ -247,7 +271,14 @@ class RecordStore:
 
 # -- builders ----------------------------------------------------------------------------------
 
-def _build_grm(cohort, a: dict):
+def _is_imputed_rdr(spec: dict) -> bool:
+    return (spec["kind"] == "grm" and spec["args"].get("component", "snp") == "rdr"
+            and "imputed" in spec["args"])
+
+
+def _build_grm(cohort, a: dict, imputed=None):
+    """A GRM record; an ``rdr`` record with ``imputed`` is built from ``imputed`` when given (the
+    store's own imputation), else from a fresh one."""
     from ..cohort.grm import grm
     from ..cohort.records import GRM
 
@@ -271,10 +302,11 @@ def _build_grm(cohort, a: dict):
     from ..estimators._cohort import rdr_matrices
     from ..cohort.impute import RDR_MIN_THETA_PERP
 
-    imputed = None
-    if "imputed" in a:
+    if "imputed" in a and imputed is None:
         method, opts = _imputed_spec(a["imputed"])
         imputed = cohort.impute_parental(method, **opts)
+    elif "imputed" not in a:
+        imputed = None
     _, mats, _ = rdr_matrices(cohort, imputed, a.get("min_theta_perp", RDR_MIN_THETA_PERP))
     return mats
 
@@ -333,6 +365,7 @@ class _Used:
     def __init__(self, ctx) -> None:
         self.ctx, self.store, self.used = ctx, record_store(ctx), {}
         self.partition = None
+        self.refs: list = []
 
     def get(self, arg: str, ref):
         name, _ = self.store.spec(ref)
@@ -350,6 +383,7 @@ class _Used:
             if spec["kind"] not in ("grm", "grm_partition"):
                 raise ValueError(f"grms takes grm records; {ref!r} is a {spec['kind']} record")
             rec = self.get("grms", ref)
+            self.refs.append(ref)
             if spec["kind"] == "grm_partition":
                 if len(refs) > 1:
                     raise ValueError("a grm_partition record stands alone: enrichment needs GRMs "
@@ -371,8 +405,8 @@ class _Used:
 
 # -- estimators --------------------------------------------------------------------------------
 
-def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth):
-    from ..estimators._cohort import cohort_truth
+def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth, pc_set=None):
+    from ..estimators._cohort import cohort_truth, rdr_pc_set, rdr_pcs
 
     if trait is None:
         raise ValueError("an estimator needs trait=<name>")
@@ -389,10 +423,15 @@ def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth):
     if np.isnan(y).any():
         raise MissingDataError(f"{trait!r} is undefined for {int(np.isnan(y).sum())} members")
     # the RDR fit (one rdr record alone) takes the PCs apart from the other covariates: their
-    # variance goes to the non-direct total (`estimators.rdr`)
+    # variance goes to the totals (`estimators.rdr`), by pc_set (`estimators._cohort`)
     fit_rdr = comps == ["rdr"]
+    pc_set = rdr_pc_set(pc_set, fit_rdr)
     X = coh.design(covariates, pcs=0 if fit_rdr else int(pcs))
-    P = coh.pca(int(pcs)).scores if fit_rdr and pcs else None
+    P = None
+    if fit_rdr and pcs:
+        imputed = (None if pc_set == "proband" else
+                   used.store.imputation(used.refs[0], ctx.ids))
+        P = rdr_pcs(coh, int(pcs), pc_set, imputed)
     labels = [g.label for g in mats]
     if truth is None:
         truth = cohort_truth(coh, trait, tuple(dict.fromkeys(comps)), labels, used.partition)
@@ -403,47 +442,58 @@ def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth):
 
 def _fit(method, fn, y, mats, X, truth, fit_rdr, P, options):
     """``fn`` (`estimators.greml` or `estimators.he`), or for an rdr record the RDR fit
-    (`estimators.rdr`, the path of ``greml(cohort, trait, components="rdr")``)."""
+    (`estimators.rdr`, the path of ``greml(cohort, trait, components="rdr")``); ``P`` is
+    ``(pcs, direct_pcs)`` or None."""
     if fit_rdr:
         from ..estimators.rdr import rdr
 
-        return rdr(y, mats, method=method, pcs=P, covariates=X, truth=truth, **options)
+        pcs, direct = (None, None) if P is None else P
+        return rdr(y, mats, method=method, pcs=pcs, direct_pcs=direct, covariates=X,
+                   truth=truth, **options)
     return fn(y, mats, covariates=X, truth=truth, **options)
 
 
-def _finish(res, used: _Used, **diag):
+def _finish(res, used: _Used, pc_set=None, **diag):
     res.diagnostics.update(diag)
+    if res.diagnostics.get("rdr_fit", {}).get("n_pcs"):
+        from ..estimators._cohort import rdr_pc_set
+
+        res.diagnostics["rdr"] = {"pc_set": rdr_pc_set(pc_set, True)}
     res.diagnostics["records"] = used.used
     return res
 
 
 @quantity("estimator.greml", needs=("values", "genotypes"), cost="heavy", rows=True,
           records=("grms",))
-def greml(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, **options):
+def greml(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, pc_set=None,
+          **options):
     """REML variance components of the GRM records ``grms`` for ``trait`` (`estimators.greml`);
-    other options go to it (``solver``, ``max_iter``, ...)."""
+    other options go to it (``solver``, ``max_iter``, ...). ``pc_set`` chooses the PCs of the
+    RDR fit on one ``rdr`` record (module docstring)."""
     from ..estimators import greml as fit
 
     used = _Used(ctx)
     coh, y, mats, X, truth, fit_rdr, P = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
-                                                         truth)
+                                                         truth, pc_set)
     if used.partition is not None:
         options.setdefault("snp_counts", "n_sites")
     res = _fit("reml", fit, y, mats, X, truth, fit_rdr, P, options)
-    return _finish(res, used, trait=trait, n_cohort=int(coh.n))
+    return _finish(res, used, pc_set, trait=trait, n_cohort=int(coh.n))
 
 
 @quantity("estimator.he", needs=("values", "genotypes"), cost="heavy", rows=True,
           records=("grms",))
-def he(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, **options):
-    """Haseman-Elston regression on the GRM records ``grms`` for ``trait`` (`estimators.he`)."""
+def he(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, pc_set=None,
+       **options):
+    """Haseman-Elston regression on the GRM records ``grms`` for ``trait`` (`estimators.he`);
+    ``pc_set`` as for ``estimator.greml``."""
     from ..estimators import he as fit
 
     used = _Used(ctx)
     coh, y, mats, X, truth, fit_rdr, P = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
-                                                         truth)
+                                                         truth, pc_set)
     res = _fit("he", fit, y, mats, X, truth, fit_rdr, P, options)
-    return _finish(res, used, trait=trait, n_cohort=int(coh.n))
+    return _finish(res, used, pc_set, trait=trait, n_cohort=int(coh.n))
 
 
 def _h2_truth(ctx, trait, truth):

@@ -73,9 +73,10 @@ def test_cohort_form_runs_through_rdr_with_the_variance_components_unchanged(tri
 
 @pytest.mark.parametrize("fit", [greml, he])
 def test_pcs_are_passed_apart_and_their_variance_goes_to_the_nondirect_total(trios, fit):
+    """pc_set="proband": the probands' own PCs as pcs (the only set before pc_set existed)."""
     c, kept, mats = trios
     y = kept.phenotype("z")
-    res = fit(c, "z", components="rdr", pcs=2, covariates="sex")
+    res = fit(c, "z", components="rdr", pcs=2, covariates="sex", pc_set="proband")
     # the variance components are those of the fit with the PCs merged into the covariates
     old = fit(y, mats, covariates=kept.design("sex", pcs=2))
     for k, v in old.params.items():
@@ -89,6 +90,84 @@ def test_pcs_are_passed_apart_and_their_variance_goes_to_the_nondirect_total(tri
     assert res.estimate("v_direct") == pytest.approx(res.estimate("var[o]"))
     if fit is greml:
         assert {"beta[pc1]", "beta[pc2]", "beta[x1]"} <= set(res.params)
+    assert res.diagnostics["rdr"]["pc_set"] == "proband" and "pc_direct" not in res.params
+
+
+def _reference_pcs(kept, k):
+    """The PCs built by hand, as a real-data analysis would: Falconer's PCA of the probands and
+    falconer.rdr.parental_pcs of the true parental sums."""
+    import falconer.rdr
+
+    from popstatgensim.cohort.genotypes import GenotypeView
+    from popstatgensim.cohort.pca import falconer_pca
+
+    _, mo, fa = kept.with_parents()
+    store = kept.pop.genome
+    S = GenotypeView(store, mo).dosages().astype(float) + GenotypeView(store, fa).dosages()
+    pca = falconer_pca(kept.genotypes, k)
+    return falconer.rdr.parental_pcs(pca, S), pca.scores
+
+
+@pytest.mark.parametrize("fit,method", [(greml, "reml"), (he, "he")])
+def test_both_pc_sets_are_the_default(trios, fit, method):
+    """pcs=k alone fits the parents' PCs as pcs and the probands' as direct_pcs (D-0083)."""
+    c, kept, mats = trios
+    y = kept.phenotype("z")
+    P, C = _reference_pcs(kept, 2)
+    np.testing.assert_array_equal(C, kept.pca(2).scores)       # the same PCA as before
+    res = fit(c, "z", components="rdr", pcs=2, covariates="sex")
+    ref = rdr(y, mats, method=method, pcs=P, direct_pcs=C, covariates=kept.design("sex"))
+    _same(res.params, ref.params, rel=1e-8)
+    assert set(res.params) == set(ref.params)
+    assert {"pc_direct", "pc_parental", "pc_cross", "pc_total", "pc_var"} <= set(res.params)
+    assert res.estimate("v_direct") == pytest.approx(res.estimate("var[o]") + res.estimate("pc_direct"))
+    assert res.estimate("v_nondirect") == pytest.approx(
+        res.estimate("var[p]") + res.estimate("var[op]") + res.estimate("pc_var"))
+    assert res.diagnostics["rdr_fit"]["n_pcs"] == res.diagnostics["rdr_fit"]["n_direct_pcs"] == 2
+    assert res.diagnostics["rdr"] == {"parents": "true", "pc_set": "both"}
+    assert fit(c, "z", components="rdr", pcs=2, covariates="sex", pc_set="both").params == res.params
+    # the truth of the PC parts stays unfilled; v_direct's is the direct genetic variance
+    assert not any(k.startswith("pc_") for k in res.truth)
+    assert res.truth["v_direct"] == res.truth["var[o]"]
+    if fit is greml:
+        assert {"beta[pc1]", "beta[pc2]", "beta[dpc1]", "beta[dpc2]", "beta[x1]"} <= set(res.params)
+
+
+def test_parental_pcs_follow_the_probands_along_ancestry(trios):
+    """Between two demes a proband's PC1 is its mid-parent's plus a small segregation term."""
+    _, kept, _ = trios
+    P, C = _reference_pcs(kept, 2)
+    assert np.corrcoef(P[:, 0], C[:, 0])[0, 1] > 0.9
+
+
+@pytest.mark.parametrize("fit,method", [(greml, "reml"), (he, "he")])
+def test_parental_pc_set(trios, fit, method):
+    c, kept, mats = trios
+    y = kept.phenotype("z")
+    P, _ = _reference_pcs(kept, 3)
+    res = fit(c, "z", components="rdr", pcs=3, pc_set="parental")
+    _same(res.params, rdr(y, mats, method=method, pcs=P).params, rel=1e-8)
+    assert "pc_direct" not in res.params and res.diagnostics["rdr_fit"]["n_direct_pcs"] == 0
+    assert res.estimate("v_direct") == pytest.approx(res.estimate("var[o]"))
+    assert res.diagnostics["rdr"]["pc_set"] == "parental"
+
+
+def test_pc_set_goes_with_the_rdr_fit(trios):
+    c, kept, mats = trios
+    with pytest.raises(ValueError, match="pc_set must be one of"):
+        greml(c, "z", components="rdr", pcs=2, pc_set="probands")
+    with pytest.raises(ValueError, match="pc_set= is used with the RDR fit"):
+        he(c, "z", components="snp", pcs=2, pc_set="both")
+    with pytest.raises(ValueError, match="pc_set= is used with the RDR fit"):
+        greml(c, "z", components=("rdr", "snp"), pc_set="parental")
+    with pytest.raises(TypeError, match="pc_set"):
+        greml(kept.phenotype("z"), mats, pc_set="both")
+    with pytest.raises(TypeError, match="pc_set"):
+        he(kept.phenotype("z"), mats, pc_set="both")
+    # without PCs pc_set changes nothing
+    a = greml(c, "z", components="rdr", pc_set="parental")
+    _same(a.params, greml(c, "z", components="rdr").params, rel=0)
+    assert "pc_set" not in a.diagnostics["rdr"]
 
 
 def test_direct_pcs_report_the_split(trios):
@@ -125,3 +204,18 @@ def test_rdr_records_run_through_rdr(trios):
     for name in ("v_direct", "v_nondirect", "var[o]", "var[p]", "var[op]"):
         assert by_id[f"r:{name}"].value == pytest.approx(direct.estimate(name), rel=1e-8)
         assert by_id[f"r:{name}"].provenance["truth"] == pytest.approx(direct.truth[name])
+
+
+@pytest.mark.parametrize("pc_set", [None, "parental", "proband"])
+def test_rdr_records_take_pc_set(trios, pc_set):
+    c, _, _ = trios
+    args = {"trait": "z", "grms": [{"kind": "grm", "args": {"component": "rdr"}}], "pcs": 2}
+    if pc_set is not None:
+        args["pc_set"] = pc_set
+    rows = Q.evaluate(c.pop, c, [{"id": "r", "quantity": "estimator.he", "args": args}])
+    direct = he(c, "z", components="rdr", pcs=2, pc_set=pc_set)
+    by_id = {r.id: r for r in rows}
+    assert {f"r:{r.name}" for r in direct.table()} == set(by_id)
+    for row in direct.table():
+        assert by_id[f"r:{row.name}"].value == pytest.approx(row.estimate, rel=1e-8)
+    assert ("r:pc_direct" in by_id) == (pc_set is None)
