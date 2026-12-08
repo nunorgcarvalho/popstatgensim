@@ -225,3 +225,99 @@ def test_sideways_floats_are_floats():
     disp = wide["fig:wide"].display
     assert disp.env == "sidewaysfigure" and "Wide picture" in d.text_between(disp.pos, disp.end)
     assert wide["tab:wide"].display.env == "sidewaystable"
+
+
+# -- typed psgw markup ---------------------------------------------------------------------------
+
+TYPED = TexDoc.from_file(Path(__file__).parent / "fixtures" / "typed" / "typed.tex")
+
+
+def test_typed_and_starred_boxes_are_found():
+    got = [(b.id, b.kind, b.category, b.starred) for b in TYPED.boxes]
+    assert got == [("Additive-phenotype", "assumption", "S-eq", False),
+                   ("Additive-phenotype-restated", "assumption", "S-eq", True),
+                   ("Many-variants", "approximation", "P-meas", False)]
+    assert TYPED.box_by_id["Additive-phenotype"].name == "Additive phenotype"
+    assert TYPED.box_by_id["Many-variants"].statement == "The number of variants is large."
+
+
+def test_a_claim_inside_a_box_is_not_part_of_its_statement():
+    st = TYPED.box_by_id["Additive-phenotype"].statement
+    assert "claim" not in st and "domain" not in st and "i \\in S" not in st
+    assert TYPED.box_containing(TYPED.locate({"label": "eq:y"}).pos).id == "Additive-phenotype"
+
+
+def test_untyped_box_still_parses_with_optional_group_absent():
+    d = TexDoc.from_text("\\begin{assumption}{A}{Name}\nBody.\n\\end{assumption}\n")
+    assert [(b.id, b.category, b.starred) for b in d.boxes] == [("A", None, False)]
+
+
+def test_boxref_is_a_citation_beside_the_old_commands():
+    got = [(c.id, c.kind) for c in TYPED.citations]
+    assert got == [("Additive-phenotype", "assumption"), ("Many-variants", "approximation")]
+    assert [c.id for c in TexDoc.from_text("See \\boxref{Nowhere}.").citations] == ["Nowhere"]
+    assert TexDoc.from_text("See \\boxref{Nowhere}.").citations[0].kind == "box"
+    # a scope event is still found when the cited box uses \boxref
+    ev = TexDoc.from_text("\\boxref{Additive-phenotype} is revoked here. Other text.")
+    assert ev.scope_event_sentences()[0][2] == ["Additive-phenotype"]
+
+
+def test_hidden_blocks_are_blanked_and_printing_macros_unwrapped():
+    clean = TYPED.clean
+    assert len(clean) == len(TYPED.text)
+    assert "\\claim" not in clean and "\\revokes" not in clean and "\\via" not in clean
+    assert "R-mom" not in clean and "dependson" not in clean
+    assert "\\stmt" not in clean and "\\term" not in clean
+    assert "$\\V[y]=1$" in clean and "var-y" not in clean
+    assert squash_contains(clean, "Then variants and ours appear.")
+    assert TYPED.find_quote("R-mom") == [] and TYPED.find_quote("\\E[y] = 0") == []
+
+
+def test_a_hidden_block_between_sentences_does_not_hide_or_split_the_sentences():
+    q = TYPED.find_quote("The mean of $y$ is zero.")
+    assert len(q) == 1
+    assert len(TYPED.find_quote("Next the variance is $\\V[y]=1$.")) == 1
+
+
+def test_via_line_leaves_the_display_intact():
+    loc = TYPED.locate({"label": "eq:a"})
+    assert "a &= b" in loc.text and "via" not in loc.text
+
+
+def _fake_items():
+    return {"schema_version": 1, "items": [{"id": "eq:y", "type": "display", "category": "S-eq"}],
+            "labels": [], "edges": [], "definitions": [], "categories": {}}
+
+
+def test_extractor_items_attach_and_are_looked_up():
+    d = TexDoc.from_text("x").attach_items(_fake_items())
+    assert d.item("eq:y")["category"] == "S-eq" and d.item("nope") is None
+    with pytest.raises(Exception):
+        TexDoc.from_text("x").items
+    v2 = dict(_fake_items(), schema_version=2, categories={"S-eq": {"family": "structural", "label": "x"}})
+    assert TexDoc.from_text("x").attach_items(v2).items["categories"]["S-eq"]["family"] == "structural"
+    with pytest.raises(Exception):
+        TexDoc.from_text("x").attach_items({"schema_version": 3})
+
+
+def test_load_items_shells_out_to_the_extractor(tmp_path):
+    fake = tmp_path / "extract.py"
+    fake.write_text("import json,sys\nprint(json.dumps({'schema_version':1,'items':[{'id':'a'}],"
+                    "'labels':[],'edges':[],'definitions':[],'categories':{}}))\n")
+    d = TexDoc.from_text("x").load_items(script=str(fake))
+    assert d.item("a") == {"id": "a"}
+    with pytest.raises(Exception):
+        TexDoc.from_text("x").load_items(script=str(tmp_path / "missing.py"))
+    bad = tmp_path / "bad.py"
+    bad.write_text("import sys\nsys.exit(2)\n")
+    with pytest.raises(Exception):
+        TexDoc.from_text("x").load_items(script=str(bad))
+
+
+@pytest.mark.skipif(not __import__("os").environ.get("PSGW_EXTRACT_ITEMS")
+                    or not __import__("os").environ.get("PSGW_CONFIG"),
+                    reason="needs PSGW_EXTRACT_ITEMS and PSGW_CONFIG (copies of psgw's extractor and config.sty)")
+def test_real_extractor_on_the_typed_fixture():
+    d = TexDoc.from_file(Path(__file__).parent / "fixtures" / "typed" / "typed.tex").load_items()
+    assert d.item("Additive-phenotype")["category"] == "S-eq"
+    assert {"Additive-phenotype", "eq:y", "Many-variants"} <= {i["id"] for i in d.items["items"]}
