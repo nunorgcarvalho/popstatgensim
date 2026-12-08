@@ -25,6 +25,12 @@ Built-in methods (the alpha's ``Population.impute_Gpar``):
   does not impute (no known parent, or not covered) are NaN rows, so ``error["coverage"]`` is
   below 1 and cannot flatter the method. ``"falconer:uaf_pop"`` equals ``"freq"`` on the members
   that have a known parent. The Falconer result is ``ParentalImputation.detail``.
+- ``"truth"``: the true ``x_mother + x_father`` of the members whose two parents have genotypes
+  (`Cohort.with_parents`), NaN rows for the others: the truth plug-in of stage 5 (imputed
+  parents) of the shared stages, so any analysis that takes an imputation can run on the true
+  parents through the same code. It reports ``theta_perp = 1`` (`TRUTH_THETA_PERP`; the
+  per-parent ``Omega~ = I - J/4``, `TRUTH_OMEGA`, with no posterior variance) and scores zero
+  error.
 - a callable ``fn(cohort, sites) -> (n, m) array`` (or a dict with ``"g_par"`` and optional
   ``"diagnostics"`` and ``"theta_perp"``), so an external imputer (``glaive``) plugs in and gets
   the same scoring.
@@ -46,6 +52,7 @@ the count by method goes to the log and to ``diagnostics["rdr_filter"]``. Each i
 - ``"freq"`` and ``"pcs"``: ``theta_perp = 0`` for every member (``x_o`` plus a mean says
   nothing the genotype does not), so the rule leaves all of them out;
 - ``"sibs"``: 0 for a member without a sibling (``2 x_o``), unknown (NaN) for the rest;
+- ``"truth"``: 1 for every member it covers;
 - a callable: unknown unless it returns ``"theta_perp"``.
 
 A member with no ``theta_perp`` is kept, as in Falconer (D-0068).
@@ -60,13 +67,22 @@ from typing import Callable
 
 import numpy as np
 
-__all__ = ["ParentalImputation", "RDR_MIN_THETA_PERP", "impute_parental", "matrix_error"]
+__all__ = ["ParentalImputation", "RDR_MIN_THETA_PERP", "TRUTH_OMEGA", "TRUTH_THETA_PERP",
+           "impute_parental", "matrix_error"]
 
 _FALCONER = "falconer:"
 
 #: Default ``min_theta_perp`` of the RDR information rule (D-0065, D-0068); the same number as
 #: ``falconer.fam_impute.RDR_MIN_THETA_PERP`` (a test keeps the two equal).
 RDR_MIN_THETA_PERP = 0.02
+
+#: ``theta_perp`` of a member imputed by its true parents (the stage-5 truth plug-in): a trio,
+#: whose imputation is exact (``neff_design.md`` section 1; decision D-0084).
+TRUTH_THETA_PERP = 1.0
+
+#: Per-parent ``Omega~ = (I - J/4) - pcov`` of the truth plug-in (``pcov = 0``), father and
+#: mother; Falconer's ``fam_impute.neff.OMEGA["trio"]`` (a test keeps the two equal).
+TRUTH_OMEGA = ((0.75, -0.25), (-0.25, 0.75))
 
 
 @dataclass(eq=False)
@@ -325,7 +341,7 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
     Parameters
     ----------
     cohort : Cohort
-    method : {"sibs", "freq", "pcs"}, ``"falconer:<key>"`` or callable
+    method : {"sibs", "freq", "pcs", "truth"}, ``"falconer:<key>"`` or callable
         See the module docstring. A callable is called as ``method(cohort, sites)`` with
         ``sites`` the global site indices and must return an ``(n, m)`` array (rows in cohort
         order) or a dict with ``"g_par"`` and optionally ``"diagnostics"``.
@@ -382,6 +398,12 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
                                      f"({cohort.n}), got shape {theta.shape}")
             res = res["g_par"]
         g_par = np.asarray(res, dtype=np.float64)
+    elif str(method).strip().lower() == "truth":
+        name = "truth"
+        g_par = _true_sums(cohort, sites_arr)
+        diag = {"theta_perp": TRUTH_THETA_PERP, "omega": [list(r) for r in TRUTH_OMEGA]}
+        theta = np.where(np.isfinite(g_par).any(axis=1), TRUTH_THETA_PERP, np.nan) \
+            if g_par.shape[1] else np.full(cohort.n, np.nan)
     else:
         name = str(method).strip().lower()
         x = view.dosages()
@@ -395,8 +417,8 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
             g_par, diag = _pcs(cohort, view, x.astype(np.float64), n_pcs, clip)
             theta = np.zeros(cohort.n)
         else:
-            raise ValueError(f"method must be 'sibs', 'freq', 'pcs', 'falconer:<key>' or a "
-                             f"callable, got {method!r}")
+            raise ValueError(f"method must be 'sibs', 'freq', 'pcs', 'truth', 'falconer:<key>' "
+                             f"or a callable, got {method!r}")
     if g_par.shape != (cohort.n, sites_arr.size):
         raise ValueError(f"the imputed matrix must have shape {(cohort.n, sites_arr.size)}, "
                          f"got {g_par.shape}")
@@ -412,12 +434,26 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
     if evaluate:
         kept, mo, fa = cohort.with_parents()
         if kept.n:
-            from .genotypes import GenotypeView
-
             pos = cohort._lookup()[kept.idx]
-            store = cohort.pop.genome
-            true = (GenotypeView(store, mo, sites_arr).dosages().astype(np.float64)
-                    + GenotypeView(store, fa, sites_arr).dosages())
-            out.error = matrix_error(true, out.g_par[pos])
+            out.error = matrix_error(_parent_sums(cohort, mo, fa, sites_arr), out.g_par[pos])
             out.n_evaluated = int(kept.n)
+    return out
+
+
+def _parent_sums(cohort, mo: np.ndarray, fa: np.ndarray, sites: np.ndarray) -> np.ndarray:
+    """``x_mother + x_father`` (float64) of the given parents at ``sites``."""
+    from .genotypes import GenotypeView
+
+    store = cohort.pop.genome
+    return (GenotypeView(store, mo, sites).dosages().astype(np.float64)
+            + GenotypeView(store, fa, sites).dosages())
+
+
+def _true_sums(cohort, sites: np.ndarray) -> np.ndarray:
+    """The truth plug-in: true parental sums of the members whose parents have genotypes, NaN
+    rows for the others."""
+    out = np.full((cohort.n, sites.size), np.nan)
+    kept, mo, fa = cohort.with_parents()
+    if kept.n:
+        out[cohort._lookup()[kept.idx]] = _parent_sums(cohort, mo, fa, sites)
     return out
