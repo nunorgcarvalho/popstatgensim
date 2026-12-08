@@ -1,5 +1,16 @@
 """Sampling designs: who of a population is recruited into a cohort, by birth year.
 
+How a sample is drawn is specified in the stage language of `cohort.ascertainment`
+(`Ascertainment`); `sample_cohort` draws every design through its engine. A `SamplingDesign` is a
+compact way to write the most common design, and compiles to one (`SamplingDesign.
+to_ascertainment`): a filter stage ``eligible`` on the birth window, a stage ``base`` (the
+sampling fraction under a ``log`` link, with a ``match`` term for ``year_quantiles``, or exactly
+``n``), a referral stage ``relatives`` (``noisy_or`` on parents and children, and full siblings,
+counting the base draw) and a referral stage ``mates`` (``noisy_or`` on mates, counting the base
+draw and the relatives added). Draws use the engine's per-person random numbers, so a preset's
+members under a given seed differ from those drawn before the stage language (same design, same
+distribution).
+
 A `SamplingDesign` recruits from the individuals born in a window of years (the recruitment
 window of a biobank: UK Biobank recruited people born 1937-1970), each independently with a
 sampling fraction, and optionally adds first-degree relatives (parents, children and full
@@ -32,11 +43,11 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ..core.errors import MissingDataError
-from ..core.rng import Streams
 from ..core.spec import Spec
+from .ascertainment import (Ascertainment, AscertainmentResult, AtRisk, Base, Draw, Match,
+                            RelativesIn, Stage, ascertain)
 
-__all__ = ["SamplingDesign", "SampledCohort", "sample_cohort", "DESIGNS"]
+__all__ = ["SamplingDesign", "SampledCohort", "sample_cohort", "as_ascertainment", "DESIGNS"]
 
 #: Preset designs by name (keyword arguments of `SamplingDesign`).
 DESIGNS: dict[str, dict] = {
@@ -89,7 +100,9 @@ class SamplingDesign(Spec):
         year (uniform between quantiles) over the population's density of eligible births in
         that year, scaled so that the expected base draw is still ``fraction`` of the eligible
         (or ``n``). Relatives added by enrichment shift the cohort's years slightly. Default
-        None: the same chance for every eligible birth year.
+        None: the same chance for every eligible birth year. The rate is solved on the
+        eligible: a ``fraction`` that the target distribution cannot meet (a year would need more
+        people than it has) is refused.
     """
 
     name: str = "custom"
@@ -141,6 +154,35 @@ class SamplingDesign(Spec):
     def ukb_like_families(cls, **overrides) -> "SamplingDesign":
         return cls.preset("ukb_like_families", **overrides)
 
+    def to_ascertainment(self) -> Ascertainment:
+        """This design in the stage language (see the module notes)."""
+        stages = [Stage(name="eligible", at_risk=AtRisk(birth_year=self.birth_window
+                                                        or (None, None)))]
+        terms = (() if self.year_quantiles is None
+                 else (Match(on="birth_year", quantiles=self.year_quantiles),))
+        stages.append(Stage(name="base", at_risk=AtRisk(stage="eligible"), link="log",
+                            base=None if self.n is not None else Base(rate=self.fraction),
+                            terms=terms, draw=None if self.n is None else Draw(n=self.n)))
+        e_fs = self.enrich if self.enrich_siblings is None else self.enrich_siblings
+        e_po = (self.enrich if self.enrich_parent_offspring is None
+                else self.enrich_parent_offspring)
+        referrers = ["base"]
+        if e_fs > 0 or e_po > 0:
+            stages.append(Stage(
+                name="relatives", link="noisy_or",
+                at_risk=AtRisk(stage="eligible", relative_of="base",
+                               relations=("parent_offspring", "full_siblings")),
+                terms=(RelativesIn(relation="parent_offspring", prob=e_po),
+                       RelativesIn(relation="full_siblings", prob=e_fs))))
+            referrers.append("relatives")
+        if self.enrich_mates > 0:
+            stages.append(Stage(
+                name="mates", link="noisy_or",
+                at_risk=AtRisk(stage="eligible", relative_of=tuple(referrers), relations="mates"),
+                terms=(RelativesIn(relation="mates", prob=self.enrich_mates),)))
+        return Ascertainment(name=self.name, stages=tuple(stages),
+                             sample=tuple(s.name for s in stages[1:]))
+
 
 @dataclass(frozen=True)
 class SampledCohort:
@@ -151,34 +193,39 @@ class SampledCohort:
     cohort : Cohort
         The recruited, in increasing global index.
     enriched : (n,) bool
-        Members added as relatives of the recruited (False: recruited by the base draw).
+        Members not included by the first stage of the design's ``sample`` (for a
+        `SamplingDesign`: added as relatives of the recruited; False: recruited by the base
+        draw).
     n_eligible : int
-        Individuals eligible by birth year.
-    design : SamplingDesign
+        Individuals at risk at the first stage of ``sample`` (for a `SamplingDesign`: eligible
+        by birth year).
+    design : SamplingDesign or Ascertainment
+        As given.
+    result : AscertainmentResult
+        What each stage drew (the compiled design is ``result.design``).
     """
 
     cohort: object
     enriched: np.ndarray
     n_eligible: int
-    design: SamplingDesign
+    design: object
+    result: AscertainmentResult | None = None
 
 
 def _year_weights(yob: np.ndarray, quantiles) -> np.ndarray:
     """Relative participation weights (mean 1 over ``yob``) that give the integer birth years
-    ``yob`` the distribution with equally spaced ``quantiles`` (uniform between them)."""
+    ``yob`` the distribution with equally spaced ``quantiles`` (uniform between them): the
+    factors of a ``match`` term on birth years, normalized."""
     qs = np.asarray(quantiles, dtype=float)
     years = np.arange(np.floor(qs[0]), np.ceil(qs[-1]))
-    # target mass of [y, y + 1): the piecewise-linear quantile function's CDF
     cdf = np.interp(np.append(years, years[-1] + 1), qs, np.linspace(0.0, 1.0, qs.size))
     target = np.diff(cdf)
-    yi = yob.astype(np.int64)
-    lo = int(years[0])
-    have = np.bincount(np.clip(yi - lo, 0, years.size), minlength=years.size + 1)[:years.size]
+    k = yob.astype(np.int64) - int(years[0])
+    inside = (k >= 0) & (k < years.size)
+    have = np.bincount(k[inside], minlength=years.size)[:years.size]
     dens = np.zeros(years.size)
     ok = have > 0
     dens[ok] = target[ok] / (have[ok] / yob.size)
-    k = yi - lo
-    inside = (k >= 0) & (k < years.size)
     w = np.zeros(yob.size)
     w[inside] = dens[k[inside]]
     m = w.mean()
@@ -187,101 +234,37 @@ def _year_weights(yob: np.ndarray, quantiles) -> np.ndarray:
     return w / m
 
 
-def _first_degree_hits(ind, members: np.ndarray, eligible: np.ndarray
-                       ) -> tuple[np.ndarray, np.ndarray]:
-    """Two (n,) int64 arrays: for every individual, how many members are its parent or child,
-    and how many are its full sibling (0 outside ``eligible`` and for members)."""
-    n = ind.n
-    mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
-    is_m = np.zeros(n, dtype=bool)
-    is_m[members] = True
-    po = np.zeros(n, dtype=np.int64)
-    # parents of members
-    for par in (mo[members], fa[members]):
-        par = par[par >= 0]
-        po += np.bincount(par, minlength=n)
-    # children of members
-    child = np.flatnonzero((mo >= 0) & (fa >= 0))
-    po[child] += is_m[mo[child]].astype(np.int64) + is_m[fa[child]].astype(np.int64)
-    # full siblings of members (same couple)
-    fs = np.zeros(n, dtype=np.int64)
-    key = mo[child] * np.int64(n) + fa[child]
-    keys, inv = np.unique(key, return_inverse=True)
-    per = np.bincount(inv, weights=is_m[child], minlength=keys.size).astype(np.int64)
-    fs[child] += per[inv] - is_m[child]
-    for h in (po, fs):
-        h[~eligible] = 0
-        h[members] = 0
-    return po, fs
-
-
-def _mate_hits(unions, members: np.ndarray, eligible: np.ndarray, n: int) -> np.ndarray:
-    """(n,) int64: for every individual, how many members are its mates (0 outside
-    ``eligible`` and for members)."""
-    um, uf = np.asarray(unions.mother), np.asarray(unions.father)
-    is_m = np.zeros(n, dtype=bool)
-    is_m[members] = True
-    hits = (np.bincount(um, weights=is_m[uf], minlength=n)
-            + np.bincount(uf, weights=is_m[um], minlength=n)).astype(np.int64)
-    hits[~eligible] = 0
-    hits[members] = 0
-    return hits
-
-
-def sample_cohort(pop, design: SamplingDesign | dict | str, *, seed: int | None = None
-                  ) -> SampledCohort:
-    """Recruit a cohort from ``pop`` by ``design`` (a `SamplingDesign`, its dict, or a preset
-    name).
-
-    Draws come from the population's stream ``"sampling"`` (or ``seed``), so they are
-    reproducible. Needs the population's birth years (`population.assign_birth_years`).
-    """
-    from .cohort import Cohort
-
+def as_ascertainment(design: Ascertainment | SamplingDesign | dict | str) -> Ascertainment:
+    """A design in the stage language: an `Ascertainment` as is, a `SamplingDesign` (or its
+    dict, or a preset name of `DESIGNS`) compiled, a dict with ``stages`` read as a design."""
+    if isinstance(design, Ascertainment):
+        return design
     if isinstance(design, str):
         design = SamplingDesign.preset(design)
-    elif not isinstance(design, SamplingDesign):
+    elif isinstance(design, dict):
+        design = (Ascertainment.from_dict(design) if "stages" in design
+                  else SamplingDesign.from_dict(design))
+    return design if isinstance(design, Ascertainment) else design.to_ascertainment()
+
+
+def sample_cohort(pop, design: Ascertainment | SamplingDesign | dict | str, *,
+                  seed: int | None = None) -> SampledCohort:
+    """Recruit a cohort from ``pop`` by ``design`` (an `Ascertainment`, a `SamplingDesign`, the
+    dict of either, or a preset name), through the stage engine (`ascertainment.ascertain`).
+
+    Draws come from the population's streams (or ``seed``), so they are reproducible. A
+    `SamplingDesign` needs the population's birth years (`population.assign_birth_years`).
+    """
+    if isinstance(design, str):
+        design = SamplingDesign.preset(design)
+    elif isinstance(design, dict) and "stages" not in design:
         design = SamplingDesign.from_dict(design)
-    ind = pop.individuals
-    attrs = ind.attrs
-    if "birth_year" not in attrs:
-        raise MissingDataError("sampling designs need birth years: call "
-                               "popstatgensim.population.assign_birth_years(pop) first")
-    year = np.asarray(attrs["birth_year"])
-    known = np.isfinite(year)
-    eligible = known.copy()
-    if design.birth_window is not None:
-        yob = np.floor(np.where(known, year, 0.0))
-        eligible &= (yob >= design.birth_window[0]) & (yob <= design.birth_window[1])
-    pool = np.flatnonzero(eligible)
-    streams = Streams(seed) if seed is not None else pop.streams
-    rng = streams.get("sampling", 0)
-    w = (None if design.year_quantiles is None
-         else _year_weights(np.floor(year[pool]), design.year_quantiles))
-    if design.n is not None:
-        if design.n > pool.size:
-            raise ValueError(f"cannot recruit {design.n} of {pool.size} eligible individuals")
-        p = None if w is None else w / w.sum()
-        base = np.sort(rng.choice(pool, size=design.n, replace=False, p=p))
-    else:
-        p = design.fraction if w is None else np.minimum(1.0, design.fraction * w)
-        base = pool[rng.random(pool.size) < p]
-    added = np.zeros(0, dtype=np.int64)
-    e_fs = design.enrich if design.enrich_siblings is None else design.enrich_siblings
-    e_po = (design.enrich if design.enrich_parent_offspring is None
-            else design.enrich_parent_offspring)
-    if (e_fs > 0 or e_po > 0) and base.size:
-        h_po, h_fs = _first_degree_hits(ind, base, eligible)
-        cand = np.flatnonzero(h_po + h_fs)
-        p = 1.0 - (1.0 - e_po) ** h_po[cand] * (1.0 - e_fs) ** h_fs[cand]
-        added = cand[streams.get("sampling", 1).random(cand.size) < p]
-    if design.enrich_mates > 0 and base.size:
-        so_far = np.union1d(base, added)
-        hits = _mate_hits(pop.unions, so_far, eligible, ind.n)
-        cand = np.flatnonzero(hits)
-        p = 1.0 - (1.0 - design.enrich_mates) ** hits[cand]
-        added = np.union1d(added, cand[streams.get("sampling", 2).random(cand.size) < p])
-    members = np.union1d(base, added)
-    enriched = np.isin(members, added)
-    return SampledCohort(cohort=Cohort(pop, members), enriched=enriched,
-                         n_eligible=int(pool.size), design=design)
+    return _sampled(pop, design, ascertain(pop, as_ascertainment(design), seed=seed))
+
+
+def _sampled(pop, design, res: AscertainmentResult) -> SampledCohort:
+    from .cohort import Cohort
+
+    first = res.design.sample[0]
+    return SampledCohort(cohort=Cohort(pop, res.members), enriched=res.included_by != 0,
+                         n_eligible=int(res.at_risk[first].sum()), design=design, result=res)

@@ -122,25 +122,35 @@ def test_ukb_like_cohort_recipe():
 
 def test_ukb_like_cohort_version_1():
     """Version 1 stays available: its design and population, and its output for a fixed seed
-    (cohort size, pair counts and a digest of members, birth years and generations, recorded
-    from the code before version 2 became the default)."""
+    (cohort size, pair counts and a digest of members, birth years and generations). The members
+    drawn before the stage engine (recorded before version 2 became the default) are reproduced
+    by the deprecated legacy numbers; the default per-person numbers have their own reference."""
     import hashlib
 
     from popstatgensim.cohort import SamplingDesign, ukb_like_cohort
+    from popstatgensim.cohort._legacy_sampling import legacy_sample_cohort
     from popstatgensim.cohort.ukb_like import UKB_LIKE
+
+    def digest(c):
+        h = hashlib.sha256()
+        for a in (c.idx, c.attr("birth_year"), c.attr("generation")):
+            h.update(np.ascontiguousarray(np.asarray(a)).tobytes())
+        return h.hexdigest()[:16]
 
     sc = ukb_like_cohort(400, seed=3, sampling_seed=5, genome=psg.GenomeMap.human_like(200),
                          generations=7, version=1)
     c = sc.cohort
     assert sc.design == SamplingDesign.ukb_like_families()
     assert c.pop.individuals.generation_sizes[0] >= 400 / UKB_LIKE["yield"]
-    fs = family_structure(c)
-    h = hashlib.sha256()
-    for a in (c.idx, c.attr("birth_year"), c.attr("generation")):
-        h.update(np.ascontiguousarray(np.asarray(a)).tobytes())
-    assert c.n == 385
-    assert dict(fs.pairs) == {"MZ": 0, "PO": 3, "FS": 17, "deg2": 3, "deg3": 48}
-    assert h.hexdigest()[:16] == "6e086823eebd0c1a"
+    assert c.n == 423
+    assert dict(family_structure(c).pairs) == {"MZ": 0, "PO": 6, "FS": 15, "deg2": 9, "deg3": 58}
+    assert digest(c) == "c74d6fdff690b8cd"
+    with pytest.warns(DeprecationWarning):
+        old = legacy_sample_cohort(c.pop, "ukb_like_families", seed=5).cohort
+    assert old.n == 385
+    assert dict(family_structure(old).pairs) == {"MZ": 0, "PO": 3, "FS": 17, "deg2": 3,
+                                                 "deg3": 48}
+    assert digest(old) == "6e086823eebd0c1a"
 
 
 def test_compare_table_aligns_replicates_with_different_families():

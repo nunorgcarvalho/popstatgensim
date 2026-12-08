@@ -23,6 +23,7 @@ from typing import Callable, Mapping, Sequence
 import numpy as np
 
 from .family_structure import UKB_FAMILY_COUNTS, FamilyStructure, family_structure
+from .ascertainment import require_per_person
 from .sampling import SamplingDesign, sample_cohort
 
 __all__ = ["UKB_TARGETS", "UKB_FACTS", "cohort_stats", "population_stats", "CalibrationResult",
@@ -170,6 +171,7 @@ def _evaluate(pop, design: SamplingDesign, x: Mapping[str, float], seeds: Sequen
     tot: dict = {}
     for sd in seeds:
         sc = sample_cohort(pop, d, seed=sd)
+        require_per_person(sc.result, "calibrate_design")
         fs = family_structure(sc.cohort, classify=classify, base_generation=base_generation)
         st = cohort_stats(fs)
         w = st["n"]
@@ -206,7 +208,9 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
     pop : Population
         With birth years; the design is drawn from it repeatedly.
     design : SamplingDesign
-        Starting design; the knobs' starting values are its fields.
+        Starting design; the knobs' starting values are its fields. Its draws use the stage
+        engine's per-person random numbers, so with fixed ``seeds`` every statistic moves
+        smoothly with the knobs (`ascertainment.require_per_person` guards this).
     knobs : mapping
         Design field -> target name (one target per knob: a square system), e.g.
         ``{"fraction": "deg2+3", "enrich_siblings": "FS", "enrich_parent_offspring": "PO",
@@ -214,8 +218,9 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
     targets : mapping
         Target values by name (default `UKB_TARGETS`).
     seeds : sequence of int
-        Sampling seeds of every evaluation (the same at every step: common random numbers make
-        the finite-difference Jacobian accurate and the iterates smooth).
+        Sampling seeds of every evaluation (the same at every step: with per-person numbers
+        these are common random numbers, which make the finite-difference Jacobian accurate and
+        the iterates smooth).
     iters, damp : int, float
         Newton iterations and the step's damping factor.
     jacobian_every : int

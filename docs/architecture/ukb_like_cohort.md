@@ -18,7 +18,10 @@ print(fs.compare())                        # beside UK Biobank, per 10,000 and a
 `ukb_like_population`, which builds the `Population` (pass `traits=` for phenotypes,
 `genome=` for the map; default `GenomeMap.human_like(10_000)`). To recruit from a population
 you built yourself with the same recipe, use `ukb_like_cohort(pop=pop)` or
-`sample_cohort(pop, "ukb_like_families_v2")`. The population's size is
+`sample_cohort(pop, "ukb_like_families_v2")`. The recruitment designs are presets of the stage
+language for ascertainment ([ascertainment.md](ascertainment.md)); see
+[Members and the stage engine](#members-and-the-stage-engine) for what that changed. The
+population's size is
 `n / yield` per generation (`UKB_LIKE_V2["yield"]` = 0.0365; cohorts come out about 1-2% under
 `n`). Cost of version 2 at 20,000: about 5.7 minutes and 15.5 GB on one core (10 generations of
 548,000), and 17.5 minutes and 46 GB at 60,000 (measured with `/usr/bin/time -v` on an Intel
@@ -279,6 +282,35 @@ validation/ukb_family_structure.py --n-cohort 20000 --reps 4 --seed 101` (`--ver
 (An earlier version of `compare_table` misaligned rows when replicates had different family
 keys, such as a two-parent family of three in one replicate only; rows now align by name.
 Version 1's table above shows no sign of it: its replicate SD of RDR offspring is 6.)
+
+### Members and the stage engine
+
+Since the stage language for ascertainment ([ascertainment.md](ascertainment.md)), recruitment
+draws with one fixed random number per person and stage. The designs and their fitted knobs are
+unchanged, but under a given seed the members of version 1 and version 2 cohorts differ from those
+drawn before (same design, same distribution); the old order of numbers is kept only in a
+deprecated private path, for a test that shows the engine reproduces the old members exactly.
+
+Version 2's fit re-checked under the new numbers, with the command of the table above (same
+population seeds 101-104, 4 x 20,000; per 10,000, replicate SD):
+
+| quantity | UKB per 10k | v2 before | v2, per-person numbers |
+|---|---|---|---|
+| PO pairs | 128.1 | 126.0 +- 9.4 | 126.8 +- 6.1 |
+| FS pairs | 463.8 | 473.0 +- 15.9 | 475.8 +- 7.5 |
+| deg2 pairs | 227.2 | 229.1 +- 5.3 | 226.1 +- 12.2 |
+| deg3 pairs | 1369.8 | 1392.1 +- 34.3 | 1363.8 +- 23.1 |
+| deg2 + deg3 | 1597.0 | 1621.1 +- 39.0 | 1589.8 +- 18.7 |
+| related individuals (deg <= 3) | 3023 | 3400 +- 45 | 3395 +- 38 |
+| FS groups | 412.2 | 429.4 +- 14.4 | 430.0 +- 5.2 |
+| of 3 / 4 | 20.8 / 1.31 | 18.9 / 1.14 | 19.2 / 1.26 |
+| families, 0 / 1 / 2 parents | 407.8 / 80.7 / 21.0 | 425.4 / 80.7 / 20.1 | 427.0 / 81.9 / 20.3 |
+| RDR offspring | 946.0 | 976.8 +- 25.6 | 981.3 +- 11.3 |
+| offspring + parents | 1058.0 | 1064.4 +- 45.7 | 1095.9 +- 14.7 |
+| closest relative >= 630 cM | 30.2% | 33.9% | 33.9% |
+
+Every fitted target is within replicate noise of the earlier run and of UK Biobank, so the knobs
+were not refitted. Cost was unchanged (11 minutes, 27 GB peak for the four replicates).
 
 ### What is still off, and why
 
