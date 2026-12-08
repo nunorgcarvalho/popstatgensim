@@ -732,10 +732,13 @@ class _StageEval:
         """Refuse a rate that a match cannot meet: at rate ``r`` a bin with target share ``t``
         needs ``r t k`` of its people at risk, so ``r`` can be at most ``have / (t k)``."""
         b = self.stage.base
-        if self.legacy or b is None or b.rate is None or not self.bins:
+        if self.legacy or b is None or b.rate is None or not self.bins or self.k == 0:
             return
         for k, target, ok, _ in self.bins:
             t = np.where(ok, target, 0.0)
+            if t.sum() <= 0:
+                raise ValueError(f"stage {self.stage.name!r}: nobody at risk falls inside the "
+                                 "match target (no eligible birth year inside year_quantiles?)")
             t = t / t.sum()
             have = np.bincount(k[k >= 0], minlength=t.size)[:t.size]
             pos = t > 0

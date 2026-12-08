@@ -361,3 +361,14 @@ def test_values_term_and_refusal_of_legacy_numbers(pop1):
         old = legacy_sample_cohort(pop1, "dense", seed=1)
     with pytest.raises(ValueError, match="reshuffles"):
         require_per_person(old.result, "a stress design")
+
+
+def test_a_stage_with_nobody_at_risk_draws_nobody(pop1):
+    d = SamplingDesign(birth_window=(1500, 1501), fraction=0.1, year_quantiles=DECILES,
+                       enrich=0.5, enrich_mates=0.5)
+    sc = sample_cohort(pop1, d, seed=1)
+    assert sc.cohort.n == 0 and sc.n_eligible == 0
+    with pytest.raises(ValueError, match="cannot recruit"):
+        sample_cohort(pop1, d.replace(n=5), seed=1)
+    with pytest.raises(ValueError, match="inside"):     # people at risk, none in the target
+        sample_cohort(pop1, d.replace(birth_window=(1900, 1920)), seed=1)
