@@ -448,3 +448,61 @@ def test_a_sign_claim_needs_no_zero_scale():
     assert J.resolve_tolerance(p, None, ">", True, dimensionless=False) == {"abs": 0.01}
     with pytest.raises(J.JudgeError):
         J.resolve_tolerance(p, None, "!=", True, dimensionless=False)
+
+
+# -- the incomplete beta function (scipy replaced a Python continued fraction) --------------------
+
+def _betainc_continued_fraction(a, b, x):
+    """The hand-written continued fraction (modified Lentz) that scipy's betainc replaced."""
+    import math
+
+    def cf(a, b, x):
+        tiny = 1e-300
+        qab, qap, qam = a + b, a + 1.0, a - 1.0
+        c, d = 1.0, 1.0 - qab * x / qap
+        d = 1.0 / (d if abs(d) > tiny else tiny)
+        h = d
+        for m in range(1, 20000):
+            m2 = 2 * m
+            aa = m * (b - m) * x / ((qam + m2) * (a + m2))
+            d = 1.0 / ((1.0 + aa * d) if abs(1.0 + aa * d) > tiny else tiny)
+            c = 1.0 + aa / c
+            c = c if abs(c) > tiny else tiny
+            h *= d * c
+            aa = -(a + m) * (qab + m) * x / ((a + m2) * (qap + m2))
+            d = 1.0 / ((1.0 + aa * d) if abs(1.0 + aa * d) > tiny else tiny)
+            c = 1.0 + aa / c
+            c = c if abs(c) > tiny else tiny
+            delta = d * c
+            h *= delta
+            if abs(delta - 1.0) < 1e-15:
+                break
+        return h
+
+    ln_front = (math.lgamma(a + b) - math.lgamma(a) - math.lgamma(b)
+                + a * math.log(x) + b * math.log1p(-x))
+    if x < (a + 1.0) / (a + b + 2.0):
+        return math.exp(ln_front) * cf(a, b, x) / a
+    return 1.0 - math.exp(ln_front) * cf(b, a, 1.0 - x) / b
+
+
+def test_betainc_agrees_with_the_continued_fraction_to_1e_10_relative():
+    """The Student tails the judge uses (a = df/2, b = 1/2). The old code is the reference; the
+    tolerance is 1e-10 relative (plus 1e-300 absolute), far below any verdict threshold."""
+    rng = np.random.default_rng(5)
+    worst = 0.0
+    for df in (1, 2, 3, 5, 10, 19, 50, 200, 1e3, 1e5):
+        for x in rng.uniform(0.0, 1.0, 60):
+            ref = _betainc_continued_fraction(df / 2.0, 0.5, float(x))
+            new = J._betainc(df / 2.0, 0.5, float(x))
+            worst = max(worst, abs(new - ref) / max(abs(ref), 1e-300))
+    assert worst < 1e-10
+    assert J._betainc(2.0, 0.5, 0.0) == 0.0 and J._betainc(2.0, 0.5, 1.0) == 1.0
+
+
+def test_student_quantile_inverts_the_tail():
+    import math
+    for z in (1.0, 2.0, 3.0, 4.5):
+        for df in (3, 7, 19, 100):
+            q = J.student_quantile(z, df)
+            assert abs(J._t_two_sided_tail(q, df) - math.erfc(z / math.sqrt(2.0))) < 1e-10
