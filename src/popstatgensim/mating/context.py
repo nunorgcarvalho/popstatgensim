@@ -179,7 +179,10 @@ class MatingResult:
     (int32; unions without offspring are kept).
 
     Offspring (``n`` of them, ordered by deme): ``mother``, ``father`` (int64), ``union`` (int64
-    row of the union arrays above), ``sex`` (int8), ``deme`` (int32).
+    row of the union arrays above), ``sex`` (int8), ``deme`` (int32), and, when the mating model
+    makes twins (`mating.Twins`), ``co_twin`` (int64 position of the co-twin in this generation,
+    -1 for none) and ``twin_mz`` (int8: 1 identical, 0 fraternal, -1 not a twin); both None
+    otherwise.
 
     ``diagnostics`` is a JSON-safe dict: per deme the counts of adults by sex, per round the
     proposed and formed pairs, constraint rejections, drops and realized correlation, the offspring
@@ -198,6 +201,8 @@ class MatingResult:
     sex: np.ndarray
     deme: np.ndarray
     diagnostics: dict = field(default_factory=dict)
+    co_twin: np.ndarray | None = None
+    twin_mz: np.ndarray | None = None
 
     @property
     def n_unions(self) -> int:
@@ -225,5 +230,13 @@ class MatingResult:
         unions.append(mother=self.union_mother, father=self.union_father,
                       generation=self.generation, n_offspring=self.union_n_offspring,
                       round=self.union_round)
+        attrs = None
+        if self.co_twin is not None:
+            from .twins import CO_TWIN_ATTR, TWIN_MZ_ATTR
+
+            start = individuals.n
+            co = np.asarray(self.co_twin, dtype=np.int64)
+            attrs = {CO_TWIN_ATTR: np.where(co >= 0, co + start, -1),
+                     TWIN_MZ_ATTR: np.asarray(self.twin_mz, dtype=np.int8)}
         return individuals.append(sex=self.sex, mother=self.mother, father=self.father,
-                                  union=self.union + u0, deme=self.deme)
+                                  union=self.union + u0, deme=self.deme, attrs=attrs)

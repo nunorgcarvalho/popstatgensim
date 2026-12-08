@@ -143,6 +143,18 @@ def _as_spec(x, cls, what: str):
     raise TypeError(f"{what} must be a {cls.__name__} (or a dict for one), got {type(x).__name__}")
 
 
+def _mz_clones(res) -> np.ndarray | None:
+    """``clone=`` for the genome store: each identical twin after the first takes its co-twin's
+    gametes (None when the generation has no identical twins)."""
+    if res.co_twin is None:
+        return None
+    co = np.asarray(res.co_twin, dtype=np.int64)
+    second = (np.asarray(res.twin_mz) == 1) & (co < np.arange(co.size))
+    if not second.any():
+        return None
+    return np.where(second, co, -1)
+
+
 def _show_names(names, limit: int = 12) -> str:
     names = list(names)
     shown = ", ".join(map(str, names[:limit]))
@@ -640,7 +652,8 @@ class Population:
         res = self.mating.pair(ctx)
         t = self._stage("mating", g, t, timing)
         # (2) meiosis
-        self.genome.add_generation(res.mother, res.father, self.streams.get("meiosis", g))
+        self.genome.add_generation(res.mother, res.father, self.streams.get("meiosis", g),
+                                   clone=_mz_clones(res))
         t = self._stage("meiosis", g, t, timing)
         # (3) tables
         new = res.append_to(self.individuals, self.unions)
@@ -654,6 +667,10 @@ class Population:
             from ..population.ages import _run_generation
 
             by_diag = _run_generation(self.individuals, self.birth_years, g, self.streams)
+            if res.co_twin is not None:
+                from ..population.ages import share_twin_years
+
+                share_twin_years(self.individuals, new)
         t = self._stage("tables", g, t, timing)
         # (4) traits
         self._evaluate(g)

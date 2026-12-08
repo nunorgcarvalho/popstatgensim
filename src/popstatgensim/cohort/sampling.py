@@ -88,6 +88,11 @@ class SamplingDesign(Spec):
         The same probability for full siblings only, and for parents and children only
         (default None: ``enrich``). Family-based recruitment differs by relationship: siblings
         of one generation are recruited together more readily than parents and children.
+    enrich_twins : float
+        Probability that the eligible co-twin of a recruited twin (`mating.Twins`) is added too,
+        on top of being a full sibling (default 0; when positive, a ``twins`` term in the stage
+        ``relatives``). UK Biobank's identical twins take part together more often than its
+        full siblings.
     enrich_mates : float
         Probability that each eligible mate (a partner in any union, with or without
         offspring) of a member, recruited or added as a relative, is added too (a second
@@ -112,13 +117,21 @@ class SamplingDesign(Spec):
     enrich: float = 0.0
     enrich_siblings: float | None = None
     enrich_parent_offspring: float | None = None
+    enrich_twins: float = 0.0
     enrich_mates: float = 0.0
     year_quantiles: tuple[float, ...] | None = None
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        if not self.enrich_twins:   # a design without the twin term keeps the dict it had
+            del out["enrich_twins"]
+        return out
 
     def validate(self) -> None:
         if not 0.0 <= self.fraction <= 1.0:
             raise ValueError(f"fraction must be in [0, 1], got {self.fraction}")
-        for name in ("enrich", "enrich_siblings", "enrich_parent_offspring", "enrich_mates"):
+        for name in ("enrich", "enrich_siblings", "enrich_parent_offspring", "enrich_twins",
+                     "enrich_mates"):
             v = getattr(self, name)
             if v is not None and not 0.0 <= v <= 1.0:
                 raise ValueError(f"{name} must be in [0, 1], got {v}")
@@ -167,13 +180,17 @@ class SamplingDesign(Spec):
         e_po = (self.enrich if self.enrich_parent_offspring is None
                 else self.enrich_parent_offspring)
         referrers = ["base"]
-        if e_fs > 0 or e_po > 0:
+        if e_fs > 0 or e_po > 0 or self.enrich_twins > 0:
+            relations = ("parent_offspring", "full_siblings")
+            terms = (RelativesIn(relation="parent_offspring", prob=e_po),
+                     RelativesIn(relation="full_siblings", prob=e_fs))
+            if self.enrich_twins > 0:
+                relations += ("twins",)
+                terms += (RelativesIn(relation="twins", prob=self.enrich_twins),)
             stages.append(Stage(
                 name="relatives", link="noisy_or",
-                at_risk=AtRisk(stage="eligible", relative_of="base",
-                               relations=("parent_offspring", "full_siblings")),
-                terms=(RelativesIn(relation="parent_offspring", prob=e_po),
-                       RelativesIn(relation="full_siblings", prob=e_fs))))
+                at_risk=AtRisk(stage="eligible", relative_of="base", relations=relations),
+                terms=terms))
             referrers.append("relatives")
         if self.enrich_mates > 0:
             stages.append(Stage(

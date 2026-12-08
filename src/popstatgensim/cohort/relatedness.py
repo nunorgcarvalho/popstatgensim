@@ -491,10 +491,13 @@ def pair_types(pedigree, i, j, *, base_generation: int | None = None) -> dict:
         ``u``, ``v`` (meioses from ``i`` and from ``j`` up to the most recent common ancestors;
         -1 when unrelated), ``a`` (1 or 2 common ancestors; the number of MRCAs otherwise),
         ``code`` (``u{u}v{v}a{a}``; ``DFC`` for double first cousins; ``CX`` for any other
-        complex relationship; ``UN`` unrelated), ``label`` (`TYPE_LABELS`, ``deg{d}`` for
-        other simple types, else the code), ``degree`` (``u + v - (a - 1)``, 2 for ``DFC``, -1
-        for ``UN`` and ``CX``), ``mrca_generation`` (-1 when unrelated) and ``kinship`` (the
-        pedigree kinship relative to ``base_generation``).
+        complex relationship; ``MZ`` identical twins, whose ``u``, ``v`` and ``a`` are those of
+        full siblings; ``UN`` unrelated), ``label`` (`TYPE_LABELS`, ``deg{d}`` for
+        other simple types, else the code), ``degree`` (``u + v - (a - 1)``, 2 for ``DFC``, 0
+        for ``MZ``, -1 for ``UN`` and ``CX``), ``mrca_generation`` (-1 when unrelated) and
+        ``kinship`` (the pedigree kinship relative to ``base_generation``; genetic, so 1/2 for
+        identical twins and 1/4 between a twin's child and the co-twin, whose label stays
+        avuncular: see `Pedigree`).
     """
     _check_discrete(pedigree)
     i = np.asarray(i, dtype=np.int64).reshape(-1)
@@ -526,6 +529,10 @@ def pair_types(pedigree, i, j, *, base_generation: int | None = None) -> dict:
     degree = np.full(k, -1, dtype=np.int64)
     degree[simple] = (u + v - (a - 1))[simple]
     degree[dfc] = 2
+    mz = pedigree.mz_pairs(i, j)
+    if mz.any():   # identical twins: structurally full siblings, genetically one genome
+        code[mz] = "MZ"
+        degree[mz] = 0
     label = np.array([TYPE_LABELS.get(c, f"deg{d}" if c.startswith("u") else c)
                       for c, d in zip(code.tolist(), degree.tolist())], dtype=object)
     as_str = lambda x: x.astype(str) if x.size else np.zeros(0, dtype=str)  # noqa: E731

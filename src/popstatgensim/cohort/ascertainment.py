@@ -75,10 +75,12 @@ log = logging.getLogger(__name__)
 #: Links from the linear predictor to a probability.
 LINKS = ("logit", "probit", "log", "identity", "noisy_or")
 #: Relations a referral can count: the person's parents (counted for people whose two parents
-#: are recorded), children, both (``parent_offspring``), full siblings (same two parents) and
-#: mates (partners in any union).
+#: are recorded), children, both (``parent_offspring``), full siblings (same two parents; a
+#: co-twin is one), mates (partners in any union), half siblings, and the co-twin
+#: (``twins``; ``mz_twins`` identical only, ``dz_twins`` fraternal only; `mating.Twins`).
 RELATIONS = ("parents", "children", "parent_offspring", "full_siblings", "mates",
-             "half_siblings", "maternal_half_siblings", "paternal_half_siblings")
+             "half_siblings", "maternal_half_siblings", "paternal_half_siblings",
+             "twins", "mz_twins", "dz_twins")
 #: Further relations, counted through the pairs of `population.relations` (both roles of an
 #: ordered relation count: ``avuncular`` counts a person's nieces and nephews and their aunts and
 #: uncles), and ``degree_<d>``: everyone within degree d (pedigree kinship at least ``2^-(d+1)``
@@ -1334,6 +1336,20 @@ def _relation_hits(pop, members: np.ndarray, relation: str, universe=None, cache
             per = np.bincount(key, weights=is_m[child], minlength=n)
             out[child] += per.astype(np.int64)[key] - is_m[child] - full[child]
         return out
+    if relation in ("twins", "mz_twins", "dz_twins"):
+        from ..mating.twins import twin_columns
+
+        h = np.zeros(n, dtype=np.int64)
+        tw = twin_columns(ind)
+        if tw is None:
+            return h
+        co, mz = tw
+        sel = co >= 0
+        if relation != "twins":
+            sel &= mz == (1 if relation == "mz_twins" else 0)
+        who = np.flatnonzero(sel)
+        h[who] = is_m[co[who]].astype(np.int64)
+        return h
     if relation == "mates":
         um, uf = np.asarray(pop.unions.mother), np.asarray(pop.unions.father)
         return (np.bincount(um, weights=is_m[uf], minlength=n)
