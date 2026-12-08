@@ -13,10 +13,12 @@ set process-wide here.
 Reproducibility. At one thread every result is bitwise reproducible. At a fixed count above
 one, Falconer's REML and HE kernels (`estimators.greml`, `he`, `rdr`) sum per-thread partials
 in an order that depends on timing, so a repeated fit agrees to about 1e-13 (absolute, on
-estimates of order 1). Across thread counts the threaded steps (PCA, fits, ...) round
-differently, and a whole fit can differ by up to about 2e-7 relative. Both are far inside any
+estimates of order 1). Across thread counts the threaded steps (single-precision matrix
+products, PCA, fits) round differently: in an RDR fit of 10,000 probands, 1 against 4 threads
+moved the variance components by up to about 1e-7 (absolute; relatively more for a component
+near zero) and a weakly determined PC coefficient by about 2e-6. Both are far inside any
 sampling error; pass ``n_threads=1`` where bitwise equality matters, and compare results from
-different thread counts to about 1e-6.
+different thread counts to about 1e-6 relative, or absolutely for estimates near zero.
 """
 
 from __future__ import annotations
