@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 from helpers.cohort_data import small_pop
+from helpers.native_reference import gwas_arrays_native
 
 from popstatgensim.cohort.genotypes import GenotypeView
 from popstatgensim.cohort.gwas import gwas_arrays
@@ -13,9 +14,15 @@ needs_falconer = pytest.mark.skipif(not falconer_available(), reason="Falconer i
 
 
 @pytest.fixture(params=["native", pytest.param("falconer", marks=needs_falconer)])
-def backend(request):
-    """The explicit-least-squares tests below run on both backends."""
-    return request.param
+def gwas_fn(request):
+    """The explicit-least-squares tests below run on the numpy reference and on Falconer."""
+    if request.param == "native":
+        return gwas_arrays_native
+
+    def falconer_gwas(*args, block_size=None, **kw):     # block_size belongs to the reference
+        return gwas_arrays(*args, **kw)
+
+    return falconer_gwas
 
 
 @pytest.fixture(scope="module")
@@ -48,9 +55,9 @@ def ols(D, y, j):
     return b[j], np.sqrt(V[j, j]), V
 
 
-def test_population_with_covariates(data, backend):
+def test_population_with_covariates(data, gwas_fn):
     view, x, C, Y = data
-    res = gwas_arrays(view, Y, covariates=C, block_size=7, backend=backend)
+    res = gwas_fn(view, Y, covariates=C, block_size=7)
     n = view.n
     for t in range(2):
         for j in range(view.m):
@@ -65,9 +72,9 @@ def test_population_with_covariates(data, backend):
     assert res["n_used"] == n and res["df"] == n - 4
 
 
-def test_population_no_covariates_and_1d(data, backend):
+def test_population_no_covariates_and_1d(data, gwas_fn):
     view, x, _, Y = data
-    res = gwas_arrays(view, Y[:, 0], backend=backend)
+    res = gwas_fn(view, Y[:, 0])
     for j in range(0, view.m, 7):
         D = np.column_stack([np.ones(view.n), x[:, j]])
         b, se, _ = ols(D, Y[:, 0], 1)
@@ -75,22 +82,20 @@ def test_population_no_covariates_and_1d(data, backend):
         np.testing.assert_allclose(res["se"][j, 0], se, rtol=1e-9)
 
 
-def test_redundant_covariate_is_dropped(data, backend):
+def test_redundant_covariate_is_dropped(data, gwas_fn):
     view, _, C, Y = data
-    a = gwas_arrays(view, Y, covariates=C, backend=backend)
-    b = gwas_arrays(view, Y, covariates=np.column_stack([C, np.ones(view.n), 2 * C[:, 0]]),
-                    backend=backend)
+    a = gwas_fn(view, Y, covariates=C)
+    b = gwas_fn(view, Y, covariates=np.column_stack([C, np.ones(view.n), 2 * C[:, 0]]))
     np.testing.assert_allclose(a["beta"], b["beta"], rtol=1e-8)
     np.testing.assert_allclose(a["se"], b["se"], rtol=1e-8)
 
 
-def test_sib_difference(pop, data, backend):
+def test_sib_difference(pop, data, gwas_fn):
     view, x, C, Y = data
     fam = pop.family[view.individuals].copy()
     fam[:2] = -1                                       # unlabeled rows are dropped
     fam[2] = 10_000                                    # a singleton family is dropped
-    res = gwas_arrays(view, Y, covariates=C, design="sib_difference", family=fam, block_size=9,
-                      backend=backend)
+    res = gwas_fn(view, Y, covariates=C, design="sib_difference", family=fam, block_size=9)
     keep = np.flatnonzero(fam >= 0)
     keep = keep[np.isin(fam[keep], np.unique(fam[keep], return_counts=True)[0][
         np.unique(fam[keep], return_counts=True)[1] >= 2])]
@@ -109,15 +114,14 @@ def test_sib_difference(pop, data, backend):
     np.testing.assert_allclose(res["freq"], x[keep].mean(0) / 2)
 
 
-def test_sib_pairs_equal_difference_regression(pop, backend):
+def test_sib_pairs_equal_difference_regression(pop, gwas_fn):
     """Families of two: the deviation regression is the regression of differences."""
     p2 = small_pop(seed=12, m=20, n_chrom=1, morgans=1.0, families=25, kids=2)
     ind = p2.last(1)
     v = GenotypeView(p2.store, ind)
     x = v.dosages().astype(float)
     y = np.random.default_rng(0).standard_normal(ind.size)
-    res = gwas_arrays(v, y, design="sib_difference", family=p2.family[ind],
-                      backend=backend)
+    res = gwas_fn(v, y, design="sib_difference", family=p2.family[ind])
     dx, dy = x[0::2] - x[1::2], y[0::2] - y[1::2]
     for j in range(v.m):
         if np.all(dx[:, j] == 0):
@@ -129,13 +133,12 @@ def test_sib_pairs_equal_difference_regression(pop, backend):
         np.testing.assert_allclose(res["se"][j, 0], se, rtol=1e-9)
 
 
-def test_trio_joint_fit(pop, data, backend):
+def test_trio_joint_fit(pop, data, gwas_fn):
     view, x, C, Y = data
     mo = GenotypeView(pop.store, pop.mother[view.individuals])
     fa = GenotypeView(pop.store, pop.father[view.individuals])
     xp = mo.dosages().astype(float) + fa.dosages().astype(float)
-    res = gwas_arrays(view, Y, covariates=C, design="trio", mother=mo, father=fa, block_size=11,
-                      backend=backend)
+    res = gwas_fn(view, Y, covariates=C, design="trio", mother=mo, father=fa, block_size=11)
     n = view.n
     assert res["df"] == n - 5
     checked = 0
@@ -156,20 +159,20 @@ def test_trio_joint_fit(pop, data, backend):
     assert checked > view.m
 
 
-def test_validation(data, backend):
+def test_validation(data, gwas_fn):
     view, _, _, Y = data
     with pytest.raises(ValueError):
-        gwas_arrays(view, Y, design="nope", backend=backend)
+        gwas_fn(view, Y, design="nope")
     with pytest.raises(ValueError):
-        gwas_arrays(view, Y, design="sib_difference", backend=backend)
+        gwas_fn(view, Y, design="sib_difference")
     with pytest.raises(ValueError):
-        gwas_arrays(view, Y, design="trio", backend=backend)
+        gwas_fn(view, Y, design="trio")
     bad = Y.copy()
     bad[0, 0] = np.nan
     with pytest.raises(ValueError):
-        gwas_arrays(view, bad, backend=backend)
+        gwas_fn(view, bad)
     with pytest.raises(ValueError):
-        gwas_arrays(view, Y[:-1], backend=backend)
+        gwas_fn(view, Y[:-1])
 
 
 def _same(a, b, keys):
@@ -183,7 +186,7 @@ def _same(a, b, keys):
 @needs_falconer
 @pytest.mark.parametrize("design", ["population", "sib_difference", "trio"])
 def test_backends_agree(pop, data, design):
-    """Falconer's kernel on packed genotypes reproduces the native numpy pass, per design."""
+    """Falconer's kernel on packed genotypes reproduces the numpy reference, per design."""
     view, _, C, Y = data
     kw = {}
     if design == "sib_difference":
@@ -194,19 +197,19 @@ def test_backends_agree(pop, data, design):
     elif design == "trio":
         kw = dict(mother=GenotypeView(pop.store, pop.mother[view.individuals]),
                   father=GenotypeView(pop.store, pop.father[view.individuals]))
-    a = gwas_arrays(view, Y, covariates=C, design=design, backend="native", **kw)
-    b = gwas_arrays(view, Y, covariates=C, design=design, backend="falconer", n_threads=2, **kw)
+    a = gwas_arrays_native(view, Y, covariates=C, design=design, **kw)
+    b = gwas_arrays(view, Y, covariates=C, design=design, n_threads=2, **kw)
     keys = ["beta", "se", "freq"] + (["beta_parental", "se_parental", "cov"] if design == "trio" else [])
     _same(a, b, keys)
-    c = gwas_arrays(view, Y[:, 0], design=design, backend="falconer", **kw)   # no covariates, 1 trait
-    d = gwas_arrays(view, Y[:, 0], design=design, backend="native", **kw)
+    c = gwas_arrays(view, Y[:, 0], design=design, **kw)   # no covariates, 1 trait
+    d = gwas_arrays(view, Y[:, 0], design=design, **kw)
     _same(c, d, keys)
 
 
 @needs_falconer
 @pytest.mark.parametrize("design", ["population", "trio"])
 def test_backends_agree_on_undefined_sites(pop, data, design):
-    """A few individuals leave sites without variation: both backends report the same ones as NaN."""
+    """A few individuals leave sites without variation: Falconer and the reference report the same ones as NaN."""
     view, _, _, Y = data
     rows = np.arange(10)
     v = view.subset(individuals=rows)
@@ -214,17 +217,14 @@ def test_backends_agree_on_undefined_sites(pop, data, design):
     if design == "trio":
         kw = dict(mother=GenotypeView(pop.store, pop.mother[v.individuals]),
                   father=GenotypeView(pop.store, pop.father[v.individuals]))
-    a = gwas_arrays(v, Y[rows], design=design, backend="native", **kw)
-    b = gwas_arrays(v, Y[rows], design=design, backend="falconer", **kw)
+    a = gwas_arrays_native(v, Y[rows], design=design, **kw)
+    b = gwas_arrays(v, Y[rows], design=design, **kw)
     assert np.isnan(a["beta"]).any()
     _same(a, b, ["beta", "se", "freq"] + (["beta_parental", "se_parental", "cov"] if design == "trio" else []))
 
 
-def test_backend_argument_and_missing_falconer(data, monkeypatch):
+def test_missing_falconer_raises(data, monkeypatch):
     view, _, _, Y = data
-    with pytest.raises(ValueError, match="backend"):
-        gwas_arrays(view, Y, backend="plink")
     monkeypatch.setitem(__import__("sys").modules, "falconer", None)     # as if not installed
     with pytest.raises(OptionalDependencyError, match="Falconer"):
-        gwas_arrays(view, Y)                                             # the default needs it
-    assert gwas_arrays(view, Y, backend="native")["beta"].shape == (view.m, 2)
+        gwas_arrays(view, Y)

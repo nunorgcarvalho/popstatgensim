@@ -2,11 +2,10 @@
 
 Three entry points, all on records aligned by the global ``site`` index:
 
-* :func:`ld_scores`: LD Scores of a genotype panel -> ``LDScores``. ``backend="falconer"`` calls
+* :func:`ld_scores`: LD Scores of a genotype panel -> ``LDScores``. It calls
   :func:`falconer.ldsc.ld_scores` once, with the chromosome of every site (``chrom=``, so
-  windows never cross chromosomes) and ``chunk=1`` (exact cM windows);
-  ``backend="native"`` is a short numpy reference with the same conventions, for cross-checks
-  and for use without Falconer (it is O(m_chr^2) in memory per chromosome).
+  windows never cross chromosomes) and ``chunk=1`` (exact cM windows). The numpy reference it
+  is tested against is in ``tests/helpers/native_reference.py``.
 * :func:`ldsc_h2`: SNP heritability (optionally partitioned) -> ``EstimateResult``.
 * :func:`ldsc_rg`: genetic correlation of two traits -> ``EstimateResult``.
 
@@ -54,8 +53,6 @@ if TYPE_CHECKING:
 
 __all__ = ["ld_scores", "ldsc_h2", "ldsc_rg"]
 
-_COMMON_MAF = 0.05
-
 
 # --------------------------------------------------------------------------------------------
 # LD Scores
@@ -88,27 +85,6 @@ def _chromosomes(chrom: np.ndarray, pos: np.ndarray) -> list[tuple[int, slice]]:
     return runs
 
 
-def _native_chromosome(D: np.ndarray, coords: np.ndarray, window: float, A: np.ndarray):
-    """LDSC's LD Scores of one chromosome in plain numpy: (l2 (m, k) NaN where dropped, M (k,),
-    M_5_50 (k,), kept (m,))."""
-    D = np.asarray(D, dtype=np.float64)
-    n, m = D.shape
-    freq = D.mean(axis=0) / 2
-    maf = np.minimum(freq, 1 - freq)
-    kept = (maf > 0) & ~np.all(D == 1, axis=0)
-    X = D[:, kept] - D[:, kept].mean(axis=0)
-    X /= np.sqrt(np.mean(X * X, axis=0))
-    r = X.T @ X / n
-    r2 = r * r
-    r2 -= (1 - r2) / (n - 2)
-    c = coords[kept]
-    r2[np.abs(c[:, None] - c[None, :]) > window] = 0.0
-    Ak = A[kept]
-    l2 = np.full((m, A.shape[1]), np.nan)
-    l2[kept] = r2 @ Ak
-    return l2, Ak.sum(axis=0), Ak[maf[kept] > _COMMON_MAF].sum(axis=0), kept
-
-
 def ld_scores(
     genotypes: Any,
     *,
@@ -117,7 +93,6 @@ def ld_scores(
     window_cm: float = 1.0,
     annot: np.ndarray | None = None,
     annot_names: Sequence[str] | None = None,
-    backend: str = "falconer",
     n_threads: int | None = None,
 ) -> LDScores:
     """LD Scores of a reference panel in exact cM windows.
@@ -126,7 +101,7 @@ def ld_scores(
     ----------
     genotypes : (n, m) array_like of int, or a genotype view
         Dosages (0/1/2) of the reference individuals; or an object with ``packed_bed()``
-        (``(m, ceil(n/4))`` PLINK 2-bit, preferred by the Falconer backend) and/or
+        (``(m, ceil(n/4))`` PLINK 2-bit, preferred) and/or
         ``dosages()``, ``n``, ``sites`` and ``map`` (a ``GenotypeView``).
     map : object with ``chrom`` and ``pos_cm``, or a ``(chrom, pos_cm)`` pair, optional
         Per-site chromosome and genetic position (cM), sites sorted by chromosome; default the
@@ -140,8 +115,6 @@ def ld_scores(
         Without it the record has a one-dimensional ``l2``.
     annot_names : sequence of str, optional
         Names of the k annotations (default ``annot1``, ...).
-    backend : {"falconer", "native"}
-        Falconer's C kernel, or the numpy reference.
     n_threads : int or None
         Threads for Falconer's kernel and BLAS.
         ``None`` (the default) uses the environment's thread count (`core.threads`).
@@ -152,15 +125,13 @@ def ld_scores(
         Over the sites that got a score (monomorphic sites are left out), with ``m_total`` /
         ``m_common`` summed over chromosomes and ``n_ref`` the number of individuals.
     """
-    if backend not in ("falconer", "native"):
-        raise ValueError(f"backend must be 'falconer' or 'native', got {backend!r}")
     view = hasattr(genotypes, "dosages") or hasattr(genotypes, "packed_bed")
     packed = None
     if view:
         gmap = genotypes.map if map is None else map
         sites = getattr(genotypes, "sites", None) if sites is None else sites
         n = int(genotypes.n)
-        if backend == "falconer" and hasattr(genotypes, "packed_bed"):
+        if hasattr(genotypes, "packed_bed"):
             packed = np.asarray(genotypes.packed_bed())
             D = None
             m = packed.shape[0]
@@ -186,24 +157,14 @@ def ld_scores(
     if n < 3:
         raise ValueError("LD Scores need at least 3 reference individuals")
 
-    runs = _chromosomes(chrom, pos)
-    if backend == "native":
-        l2 = np.full((m, k), np.nan)
-        M = np.zeros(k)
-        M_common = np.zeros(k)
-        for _, sl in runs:
-            lc, mc, mcc, _ = _native_chromosome(D[:, sl], pos[sl], float(window_cm), A[sl])
-            l2[sl] = lc
-            M += mc
-            M_common += mcc
-    else:
-        fl = falconer("ldsc")
-        geno = (packed, n) if packed is not None else D
-        res = fl.ld_scores(geno, float(window_cm), coords=pos, annot=A, chunk=1, chrom=chrom,
-                           n_threads=resolve_threads(n_threads))
-        l2 = np.asarray(res.l2, dtype=np.float64).reshape(m, k)
-        M = np.asarray(res.M, dtype=np.float64).reshape(k)
-        M_common = np.asarray(res.M_5_50, dtype=np.float64).reshape(k)
+    _chromosomes(chrom, pos)          # sites sorted by chromosome, cM non-decreasing
+    fl = falconer("ldsc")
+    geno = (packed, n) if packed is not None else D
+    res = fl.ld_scores(geno, float(window_cm), coords=pos, annot=A, chunk=1, chrom=chrom,
+                       n_threads=resolve_threads(n_threads))
+    l2 = np.asarray(res.l2, dtype=np.float64).reshape(m, k)
+    M = np.asarray(res.M, dtype=np.float64).reshape(k)
+    M_common = np.asarray(res.M_5_50, dtype=np.float64).reshape(k)
     ok = np.all(np.isfinite(l2), axis=1)
     if not ok.any():
         raise ValueError("no site got an LD Score (all monomorphic?)")

@@ -416,7 +416,7 @@ class Cohort:
             ``imputed`` only. Default 0.02, the same threshold as Falconer's RDR path; None keeps
             every imputed member. The number left out, by method, goes to the log and to
             ``imputed.diagnostics["rdr_filter"]``. A member with no ``theta_perp`` is kept.
-        **options : `cohort.grm.rdr_grms` options (``backend``, ``block_size``, ``n_threads``,
+        **options : `cohort.grm.rdr_grms` options (``block_size``, ``n_threads``,
             ``dtype``, ``labels``)
         """
         from .grm import rdr_grms, rdr_grms_from_sums
@@ -446,17 +446,15 @@ class Cohort:
     @overload
     def gwas(self, trait: str, *, component: str | None = None,
              design: Literal["population", "sib_difference"] = "population", covariates=None,
-             pcs: int = 0, sites=None, block_size: int | None = None,
-             backend: str = "falconer", n_threads: int | None = None) -> "SumStats": ...
+             pcs: int = 0, sites=None, n_threads: int | None = None) -> "SumStats": ...
 
     @overload
     def gwas(self, trait: str, *, component: str | None = None, design: Literal["trio"],
-             covariates=None, pcs: int = 0, sites=None, block_size: int | None = None,
-             backend: str = "falconer", n_threads: int | None = None) -> "TrioSumStats": ...
+             covariates=None, pcs: int = 0, sites=None,
+             n_threads: int | None = None) -> "TrioSumStats": ...
 
     def gwas(self, trait: str, *, component: str | None = None, design: str = "population",
-             covariates=None, pcs: int = 0, sites=None, block_size: int | None = None,
-             backend: str = "falconer", n_threads: int | None = None):
+             covariates=None, pcs: int = 0, sites=None, n_threads: int | None = None):
         """Per-site association of a trait (`cohort.gwas`), with the family design filled in.
 
         Parameters
@@ -469,12 +467,9 @@ class Cohort:
             parents' genotypes.
         covariates, pcs : see `design`
         sites : global site indices, optional (default all)
-        block_size : sites per block of the native backend
-        backend : {"falconer", "native", "auto"}
-            Falconer's kernel on the packed genotypes (default; Falconer is optional and a
-            missing install raises `OptionalDependencyError`), the numpy reference, or Falconer
-            when installed and numpy otherwise. Same results to about 1e-13.
-        n_threads : threads of Falconer's kernel (``None``: the environment's, `core.threads`)
+        n_threads : threads of Falconer's kernel on the packed genotypes (``None``: the
+            environment's, `core.threads`); Falconer is required (a missing install raises
+            `OptionalDependencyError`)
         """
         from .gwas import gwas
 
@@ -487,63 +482,22 @@ class Cohort:
             X = kept.design(covariates, pcs=pcs, n_threads=n_threads)
             return gwas(kept.view(sites), kept.phenotype(trait, component), covariates=X,
                         design="trio", mother=GenotypeView(store, mo, sites),
-                        father=GenotypeView(store, fa, sites), trait=label, block_size=block_size,
-                        backend=backend, n_threads=n_threads)
+                        father=GenotypeView(store, fa, sites), trait=label,
+                        n_threads=n_threads)
         X = self.design(covariates, pcs=pcs, n_threads=n_threads)
         family = self.family("sibship") if design == "sib_difference" else None
         return gwas(self.view(sites), self.phenotype(trait, component), covariates=X,
-                    design=design, family=family, trait=label, block_size=block_size,
-                    backend=backend, n_threads=n_threads)
+                    design=design, family=family, trait=label, n_threads=n_threads)
 
     def ld_scores(self, *, window_cm: float = 1.0, annot=None, annot_names=None,
-                  backend: str = "auto", n_threads: int | None = None, sites=None,
-                  block_size: int | None = None):
-        """LD Scores of the members as a reference panel.
+                  n_threads: int | None = None, sites=None):
+        """LD Scores of the members as a reference panel (`estimators.ld_scores`, Falconer's
+        kernel), following Falconer's (LDSC's) conventions: sites without a score (monomorphic
+        in the panel) are left out, and ``m_common`` counts sites with MAF > 5%."""
+        from ..estimators.ldsc import ld_scores
 
-        ``backend="auto"`` uses Falconer's kernel when Falconer is installed
-        (`estimators.ld_scores`) and the native streaming implementation (`cohort.ld_scores`)
-        otherwise; ``"falconer"`` or ``"native"`` force one. Both return the same record,
-        following Falconer's (LDSC's) conventions: sites without a score (monomorphic in the
-        panel) are left out, and ``m_common`` counts sites with MAF > 5%.
-        """
-        view = self.view(sites)
-        if backend == "auto":
-            import importlib.util
-
-            backend = "falconer" if importlib.util.find_spec("falconer") else "native"
-        if backend == "falconer":
-            from ..estimators.ldsc import ld_scores
-
-            return ld_scores(view, window_cm=window_cm, annot=annot, annot_names=annot_names,
-                             backend="falconer", n_threads=n_threads)
-        if backend != "native":
-            raise ValueError(f"backend must be 'auto', 'falconer' or 'native', got {backend!r}")
-        from .ld import ld_scores_arrays
-        from .records import LDScores
-
-        res = ld_scores_arrays(view, window_cm=window_cm, annot=annot, block_size=block_size)
-        poly = res["poly"]
-        if not poly.any():
-            raise ValueError("no site got an LD Score (all monomorphic?)")
-        one = annot is None or np.ndim(annot) == 1
-        A = np.ones((view.m, 1)) if annot is None else np.asarray(annot, dtype=np.float64)
-        A = A[:, None] if A.ndim == 1 else A
-        # Falconer's arithmetic: frequency of the other allele, then min(f, 1 - f); a site at
-        # exactly 5% then falls on the same side of "> 0.05" in both backends
-        two_n = 2 * view.n
-        f = (two_n - np.rint(np.asarray(view.freq) * two_n)) / two_n
-        maf = np.minimum(f, 1.0 - f)
-        m_total = A[poly].sum(axis=0)
-        m_common = A[poly & (maf > 0.05)].sum(axis=0)
-        l2 = res["l2"]
-        l2 = (l2[:, 0] if l2.ndim == 2 else l2) if one else l2
-        if one:
-            return LDScores(site=view.sites[poly], l2=l2[poly], m_total=float(m_total[0]),
-                            m_common=float(m_common[0]), window_cm=window_cm, n_ref=view.n,
-                            annot_names=None if annot_names is None else list(annot_names))
-        return LDScores(site=view.sites[poly], l2=l2[poly], m_total=m_total, m_common=m_common,
-                        window_cm=window_cm, n_ref=view.n,
-                        annot_names=None if annot_names is None else list(annot_names))
+        return ld_scores(self.view(sites), window_cm=window_cm, annot=annot,
+                         annot_names=annot_names, n_threads=n_threads)
 
     def ld_blocks(self, *, sites=None, **options):
         """`cohort.ld_blocks` of the members as a reference panel."""

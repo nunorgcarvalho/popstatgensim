@@ -9,6 +9,7 @@ import sys
 import numpy as np
 import pytest
 from helpers.cohort_data import small_pop
+from helpers.native_reference import gwas_arrays_native
 from helpers.populations import falconer_available, small_population
 
 import popstatgensim as psg
@@ -28,8 +29,9 @@ needs_neff = pytest.mark.skipif(not _neff_installed(),
 
 
 @pytest.fixture(params=["native", pytest.param("falconer", marks=needs_neff)])
-def backend(request):
-    return request.param
+def gwas_fn(request):
+    """The numpy reference and Falconer's kernel."""
+    return gwas_arrays_native if request.param == "native" else gwas_arrays
 
 
 @pytest.fixture(scope="module")
@@ -71,13 +73,12 @@ def _ols(D, y):
 
 # -- GWAS ---------------------------------------------------------------------------------------
 
-def test_sigma2_is_the_residual_variance_of_each_fit(data, backend):
+def test_sigma2_is_the_residual_variance_of_each_fit(data, gwas_fn):
     """sigma2, recovered from the estimates as y'My / (df + W), is the OLS residual variance."""
     view, x, C, Y, mo, fa = data
     xp = mo.dosages().astype(float) + fa.dosages().astype(float)
-    tri = gwas_arrays(view, Y, covariates=C, design="trio", mother=mo, father=fa,
-                      backend=backend, neff=False)
-    pop_ = gwas_arrays(view, Y, covariates=C, backend=backend, neff=False)
+    tri = gwas_fn(view, Y, covariates=C, design="trio", mother=mo, father=fa, neff=False)
+    pop_ = gwas_fn(view, Y, covariates=C, neff=False)
     n = view.n
     checked = 0
     for j in range(0, view.m, 3):
@@ -94,10 +95,9 @@ def test_sigma2_is_the_residual_variance_of_each_fit(data, backend):
 
 
 @needs_neff
-def test_trio_columns_are_falconers_functions(data, backend, nf):
+def test_trio_columns_are_falconers_functions(data, gwas_fn, nf):
     view, x, C, Y, mo, fa = data
-    res = gwas_arrays(view, Y, covariates=C, design="trio", mother=mo, father=fa,
-                      backend=backend)
+    res = gwas_fn(view, Y, covariates=C, design="trio", mother=mo, father=fa)
     f, s2 = res["freq"][:, None], res["sigma2"]
     se_pop = np.sqrt(res["se"] ** 2 + res["se_parental"] ** 2 + 2 * res["cov"])
     np.testing.assert_allclose(res["neff_dir"], nf.neff_from_se(res["se"], f, s2, "delta"))
@@ -142,13 +142,12 @@ def test_trio_columns_are_falconers_functions(data, backend, nf):
 
 
 @needs_neff
-def test_sib_difference_columns(gpop, data, backend, nf):
+def test_sib_difference_columns(gpop, data, gwas_fn, nf):
     view, x, C, Y, _, _ = data
     fam = gpop.family[view.individuals].copy()
     fam[:2] = -1                                       # unlabeled rows are dropped
     fam[2] = 10_000                                    # a singleton family is dropped
-    res = gwas_arrays(view, Y, covariates=C, design="sib_difference", family=fam,
-                      backend=backend)
+    res = gwas_fn(view, Y, covariates=C, design="sib_difference", family=fam)
     labels, sizes = np.unique(fam[fam >= 0], return_counts=True)
     sizes = sizes[sizes >= 2]
     assert res["n_used"] == sizes.sum()
@@ -164,9 +163,9 @@ def test_sib_difference_columns(gpop, data, backend, nf):
 
 
 @needs_neff
-def test_population_column(data, backend, nf):
+def test_population_column(data, gwas_fn, nf):
     view, _, C, Y, _, _ = data
-    res = gwas_arrays(view, Y, covariates=C, backend=backend)
+    res = gwas_fn(view, Y, covariates=C)
     np.testing.assert_allclose(res["neff_pop"], nf.neff_from_se(res["se"], res["freq"][:, None],
                                                                 res["sigma2"], "beta"))
     assert set(_neff.GWAS_COLUMNS["population"]) == {k for k in res if k.startswith("neff_")
@@ -178,8 +177,8 @@ def test_population_column(data, backend, nf):
 def test_backends_agree_on_the_columns(data):
     view, _, C, Y, mo, fa = data
     kw = dict(covariates=C, design="trio", mother=mo, father=fa)
-    a = gwas_arrays(view, Y, backend="native", **kw)
-    b = gwas_arrays(view, Y, backend="falconer", n_threads=2, **kw)
+    a = gwas_arrays_native(view, Y, **kw)
+    b = gwas_arrays(view, Y, n_threads=2, **kw)
     for k in ("sigma2",) + _neff.GWAS_COLUMNS["trio"]:
         np.testing.assert_allclose(a[k], b[k], rtol=1e-8, equal_nan=True, err_msg=k)
 
@@ -202,13 +201,13 @@ def test_trio_sumstats_carry_the_columns_and_log_one_line(data, caplog):
     assert bare.neff_dir is None and bare.neff_summary is None
 
 
-def test_without_falconer_the_native_gwas_has_no_columns(data, monkeypatch):
+def test_without_falconer_the_reference_gwas_has_no_columns(data, monkeypatch):
     view, _, _, Y, mo, fa = data
     monkeypatch.setitem(sys.modules, "falconer", None)                  # as if not installed
-    res = gwas_arrays(view, Y, design="trio", mother=mo, father=fa, backend="native")
+    res = gwas_arrays_native(view, Y, design="trio", mother=mo, father=fa)
     assert "sigma2" in res and "neff_dir" not in res
     with pytest.raises(OptionalDependencyError, match="Falconer"):
-        gwas_arrays(view, Y, design="trio", mother=mo, father=fa, backend="native", neff=True)
+        gwas_arrays_native(view, Y, design="trio", mother=mo, father=fa, neff=True)
 
 
 # -- the truth plug-in and RDR -------------------------------------------------------------------

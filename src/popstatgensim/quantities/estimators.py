@@ -43,7 +43,7 @@ kind           args (all optional unless marked)
                ``[kind, spec]`` as in `cohort.partition.PARTITION_PRESETS`), ``names``, ``rest``,
                ``alpha``, ``prefix``, ``ld_window_cm``, ``block_size``; one GRM per class,
                which ``estimator.greml`` fits with their SNP counts (enrichment)
-``ld_scores``  ``window_cm``, ``backend``, ``sites``
+``ld_scores``  ``window_cm``, ``sites``
 ``ld_blocks``  ``sites``, ``block_cm``, ``boundaries``, ``max_sites``
 =============  =====================================================================
 
@@ -101,8 +101,8 @@ _ARGS = {
     "grm": {"component", "sites", "alpha", "label", "depth", "block_size", "imputed",
             "min_theta_perp"},
     "grm_partition": {"partition", "names", "rest", "alpha", "prefix", "ld_window_cm", "block_size"},
-    "sumstats": {"trait", "design", "covariates", "pcs", "sites", "block_size"},
-    "ld_scores": {"window_cm", "backend", "sites", "block_size"},
+    "sumstats": {"trait", "design", "covariates", "pcs", "sites"},
+    "ld_scores": {"window_cm", "sites"},
     "ld_blocks": {"sites", "block_cm", "boundaries", "max_sites"},
 }
 _GRM_COMPONENTS = ("snp", "ibd", "pedigree", "rdr")
@@ -332,13 +332,11 @@ def _build_sumstats(cohort, a: dict):
     t, _, c = a["trait"].partition(".")
     return cohort.gwas(t, component=c or None, design=a.get("design", "population"),
                        covariates=a.get("covariates"), pcs=int(a.get("pcs", 0)),
-                       sites=_sites(a.get("sites")), block_size=a.get("block_size"))
+                       sites=_sites(a.get("sites")))
 
 
 def _build_ld_scores(cohort, a: dict):
-    return cohort.ld_scores(window_cm=float(a.get("window_cm", 1.0)),
-                            backend=a.get("backend", "auto"), sites=_sites(a.get("sites")),
-                            block_size=a.get("block_size"))
+    return cohort.ld_scores(window_cm=float(a.get("window_cm", 1.0)), sites=_sites(a.get("sites")))
 
 
 def _build_ld_blocks(cohort, a: dict):
