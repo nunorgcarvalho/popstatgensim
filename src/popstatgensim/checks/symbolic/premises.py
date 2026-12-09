@@ -34,7 +34,7 @@ from sympy.core.function import AppliedUndef
 
 from .domains import Domain
 from .operators import MOMENTS, OVERS
-from .vocabulary import Vocabulary
+from .vocabulary import Parent, Vocabulary
 
 __all__ = ["Rule", "Domain", "Independence", "Premise", "Registry", "KINDS", "head_of"]
 
@@ -54,6 +54,16 @@ def head_of(expr: sp.Basic) -> tuple:
     if isinstance(expr, sp.Pow) and head_of(expr.base) != ("other",):
         return ("pow",) + head_of(expr.base)
     return ("other",)
+
+
+def _recursive(lhs: sp.Basic, rhs: sp.Basic) -> bool:
+    """Whether ``rhs`` holds a node with ``lhs``'s head at a parent index (``x_{m(i),k}`` for
+    ``x_{ik}``), so the rule would apply to its own output."""
+    head = head_of(lhs)
+    if head == ("other",):
+        return False
+    return any(head_of(a) == head and a.has(Parent)
+               for a in sp.preorder_traversal(rhs) if isinstance(a, sp.Basic))
 
 
 @dataclass(frozen=True)
@@ -174,7 +184,13 @@ class Registry:
         rhs = rhs.replace(lambda e: isinstance(e, sp.Sum),
                           lambda e: e.xreplace({lim[0]: sp.Dummy(lim[0].name)
                                                 for lim in e.limits}))
-        wilds = {s: sp.Wild(f"{s.name}_") for s in generic}
+        # A rule whose right side holds its own left side at a parent (x_{ik} = x_{m(i),k}/2 +
+        # ...) would rewrite that term again, and again for the grandparent, without end: its
+        # wildcards match only plain index values, so it expands an individual in terms of its
+        # parents once and never reaches into a parent index.
+        recursive = _recursive(lhs, rhs)
+        props = [lambda e: not e.has(Parent)] if recursive else []
+        wilds = {s: sp.Wild(f"{s.name}_", properties=props) for s in generic}
         return Rule(lhs.xreplace(wilds), rhs.xreplace(wilds), text or f"{lhs} = {rhs}")
 
     def premise(self, id: str, kind: str, *,

@@ -783,7 +783,7 @@ class SymbolTable:
         meaning is the slot's type); for an individual, any single letter that is not a placeholder
         letter of another type (whether it is bound is the compiler's check); digits for
         sites, generations and individuals; and, for an individual, a parent of one (``m(i)``, ``u(i)``: an origin
-        letter or literal applied to an individual letter).
+        letter or literal applied to an individual letter, or to a parent of one: ``m(p(i))``).
         """
         if kind is None:
             return True
@@ -808,12 +808,16 @@ class SymbolTable:
                 # check (design 5.8, "letters are bound, never implied"), so that the error says so.
                 return not any(letter in ls for k, ls in self.letters_by_type.items() if k != kind)
             return not primes and not sign and letter in self.literals.get(kind, ())
-        m = re.fullmatch(r"([A-Za-z])\(([A-Za-z])'*\)", value)
+        m = re.fullmatch(r"([A-Za-z])\((.+)\)", value)
         if m and kind == "individual":
+            # a parent of an individual, nesting allowed (m(p(i)), a paternal grandmother)
             f, arg = m.groups()
-            return (arg in self.letters_by_type.get("individual", ())
-                    and (f in self.letters_by_type.get("origin", ())
-                         or f in self.literals.get("origin", ())))
+            if not (f in self.letters_by_type.get("origin", ())
+                    or f in self.literals.get("origin", ())):
+                return False
+            if re.fullmatch(r"[A-Za-z]'*", arg):
+                return arg.rstrip("'") in self.letters_by_type.get("individual", ())
+            return self.accepts(kind, arg)
         return False
 
     # -- matching

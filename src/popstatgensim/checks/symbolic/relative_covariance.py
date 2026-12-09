@@ -59,6 +59,8 @@ def vocabulary() -> Vocabulary:
         Family("x_perp", (I, K), BOTH, latex=r"x^{\perp}_{%(i)s%(k)s}"),
         Family("g_perp", (I,), IND, latex=r"g^{\perp}_{%(i)s}"),
         Family("T", (U, I, K), BOTH, "binary", latex="T^{(%(u)s)}_{%(i)s%(k)s}"),
+        # The mutation rate (glossary id mutation-rate; the No-mutation box sets it to 0).
+        Family("nu", (), frozenset(), "unit", latex=r"\nu"),
         Family("p", (K,), VAR, "unit", latex="p_{%(k)s}"),
         Family("q", (K,), VAR, "unit", latex="q_{%(k)s}"),
         Family("beta", (K,), VAR, latex=r"\beta_{%(k)s}"),
