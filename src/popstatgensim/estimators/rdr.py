@@ -32,21 +32,25 @@ See ``falconer/rdr.py`` for what each part is and for its standard error. Withou
 from the fit's sampling covariance.
 
 Engines (``method="he"``): `he` on a cohort defaults to ``engine="auto"``: randomized with true
-parents from `AUTO_RANDOMIZED_MIN_N` (20,000) individuals (`AUTO_TRACE_PROBES` = 100 probes),
-exact otherwise and always with imputed parents (`resolve_he_engine`; decision D-0104). This
+or imputed parents from `AUTO_RANDOMIZED_MIN_N` (20,000) individuals (`AUTO_TRACE_PROBES` = 100 probes),
+exact otherwise (`resolve_he_engine`; decisions D-0104 and D-0114: imputed parents too, now that the
+randomized fit has a calibrated standard error). This
 function's own ``engine=`` is None (operators: randomized, else exact), ``"exact"`` or
 ``"randomized"``. ``engine="exact"`` fits the three matrices formed in
 memory; ``engine="randomized"`` fits them as genotype operators (``falconer.rdr.operators``,
 `Cohort.rdr_operators`) by randomized Haseman-Elston, estimating only the traces
 ``tr(P R_a P R_k)`` of the moment equations from ``trace_probes`` random probes (seed
 ``trace_seed``); everything else (``y' R y``, the diagonals, the covariate and PC terms) is
-exact. No n x n matrix is formed. Standard errors are a delete-one-block jackknife over blocks of
-sites (``se="jackknife"``, the default) or none (``se="none"``); the Gaussian sandwich is not
-available. The trace probes are not the sandwich's probes (`he`'s ``n_probes``). The Monte
-Carlo noise of the estimates shrinks as ``1/sqrt(trace_probes)``. With true parents the
-jackknife is calibrated in simulations; with imputed parents it understates the standard
-errors (0.3 to 0.6 of the spread of the estimates), so the cohort form warns and the exact
-engine is the one to use for standard errors there.
+exact. No n x n matrix is formed. Standard errors: ``se="auto"`` (the default) is the randomized sandwich
+(``se="sandwich"``; the exact route's formula from random-probe traces, which also covers the
+fit's own probe noise) with imputed parental sums and the delete-one-block jackknife over blocks
+of sites with true parental genotypes; either can be asked for by name, and ``se="none"`` gives
+none. The trace probes are not the sandwich's probes (`he`'s ``n_probes``). The Monte
+Carlo noise of the estimates shrinks as ``1/sqrt(trace_probes)``. The sandwich is calibrated in
+simulations with imputed parents (SE over the spread of the estimates 0.88 to 1.16, matching the
+exact sandwich to within 0.04) and, conservatively, with true parents (up to 1.2); the site
+jackknife is calibrated with true parents but understates the standard errors with imputed
+parents (0.3 to 0.6 of the spread), so an explicit ``se="jackknife"`` there warns.
 
 Effective sample sizes: given ``theta_perp`` (per individual; 1 with true parents), the result
 reports the N_eff of each variance component under the null in trio-equivalent units
@@ -91,21 +95,18 @@ def resolve_he_engine(n: int | None, *, rdr_cohort: bool, imputed: bool,
                       exact_only_options: Sequence[str] = ()) -> tuple[str, str]:
     """``(engine, reason)`` of ``engine="auto"`` for an HE fit.
 
-    The randomized engine needs an RDR fit on a cohort with true parents and at least
-    `AUTO_RANDOMIZED_MIN_N` individuals (``n``, the cohort's size, an upper bound of the members
-    used) and no option of the exact engine (``exact_only_options``, e.g. the sandwich). Imputed
-    parents always resolve to exact: the randomized engine's jackknife standard errors are not
-    calibrated there (until Falconer offers one).
+    The randomized engine needs an RDR fit on a cohort with at least `AUTO_RANDOMIZED_MIN_N`
+    individuals (``n``, the cohort's size, an upper bound of the members used) and no option of
+    the exact engine (``exact_only_options``, e.g. ``groups``). True and imputed parents alike:
+    the randomized sandwich standard error is calibrated for both (decision D-0114).
     """
     if not rdr_cohort:
         return "exact", "not an RDR fit on a cohort (only that has a randomized engine)"
-    if imputed:
-        return "exact", ("imputed parents: the randomized engine's jackknife standard errors "
-                         "are not calibrated for them")
     if exact_only_options:
         return "exact", f"{', '.join(exact_only_options)} given (options of the exact engine)"
+    parents = "imputed" if imputed else "true"
     if n is not None and n >= AUTO_RANDOMIZED_MIN_N:
-        return "randomized", (f"true parents and n = {n} >= {AUTO_RANDOMIZED_MIN_N} "
+        return "randomized", (f"{parents} parents and n = {n} >= {AUTO_RANDOMIZED_MIN_N} "
                               f"(AUTO_RANDOMIZED_MIN_N)")
     return "exact", f"n = {n} < {AUTO_RANDOMIZED_MIN_N} (AUTO_RANDOMIZED_MIN_N)"
 
@@ -116,14 +117,15 @@ def is_rdr_operators(x: Any) -> bool:
 
 
 def randomized_se(se: str | None) -> str | None:
-    """Falconer's ``se`` for the randomized engine: ``"jackknife"`` (the default, also for
-    None) or None (``"none"``); the sandwich is refused."""
-    se = "jackknife" if se is None else se
+    """Falconer's ``se`` for the randomized engine: ``"auto"`` (the default, also for None:
+    the sandwich with imputed parental sums, the site jackknife with true parents),
+    ``"sandwich"``, ``"jackknife"``, or None (``"none"``)."""
+    se = "auto" if se is None else se
     if se == "none":
         return None
-    if se != "jackknife":
-        raise ValueError("the randomized engine's standard errors are se='jackknife' (over "
-                         f"blocks of sites) or se='none'; got {se!r} (no sandwich)")
+    if se not in ("auto", "sandwich", "jackknife"):
+        raise ValueError("the randomized engine's standard errors are se='auto' (the default), "
+                         f"'sandwich', 'jackknife' (over blocks of sites) or 'none'; got {se!r}")
     return se
 
 
@@ -135,6 +137,9 @@ def _randomized_diagnostics(res: Any, labels: Sequence[str]) -> dict[str, Any]:
     if res.se_method == "jackknife":
         diag["n_blocks"] = int(res.n_blocks)
         diag["se_detail"] = f"jackknife over sites ({int(res.n_blocks)} blocks)"
+    elif res.se_method == "sandwich":
+        diag["se_probes"] = int(res.se_probes or 0)
+        diag["se_detail"] = f"randomized sandwich ({diag['se_probes']} probes)"
     else:
         diag["se_detail"] = "none"
     return diag

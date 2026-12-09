@@ -108,9 +108,18 @@ def test_pcs_and_imputed_parents(cohort, sparse):
     assert res.diagnostics["se"] == "none" and "neff" in res.diagnostics
     assert res.messages[0].startswith("RDR:")
     assert not any("understates" in m for m in res.messages)
-    # the jackknife over sites is too small with imputed parents: warned and logged
-    with pytest.warns(UserWarning, match="understates the standard errors"):
+    # the default se="auto" is the randomized sandwich with imputed parents: no warning
+    import warnings
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
         res = he(sparse, "z", components="rdr", imputed=r, engine="randomized")
+    assert res.diagnostics["se"] == "sandwich" and res.diagnostics["se_probes"] > 0
+    assert res.diagnostics["se_detail"].startswith("randomized sandwich")
+    assert np.isfinite(res.se("var[p]")) and not any("understates" in m for m in res.messages)
+    # an explicit jackknife over sites is too small with imputed parents: warned and logged
+    with pytest.warns(UserWarning, match="understates the standard errors"):
+        res = he(sparse, "z", components="rdr", imputed=r, engine="randomized", se="jackknife")
     assert any("understates" in m for m in res.messages)
 
 
@@ -138,7 +147,7 @@ def test_resolution_rule():
         return resolve_he_engine(n, **{"rdr_cohort": True, "imputed": False, **kw})[0]
 
     assert f(N) == "randomized" and f(N - 1) == "exact" and f(10 * N) == "randomized"
-    assert f(10 * N, imputed=True) == "exact"
+    assert f(10 * N, imputed=True) == "randomized" and f(N - 1, imputed=True) == "exact"
     assert f(10 * N, exact_only_options=["groups"]) == "exact"
     assert f(10 * N, rdr_cohort=False) == "exact"
 
@@ -157,12 +166,12 @@ def test_auto_picks_randomized_above_the_threshold(cohort, monkeypatch):
     # explicit settings win; the sandwich or exact-only options keep it exact
     assert he(cohort, "z", components="rdr", trace_probes=30).diagnostics["trace_probes"] == 30
     assert he(cohort, "z", components="rdr", se="none").diagnostics["se_detail"] == "none"
-    assert he(cohort, "z", components="rdr", se="sandwich").diagnostics["engine"] == "exact"
+    assert he(cohort, "z", components="rdr", se="sandwich").diagnostics["se"] == "sandwich"
     assert he(cohort, "z", components="rdr", engine="exact").diagnostics.get("engine") is None
     assert he(cohort, "z", components="rdr", engine="randomized").diagnostics["trace_probes"] == 50
 
 
-def test_auto_keeps_imputed_parents_exact(sparse, monkeypatch):
+def test_auto_extends_to_imputed_parents(sparse, monkeypatch):
     import importlib
 
     rdr_mod = importlib.import_module("popstatgensim.estimators.rdr")
@@ -170,8 +179,13 @@ def test_auto_keeps_imputed_parents_exact(sparse, monkeypatch):
     monkeypatch.setattr(rdr_mod, "AUTO_RANDOMIZED_MIN_N", 10)
     r = sparse.impute_parental("falconer:best")
     res = he(sparse, "z", components="rdr", imputed=r)
+    d = res.diagnostics
+    assert d["engine"] == "randomized" and d["se"] == "sandwich"
+    assert d["engine_resolution"]["resolved"] == "randomized" and "imputed" in d["engine_resolution"]["reason"]
+    # below the threshold it stays exact
+    monkeypatch.setattr(rdr_mod, "AUTO_RANDOMIZED_MIN_N", 10**9)
+    res = he(sparse, "z", components="rdr", imputed=r)
     assert res.diagnostics["engine"] == "exact" and res.diagnostics["se"] == "sandwich"
-    assert "imputed" in res.diagnostics["engine_resolution"]["reason"]
 
 
 def test_auto_is_exact_without_rdr(cohort, monkeypatch):
@@ -185,8 +199,9 @@ def test_auto_is_exact_without_rdr(cohort, monkeypatch):
 
 
 def test_the_options_of_each_engine_are_kept_apart(cohort):
-    with pytest.raises(ValueError, match="no sandwich"):
-        he(cohort, "z", components="rdr", engine="randomized", se="sandwich")
+    assert he(cohort, "z", components="rdr", engine="randomized", se="sandwich").diagnostics["se"] == "sandwich"
+    with pytest.raises(ValueError, match="se must|standard errors are"):
+        he(cohort, "z", components="rdr", engine="randomized", se="bootstrap")
     with pytest.raises(ValueError, match="trace_probes"):
         he(cohort, "z", components="rdr", engine="randomized", n_probes=100)
     with pytest.raises(ValueError, match="exact engine"):

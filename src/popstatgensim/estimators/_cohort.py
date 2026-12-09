@@ -129,12 +129,13 @@ COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
 #: ``pc_set=`` of the RDR fit, the default first (decision D-0083; module docstring).
 RDR_PC_SETS = ("both", "parental", "proband")
 
-#: Logged and warned by the randomized RDR fit on imputed parents with jackknife standard errors.
+#: Logged and warned by the randomized RDR fit on imputed parents with an explicit ``se="jackknife"``
+#: (the default ``se="auto"`` uses the calibrated sandwich there).
 RANDOMIZED_IMPUTED_SE_WARNING = (
     "rdr: the randomized engine's jackknife over blocks of sites understates the standard "
     "errors with imputed parents (about 0.3 to 0.6 of the spread of the estimates in "
-    "simulations, worst for var[p]); the estimates are sound, but use engine='exact' for "
-    "standard errors")
+    "simulations, worst for var[p]); the estimates are sound, but use se='sandwich' (the "
+    "default, se='auto') for standard errors")
 
 #: Rows of parental sums projected at a time (``falconer.rdr.parental_pcs``).
 _PROJECT_ROWS = 1024
