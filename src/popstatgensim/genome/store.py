@@ -12,6 +12,7 @@ from ._lazy import kernels as _k
 from .founders import FounderHaplotypes
 from .map import GenomeMap
 from .mosaic import Mosaic, compose, concat
+from .mutation import Mutations
 from .transmission import (
     Transmission,
     UnlinkedTransmission,
@@ -192,6 +193,21 @@ def _concat_records(parts: list):
                         np.concatenate([p.switches for p in parts]))
 
 
+def _flip_tracked_bits(H: np.ndarray, mut: Mutations, tracked: np.ndarray) -> None:
+    """Flip the bits of (n, 2, W) uint64 haplotype words ``H`` at the de novo mutations of
+    ``mut`` that fall on the tracked sites ``tracked`` (sorted)."""
+    sites = mut.sites.astype(np.int64)
+    pos = np.searchsorted(tracked, sites)
+    hit = pos < tracked.shape[0]
+    hit[hit] = tracked[pos[hit]] == sites[hit]
+    if not hit.any():
+        return
+    q = mut.gamete_of()[hit]
+    pos = pos[hit]
+    bits = np.left_shift(np.uint64(1), (pos & 63).astype(np.uint64))
+    np.bitwise_xor.at(H, (q >> 1, q & 1, pos >> 6), bits)
+
+
 def _clone_gametes(clone, mother: np.ndarray, father: np.ndarray) -> np.ndarray:
     """Gamete rows (maternal ``2 j``, paternal ``2 j + 1``) with offspring ``j`` taking the
     gametes of offspring ``clone[j]`` where ``clone[j] >= 0`` (see `GenomeStore.add_generation`)."""
@@ -250,6 +266,8 @@ class GenomeStore(ABC):
         self._mother: list[np.ndarray | None] = [None]
         self._father: list[np.ndarray | None] = [None]
         self._records: list[Transmission | UnlinkedTransmission | None] = [None]
+        # de novo mutations of each generation (None: none were given, the usual case)
+        self._mutations: list[Mutations | None] = [None]
 
     # -- bookkeeping -------------------------------------------------------------------------
 
@@ -281,6 +299,19 @@ class GenomeStore(ABC):
         if self._records[g] is None:
             raise ValueError(f"the record of generation {g} was dropped by retain")
         return self._records[g]
+
+    def mutations(self, generation: int) -> Mutations | None:
+        """The de novo mutations given to `add_generation` for ``generation`` (>= 1; negative
+        from the latest), or None if there were none (always, at mutation rate 0)."""
+        g = self._generation_index(generation)
+        if g == 0:
+            raise ValueError("the founders have no mutation record")
+        return self._mutations[g]
+
+    @property
+    def has_mutations(self) -> bool:
+        """Whether any generation was given de novo mutations."""
+        return any(m is not None for m in self._mutations)
 
     def _generation_index(self, g) -> int:
         n = self.n_generations
@@ -331,7 +362,8 @@ class GenomeStore(ABC):
 
     def add_generation(self, mother: np.ndarray, father: np.ndarray, rng: np.random.Generator,
                        transmission: Transmission | UnlinkedTransmission | None = None,
-                       clone: np.ndarray | None = None) -> None:
+                       clone: np.ndarray | None = None,
+                       mutations: Mutations | None = None) -> None:
         """Append ``n`` offspring of the given parents.
 
         Parameters
@@ -350,6 +382,11 @@ class GenomeStore(ABC):
             generation (identical twins: one genome); -1 keeps ``j``'s own. Applied to the drawn
             records after the draw, which is unchanged; the stored record holds the copies.
             Offspring ``i`` must have the same parents as ``j`` and must not be a clone itself.
+        mutations : Mutations, optional
+            De novo mutations of the ``2n`` gametes (`genome.mutation.draw_mutations`): each
+            flips the allele the gamete copied at its site. None (the default) adds none, and
+            the store then does exactly what it does without a mutation model. With ``clone``,
+            a clone takes the mutations of the gametes it copies.
         """
         mother = self._as_individuals(mother)
         father = self._as_individuals(father)
@@ -362,10 +399,15 @@ class GenomeStore(ABC):
         else:
             self._check_transmission(transmission, 2 * n)
             transmission = self._own_record(transmission)
+        if mutations is not None:
+            self._check_mutations(mutations, 2 * n)
         if clone is not None:
-            transmission = transmission.take(_clone_gametes(clone, mother, father))
+            rows = _clone_gametes(clone, mother, father)
+            transmission = transmission.take(rows)
+            if mutations is not None:
+                mutations = mutations.take(rows)
         g = self.n_generations
-        self._add(g, pog, transmission)
+        self._add(g, pog, transmission, mutations)
         start = self.n_individuals
         self.generation_slices.append(slice(start, start + n))
         self._starts = np.append(self._starts, start)
@@ -374,7 +416,16 @@ class GenomeStore(ABC):
             a.setflags(write=False)
             lst.append(a)
         self._records.append(transmission)
+        self._mutations.append(mutations)
         self._after_add(g)
+
+    def _check_mutations(self, mut, n_gametes: int) -> None:
+        if not isinstance(mut, Mutations):
+            raise TypeError("mutations must be a Mutations record")
+        if mut.n_gametes != n_gametes:
+            raise ValueError(f"mutations has {mut.n_gametes} gametes, expected {n_gametes}")
+        if mut.n_mutations and int(mut.sites.max()) >= self.n_sites:
+            raise ValueError("a mutated site is beyond the last site")
 
     def _draw_record(self, n_gametes: int, rng: np.random.Generator):
         """Draw the records of ``n_gametes`` gametes, in the form this store keeps."""
@@ -401,8 +452,8 @@ class GenomeStore(ABC):
             raise ValueError(f"transmission has {t.n_gametes} gametes, expected {n_gametes}")
 
     @abstractmethod
-    def _add(self, g: int, pog: np.ndarray, t) -> None:
-        """Build generation ``g`` from parent-of-gamete global ids and records."""
+    def _add(self, g: int, pog: np.ndarray, t, mut: Mutations | None = None) -> None:
+        """Build generation ``g`` from parent-of-gamete global ids, records and mutations."""
 
     def _after_add(self, g: int) -> None:
         """Hook run after generation ``g`` is appended (cache eviction, retention)."""
@@ -687,6 +738,8 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
     out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
     if m == 0 or n == 0:
         return out
+    # mutated sites (flips) are applied after the founder read, at the flipped sites only
+    flips = any(mos.has_flips for mos, _, _ in parts)
     kern = _k.decode_dosage if dosage else _k.decode_haplotypes
     k = fh.n_haplotypes
     direct = not fh.packed and sv.is_range
@@ -725,6 +778,18 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
         for mos, rows, sel in parts:
             kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
                  f_col0, rmap, out, c0)
+        if flips:
+            cols = (np.arange(sv.start + c0, sv.start + c1, dtype=np.int64) if sv.is_range
+                    else np.ascontiguousarray(sv.idx[c0:c1]))
+            for mos, rows, sel in parts:
+                if not mos.has_flips:
+                    continue
+                if dosage:
+                    _k.apply_flips_dosage(mos.offsets, mos.left, mos.founder, mos.flip_offsets,
+                                          mos.flip_sites, rows, sel, cols, ticks, f_block,
+                                          f_col0, rmap, out, c0)
+                else:
+                    _k.apply_flips(mos.flip_offsets, mos.flip_sites, rows, sel, cols, out, c0)
         if need is not None:
             row_of[need] = -1
     return out
@@ -918,9 +983,11 @@ class MosaicStore(GenomeStore):
             return np.zeros((0, self.n_sites), dtype=self._label_dtype)
         return pieces[0] if len(pieces) == 1 else np.concatenate(pieces)
 
-    def _compose(self, parents, pidx: np.ndarray, t):
+    def _compose(self, parents, pidx: np.ndarray, t, mut: Mutations | None = None):
         if not self._site:
-            return compose(parents, pidx, t)
+            if mut is None and parents.flip_offsets is None:
+                return compose(parents, pidx, t)          # no mutation: the plain composition
+            return compose(parents, pidx, t, mut, self.map.ticks)
         pidx = np.ascontiguousarray(pidx, dtype=np.int64)
         out = np.empty((pidx.shape[0], self.n_sites), dtype=self._label_dtype)
         if pidx.shape[0]:
@@ -989,6 +1056,12 @@ class MosaicStore(GenomeStore):
         """The records of local gametes ``gametes`` of generation ``g``, in the form
         `_compose` takes."""
         return self._records[g].take(gametes)
+
+    def _meiosis_mutations(self, g: int, gametes: np.ndarray) -> Mutations | None:
+        """The de novo mutations of local gametes ``gametes`` of generation ``g`` (None if the
+        generation has none)."""
+        mut = self._mutations[g]
+        return None if mut is None else mut.take(gametes)
 
     def _missing(self, g: int, ids: np.ndarray) -> np.ndarray:
         """Those of sorted unique ``ids`` (of generation ``g``) whose mosaics are not at hand."""
@@ -1093,10 +1166,12 @@ class MosaicStore(GenomeStore):
         for g in sorted(need):
             ids_g = need[g]
             local = ids_g - self._starts[g]
-            t = self._meiosis_records(g, _hap_rows(local).reshape(-1))
+            gam = _hap_rows(local).reshape(-1)
+            t = self._meiosis_records(g, gam)
+            mu = self._meiosis_mutations(g, gam)
             parents, pidx = self._parents_of(self._meiosis_parents(g, local), built)
-            built[g] = (ids_g, self._compose(parents, pidx, t))
-            del parents, pidx, t
+            built[g] = (ids_g, self._compose(parents, pidx, t, mu))
+            del parents, pidx, t, mu
             if g in targets:
                 self._keep(g, targets[g], built)
             for gp in [h for h, u in last_use.items() if u == g]:
@@ -1143,7 +1218,13 @@ class MosaicStore(GenomeStore):
 
     # -- GenomeStore -------------------------------------------------------------------------
 
-    def _add(self, g: int, pog: np.ndarray, t) -> None:
+    def _check_mutations(self, mut, n_gametes: int) -> None:
+        if self._site:
+            raise ValueError("a site-resolution MosaicStore does not carry mutations; use "
+                             "resolution='tick' (identical genotypes) or a DenseStore")
+        super()._check_mutations(mut, n_gametes)
+
+    def _add(self, g: int, pog: np.ndarray, t, mut: Mutations | None = None) -> None:
         eager = self.compose == "eager" or (self.compose == "auto" and self._hot)
         self._hot = False
         if eager:
@@ -1158,9 +1239,9 @@ class MosaicStore(GenomeStore):
                 upar, pidx = np.unique(pog, return_inverse=True)
                 parents = self._mosaics_for(upar, read=False)
                 pidx = pidx.reshape(-1)
-            self._cache[g] = self._compose(parents, pidx, t)
+            self._cache[g] = self._compose(parents, pidx, t, mut)
         if self._tracked is not None:
-            self._splice_tracked(g, pog, t)
+            self._splice_tracked(g, pog, t, mut)
 
     def _after_add(self, g: int) -> None:
         for d in (self._cache, self._kept):
@@ -1345,7 +1426,7 @@ class MosaicStore(GenomeStore):
             _k.pack_haplotype_words(np.ascontiguousarray(X), H[i0:i1])
         return H
 
-    def _splice_tracked(self, g: int, pog: np.ndarray, t) -> None:
+    def _splice_tracked(self, g: int, pog: np.ndarray, t, mut: Mutations | None = None) -> None:
         """Bits of new generation ``g`` from its parents' bits, if every parent's are held."""
         n = pog.shape[0] // 2
         W = self._tracked_words()
@@ -1375,6 +1456,8 @@ class MosaicStore(GenomeStore):
                 tix, tsh = self._tracked_tindex
                 _k.splice_linked_words(P, pidx, t.start, t.offsets, t.switches,
                                        self._tracked_ticks, tix, tsh, out)
+            if mut is not None and mut.n_mutations:
+                _flip_tracked_bits(out, mut, self._tracked)
         self._hcache[g] = out
 
     def _decode_tracked(self, ind: np.ndarray, n: int, sv: _Sites, what: str) -> np.ndarray | None:
@@ -1505,7 +1588,7 @@ class DenseStore(GenomeStore):
             pieces.append(src[g][upar[gens == g] - self._starts[g]])
         return np.concatenate(pieces), pidx.reshape(-1)
 
-    def _add(self, g: int, pog: np.ndarray, t) -> None:
+    def _add(self, g: int, pog: np.ndarray, t, mut: Mutations | None = None) -> None:
         n, m = pog.shape[0] // 2, self.n_sites
         sources = [self._haps] + ([self._origin] if self.track_origin else [])
         results = []
@@ -1519,6 +1602,9 @@ class DenseStore(GenomeStore):
                     _k.dense_apply_linked(par, pidx, t.start, t.offsets, t.switches,
                                           self.map.ticks, out)
             results.append(out)
+        if mut is not None and mut.n_mutations:
+            # alleles flip; founder ids (origin) do not
+            results[0].reshape(2 * n, m)[mut.gamete_of(), mut.sites.astype(np.int64)] ^= 1
         self._haps.append(results[0])
         if self.track_origin:
             self._origin.append(results[1])
@@ -1579,7 +1665,7 @@ class DenseStore(GenomeStore):
     @classmethod
     def from_arrays(cls, map: GenomeMap, founders: FounderHaplotypes, mother: list, father: list,
                     haplotypes: list, records: list, origin: list | None = None,
-                    **options) -> "DenseStore":
+                    mutations: list | None = None, **options) -> "DenseStore":
         """Rebuild a store from its per-generation arrays (used by `io.load_population`).
 
         A dense store cannot be rebuilt by replaying `add_generation`: on an unlinked map it
@@ -1597,6 +1683,9 @@ class DenseStore(GenomeStore):
             Each generation's transmission record (entry 0 is ignored), None where dropped.
         origin : list of (n_g, 2, M) int32 or None, optional
             Founder haplotype ids, with ``track_origin=True``.
+        mutations : list of Mutations or None, optional
+            Each generation's de novo mutations (kept as records: ``haplotypes`` already
+            carry them).
         **options
             ``keep_last``, ``track_origin``: as for the constructor (they govern later
             generations; the given arrays are taken as they are).
@@ -1607,6 +1696,8 @@ class DenseStore(GenomeStore):
             raise ValueError("mother, father, haplotypes and records need one entry per generation")
         if store.track_origin and (origin is None or len(origin) != n_gen):
             raise ValueError("track_origin=True needs one origin entry per generation")
+        if mutations is not None and len(mutations) != n_gen:
+            raise ValueError("mutations needs one entry per generation")
         n0 = founders.n_haplotypes // 2
         store._haps = []
         store._origin = [] if store.track_origin else None
@@ -1628,6 +1719,10 @@ class DenseStore(GenomeStore):
                     a.setflags(write=False)
                     lst.append(a)
                 store._records.append(t)
+                mu = None if mutations is None else mutations[g]
+                if mu is not None:
+                    store._check_mutations(mu, 2 * n)
+                store._mutations.append(mu)
                 start += n
             for src, dst, dtype in ((haplotypes, store._haps, np.uint8),
                                     (origin, store._origin, np.int32)):

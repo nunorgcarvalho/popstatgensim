@@ -274,6 +274,161 @@ def compose_fill(p_off, p_left, p_founder, pog, start, t_off, sw, out_off, out_l
 
 
 # ---------------------------------------------------------------------------------------------
+# Mutated sites (flips) carried through meiosis
+# ---------------------------------------------------------------------------------------------
+
+@njit(cache=True)
+def _flips_one(pf_off, pf_site, ticks, h_a, h_b, sw, k0, k1, m_site, m0, m1, out, w0, write):
+    """Flips of one gamete; return their number (and write them if ``write``).
+
+    The gamete inherits the flips of parent haplotype ``h_a`` at sites with tick in
+    ``[0, sw[k0])``, of ``h_b`` on ``[sw[k0], sw[k0+1])``, and so on, and its own mutations
+    ``m_site[m0:m1]`` flip their sites once more (a site flipped twice is not flipped). Sites
+    come out strictly increasing.
+    """
+    ia = pf_off[h_a]
+    ea = pf_off[h_a + 1]
+    ib = pf_off[h_b]
+    eb = pf_off[h_b + 1]
+    cur = 0
+    pos = np.int64(0)
+    k = k0
+    j = m0
+    n = 0
+    while True:
+        if k < k1:
+            nxt = np.int64(sw[k])
+        else:
+            nxt = _BIG
+        if cur == 0:
+            i = ia
+            e = ea
+        else:
+            i = ib
+            e = eb
+        while i < e and np.int64(ticks[pf_site[i]]) < pos:
+            i += 1
+        while i < e and np.int64(ticks[pf_site[i]]) < nxt:
+            x = np.int64(pf_site[i])
+            while j < m1 and np.int64(m_site[j]) < x:
+                if write:
+                    out[w0 + n] = m_site[j]
+                n += 1
+                j += 1
+            if j < m1 and np.int64(m_site[j]) == x:
+                j += 1
+            else:
+                if write:
+                    out[w0 + n] = pf_site[i]
+                n += 1
+            i += 1
+        if cur == 0:
+            ia = i
+        else:
+            ib = i
+        if k >= k1:
+            break
+        pos = nxt
+        cur ^= 1
+        k += 1
+    while j < m1:
+        if write:
+            out[w0 + n] = m_site[j]
+        n += 1
+        j += 1
+    return n
+
+
+@njit(cache=True, parallel=True)
+def compose_flips_count(pf_off, pf_site, ticks, pog, start, t_off, sw, m_off, m_site, counts):
+    """Pass 1 of composing flips: number of flipped sites of every gamete."""
+    dummy = np.empty(0, dtype=np.uint32)
+    for q in prange(pog.shape[0]):
+        h_a = 2 * pog[q] + start[q]
+        h_b = 2 * pog[q] + 1 - start[q]
+        counts[q] = _flips_one(pf_off, pf_site, ticks, h_a, h_b, sw, t_off[q], t_off[q + 1],
+                               m_site, m_off[q], m_off[q + 1], dummy, 0, False)
+
+
+@njit(cache=True, parallel=True)
+def compose_flips_fill(pf_off, pf_site, ticks, pog, start, t_off, sw, m_off, m_site, out_off,
+                       out):
+    """Pass 2 of composing flips: write them at the offsets computed from pass 1."""
+    for q in prange(pog.shape[0]):
+        h_a = 2 * pog[q] + start[q]
+        h_b = 2 * pog[q] + 1 - start[q]
+        _flips_one(pf_off, pf_site, ticks, h_a, h_b, sw, t_off[q], t_off[q + 1],
+                   m_site, m_off[q], m_off[q + 1], out, out_off[q], True)
+
+
+@njit(cache=True, parallel=True)
+def apply_flips(f_off, f_site, hap_rows, out_rows, cols, out, out_col0):
+    """Flip decoded alleles at mutated sites.
+
+    ``out[out_rows[i], k, out_col0 + x] ^= 1`` for every column ``x`` whose site ``cols[x]`` is
+    a flipped site of mosaic row ``hap_rows[i, k]``. ``cols`` (w,) int64 is sorted (repeats
+    allowed); ``out`` is (N, 2, *) uint8.
+    """
+    w = cols.shape[0]
+    if w == 0:
+        return
+    lo_site = cols[0]
+    hi_site = cols[w - 1]
+    for i in prange(hap_rows.shape[0]):
+        r = out_rows[i]
+        for k in range(2):
+            h = hap_rows[i, k]
+            b = f_off[h + 1]
+            a = _lower_bound(f_site, f_off[h], b, lo_site)
+            for idx in range(a, b):
+                x = np.int64(f_site[idx])
+                if x > hi_site:
+                    break
+                jj = _lower_bound(cols, 0, w, x)
+                while jj < w and cols[jj] == x:
+                    out[r, k, out_col0 + jj] ^= 1
+                    jj += 1
+
+
+@njit(cache=True, parallel=True)
+def apply_flips_dosage(off, left, founder, f_off, f_site, hap_rows, out_rows, cols, ticks, F,
+                       f_col0, row_of, out, out_col0):
+    """Correct decoded dosages at mutated sites.
+
+    For every column ``x`` whose site ``cols[x]`` is a flipped site of mosaic row
+    ``hap_rows[i, k]``, the haplotype's allele is ``1 - a`` instead of its founder allele ``a``
+    (read from ``F`` as in `decode_dosage`), so ``out[out_rows[i], out_col0 + x] += 1 - 2 a``.
+    ``cols`` (w,) int64 is sorted (repeats allowed) and ``ticks`` are its sites' ticks.
+    """
+    w = cols.shape[0]
+    if w == 0:
+        return
+    lo_site = cols[0]
+    hi_site = cols[w - 1]
+    for i in prange(hap_rows.shape[0]):
+        r = out_rows[i]
+        for k in range(2):
+            h = hap_rows[i, k]
+            b = f_off[h + 1]
+            a = _lower_bound(f_site, f_off[h], b, lo_site)
+            s0 = off[h]
+            s1 = off[h + 1]
+            for idx in range(a, b):
+                x = np.int64(f_site[idx])
+                if x > hi_site:
+                    break
+                jj = _lower_bound(cols, 0, w, x)
+                while jj < w and cols[jj] == x:
+                    s = _upper_bound(left, s0 + 1, s1, np.int64(ticks[jj])) - 1
+                    allele = F[row_of[founder[s]], f_col0 + jj]
+                    if allele:
+                        out[r, out_col0 + jj] -= 1
+                    else:
+                        out[r, out_col0 + jj] += 1
+                    jj += 1
+
+
+# ---------------------------------------------------------------------------------------------
 # Decoding mosaics at sites
 #
 # Copy loops index with uint64 so numba emits no negative-index wraparound check, which lets

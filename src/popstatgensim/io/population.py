@@ -12,8 +12,9 @@ A saved population is a directory::
                           attribute columns
       tables.npz          the individual table (one row per individual, all generations) and
                           the union table
-      genome.npz          every generation's transmission record; for a dense store also the
-                          retained generations' haplotypes (bit-packed) and origins
+      genome.npz          every generation's transmission record and, at mutation rate > 0,
+                          its de novo mutations; for a dense store also the retained
+                          generations' haplotypes (bit-packed) and origins
       values.npz          every stored (trait, component) column
       architecture.npz    p0, deme coordinates, per-component causal sites and effects, Field
                           features
@@ -268,6 +269,11 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
         # genome store
         g_state: dict[str, Any] = {"kind": None, "records": [], "haplotypes": [], "origin": []}
         for g in range(1, n_gen):
+            mu = store.mutations(g)
+            if mu is not None:                 # de novo mutations (only at mutation rate > 0)
+                g_state.setdefault("mutations", []).append(g)
+                w.add("genome.npz", f"m{g}_offsets", mu.offsets)
+                w.add("genome.npz", f"m{g}_sites", mu.sites)
             try:
                 t = store.transmission(g)
             except ValueError:
@@ -350,6 +356,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             "deme_names": private["deme_names"],
             "coords": [c is not None for c in coords],
         }
+        if pop._mutation_rate_spec() is not None:      # absent at rate 0: files as before
+            state["population"]["mutation_rate"] = pop._mutation_rate_spec()
         diag = pop.architecture.diagnostics
         state["log_traits_alias"] = [g for g, e in enumerate(pop.log)
                                      if isinstance(e, dict) and g in diag and e.get("traits") is diag[g]]
@@ -398,6 +406,7 @@ def read_population(path, *, verify: bool = True) -> dict:
     from ..genome.founders import FounderHaplotypes
     from ..genome.map import GenomeMap
     from ..genome.store import DenseStore, make_store
+    from ..genome.mutation import Mutations
     from ..genome.transmission import Transmission, UnlinkedTransmission
     from ..mating.model import Mating
     from ..population.individuals import Individuals, Unions
@@ -472,6 +481,10 @@ def read_population(path, *, verify: bool = True) -> dict:
                 records[g] = Transmission(r.get("genome.npz", f"t{g}_start"),
                                           r.get("genome.npz", f"t{g}_offsets"),
                                           r.get("genome.npz", f"t{g}_switches"))
+        mutations: list = [None] * n_gen
+        for g in gs.get("mutations", []):
+            mutations[g] = Mutations(r.get("genome.npz", f"m{g}_offsets"),
+                                     r.get("genome.npz", f"m{g}_sites"))
         options = dict(gs["options"])          # the store's own (storage_options + retention)
         parents = [ind.parents_of(ind.generation_slice(g)) for g in range(n_gen)]
         if gs["kind"] == "mosaic":
@@ -482,7 +495,7 @@ def read_population(path, *, verify: bool = True) -> dict:
                     raise ValueError(f"{path}: generation {g} has no transmission record")
                 store.add_generation(np.ascontiguousarray(parents[g][:, 0]),
                                      np.ascontiguousarray(parents[g][:, 1]), None,
-                                     transmission=records[g])
+                                     transmission=records[g], mutations=mutations[g])
             store.retain(gs["cached"])
         else:
             m = fs["n_sites"]
@@ -494,6 +507,7 @@ def read_population(path, *, verify: bool = True) -> dict:
                     origin[g] = r.get("genome.npz", f"o{g}")
             store = DenseStore.from_arrays(mp, fh, [p[:, 0] for p in parents],
                                            [p[:, 1] for p in parents], haps, records, origin,
+                                           mutations=mutations,
                                            **options)
 
         # values
@@ -528,6 +542,7 @@ def read_population(path, *, verify: bool = True) -> dict:
         "individuals": ind, "unions": un, "values": values, "architecture": arch, "log": log,
         "seed": ps["seed"], "storage": ps["storage"], "storage_options": ps["storage_options"],
         "keep_genotypes": ps["keep_genotypes"],
+        "mutation_rate": ps.get("mutation_rate"),       # absent: saved before mutation existed
         "mating": Mating.from_dict(ps["mating"]),
         "structure": None if ps["structure"] is None else Structure.from_dict(ps["structure"]),
         "schedule": ps["schedule"], "added_traits": ps["added_traits"],

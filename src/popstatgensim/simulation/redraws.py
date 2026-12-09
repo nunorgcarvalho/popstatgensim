@@ -6,8 +6,8 @@ Two things share this machinery (inventory gaps G11 and G15):
   (`simulation.designed`) to a population that holds only its founders, drawing the
   transmissions from the usual ``("meiosis", g)`` streams;
 * `redraw_founders` rebuilds a population that already ran with new founder alleles while the
-  pedigree, the unions, the offspring attributes and every transmission record stay as they
-  were.
+  pedigree, the unions, the offspring attributes and every transmission record (and de novo
+  mutation) stay as they were.
 
 `Population.from_pedigree` and `Population.redraw_founders` are the public entry points.
 """
@@ -55,7 +55,8 @@ def add_designed_generations(pop, ped) -> None:
             union_n_offspring=n_off.astype(np.int32), mother=mother, father=father, union=union,
             sex=ped.sex[rows], deme=np.asarray(ind.deme)[mother].astype(np.int32),
             diagnostics={"designed": True})
-        pop.genome.add_generation(res.mother, res.father, pop.streams.get("meiosis", g))
+        pop.genome.add_generation(res.mother, res.father, pop.streams.get("meiosis", g),
+                                  mutations=pop._draw_mutations(g, 2 * len(mother)))
         new = res.append_to(ind, pop.unions)
         coords = pop._coords[-1]
         pop._coords.append(coords)
@@ -102,7 +103,8 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
         structure=None if init["structure"] is None else Structure.from_dict(init["structure"]),
         seed=old.seed, storage=old.storage, storage_options=old.storage_options or None,
         deme_map=init["deme_map"], keep_genotypes=old.keep_genotypes,
-        founder_sex=np.asarray(ind0.sex[:n0]), founder_draw=key)
+        founder_sex=np.asarray(ind0.sex[:n0]), founder_draw=key,
+        mutation_rate=old.mutation_rate)
     if not np.array_equal(new.individuals.deme, ind0.deme[:n0]):
         raise SpecError("redraw_founders: the new founders have different demes than the old "
                         "ones, so the transmissions do not fit them")
@@ -115,7 +117,8 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
             raise SpecError(f"redraw_founders: {e}; build the population with "
                             "keep_genotypes='all' to keep every transmission record") from None
         mother, father = np.asarray(ind0.mother[rows]), np.asarray(ind0.father[rows])
-        new.genome.add_generation(mother, father, new.streams.get("meiosis", g), transmission=t)
+        new.genome.add_generation(mother, father, new.streams.get("meiosis", g), transmission=t,
+                                  mutations=old.genome.mutations(g))
         sel = np.flatnonzero(np.asarray(old.unions.generation) == g)
         new.unions.append(mother=old.unions.mother[sel], father=old.unions.father[sel],
                           generation=g, n_offspring=old.unions.n_offspring[sel],
