@@ -116,9 +116,13 @@ def run_point_v3(a):
 
     n_cohort = a.n_gen * UKB_LIKE_V3["yield"]
     extra = {}
-    if a.births is not None:    # births per cell (default: the recipe's; `Structure.births`)
+    if a.births is not None or a.family_moves is not None or a.dispersal is not None:
+        # births per cell, moves of families between births, adults' dispersal kernel
+        # (default: the recipe's; `Structure`)
         n = int(np.ceil(n_cohort / UKB_LIKE_V3["yield"]))
-        S = ukb_like_structure(n + n % 2, 3, births=a.births)
+        fm = ... if a.family_moves is None else json.loads(a.family_moves)
+        S = ukb_like_structure(n + n % 2, 3, births=a.births, family_moves=fm,
+                               dispersal=None if a.dispersal is None else json.loads(a.dispersal))
         extra = {"structure": S, "deme_map": np.full((1, S.n_demes), 1.0 / S.n_demes)}
     pop = ukb_like_population(n_cohort, genome=psg.GenomeMap.human_like(a.sites), seed=a.seed,
                               version=3, mating=ukb_like_mating(version=3, mpf_scale=a.mpf_scale),
@@ -221,7 +225,7 @@ def run_point_v3(a):
     out = {"label": "v3", "args": vars(a), "population": ps, "king_ratio_deg23": kratio,
            "x": res.x, "rounds": res.history, "verify": finals, "seconds": time.time() - t0}
     with open(os.path.join(a.out, f"calib_v3_mpf{a.mpf_scale:g}_seed{a.seed}"
-                           f"{'_' + a.births if a.births else ''}.json"), "w") as f:
+                           f"{'_' + a.births if a.births else ''}{a.tag}.json"), "w") as f:
         json.dump(out, f, indent=1, default=str)
 
 
@@ -261,6 +265,12 @@ def main():
                     help="version 3: births per map cell fixed, following the adults, or "
                          "drawn by the unions "
                          "(default: the recipe's)")
+    ap.add_argument("--family-moves", default=None,
+                    help="version 3: JSON Dispersal of family moves between births, or null "
+                         "(default: the recipe's)")
+    ap.add_argument("--dispersal", default=None,
+                    help="version 3: JSON Dispersal of the adults (default: the recipe's)")
+    ap.add_argument("--tag", default="", help="suffix of the output file")
     ap.add_argument("--partners", choices=["ukb_parents", "uk_1970"], default="ukb_parents")
     ap.add_argument("--flat-years", action="store_true", help="no age-specific participation")
     ap.add_argument("--n-gen", type=int, default=400_000, help="individuals per generation")

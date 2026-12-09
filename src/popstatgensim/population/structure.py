@@ -23,6 +23,16 @@ mate in. Each generation (design section 6.2):
    that do form (on the version-3 UK Biobank-like map, cells of about 700 adults gave 2.39-2.41
    full siblings per person against 2.32 in one population; ``"unions"`` gives 2.32).
 
+**Families that move between births.** With ``family_moves`` (a `Dispersal`), a union's
+children are not all born in the deme its parents mated in: the first child is, and between
+one birth and the next the family moves by the kernel (it stays with probability
+``family_moves.stay``), so later children are born where the family then lives
+(`Structure.move_families`). Twins are born together. The parents' home (``"home_deme"``)
+becomes the deme of their last child's birth. Children are taken in their order within the
+union, which is not tied to their birth years (drawn afterwards); no statistic of a pair
+depends on which sibling came first. The births per deme then no longer equal ``sizes`` in the
+children's birth demes (the adults' mating demes still produce them).
+
 Merging, splitting and admixing populations are changes of ``sizes`` and ``migration`` between
 runs; a structure is a spec, so it can be replaced at any time.
 
@@ -142,6 +152,9 @@ class Structure(Spec):
         ``"unions"``: ``sum(sizes)`` is allocated over the unions of all demes at once, after
         the adults left single in their deme pair across demes (module notes); each deme has
         the children its unions draw.
+    family_moves : Dispersal or None
+        Moves of a family between the births of its children (module notes); None (default):
+        every child is born in its parents' mating deme. Needs ``coords``.
 
     Examples
     --------
@@ -158,6 +171,7 @@ class Structure(Spec):
     dispersal: Dispersal | None = None
     groups: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
     births: Literal["fixed", "adults", "unions"] = "fixed"
+    family_moves: Dispersal | None = None
 
     @classmethod
     def from_dict(cls, data, *, _loc=None):
@@ -169,7 +183,8 @@ class Structure(Spec):
 
     def _dump(self, loc: str) -> dict:
         out = super()._dump(loc)
-        for k, empty in (("dispersal", None), ("groups", {}), ("births", "fixed")):
+        for k, empty in (("dispersal", None), ("groups", {}), ("births", "fixed"),
+                         ("family_moves", None)):
             if out.get(k) == empty:       # a structure without them keeps the dict it had
                 del out[k]
         return out
@@ -205,6 +220,8 @@ class Structure(Spec):
                 raise ValueError("give migration or a dispersal kernel, not both")
             if self.coords is None:
                 raise ValueError("a dispersal kernel needs coords")
+        if self.family_moves is not None and self.coords is None:
+            raise ValueError("family_moves needs coords")
         for g, tab in self.groups.items():
             for var, lv in tab.items():
                 for k, v in lv.items():
@@ -289,7 +306,8 @@ class Structure(Spec):
     @classmethod
     def map(cls, nx: int, ny: int, n, cell: float, dispersal: Dispersal,
             origin=(0.0, 0.0), groups=None,
-            births: Literal["fixed", "adults", "unions"] = "fixed") -> "Structure":
+            births: Literal["fixed", "adults", "unions"] = "fixed",
+            family_moves: Dispersal | None = None) -> "Structure":
         """Demes as the square cells of an ``nx`` by ``ny`` grid with side ``cell`` (kilometers,
         say), migration by a `Dispersal` kernel.
 
@@ -314,6 +332,8 @@ class Structure(Spec):
         births : {"fixed", "adults", "unions"}
             Offspring per deme fixed at the sizes, following the adults, or drawn by the unions
             (class notes).
+        family_moves : Dispersal, optional
+            Moves of a family between births (module notes).
         """
         nx, ny = int(nx), int(ny)
         if nx < 1 or ny < 1:
@@ -332,7 +352,7 @@ class Structure(Spec):
             n = sizes.tolist()
         names = tuple(f"x{a}y{b}" for a, b in zip(ix.tolist(), iy.tolist()))
         return cls(sizes=_sizes(n, D), coords=coords, names=names, dispersal=dispersal,
-                   groups=dict(groups or {}), births=births)
+                   groups=dict(groups or {}), births=births, family_moves=family_moves)
 
     # --- derived -----------------------------------------------------------------------------
 
@@ -385,6 +405,71 @@ class Structure(Spec):
         if M is None:
             M = self.dispersal.matrix(self.coords, self.sizes)
             object.__setattr__(self, "_kernel_cache", M)
+        return M
+
+    def move_families(self, union, deme, co_twin, rng: np.random.Generator):
+        """Birth demes of a generation's children when families move between births.
+
+        Parameters
+        ----------
+        union : (n,) int
+            Each child's union (any labels; children of one union are taken in their order in
+            the arrays).
+        deme : (n,) int
+            Each child's union deme (where its parents mated).
+        co_twin : (n,) int or None
+            Position of each child's co-twin (-1 for none); a twin born after its co-twin is
+            born in the same deme, with no move between.
+        rng : numpy.random.Generator
+            Normally ``streams.get("family_moves", g)``. One uniform is drawn per child, in
+            order.
+
+        Returns
+        -------
+        (n,) int32
+            Birth deme of each child. Unchanged when ``family_moves`` is None.
+        """
+        deme = np.asarray(deme, dtype=np.int32)
+        if self.family_moves is None or deme.size == 0:
+            return deme.copy()
+        union = np.asarray(union, dtype=np.int64)
+        u = rng.random(deme.size)
+        order = np.lexsort((np.arange(union.size), union))     # by union, then position
+        su = union[order]
+        first = np.ones(su.size, bool)
+        first[1:] = su[1:] != su[:-1]
+        start = np.flatnonzero(first)
+        rank = np.arange(su.size) - np.repeat(start, np.diff(np.append(start, su.size)))
+        out = deme.copy()
+        pos_rank = np.empty_like(rank)
+        pos_rank[order] = rank
+        twin_follow = np.zeros(deme.size, bool)
+        co = None
+        if co_twin is not None:
+            co = np.asarray(co_twin, dtype=np.int64)
+            twin_follow = (co >= 0) & (pos_rank > np.where(co >= 0, pos_rank[np.maximum(co, 0)],
+                                                           np.iinfo(np.int64).max))
+        cum = np.cumsum(self._family_matrix(), axis=1)
+        cum[:, -1] = np.inf
+        for r in range(1, int(rank.max()) + 1 if rank.size else 0):
+            cur = order[rank == r]            # children of rank r (positions)
+            prev = order[np.flatnonzero(rank == r) - 1]
+            src = out[prev]
+            new = src.copy()
+            mv = ~twin_follow[cur]
+            if (~mv).any():                   # a twin is born where its co-twin was
+                new[~mv] = out[co[cur[~mv]]]
+            for k in np.unique(src[mv]):
+                sel = mv & (src == k)
+                new[sel] = np.searchsorted(cum[k], u[cur[sel]], side="right")
+            out[cur] = new
+        return out
+
+    def _family_matrix(self) -> np.ndarray:
+        M = self.__dict__.get("_family_cache")
+        if M is None:
+            M = self.family_moves.matrix(self.coords, self.sizes)
+            object.__setattr__(self, "_family_cache", M)
         return M
 
     def migrate(self, birth_deme, rng: np.random.Generator) -> np.ndarray:

@@ -202,3 +202,50 @@ def test_births_drawn_by_unions_pool_singles_and_keep_the_size():
     fa = np.asarray(ind.father)[last.start:last.stop]
     in_union = np.isin(np.arange(par.start, par.stop), np.concatenate([mo, fa]))
     assert in_union.mean() > 0.7
+
+
+def test_family_moves_round_trip_and_validate():
+    S = Structure.map(10, 8, 6000.0, 10.0, Dispersal(stay=0.5, scale=8.0, long=0.1),
+                      family_moves=Dispersal(stay=0.8, scale=8.0, long=0.05))
+    assert S.to_dict()["family_moves"]["stay"] == 0.8 and Structure.from_dict(S.to_dict()) == S
+    assert "family_moves" not in _map().to_dict()     # the default keeps the dict it had
+    with pytest.raises(ValueError, match="coords"):
+        Structure(sizes=(5, 5), family_moves=Dispersal())
+
+
+def test_move_families_chain_and_twins():
+    S = Structure.map(10, 8, 6000.0, 10.0, Dispersal(stay=0.5, scale=8.0, long=0.1),
+                      family_moves=Dispersal(stay=0.0, scale=8.0, long=0.0))  # always move
+    union = np.array([0, 0, 0, 1, 1, 2])
+    deme = np.array([44, 44, 44, 10, 10, 3])
+    co = np.array([-1, 2, 1, -1, -1, -1])        # children 1 and 2 of union 0 are twins
+    out = S.move_families(union, deme, co, np.random.default_rng(1))
+    assert out[0] == 44 and out[3] == 10 and out[5] == 3     # first births stay
+    assert out[1] != 44 and out[2] == out[1]                 # a move, then the twin with it
+    assert out[4] != 10
+    # no moves: unchanged
+    S0 = S.replace(family_moves=Dispersal(stay=1.0, scale=8.0, long=0.0))
+    np.testing.assert_array_equal(S0.move_families(union, deme, co, np.random.default_rng(1)),
+                                  deme)
+
+
+def test_population_family_moves_separate_siblings_and_move_parents():
+    fm = Dispersal(stay=0.6, scale=8.0, long=0.1)
+    pop = _pop(_map().replace(family_moves=fm), generations=3)
+    ind = pop.individuals
+    rows = ind.generation_slice(-1)
+    deme = np.asarray(ind.deme)[rows]
+    un = np.asarray(ind.union)[rows]
+    # siblings of one union are born in more than one deme for some unions
+    split = [len(set(deme[un == u])) > 1 for u in np.unique(un)[:2000]]
+    assert 0.05 < np.mean(split) < 0.8
+    # every parent's home is the birth deme of one of its children
+    home = np.asarray(ind.attrs["home_deme"])
+    mo = np.asarray(ind.mother)[rows]
+    for m in np.unique(mo)[:300]:
+        assert home[m] in set(deme[mo == m].tolist())
+    # without family moves every sibship is born in one deme
+    pop0 = _pop(generations=3)
+    rows0 = pop0.individuals.generation_slice(-1)
+    d0, u0 = np.asarray(pop0.individuals.deme)[rows0], np.asarray(pop0.individuals.union)[rows0]
+    assert all(len(set(d0[u0 == u])) == 1 for u in np.unique(u0)[:500])

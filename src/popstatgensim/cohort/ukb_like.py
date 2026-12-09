@@ -34,8 +34,9 @@ recruits with age-specific participation (UK Biobank's birth-year deciles) under
 ``"ukb_like_families_v2"`` design. ``version=1`` (`UKB_LIKE`, the recipe described above) stays
 available and unchanged. ``version=3`` (`UKB_LIKE_V3`) adds identical and fraternal twins
 (`mating.Twins`), puts the population on a map of Britain's extent where adults settle near
-their birthplace (`population.Dispersal`, fitted to UK Biobank's parent-offspring birthplace
-distances), and recruits by distance to UK Biobank's 22 assessment centers (`UKBLikeDesign`,
+their birthplace and families move between the births of their children (`population.Dispersal`
+kernels, fitted to UK Biobank's parent-offspring and full-sibling birthplace distances), and
+recruits by distance to UK Biobank's 22 assessment centers (`UKBLikeDesign`,
 on the stage language of `cohort.ascertainment`), so relatives are recruited at the same
 center about as often as in UK Biobank. See ``docs/architecture/ukb_like_cohort.md``.
 """
@@ -116,9 +117,10 @@ UKB_CENTER_PARTICIPANTS: dict[str, int] = {
 UKB_REACH_KM: float = 40.2
 
 #: Version 3: version 2's mating with a lower multi-partner scale (0.1) and twins, on a map of
-#: Britain's extent where people settle near where they were born (a `Dispersal` kernel fitted to
-#: the birthplace distances of UK Biobank's parent-offspring pairs), recruited by distance to the
-#: 22 assessment centers (design `UKBLikeDesign`).
+#: Britain's extent where people settle near where they were born and families move between
+#: births (`Dispersal` kernels fitted to the birthplace distances of UK Biobank's parent-offspring
+#: and full-sibling pairs), recruited by distance to the 22 assessment centers (design
+#: `UKBLikeDesign`).
 UKB_LIKE_V3: dict = {
     "partners": "ukb_parents",
     "offspring": "ukb_parents",
@@ -134,16 +136,20 @@ UKB_LIKE_V3: dict = {
     # 20 x 30 cells of 20 km from (200, 120) km: easting 200-600, northing 120-720 (10 km
     # cells gave demes of a few hundred people per generation and three times the inbreeding)
     "map": {"nx": 20, "ny": 30, "cell": 20.0, "origin": (200.0, 120.0)},
-    # stay in the birth cell, else move exp(-d / scale) or anywhere (long); fitted to UK
-    # Biobank's parent-offspring birthplace distances
-    "dispersal": {"stay": 0.692, "scale": 25.4, "long": 0.172},
+    # adults: stay in the birth cell, else move exp(-d / scale) or anywhere (long); with the
+    # family moves below, fitted to UK Biobank's parent-offspring birthplace distances
+    "dispersal": {"stay": 0.90, "scale": 25.4, "long": 0.03},
+    # families move between the births of their children (same kernel form; per gap between
+    # births), fitted to UK Biobank's full siblings born apart (13.7% over 20 km, 6.7% over
+    # 100 km): siblings are born, and so live, apart (D-0117)
+    "family_moves": {"stay": 0.826, "scale": 25.4, "long": 0.122},
     # births per cell fixed (`Structure.births`). "unions" gives one population's sibship sizes
     # (2.32 full siblings per person against 2.39-2.41) but did not cut the cohort's full-sibling
     # excess when refitted (docs/architecture/ukb_like_cohort.md, "Births per cell")
     "births": "fixed",
     "design": {},
     # cohort members per individual of one generation (measured with the fitted design)
-    "yield": 0.018,
+    "yield": 0.0189,
 }
 
 #: The recipes by version.
@@ -207,11 +213,13 @@ def ukb_like_birth_years(version: int = DEFAULT_VERSION):
 
 
 def ukb_like_structure(n_per_generation: int, version: int = 3, *, dispersal=None,
-                       births=None):
+                       births=None, family_moves=...):
     """The recipe's map (version 3): `Structure.map` of ``n_per_generation`` offspring per
     generation spread evenly over the cells, with the recipe's `Dispersal` kernel (or
-    ``dispersal``, a `Dispersal` or its keyword dict), and the recipe's births per cell
-    (``"births"``, or ``births``: ``"fixed"``, ``"adults"`` or ``"unions"``; `Structure`)."""
+    ``dispersal``, a `Dispersal` or its keyword dict), the recipe's births per cell
+    (``"births"``, or ``births``: ``"fixed"``, ``"adults"`` or ``"unions"``; `Structure`) and the
+    recipe's moves of families between births (``"family_moves"``, or ``family_moves``: a
+    `Dispersal`, its keyword dict, or None for none)."""
     from ..population.structure import Dispersal, Structure
 
     rec = ukb_like_recipe(version)
@@ -221,8 +229,11 @@ def ukb_like_structure(n_per_generation: int, version: int = 3, *, dispersal=Non
     d = rec["dispersal"] if dispersal is None else dispersal
     d = d if isinstance(d, Dispersal) else Dispersal(**d)
     b = rec.get("births", "fixed") if births is None else births
+    fm = rec.get("family_moves") if family_moves is ... else family_moves
+    if fm is not None and not isinstance(fm, Dispersal):
+        fm = Dispersal(**fm)
     return Structure.map(m["nx"], m["ny"], float(n_per_generation), m["cell"], d,
-                         origin=m["origin"], births=b)
+                         origin=m["origin"], births=b, family_moves=fm)
 
 
 class UKBLikeDesign(Spec):
@@ -254,14 +265,14 @@ class UKBLikeDesign(Spec):
     reach_km: float = UKB_REACH_KM
     centers: dict[str, tuple[float, float]] | None = None   # default UKB_CENTERS
     at: Literal["home", "birth"] = "home"
-    move: float = 0.172
+    move: float = 0.149
     move_scale: float = 80.0
-    fraction: float = 0.0435
+    fraction: float = 0.04703
     family_sd: float = 0.0
     enrich_siblings: float = 0.0
-    enrich_parent_offspring: float = 0.0048
-    enrich_twins: float = 0.056
-    enrich_mates: float = 0.369
+    enrich_parent_offspring: float = 0.007482
+    enrich_twins: float = 0.03261
+    enrich_mates: float = 0.2803
     center_shares: dict[str, float] | None = None    # default UKB_CENTER_PARTICIPANTS shares
     year_quantiles: tuple[float, ...] | None = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
                                                 1960, 1964, 1971)
