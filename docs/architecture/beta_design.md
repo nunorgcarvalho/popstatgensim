@@ -25,7 +25,7 @@ population structure bias what estimators report. The things it must do well:
 5. Estimators as thin wrappers around Falconer, fed in memory, returning one structured result
    type that can be compared against the simulator's known truth and logged as JSON.
 
-Not goals for the beta: mutation, non-diploid genomes, overlapping generations, selection as a
+Not goals for the beta: non-diploid genomes, overlapping generations, selection as a
 first-class model (fertility may depend on traits through the mating model, which is enough for
 most uses). The alpha's behaviors are listed in `alpha_inventory.md`; anything dropped is named in
 section 12.
@@ -452,6 +452,75 @@ class TraitValues:
     def set_generation(self, trait, component, generation_slice, values) -> None
     def traits(self) -> list[str];  def components(self, trait) -> list[str]
 ```
+
+### 4.9 De novo mutation (`genome/mutation.py`)
+
+`Population(mutation_rate=nu)` flips each transmitted allele with probability `nu`, independently
+over gametes and sites (the psgw Gamete formation box: `G' = (1 - D) G + D (1 - G)`,
+`D ~ Bernoulli(nu)`); `nu` is a scalar or one rate per site. The default is 0.
+
+```python
+@dataclass(frozen=True)
+class Mutations:            # one generation's de novo mutations (CSR, gametes as in Transmission)
+    offsets: np.ndarray     # (n_gametes+1,) int64
+    sites: np.ndarray       # (K,) uint32, strictly increasing within a gamete
+
+def draw_mutations(n_sites, n_gametes, rate, rng) -> Mutations
+GenomeStore.add_generation(mother, father, rng, transmission=None, clone=None, mutations=None)
+GenomeStore.mutations(g) -> Mutations | None
+```
+
+- **Draw.** Geometric gaps over the flattened (gamete, site) grid, which is exactly a Bernoulli
+  draw per cell at a cost proportional to the number of mutations (per-site rates: candidates
+  at the largest rate, each kept with probability `rate[site] / max(rate)`). Stream
+  `("mutation", g)`. A per-cell Bernoulli draw was measured and rejected: about 0.75 ns per
+  cell whatever the rate, 30 s per generation at 20,000 individuals and 200,000 sites, against
+  0.16 s for the whole generation without mutation; the geometric draw costs about 30 ns per
+  mutation (0.2 ms at `nu = 1e-8`, 0.25 s at `1e-3` there).
+- **Representation.** A `Mosaic` may carry an optional flip set (`flip_offsets`, `flip_sites`):
+  the sites where a haplotype carries the other allele than its founder segment. `compose`
+  carries a parent's flips with the strand copied at each site and XORs the gamete's own
+  mutations (numba, count and fill passes like the segments); decoding reads the founder
+  alleles as before and then corrects the flipped sites only. A `DenseStore` XORs the
+  mutations into its arrays; tracked-site bits (`track_sites`) get the new mutations XORed in
+  after the splice. Segments, `origin` and IBD are unchanged: they stay by descent from the
+  founders, so a mutated site is still IBD with the segment it descends from, and the A16
+  self-test "equal origin implies equal allele" fails, as it should.
+- **Cost.** The flip set of a haplotype holds the derived alleles it carries, about
+  `nu * M * t` after `t` generations (until XOR saturation), against about 36 segments per
+  generation per haplotype on a human map: flips are negligible for `nu * M` well below 36 and
+  dominate mosaic memory above it, where a `DenseStore` may be the better store.
+  Measured with `benchmarks/bench_population.py --mutation-rate nu --read-latest` (one thread,
+  human-like map, rate 0 as the baseline; "read" decodes the latest generation at every site):
+
+  | n, M | `nu` | meiosis per generation | full read of latest | peak RSS |
+  |---|---|---|---|---|
+  | 20k, 200k (5 gens) | 0 | 0.111 s | 6.34 s | 1.96 GB |
+  | | 1e-8 | 0.113 s | 6.56 s | 1.96 GB |
+  | | 1e-5 | 0.122 s | 7.13 s | 1.96 GB |
+  | | 1e-4 | 0.173 s | 7.75 s | 2.01 GB |
+  | | 1e-3 | 0.671 s | 13.4 s | 2.48 GB |
+  | 200k, 100k (3 gens) | 0 | 1.71 s | 88.3 s | 9.70 GB |
+  | | 1e-5 | 1.70 s | 93.4 s | 9.72 GB |
+  | | 1e-4 | 2.15 s | 90.6 s | 9.73 GB |
+  | 20k, 20k unlinked, dense | 0 | 4.61 s | 0.52 s | 2.77 GB |
+  | | 1e-3 | 4.66 s | 0.51 s | 2.82 GB |
+
+  Trait evaluation (tracked causal sites) is unchanged at every rate.
+- **Rate 0.** Nothing is drawn (the stream is never requested), nothing is stored, `compose` is
+  called as before, and the spec and saved files leave the field out: results are bit-identical
+  to the simulator without mutation.
+- **Limits and interactions.** A site-resolution `MosaicStore` does not take mutations;
+  `Population` with a positive rate uses tick resolution where `"auto"` would pick site
+  resolution (genotypes are identical at either). `p0` stays the founder model's latent
+  frequency (D-0099); under mutation the expected frequency moves toward 1/2 as
+  `1/2 + (p0 - 1/2)(1 - 2 nu)^t`, so `p0` is the generation-0 expectation. Causal sites drawn
+  among founder-polymorphic sites (D-0102/D-0103) are drawn from the founders, so a site that a
+  mutation makes polymorphic later is not a candidate. `untransmitted` and
+  `transmitted_strands` describe the parent's alleles and strands (before the flip).
+- **Verifier.** `capabilities(spec)` derives `mutation` from `population.mutation_rate`, so
+  `No-mutation` and `No-recent-mutation` hold by construction at rate 0 and are violated at a
+  positive rate.
 
 ## 5. Genome analyses that come from the representation **[sketch]**
 
@@ -1335,6 +1404,8 @@ Deliberate changes (section numbers refer to `alpha_inventory.md`):
   populations, split, join, admix by pooling) becomes changes of the structure between runs.
 - **Linkage** is a genetic map in centimorgans with Poisson crossovers, not per-site switch
   probabilities; chromosomes are explicit, not inferred from a 0.5 sentinel.
-- **Dropped:** mutation; genotype-level selection coefficients (fertility may depend on a trait);
+- **Mutation** is the alpha's symmetric flip, now `Population(mutation_rate=...)` (section
+  4.9; default 0, as in the alpha), carried exactly through mosaics and IBD.
+- **Dropped:** genotype-level selection coefficients (fertility may depend on a trait);
   unrelated-offspring generations (`related_offspring=False`); non-diploid ploidy; pickling; the
   package's own REML and its C accelerator (Falconer's GREML replaces them).

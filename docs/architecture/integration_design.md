@@ -699,7 +699,12 @@ Two mechanisms keep the simulator free to change, which is the user's condition 
   `Segregation`, `No-mutation`, `No-recent-mutation`, `Outbred-founders` at `t_B = 0`,
   `No-convergence`) is written as a predicate on a capability and reported as
   `by_construction`. If psgs gains mutation, the capability flips and the same predicate starts
-  reading the spec's mutation rate, with no change to any plan.
+  reading the spec's mutation rate, with no change to any plan. psgs now has de novo mutation
+  (`Population(mutation_rate=...)`, beta design 4.9), so `mutation` is derived from the spec:
+  `capabilities(spec)` reports it True exactly when `population.mutation_rate` is positive. At
+  rate 0 (the default; the field is then absent from the spec) `No-mutation` and
+  `No-recent-mutation` still hold by construction; at a positive rate they read
+  `population.mutation_rate` and are violated.
 
 Result: the verdict `holds` or `by_construction`, or `violated` with `because`: the spec paths
 that broke it and their values.

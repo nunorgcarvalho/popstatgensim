@@ -490,7 +490,8 @@ do-not-edit draft (M1-M5), 10 notation clashes.
   base pair per generation in humans."
 - **Introduced** `sec:transmission-alleles` L549. **Replaced** at L696-L702 by A16
   (`No-recent-mutation`); not in force after L696.
-- **Type**: S. Always true in psgs (no mutation model).
+- **Type**: S. True by construction in psgs at `mutation_rate` 0 (the default); a positive
+  `population.mutation_rate` violates it (the `mutation` capability is derived from the spec).
 
 #### A14 `[Segregation]` assumption, "Segregation"
 - **Statement** (L557-L564): "Individual $i$'s allele inherited from parent $u(i)$ is one of the
@@ -524,8 +525,9 @@ do-not-edit draft (M1-M5), 10 notation clashes.
   coalescence graph."
 - **Related**: "recent IBD implies IBS."
 - **Introduced** `sec:coalescence` L698, replacing A13. **Revoked**: never.
-- **Type**: S. Always true in psgs. Derived self-test: every allele pair with equal `origin`
-  has equal allele state.
+- **Type**: S. True by construction in psgs at `mutation_rate` 0 (the default), violated by a
+  positive `population.mutation_rate`. Derived self-test: every allele pair with equal `origin`
+  has equal allele state (mutation breaks this: `origin` stays the founder segment).
 
 #### A17 `[Outbred-founders]` assumption, "Founder alleles are not IBD with each other"
 - **Statement** (L709-L712): "No two distinct alleles of the baseline generation $t_B$ (called
