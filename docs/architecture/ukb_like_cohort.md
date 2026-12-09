@@ -390,3 +390,33 @@ relatives depend on:
 | Relatives per participant | 0: 69.8%, 1: 21.8%, 2 or more: 8.5%; 1.379 related individuals per related pair | the user's aggregates | checks |
 | Birthplace distances of FS, deg2, deg3 and random pairs | median 1, 4, 7 and 201 km | the user's aggregates | checks |
 | Related share by center | 16% (Barts) to 40% (Stoke, Newcastle) | the user's aggregates | check |
+
+### The fit
+
+The same framework as version 2 (`cohort/calibration.py`, `validation/ukb_calibrate.py
+--version 3`), on one population of 800,000 per generation (8.8 million people, 500 sites),
+in two rounds of three steps:
+
+1. The four family knobs of version 2 (`fraction`, `enrich_siblings`,
+   `enrich_parent_offspring`, `enrich_mates`) to deg2+3 (KING/pedigree ratio applied), FS, PO
+   and the two-parent ratio: `calibrate_design`, 8 damped Newton steps, 4 sampling seeds.
+2. The later move (`move`, over a mean of 80 km) to the share of parent-offspring pairs
+   recruited at the same center (83.6%), by secant steps.
+3. The twins' referral (`enrich_twins`) to UK Biobank's identical-twin pairs (3.7 per 10,000),
+   by secant steps on 12 seeds (a cohort of 12,000 has about 4 such pairs).
+
+A single six-knob Newton fit with one Jacobian went astray (the noisy identical-twin count and
+the move statistic made the Jacobian point every knob toward 0), which is why the fit is split.
+`geography_stats` computes the statistics of `UKB_GEO_TARGETS`, and `calibrate_design` takes
+them as `extra_stats`.
+
+The move's mean distance (80 km) was chosen from a scan on a population of 9 million: with
+the move's probability at 0.2, mean distances of 30, 80 and 200 km gave same-center shares of
+PO 0.88 / 0.86 / 0.88 and FS 0.71 / 0.69 / 0.71, so the distance matters little beside the
+probability, and 80 km gave the closest pattern over relationships.
+
+A shared effect by `[nuclear_family, center]` (`family_sd`) would make relatives near one center
+take part together. It is in the design but not fitted (0): geography alone already puts
+relatives at the same center more often than UK Biobank (without later moves: PO 0.95, FS 0.79,
+deg3 0.59 against 0.84, 0.69 and 0.50), so the shared effect has no target left to explain.
+(`--family-sd` fits it to the full siblings' same-center share, after the move.)

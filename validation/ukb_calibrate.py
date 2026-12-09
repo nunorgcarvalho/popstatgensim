@@ -112,8 +112,11 @@ def run_point_v3(a):
     def log(m):
         print(f"[{time.time() - t0:7.0f}s] {m}", flush=True)
 
+    from popstatgensim.cohort.ukb_like import ukb_like_mating
+
     pop = ukb_like_population(a.n_gen * UKB_LIKE_V3["yield"],
-                              genome=psg.GenomeMap.human_like(a.sites), seed=a.seed, version=3)
+                              genome=psg.GenomeMap.human_like(a.sites), seed=a.seed, version=3,
+                              mating=ukb_like_mating(version=3, mpf_scale=a.mpf_scale))
     log(f"built version 3: {pop}")
     ps = population_stats(pop)
     ind = pop.individuals
@@ -211,7 +214,7 @@ def run_point_v3(a):
     os.makedirs(a.out, exist_ok=True)
     out = {"label": "v3", "args": vars(a), "population": ps, "king_ratio_deg23": kratio,
            "x": res.x, "rounds": res.history, "verify": finals, "seconds": time.time() - t0}
-    with open(os.path.join(a.out, f"calib_v3_seed{a.seed}.json"), "w") as f:
+    with open(os.path.join(a.out, f"calib_v3_mpf{a.mpf_scale:g}_seed{a.seed}.json"), "w") as f:
         json.dump(out, f, indent=1, default=str)
 
 

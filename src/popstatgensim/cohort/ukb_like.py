@@ -128,11 +128,12 @@ UKB_LIKE_V3: dict = {
     # twin births per child with an unpaired younger sibling (fitted to UK Biobank's 2.27%
     # reporting a multiple birth, a third of twin births identical)
     "twins": {"mz": 0.0063, "dz": 0.0127},
-    # 40 x 60 cells of 10 km from (200, 120) km: easting 200-600, northing 120-720
-    "map": {"nx": 40, "ny": 60, "cell": 10.0, "origin": (200.0, 120.0)},
+    # 20 x 30 cells of 20 km from (200, 120) km: easting 200-600, northing 120-720 (10 km
+    # cells gave demes of a few hundred people per generation and three times the inbreeding)
+    "map": {"nx": 20, "ny": 30, "cell": 20.0, "origin": (200.0, 120.0)},
     # stay in the birth cell, else move exp(-d / scale) or anywhere (long); fitted to UK
     # Biobank's parent-offspring birthplace distances
-    "dispersal": {"stay": 0.667, "scale": 23.8, "long": 0.174},
+    "dispersal": {"stay": 0.692, "scale": 25.4, "long": 0.172},
     "design": {},
     # cohort members per individual of one generation (measured with the fitted design)
     "yield": 0.031,
@@ -237,14 +238,14 @@ class UKBLikeDesign(Spec):
     reach_km: float = UKB_REACH_KM
     centers: dict[str, tuple[float, float]] | None = None   # default UKB_CENTERS
     at: Literal["home", "birth"] = "home"
-    move: float = 0.22
+    move: float = 0.153
     move_scale: float = 80.0
-    fraction: float = 0.0437
+    fraction: float = 0.0421
     family_sd: float = 0.0
     enrich_siblings: float = 0.0
-    enrich_parent_offspring: float = 0.0088
-    enrich_twins: float = 0.1
-    enrich_mates: float = 0.293
+    enrich_parent_offspring: float = 0.0071
+    enrich_twins: float = 0.036
+    enrich_mates: float = 0.297
     center_shares: dict[str, float] | None = None    # default UKB_CENTER_PARTICIPANTS shares
     year_quantiles: tuple[float, ...] | None = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
                                                 1960, 1964, 1971)

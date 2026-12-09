@@ -30,9 +30,9 @@ def test_recipe_and_design():
     assert m.twins is not None and m.twins.mz == UKB_LIKE_V3["twins"]["mz"]
     assert ukb_like_mating(version=2).twins is None
     S = ukb_like_structure(24_000)
-    assert S.n_demes == 40 * 60 and S.n == 24_000
+    assert S.n_demes == 20 * 30 and S.n == 24_000
     assert S.dispersal.scale == UKB_LIKE_V3["dispersal"]["scale"]
-    assert S.coords[:, 0].min() == 205.0 and S.coords[:, 1].max() == 715.0
+    assert S.coords[:, 0].min() == 210.0 and S.coords[:, 1].max() == 710.0
     d = ukb_like_design(3)
     assert isinstance(d, UKBLikeDesign) and d.reach_km == UKB_REACH_KM
     assert sum(d.center_shares.values()) == pytest.approx(1.0)
@@ -55,7 +55,7 @@ def test_population_has_twins_and_homes(pop3):
     co = np.asarray(ind.attrs["co_twin"])
     assert (co >= 0).any()
     assert "home_deme" in ind.attrs
-    assert pop3.structure.n_demes == 2400
+    assert pop3.structure.n_demes == 600
 
 
 def test_cohort_is_within_reach_and_matches_center_shares(pop3):
