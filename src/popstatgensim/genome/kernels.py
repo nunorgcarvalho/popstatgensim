@@ -390,6 +390,44 @@ def apply_flips(f_off, f_site, hap_rows, out_rows, cols, out, out_col0):
                     jj += 1
 
 
+@njit(cache=True, parallel=True)
+def apply_flips_dosage(off, left, founder, f_off, f_site, hap_rows, out_rows, cols, ticks, F,
+                       f_col0, row_of, out, out_col0):
+    """Correct decoded dosages at mutated sites.
+
+    For every column ``x`` whose site ``cols[x]`` is a flipped site of mosaic row
+    ``hap_rows[i, k]``, the haplotype's allele is ``1 - a`` instead of its founder allele ``a``
+    (read from ``F`` as in `decode_dosage`), so ``out[out_rows[i], out_col0 + x] += 1 - 2 a``.
+    ``cols`` (w,) int64 is sorted (repeats allowed) and ``ticks`` are its sites' ticks.
+    """
+    w = cols.shape[0]
+    if w == 0:
+        return
+    lo_site = cols[0]
+    hi_site = cols[w - 1]
+    for i in prange(hap_rows.shape[0]):
+        r = out_rows[i]
+        for k in range(2):
+            h = hap_rows[i, k]
+            b = f_off[h + 1]
+            a = _lower_bound(f_site, f_off[h], b, lo_site)
+            s0 = off[h]
+            s1 = off[h + 1]
+            for idx in range(a, b):
+                x = np.int64(f_site[idx])
+                if x > hi_site:
+                    break
+                jj = _lower_bound(cols, 0, w, x)
+                while jj < w and cols[jj] == x:
+                    s = _upper_bound(left, s0 + 1, s1, np.int64(ticks[jj])) - 1
+                    allele = F[row_of[founder[s]], f_col0 + jj]
+                    if allele:
+                        out[r, out_col0 + jj] -= 1
+                    else:
+                        out[r, out_col0 + jj] += 1
+                    jj += 1
+
+
 # ---------------------------------------------------------------------------------------------
 # Decoding mosaics at sites
 #

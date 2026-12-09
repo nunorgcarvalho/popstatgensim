@@ -738,10 +738,9 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
     out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
     if m == 0 or n == 0:
         return out
-    # mutated sites (flips) are applied to decoded haplotypes; dosages with flips are decoded
-    # as haplotypes block by block and summed
+    # mutated sites (flips) are applied after the founder read, at the flipped sites only
     flips = any(mos.has_flips for mos, _, _ in parts)
-    kern = _k.decode_dosage if dosage and not flips else _k.decode_haplotypes
+    kern = _k.decode_dosage if dosage else _k.decode_haplotypes
     k = fh.n_haplotypes
     direct = not fh.packed and sv.is_range
     if direct:
@@ -776,21 +775,21 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
             else:
                 f_block = fh.take(sv.idx[c0:c1], need)
             f_block, f_col0 = _readonly_c(f_block), 0
-        if not flips:
-            for mos, rows, sel in parts:
-                kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
-                     f_col0, rmap, out, c0)
-        else:
-            dst, d0 = (np.empty((n, 2, c1 - c0), dtype=np.uint8), 0) if dosage else (out, c0)
+        for mos, rows, sel in parts:
+            kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
+                 f_col0, rmap, out, c0)
+        if flips:
             cols = (np.arange(sv.start + c0, sv.start + c1, dtype=np.int64) if sv.is_range
                     else np.ascontiguousarray(sv.idx[c0:c1]))
             for mos, rows, sel in parts:
-                kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
-                     f_col0, rmap, dst, d0)
-                if mos.has_flips:
-                    _k.apply_flips(mos.flip_offsets, mos.flip_sites, rows, sel, cols, dst, d0)
-            if dosage:
-                np.add(dst[:, 0], dst[:, 1], out=out[:, c0:c1])
+                if not mos.has_flips:
+                    continue
+                if dosage:
+                    _k.apply_flips_dosage(mos.offsets, mos.left, mos.founder, mos.flip_offsets,
+                                          mos.flip_sites, rows, sel, cols, ticks, f_block,
+                                          f_col0, rmap, out, c0)
+                else:
+                    _k.apply_flips(mos.flip_offsets, mos.flip_sites, rows, sel, cols, out, c0)
         if need is not None:
             row_of[need] = -1
     return out
