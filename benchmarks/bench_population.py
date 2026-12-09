@@ -57,6 +57,11 @@ def _parse() -> argparse.Namespace:
     p.add_argument("--assortment", type=float, default=0.0, help="mate correlation on the first trait")
     p.add_argument("--partners", type=float, nargs="*", default=[1.0],
                    help="Partners q (e.g. 1 0.16 0.03); default monogamy")
+    p.add_argument("--mutation-rate", type=float, default=0.0,
+                   help="de novo mutation rate per site and gamete (default 0: no mutation)")
+    p.add_argument("--read-latest", action="store_true",
+                   help="finally decode the latest generation's genotypes at every site, in blocks "
+                        "(stage read_latest; composes its mosaics)")
     p.add_argument("--threads", type=int, default=1, help="numba threads")
     p.add_argument("--sample-ms", type=float, default=5.0, help="RSS sampling interval")
     p.add_argument("--seed", type=int, default=1)
@@ -140,7 +145,7 @@ def _setup(args, psg, n: int, sites: int, causal: int):
                   if args.assortment and first is not None else None)
     mating = psg.Mating(assortment=assortment, partners=psg.Partners(q=tuple(args.partners)))
     return dict(genome=genome, founders=founders, traits=arch, mating=mating, structure=structure,
-                storage=args.storage)
+                storage=args.storage, mutation_rate=args.mutation_rate)
 
 
 def main() -> None:
@@ -186,6 +191,16 @@ def main() -> None:
         _emit("generation", time.perf_counter() - t, sampler, generation=g, n=pop.n_latest,
               n_unions=pop.log[g]["mating"]["n_unions"],
               cached_mosaics=getattr(pop.genome, "cached_generations", None))
+    if args.read_latest:
+        t = time.perf_counter()
+        rows = pop.individuals.generation_slice(-1)
+        total = 0
+        for _, block in pop.genome.iter_genotypes(rows, block_size=8192):
+            total += int(block.sum(dtype="int64"))
+        mos = pop.genome.mosaics(rows) if hasattr(pop.genome, "mosaics") else None
+        _emit("read_latest", time.perf_counter() - t, sampler, generation=pop.generation,
+              n=pop.n_latest, segments=None if mos is None else mos.n_segments,
+              flips=None if mos is None else mos.n_flips)
     sampler.stop()
     print(json.dumps({"stage": "done", "individuals": pop.individuals.n,
                       "max_rss_mb": round(resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024.0, 1)}),
