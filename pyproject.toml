@@ -13,6 +13,7 @@ dependencies = [
     "numpy>=1.26",
     "scipy>=1.11",
     "numba>=0.59",
+    "pyyaml>=6",          # YAML study sheets and designs (cli.read_sheet, Ascertainment.from_yaml)
 ]
 classifiers = [
     "License :: OSI Approved :: GNU General Public License v3 (GPLv3)",
@@ -26,7 +27,12 @@ estimators = ["pandas", "h5py"]      # plus a checkout of falconer (see docs/arc
 # falconer is required for grm, rdr_grms, dgrm, gwas and ld_scores; it is not on PyPI, so it is
 # installed from a checkout (README) rather than listed in `dependencies`
 export = ["pgenlib"]                 # PLINK 2 .pgen/.pvar/.psam output (the export bundle default)
-symbolic = ["sympy>=1.12"]           # SymPy checks of the document's identity steps (checks.symbolic)
+# The verification engine (`popstatgensim.checks`): what only it needs. The simulator imports and
+# tests without it; its tests carry the `checks` marker (deselect with -m "not checks").
+checks = [
+    "sympy>=1.12",                   # symbolic checks of the document's identity steps (checks.symbolic)
+    "threadpoolctl>=3",              # BLAS share of each pool worker (checks.executors)
+]
 test = ["pytest"]
 
 [tool.setuptools]
@@ -39,4 +45,7 @@ where = ["src"]
 testpaths = ["tests"]
 pythonpath = ["src", "tests"]
 addopts = "--import-mode=importlib"
-markers = ["slow: statistical or larger tests, deselect with -m 'not slow'"]
+markers = [
+    "slow: statistical or larger tests, deselect with -m 'not slow'",
+    "checks: tests of the verification engine (popstatgensim[checks]), deselect with -m 'not checks'",
+]

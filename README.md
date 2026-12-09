@@ -43,9 +43,20 @@ notebooks are kept in `notebooks/alpha/`.
 git clone <this repository> popstatgensim && cd popstatgensim
 git checkout beta
 python -m venv .venv && source .venv/bin/activate
-pip install -e ".[plot,test]"          # numpy, scipy, numba; matplotlib and pytest
+pip install -e ".[plot,test]"          # numpy, scipy, numba, PyYAML; matplotlib and pytest
 pytest -q                              # about a minute; `-m "not slow"` skips the statistical tests
 ```
+
+The verification engine (`popstatgensim.checks`: claims, assumptions, plans, judging, reports) is
+an optional extra with its own tests. The simulator imports and tests without it:
+
+```bash
+pip install -e ".[checks]"             # SymPy, threadpoolctl
+pytest -q -m "not checks"              # the simulator's tests only
+pytest -q -m checks                    # the verification engine's tests only
+```
+
+Without the extra, the tests marked `checks` are skipped.
 
 The estimators need **Falconer**, installed editable from a checkout that has the in-memory API.
 That API lives on the branch `psg-integration` of our fork, not yet in upstream

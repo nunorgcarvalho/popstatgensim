@@ -22,6 +22,8 @@ from popstatgensim.checks.executors import (LocalExecutor, SimmgrExecutor, Simmg
 from popstatgensim.integration.simmgr import tool
 from popstatgensim.study import complete, digest
 
+pytestmark = pytest.mark.checks  # the verification engine's executors
+
 HAND = Path(__file__).parents[1] / "checks" / "fixtures" / "slice_plan.json"
 
 

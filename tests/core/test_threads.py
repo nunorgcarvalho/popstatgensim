@@ -30,6 +30,7 @@ def test_an_integer_is_used_as_given():
             resolve_threads(bad)
 
 
+@pytest.mark.checks  # the engine's LocalExecutor initializer
 def test_pool_workers_get_their_share():
     """The LocalExecutor initializer caps a worker's Numba count (and so its n_threads=None)."""
     from popstatgensim.checks.executors import _limit_threads
