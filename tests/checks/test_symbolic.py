@@ -347,7 +347,7 @@ def test_expr_reader_maps_trees_to_the_vocabulary(V, idx):
     (X.Sym("V_A"), "no family"),
     (X.Sym("G", (("i", "i"), ("k", "k+1"))), "index expression"),
     (X.Sym("G", (("i", "q(i)"), ("k", "k"))), "index expression"),     # q is not an origin
-    (X.Stat("corr", (X.Sym("p", (("k", "k"),)), X.Sym("q", (("k", "k"),)))), "corr"),
+    (X.Stat("corr", (X.Sym("p", (("k", "k"),)),)), "corr"),       # one argument
 ])
 def test_expr_reader_rejects_what_it_does_not_read(V, tree, reason):
     with pytest.raises(AdapterError, match=reason):
@@ -447,6 +447,11 @@ def test_extractor_items_need_a_left_side_and_continuations(parse):
     with pytest.raises(AdapterError, match="does not start with a relation"):
         items_from_extractor([{"id": "a", "follows": "identity",
                                "lines": [{"tex": r"p_k = q_k"}, {"tex": r"q_k = p_k"}]}], parse)
+    # a continuation (an operator first, or after an open parenthesis) joins the row before it
+    (d,) = items_from_extractor([{"id": "a", "follows": "identity", "lines": [
+        {"tex": r"p_k = \big( q_k", "via": ["x"]},
+        {"tex": r"\qquad -\; p_k \big)", "via": ["y"]}]}], parse)
+    assert d.cites == ("x", "y") and d.rhs is not None and not d.problem
 
 
 def test_display_line_with_unreadable_start(checker, V, idx):

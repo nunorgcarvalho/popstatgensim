@@ -13,9 +13,18 @@ cited fact matches the moment as it stands. Every other rule applies wherever it
 
 Built-in mathematics (not document premises, never cited): linearity of ``E`` (over sums,
 sums over an index, and constant factors), ``Var(cX + d) = c^2 Var(X)``, bilinearity of
-``Cov``, ``Var(X) = E[X^2] - E[X]^2`` and ``Cov(X, Y) = E[XY] - E[X]E[Y]``. A quantity is a
-constant for a moment when no leaf of it is random in that moment's context (see
-:meth:`.Vocabulary.random_atoms`).
+``Cov``, ``Var(X) = E[X^2] - E[X]^2``, ``Cov(X, Y) = E[XY] - E[X]E[Y]`` and
+``Corr(X, Y) = Cov(X, Y) / sqrt(Var(X) Var(Y))``, with ``sqrt(V V) = V`` for two equal
+variances (a variance is not negative). A quantity is a constant for a moment when no leaf of
+it is random in that moment's context (see :meth:`.Vocabulary.random_atoms`).
+
+Conditional moments (a context :class:`.Given`): the tower property, ``E[E[X | C'] | C] =
+E[X | C]`` when ``C'`` conditions on at least what ``C`` does (the vocabulary's ``refines``);
+and a moment fact stated given finer information carries over to a coarser context when its
+value is a constant there (``E[X | T] = 0`` gives ``E[X | P] = E[X] = 0``; ``Var[X | T] = v``
+gives ``Var[X | P] = v`` when ``E[X | T]`` is such a constant as well, by the law of total
+variance; the two give ``E[X^2 | P] = v + E[X | T]^2``, in their own context too). The law of total covariance then follows from the tower property and the
+decompositions above.
 """
 
 from __future__ import annotations
@@ -28,7 +37,7 @@ from typing import Iterable, Mapping
 import sympy as sp
 from sympy.core.function import AppliedUndef
 
-from .operators import MOMENTS, Cov, E, Var
+from .operators import MOMENTS, Corr, Cov, E, Var
 from .premises import Premise, Rule, head_of
 from .vocabulary import Vocabulary
 
@@ -72,6 +81,9 @@ class Normalizer:
                     self.domains.setdefault(d.family, (d, p.id))
             for ind in p.independences:
                 self.independences.append((ind, p.id))
+        #: the contexts moment facts are stated in, for carrying them to coarser contexts
+        self._contexts = {r.lhs.over for rs in self.rules.values() for r, _, _ in rs
+                          if isinstance(r.lhs, (E, Var))}
         self.used: Counter = Counter()
         self.max_steps = max_steps
         self.max_depth = max_depth
@@ -131,6 +143,16 @@ class Normalizer:
             r = rule.apply(e)
             if r is not None and r != e:
                 self.used[pid] += 1
+                return r
+        if isinstance(e, (E, Var)) and self._contexts:
+            r = self._lifted(e)
+            if r is not None:
+                return r
+        if isinstance(e, Corr):
+            return self._correlation_structure(e, moment)
+        if e.is_Pow and e.exp in (sp.S.Half, -sp.S.Half):
+            r = self._root_of_variances(e, moment)
+            if r is not None:
                 return r
         if e.is_Pow and e.exp.is_Integer and e.exp > 1:
             fam = self.vocab.family_of(e.base)
@@ -193,6 +215,65 @@ class Normalizer:
             self.used[pid] += 1
         return sp.expand(out)
 
+    # -- conditional contexts ------------------------------------------------------------------
+
+    def _rule_value(self, e: sp.Basic) -> tuple[sp.Basic, str] | None:
+        """What a premise rule rewrites the moment node ``e`` to, with the premise's id."""
+        for rule, pid, _ in self.rules.get(head_of(e), ()):
+            r = rule.apply(e)
+            if r is not None and r != e:
+                return r, pid
+        return None
+
+    def _lifted(self, e: sp.Basic) -> sp.Basic | None:
+        """A moment fact stated in a finer context, carried to ``e``'s context when its value
+        is a constant there (tower property; law of total variance). None otherwise."""
+        a, over = e.args
+        for ctx in sorted(self._contexts, key=sp.default_sort_key):
+            if not self.vocab.finer(ctx, over):
+                continue
+            if isinstance(e, E) and a.is_Pow and a.exp == 2:
+                # E[X^2 | C] = E[Var[X | C'] + E[X | C']^2 | C], from the facts given C'
+                var, mean = self._rule_value(Var(a.base, ctx)), self._rule_value(E(a.base, ctx))
+                if var is not None and mean is not None and not any(
+                        self.vocab.is_random(v, over) for v, _ in (var, mean)):
+                    self.used[var[1]] += 1
+                    self.used[mean[1]] += 1
+                    return var[0] + mean[0] ** 2
+            if ctx == over:
+                continue
+            found = self._rule_value(e.func(a, ctx))
+            if found is None or self.vocab.is_random(found[0], over):
+                continue
+            pids = [found[1]]
+            if isinstance(e, Var):          # Var[X | C] = E[Var[X | C'] | C] + Var[E[X | C'] | C]
+                mean = self._rule_value(E(a, ctx))
+                if mean is None or self.vocab.is_random(mean[0], over):
+                    continue
+                pids.append(mean[1])
+            for pid in pids:
+                self.used[pid] += 1
+            return found[0]
+        return None
+
+    def _correlation_structure(self, e: Corr, moment: bool) -> sp.Basic:
+        a, b, over = e.args
+        va, vb = self.nf(Var(a, over), moment), self.nf(Var(b, over), moment)
+        if va == vb:                # sqrt(V V) = V: a variance is not negative
+            return Cov(a, b, over) / va
+        return Cov(a, b, over) / sp.sqrt(va * vb)
+
+    def _root_of_variances(self, e: sp.Pow, moment: bool) -> sp.Basic | None:
+        """``sqrt(Var[X] Var[Y])`` as ``Var[X]`` when the two variances are equal (and its
+        reciprocal as ``1 / Var[X]``)."""
+        factors = sp.Mul.make_args(e.base)
+        if len(factors) != 2 or not all(isinstance(f, Var) for f in factors):
+            return None
+        va, vb = (self.nf(f, moment) for f in factors)
+        if va != vb:
+            return None
+        return va if e.exp == sp.S.Half else 1 / va
+
     # -- built-in structure of the moment operators --------------------------------------------
 
     def _split_constant(self, a: sp.Basic, over: sp.Basic, as_add: bool):
@@ -202,6 +283,8 @@ class Normalizer:
         a, over = e.args
         if not self.vocab.is_random(a, over):
             return a
+        if isinstance(a, E) and self.vocab.finer(a.over, over):
+            return E(a.args[0], over)           # the tower property
         if a.is_Add:
             return sp.Add(*[E(t, over) for t in a.args])
         if isinstance(a, sp.Sum):

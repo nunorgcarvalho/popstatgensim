@@ -62,7 +62,7 @@ import sympy as sp
 
 from ..core import expr as X
 from .domains import Domain, split_membership
-from .operators import MOMENTS, Cov, E, Var, over_symbol
+from .operators import MOMENTS, Corr, Cov, E, Given, Var, over_symbol
 from .premises import Independence, Premise, Registry, head_of, introduces_parent
 from .steps import Display, Line, Step
 from .vocabulary import Vocabulary
@@ -185,13 +185,15 @@ class ExprReader:
         return sp.Sum(self.read(node.body), (k, lo, hi))
 
     def _stat(self, node: X.Stat) -> sp.Basic:
-        if node.given:
-            raise AdapterError("conditional moments are outside the first version")
         options = node.option_map
         over = over_symbol(options.pop("over")) if "over" in options else self.over
         if options:
             raise AdapterError(f"{node.stat}: options {sorted(options)} are not supported")
+        if node.given:
+            over = Given(over, *[self._information(g) for g in node.given])
         args = [self.read(a) for a in node.args]
+        if node.stat == "corr" and len(args) == 2:
+            return Corr(args[0], args[1], over)
         if node.stat == "mean" and len(args) == 1:
             return E(args[0], over)
         if node.stat == "var" and len(args) == 1:
@@ -200,6 +202,15 @@ class ExprReader:
             return Cov(args[0], args[1], over)
         raise AdapterError(f"statistic {node.stat!r} with {len(args)} arguments is not "
                            "supported")
+
+
+    def _information(self, node: X.Node) -> sp.Basic:
+        """What a conditional moment conditions on: an information set (``\\Tinfo``)."""
+        if isinstance(node, X.Sym) and node.name in self.vocab and \
+                self.vocab[node.name].information:
+            return self.vocab(node.name)
+        raise AdapterError("conditional moments given a variable (not an information set "
+                           "such as \\Tinfo or \\Pinfo) are not supported yet")
 
 
 # -- LaTeX, with function applications ----------------------------------------------------------
@@ -715,6 +726,39 @@ def _texts(item: Mapping[str, Any]) -> list[str]:
     return out
 
 
+_LEAD_SPACING = re.compile(r"^(?:\s|&|\\[,;:!]|\\q?quad(?![A-Za-z])|\\hspace\s*\{[^{}]*\})*")
+_LEAD_OPERATOR = re.compile(r"^(?:[-+]|\\(?:cdot|times)(?![A-Za-z]))")
+_LEAD_RELATION = re.compile(r"^(?::=|=|<|>|\\(?:approx|le|leq|ge|geq|neq|ne|equiv|to)(?![A-Za-z]))")
+
+
+def _open(tex: str) -> bool:
+    """Whether ``tex`` leaves a parenthesis or bracket open (a long side broken across rows)."""
+    text = re.sub(r"\\(?:left|right|[bB]igg?[lr]?)(?![A-Za-z])\s*", "", tex)
+    text = text.replace("\\{", "").replace("\\}", "")
+    return text.count("(") + text.count("[") > text.count(")") + text.count("]")
+
+
+def join_continuations(lines: Sequence[Mapping[str, Any]]) -> list[dict]:
+    """A display's rows with each **continuation** row joined to the row before it: a row that
+    does not start with a relation, and either starts with an operator (``\\qquad -\\;
+    \\Cov[...]``) or follows a row that leaves a parenthesis open (the rest of a long right
+    side). The joined row cites the ``\\via`` ids of both. Any other row without a relation is
+    left alone (it is an error the display reader reports)."""
+    out: list[dict] = []
+    for n, line in enumerate(lines):
+        tex = line.get("tex") or ""
+        body = _LEAD_SPACING.sub("", strip_markup(tex))
+        if n and out and body.strip() and not _LEAD_RELATION.match(body) and \
+                (_LEAD_OPERATOR.match(body) or _open(strip_markup(out[-1]["tex"]))):
+            prev = out[-1]
+            prev["tex"] = prev["tex"].rstrip() + " " + body
+            prev["via"] = list(dict.fromkeys(list(_ids(prev.get("via"))) +
+                                             list(_ids(line.get("via")))))
+            continue
+        out.append(dict(line))
+    return out
+
+
 def items_from_extractor(items: Any, parse: Parse,
                          only_identities: bool = True) -> list[Step | Display]:
     """Steps and displays to check, from claims marked ``follows = identity`` or with
@@ -733,7 +777,7 @@ def items_from_extractor(items: Any, parse: Parse,
         deps = _ids(item.get("dependson"))
         extra = dict(approximate=_flag(item.get("approximate")),
                      restates=_ids(item.get("restates")))
-        lines = item.get("lines") or []
+        lines = join_continuations(item.get("lines") or [])
         if not lines and not item.get("tex"):
             if only_identities:     # e.g. a restated box whose statement is not a formula
                 out.append(Step(item["id"], None, None, cites=deps, problem="no formula to "
@@ -812,7 +856,7 @@ def _orient(lhs: sp.Basic, rhs: sp.Basic, relation: str) -> tuple[sp.Basic, sp.B
 def _chains(item: Mapping[str, Any], parse: Parse, over: str):
     """``(sides, relations)`` of each chain of an item; a display's rows are joined into one
     chain, side-by-side equations of one row are separate chains."""
-    lines = item.get("lines") or []
+    lines = join_continuations(item.get("lines") or [])
     if len(lines) > 1:
         sides, relations = [], []
         for n, line in enumerate(lines):
@@ -829,7 +873,8 @@ def _chains(item: Mapping[str, Any], parse: Parse, over: str):
     # A claim's tex key may state more than its display (a box whose \claim adds
     # \breve{x} := \breve{G} - p_k beside the displayed \breve{G} := ...): the union is read.
     if lines:
-        seen = {_compact(t) for line in lines for t in _texts({"tex": line["tex"]})}
+        seen = {_compact(t) for line in list(lines) + list(item.get("lines") or [])
+                for t in _texts({"tex": line["tex"]})}
         texs = texs + [t for t in _texts(item) if _compact(t) not in seen]
     for t in texs:
         # \Pr(X = a) = c is read by _probability_rules, X \sim Law(...) by _distribution_premise

@@ -25,7 +25,7 @@ import sympy as sp
 from sympy.core.function import AppliedUndef
 from sympy.printing.latex import LatexPrinter
 
-from .operators import MOMENTS, OVERS
+from .operators import MOMENTS, OVERS, base_of, given_of
 
 __all__ = ["Family", "Vocabulary", "Parent", "SAMPLES"]
 
@@ -99,6 +99,13 @@ class Family:
         For a function of a pair (``\\IBS``, ``\\IBD``): an indicator of an unordered pair,
         so its arguments are put in a canonical order and ``IBD(a, b)`` is ``IBD(b, a)``.
         Part of what the function is, not a premise.
+    information : bool
+        An information set (``\\Tinfo``, ``\\Pinfo``): it appears only after the bar of a
+        conditional moment, never as a value.
+    determined_by : frozenset of str
+        The information sets (family names) that determine it: given any of them, or any
+        finer one, it is a constant (the transmission indicators given ``\\Tinfo``). What the
+        symbol *is*, from its definition, not a premise.
     """
 
     name: str
@@ -109,11 +116,16 @@ class Family:
     function: bool = False
     heads: tuple[str, ...] = ()
     symmetric: bool = False
+    information: bool = False
+    determined_by: frozenset[str] = frozenset()
 
     def __post_init__(self):
         if self.sample not in SAMPLES:
             raise ValueError(f"{self.name}: sample {self.sample!r} is not one of {SAMPLES}")
         object.__setattr__(self, "random_over", frozenset(self.random_over))
+        object.__setattr__(self, "determined_by", frozenset(self.determined_by))
+        if self.information and (self.slots or self.function or self.random_over):
+            raise ValueError(f"{self.name}: an information set is a plain, non-random symbol")
         object.__setattr__(self, "heads", tuple(self.heads))
         if self.heads and not self.function:
             raise ValueError(f"{self.name}: only a function has heads")
@@ -136,11 +148,15 @@ class Vocabulary:
         Index values that name a fixed member (``{"origin": ["m", "p"]}``).
     sizes : mapping, index type -> family name
         The scalar that counts an index set (``{"site": "M"}``), for sums over the whole set.
+    refines : mapping, information set -> information sets
+        Which information sets each one refines (``{"T_info": ["P_info"]}``: conditioning on
+        the transmissions conditions on the pedigree). Used transitively.
     """
 
     families: Iterable[Family]
     literals: Mapping[str, Iterable[str]] = field(default_factory=dict)
     sizes: Mapping[str, str] = field(default_factory=dict)
+    refines: Mapping[str, Iterable[str]] = field(default_factory=dict)
 
     def __post_init__(self):
         self.by_name: dict[str, Family] = {}
@@ -170,6 +186,36 @@ class Vocabulary:
         self._labels = {obj.label.name if isinstance(obj, sp.IndexedBase) else obj.name: name
                         for name, obj in self._objects.items()
                         if not self.by_name[name].function}
+        infos = {f.name for f in self.families if f.information}
+        for fam in self.families:
+            if fam.determined_by - infos:
+                raise ValueError(f"{fam.name}: determined by {sorted(fam.determined_by - infos)}, "
+                                 "which are not information sets")
+        self.refines = {k: tuple(v) for k, v in self.refines.items()}
+        for k, v in self.refines.items():
+            if k not in infos or set(v) - infos:
+                raise ValueError(f"refines: {k} -> {v} names a non-information family")
+
+    # -- information sets -------------------------------------------------------------------
+
+    def implied(self, infos: Iterable[str]) -> frozenset[str]:
+        """The information sets known when ``infos`` are: themselves and every set they
+        refine, transitively."""
+        out, todo = set(), list(infos)
+        while todo:
+            i = todo.pop()
+            if i not in out:
+                out.add(i)
+                todo += self.refines.get(i, ())
+        return frozenset(out)
+
+    def information_of(self, over: sp.Basic) -> frozenset[str]:
+        """The information sets a context conditions on, with what they imply."""
+        return self.implied(str(g) for g in given_of(over))
+
+    def finer(self, a: sp.Basic, b: sp.Basic) -> bool:
+        """Whether the context ``a`` conditions on at least what ``b`` does (same base)."""
+        return base_of(a) == base_of(b) and self.information_of(b) <= self.information_of(a)
 
     # -- building expressions ---------------------------------------------------------------
 
@@ -309,23 +355,33 @@ class Vocabulary:
         """The leaves of ``expr`` that are random in the context ``over``.
 
         Leaves are ``Indexed`` objects and family scalars. An undeclared ``Indexed`` counts as
-        random (the conservative choice: it is never pulled out of an expectation). Moment
-        nodes inside ``expr`` are numbers and contribute nothing.
+        random (the conservative choice: it is never pulled out of an expectation). In a
+        conditional context (:class:`.Given`) a family determined by what is conditioned on is
+        a constant. A moment node is a number, unless it is itself conditional on information
+        the context does not hold (``\\Cov[x, y \\mid \\Tinfo]`` inside an expectation given
+        ``\\Pinfo``): then the node is a random leaf.
         """
-        name = str(over)
+        name = str(base_of(over))
+        known = self.information_of(over)
         out: set[sp.Basic] = set()
+
+        def random(fam: Family) -> bool:
+            return name in fam.random_over and not (fam.determined_by & known)
 
         def walk(e: sp.Basic) -> None:
             if isinstance(e, MOMENTS):
+                inner = self.information_of(e.over)
+                if inner and str(base_of(e.over)) == name and not inner <= known:
+                    out.add(e)
                 return
             if isinstance(e, sp.Indexed):
                 fam = self.family_of(e)
-                if fam is None or name in fam.random_over:
+                if fam is None or random(fam):
                     out.add(e)
                 return
             if isinstance(e, sp.Symbol):
                 fam = self.family_of(e)
-                if fam is not None and name in fam.random_over:
+                if fam is not None and random(fam):
                     out.add(e)
                 return
             for a in e.args:

@@ -12,8 +12,8 @@ from __future__ import annotations
 
 import sympy as sp
 
-__all__ = ["E", "Var", "Cov", "INDIVIDUALS", "VARIANTS", "DRAWS", "OVERS", "over_symbol",
-           "MOMENTS"]
+__all__ = ["E", "Var", "Cov", "Corr", "Given", "INDIVIDUALS", "VARIANTS", "DRAWS", "OVERS",
+           "over_symbol", "base_of", "given_of", "MOMENTS"]
 
 INDIVIDUALS = sp.Symbol("individuals")
 VARIANTS = sp.Symbol("variants")
@@ -21,8 +21,44 @@ DRAWS = sp.Symbol("draws")
 OVERS = {"individuals": INDIVIDUALS, "variants": VARIANTS, "draws": DRAWS}
 
 
+class Given(sp.Function):
+    """A conditional averaging context: ``Given(individuals, T_info)`` averages over individuals
+    given the information set ``T_info`` (the document's ``\\E[\\cdot \\mid \\Tinfo]``).
+
+    Its first argument is the base context, the others the information sets conditioned on (the
+    symbols of :class:`.Family` entries marked ``information``), in canonical order. What a
+    conditioning makes constant is the vocabulary's business (:meth:`.Vocabulary.random_atoms`).
+    """
+
+    @classmethod
+    def eval(cls, base, *infos):  # noqa: D102 - SymPy hook: canonical order, no empty context
+        if not infos:
+            return base
+        ordered = sorted(infos, key=sp.default_sort_key)
+        if list(infos) != ordered or len(set(ordered)) != len(ordered):
+            return cls(base, *sorted(set(ordered), key=sp.default_sort_key))
+        return None
+
+    def _sympystr(self, printer) -> str:
+        return f"{printer._print(self.args[0])} | {', '.join(map(printer._print, self.args[1:]))}"
+
+
+def base_of(over: sp.Basic) -> sp.Basic:
+    """The base averaging context of ``over`` (``individuals`` for ``Given(individuals, ...)``)."""
+    return over.args[0] if isinstance(over, Given) else over
+
+
+def given_of(over: sp.Basic) -> tuple[sp.Basic, ...]:
+    """The information sets ``over`` conditions on (empty for a plain context)."""
+    return tuple(over.args[1:]) if isinstance(over, Given) else ()
+
+
 def over_symbol(over: str | sp.Symbol) -> sp.Symbol:
-    """The context symbol for ``over`` (a name such as ``"variants"`` or the symbol itself)."""
+    """The context symbol for ``over`` (a name such as ``"variants"`` or the symbol itself; a
+    conditional context :class:`Given` is returned as it is)."""
+    if isinstance(over, Given):
+        over_symbol(over.args[0])
+        return over
     if isinstance(over, sp.Symbol):
         if over not in OVERS.values():
             raise ValueError(f"unknown averaging context {over}")
@@ -34,10 +70,12 @@ def over_symbol(over: str | sp.Symbol) -> sp.Symbol:
 
 
 def _subscript(over: sp.Basic) -> str:
+    over = base_of(over)
     return "" if over == INDIVIDUALS else f"_{over}"
 
 
 def _latex_subscript(over: sp.Basic) -> str:
+    over = base_of(over)
     return "" if over == INDIVIDUALS else r"_{\text{%s}}" % over
 
 
@@ -60,10 +98,16 @@ class _Moment(sp.Function):
 
     def _sympystr(self, printer) -> str:
         inner = ", ".join(printer._print(a) for a in self.operands)
+        given = given_of(self.over)
+        if given:
+            inner += " | " + ", ".join(printer._print(g) for g in given)
         return f"{self._label}{_subscript(self.over)}[{inner}]"
 
     def _latex(self, printer, exp=None) -> str:
         inner = ", ".join(printer._print(a) for a in self.operands)
+        given = given_of(self.over)
+        if given:
+            inner += r" \mid " + ", ".join(printer._print(g) for g in given)
         out = r"\mathrm{%s}%s\left[%s\right]" % (self._label, _latex_subscript(self.over), inner)
         # SymPy's printer passes ``exp`` for a power of a function node (E[x]^2)
         return out if exp is None else r"%s^{%s}" % (out, exp)
@@ -87,4 +131,10 @@ class Cov(_Moment):
     _label = "Cov"
 
 
-MOMENTS = (E, Var, Cov)
+class Corr(_Moment):
+    """``Corr(x, y, over)``: the correlation of ``x`` and ``y`` over ``over``."""
+    nargs = 3
+    _label = "Corr"
+
+
+MOMENTS = (E, Var, Cov, Corr)
