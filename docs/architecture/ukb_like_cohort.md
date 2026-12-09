@@ -484,11 +484,42 @@ it; the share of participants with a relative and the related individuals per pa
 (version 2's related individuals were 1.12x). The MZ pairs are a handful per cohort, so their
 ratio and same-center share are noisy.
 
-VALIDATION_PLACEHOLDER
+On new populations (`validation/ukb_family_structure.py --version 3 --n-cohort 20000 --reps 3
+--seed 101`: population seeds 101-103, none used in the fit, 2,000 sites, KING classes), per
+10,000 participants (replicate SD):
+
+| quantity | UKB | v3, 3 x 20k | ratio |
+|---|---|---|---|
+| MZ pairs | 3.67 | 3.1 +- 1.6 | 0.84 |
+| PO pairs | 128.1 | 134.9 +- 14.4 | 1.05 |
+| FS pairs | 463.8 | 548.2 +- 23.8 | 1.18 |
+| deg2 pairs | 227.2 | 244.9 +- 14.4 | 1.08 |
+| deg3 pairs | 1369.8 | 1427.7 +- 29.5 | 1.04 |
+| related individuals (deg <= 3) | 3023 | 3300 +- 6 | 1.09 |
+| FS groups (of 3 / 4) | 412.2 (20.8 / 1.31) | 474.4 (28.2 / 3.1) | 1.15 |
+| families, 0 / 1 / 2 parents | 407.8 / 80.7 / 21.0 | 471.8 / 79.7 / 25.3 | 1.16 / 0.99 / 1.20 |
+| RDR offspring | 946.0 | 1086.4 +- 32.1 | 1.15 |
+| closest relative >= 630 / 226.5 / 56.6 cM | 30.2% / 23.4% / 64.6% | 32.9% / 55.6% / 93.5% | |
+| same center: MZ / PO / FS / deg2 / deg3 | 0.79 / 0.84 / 0.69 / 0.64 / 0.50 | 0.78 / 0.86 / 0.73 / 0.65 / 0.55 | |
+| participants with 0 / 1 / 2+ relatives | 0.70 / 0.22 / 0.08 | 0.67 / 0.23 / 0.10 | |
+| related individuals per related pair | 1.379 | 1.40 | |
+| participants who are twins | 2.27% (any multiple birth) | 2.30% | |
+| women | 54.4% | 52.8% | |
+
+The full-sibling excess is larger on new populations than on the fitted one (1.18x against
+1.14x), and sibling groups of three and four are too common: sibships are too large (below).
+Against Nait Saada et al.'s distant-relative curve the cohort has fewer participants with a
+relative sharing at least 226.5 cM than version 2 had (56% against 64%; UK Biobank 23.4%) but
+still far too many: ten generations of a small population (12 million people in all, against
+Britain's tens of millions per generation) make everyone a distant cousin of someone nearby.
+The share of participants with a relative varies by center from 15% to 50% (UK Biobank 16% to
+40%), but not in UK Biobank's pattern (its London centers are lowest; here they are near the
+middle), because the map's density is uniform. Cost: about 2.4 minutes per replicate of
+20,000 and 16.7 GB peak (12 million people), on one core.
 
 ### What is still off, and why
 
-* **Full siblings 1.14x** with no sibling referral at all (`enrich_siblings` at 0). The
+* **Full siblings 1.14-1.18x** with no sibling referral at all (`enrich_siblings` at 0). The
   population has 2.37 full siblings per person born 1937-1970 (version 2: 2.29; UK Biobank
   participants report 2.23): each cell's births per generation are fixed while its adults vary
   with migration, which spreads family sizes. A per-cell birth count that follows the adults
@@ -510,9 +541,9 @@ VALIDATION_PLACEHOLDER
   (`center_shares={}`, 10 km cells) gave full siblings 1.06x against 1.08x with it (KING
   verification), at the cost of participants per center between 0.3x and 2.3x of UK
   Biobank's.
-* **Not built:** cross-center pairs between neighboring centers and the Nait Saada et al.
-  distant-relative curve are reported by `validation/ukb_family_structure.py --version 3`, not
-  fitted; birthplace distances for relatives born outside Britain do not arise.
+* **Distant relatives** (Nait Saada et al.'s curve) are far too many, as in version 2 (above).
+* **Not built:** cross-center pairs between neighboring centers (UK Biobank: Manchester-Bury,
+  Glasgow-Edinburgh, ...) are not tabulated.
 
 ### Cost of the stage engine at this scale
 
