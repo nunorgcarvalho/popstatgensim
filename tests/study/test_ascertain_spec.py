@@ -23,9 +23,10 @@ stages:
     base: {rate: 0.4}
 """
 
-# digests of complete(traited()) before ascertainment designs existed, on main at d15483e
-PINNED_NONE = "85fffc8a191e307226c6a0d57abe514b7b9abc3d12e9f0d3253cfe930cfa6568"
-PINNED_PROB = "c3f8c9efcfbe6c22f301890329795f9bcd6002846a2950148d01fa6e2b44ef02"
+# digests of complete(traited()) without and with a bare ascertainment probability; repinned when the
+# polymorphic_only component field was added (every genetic component spec now carries it)
+PINNED_NONE = "8f88162ff6a7e4077442bb46dcfe6a3e99663200f276f47ef48c6c3f2c5546f9"
+PINNED_PROB = "6444003e69afd6cceb87220772f471ad34226f1e66cd764d1926de5eb180d02f"
 
 
 def sheet(ascertain=None, **cohort):
