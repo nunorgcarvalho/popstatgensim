@@ -207,11 +207,13 @@ def ukb_like_birth_years(version: int = DEFAULT_VERSION):
 
 
 def ukb_like_structure(n_per_generation: int, version: int = 3, *, dispersal=None,
-                       births=None):
+                       births=None, family_moves=...):
     """The recipe's map (version 3): `Structure.map` of ``n_per_generation`` offspring per
     generation spread evenly over the cells, with the recipe's `Dispersal` kernel (or
-    ``dispersal``, a `Dispersal` or its keyword dict), and the recipe's births per cell
-    (``"births"``, or ``births``: ``"fixed"``, ``"adults"`` or ``"unions"``; `Structure`)."""
+    ``dispersal``, a `Dispersal` or its keyword dict), the recipe's births per cell
+    (``"births"``, or ``births``: ``"fixed"``, ``"adults"`` or ``"unions"``; `Structure`) and the
+    recipe's moves of families between births (``"family_moves"``, or ``family_moves``: a
+    `Dispersal`, its keyword dict, or None for none)."""
     from ..population.structure import Dispersal, Structure
 
     rec = ukb_like_recipe(version)
@@ -221,8 +223,11 @@ def ukb_like_structure(n_per_generation: int, version: int = 3, *, dispersal=Non
     d = rec["dispersal"] if dispersal is None else dispersal
     d = d if isinstance(d, Dispersal) else Dispersal(**d)
     b = rec.get("births", "fixed") if births is None else births
+    fm = rec.get("family_moves") if family_moves is ... else family_moves
+    if fm is not None and not isinstance(fm, Dispersal):
+        fm = Dispersal(**fm)
     return Structure.map(m["nx"], m["ny"], float(n_per_generation), m["cell"], d,
-                         origin=m["origin"], births=b)
+                         origin=m["origin"], births=b, family_moves=fm)
 
 
 class UKBLikeDesign(Spec):

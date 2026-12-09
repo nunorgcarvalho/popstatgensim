@@ -175,6 +175,30 @@ def _mz_clones(res) -> np.ndarray | None:
     return np.where(second, co, -1)
 
 
+def _move_families(S, res, ctx, rng):
+    """Children's birth demes under ``S.family_moves`` (`Structure.move_families`), and each
+    adult's home: the deme of the last birth of its last union with children (in union order),
+    else its mating deme."""
+    import dataclasses
+
+    deme = S.move_families(res.union, res.deme, res.co_twin, rng)
+    home = np.asarray(ctx.mating_deme, dtype=np.int32).copy()
+    if deme.size:
+        ind = np.asarray(ctx.individuals, dtype=np.int64)
+        srt = np.argsort(ind, kind="stable")
+        last = np.full(res.n_unions, -1, np.int64)     # last child of each union
+        np.maximum.at(last, np.asarray(res.union, dtype=np.int64), np.arange(res.union.size))
+        has = np.flatnonzero(last >= 0)
+        d = deme[last[has]]
+        for parent in (res.union_mother, res.union_father):
+            p = srt[np.searchsorted(ind, np.asarray(parent)[has], sorter=srt)]
+            # an adult's last union with children (unions are in order) sets its home
+            rp = p[::-1]
+            _, first = np.unique(rp, return_index=True)
+            home[rp[first]] = d[::-1][first]
+    return dataclasses.replace(res, deme=deme), home
+
+
 def _show_names(names, limit: int = 12) -> str:
     names = list(names)
     shown = ", ".join(map(str, names[:limit]))
@@ -757,10 +781,13 @@ class Population:
                                         structure=S, unions=self.unions, birth_deme=birth,
                                         sources=sources)
         res = self.mating.pair(ctx)
+        home = ctx.mating_deme
+        if S is not None and S.family_moves is not None:   # families move between births
+            res, home = _move_families(S, res, ctx, self.streams.get("family_moves", g))
         if S is not None and S.dispersal is not None:   # where each adult lives
             from ..population.structure import HOME_DEME_ATTR
 
-            self.individuals.add_attr(HOME_DEME_ATTR, ctx.mating_deme.astype(np.int32),
+            self.individuals.add_attr(HOME_DEME_ATTR, np.asarray(home).astype(np.int32),
                                       generation=g - 1)
         t = self._stage("mating", g, t, timing)
         # (2) meiosis
