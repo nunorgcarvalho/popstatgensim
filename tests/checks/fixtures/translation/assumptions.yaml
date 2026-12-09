@@ -1,4 +1,6 @@
 # Fixture translation of the assumption and approximation boxes of relative_covariance.tex (psgw f0d1518).
+# Frozen at psgw f0d1518: the current document replaced Outbred-founders by the box Founder-alleles
+# (predicate founders.independent_alleles) and the claim founder-alleles-not-ibd.
 # Structural predicates are the ones of psgw_v2_structural_predicates.json; ends are the document's own.
 
 - box: Additive-phenotype

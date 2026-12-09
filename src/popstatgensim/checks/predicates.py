@@ -976,13 +976,67 @@ def _in_equilibrium(study):
                        "within one deme by construction")])
 
 
+def _tree_leaves(node, path_fst=()):
+    """Leaves of a spec'd `Structured` tree, each with the ``fst`` values on its root path."""
+    path_fst = path_fst + (node.get("fst", 0.0) or 0.0,)
+    children = node.get("children") or []
+    if not children:
+        return [path_fst]
+    return [leaf for c in children for leaf in _tree_leaves(c, path_fst)]
+
+
+@named("founders.independent_alleles")
+def _independent_alleles(study):
+    """Founder alleles are independent Bernoulli(p0_k) draws (box Founder-alleles, S-law).
+
+    Every allele of every founder is drawn independently of every other (same or other founder,
+    same or other site) at the site's frequency ``p0_k``. Satisfied by ``Independent``, and by a
+    ``Structured`` tree that is one deme with no drift and no admixture (the deme's frequency is
+    then ``p0_k``). Violated by structured founders with several demes, drift or admixture (the
+    alleles' frequencies differ between founders), by ``Copying`` (founders copy a shared panel:
+    linkage disequilibrium and shared haplotypes) and by ``Coalescent`` (a shared genealogy).
+    ``FromArrays`` is given haplotypes: independence is a property of the data, not the spec.
+    """
+    f = study["population"].get("founders") or {}
+    kind = f.get("kind")
+    if kind == "independent":
+        return _ok()
+    if kind == "structured":
+        leaves = _tree_leaves(f.get("tree") or {})
+        items = []
+        if len(leaves) != 1:
+            items.append(_item("population.founders.tree", len(leaves),
+                               "several demes: founders' allele frequencies differ between demes"))
+        elif any(v != 0.0 for v in leaves[0]):
+            items.append(_item("population.founders.tree", list(leaves[0]),
+                               "drift (fst > 0): the deme's frequency differs from p0_k"))
+        if f.get("admixture") is not None:
+            items.append(_item("population.founders.admixture", "set",
+                               "admixed founders draw alleles at ancestry-weighted frequencies"))
+        return _bad(items) if items else _ok()
+    if kind == "copying":
+        return _bad([_item("population.founders.kind", kind,
+                           "founders copy a shared panel: alleles are correlated (linkage "
+                           "disequilibrium) and founders share haplotypes")])
+    if kind == "coalescent":
+        return _bad([_item("population.founders.kind", kind,
+                           "founders share a coalescent genealogy: alleles are correlated")])
+    if kind == "from_arrays":
+        return Outcome(Verdict.NOT_APPLICABLE, [_item(
+            "population.founders.kind", kind,
+            "given haplotypes: independence of the alleles is a property of the data, not read "
+            "from the spec")])
+    return _bad([_item("population.founders.kind", kind, "unknown founder model")])
+
+
 @named("founders.alleles_not_ibd")
 def _alleles_not_ibd(study, t_F=0):
-    """No two founder alleles of generation ``t_F`` are IBD (box A17).
+    """No two founder alleles of generation ``t_F`` are IBD (claim founder-alleles-not-ibd).
 
-    At ``t_F = 0`` (psgs's founders) this is the capability
-    ``founder_alleles_identical_by_descent``; for a later founding generation it is a property
-    of the pedigree that the spec does not determine.
+    A claim that follows from the definition of IBD; the capability
+    ``founder_alleles_identical_by_descent`` records that psgs's founders (``t_F = 0``) are
+    drawn without shared origin. For a later founding generation it is a property of the
+    pedigree that the spec does not determine.
     """
     if t_F == 0:
         return _eval_capability({"capability": "founder_alleles_identical_by_descent"}, study)

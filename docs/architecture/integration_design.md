@@ -677,7 +677,11 @@ Three building blocks, all usable from a plan file:
    (`{phase: all | first | last | <index>, path: mating.assortment, is_null: true}`).
 2. **Named predicates** (psgs code, registered like quantities) for facts that need knowledge
    of the simulator: `trait.is_additive_phenotype(trait)`, `effects.symmetric(trait)`,
-   `mating.is_random(phase)`, `mating.is_primary_am(phase, on)`, `founders.in_equilibrium()`.
+   `mating.is_random(phase)`, `mating.is_primary_am(phase, on)`, `founders.in_equilibrium()`,
+   `founders.independent_alleles()` (box Founder-alleles: every founder allele an independent
+   Bernoulli(p0_k) draw; true for `Independent` and for one undrifted, unadmixed `Structured`
+   deme, false for several demes, drift, admixture, `Copying` and `Coalescent`, not applicable
+   to `FromArrays`).
 3. **Combinators**: `all`, `any`, `not`.
 
 Two mechanisms keep the simulator free to change, which is the user's condition on hard coding:
@@ -696,7 +700,9 @@ Two mechanisms keep the simulator free to change, which is the user's condition 
   (`mutation: false`, `overlapping_generations: false`, `multiallelic: false`,
   `ploidy: 2`, `values_change_after_birth: false`). An assumption that no psgs simulation can
   violate today (seven boxes of the psgw inventory: `Biallelic`, `Discrete-generations`,
-  `Segregation`, `No-mutation`, `No-recent-mutation`, `Outbred-founders` at `t_F = 0`,
+  `Segregation`, `No-mutation`, `No-recent-mutation`, `Outbred-founders` at `t_F = 0` (in the current psgw document it is the
+  claim `founder-alleles-not-ibd`, `founders.alleles_not_ibd`, kept apart from the box
+  `Founder-alleles`),
   `No-convergence`) is written as a predicate on a capability and reported as
   `by_construction`. If psgs gains mutation, the capability flips and the same predicate starts
   reading the spec's mutation rate, with no change to any plan. psgs now has de novo mutation
