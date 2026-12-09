@@ -15,6 +15,7 @@ from .base import (
     _draw_block,
     _freq_blocks,
     _FrequencyModel,
+    _root,
 )
 
 __all__ = ["Copying", "expected_r2", "expected_ld_score"]
@@ -38,8 +39,9 @@ class Copying(FounderSpec, kind="copying"):
     and then a haplotype of that leaf's panel, giving short ancestry tracts. Needs a linked map.
 
     Demes, names, admixture proportions and coordinates are those of ``base``; with the same
-    ``rng``, so are the leaf frequencies. ``Founders.site_attrs["switch_rate"]`` holds the
-    switch rate (per Morgan) at each site.
+    ``rng``, so are the leaf frequencies and the reference frequency ``freq`` (``p0``, the
+    base's root frequency: the panels' model frequency, decision D-0101).
+    ``Founders.site_attrs["switch_rate"]`` holds the switch rate (per Morgan) at each site.
 
     Expected LD. Let ``P = panel_size``, ``rho`` the switch rate and ``d`` the distance in
     Morgans between two sites of one chromosome. A founder keeps copying the same panel
@@ -275,8 +277,10 @@ class Copying(FounderSpec, kind="copying"):
             off = np.searchsorted(key, np.arange(k + 1, dtype=np.int64) * wb)
             return off, cols, src
 
+        roots: list[np.ndarray] = []
+
         def blocks():
-            for a, p in _freq_blocks(base._leaf_freq(m, r_freq), w):
+            for a, p in _freq_blocks(base._leaf_freq(m, r_freq, roots), w):
                 b = a + p.shape[1]
                 panel = _draw_block(r_panel, p, P * n_leaves, panel_groups)
                 off, cols, src = sparse_events(a, b)
@@ -288,8 +292,9 @@ class Copying(FounderSpec, kind="copying"):
                                    row_leaf, row_adm, cumq, P, out)
                 yield a, out
 
-        haps, freq = _assemble(k, m, packed, blocks())
-        return layout.founders(haps, freq, {"switch_rate": rate})
+        haps, _ = _assemble(k, m, packed, blocks())
+        # p0: the root frequency of the base model the panels are drawn from (D-0101)
+        return layout.founders(haps, _root(roots), {"switch_rate": rate})
 
 
 # ---------------------------------------------------------------------------------------------

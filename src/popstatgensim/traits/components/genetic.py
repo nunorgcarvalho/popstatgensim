@@ -1,7 +1,7 @@
 """Genetic components: ``Additive``, ``Dominance``, ``ParentalGenetic`` (design section 7.1).
 
 Each is a sum over its causal sites of a per-allele effect times a *genotype term* centered on
-the reference frequencies ``p0`` (the founder model's latent pooled frequencies):
+the reference frequencies ``p0`` (the founder model's root (ancestral) frequencies):
 
 =================== ======================================= ================ ====================
 component           value for individual i                  genotype term    genic weight v_j

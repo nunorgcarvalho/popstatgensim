@@ -95,24 +95,15 @@ def frequency_model_reference(spec, genome, rng, packed=None):
     m, k = genome.n_sites, 2 * layout.n
     groups, adm = layout.hap_groups(), layout.hap_ancestry()
     w = base._block_width(k)
-    leaf = []
+    roots = []
 
     def blocks():
-        for a, p in base._freq_blocks(spec._leaf_freq(m, r_freq), w):
-            leaf.append(p)
-            yield a, base._draw_block(r_alleles, p, k, groups, adm)
+        for root, leaves in spec._freq_chunks(m, r_freq):
+            roots.append(root)
+            for a, p in base._freq_blocks([leaves], w):
+                yield a + sum(r.size for r in roots[:-1]), base._draw_block(r_alleles, p, k,
+                                                                          groups, adm)
 
     haps, _ = assemble_reference(k, m, packed, blocks())
-    return layout.founders(haps, latent_reference(layout, np.concatenate(leaf, axis=1))), r_alleles
-
-
-def latent_reference(layout, leaf_freq):
-    """The latent reference frequency (decision D-0099) as the mean over haplotype rows of each
-    row's own drawing frequency: its leaf's, or its ancestry mixture of leaves'."""
-    rows = []
-    for r0, r1, leaf in layout.hap_groups():
-        rows.append(np.repeat(leaf_freq[leaf][None, :], r1 - r0, axis=0))
-    adm = layout.hap_ancestry()
-    if adm is not None:
-        rows.append(np.clip(adm[1] @ leaf_freq, 0.0, 1.0))
-    return np.concatenate(rows, axis=0).mean(axis=0)
+    # p0 is the model's root (ancestral) frequency, drawn from afs (decisions D-0099, D-0101)
+    return layout.founders(haps, np.concatenate(roots)), r_alleles

@@ -19,8 +19,8 @@ Reads come in two shapes, chosen per request:
   consecutive in each block's stream, so they are drawn in one sweep from one jump
   (`_draw_range`), and not cached.
 
-The founders' reference frequency ``p0`` is the model's latent frequency (`Founders.freq`,
-user decision D-0099), known from the layout pass, so nothing is counted at construction. The
+The founders' reference frequency ``p0`` is the model's root frequency (`Founders.freq`,
+user decisions D-0099 and D-0101), known from the layout pass, so nothing is counted at construction. The
 realized frequencies are counted on demand for the stream blocks holding the sites asked for
 (`LazyFounderHaplotypes.allele_freq`, `Founders.realized_freq`), without storing alleles.
 
@@ -455,7 +455,7 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         Counts every haplotype in the stream blocks that hold the sites asked for, in one
         sweep per block (nothing stored but the counts); counted blocks are kept, so asking
         again costs nothing. The founders' reference frequency ``p0`` is not this but the
-        model's latent frequency (`Founders.freq`); this is for diagnostics and tests.
+        model's root frequency (`Founders.freq`); this is for diagnostics and tests.
         """
         if sites is None:
             need = np.arange(self.n_blocks, dtype=np.int64)
@@ -515,7 +515,7 @@ def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
     """Founders of ``spec`` on ``map`` with alleles drawn on demand, or None if not eligible.
 
     Takes ``rng`` as ``spec.generate`` would and gives the same founders (same layout, demes,
-    attributes, alleles and reference frequencies ``freq``, the model's latent ones).
+    attributes, alleles and reference frequencies ``freq``, the model's root ones).
 
     Returns None, leaving ``rng`` untouched, when `lazy_eligible` is False. Admixed founders
     whose per-row thresholds (5 bytes per haplotype row and site) would exceed
@@ -530,4 +530,4 @@ def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
         return spec._generate_from(map, layout, r_freq, r_alleles, packed)
     stream = _pcg._stream_from(spec, map.n_sites, layout, r_freq, r_alleles)
     return layout.founders(LazyFounderHaplotypes(stream, cache_bytes=cache_bytes),
-                           layout.latent_freq(stream.leaf_freq))
+                           stream.root_freq)

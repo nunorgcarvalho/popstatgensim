@@ -34,7 +34,7 @@ Columns
 -------
 ``variants.tsv`` (one row per exported site, in ``.bim`` order): ``id`` (``s<site>``), ``site``
 (global index), ``chrom`` (code as in the ``.bim``), ``pos`` (bp), ``cm``, ``ref_freq`` (the
-population's reference frequency p0 of allele ``A``, the founder model's latent pooled
+population's reference frequency p0 of allele ``A``, the founder model's root (ancestral)
 frequency used to center genetic values), ``freq`` (in-sample frequency of ``A`` in the cohort), ``maf``
 (in-sample), ``typed`` (1/0, the ``typed=`` subset), and ``beta_<trait>.<component>``: the true
 per-allele effect of allele ``A`` of every genetic component of the exported traits (0 at
