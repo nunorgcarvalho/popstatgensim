@@ -115,7 +115,8 @@ def test_default_sandwich_uses_probes_close_to_exact(small):
         assert d.params[k][0] == pytest.approx(e.params[k][0], rel=RTOL)
         assert d.params[k][1] == pytest.approx(e.params[k][1], rel=0.03)
     again = he(y, [Ka, Kb], covariates=C)
-    assert again.diagnostics["cov_theta"] == d.diagnostics["cov_theta"]      # seed 0 is fixed
+    # seed 0 is fixed; threaded BLAS may differ at ~1e-16 (user tolerance 1e-13)
+    assert np.allclose(again.diagnostics["cov_theta"], d.diagnostics["cov_theta"], rtol=1e-12, atol=0)
 
 
 def test_groups_stay_in_one_block(small):
