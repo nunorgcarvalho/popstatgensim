@@ -421,6 +421,24 @@ class Cohort:
         """
         from .grm import rdr_grms, rdr_grms_from_sums
 
+        return self._rdr_inputs(imputed, min_theta_perp, rdr_grms, rdr_grms_from_sums, options)
+
+    def rdr_operators(self, imputed=None, *, min_theta_perp: float | None = RDR_MIN_THETA_PERP,
+                      **options):
+        """The three RDR matrices of `rdr_grms` as genotype operators
+        (`cohort.grm.rdr_operators`): the same members, parents and rule, without forming any
+        n x n matrix. Returns ``(cohort_used, falconer.rdr.RDROperators)``.
+
+        **options : `cohort.grm.rdr_operators` options (``n_blocks``, ``n_threads``, ``labels``)
+        """
+        from .grm import rdr_operators, rdr_operators_from_sums
+
+        return self._rdr_inputs(imputed, min_theta_perp, rdr_operators, rdr_operators_from_sums,
+                                options)
+
+    def _rdr_inputs(self, imputed, min_theta_perp, from_parents, from_sums, options):
+        """The members used by an RDR fit and ``from_parents`` / ``from_sums`` of them (the
+        matrices or their operators); see `rdr_grms`."""
         if imputed is not None:
             if not np.array_equal(imputed.individuals, self.idx):
                 raise ValueError("imputed is not an imputation of this cohort's members")
@@ -434,14 +452,13 @@ class Cohort:
                 raise MissingDataError("the imputation covers no member")
             keep = np.flatnonzero(flt["keep"])
             kept = self.subset(keep)
-            return kept, rdr_grms_from_sums(kept.view(imputed.sites), imputed.g_par[keep],
-                                            **options)
+            return kept, from_sums(kept.view(imputed.sites), imputed.g_par[keep], **options)
         kept, mo, fa = self.with_parents()
         if kept.n == 0:
             raise MissingDataError("no member has both parents with genotypes")
         store = self.pop.genome
-        return kept, rdr_grms(kept.genotypes, GenotypeView(store, mo), GenotypeView(store, fa),
-                              **options)
+        return kept, from_parents(kept.genotypes, GenotypeView(store, mo),
+                                  GenotypeView(store, fa), **options)
 
     @overload
     def gwas(self, trait: str, *, component: str | None = None,

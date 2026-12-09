@@ -31,6 +31,19 @@ See ``falconer/rdr.py`` for what each part is and for its standard error. Withou
 ``v_direct = var[o]`` and ``v_nondirect = var[p] + var[op]``, with the standard error of the sum
 from the fit's sampling covariance.
 
+Engines (``method="he"``): ``engine="exact"`` (the default) fits the three matrices formed in
+memory; ``engine="randomized"`` fits them as genotype operators (``falconer.rdr.operators``,
+`Cohort.rdr_operators`) by randomized Haseman-Elston, estimating only the traces
+``tr(P R_a P R_k)`` of the moment equations from ``trace_probes`` random probes (seed
+``trace_seed``); everything else (``y' R y``, the diagonals, the covariate and PC terms) is
+exact. No n x n matrix is formed. Standard errors are a delete-one-block jackknife over blocks of
+sites (``se="jackknife"``, the default) or none (``se="none"``); the Gaussian sandwich is not
+available. The trace probes are not the sandwich's probes (`he`'s ``n_probes``). The Monte
+Carlo noise of the estimates shrinks as ``1/sqrt(trace_probes)``. With true parents the
+jackknife is calibrated in simulations; with imputed parents it understates the standard
+errors (0.3 to 0.6 of the spread of the estimates), so the cohort form warns and the exact
+engine is the one to use for standard errors there.
+
 Effective sample sizes: given ``theta_perp`` (per individual; 1 with true parents), the result
 reports the N_eff of each variance component under the null in trio-equivalent units
 (``diagnostics["neff"]``, ``v_p`` leading, decision D-0084) and one log line in ``messages``,
@@ -49,10 +62,47 @@ from ._falconer import falconer
 from ._inputs import falconer_grms, grm_inputs, is_grmset
 from .result import EstimateResult
 
-__all__ = ["rdr", "RDR_METHODS"]
+__all__ = ["rdr", "RDR_METHODS", "RDR_ENGINES", "is_rdr_operators"]
 
 #: ``rdr(method=...)`` and the estimator each one is (``greml``: REML, ``he``: Haseman-Elston).
 RDR_METHODS = {"reml": "greml", "he": "he"}
+
+#: ``engine=`` of the HE fit, the default first (module docstring; the default is the user's
+#: call, U1).
+RDR_ENGINES = ("exact", "randomized")
+
+#: Default trace probes of the randomized engine (Falconer's).
+DEFAULT_TRACE_PROBES = 50
+
+
+def is_rdr_operators(x: Any) -> bool:
+    """Whether ``x`` is a ``falconer.rdr.RDROperators`` (the matrices as genotype operators)."""
+    return hasattr(x, "symv") and hasattr(x, "ops") and hasattr(x, "terms")
+
+
+def randomized_se(se: str | None) -> str | None:
+    """Falconer's ``se`` for the randomized engine: ``"jackknife"`` (the default, also for
+    None) or None (``"none"``); the sandwich is refused."""
+    se = "jackknife" if se is None else se
+    if se == "none":
+        return None
+    if se != "jackknife":
+        raise ValueError("the randomized engine's standard errors are se='jackknife' (over "
+                         f"blocks of sites) or se='none'; got {se!r} (no sandwich)")
+    return se
+
+
+def _randomized_diagnostics(res: Any, labels: Sequence[str]) -> dict[str, Any]:
+    diag = dict(n_used=int(res.n), se=str(res.se_method), diagonal=bool(res.diagonal),
+                components=list(labels), covariates=list(res.covariates),
+                cov_theta=np.asarray(res.cov).tolist(), engine="randomized",
+                trace_probes=int(res.n_probes), trace_seed=res.seed)
+    if res.se_method == "jackknife":
+        diag["n_blocks"] = int(res.n_blocks)
+        diag["se_detail"] = f"jackknife over sites ({int(res.n_blocks)} blocks)"
+    else:
+        diag["se_detail"] = "none"
+    return diag
 
 #: The rows of ``falconer.rdr.RDRResult`` reported by group: always, with PCs, with direct PCs.
 _ALWAYS = ("v_direct", "v_nondirect", "h2_direct", "h2_nondirect")
@@ -98,6 +148,9 @@ def rdr(
     truth: Mapping[str, float] | None = None,
     theta_perp: np.ndarray | None = None,
     n_threads: int | None = None,
+    engine: str | None = None,
+    trace_probes: int = DEFAULT_TRACE_PROBES,
+    trace_seed: int = 0,
     **options: Any,
 ) -> EstimateResult:
     """RDR variance components, with the variance along the PCs returned to the non-direct
@@ -108,10 +161,12 @@ def rdr(
     y : (n,) array_like of float
         Phenotype, rows in the order of the GRMs; NaN marks a missing value (that individual is
         dropped, as Falconer does).
-    grms : list of GRM or (n, n) ndarray, or a Falconer ``GRMSet``
+    grms : list of GRM or (n, n) ndarray, a Falconer ``GRMSet``, or ``RDROperators``
         The RDR matrices ``R_oo``, ``R_pp``, ``R_op`` in that order (as `Cohort.rdr_grms`
         returns them); any multi-component set works with ``direct=`` and ``nondirect=``.
-        Records name their component by ``label``.
+        Records name their component by ``label``. Or the three as genotype operators
+        (`Cohort.rdr_operators`, ``falconer.rdr.operators``; rows ``.individuals``), fitted by
+        the randomized engine.
     method : {"reml", "he"}
         The fit: REML (``falconer.greml.fit``, with `greml`'s default ``solver="direct"``) or
         Haseman-Elston (``falconer.he.fit``).
@@ -135,6 +190,12 @@ def rdr(
     n_threads : int or None
         Threads for Falconer's GRM kernels and BLAS, scoped to the call.
         ``None`` (the default) uses the environment's thread count (`core.threads`).
+    engine : {"exact", "randomized"} or None
+        ``method="he"`` only (module docstring). None (the default): ``"randomized"`` for
+        operators, else ``"exact"``. The randomized engine needs operators.
+    trace_probes, trace_seed : int
+        Random probes of the randomized engine's traces (default 50) and their seed (default
+        0); ``engine="randomized"`` only. Not the sandwich's ``n_probes``.
     **options
         Passed to :func:`falconer.rdr.fit` (``pc_effect``, ``min_segregation``, ``direct``,
         ``nondirect``, ``covariate_names``, ``log``) and through it to the underlying fit (REML:
@@ -153,11 +214,28 @@ def rdr(
     """
     if method not in RDR_METHODS:
         raise ValueError(f"method must be 'reml' or 'he', got {method!r}")
+    stream = is_rdr_operators(grms)
+    if engine is None:
+        engine = "randomized" if stream else "exact"
+    if engine not in RDR_ENGINES:
+        raise ValueError(f"engine must be one of {RDR_ENGINES}, got {engine!r}")
+    if engine == "randomized" and method != "he":
+        raise ValueError("engine='randomized' is a Haseman-Elston fit; use method='he'")
+    if engine == "randomized" and not stream:
+        raise ValueError("engine='randomized' fits the RDR matrices as genotype operators: pass "
+                         "Cohort.rdr_operators(...)[1] or falconer.rdr.operators(...) as grms")
+    if stream and engine != "randomized":
+        raise ValueError("RDR operators are fitted by engine='randomized'")
+    if not stream and (trace_probes != DEFAULT_TRACE_PROBES or trace_seed != 0):
+        raise ValueError("trace_probes= and trace_seed= are used with engine='randomized'")
     fr = falconer("rdr")
-    mats, labels, individuals = grm_inputs(grms, names)
     y = np.asarray(y, dtype=np.float64)
     if y.ndim != 1:
         raise ValueError(f"rdr() fits one phenotype; y must be (n,), got shape {y.shape}")
+    if stream:
+        return _rdr_randomized(fr, y, grms, names, pcs, direct_pcs, covariates, truth,
+                               theta_perp, n_threads, int(trace_probes), trace_seed, options)
+    mats, labels, individuals = grm_inputs(grms, names)
     if not is_grmset(mats):
         for k, Km in enumerate(mats):
             if np.ndim(Km) == 2 and np.shape(Km) != (len(y), len(y)):
@@ -187,6 +265,39 @@ def rdr(
         from .he import he_diagnostics
 
         diag = he_diagnostics(res.fit, labels)
+    return _finish(res, RDR_METHODS[method], labels, diag, y, truth, theta_perp)
+
+
+def _rdr_randomized(fr, y, ops, names, pcs, direct_pcs, covariates, truth, theta_perp,
+                    n_threads, trace_probes, trace_seed, options) -> EstimateResult:
+    """The randomized HE fit of `rdr` on RDR operators (module docstring)."""
+    labels = list(ops.names) if names is None else ([names] if isinstance(names, str)
+                                                    else list(names))
+    if len(labels) != 3:
+        raise ValueError(f"names has {len(labels)} entries for the 3 RDR matrices")
+    if ops.n != len(y):
+        raise ValueError(f"the operators are over {ops.n} individuals, y has {len(y)}")
+    for k in ("groups", "chunk_rows", "n_blocks", "n_probes", "seed"):
+        if options.get(k) is not None:
+            raise ValueError(f"{k}= is not an option of the randomized engine (n_blocks is set "
+                             "when the operators are built; the probes are trace_probes= and "
+                             "trace_seed=)")
+        options.pop(k, None)
+    se = randomized_se(options.pop("se", None))
+    if trace_probes < 1:
+        raise ValueError(f"trace_probes must be >= 1, got {trace_probes}")
+    P = _columns("pcs", pcs, len(y))
+    D = _columns("direct_pcs", direct_pcs, len(y))
+    X = _columns("covariates", covariates, len(y))
+    res = fr.fit(ops, y, P, X, direct_pcs=D, method="he", grm_names=labels,
+                 n_threads=resolve_threads(n_threads), n_probes=trace_probes, seed=trace_seed,
+                 se=se, **options)
+    diag = _randomized_diagnostics(res.fit, labels)
+    return _finish(res, "he", labels, diag, y, truth, theta_perp)
+
+
+def _finish(res, method_name, labels, diag, y, truth, theta_perp) -> EstimateResult:
+    """The result of an RDR fit: the totals' diagnostics, missing rows and N_eff."""
     diag["rdr_fit"] = dict(pc_effect=res.pc_effect, n_pcs=int(res.n_pcs),
                        n_direct_pcs=int(res.n_direct_pcs), direct=list(res.direct),
                        nondirect=list(res.nondirect))
@@ -194,7 +305,7 @@ def rdr(
         diag["rdr_fit"]["pc_split_corr"] = float(res.pc_split_corr)
     if "within_family_share" in res.diagnostics:
         diag["rdr_fit"]["within_family_share"] = list(res.diagnostics["within_family_share"])
-    out = EstimateResult.from_falconer(res, RDR_METHODS[method], rows=_rows(res), truth=truth,
+    out = EstimateResult.from_falconer(res, method_name, rows=_rows(res), truth=truth,
                                        diagnostics=diag)
     if res.n < len(y):
         out.diagnostics["n_dropped_missing"] = int(len(y) - res.n)

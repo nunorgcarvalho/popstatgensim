@@ -75,7 +75,7 @@ def he(
     covariates: np.ndarray | None = None,
     names: Sequence[str] | None = None,
     diagonal: bool = False,
-    se: str = "sandwich",
+    se: str | None = None,
     n_blocks: int = 100,
     groups: np.ndarray | None = None,
     n_probes: int = 200,
@@ -89,6 +89,9 @@ def he(
     imputed: Any = None,
     min_theta_perp: float | None = RDR_MIN_THETA_PERP,
     pc_set: str | None = None,
+    engine: str = "exact",
+    trace_probes: int = 50,
+    trace_seed: int = 0,
 ) -> EstimateResult:
     """Haseman-Elston regression of one phenotype on one or several GRMs, by
     :func:`falconer.he.fit`.
@@ -100,6 +103,10 @@ def he(
     parental sums, leaving out the members with ``theta_perp < min_theta_perp`` (default 0.02;
     None keeps everyone); ``components="rdr"`` alone fits through ``falconer.rdr.fit``
     (``method="he"``), with ``pc_set`` choosing its PCs (default ``"both"``); see `greml`.
+    That RDR fit also runs on ``engine="randomized"`` (`estimators.rdr`): the three matrices as
+    genotype operators (`Cohort.rdr_operators`), never formed, and randomized HE with
+    ``trace_probes`` probes; standard errors are then ``se="jackknife"`` over blocks of sites
+    (``n_blocks`` of them; the default for this engine) or ``se="none"``.
 
     Parameters
     ----------
@@ -114,9 +121,11 @@ def he(
     diagonal : bool
         Use the squares ``r_i^2`` in the GRM equations too (see the module docstring); default
         False, the classic cross-product regression over distinct pairs.
-    se : {"sandwich", "jackknife"}
-        Standard errors (see the module docstring): the Gaussian sandwich (default; random-probe
-        traces, see ``n_probes``) or a block jackknife over individuals.
+    se : {"sandwich", "jackknife"} or None
+        Standard errors (see the module docstring): the Gaussian sandwich (the default with the
+        exact engine; random-probe traces, see ``n_probes``) or a block jackknife over
+        individuals. None: the engine's default (``"jackknife"`` for the randomized engine,
+        which also takes ``"none"``).
     n_probes : int
         Random probes for the sandwich traces; default 200 (Falconer's); 0 computes them exactly.
         ``se="sandwich"`` only; the result's ``diagnostics["se"]`` names the method.
@@ -134,6 +143,12 @@ def he(
     n_threads : int or None
         Threads for Falconer's GRM kernels and BLAS, scoped to the call.
         ``None`` (the default) uses the environment's thread count (`core.threads`).
+    engine : {"exact", "randomized"}
+        ``"exact"`` (default) or ``"randomized"`` (``he(cohort, trait, components="rdr")``
+        only; see above and `estimators.rdr`). With ``"randomized"``, ``se`` defaults to
+        ``"jackknife"`` and ``n_probes``, ``seed`` and ``groups`` do not apply.
+    trace_probes, trace_seed : int
+        Probes of the randomized engine's traces (default 50) and their seed (default 0).
 
     Returns
     -------
@@ -148,6 +163,32 @@ def he(
     """
     from ._cohort import DEFAULT_DEPTH, is_cohort
 
+    if engine not in ("exact", "randomized"):
+        raise ValueError(f"engine must be 'exact' or 'randomized', got {engine!r}")
+    if engine == "randomized":
+        if not is_cohort(y):
+            raise TypeError("engine='randomized' fits RDR from genotypes: use he(cohort, trait, "
+                            "components='rdr', engine='randomized'), or estimators.rdr with "
+                            "Cohort.rdr_operators")
+        comps = (components,) if isinstance(components, str) else tuple(components or ())
+        if comps != ("rdr",):
+            raise ValueError("engine='randomized' is the RDR fit: components='rdr' alone")
+        if groups is not None or n_probes != 200 or seed != 0 or chunk_rows is not None:
+            raise ValueError("groups=, n_probes=, seed= and chunk_rows= belong to the exact "
+                             "engine; the randomized engine's probes are trace_probes= and "
+                             "trace_seed=")
+        from ._cohort import on_cohort
+        from .rdr import randomized_se
+
+        randomized_se(se)                                       # refuses the sandwich
+        return on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
+                         depth=depth, diagonal=diagonal, se=se or "jackknife", n_blocks=n_blocks,
+                         n_threads=n_threads, imputed=imputed, min_theta_perp=min_theta_perp,
+                         pc_set=pc_set, engine="randomized", trace_probes=trace_probes,
+                         trace_seed=trace_seed)
+    if trace_probes != 50 or trace_seed != 0:
+        raise ValueError("trace_probes= and trace_seed= are used with engine='randomized'")
+    se = "sandwich" if se is None else se
     if is_cohort(y):
         from ._cohort import on_cohort
 

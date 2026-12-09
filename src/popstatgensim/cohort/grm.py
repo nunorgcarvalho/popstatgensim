@@ -338,6 +338,86 @@ def rdr_grms_from_sums(view, g_par, *, block_size: int | None = None, dtype=np.f
             for k, lab in enumerate(labels)]
 
 
+def _n_blocks(n_blocks: int, m: int) -> int:
+    n_blocks = int(n_blocks)
+    if n_blocks < 1:
+        raise ValueError(f"n_blocks must be >= 1, got {n_blocks}")
+    return min(n_blocks, m)
+
+
+def _falconer_rdr():
+    """``falconer.rdr``, with ``falconer.he`` imported first: ``falconer.he_stream`` (which the
+    operators' products load lazily) fails on a circular import when it is loaded before
+    ``falconer.he``."""
+    from ..estimators._falconer import falconer
+
+    falconer("he")
+    return falconer("rdr")
+
+
+def rdr_operators(view, mother, father, *, n_blocks: int = 100,
+                  labels: tuple[str, str, str] = ("o", "p", "op"),
+                  n_threads: int | None = None):
+    """The three RDR matrices of `rdr_grms` as genotype operators, without forming them.
+
+    The same matrices (frequencies, scaling, sites) as `rdr_grms`, held as
+    ``falconer.rdr.RDROperators`` over the packed genotypes of the offspring and each distinct
+    parent: products ``R_k w`` are computed from the genotypes, so the memory is ``O(n m)``
+    bits instead of ``O(n^2)`` doubles. For the randomized Haseman-Elston fit
+    (`estimators.rdr` with ``method="he"``, ``engine="randomized"``).
+
+    Parameters
+    ----------
+    view, mother, father : GenotypeView (or cohorts), as in `rdr_grms`
+    n_blocks : int
+        Contiguous blocks of sites (capped at the number of sites): the unit of work and of the
+        jackknife standard errors of the randomized fit.
+    labels : three str
+    n_threads : int or None
+        Threads of Falconer's genotype kernel (``None``: the environment's, `core.threads`).
+
+    Returns
+    -------
+    falconer.rdr.RDROperators
+        Rows in ``view``'s order (``.individuals`` are positions among them).
+    """
+    view, mother, father = as_view(view), as_view(mother), as_view(father)
+    for v, name in ((mother, "mother"), (father, "father")):
+        if v.n != view.n or not np.array_equal(v.sites, view.sites):
+            raise ValueError(f"the {name} view must have the offspring view's sites and rows")
+    if np.unique(view.individuals).shape[0] != view.n:
+        raise ValueError("the offspring view repeats individuals; a GRM needs distinct rows")
+    if mother.store is not view.store or father.store is not view.store:
+        raise ValueError("the offspring and the parental views must be on one genome store")
+    both, mo, fa = _parent_rows(view, mother, father)
+    pad = np.full(both.n - view.n, -1, dtype=np.int64)
+    return _falconer_rdr().operators((both.packed_bed(), both.n), np.concatenate([mo, pad]),
+                                     np.concatenate([fa, pad]), rows=np.arange(view.n),
+                                     names=list(labels), n_blocks=_n_blocks(n_blocks, view.m),
+                                     n_threads=resolve_threads(n_threads))
+
+
+def rdr_operators_from_sums(view, g_par, *, n_blocks: int = 100,
+                            labels: tuple[str, str, str] = ("o", "p", "op"),
+                            n_threads: int | None = None):
+    """The RDR matrices of `rdr_grms_from_sums` (imputed parental sums) as genotype operators;
+    see `rdr_operators`. ``g_par`` is held in single precision, as `rdr_grms_from_sums` passes
+    it, so both routes fit the same matrices."""
+    view = as_view(view)
+    g = np.asarray(g_par)
+    if g.shape != (view.n, view.m):
+        raise ValueError(f"g_par must have shape {(view.n, view.m)}, got {g.shape}")
+    if not np.isfinite(g).all():
+        raise ValueError("g_par must be finite for every row used; leave out the members the "
+                         "imputation did not cover")
+    if np.unique(view.individuals).shape[0] != view.n:
+        raise ValueError("the offspring view repeats individuals; a GRM needs distinct rows")
+    return _falconer_rdr().operators((view.packed_bed(), view.n),
+                                     parental_sum=g.astype(np.float32), names=list(labels),
+                                     n_blocks=_n_blocks(n_blocks, view.m),
+                                     n_threads=resolve_threads(n_threads))
+
+
 def dgrm(view, *, method: str = "genome_wide", grm=None, block_size: int | None = None,
          dtype=np.float64, label: str = "dgrm", n_threads: int | None = None):
     """The assortative-mating disequilibrium relationship matrix (DGRM) of a genotype view.
