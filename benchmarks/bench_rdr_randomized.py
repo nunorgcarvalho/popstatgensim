@@ -102,7 +102,7 @@ def accuracy(a):
     _, ops = c.rdr_operators(imputed=r, n_threads=a.threads)
     for P in a.probes:
         for s in range(a.n_seeds):
-            se = "jackknife" if s == 0 else "none"     # one jackknife per probe count
+            se = "auto" if s == 0 else "none"     # one SE fit per probe count (auto: sandwich with imputed parents)
             t0 = time.time()
             res = rdr(y, ops, method="he", trace_probes=P, trace_seed=1000 * a.seed + s,
                       se=se, n_threads=a.threads)

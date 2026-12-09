@@ -118,8 +118,9 @@ def he(
     PCA's fit set (default ``"held_out"``, without the probands); see `greml`.
     That RDR fit also runs on ``engine="randomized"`` (`estimators.rdr`): the three matrices as
     genotype operators (`Cohort.rdr_operators`), never formed, and randomized HE with
-    ``trace_probes`` probes; standard errors are then ``se="jackknife"`` over blocks of sites
-    (``n_blocks`` of them; the default for this engine) or ``se="none"``.
+    ``trace_probes`` probes; standard errors are then ``se="auto"`` (the default: the randomized
+    sandwich with imputed parents, a jackknife over blocks of sites with true parents),
+    ``"sandwich"``, ``"jackknife"`` or ``"none"``.
 
     Parameters
     ----------
@@ -137,8 +138,9 @@ def he(
     se : {"sandwich", "jackknife"} or None
         Standard errors (see the module docstring): the Gaussian sandwich (the default with the
         exact engine; random-probe traces, see ``n_probes``) or a block jackknife over
-        individuals. None: the engine's default (``"jackknife"`` for the randomized engine,
-        which also takes ``"none"``).
+        individuals. None: the engine's default (``"auto"`` for the randomized engine: sandwich
+        with imputed parents, site jackknife with true parents; it also takes ``"auto"`` and
+        ``"none"``; with it ``"sandwich"`` is the randomized sandwich).
     n_probes : int
         Random probes for the sandwich traces; default 200 (Falconer's); 0 computes them exactly.
         ``se="sandwich"`` only; the result's ``diagnostics["se"]`` names the method.
@@ -158,15 +160,15 @@ def he(
         ``None`` (the default) uses the environment's thread count (`core.threads`).
     engine : {"auto", "exact", "randomized"}
         ``"auto"`` (default) resolves for ``he(cohort, trait, components="rdr")`` by
-        `estimators.rdr.resolve_he_engine`: ``"randomized"`` with true parents and at least
-        `estimators.rdr.AUTO_RANDOMIZED_MIN_N` (20,000) individuals, else ``"exact"``; imputed
-        parents, and any exact-engine option (``se="sandwich"``, ``n_probes``, ``seed``,
-        ``groups``, ``chunk_rows``), always give ``"exact"``; every other fit is exact. ``se``
-        then defaults to the resolved engine's (sandwich for exact, jackknife for randomized).
+        `estimators.rdr.resolve_he_engine`: ``"randomized"`` with true or imputed parents and at
+        least `estimators.rdr.AUTO_RANDOMIZED_MIN_N` (20,000) individuals, else ``"exact"``;
+        any exact-engine option (``n_probes``, ``seed``, ``groups``, ``chunk_rows``) gives
+        ``"exact"``; every other fit is exact. ``se`` then defaults to the resolved engine's
+        (sandwich for exact, ``"auto"`` for randomized).
         The resolved engine and the reason are in ``diagnostics["engine"]`` and
         ``diagnostics["engine_resolution"]``, and in ``messages`` when it is ``"randomized"``. ``"exact"`` or ``"randomized"``
         force the engine (``"randomized"``: ``he(cohort, trait, components="rdr")`` only; see
-        above and `estimators.rdr`); with it, ``se`` defaults to ``"jackknife"`` and
+        above and `estimators.rdr`); with it, ``se`` defaults to ``"auto"`` and
         ``n_probes``, ``seed`` and ``groups`` do not apply.
     trace_probes, trace_seed : int
         Probes of the randomized engine's traces and their seed (default 0). ``trace_probes``
@@ -193,7 +195,7 @@ def he(
         from .rdr import AUTO_TRACE_PROBES, resolve_he_engine
 
         comps_ = (components,) if isinstance(components, str) else tuple(components or ())
-        given = [k for k, v in (("se='sandwich'", se == "sandwich"), ("groups", groups is not None),
+        given = [k for k, v in (("groups", groups is not None),
                                 ("n_probes", n_probes != 200), ("seed", seed != 0),
                                 ("chunk_rows", chunk_rows is not None)) if v]
         rdr_cohort = is_cohort(y) and comps_ == ("rdr",)
@@ -220,11 +222,11 @@ def he(
         from ._cohort import on_cohort
         from .rdr import randomized_se
 
-        randomized_se(se)                                       # refuses the sandwich
+        randomized_se(se)                                       # validates se
         from .rdr import DEFAULT_TRACE_PROBES
 
         res = on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
-                        depth=depth, diagonal=diagonal, se=se or "jackknife", n_blocks=n_blocks,
+                        depth=depth, diagonal=diagonal, se=se or "auto", n_blocks=n_blocks,
                         n_threads=n_threads, imputed=imputed, min_theta_perp=min_theta_perp,
                         pc_set=pc_set, pc_fit=pc_fit, engine="randomized",
                         trace_probes=DEFAULT_TRACE_PROBES if trace_probes is None else trace_probes,
