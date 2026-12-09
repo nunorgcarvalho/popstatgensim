@@ -93,7 +93,8 @@ class MatingContext:
         The adults are generation ``parents_generation`` (default: the latest). With a
         ``structure``, each adult's mating deme is drawn from its birth deme's migration row
         with the stream ``("migration", g)``, ``g`` the offspring generation, and the deme sizes
-        come from the structure. Without one, the population is one deme and keeps its size.
+        come from the structure (`Structure.births_for`: fixed, or following the adults mating in
+        each deme). Without one, the population is one deme and keeps its size.
 
         ``birth_deme`` (one entry per adult) overrides the table's ``deme`` column as the birth
         deme the structure sees: the population passes the adults' demes renumbered onto a new
@@ -119,7 +120,7 @@ class MatingContext:
                 raise ValueError(f"adults were born in deme {int(birth.max())}, but the structure "
                                  f"has only {structure.n_demes} demes")
             mating = structure.migrate(birth, streams.get("migration", g))
-            sizes = np.asarray(structure.sizes)
+            sizes = structure.births_for(mating)
         return cls(individuals=idx, sex=individuals.sex[rows], mating_deme=mating, sizes=sizes,
                    generation=g, streams=streams, values=values, pedigree=pedigree,
                    table=individuals, unions=unions, birth_deme=birth, sources=sources)
