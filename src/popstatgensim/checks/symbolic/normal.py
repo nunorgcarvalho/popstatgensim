@@ -20,6 +20,7 @@ constant for a moment when no leaf of it is random in that moment's context (see
 
 from __future__ import annotations
 
+import itertools
 import random
 from collections import Counter
 from typing import Iterable, Mapping
@@ -139,6 +140,8 @@ class Normalizer:
                 if r is not None:
                     self.used[pid] += 1
                     return r
+        if isinstance(e, sp.Piecewise):
+            return self._piecewise_polynomial(e)
         if isinstance(e, E):
             return self._expectation_structure(e)
         if isinstance(e, Var):
@@ -146,6 +149,49 @@ class Normalizer:
         if isinstance(e, Cov):
             return self._covariance_structure(e)
         return None
+
+    def _piecewise_polynomial(self, e: sp.Piecewise) -> sp.Basic | None:
+        """A piecewise function whose conditions involve only variables with finite domains
+        (``\\IBS``: 1 if ``a = b``, else 0, with ``a, b \\in \\{0, 1\\}``) as the polynomial
+        that interpolates it over those domains (``1 - a - b + 2ab``): the sum over the
+        variables' joint values of the piece's value times the Lagrange basis polynomial of
+        those values. None when a condition's variable has no finite domain among the premises.
+        """
+        variables: set[sp.Basic] = set()
+
+        def leaves(x: sp.Basic) -> None:
+            if isinstance(x, (sp.Indexed, sp.Symbol, AppliedUndef)) and \
+                    self.vocab.family_of(x) is not None:
+                variables.add(x)
+                return
+            for arg in x.args:
+                leaves(arg)
+
+        for _, cond in e.args:
+            leaves(cond)
+        domains = []
+        for v in sorted(variables, key=sp.default_sort_key):
+            fam = self.vocab.family_of(v)
+            if fam is None or fam.name not in self.domains:
+                return None
+            domains.append((v, self.domains[fam.name]))
+        if not domains:
+            return None
+        out = sp.S.Zero
+        for point in itertools.product(*[d.values for _, (d, _) in domains]):
+            values = dict(zip([v for v, _ in domains], point))
+            piece = e.xreplace(values)
+            if isinstance(piece, sp.Piecewise):
+                return None         # a condition that the values do not decide
+            basis = sp.S.One
+            for (v, (d, _)), x in zip(domains, point):
+                for y in d.values:
+                    if y != x:
+                        basis *= (v - y) / (x - y)
+            out += piece * basis
+        for pid in {pid for _, (_, pid) in domains}:
+            self.used[pid] += 1
+        return sp.expand(out)
 
     # -- built-in structure of the moment operators --------------------------------------------
 
@@ -298,6 +344,7 @@ def simplify_residual(expr: sp.Basic) -> sp.Basic:
     Top-level single sums with the same limits are merged into one sum whose summand is the
     combined (and simplified) summands; constant factors move inside. Term-by-term equality
     is sufficient for the sums to be equal, which is what an identity over variants needs.
+    A summand's terms that do not vary with the index count once per term of the range.
     """
     groups: dict[tuple, list] = {}
     rest = []
@@ -313,8 +360,12 @@ def simplify_residual(expr: sp.Basic) -> sp.Basic:
     out = _simplest(sp.Add(*rest))
     for (lo, hi), bodies in groups.items():
         body = _simplest(sp.Add(*bodies))
+        # terms that do not vary with the index count once per term of the range
+        const, body = sp.expand(body).as_independent(_KAPPA, as_Add=True)
+        if const != 0:
+            out = _simplest(out + const * (hi - lo + 1))
         if body != 0:
-            out += sp.Sum(body, (_KAPPA, lo, hi))
+            out += sp.Sum(_simplest(body), (_KAPPA, lo, hi))
     if out.has(_KAPPA):
         taken = {s.name for s in out.free_symbols}
         name = next(n for n in ("k", "l", "k'", "l'", "kappa") if n not in taken)
