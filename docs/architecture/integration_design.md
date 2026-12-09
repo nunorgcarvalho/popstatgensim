@@ -936,7 +936,10 @@ for sweeps, the figure pedigrees, and a few path models.
 the generation that mates first under phase `k` of the schedule, that is, the absolute
 generation equal to the number of generations run by the phases before `k` (two generations of
 random mating followed by assortative mating, with `{"phase": 1}`, puts `t = 0` at absolute
-generation 2). Everything a plan writes is in document time: `for: {t: generations}`, a
+generation 2). The psgw document's own convention is the default: `t = 0` is the founders, absolute
+generation 0, with assortment from the first mating (D-0057, V16; simulated generation numbering
+starts at 0 for the founders, tested in `tests/mating/test_mating.py`); a random-mating burn-in with
+`{"phase": k}` is a deliberate variant. Everything a plan writes is in document time: `for: {t: generations}`, a
 claim's `generations` option (a list, or `{from, to}`), a symbol's `on: {generation: t}`, and
 literal indices such as the superscript `(0)`. The engine converts with `g = t + t0`; records
 keep absolute generations; result tables show `t` and keep the absolute generation in the row.
@@ -1008,7 +1011,8 @@ at `eq` in a scenario with no `equilibrium` is a compile error.
   scenario's `equilibrium.tolerance`.
 
 Version 2 of the psgw document has no equilibrium results yet; the convention is fixed here so that
-the symbol table can already name them.
+the symbol table can already name them. The default window starts at `t = 12` (D-0057, V22: theory
+puts `V_A` within 0.4% of equilibrium by then), with `t = 0` the founders.
 
 **Scope.** Every assumption has a start position and an end position in the order of the plan
 (for a translation, the order of the document, section 5.3). The end is one of: never;
@@ -2171,7 +2175,7 @@ How the inventory's content lands in this design, so that the translation tasks 
 |---|---|---|
 | `rm` | random mating, unlinked genome, independent founders, `y = A + E` with every site causal and `alpha = -1`, four generations (so second cousins exist), monogamous | sections 1 and 2 (results R1-R5, R8-R18, R21, R29-R47) |
 | `rm_multimate` | the same with several mating rounds | half and step relations, mating distances, `Max-MRCAs` |
-| `am_from_rm` | two random-mating generations, then primary assortative mating on `y` | section 3 (R48-R62); `t = 0` is the first assortatively mated generation |
+| `am_from_rm` | two random-mating generations, then primary assortative mating on `y` | section 3 (R48-R62); as defined today, `t = 0` is the first assortatively mated generation. The document's `t = 0` is the founders (D-0057, V16), so its assortative scenario should start assortment at the first mating, with no burn-in, using `generation_origin` `{generation: 0}`; the burn-in form stays as a variant |
 | `rm` and `am_from_rm` with the founder count on an axis | sweeps | `Large-Ne`, `Constant-freq`, `Unrelated-mates`, `Many-variants` (with site count and effect distribution on axes) |
 | `rm_linked` | a linked map | a violation study for `Independent-assortment` |
 | `rm` with a `traits` replicate level | many effect draws on fixed genomes | R35-R40, the effect-size assumptions |

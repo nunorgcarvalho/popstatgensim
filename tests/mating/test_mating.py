@@ -563,3 +563,15 @@ def test_from_tables_birth_deme_override():
         MatingContext.from_tables(ind, Streams(5), structure=s, birth_deme=birth - 1)
     with pytest.raises(ValueError, match="only 2 demes"):
         MatingContext.from_tables(ind, Streams(5), structure=s, birth_deme=birth + 1)
+
+
+def test_generation_numbering_founders_are_generation_zero():
+    """The document's t = 0 is the founders (D-0057, V16): founders carry generation 0 and the first
+    mating round, assortative from the start, produces generation 1."""
+    n = 200
+    m = Mating(assortment=Assortment(on="y", r=0.5), partners=Partners(q=(1.0,)),
+               offspring=Offspring.equal())
+    ind, _, _, _ = run_generations(m, n, 2)
+    assert ind.generation[:n].tolist() == [0] * n
+    assert ind.generation_sizes.tolist()[:2] == [n, n]
+    assert ind.n_generations == 3 and ind.generation[-1] == 2

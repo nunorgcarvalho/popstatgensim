@@ -482,7 +482,10 @@ class FounderSpec(Spec):
 ```
 
 `freq` is the **reference frequency** `p0` used for centering and for effect-size calibration: the
-realized frequency in the founders, pooled over groups.
+founder model's latent (root ancestral) frequency, not the realized founder frequency (D-0099,
+D-0101). For `Structured` and admixed founders it is the root frequency, not the mix of leaf
+frequencies; `Copying` uses the panel's model frequency; `FromArrays` and `Coalescent` have only the
+realized frequency. The realized founder frequency stays available as `Founders.realized_freq`.
 
 - `founders.Independent(n, afs=...)`: sites in linkage equilibrium. `afs` is `("uniform", lo, hi)`
   (default `("uniform", 0.05, 0.95)`, the alpha's), `("beta", a, b)`, `("neutral", maf_min)` (density
