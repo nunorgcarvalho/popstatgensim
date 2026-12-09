@@ -25,6 +25,9 @@ marked ``approximate`` (the psgw claim key) is not checkable whatever its relati
 ``restates`` others is checked like an identity, citing what it restates as well as its
 ``\\dependson``; when it verifies it needs no check of its own.
 
+A verified step lists the definitions it used without a citation only when it does not close
+without them (definitions unfold eagerly, so a step may unfold one it does not need).
+
 Warnings (the user's ruling of 2026-12-07): a cited id that the check did not need ("cited but
 not needed": over-citation, and the first sign of a restated item), and a cited id the registry
 does not encode. A display warns per line, from the ids no step of that line needed.
@@ -345,6 +348,12 @@ class Checker:
                     residual, shown, norm = folded, folded, norm_cited
                 elif sp.count_ops(folded) < sp.count_ops(residual):
                     shown = folded
+            elif set(norm.used) - cited_ids:
+                # It closed using uncited definitions, which unfold eagerly whether needed or
+                # not: report them only when the step does not close without them.
+                _, folded, norm_cited = self._residual(step, cited)
+                if folded == 0:
+                    norm = norm_cited
         except (RewriteLimit, RecursionError) as err:
             return StepResult(step, "not_checkable", f"rewriting did not terminate: {err}",
                               missing=tuple(missing))

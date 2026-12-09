@@ -177,3 +177,16 @@ def test_an_identity_case_split_on_founder_alleles_is_not_checkable(loaded):
     got, rep = _check(loaded, [Q_DEF, MOMENTS, _step("cs", tex, ["founder-allele-moments"])],
                       "cs")
     assert got == "not_checkable" and "case split" in rep.text()
+
+
+# -- citation notes ------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("tex, implicit", [(r"2\, p_k q_k = p_k q_k + q_k p_k", ()),
+                                           (r"q_k = 1 - p_k", ("q-shorthand",))])
+def test_uncited_definitions_are_reported_only_when_needed(loaded, tex, implicit):
+    """Definitions unfold eagerly: one a step does not need is not reported as used."""
+    _, reader, V = loaded
+    report = check_document(_doc([Q_DEF, _step("s", tex, [])]), reader, V, probe=False)
+    rep = next(i for i in report.items if i.id == "s")
+    (res,) = rep.results
+    assert res.status == "verified" and res.implicit == implicit
