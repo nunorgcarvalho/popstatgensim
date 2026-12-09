@@ -58,6 +58,14 @@ class Parent(sp.Function):
         return out if exp is None else f"{out}^{{{exp}}}"
 
 
+def _sorted_arguments(cls, *args):
+    """SymPy ``eval`` hook of a symmetric function: its arguments in canonical order."""
+    ordered = sorted(args, key=sp.default_sort_key)
+    if list(args) != ordered:
+        return cls(*ordered)
+    return None
+
+
 @dataclass(frozen=True)
 class Family:
     """One symbol of the notation.
@@ -87,6 +95,10 @@ class Family:
         For a function: how the document writes its name before ``(``, in LaTeX, with the
         slot letters as placeholders and the document's macros allowed (``f_g``,
         ``f_g^{(k)}``, ``\\fbeta``). The adapter parses such applications.
+    symmetric : bool
+        For a function of a pair (``\\IBS``, ``\\IBD``): an indicator of an unordered pair,
+        so its arguments are put in a canonical order and ``IBD(a, b)`` is ``IBD(b, a)``.
+        Part of what the function is, not a premise.
     """
 
     name: str
@@ -96,6 +108,7 @@ class Family:
     latex: str | None = None
     function: bool = False
     heads: tuple[str, ...] = ()
+    symmetric: bool = False
 
     def __post_init__(self):
         if self.sample not in SAMPLES:
@@ -104,6 +117,8 @@ class Family:
         object.__setattr__(self, "heads", tuple(self.heads))
         if self.heads and not self.function:
             raise ValueError(f"{self.name}: only a function has heads")
+        if self.symmetric and not self.function:
+            raise ValueError(f"{self.name}: only a function is symmetric")
 
     @property
     def letters(self) -> tuple[str, ...]:
@@ -140,6 +155,8 @@ class Vocabulary:
         for fam in self.families:
             if fam.function:
                 self._objects[fam.name] = sp.Function(fam.name, real=True)
+                if fam.symmetric:
+                    self._objects[fam.name].eval = classmethod(_sorted_arguments)
             elif fam.slots:
                 self._objects[fam.name] = sp.IndexedBase(fam.name, real=True)
             else:

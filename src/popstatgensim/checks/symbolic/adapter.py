@@ -167,6 +167,11 @@ class ExprReader:
                                f"{node.excluding}) are not supported yet")
         kind = node.over or "site"
         k = self.vocab.index(node.index)
+        literals = self.vocab.literal_values().get(kind)
+        if node.lower is None and node.upper is None and literals and kind not in self.vocab.sizes:
+            # a whole-set sum over a set of literals (\sum_{u \in \{m,p\}}): written out
+            body = self.read(node.body)
+            return sp.Add(*[body.xreplace({k: self.vocab.literal(kind, v)}) for v in literals])
         if node.lower is None and node.upper is None:
             try:
                 lo, hi = sp.S.One, self.vocab.size(kind)
@@ -197,9 +202,18 @@ class ExprReader:
 
 # -- LaTeX, with function applications ----------------------------------------------------------
 
+_CASES = re.compile(r"\\begin\s*\{cases\}(?P<body>.*?)\\end\s*\{cases\}", re.S)
+
+
 def strip_markup(tex: str) -> str:
-    """The line's mathematics: ``\\via{...}``, ``\\label{...}`` and alignment ``&`` removed."""
-    return _VIA.sub("", _LABEL.sub("", tex)).replace("&", " ")
+    """The line's mathematics: ``\\via{...}``, ``\\label{...}`` and alignment ``&`` removed
+    (a ``cases`` environment keeps its ``&``, which separates a value from its condition)."""
+    text = _VIA.sub("", _LABEL.sub("", tex))
+    out, start = [], 0
+    for m in _CASES.finditer(text):
+        out += [text[start:m.start()].replace("&", " "), m.group()]
+        start = m.end()
+    return "".join(out + [text[start:].replace("&", " ")])
 
 
 _SPACER = re.compile(r"\\q?quad(?![A-Za-z])")
@@ -255,7 +269,7 @@ def _placeholder_name(n: int) -> str:
 def _script_parts(text: str) -> tuple[str, list[tuple[str, str]]]:
     """A head's canonical text as its base and its scripts ``[("_", arg), ("^", arg)]``; an
     argument is a brace group's inside, or one token."""
-    m = re.match(r"\\[A-Za-z]+|.", text)
+    m = re.match(r"\\(?:mathrm|operatorname|mathit|text|textrm)\{[^{}]*\}|\\[A-Za-z]+|.", text)
     if m is None:
         raise AdapterError(f"empty function head {text!r}")
     base, rest = m.group(), text[m.end():]
@@ -363,9 +377,11 @@ class LatexReader:
     def __call__(self, tex: str, over: str = "individuals") -> tuple[list[Side], list[str]]:
         """The sides of the chain ``tex`` (each read on its own, so one unreadable side does
         not stop the others) and its relations; a qualifier (``\\qquad ...``) is dropped."""
+        apps: dict[str, sp.Basic] = {}
         try:
-            side_items, relations, _qualifier = self._split_chain(strip_markup(tex), self.table)
-        except self._LatexError as err:
+            tex = self._cases(strip_markup(tex), apps, over)
+            side_items, relations, _qualifier = self._split_chain(tex, self.table)
+        except (self._LatexError, AdapterError) as err:
             return [(None, str(err))], []
         sides: list[Side] = []
         for number, items in enumerate(side_items, 1):
@@ -374,9 +390,8 @@ class LatexReader:
                 sides.append((None, ""))
                 continue
             if not any(pat.search(text) for _, pat in self.heads):
-                sides.append(self._read_items(items, number, over))
+                sides.append(self._read_items(items, number, over, apps))
                 continue
-            apps: dict[str, sp.Basic] = {}
             try:
                 one, rels = self._sides(_space_scripts(self._extract(text, apps, over)), apps,
                                         over)
@@ -387,10 +402,45 @@ class LatexReader:
                          (None, f"not one expression: {text!r}"))
         return sides, relations
 
-    def _read_items(self, items, number: int, over: str) -> Side:
+    def _cases(self, tex: str, apps: dict, over: str) -> str:
+        """Each ``cases`` environment of ``tex`` read as a piecewise expression and replaced
+        by a placeholder (``apps`` receives it). A row is ``value & condition``; a condition is
+        an equation or inequation (``a = b``, ``a \\neq b``), or ``\\text{otherwise}``."""
+        def piecewise(m: re.Match) -> str:
+            rows = [r for r in re.split(r"\\\\(?:\s*\[[^\]]*\])?", m.group("body")) if r.strip()]
+            pieces = []
+            for row in rows:
+                parts = row.split("&")
+                if len(parts) != 2:
+                    raise AdapterError(f"a cases row is not 'value & condition': {row.strip()!r}")
+                value = self.expression(parts[0], over)
+                pieces.append((value, self._condition(parts[1], over)))
+            if len(apps) >= len(self.placeholders):
+                raise AdapterError("too many function applications in one line")
+            tex_, name = self.placeholders[len(apps)]
+            pw = sp.Piecewise(*pieces)
+            apps[name] = pw
+            return " " + self._placeholder(tex_, pw) + " "
+        return _CASES.sub(piecewise, tex)
+
+    def _condition(self, tex: str, over: str) -> sp.Basic:
+        """A condition of a ``cases`` row as a SymPy relational."""
+        text = re.sub(r"[\s,.;]+$", "", tex.strip())
+        if re.fullmatch(r"\\(?:text|mathrm|textrm)\{\s*(?:otherwise|else)\s*\}", text):
+            return sp.true
+        sides, relations = self(text, over)
+        if len(relations) != 1 or relations[0] not in ("=", "!=") or \
+                any(v is None for v, _ in sides):
+            why = "; ".join(p for _, p in sides if p) or text
+            raise AdapterError(f"a cases condition is not 'a = b' or 'a \\neq b': {why}")
+        a, b = sides[0][0], sides[1][0]
+        return sp.Eq(a, b) if relations[0] == "=" else sp.Ne(a, b)
+
+    def _read_items(self, items, number: int, over: str,
+                    apps: Mapping[str, sp.Basic] | None = None) -> Side:
         try:
             tree = self._parse_side(items, self.table, number)
-            return ExprReader(self.vocab, over)(tree), ""
+            return ExprReader(self.vocab, over, apps)(tree), ""
         except (self._LatexError, AdapterError) as err:
             return None, str(err)
 
@@ -769,11 +819,22 @@ def _chains(item: Mapping[str, Any], parse: Parse, over: str):
             sides += s
             relations += r
         yield sides, relations
-        return
-    texs = _texts({"tex": lines[0]["tex"]}) if lines else _texts(item)
+        texs = []
+    else:
+        texs = _texts({"tex": lines[0]["tex"]}) if lines else _texts(item)
+    # A claim's tex key may state more than its display (a box whose \claim adds
+    # \breve{x} := \breve{G} - p_k beside the displayed \breve{G} := ...): the union is read.
+    if lines:
+        seen = {_compact(t) for line in lines for t in _texts({"tex": line["tex"]})}
+        texs = texs + [t for t in _texts(item) if _compact(t) not in seen]
     for t in texs:
         if not _PROBABILITY.match(_bare(t)):     # read by _probability_rules
             yield parse(t, over)
+
+
+def _compact(tex: str) -> str:
+    """A formula with no spacing, for comparing two writings of one equation."""
+    return _bare(tex).replace(" ", "")
 
 
 _PROBABILITY = re.compile(r"^\\Pr\s*\(\s*(?P<var>.+?)\s*=\s*(?P<value>[^()=]+?)\s*\)\s*=\s*"
@@ -874,7 +935,32 @@ def premises_from_extractor(items: Any, parse: LatexReader, registry: Registry) 
             registry.alias(iid, _ids(item["parts"]))
     warnings += _definition_texts(doc, parse, registry)
     warnings += _refinements(doc, registry)
+    _domains_through_dependson(doc, parse, registry)
     return warnings
+
+
+def _domains_through_dependson(doc: Extracted, parse: LatexReader, registry: Registry) -> None:
+    """A ``\\definition`` that states no domain and defines nothing itself, but depends on an
+    item that states its symbol's domain (allele-count, ``G^{(u)}_{ik}``, on Biallelic,
+    ``G^{(u)}_{ik} \\in \\{0,1\\}``), becomes an alias of those items: citing the definition
+    cites the domain it rests on. It stays used only when cited (the items keep their kind)."""
+    for d in doc.definitions:
+        did = d.get("id")
+        if not did or did in registry or d.get("domain") or not d.get("symbol"):
+            continue
+        try:
+            fam = registry.vocab.family_of(parse.expression(d["symbol"]))
+        except AdapterError:
+            continue
+        if fam is None:
+            continue
+        targets = []
+        for c in _ids(d.get("dependson")):
+            premises, _ = registry.resolve([c]) if c in registry else ([], [])
+            if any(dom.family == fam.name for p in premises for dom in p.domains):
+                targets.append(c)
+        if targets:
+            registry.alias(did, targets)
 
 
 def _dependency_graph(doc: Extracted, registry: Registry) -> dict[str, set[str]]:
@@ -1069,6 +1155,15 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
         chains = [(s, r) for s, r in chains
                   if not any(p and "independence statement" in p for _, p in s)]
     defining = any(":=" in rels for _, rels in chains)
+    condition = _condition_of(item)
+    if condition and chains:
+        # (i \neq j): the equation holds only where the condition does, and a rewrite rule
+        # holds for every value of its indices, so it is not encoded
+        chains = []
+        conditional = [f"{iid}: its equation holds only under {condition}; a rule would hold "
+                       "for every index value, so it is not encoded"]
+    else:
+        conditional = []
     if defining and _through_parents(chains) and doc.kind_of_category(category):
         # x^{(u)}_{ik} := T^{(u)}_{ik} \breve{x}^{(m)}_{u(i),k} + ... (Segregation) holds for an
         # individual whose parents are in the pedigree, not for every individual: it is used
@@ -1086,13 +1181,18 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
         kind = "assumption"
     else:
         return warnings
-    rules = []
+    rules, results = [], []
     for sides, rels in chains:
         values = [v for v, _ in sides]
         problems = [p for _, p in sides if p]
         if problems or any(v is None for v in values) or len(values) != len(rels) + 1:
             warnings.append(f"{iid}: cannot read its math ({'; '.join(problems) or 'empty'})")
             continue
+        if identity and defining and len(values) > 2 and \
+                all(r in ("=", "≡", ":=") for r in rels):
+            # what the identity establishes: the defined symbol equals the chain's last side
+            results += [registry.rule(v, values[-1]) for v in values[:-1]
+                        if _valid_head(v) and v != values[-1]]
         if identity and not defining:
             if all(r in ("=", "≡") for r in rels):
                 rules += [registry.rule(v, values[-1]) for v in values[:-1] if _valid_head(v)]
@@ -1139,10 +1239,32 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
             independences.append(Independence(tuple(groups), over))
     if not (rules or domains or independences) and warnings:
         return warnings          # everything it states was unreadable: warned above
+    warnings += conditional
     statement = item.get("tex") if isinstance(item.get("tex"), str) else ""
     registry.add(Premise(iid, kind, tuple(rules), tuple(domains), tuple(independences),
                          statement or "", item.get("note", "")))
+    if results:
+        companion = f"{iid}#result"
+        registry.add(Premise(companion, "result", tuple(results),
+                             note=f"what the identity {iid} establishes; used when {iid} is cited"))
+        registry.companions[iid] = (companion,)
     return warnings
+
+
+_CONDITION = re.compile(r"\\q?quad(?![A-Za-z])\s*(?P<cond>\(?[^()]*\\(?:neq|ne)(?![A-Za-z])[^()]*\)?)")
+
+
+def _condition_of(item: Mapping[str, Any]) -> str | None:
+    """The index condition a qualifier puts on an item's equation (``\\qquad (i \\neq j)``),
+    or None."""
+    texs = [line.get("tex") or "" for line in item.get("lines") or []]
+    tex = item.get("tex")
+    texs += [tex] if isinstance(tex, str) else list(tex or [])
+    for t in texs:
+        m = _CONDITION.search(strip_markup(t))
+        if m:
+            return m.group("cond").strip()
+    return None
 
 
 def _through_parents(chains) -> bool:
