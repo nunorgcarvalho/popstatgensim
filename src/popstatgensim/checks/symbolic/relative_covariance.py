@@ -43,6 +43,7 @@ def vocabulary() -> Vocabulary:
     I, K, U = ("i", "individual"), ("k", "site"), ("u", "origin")
     H = ("h", "origin")         # the parent's own allele, in a gamete copy
     J = ("j", "individual")     # the second member of a pair
+    V = ("v", "origin")         # the second allele of a pair (G^{(v)}_{jk})
     fams = [
         Family("y", (I,), IND, latex="y_{%(i)s}"),
         Family("g", (I,), IND, latex="g_{%(i)s}"),
@@ -77,6 +78,24 @@ def vocabulary() -> Vocabulary:
         Family("GRM", (), IND, latex=r"\mathbf{A}"),
         Family("M_T", (), frozenset(), "positive", latex="M_T"),
         Family("IBS_bar", (I, J), IND, "unit", latex=r"\overline{\mathrm{IBS}}_{%(i)s%(j)s}"),
+        # Section 1.6, identity by descent and measures of relatedness (glossary ids ibs, ibd,
+        # ibd-state, coefficient-of-kinship, coefficient-of-relatedness,
+        # coefficient-of-inbreeding, variant-inbreeding-coefficient, effective-population-size,
+        # founding-generation, generation). IBS and IBD are {0,1} functions of an unordered
+        # pair of alleles.
+        Family("IBS", function=True, symmetric=True, latex=r"\mathrm{IBS}(%(0)s, %(1)s)",
+               heads=(r"\IBS",)),
+        Family("IBD", function=True, symmetric=True, latex=r"\mathrm{IBD}(%(0)s, %(1)s)",
+               heads=(r"\IBD",)),
+        Family("Theta_uv", (U, V, I, J, K), BOTH, "binary",
+               latex=r"\Theta^{(%(u)s%(v)s)}_{%(i)s%(j)s%(k)s}"),
+        Family("Theta", (I, J), IND, "unit", latex=r"\Theta_{%(i)s%(j)s}"),
+        Family("pi", (I, J), IND, latex=r"\pi_{%(i)s%(j)s}"),
+        Family("f", (I,), IND, "unit", latex="f_{%(i)s}"),
+        Family("f_site", (I, K), BOTH, "binary", latex="f_{%(i)s%(k)s}"),
+        Family("N_e", (), frozenset(), "positive", latex="N_e"),
+        Family("t_F", (), frozenset(), latex="t_F"),
+        Family("t", (), frozenset(), latex="t"),
         Family("p", (K,), VAR, "unit", latex="p_{%(k)s}"),
         Family("q", (K,), VAR, "unit", latex="q_{%(k)s}"),
         Family("beta", (K,), VAR, latex=r"\beta_{%(k)s}"),

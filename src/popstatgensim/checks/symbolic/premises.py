@@ -143,6 +143,11 @@ class Registry:
         self.vocab = vocab
         self.premises: dict[str, Premise] = {}
         self.aliases: dict[str, tuple[str, ...]] = {}
+        #: id -> premises that come with it when it is cited (an identity that also defines
+        #: its symbol, ``f_i := \pi_{ii} - 1 = ... = \frac1M \sum_k \Theta^{(mp)}_{iik}``: the
+        #: definition is the premise, its established result a companion). A companion is
+        #: tried before the premise it accompanies.
+        self.companions: dict[str, tuple[str, ...]] = {}
 
     # -- building -----------------------------------------------------------------------------
 
@@ -230,6 +235,8 @@ class Registry:
             if i in seen:
                 raise ValueError(f"alias cycle through {i!r}")
             if i in self.premises:
+                for c in self.companions.get(i, ()):
+                    found.setdefault(c, self.premises[c])
                 found.setdefault(i, self.premises[i])
             elif i in self.aliases:
                 for t in self.aliases[i]:

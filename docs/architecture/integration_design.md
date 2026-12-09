@@ -696,7 +696,7 @@ Two mechanisms keep the simulator free to change, which is the user's condition 
   (`mutation: false`, `overlapping_generations: false`, `multiallelic: false`,
   `ploidy: 2`, `values_change_after_birth: false`). An assumption that no psgs simulation can
   violate today (seven boxes of the psgw inventory: `Biallelic`, `Discrete-generations`,
-  `Segregation`, `No-mutation`, `No-recent-mutation`, `Outbred-founders` at `t_B = 0`,
+  `Segregation`, `No-mutation`, `No-recent-mutation`, `Outbred-founders` at `t_F = 0`,
   `No-convergence`) is written as a predicate on a capability and reported as
   `by_construction`. If psgs gains mutation, the capability flips and the same predicate starts
   reading the spec's mutation rate, with no change to any plan.

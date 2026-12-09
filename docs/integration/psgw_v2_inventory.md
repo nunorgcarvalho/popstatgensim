@@ -181,8 +181,8 @@ IDs `S<n>` are referenced from Parts 3 and 5.
 | S66 | `t_a` | | generation of allele `a` (used, not defined) | allele attribute | L673 | the carrier's generation |
 | S67 | `\Cpath(a,b)`, coalescence path; coalescence point; `\|\Cpath(a,b)\|` | `\Cpath` = `\overleftrightarrow{T}` | "a pair of transmission chains, one with sink $a$ and one with sink $b$, that have the same source and share no other allele"; "The common source is the \emph{coalescence point} of $a$ and $b$, and the length of the path, $\|\Cpath(a,b)\|$, is the total number of meioses on its two chains." | allele pair | L678-L681 | no (only the founder source via `origin`) |
 | S68 | polymorphic | | "we restrict our analyses to \textbf{polymorphic} sites (implied by $p_k \in (0,1)$" | term | L687 | psgs keeps monomorphic sites; `grm` drops them |
-| S69 | recent coalescence graph; `t_B`, baseline generation; recent coalescence path | | "the coalescence graph restricted to alleles that are not older than some \emph{baseline generation}, $t_B \in \mathbb{Z}$ (i.e., $t \geq t_B$)" | graph object; index | L694-L695 | partial: psgs IBD is "IBD since the founders", i.e., `t_B` = generation 0 only; expected kinship accepts `base_generation=` |
-| S70 | IBD | `\IBD` | "Two alleles are said to be \textbf{identical-by-descent (IBD)} if they \emph{recently coalesce}." "Alleles are considered to be IBD with themselves." | allele pair | L704-L706 | yes at `t_B = 0`: equal `origin` founder id |
+| S69 | recent coalescence graph; `t_F`, baseline generation; recent coalescence path | | "the coalescence graph restricted to alleles that are not older than some \emph{baseline generation}, $t_B \in \mathbb{Z}$ (i.e., $t \geq t_B$)" | graph object; index | L694-L695 | partial: psgs IBD is "IBD since the founders", i.e., `t_F` = generation 0 only; expected kinship accepts `base_generation=` |
+| S70 | IBD | `\IBD` | "Two alleles are said to be \textbf{identical-by-descent (IBD)} if they \emph{recently coalesce}." "Alleles are considered to be IBD with themselves." | allele pair | L704-L706 | yes at `t_F = 0`: equal `origin` founder id |
 | S71 | founder alleles (in Outbred-founders) | | "alleles of the baseline generation $t_B$ (called founder alleles)" | allele | L710 | founder haplotypes (`FounderHaplotypes`) |
 | S72 | `\Theta_{ij}`, coefficient of kinship; `\Theta^{(uv)}_{ijk}`, allele-specific kinship (IBD state) | | `\Theta_{ij} \in [0,1]` "the proportion of allele pairs between the two that are IBD"; `\Theta^{(uv)}_{ijk} \;:=\; \IBD(G^{(u)}_{ik},G^{(v)}_{jk})`, `\in \{0,1\}`; `\Theta_{ij} \;:=\; \frac{1}{4M} \sum_{k=1}^{M} \sum_{u,v \in \{m,p\}} \Theta^{(uv)}_{ijk}` | pair, realized; allele pair | L719-L729, `eq:allele-kinship-def`, `eq:kinship` | `\Theta^{(uv)}_{ijk}` derivable from `origin`; `\Theta_{ij}`: partial, `ibd_sharing(...).kinship` is **length-weighted in cM** (mosaic store), psgw averages over the `M` sites; on an unlinked map use a dense store with `track_origin=True` and average `origin` matches |
 | S73 | `\pi_{ij}`, coefficient of relatedness | | `\pi_{ij} \;:=\; 2\Theta_{ij}`, `\pi_{ij} \in [0,2]` | pair, realized | `eq:relatedness` L732-L735 | as S72 |
@@ -192,11 +192,11 @@ IDs `S<n>` are referenced from Parts 3 and 5.
 | S77 | path analysis; path diagram | | "a powerful tool for determining the covariance between variables given a causal model, represented by a directed graph called a \textbf{path diagram}" | term | L758 | pathMgr, not psgs |
 | S78 | `\mathring{x}`, `\mathring{x}^{(u)}_{ik}`, founder alleles; founders | | "the alleles possessed by the baseline generation (i.e., \textbf{founders}) that are transmitted down the pedigree"; `\mathring{x}_{ik}^{(u)}` "references the specific founder allele that individual $i$'s $u$-sided allele at variant $k$ is ultimately inherited from"; `\mathring{x}^{(u)}_{ik} = \tfrac12 \mathring{x}^{(m)}_{u(i),k} + \tfrac12 \mathring{x}^{(p)}_{u(i),k} + \mathring{x}^{\perp(u)}_{ik}` | allele RV | L760-L774, `eq:founder-transmit` L767-L773 | derivable: `origin()` founder id, its allele from `FounderHaplotypes` |
 | S79 | `\widehat\Theta^{(uv)}_{ij}`, expected IBD state given the pedigree | | `\widehat\Theta^{(uv)}_{ij} \;:=\; \E\big[\Theta^{(uv)}_{ijk} \;\big\|\; \Pinfo\big] = \Corr\big[\mathring{x}_{ik}^{(u)}, \mathring{x}_{jk}^{(v)} \;\big\|\; \Pinfo\big]` | pair, pedigree (per allele side) | `eq:allele-kinship` L796-L807 | no (psgs kinship is not split by parent-of-origin) |
-| S80 | `\widehat\Theta_{ij}`, `\widehat{f}_i` | | `\widehat\Theta_{ij} \;=\; \E[\Theta_{ij} \mid \Pinfo] \;=\; \frac14 \sum_{u,v} \widehat\Theta^{(uv)}_{ij}`; `\widehat{f}_i \;=\; \E[f_i \mid \Pinfo] \;=\; \widehat\Theta^{(mp)}_{ii} \;=\; \widehat\Theta_{m(i)p(i)}` | pair, pedigree; individual, pedigree | `eq:kinship-hat` L815, `eq:inbreeding-hat` L816 | yes: `Pedigree.kinship(a, b, base_generation=)`, `Pedigree.inbreeding`, `kinship_matrix`, `cohort pedigree_kinship` (`base_generation` plays `t_B`) |
+| S80 | `\widehat\Theta_{ij}`, `\widehat{f}_i` | | `\widehat\Theta_{ij} \;=\; \E[\Theta_{ij} \mid \Pinfo] \;=\; \frac14 \sum_{u,v} \widehat\Theta^{(uv)}_{ij}`; `\widehat{f}_i \;=\; \E[f_i \mid \Pinfo] \;=\; \widehat\Theta^{(mp)}_{ii} \;=\; \widehat\Theta_{m(i)p(i)}` | pair, pedigree; individual, pedigree | `eq:kinship-hat` L815, `eq:inbreeding-hat` L816 | yes: `Pedigree.kinship(a, b, base_generation=)`, `Pedigree.inbreeding`, `kinship_matrix`, `cohort pedigree_kinship` (`base_generation` plays `t_F`) |
 | S81 | "random allele" | | "a \emph{random} allele of an individual means averaging over their two alleles" | term | L850 | |
 | S82 | focal allele | | the sink allele of a transmission chain | term | L897 | |
 | S83 | `\Tset^{(t)}`, possible transmission chains | `\Tset` = `\overrightarrow{\mathbb{T}}` | `\Tset^{(t)}\big(\mathring{x}_i^{(u)}\big) \;:=\; \{m,p\}^{t_i - t}`; "a property of pedigree information, not transmission information" | set (pedigree) | `eq:possible-tchains` L899-L905 | no |
-| S84 | `\Cset^{(t)}`, `\Cset`, `\Cset(i,j)`, possible coalescence paths | `\Cset` = `\overleftrightarrow{\mathbb{T}}` | pairs of possible transmission chains "that have the same source and share no other allele"; union over `t_B \leq t \leq \min(t_i, t_j)`; `\Cset(i,j) \;:=\; \bigsqcup_{u,v \in \{m,p\}} \Cset\big(\mathring{x}_i^{(u)}, \mathring{x}_j^{(v)}\big)` (disjoint union) | set (pedigree) | `eq:possible-cpaths` L910-L922, `eq:possible-cpaths-ind` L924-L929 | no (`make_figures.py::_ibd_cpath_sum` implements it in psgw) |
+| S84 | `\Cset^{(t)}`, `\Cset`, `\Cset(i,j)`, possible coalescence paths | `\Cset` = `\overleftrightarrow{\mathbb{T}}` | pairs of possible transmission chains "that have the same source and share no other allele"; union over `t_F \leq t \leq \min(t_i, t_j)`; `\Cset(i,j) \;:=\; \bigsqcup_{u,v \in \{m,p\}} \Cset\big(\mathring{x}_i^{(u)}, \mathring{x}_j^{(v)}\big)` (disjoint union) | set (pedigree) | `eq:possible-cpaths` L910-L922, `eq:possible-cpaths-ind` L924-L929 | no (`make_figures.py::_ibd_cpath_sum` implements it in psgw) |
 | S85 | well-behaved pedigree | | "somewhat arbitrary and follows from wanting simpler formulae"; requires Outbred-founders, Unrelated-mates and Max-MRCAs | predicate | L953-L955 | no |
 | S86 | `\hat{t}_{ij}` | | "the most recent generation for which there is a recent common ancestor of $i$ and $j$" | pair, pedigree | L960 | no (derivable from `Pedigree.ancestors`) |
 | S87 | `\widehat{\mathcal{A}}_{ij}`, MRCAs | | "the set of generation-$\hat{t}_{ij}$ common ancestors of $i$ and $j$"; `\{j\}` if `j` is an ancestor of `i`; `\widehat{\mathcal{A}}_{ii} = \{i\}` | set (pedigree) | L961-L962 | no (derivable) |
@@ -535,9 +535,9 @@ do-not-edit draft (M1-M5), 10 notation clashes.
   \assumptionid{Unrelated-mates} (Section~\ref{sec:ibd-well-behaved}), makes a pedigree
   outbred."
 - **Introduced** L709. **Revoked**: never.
-- **Type**: S. True by definition in psgs when `t_B` is psgs's generation 0 ("IBD since the
-  founders"; founder haplotypes are distinct ids). For `t_B > 0` it is a pedigree property
-  (no two alleles of generation `t_B` share an `origin`), derivable. Note the different
+- **Type**: S. True by definition in psgs when `t_F` is psgs's generation 0 ("IBD since the
+  founders"; founder haplotypes are distinct ids). For `t_F > 0` it is a pedigree property
+  (no two alleles of generation `t_F` share an `origin`), derivable. Note the different
   thing L762 attaches to this id: founder alleles "completely uncorrelated with every other
   founder allele", which is a statement about allele **states** (linkage equilibrium, HWE, no
   structure among founders), not IBD (implicit assumption I3 below).
@@ -549,8 +549,8 @@ do-not-edit draft (M1-M5), 10 notation clashes.
 - **Introduced** `sec:ibd-well-behaved` L956. **Revoked**: never. **Conflicts** with A22-A23
   (section 2.3, C1).
 - **Type**: D + S + Sens. Derived: the fraction of mate pairs with nonzero pedigree kinship
-  traced back to `t_B` (`Pedigree.kinship(mother, father, base_generation=t_B)`), and the
-  realized version (any IBD between mates since `t_B`); exact truth needs tracing to the
+  traced back to `t_F` (`Pedigree.kinship(mother, father, base_generation=t_F)`), and the
+  realized version (any IBD between mates since `t_F`); exact truth needs tracing to the
   founders. Structural: `Mating(avoid_relatives=d)` forbids only kinship `>= 2^{-(d+1)}`, so it
   guarantees the assumption only within `d`-degree; in a closed finite population mates
   eventually share ancestors. Sensitivity: sweep `N` and generations.
@@ -616,7 +616,7 @@ do-not-edit draft (M1-M5), 10 notation clashes.
   and `eq:var-x`. Check: sweep population size `N` (psgs has no `N_e` parameter; the spec sets
   deme sizes) and plot each downstream approximation's error against the realized `1/(2N_e)`.
   Measuring `N_e` itself needs the realized IBD probability between random distinct members
-  of a generation, since `t_B` (Part 5, G2).
+  of a generation, since `t_F` (Part 5, G2).
 
 #### A23 `[Random-mates-unrelated]` approximation, "Random mates are approximately unrelated"
 - **Statement** (L1192-L1197): "Random mating results in roughly unrelated mates and therefore
@@ -834,7 +834,7 @@ Counts by primary (first-listed) type: **S 27** (A1-A17, A20, A21, A24-A29, A33,
 **D 6** (A18, A19, A23, A30, A31, A32), **Sens 1** (A22). Boxes with a sensitivity component
 at all: **6** (A12, A18, A19, A22, A23, A30). Boxes with a derived component at all: **22**.
 Boxes that are true by construction in every psgs simulation (no spec choice can break them):
-**7** (A5, A10, A13, A14, A16, A17 at `t_B = 0`, A34); A6 joins them unless an `Interaction`
+**7** (A5, A10, A13, A14, A16, A17 at `t_F = 0`, A34); A6 joins them unless an `Interaction`
 between genetic components is declared. Broad all-pairs boxes that need per-relative-class
 comparisons: A3, A4, A19, A25; A31 and A32 are pair-level regressions.
 
@@ -1141,14 +1141,14 @@ R18, R21, R27-R48, R55-R60. Every Section 2 result (R29-R47) is in that set.
 | ID | Missing | Needed by | Notes |
 |---|---|---|---|
 | G1 | Genotype standardization and GRM at a **fixed** frequency (`p0`, or a supplied `p_k`) over a chosen site set including monomorphic-in-sample sites | S22, S60-S63, R2, R42, R43, A31 | `GenotypeView.blocks` and `grm` use the in-sample frequency and drop monomorphic sites; psgw uses `p_k` and all `M` variants |
-| G2 | Realized IBD probability between random distinct members of one generation, since `t_B` (the document's `1/(2N_e)`), and realized mean `f_{ik}` | S96, A22, A23, R30, R31 | the realized pieces exist (`origin`, `ibd_sharing`); no estimator or record |
+| G2 | Realized IBD probability between random distinct members of one generation, since `t_F` (the document's `1/(2N_e)`), and realized mean `f_{ik}` | S96, A22, A23, R30, R31 | the realized pieces exist (`origin`, `ibd_sharing`); no estimator or record |
 | G3 | MRCA machinery: `\hat t_{ij}`, `\widehat{\mathcal{A}}_{ij}`, the half/full/lineal classification by MRCA count, and a counter of `Max-MRCAs` violations | S86-S88, A19, R23, R24, R28 | `Pedigree.ancestors` gives the raw material |
 | G4 | A named aggregate environmental value `e` (all non-genetic components, or `y - A_total`) usable as a value label | S7, A3, A4, R53 | `am_quantities` computes `V_E` from `y - A_total` internally only |
 | G5 | Cross-value pair statistics: `\Cov(a_i, b_j)` over a relative class for two different value labels (e.g. `g_i` with `e_j`), in both orders, and the full cross-mate covariance matrix over (alleles, `g`, `e`, `y`) for rank-one tests | A3, A25, I5, R50-R53 | `relative_covariance` only pairs a label with itself |
 | G6 | Pedigree paths with more than one mating chain, and a general pairwise mating distance `\dmu_{ij}` | S41, S42, S48, R6, R7 | `Pedigree.paths` stops at one mating chain; `fig:path-example` has two |
 | G7 | Allele-level transmission and IBD accessors in psgw conventions: `T^{(u)}_{ik}` (psgs strand is `1 - T`), the allele segregation residual `x^{\perp(u)}_{ik}`, per-site `\Theta^{(uv)}_{ijk}` and its site average (psgs kinship is cM-weighted), expected `\widehat\Theta^{(uv)}_{ij}` split by parent of origin | S53, S55, S72, S79, R9, R16, R20, R61 | all derivable from strand records and `origin`; none exposed |
 | G8 | Possible transmission chains and coalescence paths (`\Tset`, `\Cset`, `\|\Cpath\|`) | S83, S84, S90, R22-R24 | implemented only in psgw `make_figures.py::_ibd_cpath_sum`; arguably pathMgr's |
-| G9 | Realized IBD with a baseline `t_B` later than the founders | S69, A16, A17 | psgs IBD is "since the founders"; expected kinship already takes `base_generation` |
+| G9 | Realized IBD with a baseline `t_F` later than the founders | S69, A16, A17 | psgs IBD is "since the founders"; expected kinship already takes `base_generation` |
 | G10 | Full disequilibrium matrices `D^{(t)}_{kl}`, `D^{(t)}_{k/l}` (off-diagonal, unstandardized) and the allelic marginal slope `\gamma^{(t)}_k` centered on `p0` | S110-S113, R55-R58 | `am_quantities` gives only diagonal summaries; `gwas` gives genotype slopes with in-sample centering |
 | G11 | Resampling without re-simulating: new founder alleles under fixed transmission records (R15), and new effect draws on fixed genotypes (R35-R36, A27, A28) | R15, R35, R36, R40 | the store accepts given transmissions and founders (`add_generation(transmission=)`, `from_arrays`); effect redraws today need `add_trait` under a new name |
 | G12 | Genome-wide `\bar\ell` (sum of squared genotype correlations with every variant, not windowed) | S103, A30, R40 | `ld_scores` is windowed in cM |
@@ -1332,7 +1332,7 @@ Unlinked box (L1825).
 12. In `eq:D-gametic-recursion`, `i` is the **generation-$t$ parent** ("where $i$ is the
     generation-$t$ parent", L1835). The left side `D^{(t+1)}_{kl}` belongs to the offspring, and
     in the rest of the subsection `i` is the offspring (e.g. `x^{(m)}_{ik}`, L1704-L1708).
-13. "Founders". In Section 1.6 the founders are the baseline generation `t_B` of the IBD
+13. "Founders". In Section 1.6 the founders are the baseline generation `t_F` of the IBD
     definitions (S71, S78; Outbred-founders). In Section 3 they are the generation `t = 0` that
     first mates assortatively (S120; Founder-equilibrium). The two coincide only if the baseline
     is placed at the start of assortative mating (V16).
@@ -1710,7 +1710,7 @@ No new row has a simulation check in psgw.
 
 | ID | What is vague | Where | Options (my reading first) |
 |---|---|---|---|
-| V16 (4bfcd8a) | What is the document's `t = 0`? L1630 says "We begin at the founder generation, $t=0$", and A35 says the founders are in HWE and LE ("founders descend from many generations of random mating"). L1498 says "starting with a randomly-mating population that then switches to primary assortative mating at generation $t=0$" (I11). In psgs, `am_from_rm` puts `t = 0` at absolute generation 2, after two generations of random mating, so its `t = 0` generation is not psgs's founders and is in equilibrium only up to drift and finite-sample LD. Section 1.6 also calls the baseline generation `t_B` "founders" (clash 13) | A35, S120, I11, `scenarios.yaml` | (a) **My reading:** document founders = psgs founders: `generation_origin: {generation: 0}` with assortment from the first mating. A35 then holds by construction (independent founders, unlinked genome), and I11 is read as "the founders' ancestors mated at random". (b) Keep the random-mating burn-in and judge A35 by its derived check at `t = 0` |
+| V16 (4bfcd8a) | What is the document's `t = 0`? L1630 says "We begin at the founder generation, $t=0$", and A35 says the founders are in HWE and LE ("founders descend from many generations of random mating"). L1498 says "starting with a randomly-mating population that then switches to primary assortative mating at generation $t=0$" (I11). In psgs, `am_from_rm` puts `t = 0` at absolute generation 2, after two generations of random mating, so its `t = 0` generation is not psgs's founders and is in equilibrium only up to drift and finite-sample LD. Section 1.6 also calls the baseline generation `t_F` "founders" (clash 13) | A35, S120, I11, `scenarios.yaml` | (a) **My reading:** document founders = psgs founders: `generation_origin: {generation: 0}` with assortment from the first mating. A35 then holds by construction (independent founders, unlinked genome), and I11 is read as "the founders' ancestors mated at random". (b) Keep the random-mating burn-in and judge A35 by its derived check at `t = 0` |
 | V17 (4bfcd8a) | "Throughout this section, assume all quantities are their expectations conditioned on $\Pinfo$ and $\bbeta$" (I14): is "this section" `sec:am-dynamics` (the subsection it sits in) or all of `sec:am`? | L1511-L1513 | Scope I14 until the end of `sec:am` (Section 3.3 will speak about relatives "given the path"). Either way, the reading for checks stays `expectation: within_population` |
 | V18 (4bfcd8a) | The "breaks" sentences that D-0034 turned into mates-only revocations are gone (E1, E2), while the text still states the violating covariances for mates (L1675) and now for parent-offspring pairs (L1787, E3) | A3, A4, A25, C12 | (a) **My reading:** keep the partial revocations, anchored at the sentences that state the covariances: for mates at L1675 (A3, A25, A4) and for parent-offspring at L1787 (A3, A25), provisional until the user writes explicit statements. This is D-0034's intent ("likely their ancestors" too). (b) Drop them: the boxes stay in force for those pairs, and every assortative claim rests on an assumption that is expected to be violated |
 | V19 (4bfcd8a) | `\toself{I haven't fully revised the next two sections}` (L1789): how should findings in Compounding and Equilibrium be reported? | E7, C8 | Mark those entries `provisional: "unrevised (L1789)"`, and report C8 as a finding for the user's revision, not as a verified error of a finished section |

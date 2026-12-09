@@ -48,6 +48,7 @@ Grammar, as implemented
               | \\log factor | \\ln factor | \\log_2 factor | \\exp factor
               | \\sum_{IDX} term | \\sum_{IDX=side}^{side} term | \\sum_{IDX \\neq IDX} term
               | \\sum_{IDX,IDX} term                                   nested sums
+              | \\sum_{IDX,IDX \\in \\{LIT,LIT\\}} term                 whole set of literals
               | MOMENT "[" args ["\\mid" args] "]"                     also "(" ")"; bars | \\| \\vert
     MOMENT   := \\E | \\Var | \\Cov | \\Corr, or \\mathrm{E}, \\operatorname{Var}, \\mathbb{E}, ...
     REL      := = | \\approx | \\neq | \\ne | < | > | \\le(q) | \\ge(q) | := | \\coloneqq | \\equiv
@@ -66,9 +67,10 @@ Grammar, as implemented
   application unless a template covers it (``\\IBD(x^{(u)}_{ik}, x^{(v)}_{jk})``).
 - Everything after a top-level ``\\quad`` or ``\\qquad`` is a qualifier (``\\qquad (i \\neq j)``,
   ``\\qquad \\text{for all } t``): it is returned as text, not parsed, and the caller decides
-  what it means. ``\\text`` anywhere else, elisions (``\\cdots``), set notation (``\\in``),
-  a top-level ``\\perp`` (``A \\perp B``, an independence statement), transposes and matrices are
-  errors that say so. A ``\\perp`` inside a superscript (``x^{\\perp(u)}_{ik}``, ``g^\\perp_i``) is
+  what it means. ``\\text`` anywhere else, elisions (``\\cdots``), set notation (``\\in``,
+  except in a sum over every literal of an index type, ``\\sum_{u \\in \\{m,p\\}}``), a
+  top-level ``\\perp`` (``A \\perp B``, an independence statement), transposes and matrices
+  are errors that say so. A ``\\perp`` inside a superscript (``x^{\\perp(u)}_{ik}``, ``g^\\perp_i``) is
   part of the symbol's name, never an independence operator or a power: the symbol must be
   declared in the table, else it is ``undeclared-symbol``.
 
@@ -1155,6 +1157,11 @@ class _Parser:
         if it.sub is None:
             raise LatexError("unsupported", "a sum without an index (\\sum with no subscript)")
         flat = raw = list(it.sub)
+        members = None
+        for k, x in enumerate(flat):
+            if isinstance(x, Tok) and x.kind == "cs" and x.text == "\\in":
+                flat, members = flat[:k], self.index_set(flat[k + 1:], canon(raw))
+                break
         # split the subscript at '=' or \neq
         cut, kind = None, None
         for k, x in enumerate(flat):
@@ -1193,6 +1200,18 @@ class _Parser:
         if not self.starts_factor() and not _is(self.cur, "-"):
             raise LatexError("syntax", f"\\sum_{{{canon(raw)}}} without a body")
         body = self.term()
+        if members is not None:
+            # \sum_{u,v \in \{m,p\}}: whole-set sums over the type of the set's literals (a
+            # whole-set sum over origins is written out over m and p by its readers)
+            if cut is not None or upper is not None:
+                raise LatexError("unsupported", f"bounds on a sum over a set (\\sum_{{{canon(raw)}}})")
+            for idx in reversed(head):
+                found = self.index_type(body, idx, required=False)
+                if found is not None and found != members:
+                    raise LatexError("syntax", f"\\sum_{{{canon(raw)}}}: {idx} fills {found} "
+                                     f"slots but the set holds {members} literals")
+                body = Sum(idx, body, over=members)
+            return body
         for idx in reversed(head[1:]):
             body = Sum(idx, body, over=self.index_type(body, idx))
         over = self.index_type(body, head[0])
@@ -1205,6 +1224,21 @@ class _Parser:
                                  f"index but {excluding} is a {other} index")
         lower, upper = self.normalize_bounds(lower, upper, over, canon(raw))
         return Sum(head[0], body, lower, upper, excluding, over)
+
+    def index_set(self, items: list, raw: str) -> str:
+        """The index type of the set after ``\\in`` in a sum's subscript: it must list every
+        literal of one index type (``\\{m,p\\}``, the origins), so the sum is over the whole
+        set. Returns that type."""
+        values = script_items(items)
+        if len(values) < 3 or values[0] != "\\{" or values[-1] != "\\}":
+            raise LatexError("unsupported", f"a sum over a set that is not a list of index "
+                             f"literals (\\sum_{{{raw}}})")
+        values = values[1:-1]
+        for kind, literals in self.table.literals.items():
+            if set(values) == set(literals) and len(values) == len(literals):
+                return kind
+        raise LatexError("unsupported", f"a sum over a set that is not every literal of one "
+                         f"index type (\\sum_{{{raw}}}; partial sets are not read)")
 
     def index_type(self, body: Node, letter: str, required: bool = True) -> str | None:
         """The index type of the template slots ``letter`` occupies in ``body``."""

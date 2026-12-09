@@ -278,6 +278,14 @@ class DisplayResult:
         return "\n".join(out)
 
 
+def _reducible(power: sp.Pow, norm: Normalizer) -> bool:
+    """Whether ``power`` is an integer power above 1 of a variable with a finite domain."""
+    if not (power.exp.is_Integer and power.exp > 1):
+        return False
+    fam = norm.vocab.family_of(power.base)
+    return fam is not None and fam.name in norm.domains
+
+
 @dataclass
 class Checker:
     """Checks steps and displays against a :class:`Registry`.
@@ -359,6 +367,12 @@ class Checker:
     def _residual(self, step: Step, premises) -> tuple[sp.Basic, sp.Basic, Normalizer]:
         norm = Normalizer(self.registry.vocab, premises, self.max_steps)
         raw = norm.nf(step.lhs - step.rhs)
+        if norm.domains:
+            # a power of a sum ((a - b)^2) hides the powers a finite domain reduces: expand and
+            # normalize again when expanding exposes one
+            expanded = sp.expand(raw)
+            if expanded != raw and any(_reducible(p, norm) for p in expanded.atoms(sp.Pow)):
+                raw = norm.nf(expanded)
         return raw, simplify_residual(raw), norm
 
     def _usage(self, cites: Sequence[str], used: set[str]) -> dict[str, tuple[str, ...]]:
