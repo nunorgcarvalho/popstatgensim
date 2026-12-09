@@ -376,3 +376,19 @@ def test_an_inline_chain_has_a_null_line(loaded):
     report = check_document(_doc([genotype, freq, chain]), reader, V, probe=False)
     (rec,) = results_file(report, "x")["results"]
     assert rec["line"] is None and rec["status"] == "verified"
+
+
+def test_perp_residual_equations_are_read(loaded):
+    """A \\perp inside a superscript names the residual (glossary: segregation-residual,
+    genotype-segregation-residual, genetic-value-residual); it is not an independence statement."""
+    _, reader, _ = loaded
+    tex = (r"x^{\perp(u)}_{ik} = \big(T^{(u)}_{ik} - \tfrac12\big)\big(x^{(m)}_{ik} - x^{(p)}_{ik}\big)"
+           r" \;=\; \tfrac12 x_{ik}")
+    sides, rels = reader(tex)
+    assert rels == ["=", "="]
+    assert all(v is not None for v, _ in sides), sides
+    for src in (r"x^{\perp}_{ik}", r"g^{\perp}_{i}", r"g^\perp_i"):
+        (value, problem), = reader(src)[0]
+        assert value is not None and problem == ""
+    (value, problem), = reader(r"g_i \perp e_i")[0]
+    assert value is None and "independence statement" in problem

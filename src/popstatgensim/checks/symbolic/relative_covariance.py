@@ -53,6 +53,12 @@ def vocabulary() -> Vocabulary:
         Family("x_allele", (U, I, K), BOTH, latex="x^{(%(u)s)}_{%(i)s%(k)s}"),
         Family("x_std", (I, K), BOTH, latex=r"\tilde{x}_{%(i)s%(k)s}"),
         Family("x_allele_std", (U, I, K), BOTH, latex=r"\tilde{x}^{(%(u)s)}_{%(i)s%(k)s}"),
+        # Residuals: a \perp in a superscript is part of the symbol's name (glossary ids
+        # segregation-residual, genotype-segregation-residual, genetic-value-residual).
+        Family("x_perp_allele", (U, I, K), BOTH, latex=r"x^{\perp(%(u)s)}_{%(i)s%(k)s}"),
+        Family("x_perp", (I, K), BOTH, latex=r"x^{\perp}_{%(i)s%(k)s}"),
+        Family("g_perp", (I,), IND, latex=r"g^{\perp}_{%(i)s}"),
+        Family("T", (U, I, K), BOTH, "binary", latex="T^{(%(u)s)}_{%(i)s%(k)s}"),
         Family("p", (K,), VAR, "unit", latex="p_{%(k)s}"),
         Family("q", (K,), VAR, "unit", latex="q_{%(k)s}"),
         Family("beta", (K,), VAR, latex=r"\beta_{%(k)s}"),
