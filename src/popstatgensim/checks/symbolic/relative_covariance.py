@@ -44,6 +44,7 @@ def vocabulary() -> Vocabulary:
     H = ("h", "origin")         # the parent's own allele, in a gamete copy
     J = ("j", "individual")     # the second member of a pair
     V = ("v", "origin")         # the second allele of a pair (G^{(v)}_{jk})
+    TINFO, PINFO = frozenset({"T_info"}), frozenset({"P_info"})
     fams = [
         Family("y", (I,), IND, latex="y_{%(i)s}"),
         Family("g", (I,), IND, latex="g_{%(i)s}"),
@@ -61,7 +62,8 @@ def vocabulary() -> Vocabulary:
         Family("x_perp_allele", (U, I, K), BOTH, latex=r"x^{\perp(%(u)s)}_{%(i)s%(k)s}"),
         Family("x_perp", (I, K), BOTH, latex=r"x^{\perp}_{%(i)s%(k)s}"),
         Family("g_perp", (I,), IND, latex=r"g^{\perp}_{%(i)s}"),
-        Family("T", (U, I, K), BOTH, "binary", latex="T^{(%(u)s)}_{%(i)s%(k)s}"),
+        Family("T", (U, I, K), BOTH, "binary", latex="T^{(%(u)s)}_{%(i)s%(k)s}",
+               determined_by=TINFO),
         # Gamete formation (box Gamete-formation, approved 2026-12-09): the gamete copy of a
         # parent's allele h (glossary gamete-allele; forms: centered and as a count), the
         # mutation indicator (mutation-indicator) and the mutation rate (mutation-rate, which
@@ -88,11 +90,26 @@ def vocabulary() -> Vocabulary:
         Family("IBD", function=True, symmetric=True, latex=r"\mathrm{IBD}(%(0)s, %(1)s)",
                heads=(r"\IBD",)),
         Family("Theta_uv", (U, V, I, J, K), BOTH, "binary",
-               latex=r"\Theta^{(%(u)s%(v)s)}_{%(i)s%(j)s%(k)s}"),
-        Family("Theta", (I, J), IND, "unit", latex=r"\Theta_{%(i)s%(j)s}"),
-        Family("pi", (I, J), IND, latex=r"\pi_{%(i)s%(j)s}"),
-        Family("f", (I,), IND, "unit", latex="f_{%(i)s}"),
-        Family("f_site", (I, K), BOTH, "binary", latex="f_{%(i)s%(k)s}"),
+               latex=r"\Theta^{(%(u)s%(v)s)}_{%(i)s%(j)s%(k)s}", determined_by=TINFO),
+        Family("Theta", (I, J), IND, "unit", latex=r"\Theta_{%(i)s%(j)s}", determined_by=TINFO),
+        Family("pi", (I, J), IND, latex=r"\pi_{%(i)s%(j)s}", determined_by=TINFO),
+        Family("f", (I,), IND, "unit", latex="f_{%(i)s}", determined_by=TINFO),
+        Family("f_site", (I, K), BOTH, "binary", latex="f_{%(i)s%(k)s}", determined_by=TINFO),
+        # Sections 1.6.3-1.6.4, transmission of IBD states (glossary ids transmission-information,
+        # pedigree-information, founder-allele, founder-segregation-residual, expected-ibd-state,
+        # expected-kinship, expected-inbreeding). The information sets are what a conditional
+        # moment conditions on; the IBD states above are functions of the transmissions (given
+        # T_info they are constants), the expected ones functions of the pedigree.
+        Family("T_info", information=True, latex=r"\mathcal{T}"),
+        Family("P_info", information=True, latex=r"\mathcal{P}"),
+        Family("x_founder", (U, I, K), BOTH, latex=r"\mathring{x}^{(%(u)s)}_{%(i)s%(k)s}"),
+        Family("x_founder_perp", (U, I, K), BOTH,
+               latex=r"\mathring{x}^{\perp(%(u)s)}_{%(i)s%(k)s}"),
+        Family("Theta_uv_hat", (U, V, I, J), IND, "unit",
+               latex=r"\widehat{\Theta}^{(%(u)s%(v)s)}_{%(i)s%(j)s}", determined_by=PINFO),
+        Family("Theta_hat", (I, J), IND, "unit", latex=r"\widehat{\Theta}_{%(i)s%(j)s}",
+               determined_by=PINFO),
+        Family("f_hat", (I,), IND, "unit", latex=r"\widehat{f}_{%(i)s}", determined_by=PINFO),
         Family("N_e", (), frozenset(), "positive", latex="N_e"),
         Family("t_F", (), frozenset(), latex="t_F"),
         Family("t", (), frozenset(), latex="t"),
@@ -110,7 +127,10 @@ def vocabulary() -> Vocabulary:
                heads=("f_g^{(k)}",)),
         Family("f_beta", function=True, latex=r"f^{(y)}_{\beta}(%(0)s)", heads=(r"\fbeta",)),
     ]
-    return Vocabulary(fams, literals={"origin": ["m", "p"]}, sizes={"site": "M"})
+    # Conditioning on the transmissions conditions on the pedigree (definition
+    # transmission-information; claim tinfo-contains-pinfo).
+    return Vocabulary(fams, literals={"origin": ["m", "p"]}, sizes={"site": "M"},
+                      refines={"T_info": ["P_info"]})
 
 
 def _sum_k(V: Vocabulary, body_of_k, dummy: bool = False) -> sp.Sum:

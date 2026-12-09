@@ -25,7 +25,9 @@ Pieces:
     Claims to :class:`.Step` and :class:`.Display` objects to check.
 :func:`premises_from_extractor`
     Definitions and claims to premises in a :class:`.Registry`: equations become rewrite rules,
-    ``domain`` keys become domains, ``independent`` keys become independences.
+    ``domain`` keys become domains, ``independent`` keys become independences, and a
+    distribution statement (``X \\sim \\mathrm{Bernoulli}(p)``, a law of :data:`LAWS`) its
+    mean and variance rules and its support as a domain.
 
 Anything the checker does not read raises :class:`AdapterError` with a reason; for a step, the
 step becomes ``not_checkable`` with that reason.
@@ -60,7 +62,7 @@ import sympy as sp
 
 from ..core import expr as X
 from .domains import Domain, split_membership
-from .operators import MOMENTS, Cov, E, Var, over_symbol
+from .operators import MOMENTS, Corr, Cov, E, Given, Var, over_symbol
 from .premises import Independence, Premise, Registry, head_of, introduces_parent
 from .steps import Display, Line, Step
 from .vocabulary import Vocabulary
@@ -68,7 +70,7 @@ from .vocabulary import Vocabulary
 __all__ = ["AdapterError", "ExprReader", "LatexReader", "latex_reader", "items_from_extractor",
            "premises_from_extractor", "strip_markup", "equations_of", "CATEGORY_KINDS",
            "SCHEMA_VERSION", "SCHEMA_VERSIONS", "ITEM_TYPES", "FAMILY_KINDS", "Extracted", "read_extracted",
-           "is_typed", "symbol_table"]
+           "is_typed", "symbol_table", "distribution_of", "LAWS"]
 
 _LETTER = re.compile(r"^[A-Za-z]'*$")
 _VIA = re.compile(r"\\via\s*\{[^{}]*\}")
@@ -183,13 +185,15 @@ class ExprReader:
         return sp.Sum(self.read(node.body), (k, lo, hi))
 
     def _stat(self, node: X.Stat) -> sp.Basic:
-        if node.given:
-            raise AdapterError("conditional moments are outside the first version")
         options = node.option_map
         over = over_symbol(options.pop("over")) if "over" in options else self.over
         if options:
             raise AdapterError(f"{node.stat}: options {sorted(options)} are not supported")
+        if node.given:
+            over = Given(over, *[self._information(g) for g in node.given])
         args = [self.read(a) for a in node.args]
+        if node.stat == "corr" and len(args) == 2:
+            return Corr(args[0], args[1], over)
         if node.stat == "mean" and len(args) == 1:
             return E(args[0], over)
         if node.stat == "var" and len(args) == 1:
@@ -198,6 +202,15 @@ class ExprReader:
             return Cov(args[0], args[1], over)
         raise AdapterError(f"statistic {node.stat!r} with {len(args)} arguments is not "
                            "supported")
+
+
+    def _information(self, node: X.Node) -> sp.Basic:
+        """What a conditional moment conditions on: an information set (``\\Tinfo``)."""
+        if isinstance(node, X.Sym) and node.name in self.vocab and \
+                self.vocab[node.name].information:
+            return self.vocab(node.name)
+        raise AdapterError("conditional moments given a variable (not an information set "
+                           "such as \\Tinfo or \\Pinfo) are not supported yet")
 
 
 # -- LaTeX, with function applications ----------------------------------------------------------
@@ -218,6 +231,7 @@ def strip_markup(tex: str) -> str:
 
 _SPACER = re.compile(r"\\q?quad(?![A-Za-z])")
 _RELATION = re.compile(r"=|\\approx|\\le(?:q)?(?![A-Za-z])|\\ge(?:q)?(?![A-Za-z])|<|>")
+_SIM = re.compile(r"\\sim(?![A-Za-z])")      # a distribution statement (X \sim Law(...))
 _QUALIFIER = re.compile(r"^\\(?:text|textrm|mbox|mathrm|quad|qquad)(?![A-Za-z])")
 
 
@@ -225,7 +239,8 @@ def equations_of(tex: str) -> list[str]:
     """The equations of a line that holds several side by side, separated by ``\\qquad`` (or
     ``\\quad``) at the top level (``a := b , \\qquad c := d``). A part after a spacer that
     starts with text or holds no relation is a qualifier (``\\qquad \\text{for } u \\in
-    \\{m, p\\}``) and stays with the equation before it (the chain reader drops it)."""
+    \\{m, p\\}``) and stays with the equation before it (the chain reader drops it). A
+    distribution statement (``\\Delta \\sim \\mathrm{Bernoulli}(\\nu)``) counts as an equation."""
     text = strip_markup(tex)
     cuts, depth = [], 0
     for n, ch in enumerate(text):
@@ -246,7 +261,7 @@ def equations_of(tex: str) -> list[str]:
     for n, (body, spacer) in enumerate(parts):
         piece = body.strip()
         lead = piece.lstrip(",;. ")
-        if n and (not _RELATION.search(lead) or _QUALIFIER.match(lead)):
+        if n and (not (_RELATION.search(lead) or _SIM.search(lead)) or _QUALIFIER.match(lead)):
             out[-1] = out[-1] + " " + parts[n - 1][1] + " " + body
             continue
         out.append(lead if n else piece)
@@ -711,6 +726,39 @@ def _texts(item: Mapping[str, Any]) -> list[str]:
     return out
 
 
+_LEAD_SPACING = re.compile(r"^(?:\s|&|\\[,;:!]|\\q?quad(?![A-Za-z])|\\hspace\s*\{[^{}]*\})*")
+_LEAD_OPERATOR = re.compile(r"^(?:[-+]|\\(?:cdot|times)(?![A-Za-z]))")
+_LEAD_RELATION = re.compile(r"^(?::=|=|<|>|\\(?:approx|le|leq|ge|geq|neq|ne|equiv|to)(?![A-Za-z]))")
+
+
+def _open(tex: str) -> bool:
+    """Whether ``tex`` leaves a parenthesis or bracket open (a long side broken across rows)."""
+    text = re.sub(r"\\(?:left|right|[bB]igg?[lr]?)(?![A-Za-z])\s*", "", tex)
+    text = text.replace("\\{", "").replace("\\}", "")
+    return text.count("(") + text.count("[") > text.count(")") + text.count("]")
+
+
+def join_continuations(lines: Sequence[Mapping[str, Any]]) -> list[dict]:
+    """A display's rows with each **continuation** row joined to the row before it: a row that
+    does not start with a relation, and either starts with an operator (``\\qquad -\\;
+    \\Cov[...]``) or follows a row that leaves a parenthesis open (the rest of a long right
+    side). The joined row cites the ``\\via`` ids of both. Any other row without a relation is
+    left alone (it is an error the display reader reports)."""
+    out: list[dict] = []
+    for n, line in enumerate(lines):
+        tex = line.get("tex") or ""
+        body = _LEAD_SPACING.sub("", strip_markup(tex))
+        if n and out and body.strip() and not _LEAD_RELATION.match(body) and \
+                (_LEAD_OPERATOR.match(body) or _open(strip_markup(out[-1]["tex"]))):
+            prev = out[-1]
+            prev["tex"] = prev["tex"].rstrip() + " " + body
+            prev["via"] = list(dict.fromkeys(list(_ids(prev.get("via"))) +
+                                             list(_ids(line.get("via")))))
+            continue
+        out.append(dict(line))
+    return out
+
+
 def items_from_extractor(items: Any, parse: Parse,
                          only_identities: bool = True) -> list[Step | Display]:
     """Steps and displays to check, from claims marked ``follows = identity`` or with
@@ -729,7 +777,7 @@ def items_from_extractor(items: Any, parse: Parse,
         deps = _ids(item.get("dependson"))
         extra = dict(approximate=_flag(item.get("approximate")),
                      restates=_ids(item.get("restates")))
-        lines = item.get("lines") or []
+        lines = join_continuations(item.get("lines") or [])
         if not lines and not item.get("tex"):
             if only_identities:     # e.g. a restated box whose statement is not a formula
                 out.append(Step(item["id"], None, None, cites=deps, problem="no formula to "
@@ -808,7 +856,7 @@ def _orient(lhs: sp.Basic, rhs: sp.Basic, relation: str) -> tuple[sp.Basic, sp.B
 def _chains(item: Mapping[str, Any], parse: Parse, over: str):
     """``(sides, relations)`` of each chain of an item; a display's rows are joined into one
     chain, side-by-side equations of one row are separate chains."""
-    lines = item.get("lines") or []
+    lines = join_continuations(item.get("lines") or [])
     if len(lines) > 1:
         sides, relations = [], []
         for n, line in enumerate(lines):
@@ -825,10 +873,12 @@ def _chains(item: Mapping[str, Any], parse: Parse, over: str):
     # A claim's tex key may state more than its display (a box whose \claim adds
     # \breve{x} := \breve{G} - p_k beside the displayed \breve{G} := ...): the union is read.
     if lines:
-        seen = {_compact(t) for line in lines for t in _texts({"tex": line["tex"]})}
+        seen = {_compact(t) for line in list(lines) + list(item.get("lines") or [])
+                for t in _texts({"tex": line["tex"]})}
         texs = texs + [t for t in _texts(item) if _compact(t) not in seen]
     for t in texs:
-        if not _PROBABILITY.match(_bare(t)):     # read by _probability_rules
+        # \Pr(X = a) = c is read by _probability_rules, X \sim Law(...) by _distribution_premise
+        if not _PROBABILITY.match(_bare(t)) and distribution_of(t) is None:
             yield parse(t, over)
 
 
@@ -878,6 +928,116 @@ def _probability_rules(item: Mapping[str, Any], parse: LatexReader, registry: Re
         rules.append(registry.rule(E(var, over_symbol(over)),
                                    sp.expand(value * prob + other * (1 - prob))))
     return rules, warnings
+
+
+_DISTRIBUTION = re.compile(r"^(?P<var>.+?)\s*\\sim(?![A-Za-z])\s*(?P<law>\\mathrm\s*\{\s*[A-Za-z]+\s*\}|"
+                           r"\\mathcal\s*\{\s*N\s*\}|\\operatorname\s*\{\s*[A-Za-z]+\s*\}|"
+                           r"[A-Za-z]+)\s*\((?P<rest>.*)$", re.S)
+_LAW_NAME = re.compile(r"[A-Za-z]+")
+
+#: The families of laws a ``X \sim \mathrm{Law}(...)`` statement may name: law -> (number of
+#: parameters, (mean, variance, support) as functions of the parameters; support is a LaTeX set
+#: or None when it depends on a parameter that is not an integer).
+LAWS: dict[str, tuple[int, Callable]] = {
+    "Bernoulli": (1, lambda p: (p, p * (1 - p), r"\{0, 1\}")),
+    "Binomial": (2, lambda n, p: (n * p, n * p * (1 - p),
+                                  "\\{" + ", ".join(str(v) for v in range(int(n) + 1)) + "\\}"
+                                  if n.is_Integer and n >= 1 else None)),
+    "Poisson": (1, lambda lam: (lam, lam, r"\mathbb{Z}_{\geq 0}")),
+    "Normal": (2, lambda mu, s2: (mu, s2, r"\R")),
+}
+_LAW_ALIASES = {"Bern": "Bernoulli", "Bin": "Binomial", "Binom": "Binomial", "Pois": "Poisson",
+                "N": "Normal", "Gaussian": "Normal"}
+#: A qualifier that only restates the generic indices (``for all u, k``), as opposed to one that
+#: restricts them (``for every founder i``).
+_GENERIC_QUALIFIER = re.compile(r"^(?:(?:for|and)\s+)?(?:(?:all|every|each|any)\s+)?"
+                                r"(?:[A-Za-z]'*(?:\s*(?:,|and)\s*[A-Za-z]'*)*)?$")
+
+
+def _balanced(text: str) -> tuple[str, str] | None:
+    """``text`` after an opening ``(``: the argument list up to its matching ``)``, and the
+    rest; None when it does not close."""
+    depth = 1
+    for n, ch in enumerate(text):
+        if ch in "({[" and (n == 0 or text[n - 1] != "\\"):
+            depth += 1
+        elif ch in ")}]" and (n == 0 or text[n - 1] != "\\"):
+            depth -= 1
+            if depth == 0:
+                return text[:n], text[n + 1:]
+    return None
+
+
+def distribution_of(tex: str) -> tuple[str, str, list[str], str] | None:
+    """``X \\sim \\mathrm{Law}(a, b) <qualifier>`` as ``(X, Law, [a, b], qualifier)``, the law's
+    name normalized (``\\mathcal{N}`` is ``Normal``); None when ``tex`` is not a distribution
+    statement. The law may be any name; :data:`LAWS` says which are read."""
+    m = _DISTRIBUTION.match(_bare(tex))
+    if m is None:
+        return None
+    found = _balanced(m.group("rest"))
+    if found is None:
+        return None
+    args, qualifier = found
+    law = "N" if "mathcal" in m.group("law") else _LAW_NAME.findall(m.group("law"))[-1]
+    law = _LAW_ALIASES.get(law, law)
+    return m.group("var").strip(), law, _split_top(args, ","), qualifier.strip(" ,.;")
+
+
+def _qualifier_restricts(qualifier: str) -> bool:
+    """Whether a statement's qualifier restricts its indices (``\\qquad \\text{for every founder }
+    i``) rather than only naming them (``\\text{for all } u, k``)."""
+    words = re.sub(r"\\(?:text|textrm|mbox|mathrm)\s*\{([^{}]*)\}", r" \1 ", qualifier)
+    words = re.sub(r"\\q?quad(?![A-Za-z])|[{}$]", " ", words)
+    words = re.sub(r"\s+", " ", words).strip(" ,.;")
+    return bool(words) and not _GENERIC_QUALIFIER.match(words)
+
+
+def _distribution_premise(item: Mapping[str, Any], parse: LatexReader, registry: Registry,
+                          over: str) -> tuple[list, list, list[str], list[str]]:
+    """What the distribution statements of an item (``X \\sim \\mathrm{Bernoulli}(p)``) state,
+    as premises: ``E[X] -> mean`` and ``Var[X] -> variance`` in the item's ``over`` context, and
+    the law's support as X's domain. Returns ``(rules, domains, warnings, conditional)``;
+    ``conditional`` holds a note per statement whose qualifier restricts its indices (``for
+    every founder i``): a rule holds for every index value, so such a statement is read but not
+    encoded. Independence is not part of a law: it comes from the item's ``independent`` key."""
+    rules, domains, warnings, conditional = [], [], [], []
+    iid = item["id"]
+    texs = [t for line in item.get("lines") or [] for t in equations_of(line["tex"])]
+    texs += [t for t in _texts(item) if _compact(t) not in {_compact(x) for x in texs}]
+    for t in texs:
+        found = distribution_of(t)
+        if found is None:
+            continue
+        var_tex, law, args, qualifier = found
+        if law not in LAWS:
+            warnings.append(f"{iid}: the law {law!r} is not read (known: {', '.join(LAWS)})")
+            continue
+        nparams, moments = LAWS[law]
+        if len(args) != nparams:
+            warnings.append(f"{iid}: {law} takes {nparams} parameter(s), got {len(args)}")
+            continue
+        try:
+            var = parse.expression(var_tex, over)
+            params = [parse.expression(a, over) for a in args]
+        except AdapterError as err:
+            warnings.append(f"{iid}: cannot read {t!r} ({err})")
+            continue
+        fam = registry.vocab.family_of(var)
+        if fam is None or fam.function:
+            warnings.append(f"{iid}: {var_tex!r} is not a variable of the vocabulary")
+            continue
+        if _qualifier_restricts(qualifier):
+            conditional.append(f"{iid}: its law holds only {qualifier!r}; a rule would hold for "
+                               "every index value, so it is not encoded")
+            continue
+        mean, variance, support = moments(*params)
+        ctx = over_symbol(over)
+        rules += [registry.rule(E(var, ctx), sp.expand(mean)),
+                  registry.rule(Var(var, ctx), sp.expand(variance))]
+        if support is not None:
+            domains.append(Domain(fam.name, support))
+    return rules, domains, warnings, conditional
 
 
 def _family_names(expr: sp.Basic, vocab: Vocabulary) -> list[str]:
@@ -1209,11 +1369,16 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
                                 "(neither side is a single symbol, function or moment)")
                 continue
             rules.append(registry.rule(*pair))
+    domains = []
     if not identity:
         more, why = _probability_rules(item, parse, registry, over)
         rules += more
         warnings += why
-    domains = []
+        more, laws, why, restricted = _distribution_premise(item, parse, registry, over)
+        rules += more
+        domains += laws
+        warnings += why
+        conditional += restricted
     for part in _split_top(item.get("domain") or "", ";"):
         var, dom = split_membership(part)
         if var is None:

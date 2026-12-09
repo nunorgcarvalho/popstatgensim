@@ -17,13 +17,16 @@ Verdicts (:class:`StepResult`):
 ``not_checkable``
     Outside what an algebraic check decides: an approximation or an inequality, a step whose
     input could not be read, a residual SymPy could not reduce although it vanishes at random
-    points, a rewriting that did not terminate, or a failure that may be due to cited ids the
-    registry does not encode.
+    points, a residual that holds an undecided case split, a rewriting that did not terminate,
+    or a failure that may be due to cited ids the registry does not encode.
 
 Definitions (``:=``) in a chain are premises, not steps: they are listed, not checked. An item
 marked ``approximate`` (the psgw claim key) is not checkable whatever its relation. An item that
 ``restates`` others is checked like an identity, citing what it restates as well as its
 ``\\dependson``; when it verifies it needs no check of its own.
+
+A verified step lists the definitions it used without a citation only when it does not close
+without them (definitions unfold eagerly, so a step may unfold one it does not need).
 
 Warnings (the user's ruling of 2026-12-07): a cited id that the check did not need ("cited but
 not needed": over-citation, and the first sign of a restated item), and a cited id the registry
@@ -286,6 +289,19 @@ def _reducible(power: sp.Pow, norm: Normalizer) -> bool:
     return fam is not None and fam.name in norm.domains
 
 
+def _undecidable_cases(residual: sp.Basic, registry: Registry) -> bool:
+    """Whether ``residual`` holds a piecewise expression with a condition on a variable whose
+    family has no finite domain in the whole registry (so citing more could not reduce it)."""
+    finite = {name for name, d in registry.domains().items() if d.finite}
+    for pw in residual.atoms(sp.Piecewise):
+        for _, cond in pw.args:
+            for leaf in cond.atoms(sp.Indexed, sp.Symbol):
+                fam = registry.vocab.family_of(leaf)
+                if fam is not None and fam.name not in finite:
+                    return True
+    return False
+
+
 @dataclass
 class Checker:
     """Checks steps and displays against a :class:`Registry`.
@@ -332,6 +348,12 @@ class Checker:
                     residual, shown, norm = folded, folded, norm_cited
                 elif sp.count_ops(folded) < sp.count_ops(residual):
                     shown = folded
+            elif set(norm.used) - cited_ids:
+                # It closed using uncited definitions, which unfold eagerly whether needed or
+                # not: report them only when the step does not close without them.
+                _, folded, norm_cited = self._residual(step, cited)
+                if folded == 0:
+                    norm = norm_cited
         except (RewriteLimit, RecursionError) as err:
             return StepResult(step, "not_checkable", f"rewriting did not terminate: {err}",
                               missing=tuple(missing))
@@ -355,6 +377,13 @@ class Checker:
             return StepResult(step, "not_checkable",
                               "the residual is not zero, and the step cites ids the registry "
                               "does not encode", **extra)
+        if _undecidable_cases(residual, reg):
+            # a cases split whose conditions compare variables with no finite domain anywhere in
+            # the document (which founder allele two alleles copy, not their values): no premise
+            # could reduce it, so the step is outside the algebra rather than wrong
+            return StepResult(step, "not_checkable",
+                              "the residual holds a case split (cases) on variables without a "
+                              "finite domain, which the algebra does not decide", **extra)
         if unresolved:
             reason = ("does not follow from the cited premises: the residual involves moments "
                       "none of them determines")
