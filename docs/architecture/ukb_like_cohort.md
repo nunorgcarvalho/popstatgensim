@@ -354,12 +354,17 @@ relatives depend on:
   identical twins a sex. The pedigree treats identical twins as one genome for kinship (their
   kinship is 1/2 and their relatives' kinship with either is the same), `pair_types` labels
   them `MZ`, and the stage language has the relations `twins`, `mz_twins` and `dz_twins`.
-* **A map** (`Structure.map`): 40 x 60 square cells of 10 km covering Britain's extent
+* **A map** (`Structure.map`): 20 x 30 square cells of 20 km covering Britain's extent
   (easting 200-600 km, northing 120-720 km on the British National Grid), the same number of
   people in every cell. An adult lives (mates and has its children) in its birth cell with
-  probability 0.667, moves locally with probability 0.159 (to another cell with chance
-  proportional to exp(-d / 23.8 km)), and moves anywhere with probability 0.174 (a
-  `Dispersal` kernel). Children are born where their parents live. `Population.positions`
+  probability 0.692, moves locally with probability 0.136 (to another cell with chance
+  proportional to exp(-d / 25.4 km)), and moves anywhere with probability 0.172 (a
+  `Dispersal` kernel). Children are born where their parents live. Cells of 10 km (kernel
+  0.667 / 23.8 km / 0.174) held only a few hundred people per generation at the fitted
+  population size: the mean inbreeding of the last three generations was 3.5e-3 against 1.1e-3
+  with 20 km cells, and the full siblings per person 2.40 against 2.34 (the number of adults
+  per cell varies with migration while each cell's births are fixed, which spreads family
+  sizes). `Population.positions`
   gives each person's birth and home position; the home cell is the attribute `home_deme`.
 * **Recruitment by center** (`UKBLikeDesign`, compiled to the stage language): the design's
   places are the 22 centers (`UKB_CENTERS`); each person's `center` is the nearest one to where
@@ -410,7 +415,8 @@ the move statistic made the Jacobian point every knob toward 0), which is why th
 `geography_stats` computes the statistics of `UKB_GEO_TARGETS`, and `calibrate_design` takes
 them as `extra_stats`.
 
-The move's mean distance (80 km) was chosen from a scan on a population of 9 million: with
+The move's mean distance (80 km) was chosen from a scan on a population of 9 million (10 km
+cells): with
 the move's probability at 0.2, mean distances of 30, 80 and 200 km gave same-center shares of
 PO 0.88 / 0.86 / 0.88 and FS 0.71 / 0.69 / 0.71, so the distance matters little beside the
 probability, and 80 km gave the closest pattern over relationships.

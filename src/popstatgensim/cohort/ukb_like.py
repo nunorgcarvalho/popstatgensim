@@ -136,7 +136,7 @@ UKB_LIKE_V3: dict = {
     "dispersal": {"stay": 0.692, "scale": 25.4, "long": 0.172},
     "design": {},
     # cohort members per individual of one generation (measured with the fitted design)
-    "yield": 0.031,
+    "yield": 0.018,
 }
 
 #: The recipes by version.
@@ -238,14 +238,14 @@ class UKBLikeDesign(Spec):
     reach_km: float = UKB_REACH_KM
     centers: dict[str, tuple[float, float]] | None = None   # default UKB_CENTERS
     at: Literal["home", "birth"] = "home"
-    move: float = 0.153
+    move: float = 0.232
     move_scale: float = 80.0
-    fraction: float = 0.0421
+    fraction: float = 0.0438
     family_sd: float = 0.0
     enrich_siblings: float = 0.0
-    enrich_parent_offspring: float = 0.0071
-    enrich_twins: float = 0.036
-    enrich_mates: float = 0.297
+    enrich_parent_offspring: float = 0.0080
+    enrich_twins: float = 0.080
+    enrich_mates: float = 0.345
     center_shares: dict[str, float] | None = None    # default UKB_CENTER_PARTICIPANTS shares
     year_quantiles: tuple[float, ...] | None = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
                                                 1960, 1964, 1971)
