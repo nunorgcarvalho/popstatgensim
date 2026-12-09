@@ -582,3 +582,68 @@ def test_effects_rescaled_by_their_draw_violate_the_no_rescaling_clause():
     box = {"all": [{"named": "effects.frequency_form"}, pred]}
     assert evaluate(box, study([Additive(var=.5, calibrate="genic"), Noise(var=.5)])).verdict is Verdict.VIOLATED
     assert evaluate(box, study([Additive(var=.5, calibrate="none"), Noise(var=.5)])).verdict is Verdict.HOLDS
+
+
+# --- Founder-alleles (S-law) and founder-alleles-not-ibd, current psgw relative_covariance -----
+
+def _founders_study(gen):
+    """A study whose founders are the spec of a real generator, through Population.spec()."""
+    pop = psg.Population(genome=psg.GenomeMap.uniform(20, n_chrom=1, morgans=1.0), founders=gen,
+                         seed=1)
+    pop.run(1)
+    return study_view(pop.spec())
+
+
+def _leaf(name, n=10, fst=0.0):
+    return psg.founders.Node(name=name, n=n, fst=fst)
+
+
+INDEP = {"named": "founders.independent_alleles"}
+
+
+def test_founder_alleles_holds_for_independent_founders():
+    assert evaluate(INDEP, study()).verdict is Verdict.HOLDS
+    assert evaluate(INDEP, _founders_study(psg.founders.Independent(n=20))).verdict is Verdict.HOLDS
+
+
+def test_founder_alleles_holds_for_one_undrifted_deme_only():
+    one = psg.founders.Structured(tree=_leaf("d"))
+    assert evaluate(INDEP, _founders_study(one)).verdict is Verdict.HOLDS
+    drift = psg.founders.Structured(tree=_leaf("d", fst=0.05))
+    out = evaluate(INDEP, _founders_study(drift))
+    assert out.verdict is Verdict.VIOLATED and "drift" in out.because[0]["reason"]
+    two = psg.founders.Structured(tree=psg.founders.Node(children=(_leaf("a"), _leaf("b"))))
+    out = evaluate(INDEP, _founders_study(two))
+    assert out.verdict is Verdict.VIOLATED and out.because[0]["path"] == "population.founders.tree"
+    out = evaluate(INDEP, study(founders=STRUCTURED))
+    assert out.verdict is Verdict.VIOLATED
+    adm = psg.founders.Structured(tree=psg.founders.Node(children=(_leaf("a"), _leaf("b"))),
+                                  admixture=("dirichlet", 1.0), n_admixed=5)
+    out = evaluate(INDEP, _founders_study(adm))
+    assert any(b["path"] == "population.founders.admixture" for b in out.because)
+
+
+def test_founder_alleles_violated_by_copying_and_coalescent():
+    cop = psg.founders.Copying(base=psg.founders.Independent(n=20), panel_size=5,
+                               switches_per_morgan=2.0)
+    out = evaluate(INDEP, _founders_study(cop))
+    assert out.verdict is Verdict.VIOLATED and out.because[0]["path"] == "population.founders.kind"
+    assert "correlated" in out.because[0]["reason"]
+    out = evaluate(INDEP, study(founders={"kind": "coalescent", "n": 10, "ne": 1e4}))
+    assert out.verdict is Verdict.VIOLATED
+
+
+def test_founder_alleles_of_given_haplotypes_is_a_property_of_the_data():
+    out = evaluate(INDEP, study(founders={"kind": "from_arrays"}))
+    assert out.verdict is Verdict.NOT_APPLICABLE
+
+
+def test_founder_alleles_not_ibd_is_a_claim_kept_apart_from_the_law():
+    """The claim holds for every founder model psgs has (no shared origin at t_F = 0), also
+    for those that break Founder-alleles."""
+    claim = {"named": "founders.alleles_not_ibd", "args": {"t_F": 0}}
+    for founders in (None, STRUCTURED):
+        spec = study() if founders is None else study(founders=founders)
+        assert evaluate(claim, spec).verdict is Verdict.BY_CONSTRUCTION
+        assert evaluate(INDEP, spec).verdict is (Verdict.HOLDS if founders is None
+                                                 else Verdict.VIOLATED)
