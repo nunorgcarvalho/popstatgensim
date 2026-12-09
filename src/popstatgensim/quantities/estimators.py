@@ -49,7 +49,8 @@ kind           args (all optional unless marked)
 
 RDR from imputed parents. An ``rdr`` GRM record with ``imputed`` builds the three matrices from
 the parental genotypes imputed by ``Cohort.impute_parental``: ``imputed`` is a method name
-(``"falconer:best"``) or a mapping ``{method: ..., <impute_parental options>}`` (plain values
+(``"falconer:best"``, PC-aware by default since decision D-0115; ``"falconer:best:mean=pop"``
+is the pooled opt-out) or a mapping ``{method: ..., <impute_parental options>}`` (plain values
 only, so the record is a JSON spec and content-addressed by it), and ``min_theta_perp`` (default
 0.02, ``null`` keeps everyone) is the information rule of ``Cohort.rdr_grms``: the probands it
 leaves out are not in the record's individuals, and the estimators fit on the individuals the

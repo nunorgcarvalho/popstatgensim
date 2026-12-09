@@ -204,6 +204,103 @@ def test_key_keeps_case_and_options_and_errors(pop):
     assert r.diagnostics["window"] == 1 and r.method == "falconer:uaf_pop"
 
 
+# -- the default PC mean (decisions D-0111, D-0115) ---------------------------------------------
+
+@needs_falconer
+def test_which_keys_take_the_pc_mean():
+    fi = _fam_impute()
+    yes = ("best", "best:mean=pc", "uaf_pc", "glaive:mean=pc", "snipar_rel:mean=pc")
+    no = ("best:mean=pop", "best_proband", "uaf_pop", "observed", "glaive", "snipar_rel",
+          "lin_eq2")
+    assert all(F._uses_pc_mean(fi.resolve(k)) for k in yes)
+    assert not any(F._uses_pc_mean(fi.resolve(k)) for k in no)
+    from falconer.fam_impute import _pcfreq
+    assert F.PC_MEAN_MIN_FIT == _pcfreq._MIN_FIT
+
+
+def _sparse(pop):
+    c = pop.cohort(generations=[-2, -1])
+    rng = np.random.default_rng(0)
+    g = np.asarray(pop.individuals.generation)[c.idx]
+    return c.where((g == g.max()) | (rng.random(c.n) < 0.5))
+
+
+@needs_falconer
+def test_best_is_pc_aware_by_default_and_mean_pop_opts_out(pop):
+    _fam_impute()
+    c = _sparse(pop)
+    r = c.impute_parental("falconer:best")
+    d = r.diagnostics
+    assert d["mean"] == "pc" and d["cascade_mean"] == "pc"
+    # nearly every member is a proband: Falconer's default unrelated set (probands in it)
+    assert d["pc_mean"] == "unrelated" and d["n_pc_fit"] >= F.PC_MEAN_MIN_FIT
+    assert d["n_pcs"] >= 0 and r.detail.options["cascade_mean"] == "pc"
+    assert any("pc" in s for s in d["sources"])
+    # the opt-outs, Falconer's: an option, or the key
+    a = c.impute_parental("falconer:best", falconer_options={"mean": "pop"})
+    b = c.impute_parental("falconer:best:mean=pop")
+    for x in (a, b):
+        assert x.diagnostics["mean"] == "pop" and x.diagnostics["cascade_mean"] == "pop"
+        assert not any("pc" in s for s in x.diagnostics["sources"])
+    assert a.diagnostics["pc_mean"] == "given" and b.diagnostics["pc_mean"] is None
+    np.testing.assert_array_equal(a.g_par, b.g_par)
+    assert not np.allclose(r.g_par, a.g_par, equal_nan=True)            # the PC form differs
+    # a key without a PC form is run as before
+    u = c.impute_parental("falconer:uaf_pop")
+    assert u.diagnostics["mean"] == "pop" and u.diagnostics["pc_mean"] is None
+
+
+@needs_falconer
+def test_default_pc_mean_is_falconers_on_the_chosen_fit_set(pop):
+    """The default run equals Falconer's own call with mean='pc' on the fit set chosen here."""
+    _fam_impute()
+    c = _sparse(pop)
+    inp = F.fam_impute_input(c)
+    opts, info = inp.pc_mean_options("best")
+    assert opts["mean"] == "pc" and info["pc_mean"] == "unrelated"
+    fit = opts["mean_options"]["unrelated"]
+    assert fit.size == info["n_pc_fit"]
+    ref = inp.impute("best", mean="pc", mean_options={"unrelated": fit})
+    r = c.impute_parental("falconer:best")
+    np.testing.assert_array_equal(np.asarray(ref.par_sum), np.asarray(r.detail.par_sum))
+    # options that name the mean or its fit set are left alone
+    for given in ({"mean": "pop"}, {"pcs": np.zeros((c.n, 2))},
+                  {"mean_options": {"exclude": np.arange(3)}}):
+        o, i = inp.pc_mean_options("best", given)
+        assert i == {"pc_mean": "given"}
+        assert all(o[k] is given[k] for k in given)
+
+
+@needs_falconer
+def test_pc_mean_fit_set_leaves_out_the_probands_when_enough_are_held_out(pop):
+    """D-0105 applied to the imputation: with the founders in the cohort, the fit set is the
+    unrelated members that are neither probands nor their descendants."""
+    _fam_impute()
+    c = pop.cohort(generations=[0, 1, 2])
+    inp = F.fam_impute_input(c)
+    opts, info = inp.pc_mean_options("best")
+    assert info["pc_mean"] == "held_out" and info["n_pc_fit"] >= 100
+    fit = opts["mean_options"]["unrelated"]
+    probands = inp.probands()
+    gen = np.asarray(pop.individuals.generation)[c.idx]
+    np.testing.assert_array_equal(probands, np.flatnonzero(gen > 0))
+    assert not np.isin(fit, probands).any()
+    r = c.impute_parental("falconer:best", sites=np.arange(0, 240, 4))
+    assert r.diagnostics["pc_mean"] == "held_out" and r.diagnostics["mean"] == "pc"
+    assert r.diagnostics["n_pc_fit"] == info["n_pc_fit"]
+
+
+@needs_falconer
+def test_too_few_unrelated_members_fall_back_to_the_population_mean(designed):
+    _fam_impute()
+    pop, ids, role, glob = designed
+    c = pop.cohort()
+    with pytest.warns(UserWarning, match="too few for the PC mean"):
+        r = c.impute_parental("falconer:best")
+    assert r.diagnostics["pc_mean"] == "none" and r.diagnostics["mean"] == "pop"
+    assert r.diagnostics["cascade_mean"] == "pop"
+
+
 def test_falconer_method_without_falconer_is_an_actionable_error(pop, monkeypatch):
     from popstatgensim.core.errors import OptionalDependencyError
     import popstatgensim.estimators._falconer as ef

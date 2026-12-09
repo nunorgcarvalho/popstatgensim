@@ -125,7 +125,8 @@ print(rdr.get("var", "op"))                       # Estimate(name='var[op]', est
 print(rdr.get("v_nondirect"))                     # the fit is falconer.rdr.fit: direct and non-direct totals
 
 # The same RDR fit on imputed parents, as a real-data analysis runs it (probands the imputation
-# knows too little about are left out, and counted in the result):
+# knows too little about are left out, and counted in the result). "falconer:best" uses
+# PC-specific allele frequencies by default; "falconer:best:mean=pop" is the pooled opt-out:
 imputed = cohort.impute_parental("falconer:best")
 rdr_imp = psg.estimators.greml(cohort, "y", components="rdr", imputed=imputed)
 print(rdr_imp.messages[0], rdr_imp.diagnostics["rdr"]["n_excluded"])
