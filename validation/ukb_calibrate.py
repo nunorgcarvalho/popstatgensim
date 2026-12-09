@@ -127,12 +127,8 @@ def run_point_v3(a):
     design = ukb_like_design(3)
     if a.start:
         design = design.replace(**json.loads(a.start))
-    places = design.places
     targets = {**UKB_TARGETS, **UKB_GEO_TARGETS}
     seeds = tuple(range(1, a.nseeds + 1))
-
-    def extra(sc, fs):
-        return geography_stats(sc.cohort, fs, places)
 
     fs = family_structure(sample_cohort(pop, design, seed=999).cohort)
     st = cohort_stats(fs)
@@ -148,8 +144,8 @@ def run_point_v3(a):
             if name == "MZ":
                 num += fs.pairs["MZ"] * 1e4
                 den += fs.n
-            else:
-                num += geography_stats(sc.cohort, fs, places)[name] * fs.n
+            else:   # the design's own places: their later moves change with the knob
+                num += geography_stats(sc.cohort, fs, d.places)[name] * fs.n
                 den += fs.n
         return num / den
 
@@ -198,7 +194,7 @@ def run_point_v3(a):
         sc = sample_cohort(pop, res.design, seed=5000 + k)
         fs = family_structure(sc.cohort)
         s = cohort_stats(fs)
-        s.update(geography_stats(sc.cohort, fs, places, seed=k))
+        s.update(geography_stats(sc.cohort, fs, res.design.places, seed=k))
         s["yield"] = s["n"] / n_gen
         yb = np.floor(np.asarray(ind.attrs["birth_year"])[sc.cohort.idx])
         s["birth_year_deciles"] = np.percentile(yb, np.arange(10, 100, 10)).tolist()

@@ -239,12 +239,12 @@ class UKBLikeDesign(Spec):
     at: Literal["home", "birth"] = "home"
     move: float = 0.22
     move_scale: float = 80.0
-    fraction: float = 0.03
+    fraction: float = 0.0437
     family_sd: float = 0.0
-    enrich_siblings: float = 0.0054
-    enrich_parent_offspring: float = 0.016
+    enrich_siblings: float = 0.0
+    enrich_parent_offspring: float = 0.0088
     enrich_twins: float = 0.1
-    enrich_mates: float = 0.29
+    enrich_mates: float = 0.293
     center_shares: dict[str, float] | None = None    # default UKB_CENTER_PARTICIPANTS shares
     year_quantiles: tuple[float, ...] | None = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
                                                 1960, 1964, 1971)
@@ -282,7 +282,7 @@ class UKBLikeDesign(Spec):
         """This design in the stage language (see the class notes)."""
         names = list(self.centers)
         terms = []
-        if self.center_shares is not None:
+        if self.center_shares:   # {}: participants per center follow the population reached
             terms.append(Match(on="center", table={str(names.index(k)): float(v)
                                                    for k, v in self.center_shares.items()}))
         if self.year_quantiles is not None:
