@@ -68,8 +68,9 @@ Grammar, as implemented
 - Everything after a top-level ``\\quad`` or ``\\qquad`` is a qualifier (``\\qquad (i \\neq j)``,
   ``\\qquad \\text{for all } t``): it is returned as text, not parsed, and the caller decides
   what it means. ``\\text`` anywhere else, elisions (``\\cdots``), set notation (``\\in``,
-  except in a sum over every literal of an index type, ``\\sum_{u \\in \\{m,p\\}}``), a top-level ``\\perp`` (``A \\perp B``, an independence statement), transposes and matrices are
-  errors that say so. A ``\\perp`` inside a superscript (``x^{\\perp(u)}_{ik}``, ``g^\\perp_i``) is
+  except in a sum over every literal of an index type, ``\\sum_{u \\in \\{m,p\\}}``), a
+  top-level ``\\perp`` (``A \\perp B``, an independence statement), transposes and matrices
+  are errors that say so. A ``\\perp`` inside a superscript (``x^{\\perp(u)}_{ik}``, ``g^\\perp_i``) is
   part of the symbol's name, never an independence operator or a power: the symbol must be
   declared in the table, else it is ``undeclared-symbol``.
 
