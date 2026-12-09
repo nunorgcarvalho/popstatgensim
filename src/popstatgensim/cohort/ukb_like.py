@@ -32,8 +32,12 @@ family size of the mothers' cohorts and multi-partner fertility at 0.25 times th
 cohort's, fitted to UK Biobank's second-degree pairs), and
 recruits with age-specific participation (UK Biobank's birth-year deciles) under the
 ``"ukb_like_families_v2"`` design. ``version=1`` (`UKB_LIKE`, the recipe described above) stays
-available and unchanged. A version 3, on the ascertainment framework, is planned. See
-``docs/architecture/ukb_like_cohort.md``.
+available and unchanged. ``version=3`` (`UKB_LIKE_V3`) adds identical and fraternal twins
+(`mating.Twins`), puts the population on a map of Britain's extent where adults settle near
+their birthplace (`population.Dispersal`, fitted to UK Biobank's parent-offspring birthplace
+distances), and recruits by distance to UK Biobank's 22 assessment centers (`UKBLikeDesign`,
+on the stage language of `cohort.ascertainment`), so relatives are recruited at the same
+center about as often as in UK Biobank. See ``docs/architecture/ukb_like_cohort.md``.
 """
 
 from __future__ import annotations

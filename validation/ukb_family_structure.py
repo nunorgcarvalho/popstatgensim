@@ -2,7 +2,8 @@
 
 Each replicate builds a population with `cohort.ukb_like_population` (its own seed), recruits
 a cohort with the recipe's design (version 2, ``"ukb_like_families_v2"``, by default;
-``--version 1``: ``"ukb_like_families"``) and tabulates it with
+``--version 1``: ``"ukb_like_families"``; ``--version 3``: `UKBLikeDesign`, with the geography
+statistics of `calibration.geography_stats` against `UKB_GEO_TARGETS`) and tabulates it with
 `cohort.family_structure.family_structure` (KING classes from exact IBD). The table gives UK
 Biobank's counts (`UKB_FAMILY_COUNTS`, aggregates) and the simulated ones per 10,000
 participants (replicates pooled, with the replicate SD) and scaled to UK Biobank's 487,661.
@@ -72,7 +73,8 @@ def main():
 
     import popstatgensim as psg
     from popstatgensim.cohort import ukb_like_cohort
-    from popstatgensim.cohort.calibration import UKB_FACTS, population_stats
+    from popstatgensim.cohort.calibration import (UKB_FACTS, UKB_GEO_TARGETS, geography_stats,
+                                                  population_stats, target_table)
     from popstatgensim.cohort.family_structure import (UKB_FAMILY_COUNTS, compare_table,
                                                        family_structure)
 
@@ -88,6 +90,16 @@ def main():
         rec["population"] = population_stats(sc.cohort.pop)
         yb = np.floor(sc.cohort.attr("birth_year"))
         rec["birth_year_deciles"] = np.percentile(yb, np.arange(10, 100, 10)).tolist()
+        if a.version == 3:
+            from popstatgensim.cohort.ukb_like import ukb_like_design
+            rec["geography"] = geography_stats(sc.cohort, fs, ukb_like_design(3).places)
+            co = np.asarray(sc.cohort.pop.individuals.attrs["co_twin"])
+            ywin = np.floor(np.asarray(sc.cohort.pop.individuals.attrs["birth_year"]))
+            win = (ywin >= 1937) & (ywin <= 1970)
+            rec["population"]["twin_share"] = float(np.mean(co[win] >= 0))
+            rec["cohort_twin_share"] = float(np.mean(co[sc.cohort.idx] >= 0))
+            rec["female_share"] = float(np.mean(np.asarray(sc.cohort.pop.individuals.sex)
+                                                [sc.cohort.idx] == 0))
         if not a.no_distant:
             rec["closest_relative"] = closest_relative_shares(sc.cohort.pop, sc.cohort.idx)
         counts.append(fs.as_counts())
@@ -114,6 +126,21 @@ def main():
               f"{np.mean([p['parents_mpf'] for p in ps]):.3f} |",
               f"| cohort birth-year deciles | {UKB_FACTS['birth_year_deciles'][1:-1]} | "
               f"{tuple(int(round(x)) for x in dec)} |"]
+    if a.version == 3:
+        geo = [rec["geography"] for rec in reps]
+        names = [k for k in UKB_GEO_TARGETS if not k.startswith("center_share")]
+        lines += ["", "Geography (shares; per replicate mean +- SD):", "",
+                  target_table(geo, UKB_GEO_TARGETS, names), "",
+                  target_table(geo, UKB_GEO_TARGETS,
+                               [k for k in UKB_GEO_TARGETS if k.startswith("center_share")]), "",
+                  "| related share by center | simulated (mean) |", "|---|---|"]
+        for k in sorted({k for g in geo for k in g if k.startswith("related_share_")}):
+            lines.append(f"| {k[14:]} | {np.mean([g[k] for g in geo if k in g]):.2f} |")
+        lines += ["", "| twins | UKB | simulated |", "|---|---|---|",
+                  f"| share of participants who are twins | "
+                  f"{UKB_FACTS['multiple_birth_share']:.4f} (any multiple birth) | "
+                  f"{np.mean([r['cohort_twin_share'] for r in reps]):.4f} |",
+                  f"| female share | 0.544 | {np.mean([r['female_share'] for r in reps]):.3f} |"]
     md = "\n".join(lines)
     print(md)
     with open(os.path.join(a.out, "ukb_family_structure.md"), "w") as f:

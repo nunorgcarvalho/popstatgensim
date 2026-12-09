@@ -13,6 +13,12 @@ from UK Biobank's aggregate KING counts (`family_structure.UKB_FAMILY_COUNTS`). 
 population facts from UK Biobank's public showcase summaries, used as checks: participants'
 reported full siblings (Data-Fields 1873 and 1883, including deceased and twin siblings), the
 share who are part of a multiple birth (Field 1777) and the birth-year deciles (Field 34).
+
+For version 3, `geography_stats` computes statistics of where a cohort's relatives are recruited
+and were born (the share of related pairs at the same assessment center by relationship,
+birthplace distances, participants per center, relatives per participant), and
+`UKB_GEO_TARGETS` holds UK Biobank's values of them; ``calibrate_design(extra_stats=...)`` lets a
+knob target one of them.
 """
 
 from __future__ import annotations
