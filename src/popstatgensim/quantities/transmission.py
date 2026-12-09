@@ -14,11 +14,11 @@ Conventions (psgw, section 1.3 of the writeup)
   = (T - 1/2)(x^{(m)}_{u(i),k} - x^{(p)}_{u(i),k})``; ``x^perp = x^{perp(m)} + x^{perp(p)}``.
 - **Untransmitted allele** ``x^{untr(u)}_{ik} = x_{u(i),k} - x^{(u)}_{ik}``: the allele of
   parent ``u(i)`` that was not passed on to ``i``.
-- **Baseline** ``t_B`` (``baseline=``): two alleles are IBD when they copy the same allele of
-  generation ``t_B`` (they *recently coalesce*, writeup section 1.3). ``baseline=0`` (the
+- **Baseline** ``t_F`` (``baseline=``): two alleles are IBD when they copy the same allele of
+  generation ``t_F`` (they *recently coalesce*, writeup section 1.3). ``baseline=0`` (the
   default) is IBD since the founders, which is what the genome layer's mosaics give; a larger
   baseline is found by following the transmission records back to that generation. An allele of
-  an individual in generation ``<= t_B`` is its own baseline allele.
+  an individual in generation ``<= t_F`` is its own baseline allele.
 - **Kinship** ``Theta^{(uv)}_{ijk} = IBD(x^{(u)}_{ik}, x^{(v)}_{jk})`` per site; the **site
   average** ``Theta_ij = (1/4M) sum_k sum_{u,v} Theta^{(uv)}_{ijk}`` averages over *variants*,
   not over centimorgans: it differs from ``MosaicStore.ibd_sharing(...).kinship``, which is
@@ -48,7 +48,7 @@ The writeup defines ``E[IBD(x^{(u)}_{ik}, x^{(v)}_{jk})] = 1/(2 N_e)`` for ``i !
 1.3). The estimator is ``N_e = 1 / (2 P)`` where ``P`` is the realized IBD probability between a
 random allele of one and a random allele of another member of a single generation: the mean of
 ``Theta^{(uv)}_{ijk}`` over **all** ordered pairs of distinct members of the cohort, the four side
-pairs and ``n_sites`` random sites, with the baseline ``t_B`` the parents' generation by default
+pairs and ``n_sites`` random sites, with the baseline ``t_F`` the parents' generation by default
 (``baseline=`` overrides it; a deeper baseline accumulates more than one generation of
 coalescence, so ``P`` grows and ``N_e`` falls, as the definition says it must). All pairs are
 counted at once from the baseline-allele labels: at a site, an allele is IBD with every other
@@ -59,10 +59,10 @@ pairs with two offspring each). Its standard error is the delta method on that o
 a U-statistic over the members: ``2 sd(r_i) / sqrt(n)``, with ``r_i`` member ``i``'s mean IBD
 probability with the others (``se_method = analytic``).
 
-Which ``N_e`` a claim needs: the writeup's IBD is since its baseline ``t_B`` (the founders in a
+Which ``N_e`` a claim needs: the writeup's IBD is since its baseline ``t_F`` (the founders in a
 simulation, ``baseline=0``), and its ``E[f_i] = 1/(2 N_e)`` (Random-mates-unrelated) reads ``N_e``
 in the *parents'* generation of ``i``. The default (one generation of coalescence) is the
-classical drift ``N_e``; it equals the writeup's only when ``t_B`` is the generation before the
+classical drift ``N_e``; it equals the writeup's only when ``t_F`` is the generation before the
 one measured. ``n_pairs=<int>`` samples that many random ordered pairs instead (the estimator
 before all pairs were counted); at a large census size few sampled pairs are related, and the
 estimate is then very noisy or infinite.

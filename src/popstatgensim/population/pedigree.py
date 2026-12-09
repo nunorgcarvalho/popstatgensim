@@ -75,7 +75,7 @@ of pairs (:meth:`Pedigree.kinship`) or as a sparse matrix for a set of individua
 (:meth:`Pedigree.kinship_matrix`), relative to a base generation whose members are treated as
 unrelated and non-inbred.
 
-A base generation (``base_generation``, the writeup's ``t_B``) is absolute, an integer
+A base generation (``base_generation``, the writeup's ``t_F``) is absolute, an integer
 generation, or relative to the latest generation of the pedigree: ``"latest"`` or
 ``"latest-k"``, ``k`` generations above the youngest (``"latest-3"`` makes the
 great-grandparents of the youngest generation the founders, whatever the pedigree's depth).
