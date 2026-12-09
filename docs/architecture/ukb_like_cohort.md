@@ -370,9 +370,9 @@ relatives depend on:
   `Dispersal` kernel). Children are born where their parents live. Cells of 10 km (kernel
   0.667 / 23.8 km / 0.174) held only a few hundred people per generation at the fitted
   population size: the mean inbreeding of the last three generations was 3.5e-3 against 1.1e-3
-  with 20 km cells, and the full siblings per person 2.40 against 2.34 (the number of adults
-  per cell varies with migration while each cell's births are fixed, which spreads family
-  sizes). `Population.positions`
+  with 20 km cells. Each cell has a fixed number of births per generation (see "Births per
+  cell" below for the alternatives tried).
+  `Population.positions`
   gives each person's birth and home position; the home cell is the attribute `home_deme`.
 * **Recruitment by center** (`UKBLikeDesign`, compiled to the stage language): the design's
   places are the 22 centers (`UKB_CENTERS`); each person's `center` is the nearest one to where
@@ -528,10 +528,9 @@ middle), because the map's density is uniform. Cost: about 2.4 minutes per repli
 ### What is still off, and why
 
 * **Full siblings 1.14-1.18x** with no sibling referral at all (`enrich_siblings` at 0). The
-  population has 2.37 full siblings per person born 1937-1970 (version 2: 2.29; UK Biobank
-  participants report 2.23): each cell's births per generation are fixed while its adults vary
-  with migration, which spreads family sizes. A per-cell birth count that follows the adults
-  would remove this.
+  population has 2.37-2.40 full siblings per person born 1937-1970 (version 2: 2.29; UK
+  Biobank participants report 2.23), but that is not what makes the excess: it comes from
+  recruitment by geography (see "Births per cell" below).
 * **Siblings are born at one place** (every FS pair in the same cell; UK Biobank: 14% born more
   than 20 km apart), because families do not move between births. Second- and third-degree
   relatives born over 100 km apart are too few (0.07 and 0.16 against 0.13 and 0.22): one
@@ -552,6 +551,74 @@ middle), because the map's density is uniform. Cost: about 2.4 minutes per repli
 * **Distant relatives** (Nait Saada et al.'s curve) are far too many, as in version 2 (above).
 * **Not built:** cross-center pairs between neighboring centers (UK Biobank: Manchester-Bury,
   Glasgow-Edinburgh, ...) are not tabulated.
+
+### Births per cell, and where the full-sibling excess comes from
+
+The excess of full siblings was first put down to fixed births per cell (D-0113: make version 3
+the default once births follow the adults and the refit holds). `Structure` now takes
+`births`: `"fixed"` (the default, and version 3's), `"adults"` (the generation's births split
+over the cells in proportion to the adults living there) and `"unions"` (adults pair within
+their cell, those left single there pair among themselves across the map, and the generation's
+births are allocated over all unions at once, as in one population). Population statistics
+(400,000 per generation, seeds 21 and 22; full siblings per person born 1937-1970):
+
+| population | full siblings | of 5+ |
+|---|---|---|
+| version 2 | 2.28 | 0.20 |
+| version 2 at multi-partner scale 0.1 | 2.31 | 0.21 |
+| version 3, births fixed | 2.39-2.41 | 0.22 |
+| version 3, births follow the adults | 2.39-2.40 | 0.22 |
+| version 3, one cell | 2.32 | |
+| version 3, births by the unions | 2.32 | 0.21 |
+
+Births following the adults change nothing: migration in and out of a cell balances. The
+cause is chance imbalance of the sexes in cells of about 700 adults: about 3% of adults find no
+partner in their cell (childless adults 20.8% against 19.6% in one cell), and the fixed births
+crowd into the unions that form (children per union with children 2.49 against 2.44, variance
+2.27 against 2.14). `"unions"` removes this.
+
+Refitted with `validation/ukb_calibrate.py --version 3 --births ...` (as the fit above: 800,000
+per generation, seed 11, multi-partner scale 0.1, two rounds; about 1 hour 5 minutes and 7.3
+GB each), the cohort's full siblings did not come down (verification, KING classes, three
+cohorts of 14,000-16,000, ratio to UK Biobank):
+
+| quantity | v3 (fixed) | births follow the adults | births by the unions |
+|---|---|---|---|
+| PO pairs | 0.97 | 0.95 | 1.05 |
+| FS pairs | 1.14 | 1.16 | 1.23 |
+| deg2 pairs | 1.08 | 1.15 | 1.10 |
+| deg3 pairs | 1.01 | 0.99 | 1.04 |
+| two-parent ratio | 1.43 | 1.02 | 0.92 |
+| FS groups | 1.12 | 1.12 | 1.20 |
+| related individuals | 1.07 | 1.06 | 1.11 |
+| same center PO / FS / deg2 / deg3 | 0.87 / 0.72 / 0.67 / 0.52 | 0.83 / 0.72 / 0.64 / 0.51 | 0.84 / 0.70 / 0.61 / 0.51 |
+
+(UK Biobank: 0.84 / 0.69 / 0.64 / 0.50.) The fitted knobs with births by the unions were
+`fraction` 0.0484, `enrich_siblings` 0, `enrich_parent_offspring` 0.0091, `enrich_mates`
+0.323, `move` 0.203, `enrich_twins` 0.040 (yield 0.020).
+
+On the population fitted with births by the unions, the fitted design's variants (three
+cohorts each, KING classes, ratio to UK Biobank):
+
+| design | FS | PO | deg2 | deg3 | deg2+3 | FS / (deg2+3) |
+|---|---|---|---|---|---|---|
+| fitted | 1.20 | 1.11 | 1.14 | 1.05 | 1.06 | 1.13 |
+| no per-center match (`center_shares={}`) | 0.98 | 1.02 | 0.97 | 0.91 | 0.92 | 1.07 |
+| later move 0.5 (fitted 0.20) | 0.92 | 0.84 | 0.90 | 0.83 | 0.84 | 1.09 |
+| no later move | 1.48 | 1.32 | 1.34 | 1.22 | 1.23 | 1.20 |
+| everyone reached, no per-center match | 1.62 | 1.24 | 1.81 | 1.93 | 1.91 | 0.85 |
+
+Recruited at one rate from the whole map, the cohort has fewer full siblings relative to
+distant relatives than UK Biobank (0.85): the population has no excess of full siblings. The
+excess comes from recruitment by geography. Full siblings live in one cell (all are born in the
+same cell; UK Biobank's 14% born more than 20 km apart) and are reached and recruited together,
+more so where the per-center rates are high, and the later move that separates them is fitted
+to the parent-offspring pairs, not to the siblings. So version 3 stays opt-in, with births fixed
+(D-0113: the refit did not hold). The levers left are the per-center match (dropping it gives
+FS / (deg2+3) 1.07, but participants per center then follow the population reached), and
+moves of whole families between births or of siblings apart in adulthood (siblings born apart).
+A population-weighted map density (instead of a uniform map) was not tried: it needs a
+population grid of Britain, which the package does not have.
 
 ### Cost of the stage engine at this scale
 

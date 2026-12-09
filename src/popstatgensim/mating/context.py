@@ -56,7 +56,7 @@ class MatingContext:
 
     def __init__(self, *, individuals, sex, mating_deme, sizes, generation: int, streams: Streams,
                  values=None, pedigree=None, table=None, unions=None, birth_deme=None,
-                 sources=None) -> None:
+                 sources=None, births: str = "fixed") -> None:
         self.individuals = np.ascontiguousarray(individuals, dtype=np.int64)
         n = self.individuals.size
         self.sex = np.ascontiguousarray(sex, dtype=np.int8)
@@ -80,6 +80,7 @@ class MatingContext:
         self._unions = unions
         self.birth_deme = None if birth_deme is None else np.asarray(birth_deme, dtype=np.int32)
         self.sources = {} if sources is None else dict(sources)
+        self.births = str(births)
         for name in self.sources:
             if not isinstance(name, str) or not name or "." in name:
                 raise ValueError(f"source names must be non-empty strings without '.', got {name!r}")
@@ -93,7 +94,8 @@ class MatingContext:
         The adults are generation ``parents_generation`` (default: the latest). With a
         ``structure``, each adult's mating deme is drawn from its birth deme's migration row
         with the stream ``("migration", g)``, ``g`` the offspring generation, and the deme sizes
-        come from the structure. Without one, the population is one deme and keeps its size.
+        come from the structure (`Structure.births_for`: fixed, or following the adults mating in
+        each deme; under ``births="unions"`` only their total, which `Mating.pair` allocates). Without one, the population is one deme and keeps its size.
 
         ``birth_deme`` (one entry per adult) overrides the table's ``deme`` column as the birth
         deme the structure sees: the population passes the adults' demes renumbered onto a new
@@ -112,6 +114,7 @@ class MatingContext:
                                  f"({idx.size})")
             if birth.size and birth.min() < 0:
                 raise ValueError("birth_deme must be >= 0")
+        births = "fixed"
         if structure is None:
             mating, sizes = np.zeros(idx.size, np.int32), np.array([idx.size])
         else:
@@ -119,10 +122,12 @@ class MatingContext:
                 raise ValueError(f"adults were born in deme {int(birth.max())}, but the structure "
                                  f"has only {structure.n_demes} demes")
             mating = structure.migrate(birth, streams.get("migration", g))
-            sizes = np.asarray(structure.sizes)
+            sizes = structure.births_for(mating)
+            births = structure.births
         return cls(individuals=idx, sex=individuals.sex[rows], mating_deme=mating, sizes=sizes,
                    generation=g, streams=streams, values=values, pedigree=pedigree,
-                   table=individuals, unions=unions, birth_deme=birth, sources=sources)
+                   table=individuals, unions=unions, birth_deme=birth, sources=sources,
+                   births=births)
 
     @property
     def n(self) -> int:

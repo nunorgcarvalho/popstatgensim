@@ -141,3 +141,64 @@ def test_places_later_moves_are_fixed_per_person_and_spread_people():
     assert Places.from_dict(pl.to_dict()) == pl
     with pytest.raises(Exception):
         Places(points=pts, move=0.3)
+
+
+def test_births_follow_adults_split_exactly_and_round_trip():
+    S = Structure.map(
+        10, 8, 6000.0, 10.0, Dispersal(stay=0.5, scale=8.0, long=0.1), births="adults")
+    assert S.to_dict()["births"] == "adults" and Structure.from_dict(S.to_dict()) == S
+    assert "births" not in _map().to_dict()           # the default keeps the dict it had
+    with pytest.raises(Exception):
+        Structure(sizes=(5, 5), births="other")
+    mating = np.repeat([0, 1, 2], [10, 20, 0])
+    mating = np.concatenate([mating, np.full(30, 5)])
+    b = S.births_for(mating)
+    assert b.sum() == S.n and b[2] == 0 and b[3] == 0
+    np.testing.assert_allclose(b[[0, 1, 5]], S.n * np.array([10, 20, 30]) / 60, atol=1)
+    np.testing.assert_array_equal(_map().births_for(mating), _map().sizes)
+
+
+def test_population_births_follow_adults():
+    S = Structure.map(10, 8, 6000.0, 10.0, Dispersal(stay=0.5, scale=8.0, long=0.1),
+                      births="adults")
+    pop = _pop(S)
+    ind = pop.individuals
+    home = np.asarray(ind.attrs["home_deme"])
+    for g in (1, 2, 3):
+        kids, par = ind.generation_slice(g), ind.generation_slice(g - 1)
+        assert kids.stop - kids.start == S.n            # the population size is kept
+        born = np.bincount(np.asarray(ind.deme)[kids], minlength=S.n_demes)
+        adults = np.bincount(home[par], minlength=S.n_demes)
+        np.testing.assert_allclose(born, S.n * adults / adults.sum(), atol=1.0)
+
+
+
+def test_births_drawn_by_unions_pool_singles_and_keep_the_size():
+    from popstatgensim.cohort.ukb_like import ukb_like_birth_years, ukb_like_mating
+
+    S = Structure.map(10, 8, 6000.0, 10.0, Dispersal(stay=0.5, scale=8.0, long=0.1),
+                      births="unions")
+    assert Structure.from_dict(S.to_dict()) == S
+    np.testing.assert_array_equal(S.births_for(np.zeros(10, int)), S.sizes)
+    D = S.n_demes
+    pop = psg.Population(genome=psg.GenomeMap.human_like(100),
+                         founders=psg.founders.Independent(n=S.n), structure=S,
+                         deme_map=np.full((1, D), 1.0 / D), seed=2,
+                         mating=ukb_like_mating(version=3),
+                         birth_years=ukb_like_birth_years(3))
+    pop.run(3)
+    ind = pop.individuals
+    assert (np.asarray(ind.generation_sizes) == S.n).all()
+    home = np.asarray(ind.attrs["home_deme"])
+    last = ind.generation_slice(-1)
+    mo = np.asarray(ind.mother)[last.start:last.stop]
+    # a child is born where its mother mated
+    np.testing.assert_array_equal(np.asarray(ind.deme)[last.start:last.stop], home[mo])
+    # deme births vary with the unions formed there (not fixed sizes)
+    born = np.bincount(np.asarray(ind.deme)[last.start:last.stop], minlength=D)
+    assert born.std() > 0
+    # nearly every adult of the parents' generation is in a union, as in one population
+    par = ind.generation_slice(-2)
+    fa = np.asarray(ind.father)[last.start:last.stop]
+    in_union = np.isin(np.arange(par.start, par.stop), np.concatenate([mo, fa]))
+    assert in_union.mean() > 0.7

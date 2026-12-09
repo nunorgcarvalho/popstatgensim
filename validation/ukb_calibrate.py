@@ -112,11 +112,17 @@ def run_point_v3(a):
     def log(m):
         print(f"[{time.time() - t0:7.0f}s] {m}", flush=True)
 
-    from popstatgensim.cohort.ukb_like import ukb_like_mating
+    from popstatgensim.cohort.ukb_like import ukb_like_mating, ukb_like_structure
 
-    pop = ukb_like_population(a.n_gen * UKB_LIKE_V3["yield"],
-                              genome=psg.GenomeMap.human_like(a.sites), seed=a.seed, version=3,
-                              mating=ukb_like_mating(version=3, mpf_scale=a.mpf_scale))
+    n_cohort = a.n_gen * UKB_LIKE_V3["yield"]
+    extra = {}
+    if a.births is not None:    # births per cell (default: the recipe's; `Structure.births`)
+        n = int(np.ceil(n_cohort / UKB_LIKE_V3["yield"]))
+        S = ukb_like_structure(n + n % 2, 3, births=a.births)
+        extra = {"structure": S, "deme_map": np.full((1, S.n_demes), 1.0 / S.n_demes)}
+    pop = ukb_like_population(n_cohort, genome=psg.GenomeMap.human_like(a.sites), seed=a.seed,
+                              version=3, mating=ukb_like_mating(version=3, mpf_scale=a.mpf_scale),
+                              **extra)
     log(f"built version 3: {pop}")
     ps = population_stats(pop)
     ind = pop.individuals
@@ -214,7 +220,8 @@ def run_point_v3(a):
     os.makedirs(a.out, exist_ok=True)
     out = {"label": "v3", "args": vars(a), "population": ps, "king_ratio_deg23": kratio,
            "x": res.x, "rounds": res.history, "verify": finals, "seconds": time.time() - t0}
-    with open(os.path.join(a.out, f"calib_v3_mpf{a.mpf_scale:g}_seed{a.seed}.json"), "w") as f:
+    with open(os.path.join(a.out, f"calib_v3_mpf{a.mpf_scale:g}_seed{a.seed}"
+                           f"{'_' + a.births if a.births else ''}.json"), "w") as f:
         json.dump(out, f, indent=1, default=str)
 
 
@@ -250,6 +257,10 @@ def main():
     ap.add_argument("--family-sd", action="store_true",
                     help="version 3: also fit the shared effect by nuclear family and center to the same-center share of full siblings")
     ap.add_argument("--mpf-scale", type=float, default=0.25)
+    ap.add_argument("--births", choices=["fixed", "adults", "unions"], default=None,
+                    help="version 3: births per map cell fixed, following the adults, or "
+                         "drawn by the unions "
+                         "(default: the recipe's)")
     ap.add_argument("--partners", choices=["ukb_parents", "uk_1970"], default="ukb_parents")
     ap.add_argument("--flat-years", action="store_true", help="no age-specific participation")
     ap.add_argument("--n-gen", type=int, default=400_000, help="individuals per generation")

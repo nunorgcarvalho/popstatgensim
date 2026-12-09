@@ -75,6 +75,15 @@ class Mating(Spec):
     (``diagnostics["pooled"]["no_admissible_pair"]``). Unions of a pooled group have
     ``union_deme = -1``. Pooling is reported in ``diagnostics["pooled"]`` and logged as a warning. A deme of size 0 produces no
     offspring; its adults still pair, and their unions are childless.
+
+    **Births drawn by the unions** (a structure with ``births="unions"``, read from
+    ``ctx.births``). The demes have no quotas: adults pair within their mating deme, those left
+    without a partner there (including every adult of a deme that lacks a sex or an admissible
+    pair) pair among themselves in one group (stream ``("mating", g, D)``; ``union_deme = -1``),
+    and the generation's ``sum(sizes)`` offspring are allocated over all unions at once (stream
+    ``("mating", g, D + 1)``), so the children per union follow ``offspring`` as in one
+    population. A child is born in its union's deme (for a union of the singles' group, the
+    mother's mating deme). ``diagnostics["pooled"]`` has ``scope="singles"``.
     """
 
     assortment: Assortment | None = None
@@ -142,6 +151,9 @@ class Mating(Spec):
         D = ctx.n_demes
         g = ctx.generation
 
+        # births="unions": pair within demes, then allocate the generation's offspring over all
+        # unions at once (`_allocate_jointly`), so each deme's births are its couples' own draws
+        joint = ctx.births == "unions"
         groups = []  # (key, members (global positions in ctx), quota, deme labels or None)
         deficient = []
         for k in range(D):
@@ -149,8 +161,8 @@ class Mating(Spec):
             sx = ctx.sex[members]
             viable = bool((sx == 0).any() and (sx == 1).any())
             if viable:
-                groups.append((k, members, int(ctx.sizes[k]), None))
-            elif ctx.sizes[k] > 0:
+                groups.append((k, members, None if joint else int(ctx.sizes[k]), None))
+            elif (members.size > 0) if joint else (ctx.sizes[k] > 0):
                 deficient.append(k)
 
         results, pooled_info, failed = [], None, []
@@ -163,7 +175,28 @@ class Mating(Spec):
                 results.append(res)
         if failed:
             deficient = sorted(deficient + failed)
-        if deficient:
+        if joint:
+            # births="unions": no quota to fill. Adults left without a partner in their deme
+            # (the sexes are unbalanced by chance in small demes, and demes may lack a sex) pair
+            # among themselves across the whole map, as if they moved to find a partner, so
+            # the share of adults in a union is that of one large population.
+            paired = np.zeros(ctx.n, bool)
+            for res in results:
+                paired[res["mother_pos"]] = True
+                paired[res["father_pos"]] = True
+            singles = np.flatnonzero(~paired)
+            sx = ctx.sex[singles]
+            res = None
+            if (sx == 0).any() and (sx == 1).any():
+                res = self._run_group(ctx, D, singles, None, np.zeros(0, np.int32), r, fidx,
+                                      midx, fert, rel_maker, q, seed_edges=None)
+            if res is not None:
+                results.append(res)
+            pooled_info = {"demes": [int(k) for k in sorted(set(deficient) | set(failed))],
+                           "scope": "singles", "no_admissible_pair": [int(k) for k in failed],
+                           "n_females": int((sx == 0).sum()), "n_males": int((sx == 1).sum()),
+                           "n_unions": 0 if res is None else int(res["mother_pos"].size)}
+        elif deficient:
             members = np.flatnonzero(np.isin(ctx.mating_deme, deficient))
             sx = ctx.sex[members]
             labels = np.repeat(np.array(deficient, np.int32), ctx.sizes[deficient])
@@ -197,7 +230,39 @@ class Mating(Spec):
             log.warning("generation %d: demes %s lack a female or a male, or an admissible pair; "
                         "their %d offspring come from a pooled group (%s)", g, deficient, labels.size,
                         "their adults" if scope == "deficient" else "the whole generation")
+        if joint:
+            if not results:
+                raise ValueError(f"generation {g - 1}: no union formed; nobody can have children")
+            self._allocate_jointly(ctx, results, fert)
         return self._assemble(ctx, results, pooled_info)
+
+    def _allocate_jointly(self, ctx, results, fert) -> None:
+        """births="unions": allocate the generation's ``sum(sizes)`` offspring over the unions of
+        every group at once (stream ``("mating", g, D + 1)``), as in one deme; each child is born
+        in its union's deme (the mother's mating deme for a union of the singles' group)."""
+        rng = ctx.streams.get("mating", ctx.generation, ctx.n_demes + 1)
+        N = int(ctx.sizes.sum())
+        mo = np.concatenate([res["mother_pos"] for res in results])
+        fa = np.concatenate([res["father_pos"] for res in results])
+        if fert is not None:
+            z, coef = fert
+            w = np.exp(coef * 0.5 * (z[mo] + z[fa]))
+        else:
+            w = np.ones(mo.size)
+        counts, info = self.offspring.allocate(N, w, rng)
+        start = 0
+        for res in results:
+            U = res["mother_pos"].size
+            c = counts[start:start + U]
+            start += U
+            union_deme = (ctx.mating_deme[res["mother_pos"]] if res["diag"]["deme"] < 0
+                          else np.full(U, res["diag"]["deme"], np.int32))
+            child_union = np.repeat(np.arange(U, dtype=np.int64), c)
+            res["counts"] = c
+            res["child_union"] = child_union
+            res["child_deme"] = union_deme[child_union].astype(np.int32)
+            res["diag"]["n_offspring"] = int(c.sum())
+            res["diag"]["offspring"] = {"mode": info["mode"], "joint": True}
 
     def _run_group(self, ctx, key, members, quota, labels, r, fidx, midx, fert, rel_maker, q,
                    seed_edges):
@@ -224,6 +289,14 @@ class Mating(Spec):
                            window=self.repair_window, relatives=relatives)
         mo_pos, fa_pos = members[pairs.female], members[pairs.male]
         U = mo_pos.size
+        if quota is None:   # births="unions": pair only; `_allocate_jointly` allocates
+            if U == 0:
+                return None
+            return {"mother_pos": mo_pos, "father_pos": fa_pos, "round": pairs.round,
+                    "union_deme": np.full(U, key if labels is None else -1, np.int32),
+                    "diag": {"deme": int(key) if labels is None else -1,
+                             "n_females": int(females.size), "n_males": int(males.size),
+                             "rounds": [s.to_dict() for s in pairs.rounds]}}
         if U == 0 and quota > 0:
             return None  # the caller pools this group's quota
         if fert is not None:
