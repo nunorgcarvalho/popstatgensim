@@ -61,7 +61,9 @@ and ``estimator.he`` on one ``rdr`` record alone fit through ``falconer.rdr.fit`
 default, ``"parental"`` or ``"proband"``) chooses the PCs as ``greml(cohort, trait,
 components="rdr", pc_set=...)`` does (`estimators._cohort`): the parental PCs come from the
 record's true parents, or from its imputation (kept by the store with the record, and imputed
-again if the record was given to the store from elsewhere).
+again if the record was given to the store from elsewhere). ``pc_fit`` (``"held_out"``, the
+default, or ``"used"``) is the PCA's fit set, as there: by default the members of the request's
+cohort that are neither in the record nor their descendants (decision D-0105).
 
 Effective sample sizes (N_eff, trio-equivalent units; `estimators._neff`). The rows of an RDR fit
 (``estimator.greml`` / ``estimator.he`` on one ``rdr`` record) carry the fit's N_eff block in
@@ -411,7 +413,8 @@ class _Used:
 
 # -- estimators --------------------------------------------------------------------------------
 
-def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth, pc_set=None):
+def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth, pc_set=None,
+                    pc_fit=None, pc_info=None):
     from ..estimators._cohort import cohort_truth, rdr_pc_set, rdr_pcs, rdr_theta_perp
 
     if trait is None:
@@ -440,7 +443,10 @@ def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth, pc_se
         imputed = used.store.imputation(used.refs[0], ctx.ids)
         theta = rdr_theta_perp(coh, imputed)
         if pcs:
-            P = rdr_pcs(coh, int(pcs), pc_set, None if pc_set == "proband" else imputed)
+            P = rdr_pcs(coh, int(pcs), pc_set, None if pc_set == "proband" else imputed,
+                        cohort=ctx.pop.cohort(idx=ctx.ids), pc_fit=pc_fit, info=pc_info)
+    elif pc_fit is not None:
+        raise ValueError("pc_fit= is used with the RDR fit on one rdr record with pcs")
     labels = [g.label for g in mats]
     if truth is None:
         truth = cohort_truth(coh, trait, tuple(dict.fromkeys(comps)), labels, used.partition)
@@ -463,12 +469,15 @@ def _fit(method, fn, y, mats, X, truth, fit_rdr, P, theta, options):
     return fn(y, mats, covariates=X, truth=truth, **options)
 
 
-def _finish(res, used: _Used, pc_set=None, **diag):
+def _finish(res, used: _Used, pc_set=None, pc_info=None, **diag):
     res.diagnostics.update(diag)
     if res.diagnostics.get("rdr_fit", {}).get("n_pcs"):
         from ..estimators._cohort import rdr_pc_set
 
-        res.diagnostics["rdr"] = {"pc_set": rdr_pc_set(pc_set, True)}
+        info = dict(pc_info or {})
+        if "message" in info:
+            res.messages.append(info.pop("message"))
+        res.diagnostics["rdr"] = {"pc_set": rdr_pc_set(pc_set, True), **info}
     res.diagnostics["records"] = used.used
     return res
 
@@ -476,34 +485,37 @@ def _finish(res, used: _Used, pc_set=None, **diag):
 @quantity("estimator.greml", needs=("values", "genotypes"), cost="heavy", rows=True,
           records=("grms",))
 def greml(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, pc_set=None,
-          **options):
+          pc_fit=None, **options):
     """REML variance components of the GRM records ``grms`` for ``trait`` (`estimators.greml`);
     other options go to it (``solver``, ``max_iter``, ...). ``pc_set`` chooses the PCs of the
-    RDR fit on one ``rdr`` record (module docstring)."""
+    RDR fit on one ``rdr`` record and ``pc_fit`` (``"held_out"``, the default, or ``"used"``) the
+    PCA's fit set (module docstring)."""
     from ..estimators import greml as fit
 
     used = _Used(ctx)
+    pc_info: dict = {}
     coh, y, mats, X, truth, fit_rdr, P, theta = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
-                                                         truth, pc_set)
+                                                         truth, pc_set, pc_fit, pc_info)
     if used.partition is not None:
         options.setdefault("snp_counts", "n_sites")
     res = _fit("reml", fit, y, mats, X, truth, fit_rdr, P, theta, options)
-    return _finish(res, used, pc_set, trait=trait, n_cohort=int(coh.n))
+    return _finish(res, used, pc_set, pc_info, trait=trait, n_cohort=int(coh.n))
 
 
 @quantity("estimator.he", needs=("values", "genotypes"), cost="heavy", rows=True,
           records=("grms",))
 def he(ctx, args, *, trait=None, grms=(), covariates=None, pcs=0, truth=None, pc_set=None,
-       **options):
+       pc_fit=None, **options):
     """Haseman-Elston regression on the GRM records ``grms`` for ``trait`` (`estimators.he`);
-    ``pc_set`` as for ``estimator.greml``."""
+    ``pc_set`` and ``pc_fit`` as for ``estimator.greml``."""
     from ..estimators import he as fit
 
     used = _Used(ctx)
+    pc_info: dict = {}
     coh, y, mats, X, truth, fit_rdr, P, theta = _grm_fit_inputs(ctx, used, trait, grms, covariates, pcs,
-                                                         truth, pc_set)
+                                                         truth, pc_set, pc_fit, pc_info)
     res = _fit("he", fit, y, mats, X, truth, fit_rdr, P, theta, options)
-    return _finish(res, used, pc_set, trait=trait, n_cohort=int(coh.n))
+    return _finish(res, used, pc_set, pc_info, trait=trait, n_cohort=int(coh.n))
 
 
 def _h2_truth(ctx, trait, truth):

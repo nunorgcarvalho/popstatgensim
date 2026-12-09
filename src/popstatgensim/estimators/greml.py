@@ -125,6 +125,7 @@ def greml(
     imputed: Any = None,
     min_theta_perp: float | None = RDR_MIN_THETA_PERP,
     pc_set: str | None = None,
+    pc_fit: Any = None,
     **options: Any,
 ) -> EstimateResult:
     """REML variance components of one or several GRMs, by :func:`falconer.greml.fit`.
@@ -181,6 +182,11 @@ def greml(
         ``"both"`` (parental PCs as ``pcs``, the probands' as ``direct_pcs``); ``"parental"`` or
         ``"proband"`` fit one set as ``pcs``. Parental PCs come from the true parents, or from
         ``imputed``'s sums.
+    pc_fit : {"held_out", "used"} or Cohort, optional
+        With ``pc_set``: the PCA's fit set, default ``"held_out"`` (decision D-0105): members of
+        the cohort that are neither used by the fit nor their descendants, the probands
+        projected; ``"used"`` fits on the probands (in-sample scores, the behavior before
+        D-0105); a `Cohort` is a reference fit set. See :mod:`popstatgensim.estimators._cohort`.
     snp_counts : sequence of float or ``"n_sites"``, optional
         Declare the GRMs a partition of the SNPs with these SNP counts (``"n_sites"``: the
         records' own counts); they go to Falconer unnormalized with the counts as weights, so
@@ -226,10 +232,12 @@ def greml(
     if is_cohort(y):
         return on_cohort(greml, y, grms, components, covariates=covariates, truth=truth,
                          n_threads=n_threads, pass_counts=True, imputed=imputed,
-                         min_theta_perp=min_theta_perp, pc_set=pc_set, **options)
-    if components is not None or imputed is not None or pc_set is not None:
-        raise TypeError("components=, imputed= and pc_set= are used with greml(cohort, trait, "
-                        "...)")
+                         min_theta_perp=min_theta_perp, pc_set=pc_set, pc_fit=pc_fit,
+                         **options)
+    if (components is not None or imputed is not None or pc_set is not None
+            or pc_fit is not None):
+        raise TypeError("components=, imputed=, pc_set= and pc_fit= are used with "
+                        "greml(cohort, trait, ...)")
     if min_theta_perp != RDR_MIN_THETA_PERP:
         raise TypeError("min_theta_perp= is used with greml(cohort, trait, components='rdr', "
                         "imputed=...)")

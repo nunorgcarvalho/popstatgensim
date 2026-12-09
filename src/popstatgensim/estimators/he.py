@@ -100,6 +100,7 @@ def he(
     imputed: Any = None,
     min_theta_perp: float | None = RDR_MIN_THETA_PERP,
     pc_set: str | None = None,
+    pc_fit: Any = None,
     engine: str = "auto",
     trace_probes: int | None = None,
     trace_seed: int = 0,
@@ -113,7 +114,8 @@ def he(
     ``components="rdr"``, ``imputed=`` (a `ParentalImputation` of the cohort) fits RDR on imputed
     parental sums, leaving out the members with ``theta_perp < min_theta_perp`` (default 0.02;
     None keeps everyone); ``components="rdr"`` alone fits through ``falconer.rdr.fit``
-    (``method="he"``), with ``pc_set`` choosing its PCs (default ``"both"``); see `greml`.
+    (``method="he"``), with ``pc_set`` choosing its PCs (default ``"both"``) and ``pc_fit`` the
+    PCA's fit set (default ``"held_out"``, without the probands); see `greml`.
     That RDR fit also runs on ``engine="randomized"`` (`estimators.rdr`): the three matrices as
     genotype operators (`Cohort.rdr_operators`), never formed, and randomized HE with
     ``trace_probes`` probes; standard errors are then ``se="auto"`` (the default: the randomized
@@ -226,7 +228,7 @@ def he(
         res = on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
                         depth=depth, diagonal=diagonal, se=se or "auto", n_blocks=n_blocks,
                         n_threads=n_threads, imputed=imputed, min_theta_perp=min_theta_perp,
-                        pc_set=pc_set, engine="randomized",
+                        pc_set=pc_set, pc_fit=pc_fit, engine="randomized",
                         trace_probes=DEFAULT_TRACE_PROBES if trace_probes is None else trace_probes,
                         trace_seed=trace_seed)
         return _record_resolution(res, resolution)
@@ -240,12 +242,13 @@ def he(
                         depth=depth, diagonal=diagonal, se=se, n_blocks=n_blocks, groups=groups,
                         n_probes=n_probes, seed=seed,
                         chunk_rows=chunk_rows, n_threads=n_threads, imputed=imputed,
-                        min_theta_perp=min_theta_perp, pc_set=pc_set)
+                        min_theta_perp=min_theta_perp, pc_set=pc_set, pc_fit=pc_fit)
         return _record_resolution(res, resolution)
     if (components is not None or pcs or depth != DEFAULT_DEPTH or imputed is not None
-            or min_theta_perp != RDR_MIN_THETA_PERP or pc_set is not None):
-        raise TypeError("components=, pcs=, depth=, imputed=, min_theta_perp= and pc_set= are "
-                        "used with he(cohort, trait, ...)")
+            or min_theta_perp != RDR_MIN_THETA_PERP or pc_set is not None
+            or pc_fit is not None):
+        raise TypeError("components=, pcs=, depth=, imputed=, min_theta_perp=, pc_set= and "
+                        "pc_fit= are used with he(cohort, trait, ...)")
     check_he_options(se, groups)
     fh = falconer("he")
     mats, labels, _ = grm_inputs(grms, names)
