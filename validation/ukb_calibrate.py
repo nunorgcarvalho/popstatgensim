@@ -14,10 +14,11 @@ Collect:        ``PYTHONPATH=src python validation/ukb_calibrate.py --collect d/
 
 **Version 3** (``--version 3``): builds the version-3 population (twins, the map with its
 dispersal kernel), records the twin shares, and fits the six knobs of `UKBLikeDesign`
-(`KNOBS_V3`: the four above, ``enrich_twins`` to the identical-twin pairs and ``move``, the
-chance of a later move, to the share of parent-offspring pairs recruited at the same center;
-``--family-sd`` also fits the shared effect by nuclear family and center to the full siblings'
-share) with `calibration.geography_stats` as extra statistics; the verification adds the
+in rounds: the four knobs above (as version 2), then ``move``, the chance of a later move, to
+the share of parent-offspring pairs recruited at the same center, then ``enrich_twins`` to the
+identical-twin pairs (a small count: more seeds and secant steps; one six-knob Newton fit with
+a single Jacobian went astray); ``--family-sd`` also fits the shared effect by nuclear family
+and center to the full siblings' share with `calibration.geography_stats` as extra statistics; the verification adds the
 geography statistics against `calibration.UKB_GEO_TARGETS`.
 """
 
@@ -33,7 +34,6 @@ import numpy as np
 
 KNOBS = {"fraction": "deg2+3", "enrich_siblings": "FS", "enrich_parent_offspring": "PO",
          "enrich_mates": "two_parent_ratio"}
-KNOBS_V3 = {**KNOBS, "enrich_twins": "MZ", "move": "same_center_PO"}
 GEO_REPORT = ["same_center_MZ", "same_center_PO", "same_center_FS", "same_center_deg2",
               "same_center_deg3", "same_center_related", "same_center_random",
               "related_per_pair", "relatives_0", "relatives_1", "relatives_2+"]
@@ -129,9 +129,7 @@ def run_point_v3(a):
         design = design.replace(**json.loads(a.start))
     places = design.places
     targets = {**UKB_TARGETS, **UKB_GEO_TARGETS}
-    knobs = dict(KNOBS_V3)
-    if a.family_sd:
-        knobs["family_sd"] = "same_center_FS"
+    seeds = tuple(range(1, a.nseeds + 1))
 
     def extra(sc, fs):
         return geography_stats(sc.cohort, fs, places)
@@ -140,10 +138,60 @@ def run_point_v3(a):
     st = cohort_stats(fs)
     kratio = st["deg2+3"] / max(st["ped_deg2"] + st["ped_deg3"], 1e-9)
     log(f"KING/pedigree deg2+3 ratio {kratio:.3f}")
-    res = calibrate_design(pop, design, knobs, targets=targets,
-                           seeds=tuple(range(1, a.nseeds + 1)), iters=a.iters,
-                           corrections={"deg2+3": kratio}, extra_stats=extra,
-                           bounds={"family_sd": (0.0, 3.0), "move": (0.0, 0.9)}, log=log)
+
+    def stat_at(d, name, sds):
+        """A statistic pooled over seeds (counts summed for MZ pairs)."""
+        num = den = 0.0
+        for sd in sds:
+            sc = sample_cohort(pop, d, seed=sd)
+            fs = family_structure(sc.cohort, classify="pedigree")
+            if name == "MZ":
+                num += fs.pairs["MZ"] * 1e4
+                den += fs.n
+            else:
+                num += geography_stats(sc.cohort, fs, places)[name] * fs.n
+                den += fs.n
+        return num / den
+
+    def fit_1d(d, knob, name, x0, x1, sds, lo=0.0, hi=1.0):
+        """Secant steps on one knob (the statistic is close to linear in it)."""
+        f0, f1 = stat_at(d.replace(**{knob: x0}), name, sds), None
+        f1 = stat_at(d.replace(**{knob: x1}), name, sds)
+        for _ in range(2):
+            if f1 == f0:
+                break
+            x2 = float(np.clip(x1 + (targets[name] - f1) * (x1 - x0) / (f1 - f0), lo, hi))
+            log(f"  {knob}: {x0:.4g}->{f0:.4g}, {x1:.4g}->{f1:.4g}; next {x2:.4g}")
+            x0, f0, x1 = x1, f1, x2
+            f1 = stat_at(d.replace(**{knob: x1}), name, sds)
+        log(f"  {knob} = {x1:.4g}: {name} {f1:.4g} (target {targets[name]:.4g})")
+        return float(f"{x1:.4g}")
+
+    # Rounds of: the four family knobs (as version 2), then the later move to the
+    # parent-offspring same-center share, then the twins' referral to the MZ pairs (a small
+    # count: more seeds, and a secant rather than a Jacobian).
+    history = []
+    for rnd in range(a.rounds):
+        res = calibrate_design(pop, design, KNOBS, targets=targets, seeds=seeds, iters=a.iters,
+                               corrections={"deg2+3": kratio}, log=log)
+        design = res.design
+        mv = fit_1d(design, "move", "same_center_PO", design.move,
+                    min(0.9, design.move * 1.5 + 0.02), seeds, hi=0.9)
+        design = design.replace(move=mv)
+        tw = fit_1d(design, "enrich_twins", "MZ", 0.0, max(design.enrich_twins, 0.2),
+                    tuple(range(1, 3 * a.nseeds + 1)))
+        design = design.replace(enrich_twins=tw)
+        if a.family_sd:
+            fsd = fit_1d(design, "family_sd", "same_center_FS", design.family_sd,
+                         design.family_sd + 0.5, seeds, hi=3.0)
+            design = design.replace(family_sd=fsd)
+        log(f"round {rnd}: {design.to_dict()}")
+        history.append({"x": res.x, "move": mv, "enrich_twins": tw,
+                        "history": [{"x": h["x"], "stats": h["stats"]} for h in res.history]})
+    res.design, res.x = design, {**res.x, "move": design.move,
+                                 "enrich_twins": design.enrich_twins,
+                                 "family_sd": design.family_sd}
+    res.history = history
     finals = []
     n_gen = ind.n / (UKB_LIKE_V3["generations"] + 1)
     for k in range(a.nverify):
@@ -166,8 +214,7 @@ def run_point_v3(a):
                              [k for k in UKB_GEO_TARGETS if k.startswith("center_share")]))
     os.makedirs(a.out, exist_ok=True)
     out = {"label": "v3", "args": vars(a), "population": ps, "king_ratio_deg23": kratio,
-           "x": res.x, "history": [{"x": h["x"], "stats": h["stats"]} for h in res.history],
-           "verify": finals, "seconds": time.time() - t0}
+           "x": res.x, "rounds": res.history, "verify": finals, "seconds": time.time() - t0}
     with open(os.path.join(a.out, f"calib_v3_seed{a.seed}.json"), "w") as f:
         json.dump(out, f, indent=1, default=str)
 
@@ -200,6 +247,7 @@ def collect(paths):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--version", type=int, choices=[2, 3], default=2)
+    ap.add_argument("--rounds", type=int, default=2, help="version 3: rounds of the fit")
     ap.add_argument("--family-sd", action="store_true",
                     help="version 3: also fit the shared effect by nuclear family and center to the same-center share of full siblings")
     ap.add_argument("--mpf-scale", type=float, default=0.25)
