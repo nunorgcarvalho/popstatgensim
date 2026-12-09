@@ -73,8 +73,8 @@ def _record_resolution(res: EstimateResult, resolution: dict | None) -> Estimate
     if resolution is not None:
         res.diagnostics["engine"] = resolution["resolved"]
         res.diagnostics["engine_resolution"] = resolution
-        res.messages.append(f"he: engine='auto' resolved to {resolution['resolved']!r}: "
-                            f"{resolution['reason']}")
+        res.messages.insert(0, f"he: engine='auto' resolved to {resolution['resolved']!r}: "
+                               f"{resolution['reason']}")
     return res
 
 
