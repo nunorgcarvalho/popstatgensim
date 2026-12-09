@@ -19,7 +19,7 @@ from popstatgensim.cohort.ukb_like import (UKB_CENTER_PARTICIPANTS, UKB_CENTERS,
 
 @pytest.fixture(scope="module")
 def pop3():
-    return ukb_like_population(150, genome=psg.GenomeMap.human_like(100), seed=5, version=3,
+    return ukb_like_population(300, genome=psg.GenomeMap.human_like(100), seed=5, version=3,
                                generations=6)
 
 

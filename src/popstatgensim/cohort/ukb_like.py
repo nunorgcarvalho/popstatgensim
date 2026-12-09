@@ -134,16 +134,20 @@ UKB_LIKE_V3: dict = {
     # 20 x 30 cells of 20 km from (200, 120) km: easting 200-600, northing 120-720 (10 km
     # cells gave demes of a few hundred people per generation and three times the inbreeding)
     "map": {"nx": 20, "ny": 30, "cell": 20.0, "origin": (200.0, 120.0)},
-    # stay in the birth cell, else move exp(-d / scale) or anywhere (long); fitted to UK
-    # Biobank's parent-offspring birthplace distances
-    "dispersal": {"stay": 0.692, "scale": 25.4, "long": 0.172},
+    # adults: stay in the birth cell, else move exp(-d / scale) or anywhere (long); with the
+    # family moves below, fitted to UK Biobank's parent-offspring birthplace distances
+    "dispersal": {"stay": 0.90, "scale": 25.4, "long": 0.03},
+    # families move between the births of their children (same kernel form; per gap between
+    # births), fitted to UK Biobank's full siblings born apart (13.7% over 20 km, 6.7% over
+    # 100 km): siblings are born, and so live, apart (D-0117)
+    "family_moves": {"stay": 0.826, "scale": 25.4, "long": 0.122},
     # births per cell fixed (`Structure.births`). "unions" gives one population's sibship sizes
     # (2.32 full siblings per person against 2.39-2.41) but did not cut the cohort's full-sibling
     # excess when refitted (docs/architecture/ukb_like_cohort.md, "Births per cell")
     "births": "fixed",
     "design": {},
     # cohort members per individual of one generation (measured with the fitted design)
-    "yield": 0.018,
+    "yield": 0.0189,
 }
 
 #: The recipes by version.
@@ -259,14 +263,14 @@ class UKBLikeDesign(Spec):
     reach_km: float = UKB_REACH_KM
     centers: dict[str, tuple[float, float]] | None = None   # default UKB_CENTERS
     at: Literal["home", "birth"] = "home"
-    move: float = 0.172
+    move: float = 0.149
     move_scale: float = 80.0
-    fraction: float = 0.0435
+    fraction: float = 0.04703
     family_sd: float = 0.0
     enrich_siblings: float = 0.0
-    enrich_parent_offspring: float = 0.0048
-    enrich_twins: float = 0.056
-    enrich_mates: float = 0.369
+    enrich_parent_offspring: float = 0.007482
+    enrich_twins: float = 0.03261
+    enrich_mates: float = 0.2803
     center_shares: dict[str, float] | None = None    # default UKB_CENTER_PARTICIPANTS shares
     year_quantiles: tuple[float, ...] | None = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
                                                 1960, 1964, 1971)
