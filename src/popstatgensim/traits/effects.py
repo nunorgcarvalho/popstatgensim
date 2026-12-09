@@ -6,7 +6,9 @@ set of one) drawn from the stream ``set.stream``:
 
 1. **Candidate sites**: ``sites`` (default all) with reference MAF ``min(p0, 1 - p0) > maf_min``.
 2. **Causal sites**: ``n_causal`` of them (a count, or a fraction of the candidates rounded and at
-   least 1; default all), uniformly without replacement, sorted. Shared by the set's members.
+   least 1; default all), uniformly without replacement, sorted. With ``polymorphic_only`` (the
+   default) only candidates carrying both alleles among the founder haplotypes count: fixed
+   sites drawn are replaced by further uniform draws (only drawn sites are counted). Shared by the set's members.
 3. **Standardized draws** ``beta`` (one column per member), unit variance and correlation matrix
    ``set.corr``: ``beta = sqrt(W) Z`` with ``Z ~ N(0, corr)`` per site and a scale ``W`` shared
    by the members at a site (``W = 1`` for ``"normal"``, ``Exp(1)`` for ``"laplace"``, the
@@ -165,6 +167,46 @@ def calibration_factor(comp: GeneticComponent, who: str, sites: np.ndarray, b0: 
     return float(np.sqrt(comp.var / denom))
 
 
+def _polymorphic(haplotypes, idx: np.ndarray) -> np.ndarray:
+    """Bool mask: the founder haplotypes carry both alleles at each site of ``idx``."""
+    f = np.asarray(haplotypes.allele_freq(idx), dtype=np.float64)
+    return (f > 0) & (f < 1)
+
+
+def _require_polymorphic(found: int, wanted: int, n_causal, who: str) -> None:
+    """Raise when no polymorphic candidate exists, or fewer than a count ``n_causal`` asks for."""
+    if found == 0:
+        raise ValueError(f"{who}: no candidate causal site is polymorphic in the founders "
+                         "(polymorphic_only=False allows fixed sites)")
+    if found < wanted and isinstance(n_causal, int):
+        raise ValueError(f"{who}: n_causal={n_causal} exceeds the {found} candidate sites "
+                         "polymorphic in the founders (polymorphic_only=False allows fixed sites)")
+
+
+def _draw_polymorphic(haplotypes, cand: np.ndarray, order: np.ndarray, rng, m: int,
+                      n_causal, who: str) -> np.ndarray:
+    """Replace the sites of ``order`` (a uniform draw of ``m`` candidates) that are fixed in the
+    founders by further uniform draws from the other candidates.
+
+    Only the sites drawn are counted (stream blocks, for lazy founders), never every candidate.
+    The result is a uniform draw without replacement from the polymorphic candidates, and equals
+    ``order`` when none is fixed. If the candidates run out, a count ``n_causal`` is an error and
+    a fraction keeps what exists.
+    """
+    keep = order[_polymorphic(haplotypes, order)]
+    if keep.size == m:
+        return order
+    rest = rng.permutation(np.setdiff1d(cand, order, assume_unique=True))
+    chunk = max(64, 2 * (m - keep.size))
+    pos = 0
+    while keep.size < m and pos < rest.size:
+        part = rest[pos:pos + chunk]
+        pos += part.size
+        keep = np.concatenate([keep, part[_polymorphic(haplotypes, part)]])
+    _require_polymorphic(keep.size, m, n_causal, who)
+    return keep[:m]
+
+
 def sample_set(cset: CorrelatedSet, comps: list[GeneticComponent], p0: np.ndarray,
                rng: np.random.Generator, haplotypes=None) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """Causal sites and per-allele effects of every member of a correlated set.
@@ -174,10 +216,20 @@ def sample_set(cset: CorrelatedSet, comps: list[GeneticComponent], p0: np.ndarra
     who = " + ".join(cset.members)
     cand = candidate_sites(p0.shape[0], p0, cset.sites, cset.maf_min)
     m = causal_count(cset.n_causal, cand.size, who)
+    # An explicit causal set (an index array ``sites`` with no ``n_causal``) is taken as given.
+    explicit = cset.sites is not None and cset.n_causal is None and cset.sites.dtype != np.bool_
+    check = haplotypes is not None and cset.polymorphic_only and not explicit
     if m == cand.size:
         sites = cand.copy()
+        if check:
+            sites = sites[_polymorphic(haplotypes, sites)]
+            _require_polymorphic(sites.size, m, cset.n_causal, who)
     else:
-        sites = np.sort(rng.choice(cand, size=m, replace=False)).astype(np.int64)
+        order = rng.choice(cand, size=m, replace=False)
+        if check:
+            order = _draw_polymorphic(haplotypes, cand, order, rng, m, cset.n_causal, who)
+        sites = np.sort(order).astype(np.int64)
+    m = sites.size
     sites.setflags(write=False)
     beta = standardized_draws(rng, m, cset.dist, cset.corr)
     out = {}

@@ -82,11 +82,13 @@ def test_the_top_lists_the_inconclusive_claim_with_its_replicates(slice_run):
     # is about 5.5): the largest of the rows' needs, the one nearest its band edge; a regression
     # value of the machinery, not a statement about the claim. 8629 -> 9609 when p0 became the
     # founder model's latent frequency (decision D-0099): effect sizes and centering moved
-    assert "needs 9609 replicates (have 8)" in line
+    # 9609 -> 257949 when causal sites were restricted to sites polymorphic in the founders (D-0102; the
+    # toy fixtures have few founders, so some sites are fixed): a different causal set, same machinery.
+    assert "needs 257949 replicates (have 8)" in line
     assert "- profile: toy" in md and "popstatgensim" in md and "rho_y: measured" in md
     assert "seeds:" in md
     html = files["index.html"]
-    assert 'class="need"' in html and "needs 9609 replicates" in html
+    assert 'class="need"' in html and "needs 257949 replicates" in html
 
 
 def test_the_report_shows_the_interval_quantile_and_the_within_run_se(slice_run):

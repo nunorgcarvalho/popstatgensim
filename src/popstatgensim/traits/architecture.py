@@ -26,7 +26,7 @@ the standardized scale. Pairwise calls build one correlation matrix per connecte
 given are 0), which must be positive semi-definite (checked when the architecture is
 realized or loaded, not at each call, so a valid matrix can be built pair by pair). Within a set:
 
-- the site selection (``n_causal``, ``sites``, ``maf_min``) is unified field by field: a member
+- the site selection (``n_causal``, ``sites``, ``maf_min``, ``polymorphic_only``) is unified field by field: a member
   that leaves a field at its default inherits the value set on another member; two members
   that set *different* values are an error. So ``Additive(var=.4, n_causal=2000)`` correlated with
   ``ParentalGenetic(var=.05)`` gives both the same 2000 sites;
@@ -140,7 +140,7 @@ class CorrelatedSet:
         ``"trait.component"`` labels in declaration order.
     corr : (k, k) float64
         Correlation of the standardized draws.
-    n_causal, sites, maf_min :
+    n_causal, sites, maf_min, polymorphic_only :
         The unified site selection.
     dist :
         The common distribution.
@@ -153,6 +153,7 @@ class CorrelatedSet:
     n_causal: object
     sites: np.ndarray | None
     maf_min: float
+    polymorphic_only: bool
     dist: object
 
     @property
@@ -292,7 +293,7 @@ def correlated_sets(traits, correlations, check_psd: bool = True) -> list[Correl
                     f"semi-definite (smallest eigenvalue {low:.3g}); pairs not given are 0:\n"
                     f"{np.array2string(corr, precision=3)}")
         selection = {}
-        for fname, unset in (("n_causal", None), ("sites", None), ("maf_min", 0.0)):
+        for fname, unset in (("n_causal", None), ("sites", None), ("maf_min", 0.0), ("polymorphic_only", True)):
             chosen, who = unset, None
             for m, c in zip(members, cs):
                 v = getattr(c, fname)
