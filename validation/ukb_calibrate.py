@@ -116,7 +116,7 @@ def run_point_v3(a):
 
     n_cohort = a.n_gen * UKB_LIKE_V3["yield"]
     extra = {}
-    if a.births is not None:    # births per cell fixed, or following the adults (the recipe's)
+    if a.births is not None:    # births per cell (default: the recipe's; `Structure.births`)
         n = int(np.ceil(n_cohort / UKB_LIKE_V3["yield"]))
         S = ukb_like_structure(n + n % 2, 3, births=a.births)
         extra = {"structure": S, "deme_map": np.full((1, S.n_demes), 1.0 / S.n_demes)}
@@ -257,8 +257,9 @@ def main():
     ap.add_argument("--family-sd", action="store_true",
                     help="version 3: also fit the shared effect by nuclear family and center to the same-center share of full siblings")
     ap.add_argument("--mpf-scale", type=float, default=0.25)
-    ap.add_argument("--births", choices=["fixed", "adults"], default=None,
-                    help="version 3: births per map cell fixed or following the adults "
+    ap.add_argument("--births", choices=["fixed", "adults", "unions"], default=None,
+                    help="version 3: births per map cell fixed, following the adults, or "
+                         "drawn by the unions "
                          "(default: the recipe's)")
     ap.add_argument("--partners", choices=["ukb_parents", "uk_1970"], default="ukb_parents")
     ap.add_argument("--flat-years", action="store_true", help="no age-specific participation")

@@ -12,7 +12,16 @@ mate in. Each generation (design section 6.2):
    ``sizes[k]`` offspring (``births="fixed"``, the default), or its share of the generation's
    ``sum(sizes)`` offspring in proportion to the adults mating there (``births="adults"``:
    `Structure.births_for`), so a deme that gains adults by migration has more children and the
-   children per adult do not vary between demes.
+   children per adult do not vary between demes; or as many as its unions draw
+   (``births="unions"``): adults pair within their mating deme, those left single there (the
+   sexes are unbalanced by chance in a small deme) pair among themselves across all demes, and
+   the generation's ``sum(sizes)`` offspring are allocated over all unions at once, as in one
+   population, each child born in its parents' deme (`Mating.pair`).
+
+   With fixed births, or births following the adults, small demes enlarge sibships: a few
+   percent of adults find no partner in their deme, and the fixed births crowd into the unions
+   that do form (on the version-3 UK Biobank-like map, cells of about 700 adults gave 2.39-2.41
+   full siblings per person against 2.32 in one population; ``"unions"`` gives 2.32).
 
 Merging, splitting and admixing populations are changes of ``sizes`` and ``migration`` between
 runs; a structure is a spec, so it can be replaced at any time.
@@ -125,11 +134,14 @@ class Structure(Spec):
     groups : dict, optional
         Group-level tables of the population (module notes): grouping -> variable -> level ->
         value.
-    births : {"fixed", "adults"}
+    births : {"fixed", "adults", "unions"}
         How many offspring each deme produces. ``"fixed"`` (default): exactly ``sizes[k]``.
         ``"adults"``: the generation's total ``sum(sizes)`` is split over the demes in
         proportion to the number of adults mating in each (`births_for`), so births follow
         the adults that migration brings or takes away, and the population size stays constant.
+        ``"unions"``: ``sum(sizes)`` is allocated over the unions of all demes at once, after
+        the adults left single in their deme pair across demes (module notes); each deme has
+        the children its unions draw.
 
     Examples
     --------
@@ -145,7 +157,7 @@ class Structure(Spec):
     names: tuple[str, ...] | None = None
     dispersal: Dispersal | None = None
     groups: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
-    births: Literal["fixed", "adults"] = "fixed"
+    births: Literal["fixed", "adults", "unions"] = "fixed"
 
     @classmethod
     def from_dict(cls, data, *, _loc=None):
@@ -186,8 +198,8 @@ class Structure(Spec):
                 raise ValueError(f"names must have {D} entries, got {len(self.names)}")
             if len(set(self.names)) != D:
                 raise ValueError("names must be unique")
-        if self.births not in ("fixed", "adults"):
-            raise ValueError(f"births must be 'fixed' or 'adults', got {self.births!r}")
+        if self.births not in ("fixed", "adults", "unions"):
+            raise ValueError(f"births must be 'fixed', 'adults' or 'unions', got {self.births!r}")
         if self.dispersal is not None:
             if self.migration is not None:
                 raise ValueError("give migration or a dispersal kernel, not both")
@@ -277,7 +289,7 @@ class Structure(Spec):
     @classmethod
     def map(cls, nx: int, ny: int, n, cell: float, dispersal: Dispersal,
             origin=(0.0, 0.0), groups=None,
-            births: Literal["fixed", "adults"] = "fixed") -> "Structure":
+            births: Literal["fixed", "adults", "unions"] = "fixed") -> "Structure":
         """Demes as the square cells of an ``nx`` by ``ny`` grid with side ``cell`` (kilometers,
         say), migration by a `Dispersal` kernel.
 
@@ -299,8 +311,9 @@ class Structure(Spec):
             Corner of the map.
         groups : dict, optional
             Group-level tables (module notes).
-        births : {"fixed", "adults"}
-            Offspring per deme fixed at the sizes, or following the adults (class notes).
+        births : {"fixed", "adults", "unions"}
+            Offspring per deme fixed at the sizes, following the adults, or drawn by the unions
+            (class notes).
         """
         nx, ny = int(nx), int(ny)
         if nx < 1 or ny < 1:
@@ -338,11 +351,12 @@ class Structure(Spec):
 
     def births_for(self, mating_deme) -> np.ndarray:
         """(D,) int64 offspring each deme produces this generation, given each adult's mating
-        deme: ``sizes`` under ``births="fixed"``; under ``births="adults"``, ``sum(sizes)``
-        split in proportion to the adults mating in each deme, rounded by largest remainder
-        (ties to the lower deme index), so the total is exact and the split deterministic."""
+        deme: ``sizes`` under ``births="fixed"`` (and ``"unions"``, where only their total is
+        used); under ``"adults"``, ``sum(sizes)`` split in proportion to the adults mating in
+        each deme, rounded by largest remainder (ties to the lower deme index), so the total
+        is exact and the split deterministic."""
         sizes = np.asarray(self.sizes, dtype=np.int64)
-        if self.births == "fixed":
+        if self.births in ("fixed", "unions"):
             return sizes
         a = np.bincount(np.asarray(mating_deme, dtype=np.int64),
                         minlength=self.n_demes).astype(np.float64)
