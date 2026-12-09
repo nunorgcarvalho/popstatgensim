@@ -67,7 +67,10 @@ Grammar, as implemented
 - Everything after a top-level ``\\quad`` or ``\\qquad`` is a qualifier (``\\qquad (i \\neq j)``,
   ``\\qquad \\text{for all } t``): it is returned as text, not parsed, and the caller decides
   what it means. ``\\text`` anywhere else, elisions (``\\cdots``), set notation (``\\in``),
-  ``\\perp``, transposes and matrices are errors that say so.
+  a top-level ``\\perp`` (``A \\perp B``, an independence statement), transposes and matrices are
+  errors that say so. A ``\\perp`` inside a superscript (``x^{\\perp(u)}_{ik}``, ``g^\\perp_i``) is
+  part of the symbol's name, never an independence operator or a power: the symbol must be
+  declared in the table, else it is ``undeclared-symbol``.
 
 Nothing here guesses: what is outside the subset raises :class:`LatexError` with a reason, so a
 side either parses to the tree its LaTeX means or is reported (and can then be given in the
@@ -876,9 +879,18 @@ class SymbolTable:
         return full
 
 
+def has_perp_script(raw: Sequence | None) -> bool:
+    """Whether a superscript contains ``\\perp`` (``^\\perp``, ``^{\\perp}``, ``^{\\perp(u)}``)."""
+    return raw is not None and "\\perp" in script_items(raw)
+
+
 def _is_exponent(raw: Sequence) -> bool:
     """A superscript is read as a power unless it is a parenthesized label (``^{(t)}``,
-    ``^{(u)}``), which in the document's notation is part of a symbol's name."""
+    ``^{(u)}``), which in the document's notation is part of a symbol's name, or contains
+    ``\\perp`` (user rule: a ``\\perp`` inside a superscript names a residual, ``x^{\\perp(u)}_{ik}``,
+    and is never a power or an independence statement)."""
+    if has_perp_script(raw):
+        return False
     items = script_items(raw)
     return not (len(items) >= 2 and items[0] == "(" and items[-1] == ")")
 

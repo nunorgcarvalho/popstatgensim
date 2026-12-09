@@ -358,3 +358,31 @@ def test_a_whole_term_template_with_a_sum_matches_inside_a_display():
     assert "Dbeta[t=t, k=k]" in to_text(tree) and "sum_over" not in to_text(tree)
     # a sum written otherwise is parsed as a sum
     assert to_text(parse_latex(r"\sum_{j} \beta_j\,D^{(t)}_{k/j}", table)).startswith("sum_over(j,")
+
+
+# -- \perp: part of a symbol inside a superscript, the independence operator at top level ------
+
+@pytest.mark.parametrize("src,text", [
+    (r"x^{\perp(u)}_{ik}", "x_perp_allele[u=u, i=i, k=k]"),
+    (r"x^{\perp}_{ik}", "x_perp[i=i, k=k]"),
+    (r"g^{\perp}_i", "g_perp[i=i]"),
+    (r"g^\perp_i", "g_perp[i=i]"),
+    (r"g^{\perp}_{i} + g_i", "g_perp[i=i] + g[i=i]"),
+])
+def test_perp_in_a_superscript_is_part_of_the_symbol(src, text):
+    assert sides(src) == [text]
+
+
+@pytest.mark.parametrize("src", [r"p_k^{\perp}", r"p_k^\perp", r"\beta_k^{\perp(u)}"])
+def test_perp_superscript_is_never_a_power(src):
+    with pytest.raises(LatexError) as err:
+        parse_latex(src, TABLE)
+    assert err.value.reason == "undeclared-symbol"      # not p_k to the power \perp
+
+
+@pytest.mark.parametrize("src", [r"g_i \perp e_i", r"x_{ik} \perp p_k", r"g^{\perp}_i \perp e_i"])
+def test_top_level_perp_is_an_independence_statement(src):
+    with pytest.raises(LatexError) as err:
+        parse_latex(src, TABLE)
+    assert err.value.reason == "unsupported"
+    assert "independence statement" in str(err.value)

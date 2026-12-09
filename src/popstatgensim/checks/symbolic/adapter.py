@@ -968,7 +968,7 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
     chains = [] if _flag(item.get("approximate")) else list(_chains(item, parse, over))
     if independent:     # the statement is the independence; its \perp LaTeX is not an equation
         chains = [(s, r) for s, r in chains
-                  if not any(p and "\\perp" in p for _, p in s)]
+                  if not any(p and "independence statement" in p for _, p in s)]
     defining = any(":=" in rels for _, rels in chains)
     if defining:            # any item whose math is lhs := rhs defines lhs (psgw, round 3)
         kind = "definition"
