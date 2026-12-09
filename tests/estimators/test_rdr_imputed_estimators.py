@@ -163,7 +163,12 @@ def test_dense_imputed_cohort_falls_back_to_the_members_used(sparse):
     with pytest.warns(UserWarning, match="in-sample"):
         res = he(sparse, "z", components="rdr", imputed=r, pcs=2)
     ref = he(sparse, "z", components="rdr", imputed=r, pcs=2, pc_fit="used")
-    assert res.params == pytest.approx(ref.params, rel=1e-10, nan_ok=True)
+    # params hold (estimate, se) tuples, which pytest.approx cannot compare: compare as arrays
+    # (threaded BLAS differs at ~1e-13; user tolerance)
+    assert res.params.keys() == ref.params.keys()
+    for k in res.params:
+        np.testing.assert_allclose(np.asarray(res.params[k], float),
+                                   np.asarray(ref.params[k], float), rtol=1e-10, atol=0)
     assert res.diagnostics["rdr"]["pc_fit"] == "used_fallback"
     assert ref.diagnostics["rdr"]["pc_fit"] == "used"
     assert any("in-sample" in m for m in res.messages)
