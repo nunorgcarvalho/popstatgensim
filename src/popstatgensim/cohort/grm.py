@@ -346,12 +346,9 @@ def _n_blocks(n_blocks: int, m: int) -> int:
 
 
 def _falconer_rdr():
-    """``falconer.rdr``, with ``falconer.he`` imported first: ``falconer.he_stream`` (which the
-    operators' products load lazily) fails on a circular import when it is loaded before
-    ``falconer.he``."""
+    """``falconer.rdr``."""
     from ..estimators._falconer import falconer
 
-    falconer("he")
     return falconer("rdr")
 
 
