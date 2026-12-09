@@ -974,18 +974,18 @@ def _in_equilibrium(study):
 
 
 @named("founders.alleles_not_ibd")
-def _alleles_not_ibd(study, t_B=0):
-    """No two founder alleles of generation ``t_B`` are IBD (box A17).
+def _alleles_not_ibd(study, t_F=0):
+    """No two founder alleles of generation ``t_F`` are IBD (box A17).
 
-    At ``t_B = 0`` (psgs's founders) this is the capability
-    ``founder_alleles_identical_by_descent``; for a later baseline it is a property of the
-    pedigree that the spec does not determine.
+    At ``t_F = 0`` (psgs's founders) this is the capability
+    ``founder_alleles_identical_by_descent``; for a later founding generation it is a property
+    of the pedigree that the spec does not determine.
     """
-    if t_B == 0:
+    if t_F == 0:
         return _eval_capability({"capability": "founder_alleles_identical_by_descent"}, study)
     return Outcome(Verdict.NOT_APPLICABLE, [_item(
-        "population.schedule", t_B, "for a baseline after the founders this is a pedigree property "
-        "(no two alleles of generation t_B share an origin), measured, not read from the spec")])
+        "population.schedule", t_F, "for a founding generation after the founders this is a "
+        "pedigree property (no two alleles of generation t_F share an origin), measured, not read from the spec")])
 
 
 @named("genome.is_unlinked")

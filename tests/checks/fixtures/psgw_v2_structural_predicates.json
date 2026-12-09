@@ -26,7 +26,7 @@
     {"capability": "mutation"}]},
   "Independent-assortment": {"named": "genome.is_unlinked"},
   "No-recent-mutation": {"capability": "mutation"},
-  "Outbred-founders": {"named": "founders.alleles_not_ibd", "args": {"t_B": 0}},
+  "Outbred-founders": {"named": "founders.alleles_not_ibd", "args": {"t_F": 0}},
   "Constant-fitness": {"phase": "all", "path": "mating.offspring.fertility", "is_null": true},
   "Random-mating": {"named": "mating.is_random", "args": {"phase": "all"}},
   "GE-joint-indep-within": {"named": "trait.env_independent_of_genetics"},
