@@ -90,7 +90,9 @@ probands (``pc_fit``):
   ``pc_cross``) to the non-direct total; ``pc_seg_*`` are reported too (the two sets are on the
   same axes). With imputed parents, use a PC-aware imputation: it keeps the imputation error
   along ancestry, which the probands' PCs would otherwise pick up, small (see ``falconer.rdr``
-  and ``falconer/fam_impute/methods/rdr.md``).
+  and ``falconer/fam_impute/methods/rdr.md``). ``impute_parental("falconer:best")`` is
+  PC-aware by default (decisions D-0111, D-0115; `cohort.impute`); ``"falconer:best:mean=pop"``
+  is the pooled opt-out.
 - ``"parental"``: ``P`` as ``pcs``, its variance (``pc_var``) to the non-direct total.
 - ``"proband"``: ``C`` as ``pcs``, its variance (``pc_var``) to the non-direct total, which also
   moves any direct effect along ancestry there.

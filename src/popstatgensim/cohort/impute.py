@@ -25,6 +25,23 @@ Built-in methods (the alpha's ``Population.impute_Gpar``):
   does not impute (no known parent, or not covered) are NaN rows, so ``error["coverage"]`` is
   below 1 and cannot flatter the method. ``"falconer:uaf_pop"`` equals ``"freq"`` on the members
   that have a known parent. The Falconer result is ``ParentalImputation.detail``.
+
+  **PC-aware by default** (decisions D-0111, D-0115). A key that runs PC-aware given a PC mean
+  (``"falconer:best"``, Falconer's default cascade, whose relatives-based members then use
+  PC-specific frequencies; ``uaf_pc``; ``<method>:mean=pc``) runs on Falconer's PC mean
+  (``mean="pc"``, ``MeanModel.pc``) unless ``falconer_options`` name a mean (``mean``, ``freq``
+  or ``pcs``). Its fit set follows the RDR fit's PCA rule (D-0105): the unrelated members that
+  are neither probands nor their descendants when at least 100 are (``"held_out"``), else
+  Falconer's default unrelated set with the probands in it (``"unrelated"``, the D-0115
+  benchmark's PC mean); with fewer than 10 unrelated members ``best`` falls back to the
+  population mean, with a warning (``"none"``). The opt-out is Falconer's:
+  ``falconer_options={"mean": "pop"}`` or the key ``"falconer:best:mean=pop"`` (pooled
+  frequencies). ``diagnostics`` record the form: ``mean`` (``"pc"`` or ``"pop"``),
+  ``cascade_mean`` (the form a cascade ran), ``pc_mean`` (the fit set above, ``"given"`` when
+  the options chose the mean, None for a key without a PC form), ``n_pc_fit`` and ``n_pcs``.
+  Other keys (``uaf_pop``, ``observed``, ``glaive``, ``lin_*``, ...) name their own mean and are
+  run as before. The built-in methods, ``"sibs"`` (the default) included, are not affected:
+  they do not call Falconer (``"pcs"`` is psgs's own PC frequency method).
 - ``"truth"``: the true ``x_mother + x_father`` of the members whose two parents have genotypes
   (`Cohort.with_parents`), NaN rows for the others: the truth plug-in of stage 5 (imputed
   parents) of the shared stages, so any analysis that takes an imputation can run on the true
@@ -358,7 +375,9 @@ def impute_parental(cohort, method: str | Callable = "sibs", *, sites=None, n_pc
         graph (default 3; None keeps all).
     falconer_options : dict, optional
         ``"falconer:..."`` only: extra keyword arguments of ``falconer.fam_impute.impute``
-        (``targets``, ``mean``, ``ibd="true"`` for true IBD segments, ...).
+        (``targets``, ``mean``, ``ibd="true"`` for true IBD segments, ...). ``mean="pop"`` opts
+        out of the default PC mean of ``"falconer:best"`` (module docstring); ``mean_options``
+        go to the PC mean (``n_pcs``, ``max_pcs``, ``unrelated``, ``exclude``, ...).
 
     Returns
     -------

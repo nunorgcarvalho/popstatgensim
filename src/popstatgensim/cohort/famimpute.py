@@ -47,10 +47,27 @@ from typing import Any, Mapping
 
 import numpy as np
 
-__all__ = ["FamImputeInput", "TrueIBD", "family_arrays", "fam_impute_input", "family_graph"]
+__all__ = ["FamImputeInput", "PC_MEAN_MIN_FIT", "TrueIBD", "family_arrays", "fam_impute_input",
+           "family_graph"]
 
 #: Prefix of the methods of `Cohort.impute_parental` that run Falconer's ``fam_impute``.
 PREFIX = "falconer:"
+
+#: Fewest unrelated members the default PC mean is fitted on (`FamImputeInput.pc_mean_options`);
+#: Falconer's own floor (``fam_impute._pcfreq._MIN_FIT``; a test keeps the two equal).
+PC_MEAN_MIN_FIT = 10
+
+
+def _uses_pc_mean(m) -> bool:
+    """True if a resolved ``fam_impute`` method or cascade runs PC-aware given a PC mean: a
+    cascade with a PC form left on ``mean=auto`` (``best``, decision D-0115) or ``mean=pc``, or
+    a method or cascade a member of which needs the PC mean (the ``"pcs"`` token) and that does
+    not build it only on request."""
+    if getattr(m, "methods", None) is not None:                # a Cascade
+        if m.mean == "pc" or (m.mean == "auto" and m.pc_methods):
+            return True
+        return not m.pcs_on_request and any("pcs" in x.requires for x in m.methods)
+    return "pcs" in m.requires
 
 
 # -- the family -------------------------------------------------------------------------------
@@ -284,15 +301,92 @@ class FamImputeInput:
             kw["ibd"] = self.true_ibd().arrays()
         return fi.impute(self.geno, self.fam, method, **kw)
 
+    def probands(self, targets=None) -> np.ndarray:
+        """Sorted cohort positions of the probands of a run: ``targets`` as ``fam_impute.impute``
+        takes it (None or ``"parents"``: every member with a known parent in the graph; rows; a
+        boolean mask over the members)."""
+        if targets is None or (isinstance(targets, str) and targets == "parents"):
+            a = self.arrays
+            node = np.flatnonzero(a["row"] >= 0)
+            known = (a["mother"][node] >= 0) | (a["father"][node] >= 0)
+            return np.sort(a["row"][node[known]]).astype(np.int64)
+        t = np.asarray(targets)
+        if t.dtype == bool:
+            return np.flatnonzero(t).astype(np.int64)
+        return np.unique(t.astype(np.int64).reshape(-1))
+
+    def pc_mean_options(self, key: str, options: Mapping | None = None) -> tuple[dict, dict]:
+        """The options of a ``falconer:<key>`` run with the default PC mean (decision D-0115).
+
+        Returns ``(options, info)``. When the key runs PC-aware given a PC mean (a cascade with a
+        PC form, ``best``; a method or cascade that needs one: ``uaf_pc``, ``glaive:mean=pc``,
+        ``best:mean=pc``) and ``options`` name no mean (none of ``mean``, ``freq``, ``pcs``),
+        ``mean="pc"`` is added, with Falconer's PC mean (``MeanModel.pc``) fitted on the fit set
+        chosen here (``mean_options["unrelated"]``, unless ``mean_options`` already names
+        ``unrelated`` or ``exclude``):
+
+        - ``"held_out"``: the D-0105 rule of the RDR fit's PCA (`estimators._cohort`), applied to
+          the run's probands: unrelated members (``fam_impute.unrelated_rows``, beyond degree 3)
+          that are neither probands nor descendants of one, when they number at least
+          ``RDR_PC_FIT_MIN`` (100). The probands contain every member an RDR fit on this
+          imputation can use, so their PCs are projected, never in-sample;
+        - ``"unrelated"``: otherwise (nearly every member is a proband, as in the last
+          generations of a simulation), Falconer's default fit set, the unrelated members with
+          the probands in it: the PC mean of the D-0111/D-0115 benchmark;
+        - ``"none"``: fewer unrelated members than the PC mean needs (``PC_MEAN_MIN_FIT``): for a
+          cascade on ``mean=auto`` (``best``) the population mean, with a warning (pooled
+          imputation); a key that needs the PC mean gets the small fit set and Falconer's error.
+
+        ``info`` is ``{"pc_mean": "held_out" | "unrelated" | "none" | "given" | None, "n_pc_fit":
+        ...}``: ``"given"`` when the options chose the mean or its fit set, None when the key
+        does not use a PC mean. The opt-out is Falconer's: ``options={"mean": "pop"}`` (every key)
+        or the key ``"best:mean=pop"``.
+        """
+        from ..estimators._cohort import RDR_PC_FIT_MIN
+        from ..estimators._falconer import falconer
+
+        opts = dict(options or {})
+        fi = falconer("fam_impute")
+        method = fi.resolve(key)
+        if not _uses_pc_mean(method):
+            return opts, {"pc_mean": None}
+        if any(opts.get(k) is not None for k in ("mean", "freq", "pcs")):
+            return opts, {"pc_mean": "given"}
+        mopts = dict(opts.get("mean_options") or {})
+        if "unrelated" in mopts or "exclude" in mopts:
+            opts["mean"] = "pc"
+            return opts, {"pc_mean": "given"}
+        fam, n = self.fam, self.view.n
+        fit = np.asarray(fi.unrelated_rows(fam, n, 3, exclude=self.probands(opts.get("targets"))),
+                         dtype=np.int64)
+        kind = "held_out"
+        if fit.size < RDR_PC_FIT_MIN:
+            fit, kind = np.asarray(fi.unrelated_rows(fam, n, 3), dtype=np.int64), "unrelated"
+        if fit.size < PC_MEAN_MIN_FIT and getattr(method, "mean", "") == "auto":
+            import warnings
+
+            warnings.warn(f"impute_parental('falconer:{key}'): {fit.size} unrelated members, too "
+                          f"few for the PC mean (at least {PC_MEAN_MIN_FIT}); the population "
+                          "mean is used (pooled imputation)", UserWarning, stacklevel=4)
+            opts["mean"] = "pop"
+            return opts, {"pc_mean": "none", "n_pc_fit": int(fit.size)}
+        mopts["unrelated"] = fit
+        opts.update(mean="pc", mean_options=mopts)
+        return opts, {"pc_mean": kind, "n_pc_fit": int(fit.size)}
+
     def impute_parental(self, key: str, *, options: Mapping | None = None):
         """The ``ParentalImputation`` of `Cohort.impute_parental` for the key after ``falconer:``.
 
         ``g_par`` is the result's parental sum as float64 on the 0..4 scale of allele ``"A"``;
         probands the method did not cover (and cohort members that are not probands, such as
-        those with no known parent) are NaN. ``diagnostics`` summarize the coverage;
+        those with no known parent) are NaN. ``diagnostics`` summarize the coverage and the mean
+        (``mean``: the run's mean model, ``"pc"`` or ``"pop"``; ``cascade_mean``: the form a
+        cascade ran, Falconer's ``result.options["cascade_mean"]``; ``pc_mean``, ``n_pc_fit``
+        and ``n_pcs``: see `pc_mean_options`, which sets the default PC mean);
         ``detail`` is the ``FamImputeResult``. The scoring is the caller's.
         """
-        res = self.impute(key, **dict(options or {}))
+        opts, mean_info = self.pc_mean_options(key, options)
+        res = self.impute(key, **opts)
         n, m = self.view.n, self.view.m
         g_par = np.full((n, m), np.nan)
         if len(res.individuals):
@@ -309,6 +403,12 @@ class FamImputeInput:
                 "sources": {str(s) if s else "none": int(c) for s, c in zip(src, cnt)},
                 "mean_theta": (float(np.nanmean(theta)) if np.isfinite(theta).any()
                                else math.nan)}
+        mm = dict(res.options.get("mean_model") or {})
+        diag.update(mean=mm.get("kind"), cascade_mean=res.options.get("cascade_mean"),
+                    **mean_info)
+        if mm.get("kind") == "pc":
+            diag["n_pcs"] = int(mm.get("n_pcs", 0))
+            diag.setdefault("n_pc_fit", mm.get("n_fit"))
         return g_par, diag, res
 
     # -- truth ----------------------------------------------------------------------------------
