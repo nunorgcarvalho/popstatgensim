@@ -410,8 +410,11 @@ def _eval_phase(pred: Mapping, study: dict) -> Outcome:
 # --------------------------------------------------------------------------------------------
 
 #: For each capability: the value that guarantees the assumption, and the predicate that reads
-#: the spec instead once the capability no longer guarantees it. The spec paths are placeholders
-#: for fields psgs does not have yet; they are settled when the feature is built.
+#: the spec instead once the capability no longer guarantees it. ``mutation`` is derived from the
+#: spec (`capabilities(spec)`: True when ``population.mutation_rate`` is positive), so a run with
+#: a positive rate reads ``population.mutation_rate`` and violates No-mutation. The other spec
+#: paths are placeholders for fields psgs does not have yet; they are settled when the feature
+#: is built.
 CAPABILITY_RULES: dict[str, dict[str, Any]] = {
     "mutation": {"required": False,
                  "spec": {"path": "population.mutation_rate", "default": None, "in": [None, 0, 0.0]}},
@@ -440,7 +443,7 @@ def _eval_capability(pred: Mapping, study: dict) -> Outcome:
     name = pred["capability"]
     if name not in CAPABILITY_RULES:
         raise PredicateError(f"unknown capability {name!r}; known: {sorted(CAPABILITY_RULES)}")
-    have = capabilities()
+    have = capabilities(study)
     if name not in have:
         raise PredicateError(f"capabilities() has no entry {name!r}")
     rule = CAPABILITY_RULES[name]

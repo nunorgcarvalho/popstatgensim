@@ -190,6 +190,39 @@ def test_when_a_capability_flips_the_predicate_reads_the_spec(box, monkeypatch):
     assert cap in out.because[0]["reason"]
 
 
+@pytest.mark.parametrize("box", ["No-mutation", "No-recent-mutation"])
+def test_mutation_capability_is_derived_from_the_spec_rate(box):
+    """The simulator has de novo mutation: the capability follows population.mutation_rate."""
+    zero = _set(study(), "population.mutation_rate", 0.0)
+    assert psg.capabilities(zero)["mutation"] is False
+    assert evaluate(BOXES[box], study()).verdict is Verdict.BY_CONSTRUCTION
+    assert evaluate(BOXES[box], zero).verdict is Verdict.BY_CONSTRUCTION
+    assert evaluate(BOXES[box], _set(study(), "population.mutation_rate", [0.0, 0.0])
+                    ).verdict is Verdict.BY_CONSTRUCTION
+    for rate in (1e-3, [0.0, 1e-3]):
+        spec = _set(study(), "population.mutation_rate", rate)
+        assert psg.capabilities(spec)["mutation"] is True
+        assert psg.capabilities(spec["population"])["mutation"] is True   # a bare population
+        out = evaluate(BOXES[box], spec)
+        assert out.verdict is Verdict.VIOLATED
+        assert out.because[0]["path"] == "population.mutation_rate"
+        assert "mutation" in out.because[0]["reason"]
+
+
+def test_population_spec_feeds_the_no_mutation_predicate():
+    """A real population's spec: rate 0 holds by construction, rate > 0 violates No-mutation."""
+    from popstatgensim.checks.predicates import study_view
+
+    def spec(rate):
+        pop = psg.Population(genome=psg.GenomeMap.uniform(50, n_chrom=1, morgans=1.0),
+                             founders=psg.founders.Independent(n=20), seed=1, mutation_rate=rate)
+        pop.run(1)
+        return study_view(pop.spec())
+
+    assert evaluate(BOXES["No-mutation"], spec(0.0)).verdict is Verdict.BY_CONSTRUCTION
+    assert evaluate(BOXES["No-mutation"], spec(0.01)).verdict is Verdict.VIOLATED
+
+
 def test_capabilities_returns_a_fresh_dict_with_the_documented_keys():
     caps = psg.capabilities()
     assert caps["ploidy"] == 2 and caps["mutation"] is False
