@@ -36,7 +36,7 @@ imputation ``r = cohort.impute_parental(method)`` that carry information about t
 keeps everyone; Falconer's information rule, decisions D-0065 and D-0068). The matrices are
 Falconer's (`falconer.grm.rdr` on the imputed sums), the fit is Falconer's (``falconer.rdr.fit``), the
 rule is Falconer's (`rdr_information`): this module only chooses the members and passes the
-pieces. PCs (``pcs=``) are those of the members used. The result says what was left out:
+pieces. PCs (``pcs=``) are the scores of the members used. The result says what was left out:
 ``messages[0]`` (one line) and ``diagnostics["rdr"]`` (``parents``: ``"true"`` or the imputation
 method; with an imputation also ``min_theta_perp``, ``n_imputed``, ``n_kept``, ``n_excluded``,
 ``excluded_by_source`` and ``n_unknown``). The truth below is the same estimand either way, taken
@@ -56,11 +56,33 @@ next to parental PCs ``dpc1``, ...) plus ``v_direct``, ``v_nondirect``, ``h2_dir
 ``diagnostics["rdr_fit"]`` describes the fit. The RDR matrices next to other components
 (``components=("rdr", "snp")``) are a plain multi-component fit, without the totals.
 
-Which PCs (``pc_set``, decision D-0083). One Falconer PCA of the members used, over the sites of
-the RDR matrices (all sites with true parents, the imputation's sites with ``imputed=``), gives
-the probands' own scores ``C``; the parental PCs ``P`` are the parental sums / 2 projected onto
-the same components by ``falconer.rdr.parental_pcs`` (the true parents' genotypes, or the
-imputation's ``g_par`` with ``imputed=``):
+Which PCs (``pc_set``, decision D-0083; ``pc_fit``, decision D-0105). One Falconer PCA over the
+sites of the RDR matrices (all sites with true parents, the imputation's sites with
+``imputed=``) gives the probands' own scores ``C``; the parental PCs ``P`` are the parental sums
+/ 2 projected onto the same components by ``falconer.rdr.parental_pcs`` (the true parents'
+genotypes, or the imputation's ``g_par`` with ``imputed=``). The PCA is fitted without the
+probands (``pc_fit``):
+
+- ``"held_out"`` (the default): on members of the cohort that are neither used by the fit, nor
+  descendants of a member used, nor an identical twin of one, and the probands are projected
+  (``falconer.rdr.proband_pcs``), so ``C`` and ``P`` are scored alike and ``C - P`` is the
+  segregation term. The fit set is the unrelated ones among them (``falconer.rdr.pc_fit_rows``:
+  unrelated beyond degree 3; parents and siblings of probands may be in it). When those number
+  fewer than ``RDR_PC_FIT_MIN`` (100) and all held-out members are more, all of them are used,
+  relatives included (also free of the artifact in falconer's bench). When even those are fewer
+  than ``RDR_PC_FIT_MIN`` (nearly every member is a proband, as with imputed parents in a dense
+  cohort), the PCA falls back to the members used, as ``"used"``, with a warning and a line in
+  ``messages``; pass a reference cohort to avoid that (falconer's F-2 bench found the fit without
+  a parental-PC correction little affected by in-sample scores; what uses the segregation
+  variance ``Var(C - P)`` is). A related fit set is said in ``messages`` too.
+- ``"used"``: on the members used, as before D-0105. Every proband then has an in-sample score,
+  inflated along the weak PCs against its projected parents, so ``C - P`` is too large and
+  correlated with ``P`` there (``falconer.rdr``, "Fit the PCA without the probands").
+- a `Cohort` of the same population (a reference panel, say): fitted on it and the probands
+  projected; refused if it holds a member used, a descendant or an identical twin of one.
+
+``diagnostics["rdr"]`` records ``pc_fit`` (``"held_out"``, ``"held_out_related"``, ``"used"``,
+``"used_fallback"`` or ``"reference"``) and ``n_pc_fit``, the size of the fit set. The PC sets:
 
 - ``"both"`` (the default): ``P`` as ``pcs`` and ``C`` as ``direct_pcs``. Given the parents'
   PCs, the probands' PC effects are identified within families and are direct, so the variance
@@ -120,14 +142,24 @@ from ..core.errors import MissingDataError
 from ..cohort.impute import RDR_MIN_THETA_PERP
 from .result import estimate_name
 
-__all__ = ["COMPONENTS", "DEFAULT_DEPTH", "RDR_PC_SETS", "is_cohort", "cohort_inputs",
-           "cohort_truth", "on_cohort", "pedigree_base", "rdr_matrices", "rdr_pcs",
+__all__ = ["COMPONENTS", "DEFAULT_DEPTH", "RDR_PC_SETS", "RDR_PC_FITS", "RDR_PC_FIT_MIN",
+           "is_cohort", "cohort_inputs", "cohort_truth", "on_cohort", "pedigree_base",
+           "rdr_matrices", "rdr_pcs",
            "rdr_theta_perp", "rdr_operator_inputs", "ldsc_on_cohort", "prscs_on_cohort"]
 
 COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
 
 #: ``pc_set=`` of the RDR fit, the default first (decision D-0083; module docstring).
 RDR_PC_SETS = ("both", "parental", "proband")
+
+#: ``pc_fit=`` of the RDR fit's PCA, the default first (decision D-0105; module docstring); a
+#: `Cohort` (a reference fit set) is accepted too.
+RDR_PC_FITS = ("held_out", "used")
+
+#: Fewest members the held-out PCA fit set must hold: below it the unrelated held-out members give
+#: way to all held-out members when those are more, and below it again the PCA falls back to the
+#: members used (module docstring, "Which PCs").
+RDR_PC_FIT_MIN = 100
 
 #: Logged and warned by the randomized RDR fit on imputed parents with jackknife standard errors.
 RANDOMIZED_IMPUTED_SE_WARNING = (
@@ -226,24 +258,33 @@ def rdr_pc_set(pc_set: str | None, fit_rdr: bool) -> str:
     return pc_set
 
 
-def rdr_pcs(used, k: int, pc_set: str = "both", imputed=None, n_threads: int | None = None):
+def rdr_pcs(used, k: int, pc_set: str = "both", imputed=None, n_threads: int | None = None, *,
+            cohort=None, pc_fit=None, info: dict | None = None):
     """``(pcs, direct_pcs)`` of the RDR fit (``falconer.rdr.fit``) on the members ``used`` (the
     cohort `rdr_matrices` returns): the leading ``k`` PCs by ``pc_set`` (module docstring).
 
-    One Falconer PCA of ``used`` over the sites of the RDR matrices (`cohort.pca.falconer_pca`,
-    the same PCA as ``used.pca(k)`` with true parents) gives the probands' scores; the parental
-    PCs are ``falconer.rdr.parental_pcs`` of the true parents' genotype sums (``imputed=None``,
-    every member used has both) or of ``imputed.g_par`` (a `ParentalImputation` whose members
-    include ``used``), in blocks of rows. No PC arithmetic of its own. ``n_threads`` is the
-    PCA's (`core.threads`)."""
-    from ..cohort.pca import falconer_pca
+    One Falconer PCA over the sites of the RDR matrices gives the probands' scores. Its fit set
+    is ``pc_fit`` (module docstring, "Which PCs"): ``"held_out"`` (None, the default; decision
+    D-0105) fits on members of ``cohort`` (the cohort ``used`` was drawn from, default ``used``
+    itself) that are neither used, nor descendants of a member used, nor the identical twin of
+    one, and projects the probands (``falconer.rdr.proband_pcs``); ``"used"`` fits on ``used``
+    (the behavior before D-0105: every proband gets an in-sample score); a `Cohort` of the same
+    population is an explicit fit set, refused if it holds a member used or a descendant. The
+    parental PCs are ``falconer.rdr.parental_pcs`` of the true parents' genotype sums
+    (``imputed=None``, every member used has both) or of ``imputed.g_par`` (a
+    `ParentalImputation` whose members include ``used``), in blocks of rows. No PC arithmetic
+    of its own. ``n_threads`` is the PCA's (`core.threads`). ``info``, a dict, receives
+    ``pc_fit`` (``"held_out"``, ``"held_out_related"``, ``"used"``, ``"used_fallback"`` or
+    ``"reference"``), ``n_pc_fit`` (the fit set's size) and, when the fit set is small, holds
+    relatives or fell back to the members used, ``message`` (one line)."""
     from ._falconer import falconer
 
     if pc_set not in RDR_PC_SETS:
         raise ValueError(f"pc_set must be one of {RDR_PC_SETS}, got {pc_set!r}")
     sites = None if imputed is None else imputed.sites
-    pca = falconer_pca(used.view(sites), int(k), n_threads=n_threads)
-    C = pca.scores
+    pca, C, out = _rdr_pca(used, int(k), sites, n_threads, cohort, pc_fit)
+    if info is not None:
+        info.update(out)
     if pc_set == "proband":
         return C, None
     fr = falconer("rdr")
@@ -270,6 +311,120 @@ def rdr_pcs(used, k: int, pc_set: str = "both", imputed=None, n_threads: int | N
             hi = min(used.n, lo + _PROJECT_ROWS)
             P[lo:hi] = fr.parental_pcs(pca, imputed.g_par[rows[lo:hi]])
     return (P, C) if pc_set == "both" else (P, None)
+
+
+def _rdr_pca(used, k: int, sites, n_threads, cohort, pc_fit):
+    """``(falconer PCAResult, (used.n, k) proband scores, info)`` by ``pc_fit`` (`rdr_pcs`)."""
+    from ..cohort.genotypes import GenotypeView
+    from ..cohort.grm import _falconer_geno
+    from ..cohort.pca import falconer_pca
+    from ..core.threads import resolve_threads
+    from ._falconer import falconer
+
+    if pc_fit is None:
+        pc_fit = RDR_PC_FITS[0]
+    if isinstance(pc_fit, str):
+        if pc_fit not in RDR_PC_FITS:
+            raise ValueError(f"pc_fit must be one of {RDR_PC_FITS} or a Cohort, got {pc_fit!r}")
+    elif not is_cohort(pc_fit):
+        raise TypeError(f"pc_fit must be one of {RDR_PC_FITS} or a Cohort")
+    if isinstance(pc_fit, str) and pc_fit == "used":
+        pca = falconer_pca(used.view(sites), k, n_threads=n_threads)
+        return pca, pca.scores, {"pc_fit": "used", "n_pc_fit": int(used.n)}
+    if not isinstance(pc_fit, str):                                   # a reference fit set
+        ref = pc_fit
+        if ref.pop is not used.pop:
+            raise ValueError("pc_fit: the reference cohort must be of the population of the "
+                             "members used")
+        bad = int((~_held_out(ref, used)).sum())
+        if bad:
+            raise ValueError(f"pc_fit: the reference cohort holds {bad} members used, their "
+                             "descendants or identical twins (decision D-0105); use "
+                             "pc_fit='used' to fit on the members used")
+        if ref.n <= k:
+            raise ValueError(f"pc_fit: the reference cohort has {ref.n} members, too few for "
+                             f"{k} PCs")
+        pca = falconer_pca(ref.view(sites), k, n_threads=n_threads)
+        C = np.empty((used.n, k))
+        for lo in range(0, used.n, _PROJECT_ROWS):
+            hi = min(used.n, lo + _PROJECT_ROWS)
+            G = GenotypeView(used.pop.genome, used.idx[lo:hi], sites).dosages()
+            C[lo:hi] = pca.project(G.astype(np.float64))
+        return pca, C, _fit_info("reference", int(ref.n))
+    # held out (D-0105): members of the cohort that are not used, nor descendants or identical
+    # twins of the members used; the unrelated ones first (falconer.rdr.pc_fit_rows)
+    from ..cohort.famimpute import family_graph
+
+    src = used if cohort is None else cohort
+    pos = np.full(used.pop.individuals.n, -1, dtype=np.int64)
+    pos[src.idx] = np.arange(src.n)
+    probands = pos[used.idx]
+    if (probands < 0).any():
+        raise ValueError("the members used must be members of the cohort")
+    held = _held_out(src, used)
+    fr = falconer("rdr")
+    fam = family_graph(src)
+    unrelated = np.asarray(fr.pc_fit_rows(fam, np.flatnonzero(~held)), dtype=np.int64)
+    unrelated = unrelated[held[unrelated]]
+    related = np.flatnonzero(held)
+    if unrelated.size >= min(RDR_PC_FIT_MIN, related.size):
+        fit, kind = unrelated, "held_out"
+    else:
+        fit, kind = related, "held_out_related"
+    if fit.size < max(RDR_PC_FIT_MIN, k + 1):
+        # nearly every member is a proband (imputed parents in a dense cohort): no fit set
+        # without them; the in-sample fit, said in messages and diagnostics, and warned
+        import warnings
+
+        pca = falconer_pca(used.view(sites), k, n_threads=n_threads)
+        msg = (f"rdr PCs: {fit.size} cohort member{'' if fit.size == 1 else 's'} held out (neither "
+               f"used by the RDR fit nor their descendants), fewer than {RDR_PC_FIT_MIN}, so the PCA "
+               "is fitted on the "
+               "probands (in-sample scores, inflated along weak PCs; decision D-0105); pass "
+               "pc_fit=<a reference Cohort> to fit without them, or pc_fit='used' to silence this")
+        warnings.warn(msg, stacklevel=4)
+        return pca, pca.scores, {"pc_fit": "used_fallback", "n_pc_fit": int(used.n),
+                                 "message": msg}
+    res = fr.proband_pcs(_falconer_geno(src.view(sites)), fam, probands, k, fit_rows=fit,
+                         n_threads=resolve_threads(n_threads))
+    return res.pca, np.asarray(res.scores, dtype=np.float64), _fit_info(kind, int(fit.size))
+
+
+def _fit_info(kind: str, n: int) -> dict:
+    """``info`` of `rdr_pcs`, with a message when the fit set holds relatives or is small."""
+    out = {"pc_fit": kind, "n_pc_fit": n}
+    notes = []
+    if kind == "held_out_related":
+        notes.append("relatives allowed, too few unrelated members held out")
+    if n < RDR_PC_FIT_MIN:
+        notes.append(f"under {RDR_PC_FIT_MIN} members")
+    if notes:
+        out["message"] = (f"rdr PCs: PCA fitted on {n} members without the probands "
+                          f"({'; '.join(notes)})")
+    return out
+
+
+def _held_out(cohort, used) -> np.ndarray:
+    """(cohort.n,) bool: members of ``cohort`` that may enter the PCA fit set of an RDR fit on
+    ``used`` (decision D-0105): neither used, nor a descendant of a member used, nor an
+    identical twin of one (they carry its transmissions), followed through the whole pedigree."""
+    ind = cohort.pop.individuals
+    mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
+    attrs = ind.attrs
+    co = np.asarray(attrs["co_twin"]) if "co_twin" in attrs else None
+    mz = (np.asarray(attrs["twin_mz"]) == 1) & (co >= 0) if co is not None else None
+    bad = np.zeros(ind.n, dtype=bool)
+    bad[used.idx] = True
+    has_mo, has_fa = mo >= 0, fa >= 0
+    mo0, fa0 = np.maximum(mo, 0), np.maximum(fa, 0)
+    while True:
+        new = bad | (has_mo & bad[mo0]) | (has_fa & bad[fa0])
+        if mz is not None:
+            new[co[mz & new]] = True
+        if np.array_equal(new, bad):
+            break
+        bad = new
+    return ~bad[cohort.idx]
 
 
 def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
@@ -430,7 +585,7 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
               depth: int = DEFAULT_DEPTH, partition=None, partition_options=None,
               partition_freq: str = "current", pass_counts: bool = False, imputed=None,
               min_theta_perp: float | None = RDR_MIN_THETA_PERP, pc_set: str | None = None,
-              **kwargs):
+              pc_fit=None, **kwargs):
     """``fn(y, grms, ...)`` on a cohort's phenotype and relationship matrices (``greml``,
     ``he``), with the truth attached (module docstring)."""
     import time
@@ -439,6 +594,8 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
     comps = _components(("snp",) if components is None else components)
     fit_rdr = comps == ("rdr",)
     pc_set = rdr_pc_set(pc_set, fit_rdr)
+    if pc_fit is not None and not fit_rdr:
+        raise ValueError("pc_fit= is used with the RDR fit (components='rdr' alone)")
     engine = kwargs.pop("engine", "exact")
     # the RDR fit takes the PCs apart from the other covariates (their variance goes to the
     # totals), so they are computed here, on the members used
@@ -456,8 +613,12 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
             partition_options, imputed, min_theta_perp, n_threads)
         labels = [g.label for g in grms]
     P = D = None
+    pc_info: dict = {}
     if fit_rdr and pcs:
-        P, D = rdr_pcs(used, int(pcs), pc_set, imputed, n_threads)
+        P, D = rdr_pcs(used, int(pcs), pc_set, imputed, n_threads, cohort=cohort, pc_fit=pc_fit,
+                       info=pc_info)
+        if "message" in pc_info:
+            messages.append(pc_info.pop("message"))
     t_build = time.time() - t0
     if truth is None:
         truth = cohort_truth(used, trait, comps, labels, part, partition_freq)
@@ -490,6 +651,7 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
                                    **imputed.diagnostics["rdr_filter"]})
         if fit_rdr and pcs:
             res.diagnostics["rdr"]["pc_set"] = pc_set
+            res.diagnostics["rdr"].update(pc_info)
     return res
 
 

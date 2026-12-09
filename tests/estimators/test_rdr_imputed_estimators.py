@@ -88,17 +88,20 @@ def test_trios_imputed_equal_the_true_parent_fit(sparse):
         assert a.params[k] == pytest.approx(b.params[k], abs=5e-3, nan_ok=True)
 
 
-def _imputed_reference_pcs(kept, r, k):
-    """By hand: Falconer's PCA of the members used over the imputation's sites and
+def _imputed_reference_pcs(kept, r, k, reference=None):
+    """By hand: Falconer's PCA over the imputation's sites of the members used (``reference``
+    None, in-sample scores) or of a reference cohort (the members used projected), and
     falconer.rdr.parental_pcs of their imputed parental sums."""
     import falconer.rdr
 
     from popstatgensim.cohort.pca import falconer_pca
 
-    pca = falconer_pca(kept.view(r.sites), k)
+    pca = falconer_pca((kept if reference is None else reference).view(r.sites), k)
+    C = (pca.scores if reference is None else
+         pca.project(kept.view(r.sites).dosages().astype(float)))
     rows = np.searchsorted(r.individuals, kept.idx)
     assert np.array_equal(r.individuals[rows], kept.idx)
-    return falconer.rdr.parental_pcs(pca, r.g_par[rows]), pca.scores
+    return falconer.rdr.parental_pcs(pca, r.g_par[rows]), C
 
 
 @needs_falconer
@@ -107,7 +110,7 @@ def test_imputed_parental_pcs_come_from_the_imputation(sparse, pc_set):
     from popstatgensim.estimators import rdr
 
     r = sparse.impute_parental("falconer:best")
-    res = he(sparse, "z", components="rdr", imputed=r, pcs=2, pc_set=pc_set)
+    res = he(sparse, "z", components="rdr", imputed=r, pcs=2, pc_set=pc_set, pc_fit="used")
     kept, mats = sparse.rdr_grms(imputed=r)
     P, C = _imputed_reference_pcs(kept, r, 2)
     pcs, direct = {"both": (P, C), "parental": (P, None), "proband": (C, None)}[pc_set]
@@ -126,12 +129,44 @@ def test_imputed_pcs_are_over_the_imputation_sites(sparse):
     from popstatgensim.estimators import rdr
 
     r = sparse.impute_parental("sibs", sites=np.arange(0, sparse.pop.genome.n_sites, 2))
-    res = greml(sparse, "z", components="rdr", imputed=r, pcs=2)
+    res = greml(sparse, "z", components="rdr", imputed=r, pcs=2, pc_fit="used")
     kept, mats = sparse.rdr_grms(imputed=r)
     P, C = _imputed_reference_pcs(kept, r, 2)
     ref = rdr(kept.phenotype("z"), mats, pcs=P, direct_pcs=C)
     for k in ref.params:
         assert res.params[k] == pytest.approx(ref.params[k], rel=1e-8, nan_ok=True), k
+
+
+@needs_falconer
+def test_imputed_pcs_fitted_on_a_reference_cohort(sparse):
+    """pc_fit=<Cohort>: the PCA of a reference over the imputation's sites, the members used
+    projected (here the grandparents' generation, outside the cohort and ancestors of it)."""
+    from popstatgensim.estimators import rdr
+
+    r = sparse.impute_parental("falconer:best")
+    gen = np.asarray(sparse.pop.individuals.generation)
+    ref_cohort = sparse.pop.cohort(generations=[int(gen[sparse.idx].min()) - 1])
+    res = he(sparse, "z", components="rdr", imputed=r, pcs=2, pc_fit=ref_cohort)
+    kept, mats = sparse.rdr_grms(imputed=r)
+    P, C = _imputed_reference_pcs(kept, r, 2, reference=ref_cohort)
+    ref = rdr(kept.phenotype("z"), mats, method="he", pcs=P, direct_pcs=C)
+    for k in ref.params:
+        assert res.params[k] == pytest.approx(ref.params[k], rel=1e-8, nan_ok=True), k
+    assert res.diagnostics["rdr"]["pc_fit"] == "reference"
+
+
+@needs_falconer
+def test_dense_imputed_cohort_falls_back_to_the_members_used(sparse):
+    """With imputed parents nearly every member is a proband: no fit set without them, so the
+    default falls back to the members used, warned and recorded (decision D-0105)."""
+    r = sparse.impute_parental("falconer:best")
+    with pytest.warns(UserWarning, match="in-sample"):
+        res = he(sparse, "z", components="rdr", imputed=r, pcs=2)
+    ref = he(sparse, "z", components="rdr", imputed=r, pcs=2, pc_fit="used")
+    assert res.params == pytest.approx(ref.params, rel=1e-10, nan_ok=True)
+    assert res.diagnostics["rdr"]["pc_fit"] == "used_fallback"
+    assert ref.diagnostics["rdr"]["pc_fit"] == "used"
+    assert any("in-sample" in m for m in res.messages)
 
 
 @needs_falconer
