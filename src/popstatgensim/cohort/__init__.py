@@ -18,7 +18,7 @@ relationships.
 
 from .cohort import Cohort
 from .genotypes import GenotypeView
-from .grm import dgrm, grm, rdr_grms
+from .grm import dgrm, grm, rdr_grms, rdr_operators
 from .partition import GRMPartition, grm_partition
 from .gwas import TrioSumStats, gwas
 from .impute import ParentalImputation, impute_parental, matrix_error
@@ -34,7 +34,7 @@ from .family_structure import FamilyStructure, family_structure
 from .ukb_like import ukb_like_cohort, ukb_like_population
 from .records import GRM, LDBlocks, LDScores, SumStats, intersect, load, site_names
 
-__all__ = ["Cohort", "rdr_grms", "grm_partition", "GRMPartition", "GRM", "LDBlocks", "LDScores", "SumStats", "intersect", "load", "site_names",
+__all__ = ["Cohort", "rdr_grms", "rdr_operators", "grm_partition", "GRMPartition", "GRM", "LDBlocks", "LDScores", "SumStats", "intersect", "load", "site_names",
            "GenotypeView", "grm", "gwas", "TrioSumStats", "ld_blocks", "pca",
            "PCAResult", "dgrm", "ParentalImputation", "impute_parental", "matrix_error",
            "TheoryComparison", "TrajectoryComparison", "compare_to_theory", "compare_trajectory",
