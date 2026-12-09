@@ -114,14 +114,16 @@ UKB_CENTER_PARTICIPANTS: dict[str, int] = {
 #: Invitations went to people living within about 25 miles (40.2 km) of a center.
 UKB_REACH_KM: float = 40.2
 
-#: Version 3: version 2's mating with twins, on a map of Britain-sized extent where people
-#: settle near where they were born (a `Dispersal` kernel fitted to the birthplace distances of
-#: UK Biobank's parent-offspring pairs), recruited by distance to the 22 assessment centers
-#: (design `UKBLikeDesign`).
+#: Version 3: version 2's mating with a lower multi-partner scale (0.1) and twins, on a map of
+#: Britain's extent where people settle near where they were born (a `Dispersal` kernel fitted to
+#: the birthplace distances of UK Biobank's parent-offspring pairs), recruited by distance to the
+#: 22 assessment centers (design `UKBLikeDesign`).
 UKB_LIKE_V3: dict = {
     "partners": "ukb_parents",
     "offspring": "ukb_parents",
-    "mpf_scale": 0.25,
+    # multi-partner fertility as the 1970 cohort's times 0.1 (version 2: 0.25): with relatives
+    # living near participants, fewer half siblings give UK Biobank's second-degree pairs
+    "mpf_scale": 0.1,
     "age_assortment": 0.9,
     "birth_years": {"method": "forward", "couple_sd": 4.3},
     "generations": 10,
@@ -168,6 +170,12 @@ def ukb_like_mating(assortment=None, *, version: int = DEFAULT_VERSION,
         assortment = Assortment(r=rec["age_assortment"], on="age")
     if twins is None and rec.get("twins"):
         twins = Twins(**rec["twins"])
+    if rec["partners"] == "ukb_parents":
+        from ..mating.presets import UKB_PARENTS_MPF_SCALE
+
+        if mpf_scale is None and rec.get("mpf_scale", UKB_PARENTS_MPF_SCALE) != \
+                UKB_PARENTS_MPF_SCALE:
+            mpf_scale = rec["mpf_scale"]
     if rec["partners"] == "ukb_parents" and mpf_scale is None:
         return Mating(partners=Partners.preset("ukb_parents"),
                       offspring=Offspring.preset("ukb_parents"), assortment=assortment,
@@ -238,14 +246,14 @@ class UKBLikeDesign(Spec):
     reach_km: float = UKB_REACH_KM
     centers: dict[str, tuple[float, float]] | None = None   # default UKB_CENTERS
     at: Literal["home", "birth"] = "home"
-    move: float = 0.232
+    move: float = 0.172
     move_scale: float = 80.0
-    fraction: float = 0.0438
+    fraction: float = 0.0435
     family_sd: float = 0.0
     enrich_siblings: float = 0.0
-    enrich_parent_offspring: float = 0.0080
-    enrich_twins: float = 0.080
-    enrich_mates: float = 0.345
+    enrich_parent_offspring: float = 0.0048
+    enrich_twins: float = 0.056
+    enrich_mates: float = 0.369
     center_shares: dict[str, float] | None = None    # default UKB_CENTER_PARTICIPANTS shares
     year_quantiles: tuple[float, ...] | None = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
                                                 1960, 1964, 1971)

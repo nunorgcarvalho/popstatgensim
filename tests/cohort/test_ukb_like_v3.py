@@ -29,6 +29,8 @@ def test_recipe_and_design():
     m = ukb_like_mating(version=3)
     assert m.twins is not None and m.twins.mz == UKB_LIKE_V3["twins"]["mz"]
     assert ukb_like_mating(version=2).twins is None
+    from popstatgensim.mating.presets import ukb_parents_q
+    assert m.partners.q == ukb_parents_q(UKB_LIKE_V3["mpf_scale"])
     S = ukb_like_structure(24_000)
     assert S.n_demes == 20 * 30 and S.n == 24_000
     assert S.dispersal.scale == UKB_LIKE_V3["dispersal"]["scale"]
