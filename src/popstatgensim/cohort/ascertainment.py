@@ -66,7 +66,7 @@ from ..core.rng import Streams
 from ..core.spec import Spec, field
 
 __all__ = ["Ascertainment", "Stage", "AtRisk", "Base", "Draw", "Unrelated", "Term", "Slope",
-           "Levels", "Curve", "Match", "Values", "RelativesIn", "Shared", "Spread",
+           "Levels", "Curve", "Match", "Values", "RelativesIn", "Shared", "Spread", "Places",
            "AscertainmentResult", "ascertain", "shared_effects", "require_per_person", "LINKS",
            "RELATIONS", "PAIR_RELATIONS", "GROUPINGS", "degree_of"]
 
@@ -688,6 +688,98 @@ class Stage(Spec):
                              f"{keys}; give them distinct name=")
 
 
+class Places(Spec):
+    """Named points on the population's map (assessment centers, say), and which position of a
+    person they are measured from.
+
+    A design's ``places: {<name>: Places}`` gives every person of the universe two variables:
+    ``<name>``, the position in ``points`` of the nearest point (an integer-coded grouping, so a
+    table, a shared effect or a ``by`` can be per point), and ``<name>_distance``, the distance to
+    it, in the map's units. Filters, terms and groupings read them like attributes:
+    ``at_risk: {attribute: {center_distance: [null, 40.2]}}`` keeps those within reach.
+
+    **Later moves.** ``move`` and ``move_scale`` move people after their children are born,
+    which leaves the genealogy as it is but spreads relatives apart by the time they are
+    recruited: each person moves with probability ``move``, a distance drawn from an
+    exponential distribution with mean ``move_scale``, in a uniform direction, from the
+    position ``at`` gives. The draws are a function of ``move_seed``, the places' name and the
+    person's global index only (not of the sampling seed), so they are a fixed property of the
+    population's people: every draw of a design from one population sees the same positions.
+
+    Parameters
+    ----------
+    points : dict
+        Name -> ``[x, y]``, in the order the codes ``0, 1, ...`` follow.
+    at : {"home", "birth"}
+        The person's position: where they live as adults (`Population.positions`) or where they
+        were born.
+    move : float
+        Probability of a later move (default 0: none).
+    move_scale : float
+        Mean distance of a later move, in the map's units.
+    move_seed : int
+        Keys the moves' random numbers.
+    """
+
+    points: dict[str, tuple[float, float]]
+    at: Literal["home", "birth"] = "home"
+    move: float = 0.0
+    move_scale: float = 0.0
+    move_seed: int = 0
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        if not self.move:       # places without later moves keep the dict they had
+            for k in ("move", "move_scale", "move_seed"):
+                del out[k]
+        return out
+
+    def validate(self) -> None:
+        if not self.points:
+            raise ValueError("places need at least one point")
+        for k, xy in self.points.items():
+            if not all(np.isfinite(v) for v in xy):
+                raise ValueError(f"point {k!r} must have finite coordinates")
+        if not 0.0 <= self.move <= 1.0:
+            raise ValueError(f"move must be a probability, got {self.move}")
+        if not (np.isfinite(self.move_scale) and self.move_scale >= 0):
+            raise ValueError(f"move_scale must be >= 0, got {self.move_scale}")
+        if self.move > 0 and self.move_scale <= 0:
+            raise ValueError("a later move (move > 0) needs move_scale > 0")
+
+    def moved(self, xy: np.ndarray, idx: np.ndarray, name: str = "") -> np.ndarray:
+        """The positions ``xy`` of the people ``idx`` (global indices) after their later moves."""
+        xy = np.array(xy, dtype=np.float64)
+        if not self.move:
+            return xy
+        ids = np.column_stack([np.asarray(idx, dtype=np.int64),
+                               np.zeros((len(idx), 2), dtype=np.int64)])
+        u = [_keyed_uniform(_root(self.move_seed, "places.move", f"{name}.{j}"), ids)
+             for j in range(3)]
+        go = u[0] < self.move
+        r = -self.move_scale * np.log(u[1][go])
+        th = 2.0 * np.pi * u[2][go]
+        xy[go, 0] += r * np.cos(th)
+        xy[go, 1] += r * np.sin(th)
+        return xy
+
+    def nearest(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+        """(code of the nearest point, distance to it) of each position (NaN code and distance
+        where the position is unknown)."""
+        P = np.array(list(self.points.values()), dtype=np.float64)
+        xy = np.asarray(xy, dtype=np.float64)
+        code = np.full(xy.shape[0], np.nan)
+        dist = np.full(xy.shape[0], np.nan)
+        ok = np.flatnonzero(np.isfinite(xy).all(axis=1))
+        for a in range(0, ok.size, 1 << 18):
+            sel = ok[a:a + (1 << 18)]
+            d = np.sqrt(((xy[sel, None, :] - P[None, :, :]) ** 2).sum(-1))
+            j = d.argmin(axis=1)
+            code[sel] = j
+            dist[sel] = d[np.arange(sel.size), j]
+        return code, dist
+
+
 class Ascertainment(Spec):
     """A design: stages, and the stages whose union is the cohort.
 
@@ -706,7 +798,13 @@ class Ascertainment(Spec):
         variable -> level -> value, e.g. ``{community: {cohesion: {"0": 0.2, "1": 1.5}}}``.
         Terms and spreads read them as the variable ``<grouping>.<variable>``, by each person's
         level of the grouping; ``base: {by: <grouping>, table: <variable>}`` reads a rate per
-        level. They are part of the design, so of its digest.
+        level. They are part of the design, so of its digest. A variable the design does not
+        define is read from the population's group tables (`Population.group_tables`, the
+        structure's ``groups``) when the design runs; the result names each variable's source
+        and its digest covers the values read from the population.
+    places : dict, optional
+        Name -> `Places`: points on the map, giving each person the variables ``<name>`` (the
+        nearest point) and ``<name>_distance``.
     """
 
     name: str = "custom"
@@ -715,6 +813,13 @@ class Ascertainment(Spec):
     stream: str = "ascertainment"
     targets: str | None = None
     groups: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
+    places: dict[str, Places] = field(default_factory=dict)
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        if not self.places:     # a design without places keeps the dict (and digest) it had
+            del out["places"]
+        return out
 
     @classmethod
     def from_dict(cls, data, *, _loc=None):
@@ -746,17 +851,10 @@ class Ascertainment(Spec):
             b = s.base
             if b is not None and isinstance(b.table, str):
                 tab = self.groups.get(b.by, {}).get(b.table)
-                if tab is None:
-                    raise ValueError(f"stage {s.name!r}: base table {b.table!r} is not a "
-                                     f"variable of groups[{b.by!r}]")
-                if any(not 0.0 <= v <= 1.0 for v in tab.values()):
+                # a table not in the design is read from the population when the design runs
+                if tab is not None and any(not 0.0 <= v <= 1.0 for v in tab.values()):
                     raise ValueError(f"stage {s.name!r}: base table groups[{b.by!r}]"
                                      f"[{b.table!r}] must hold rates in [0, 1]")
-            for on in _group_refs(s):
-                gname, _, var = on.partition(".")
-                if var not in self.groups.get(gname, {}):
-                    raise ValueError(f"stage {s.name!r}: {on!r} names a group-level variable "
-                                     f"that is not in groups (groups: {self._group_vars()})")
             own_ok = s.name if s.rounds is not None else None
             for r in s.at_risk.references():
                 if r not in seen and r != own_ok:
@@ -769,6 +867,9 @@ class Ascertainment(Spec):
                             raise ValueError(f"stage {s.name!r}: relatives_in of {r!r}, which "
                                              "is neither an earlier stage nor this one")
             seen.add(s.name)
+        for name in self.places:
+            if name in GROUPINGS or name in VARIABLES or name == "kinship":
+                raise ValueError(f"places: {name!r} is a reserved name")
         _set(self, "sample", _names(self.sample) or (names[-1],))
         for r in self.sample:
             if r not in seen:
@@ -807,8 +908,11 @@ class Ascertainment(Spec):
 
 
 def _group_refs(stage: Stage) -> list[str]:
-    """The ``<grouping>.<variable>`` names a stage's terms and spreads read."""
+    """The ``<grouping>.<variable>`` names a stage's terms, spreads and base table read."""
     out = []
+    b = stage.base
+    if b is not None and isinstance(b.table, str):
+        out.append(f"{b.by}.{b.table}")
     for t in stage.terms:
         if "." in (t.on or "") and t.on not in VARIABLES:
             out.append(t.on)
@@ -879,6 +983,9 @@ class AscertainmentResult:
         list of per-round dicts of the same fields with ``round``, ``at_risk`` and ``passed``.
     round_of : dict of str -> (U,) int16
         For each stage with ``rounds``: the round in which each person passed, 0 for no round.
+    group_sources : dict
+        ``"<grouping>.<variable>"`` -> ``{"source": "design" | "population", "values": {...}}``
+        for every group-level variable the stages read.
     """
 
     design: Ascertainment
@@ -893,6 +1000,7 @@ class AscertainmentResult:
     seed: int | None = None
     solved: dict = dc_field(default_factory=dict)
     round_of: dict = dc_field(default_factory=dict)
+    group_sources: dict = dc_field(default_factory=dict)
 
     def to_record(self, pop=None, *, person: bool = False):
         """The `ascertainment_record.AscertainmentRecord` of this draw (counts only; ``pop``
@@ -907,8 +1015,14 @@ class AscertainmentResult:
 
     @property
     def digest(self) -> str:
-        """The design's `Ascertainment.digest`."""
-        return self.design.digest()
+        """The design's `Ascertainment.digest`; when the design read group tables from the
+        population, the SHA-256 of the design together with the values read (`group_sources`)."""
+        read = {k: v for k, v in self.group_sources.items() if v["source"] == "population"}
+        if not read:
+            return self.design.digest()
+        text = json.dumps({"design": self.design.to_dict(), "population_groups": read},
+                          sort_keys=True, separators=(",", ":"))
+        return hashlib.sha256(text.encode()).hexdigest()
 
     def counts(self) -> dict:
         """Per stage: ``{"at_risk": k, "passed": m}``."""
@@ -994,6 +1108,83 @@ def _group_level(pop, grouping: str, idx) -> np.ndarray:
         raise MissingDataError(f"no grouping {grouping!r}: not one of {GROUPINGS} nor an "
                                f"attribute; attributes: {list(ind.attrs)}")
     return np.asarray(ind.attrs[grouping], dtype=float)[idx]
+
+
+def _resolve_groups(design: "Ascertainment", pop) -> tuple[dict, dict]:
+    """The group tables the stages read: the design's, then the population's
+    (`Population.group_tables`) for variables the design does not define. Returns the merged
+    tables and, per ``<grouping>.<variable>`` read, its source and values."""
+    own = design.groups
+    popt = pop.group_tables() if hasattr(pop, "group_tables") else {}
+    merged = {g: dict(t) for g, t in own.items()}
+    sources: dict = {}
+    for st in design.stages:
+        for on in _group_refs(st):
+            g, _, var = on.partition(".")
+            if var in own.get(g, {}):
+                sources[on] = {"source": "design", "values": dict(own[g][var])}
+                continue
+            tab = popt.get(g, {}).get(var)
+            if tab is None:
+                raise ValueError(f"stage {st.name!r}: {on!r} names a group-level variable that "
+                                 f"neither the design's groups ({design._group_vars()}) nor the "
+                                 "population's group tables "
+                                 f"({[f'{a}.{b}' for a, t in popt.items() for b in t]}) define")
+            tab = {str(k): float(v) for k, v in tab.items()}
+            b = st.base
+            if (b is not None and b.table == var and b.by == g
+                    and any(not 0.0 <= v <= 1.0 for v in tab.values())):
+                raise ValueError(f"stage {st.name!r}: base table {on!r} (from the population) "
+                                 "must hold rates in [0, 1]")
+            merged.setdefault(g, {})[var] = tab
+            sources[on] = {"source": "population", "values": tab}
+    return merged, sources
+
+
+def _place_columns(pop, places: dict, U: np.ndarray) -> dict:
+    """The variables of a design's places, as population-sized columns (NaN outside ``U``)."""
+    N = pop.individuals.n
+    out: dict = {}
+    for name, pl in places.items():
+        code = np.full(N, np.nan)
+        dist = np.full(N, np.nan)
+        if not hasattr(pop, "positions"):
+            raise MissingDataError("places need a population with positions (a structure with "
+                                   "coordinates)")
+        c, d = pl.nearest(pl.moved(pop.positions(U, at=pl.at), U, name))
+        code[U], dist[U] = c, d
+        out[name] = code
+        out[f"{name}_distance"] = dist
+    return out
+
+
+class _IndividualsView:
+    """An `Individuals` table with extra (read-only) attribute columns."""
+
+    def __init__(self, ind, extra: dict):
+        self._ind, self._extra = ind, extra
+
+    def __getattr__(self, name):
+        return getattr(self._ind, name)
+
+    @property
+    def attrs(self) -> dict:
+        return {**self._ind.attrs, **self._extra}
+
+
+class _PopView:
+    """A population whose individuals carry a design's derived columns (places)."""
+
+    def __init__(self, pop, extra: dict):
+        self._pop = pop
+        self.individuals = _IndividualsView(pop.individuals, extra)
+
+    def __getattr__(self, name):
+        return getattr(self._pop, name)
+
+
+def _base_pop(pop):
+    return pop._pop if isinstance(pop, _PopView) else pop
 
 
 # --- shared effects: values keyed by (seed, stream, effect name, group id) ---------------------
@@ -1681,9 +1872,11 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
     design = _as_design(design)
     if streams is None:
         streams = Streams(seed) if seed is not None else pop.streams
-    ind = pop.individuals
-    N = ind.n
+    N = pop.individuals.n
     U = np.arange(N, dtype=np.int64) if universe is None else np.asarray(universe, np.int64)
+    groups, group_sources = _resolve_groups(design, pop)
+    if design.places:
+        pop = _PopView(pop, _place_columns(pop, design.places, U))
     # private: {"stream": name, "keys": {stage: key}} draws one number per person at risk, in
     # order (the deprecated compatibility path of cohort._legacy_sampling)
     legacy = _legacy is not None
@@ -1727,7 +1920,7 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
         pos = np.flatnonzero(risk)
         if st.is_filter:
             return risk.copy(), "filter", None, None
-        ctx = _Ctx(pop, U, pos, hits, stage=st.name, groups=design.groups, shared=shared)
+        ctx = _Ctx(pop, U, pos, hits, stage=st.name, groups=groups, shared=shared)
         by_units = st.draw is not None and st.draw.units is not None
         units = _Units(pop, ctx.idx, st.draw.units) if by_units else None
         ev = _StageEval(st, ctx, legacy, units)
@@ -1840,7 +2033,7 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
                                passed=passed, at_risk=at_risk, rule=rule, propensity=props,
                                uniforms="at_risk" if legacy else "per_person",
                                seed=getattr(streams, "seed", None), solved=solved,
-                               round_of=rounds_of)
+                               round_of=rounds_of, group_sources=group_sources)
 
 
 def _intercept(ev):
@@ -1952,7 +2145,7 @@ def _at_risk(pop, U, ar: AtRisk, passed, hits) -> np.ndarray:
     if ar.with_parents or ar.unrelated is not None:
         from .cohort import Cohort
 
-        c = Cohort(pop, U[m])
+        c = Cohort(_base_pop(pop), U[m])
         if ar.with_parents:
             c = c.with_parents()[0]
         if ar.unrelated is not None:

@@ -90,15 +90,18 @@ def test_stage_refuses(bad, match):
         Stage.from_dict({"name": "s", "base": {"rate": 0.1}, **bad})
 
 
-def test_design_refuses_unknown_group_variables_and_mismatched_names():
-    with pytest.raises(SpecError, match="not in groups"):
-        _design([{"by": "couple", "sd": {"on": "community.cohesion", "slope": 1.0}}])
-    with pytest.raises(SpecError, match="not in groups"):
+def test_design_refuses_unknown_group_variables_and_mismatched_names(pop):
+    # a variable the design does not define is read from the population when the design runs;
+    # one that neither defines is refused then
+    unknown = [
+        _design([{"by": "couple", "sd": {"on": "community.cohesion", "slope": 1.0}}]),
         Ascertainment.from_dict({"stages": [{"name": "s", "base": {"rate": 0.1}, "terms": [
-            {"on": "region.cohesion", "slope": 0.1}]}]})
-    with pytest.raises(SpecError, match="not a variable of groups"):
+            {"on": "region.cohesion", "slope": 0.1}]}]}),
         Ascertainment.from_dict({"stages": [{"name": "s", "base": {"by": "deme",
-                                                                   "table": "share"}}]})
+                                                                   "table": "share"}}]})]
+    for d in unknown:
+        with pytest.raises(ValueError, match="neither the design's groups"):
+            ascertain(pop, d, seed=1)
     with pytest.raises(SpecError, match="level per person"):
         _design([{"by": "couple", "sd": 1.0}], groups={"couple": {"x": {"0": 1.0}}})
     with pytest.raises(SpecError, match="differ in grouping"):

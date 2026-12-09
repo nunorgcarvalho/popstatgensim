@@ -44,8 +44,11 @@ default; code that relied on that now passes `version=1`. Its description and re
 the sections headed "Version 1" below. Both are fitted with the shared calibration framework,
 `cohort/calibration.py`.
 
-A **version 3**, built on the ascertainment framework (thesisMgr `notes/ascertainment_design.md`),
-is planned; it is not designed or built here.
+**Version 3** (`ukb_like_cohort(..., version=3)`, recipe `UKB_LIKE_V3`, design `UKBLikeDesign`)
+adds identical and fraternal twins, puts the population on a map where adults settle near
+their birthplace, and recruits by distance to UK Biobank's 22 assessment centers on the stage
+language for ascertainment; see [Version 3](#version-3-twins-geography-and-recruitment-by-center).
+It is not the default yet.
 
 Rates per participant do not depend on the cohort's size (they depend on the fraction of the
 eligible population recruited, which the preset fixes), so a cohort of any size has UK
@@ -318,8 +321,8 @@ were not refitted. Cost was unchanged (11 minutes, 27 GB peak for the four repli
   UK Biobank's relatives are concentrated in fewer participants: participation runs in
   families beyond the first degree and in places (invitations went to people within 25 miles
   of 22 centers; relatives live close, Nait Saada et al. 2020). The model recruits every
-  relative beyond the first degree at the base rate wherever they live. Geographic structure
-  with recruitment by area is follow-up task-20261208-042209.
+  relative beyond the first degree at the base rate wherever they live. Version 3 adds
+  geography and recruitment by center.
 * **Distant relatives** are far too many against Nait Saada et al.'s curve (64% vs 23.4% at
   226.5 cM), for the same reason and those given for version 1; not a fit target.
 * **Half siblings in the pedigree (0.37 per person)** are more than register data suggest for
@@ -332,9 +335,219 @@ were not refitted. Cost was unchanged (11 minutes, 27 GB peak for the four repli
   file could be somewhat off too.
 * **Sibling groups of five or six** now occur (0.17 per 10,000 at 60,000; UKB 0.25), but are
   too rare to fit; groups of four vary between 0.9 and 1.5x.
-* **MZ twins** are not simulated (UKB: 3.7 pairs per 10,000; 2.27% of participants report a
-  multiple birth). Follow-up task-20261208-042209.
+* **MZ twins** are not simulated in version 2 (UKB: 3.7 pairs per 10,000; 2.27% of
+  participants report a multiple birth); version 3 has them.
 * **Not modeled:** participation by sex (54.4% of participants are women), deprivation and
   region (Fry et al. 2017), and the parent-child age gap is a little wide (SD 6.0 against
   ONS's 4.9-5.6 for the mothers' cohorts).
 
+
+## Version 3: twins, geography and recruitment by center
+
+`ukb_like_cohort(n, version=3)`; recipe `UKB_LIKE_V3`, design `UKBLikeDesign`
+(`ukb_like_design(3)`). Version 2's mating and birth years, plus three things UK Biobank's
+relatives depend on:
+
+* **Twins** (`mating.Twins`, given to `Mating` as `twins=`): after the offspring numbers are
+  drawn, some pairs of children of one union become twins, identical (one genome: the second
+  twin's gametes are a copy of the first's) or fraternal; twins share a birth year and
+  identical twins a sex. The pedigree treats identical twins as one genome for kinship (their
+  kinship is 1/2 and their relatives' kinship with either is the same), `pair_types` labels
+  them `MZ`, and the stage language has the relations `twins`, `mz_twins` and `dz_twins`.
+* **A map** (`Structure.map`): 20 x 30 square cells of 20 km covering Britain's extent
+  (easting 200-600 km, northing 120-720 km on the British National Grid), the same number of
+  people in every cell. An adult lives (mates and has its children) in its birth cell with
+  probability 0.692, moves locally with probability 0.136 (to another cell with chance
+  proportional to exp(-d / 25.4 km)), and moves anywhere with probability 0.172 (a
+  `Dispersal` kernel). Children are born where their parents live. Cells of 10 km (kernel
+  0.667 / 23.8 km / 0.174) held only a few hundred people per generation at the fitted
+  population size: the mean inbreeding of the last three generations was 3.5e-3 against 1.1e-3
+  with 20 km cells, and the full siblings per person 2.40 against 2.34 (the number of adults
+  per cell varies with migration while each cell's births are fixed, which spreads family
+  sizes). `Population.positions`
+  gives each person's birth and home position; the home cell is the attribute `home_deme`.
+* **Recruitment by center** (`UKBLikeDesign`, compiled to the stage language): the design's
+  places are the 22 centers (`UKB_CENTERS`); each person's `center` is the nearest one to where
+  they live at recruitment, and `center_distance` the distance to it. Stages: `eligible` (born
+  1937-1970), `reach` (within 40.2 km, the 25 miles of the invitations), `base` (taking part,
+  `log` link at rate `fraction` of those reached, with `match` terms for UK Biobank's
+  participants per center, birth-year deciles and 54.4% women), `relatives` (referral of
+  parents and children, full siblings and twins) and `mates`. A **later move**
+  (`Places.move`, `move_scale`) moves a share of people after their children are born, a
+  distance with mean 80 km: it leaves the genealogy as it is, and spreads relatives apart by the
+  time they are recruited. The moves are fixed per person (keyed by the person's index), so
+  every draw from one population sees the same positions. The design also takes a shared effect
+  by `[nuclear_family, center]` (`family_sd`, default 0).
+
+### Parameters and their sources
+
+| parameter | value | source | use |
+|---|---|---|---|
+| UK Biobank related pairs, sibling groups, families, MZ pairs | `UKB_FAMILY_COUNTS` (179 MZ pairs: 3.7 per 10,000) | KING (Bycroft et al. 2018) | fit targets (as version 2, plus MZ) |
+| Multi-partner fertility | 0.1 x the 1970 cohort's (1.8% of parents with offspring by two or more partners; 0.16 half siblings per person) | refitted to KING second-degree pairs (version 2: 0.25) | fit (outer, two points: 0.25 gave deg2 1.26x, 0.1 gave 1.08x) |
+| Participants who are a twin or triplet | 2.27% (11,217 of 493,686) | showcase, Data-Field 1777 | input: twin rates (`mz` 0.0063, `dz` 0.0127 per child with an unpaired younger sibling; 2.2% of people born 1937-1970 are twins) |
+| Share of twin births that are identical | about a third (UK, 1940s-1960s: about 3.5-4 identical twin maternities per 1,000 against 10-12 for all twins) | Weinberg's rule; vital statistics of the era (from memory, not checked against a table) | input (simulated 33%) |
+| Parent-offspring birthplace distance | 0 km 24.4%, 0-5 km 22.9%, 5-20 km 22.6%, 20-50 km 7.5%, 50-100 km 6.0%, over 100 km 16.6% (median 6 km) | the user's UK Biobank aggregates (Data-Fields 129-130, KING pairs; thesisMgr `notes/ukb_center_relatedness_aggregates.md`) | fit: the `Dispersal` kernel (0-20 / 20-50 / 50-100 / over 100 km matched exactly, with half of the stayers at distance 0) |
+| Assessment centers | 22 towns, approximate grid coordinates | UK Biobank, Data-Field 54 coding; coordinates written from memory, rounded to a few km | input (`UKB_CENTERS`) |
+| Participants per center | Stockport 0.75% to Leeds 8.80% | Data-Field 54, the user's aggregates (501,939) | input: `match` term of the base stage |
+| Invitation radius | 25 miles (40.2 km) of a center | Fry et al. 2017 | input: the `reach` stage |
+| Share female | 54.4% | Data-Field 31 | input: `match` term |
+| Same-center share by relationship | MZ 78.8%, PO 83.6%, FS 69.0%, deg2 63.6%, deg3 49.7%, all related 57.2%, random pairs 5.9% | the user's aggregates | fit: PO (through the later move); others checks |
+| Relatives per participant | 0: 69.8%, 1: 21.8%, 2 or more: 8.5%; 1.379 related individuals per related pair | the user's aggregates | checks |
+| Birthplace distances of FS, deg2, deg3 and random pairs | median 1, 4, 7 and 201 km | the user's aggregates | checks |
+| Related share by center | 16% (Barts) to 40% (Stoke, Newcastle) | the user's aggregates | check |
+
+### The fit
+
+The same framework as version 2 (`cohort/calibration.py`, `validation/ukb_calibrate.py
+--version 3`), on one population of 800,000 per generation (8.8 million people, 500 sites),
+in two rounds of three steps (1 hour 45 minutes and 7.3 GB on one core per population):
+
+1. The four family knobs of version 2 (`fraction`, `enrich_siblings`,
+   `enrich_parent_offspring`, `enrich_mates`) to deg2+3 (KING/pedigree ratio applied), FS, PO
+   and the two-parent ratio: `calibrate_design`, 8 damped Newton steps, 4 sampling seeds.
+2. The later move (`move`, over a mean of 80 km) to the share of parent-offspring pairs
+   recruited at the same center (83.6%), by secant steps.
+3. The twins' referral (`enrich_twins`) to UK Biobank's identical-twin pairs (3.7 per 10,000),
+   by secant steps on 12 seeds (a cohort of 12,000 has about 4 such pairs).
+
+A single six-knob Newton fit with one Jacobian went astray (the noisy identical-twin count and
+the move statistic made the Jacobian point every knob toward 0), which is why the fit is split.
+`geography_stats` computes the statistics of `UKB_GEO_TARGETS`, and `calibrate_design` takes
+them as `extra_stats`.
+
+The move's mean distance (80 km) was chosen from a scan on a population of 9 million (10 km
+cells): with
+the move's probability at 0.2, mean distances of 30, 80 and 200 km gave same-center shares of
+PO 0.88 / 0.86 / 0.88 and FS 0.71 / 0.69 / 0.71, so the distance matters little beside the
+probability, and 80 km gave the closest pattern over relationships.
+
+A shared effect by `[nuclear_family, center]` (`family_sd`) would make relatives near one center
+take part together. It is in the design but not fitted (0): geography alone already puts
+relatives at the same center more often than UK Biobank (without later moves: PO 0.95, FS 0.79,
+deg3 0.59 against 0.84, 0.69 and 0.50), so the shared effect has no target left to explain.
+(`--family-sd` fits it to the full siblings' same-center share, after the move.)
+
+**Population level.** Two choices were made outside the design fit, each on a few populations
+with the design refitted:
+
+* **Cell size.** On 10 km cells the fitted design gave KING deg2 1.30x and FS 1.13x; 20 km cells
+  (above) cut the background inbreeding threefold and the sibling excess a little, but left
+  deg2 at 1.26x.
+* **Multi-partner fertility.** Relatives live near participants, so close relatives are
+  recruited together more often than in version 2's population without places, and the
+  pedigree's second-degree pairs come out 1.10x before KING moves some first cousins up. A
+  lower multi-partner scale makes fewer half siblings: 0.25 (version 2's) gave KING deg2 1.26x,
+  0.1 gave 1.08x (two points, three verification cohorts each; a finer grid is open). The
+  recipe uses 0.1: 1.8% of parents have children by two partners, 0.16 half siblings per person
+  born 1937-1970, nearer the register data for later Dutch cohorts (0.06-0.12 living) than
+  version 2's 0.37.
+
+Fitted knobs (`UKBLikeDesign` defaults): `fraction` 0.0435, `enrich_siblings` 0 (at its bound:
+full siblings come out above UK Biobank's without any sibling referral, see below),
+`enrich_parent_offspring` 0.0048, `enrich_mates` 0.369, `enrich_twins` 0.056, `move` 0.172
+(mean 80 km), `family_sd` 0. Yield 0.018 cohort members per person of a generation, half of
+version 2's, because only about 29% of the map is within reach of a center: a cohort of 20,000
+needs 1.1 million people per generation (12 million in all).
+
+### Result
+
+Three verification cohorts of about 14,600 on the fitted population (sampling seeds not used in
+the fit; KING classes; per 10,000 participants, mean +- SD):
+
+| quantity | UKB | v3 | ratio |
+|---|---|---|---|
+| PO pairs | 128.1 | 123.7 +- 7.1 | 0.97 |
+| FS pairs | 463.8 | 530.0 +- 13.0 | 1.14 |
+| deg2 pairs | 227.2 | 246.0 +- 15.7 | 1.08 |
+| deg3 pairs | 1369.8 | 1381.7 +- 18.1 | 1.01 |
+| deg2 + deg3 | 1597.0 | 1627.7 +- 33.7 | 1.02 |
+| MZ pairs | 3.67 | 3.2 +- 2.4 | 0.87 |
+| two-parent ratio | 0.26 | 0.37 +- 0.05 | 1.43 |
+| FS groups | 412.2 | 459.7 +- 17.0 | 1.12 |
+| related individuals (deg <= 3) | 3023 | 3235 +- 41 | 1.07 |
+| RDR offspring | 946.0 | 1042.9 +- 31.5 | 1.10 |
+
+| geography | UKB | v3 |
+|---|---|---|
+| same center: PO / FS / deg2 / deg3 | 0.84 / 0.69 / 0.64 / 0.50 | 0.87 / 0.72 / 0.67 / 0.52 |
+| same center: all related / two at random | 0.57 / 0.059 | 0.60 / 0.057 |
+| related individuals per related pair | 1.379 | 1.42 |
+| participants with 0 / 1 / 2+ relatives | 0.70 / 0.22 / 0.08 | 0.68 / 0.23 / 0.10 |
+| PO birthplaces 0-20 / 20-50 / 50-100 / over 100 km | 0.70 / 0.07 / 0.06 / 0.17 | 0.70 / 0.08 / 0.05 / 0.17 |
+| deg3 birthplaces, same bins | 0.65 / 0.07 / 0.06 / 0.22 | 0.65 / 0.13 / 0.06 / 0.16 |
+| random pairs' birthplaces, same bins | 0.04 / 0.06 / 0.12 / 0.78 | 0.00 / 0.06 / 0.10 / 0.83 |
+| participants per center | Stockport 0.75% to Leeds 8.8% | within 10% for every center but Wrexham (0.13%; 2.2x) |
+
+The relatives' same-center shares fall with degree as in UK Biobank and sit 2-3 points above
+it; the share of participants with a relative and the related individuals per pair are close
+(version 2's related individuals were 1.12x). The MZ pairs are a handful per cohort, so their
+ratio and same-center share are noisy.
+
+On new populations (`validation/ukb_family_structure.py --version 3 --n-cohort 20000 --reps 3
+--seed 101`: population seeds 101-103, none used in the fit, 2,000 sites, KING classes), per
+10,000 participants (replicate SD):
+
+| quantity | UKB | v3, 3 x 20k | ratio |
+|---|---|---|---|
+| MZ pairs | 3.67 | 3.1 +- 1.6 | 0.84 |
+| PO pairs | 128.1 | 134.9 +- 14.4 | 1.05 |
+| FS pairs | 463.8 | 548.2 +- 23.8 | 1.18 |
+| deg2 pairs | 227.2 | 244.9 +- 14.4 | 1.08 |
+| deg3 pairs | 1369.8 | 1427.7 +- 29.5 | 1.04 |
+| related individuals (deg <= 3) | 3023 | 3300 +- 6 | 1.09 |
+| FS groups (of 3 / 4) | 412.2 (20.8 / 1.31) | 474.4 (28.2 / 3.1) | 1.15 |
+| families, 0 / 1 / 2 parents | 407.8 / 80.7 / 21.0 | 471.8 / 79.7 / 25.3 | 1.16 / 0.99 / 1.20 |
+| RDR offspring | 946.0 | 1086.4 +- 32.1 | 1.15 |
+| closest relative >= 630 / 226.5 / 56.6 cM | 30.2% / 23.4% / 64.6% | 32.9% / 55.6% / 93.5% | |
+| same center: MZ / PO / FS / deg2 / deg3 | 0.79 / 0.84 / 0.69 / 0.64 / 0.50 | 0.78 / 0.86 / 0.73 / 0.65 / 0.55 | |
+| participants with 0 / 1 / 2+ relatives | 0.70 / 0.22 / 0.08 | 0.67 / 0.23 / 0.10 | |
+| related individuals per related pair | 1.379 | 1.40 | |
+| participants who are twins | 2.27% (any multiple birth) | 2.30% | |
+| women | 54.4% | 52.8% | |
+
+The full-sibling excess is larger on new populations than on the fitted one (1.18x against
+1.14x), and sibling groups of three and four are too common: sibships are too large (below).
+Against Nait Saada et al.'s distant-relative curve the cohort has fewer participants with a
+relative sharing at least 226.5 cM than version 2 had (56% against 64%; UK Biobank 23.4%) but
+still far too many: ten generations of a small population (12 million people in all, against
+Britain's tens of millions per generation) make everyone a distant cousin of someone nearby.
+The share of participants with a relative varies by center from 15% to 50% (UK Biobank 16% to
+40%), but not in UK Biobank's pattern (its London centers are lowest; here they are near the
+middle), because the map's density is uniform. Cost: about 2.4 minutes per replicate of
+20,000 and 16.7 GB peak (12 million people), on one core.
+
+### What is still off, and why
+
+* **Full siblings 1.14-1.18x** with no sibling referral at all (`enrich_siblings` at 0). The
+  population has 2.37 full siblings per person born 1937-1970 (version 2: 2.29; UK Biobank
+  participants report 2.23): each cell's births per generation are fixed while its adults vary
+  with migration, which spreads family sizes. A per-cell birth count that follows the adults
+  would remove this.
+* **Siblings are born at one place** (every FS pair in the same cell; UK Biobank: 14% born more
+  than 20 km apart), because families do not move between births. Second- and third-degree
+  relatives born over 100 km apart are too few (0.07 and 0.16 against 0.13 and 0.22): one
+  dispersal per generation and the later move do not reach as far as real migration.
+* **Random pairs' birthplaces**: a uniform map has too few pairs born within 20 km (0.4%
+  against 3.9%): real population density is concentrated in cities.
+* **Two-parent ratio** comes out 1.2-1.4x under KING in verification against 1.0 in the fit
+  (pedigree classes); it rests on about 100 offspring per cohort.
+* **Women 52.7%** (UK Biobank 54.4%): the base stage matches 54.4%, and the mates added are
+  mostly men.
+* **The map is a rectangle**, uniformly populated, with the centers at approximate coordinates;
+  only about 29% of it is within reach, and the base stage's per-center rates vary several-fold
+  to give UK Biobank's participants per center (the rates of real centers varied less, with
+  population density doing the rest). A parallel fit without the per-center match
+  (`center_shares={}`, 10 km cells) gave full siblings 1.06x against 1.08x with it (KING
+  verification), at the cost of participants per center between 0.3x and 2.3x of UK
+  Biobank's.
+* **Distant relatives** (Nait Saada et al.'s curve) are far too many, as in version 2 (above).
+* **Not built:** cross-center pairs between neighboring centers (UK Biobank: Manchester-Bury,
+  Glasgow-Edinburgh, ...) are not tabulated.
+
+### Cost of the stage engine at this scale
+
+On a version-3 population of 3.5 million (one core): `Pedigree.inbreeding` of everyone 138 s; a
+shared effect `by: kinship` 49 s, or 0.8 s with `inbreeding: false`; referral by `degree_2` 6 s
+and by `degree_3` 11 s. At UK Biobank-like scale (6-12 million) these grow about linearly: use
+`inbreeding: false` for kinship-shared effects in repeated fits.

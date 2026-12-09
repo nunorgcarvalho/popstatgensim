@@ -11,6 +11,15 @@ compared across grid points (``--collect``) to choose the multi-partner scale.
 
 Run one point:  ``PYTHONPATH=src python validation/ukb_calibrate.py --mpf-scale 0.25 --out d``
 Collect:        ``PYTHONPATH=src python validation/ukb_calibrate.py --collect d/*.json``
+
+**Version 3** (``--version 3``): builds the version-3 population (twins, the map with its
+dispersal kernel), records the twin shares, and fits the six knobs of `UKBLikeDesign`
+in rounds: the four knobs above (as version 2), then ``move``, the chance of a later move, to
+the share of parent-offspring pairs recruited at the same center, then ``enrich_twins`` to the
+identical-twin pairs (a small count: more seeds and secant steps; one six-knob Newton fit with
+a single Jacobian went astray); ``--family-sd`` also fits the shared effect by nuclear family
+and center to the full siblings' share with `calibration.geography_stats` as extra statistics; the verification adds the
+geography statistics against `calibration.UKB_GEO_TARGETS`.
 """
 
 from __future__ import annotations
@@ -25,6 +34,9 @@ import numpy as np
 
 KNOBS = {"fraction": "deg2+3", "enrich_siblings": "FS", "enrich_parent_offspring": "PO",
          "enrich_mates": "two_parent_ratio"}
+GEO_REPORT = ["same_center_MZ", "same_center_PO", "same_center_FS", "same_center_deg2",
+              "same_center_deg3", "same_center_related", "same_center_random",
+              "related_per_pair", "relatives_0", "relatives_1", "relatives_2+"]
 REPORT = ["PO", "FS", "deg2", "deg3", "deg2+3", "two_parent_ratio", "fs_groups",
           "fs_groups_3plus", "fs_groups_5plus", "related", "rdr_offspring"]
 
@@ -87,6 +99,125 @@ def run_point(a):
         json.dump(out, f, indent=1, default=str)
 
 
+def run_point_v3(a):
+    import popstatgensim as psg
+    from popstatgensim.cohort import family_structure, sample_cohort
+    from popstatgensim.cohort.calibration import (UKB_GEO_TARGETS, UKB_TARGETS, calibrate_design,
+                                                  cohort_stats, geography_stats,
+                                                  population_stats, target_table)
+    from popstatgensim.cohort.ukb_like import UKB_LIKE_V3, ukb_like_design, ukb_like_population
+
+    t0 = time.time()
+
+    def log(m):
+        print(f"[{time.time() - t0:7.0f}s] {m}", flush=True)
+
+    from popstatgensim.cohort.ukb_like import ukb_like_mating
+
+    pop = ukb_like_population(a.n_gen * UKB_LIKE_V3["yield"],
+                              genome=psg.GenomeMap.human_like(a.sites), seed=a.seed, version=3,
+                              mating=ukb_like_mating(version=3, mpf_scale=a.mpf_scale))
+    log(f"built version 3: {pop}")
+    ps = population_stats(pop)
+    ind = pop.individuals
+    yb = np.floor(np.asarray(ind.attrs["birth_year"]))
+    win = (yb >= 1937) & (yb <= 1970)
+    co, mz = np.asarray(ind.attrs["co_twin"]), np.asarray(ind.attrs["twin_mz"])
+    ps["twin_share"] = float(np.mean(co[win] >= 0))
+    ps["mz_share_of_twins"] = float(np.mean(mz[win & (co >= 0)] == 1))
+    log(f"population: {ps}")
+
+    design = ukb_like_design(3)
+    if a.start:
+        design = design.replace(**json.loads(a.start))
+    targets = {**UKB_TARGETS, **UKB_GEO_TARGETS}
+    seeds = tuple(range(1, a.nseeds + 1))
+
+    fs = family_structure(sample_cohort(pop, design, seed=999).cohort)
+    st = cohort_stats(fs)
+    kratio = st["deg2+3"] / max(st["ped_deg2"] + st["ped_deg3"], 1e-9)
+    log(f"KING/pedigree deg2+3 ratio {kratio:.3f}")
+
+    def stat_at(d, name, sds):
+        """A statistic pooled over seeds (counts summed for MZ pairs)."""
+        num = den = 0.0
+        for sd in sds:
+            sc = sample_cohort(pop, d, seed=sd)
+            fs = family_structure(sc.cohort, classify="pedigree")
+            if name == "MZ":
+                num += fs.pairs["MZ"] * 1e4
+                den += fs.n
+            else:   # the design's own places: their later moves change with the knob
+                num += geography_stats(sc.cohort, fs, d.places)[name] * fs.n
+                den += fs.n
+        return num / den
+
+    def fit_1d(d, knob, name, x0, x1, sds, lo=0.0, hi=1.0):
+        """Secant steps on one knob (the statistic is close to linear in it)."""
+        f0, f1 = stat_at(d.replace(**{knob: x0}), name, sds), None
+        f1 = stat_at(d.replace(**{knob: x1}), name, sds)
+        for _ in range(2):
+            if f1 == f0:
+                break
+            x2 = float(np.clip(x1 + (targets[name] - f1) * (x1 - x0) / (f1 - f0), lo, hi))
+            log(f"  {knob}: {x0:.4g}->{f0:.4g}, {x1:.4g}->{f1:.4g}; next {x2:.4g}")
+            x0, f0, x1 = x1, f1, x2
+            f1 = stat_at(d.replace(**{knob: x1}), name, sds)
+        log(f"  {knob} = {x1:.4g}: {name} {f1:.4g} (target {targets[name]:.4g})")
+        return float(f"{x1:.4g}")
+
+    # Rounds of: the four family knobs (as version 2), then the later move to the
+    # parent-offspring same-center share, then the twins' referral to the MZ pairs (a small
+    # count: more seeds, and a secant rather than a Jacobian).
+    history = []
+    for rnd in range(a.rounds):
+        res = calibrate_design(pop, design, KNOBS, targets=targets, seeds=seeds, iters=a.iters,
+                               corrections={"deg2+3": kratio}, log=log)
+        design = res.design
+        mv = fit_1d(design, "move", "same_center_PO", design.move,
+                    min(0.9, design.move * 1.5 + 0.02), seeds, hi=0.9)
+        design = design.replace(move=mv)
+        tw = fit_1d(design, "enrich_twins", "MZ", 0.0, max(design.enrich_twins, 0.2),
+                    tuple(range(1, 3 * a.nseeds + 1)))
+        design = design.replace(enrich_twins=tw)
+        if a.family_sd:
+            fsd = fit_1d(design, "family_sd", "same_center_FS", design.family_sd,
+                         design.family_sd + 0.5, seeds, hi=3.0)
+            design = design.replace(family_sd=fsd)
+        log(f"round {rnd}: {design.to_dict()}")
+        history.append({"x": res.x, "move": mv, "enrich_twins": tw,
+                        "history": [{"x": h["x"], "stats": h["stats"]} for h in res.history]})
+    res.design, res.x = design, {**res.x, "move": design.move,
+                                 "enrich_twins": design.enrich_twins,
+                                 "family_sd": design.family_sd}
+    res.history = history
+    finals = []
+    n_gen = ind.n / (UKB_LIKE_V3["generations"] + 1)
+    for k in range(a.nverify):
+        sc = sample_cohort(pop, res.design, seed=5000 + k)
+        fs = family_structure(sc.cohort)
+        s = cohort_stats(fs)
+        s.update(geography_stats(sc.cohort, fs, res.design.places, seed=k))
+        s["yield"] = s["n"] / n_gen
+        yb = np.floor(np.asarray(ind.attrs["birth_year"])[sc.cohort.idx])
+        s["birth_year_deciles"] = np.percentile(yb, np.arange(10, 100, 10)).tolist()
+        s["female_share"] = float(np.mean(np.asarray(ind.sex)[sc.cohort.idx] == 0))
+        s["king_by_truth"] = fs.king_by_truth
+        finals.append(s)
+        log(f"verify {k}: n={s['n']} yield={s['yield']:.4f} "
+            + " ".join(f"{r}={s.get(r, np.nan):.3f}" for r in REPORT + ["MZ"] + GEO_REPORT))
+    log("\n" + target_table(finals, UKB_TARGETS, REPORT + ["MZ"]))
+    geo_names = [k for k in UKB_GEO_TARGETS if not k.startswith("center_share")]
+    log("\n" + target_table(finals, UKB_GEO_TARGETS, geo_names))
+    log("\n" + target_table(finals, UKB_GEO_TARGETS,
+                             [k for k in UKB_GEO_TARGETS if k.startswith("center_share")]))
+    os.makedirs(a.out, exist_ok=True)
+    out = {"label": "v3", "args": vars(a), "population": ps, "king_ratio_deg23": kratio,
+           "x": res.x, "rounds": res.history, "verify": finals, "seconds": time.time() - t0}
+    with open(os.path.join(a.out, f"calib_v3_mpf{a.mpf_scale:g}_seed{a.seed}.json"), "w") as f:
+        json.dump(out, f, indent=1, default=str)
+
+
 def collect(paths):
     from popstatgensim.cohort.calibration import UKB_FACTS, UKB_TARGETS
 
@@ -114,6 +245,10 @@ def collect(paths):
 
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    ap.add_argument("--version", type=int, choices=[2, 3], default=2)
+    ap.add_argument("--rounds", type=int, default=2, help="version 3: rounds of the fit")
+    ap.add_argument("--family-sd", action="store_true",
+                    help="version 3: also fit the shared effect by nuclear family and center to the same-center share of full siblings")
     ap.add_argument("--mpf-scale", type=float, default=0.25)
     ap.add_argument("--partners", choices=["ukb_parents", "uk_1970"], default="ukb_parents")
     ap.add_argument("--flat-years", action="store_true", help="no age-specific participation")
@@ -129,6 +264,8 @@ def main():
     a = ap.parse_args()
     if a.collect is not None:
         collect([p for g in a.collect for p in glob.glob(g)])
+    elif a.version == 3:
+        run_point_v3(a)
     else:
         run_point(a)
 

@@ -13,6 +13,12 @@ from UK Biobank's aggregate KING counts (`family_structure.UKB_FAMILY_COUNTS`). 
 population facts from UK Biobank's public showcase summaries, used as checks: participants'
 reported full siblings (Data-Fields 1873 and 1883, including deceased and twin siblings), the
 share who are part of a multiple birth (Field 1777) and the birth-year deciles (Field 34).
+
+For version 3, `geography_stats` computes statistics of where a cohort's relatives are recruited
+and were born (the share of related pairs at the same assessment center by relationship,
+birthplace distances, participants per center, relatives per participant), and
+`UKB_GEO_TARGETS` holds UK Biobank's values of them; ``calibrate_design(extra_stats=...)`` lets a
+knob target one of them.
 """
 
 from __future__ import annotations
@@ -26,8 +32,9 @@ from .family_structure import UKB_FAMILY_COUNTS, FamilyStructure, family_structu
 from .ascertainment import require_per_person
 from .sampling import SamplingDesign, sample_cohort
 
-__all__ = ["UKB_TARGETS", "UKB_FACTS", "cohort_stats", "population_stats", "CalibrationResult",
-           "calibrate_design", "target_table"]
+__all__ = ["UKB_TARGETS", "UKB_FACTS", "UKB_GEO_TARGETS", "DISTANCE_BINS", "cohort_stats",
+           "geography_stats", "population_stats", "CalibrationResult", "calibrate_design",
+           "target_table"]
 
 _U = UKB_FAMILY_COUNTS
 _S = 1e4 / _U["n"]
@@ -64,6 +71,121 @@ UKB_FACTS: dict = {
     # Field 34: deciles of year of birth (window ends 1937 and 1971 as the 0th and 10th)
     "birth_year_deciles": (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971),
 }
+
+
+#: Upper ends (km) of the birthplace-distance bins of `geography_stats` (the last is open).
+DISTANCE_BINS: tuple[float, ...] = (20.0, 50.0, 100.0)
+
+_UKB_CENTER_N = {  # Data-Field 54 participants per center (cohort.ukb_like.UKB_CENTER_PARTICIPANTS)
+    "Stockport": 3_786, "Manchester": 13_927, "Oxford": 14_042, "Cardiff": 17_875,
+    "Glasgow": 18_630, "Edinburgh": 17_184, "Stoke": 19_409, "Reading": 29_358,
+    "Bury": 28_282, "Newcastle": 36_968, "Leeds": 44_148, "Bristol": 42_952, "Barts": 12_554,
+    "Nottingham": 33_840, "Sheffield": 30_362, "Liverpool": 32_777, "Middlesbrough": 21_270,
+    "Hounslow": 28_839, "Croydon": 27_336, "Birmingham": 25_471, "Swansea": 2_280,
+    "Wrexham": 649,
+}
+
+#: UK Biobank by assessment center and birthplace (the user's aggregates from the UK Biobank
+#: data, KING pairs up to third degree, all ancestries; ``~/thesisMgr/notes/
+#: ukb_center_relatedness_aggregates.md``), in the units of `geography_stats`:
+#: ``same_center_<class>``, the share of related pairs of a class recruited at the same center
+#: (``random``: two participants at random); ``related_per_pair``, related individuals per
+#: related pair; ``relatives_<k>``, the share of participants with k relatives in the sample
+#: (``2+``: two or more); ``center_share_<center>``, participants per center (Data-Field 54);
+#: ``birth_dist_<class>_<bin>``, the distribution of the distance between the pair's birthplaces
+#: (Data-Fields 129-130, born in Great Britain) in the bins of `DISTANCE_BINS` (``le20``,
+#: ``le50``, ``le100``, ``gt100``).
+UKB_GEO_TARGETS: dict[str, float] = {
+    "same_center_MZ": 0.788, "same_center_PO": 0.836, "same_center_FS": 0.690,
+    "same_center_deg2": 0.636, "same_center_deg3": 0.497, "same_center_related": 0.572,
+    "same_center_random": 0.059,
+    "related_per_pair": 147_422 / 106_920,
+    "relatives_0": 0.6977, "relatives_1": 0.2177, "relatives_2+": 0.0846,
+    **{f"center_share_{k}": v / 501_939 for k, v in _UKB_CENTER_N.items()},
+    **{f"birth_dist_{c}_{b}": v / 100 for c, vals in {
+        "PO": (24.4 + 22.9 + 22.6, 7.5, 6.0, 16.6),
+        "FS": (45.9 + 24.2 + 16.2, 4.2, 2.8, 6.7),
+        "deg2": (27.1 + 26.7 + 21.3, 6.8, 5.0, 13.1),
+        "deg3": (21.4 + 23.4 + 20.1, 7.4, 6.2, 21.6),
+        "random": (0.33 + 0.60 + 3.00, 5.88, 12.36, 77.82)}.items()
+       for b, v in zip(("le20", "le50", "le100", "gt100"), vals)},
+}
+
+
+def _bin_shares(d: np.ndarray, prefix: str) -> dict:
+    edges = np.concatenate([[-np.inf], DISTANCE_BINS, [np.inf]])
+    names = ("le20", "le50", "le100", "gt100")
+    d = d[np.isfinite(d)]
+    if not d.size:
+        return {}
+    h = np.histogram(d, bins=edges)[0] / d.size
+    return {f"{prefix}_{b}": float(v) for b, v in zip(names, h)}
+
+
+def geography_stats(cohort, fs: FamilyStructure, places, *, center_names=None,
+                    place_name: str = "center", random_pairs: int = 200_000,
+                    seed: int = 0) -> dict:
+    """Statistics of a cohort's relatives by place, in the units of `UKB_GEO_TARGETS`.
+
+    Parameters
+    ----------
+    cohort : Cohort
+        Its population must have positions (a structure with coordinates).
+    fs : FamilyStructure
+        The cohort's tabulation (`family_structure`; its pairs are used).
+    places : Places
+        The assessment centers; a member's center is the one nearest where it lives (or was
+        born, as ``places.at`` says).
+    center_names : sequence of str, optional
+        Default the names of ``places.points``.
+    place_name : str
+        The places' name in the design (it keys their later moves, `Places.moved`).
+    random_pairs, seed : int
+        Random pairs of members drawn for the ``random`` statistics.
+    """
+    pop = cohort.pop
+    idx = np.asarray(cohort.idx, dtype=np.int64)
+    code, _ = places.nearest(places.moved(pop.positions(idx, at=places.at), idx, place_name))
+    birth = pop.positions(idx, at="birth")
+    names = list(places.points) if center_names is None else list(center_names)
+    pos = lambda g: np.searchsorted(idx, g)  # noqa: E731 - cohort indices are sorted
+    P, C = fs.pair_index, fs.pair_class
+    out: dict = {}
+    rel = C != ""
+    a, b = pos(P[rel, 0]), pos(P[rel, 1])
+    same = code[a] == code[b]
+    dist = np.sqrt(((birth[a] - birth[b]) ** 2).sum(axis=1))
+    cls = C[rel]
+    for c in ("MZ", "PO", "FS", "deg2", "deg3"):
+        sel = cls == c
+        if sel.any():
+            out[f"same_center_{c}"] = float(same[sel].mean())
+            if c != "MZ":
+                out.update(_bin_shares(dist[sel], f"birth_dist_{c}"))
+    if same.size:
+        out["same_center_related"] = float(same.mean())
+    n = idx.size
+    cnt = np.bincount(code[np.isfinite(code)].astype(np.int64), minlength=len(names))
+    out["same_center_random"] = float((cnt * (cnt - 1.0)).sum() / max(n * (n - 1.0), 1.0))
+    for k, nm in enumerate(names):
+        out[f"center_share_{nm}"] = float(cnt[k] / max(n, 1))
+    nrel = np.bincount(np.concatenate([a, b]), minlength=n)
+    out["related_per_pair"] = float((nrel > 0).sum() / max(rel.sum(), 1))
+    out["relatives_0"] = float(np.mean(nrel == 0))
+    out["relatives_1"] = float(np.mean(nrel == 1))
+    out["relatives_2+"] = float(np.mean(nrel >= 2))
+    for k, nm in enumerate(names):
+        at = code == k
+        if at.sum() >= 20:
+            out[f"related_share_{nm}"] = float(np.mean(nrel[at] > 0))
+    rng = np.random.default_rng(seed)
+    if n > 1:
+        i = rng.integers(0, n, random_pairs)
+        j = rng.integers(0, n, random_pairs)
+        ok = i != j
+        out.update(_bin_shares(np.sqrt(((birth[i[ok]] - birth[j[ok]]) ** 2).sum(axis=1)),
+                               "birth_dist_random"))
+    return out
 
 
 def cohort_stats(fs: FamilyStructure) -> dict:
@@ -165,8 +287,9 @@ class CalibrationResult:
 
 
 def _evaluate(pop, design: SamplingDesign, x: Mapping[str, float], seeds: Sequence[int],
-              classify: str, base_generation) -> dict:
-    """`cohort_stats` pooled over ``seeds`` (counts summed, then rated)."""
+              classify: str, base_generation, extra_stats=None) -> dict:
+    """`cohort_stats` (and ``extra_stats``) pooled over ``seeds`` (counts summed, then rated;
+    extra statistics weighted by cohort size)."""
     d = design.replace(**x)
     tot: dict = {}
     for sd in seeds:
@@ -174,6 +297,8 @@ def _evaluate(pop, design: SamplingDesign, x: Mapping[str, float], seeds: Sequen
         require_per_person(sc.result, "calibrate_design")
         fs = family_structure(sc.cohort, classify=classify, base_generation=base_generation)
         st = cohort_stats(fs)
+        if extra_stats is not None:
+            st.update(extra_stats(sc, fs))
         w = st["n"]
         for k, v in st.items():
             if k == "n":
@@ -200,6 +325,7 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
                      base_generation: int | None = None,
                      bounds: Mapping[str, tuple[float, float]] | None = None,
                      max_rel_change: float = 0.5,
+                     extra_stats: Callable | None = None,
                      log: Callable[[str], None] | None = print) -> CalibrationResult:
     """Fit a sampling design's knobs to targets on a fixed population (damped Newton steps).
 
@@ -207,8 +333,9 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
     ----------
     pop : Population
         With birth years; the design is drawn from it repeatedly.
-    design : SamplingDesign
-        Starting design; the knobs' starting values are its fields. Its draws use the stage
+    design : SamplingDesign or UKBLikeDesign
+        Starting design (any spec with ``to_ascertainment``); the knobs' starting values are its
+        fields. Its draws use the stage
         engine's per-person random numbers, so with fixed ``seeds`` every statistic moves
         smoothly with the knobs (`ascertainment.require_per_person` guards this).
     knobs : mapping
@@ -240,6 +367,10 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
     max_rel_change : float
         Trust region: a step changes each knob by at most this fraction of its value (or of
         0.01 for knobs near 0), so a noisy Jacobian cannot throw the fit off.
+    extra_stats : callable, optional
+        ``extra_stats(sampled_cohort, family_structure) -> dict`` of further statistics a knob
+        may target (shares, such as `geography_stats`; pooled over the seeds weighted by cohort
+        size); give their targets in ``targets``.
     log : callable or None
         Progress lines.
 
@@ -259,7 +390,7 @@ def calibrate_design(pop, design: SamplingDesign, knobs: Mapping[str, str], *,
 
     def stats_at(xv):
         st = _evaluate(pop, design, dict(zip(names, xv.tolist())), seeds, classify,
-                       base_generation)
+                       base_generation, extra_stats)
         for k, f in corr.items():
             if k in st:
                 st[k] *= f
