@@ -17,6 +17,7 @@ whose domain the document does not state.
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass, field
 from typing import Iterable, Mapping
 
@@ -26,9 +27,35 @@ from sympy.printing.latex import LatexPrinter
 
 from .operators import MOMENTS, OVERS
 
-__all__ = ["Family", "Vocabulary", "SAMPLES"]
+__all__ = ["Family", "Vocabulary", "Parent", "SAMPLES"]
 
 SAMPLES = ("real", "unit", "positive", "binary", "sign")
+
+_PARENT = re.compile(r"^([A-Za-z])\((.+)\)$")
+
+
+class Parent(sp.Function):
+    """The parent of an individual on one side: ``Parent(u, i)`` is the document's ``u(i)``.
+
+    An index value, not a family: it fills an individual slot (``x_{u(i),k}`` is
+    ``x[Parent(u, i), k]``), so a symbol indexed by a parent is that parent's variable. Its
+    first argument is an origin (an index letter ``u`` or a literal ``m``, ``p``), its second an
+    individual, possibly a parent itself (``m(p(i))``, the paternal grandmother). A rule over
+    ``u`` and ``i`` reaches inside it, so ``x^{(u)}_{ik} = \tfrac12 x_{u(i),k} + ...`` applies
+    at ``u = m``.
+    """
+    nargs = 2
+
+    @classmethod
+    def eval(cls, origin, individual):  # noqa: D102 - SymPy hook; None keeps it unevaluated
+        return None
+
+    def _sympystr(self, printer) -> str:
+        return f"{printer._print(self.args[0])}({printer._print(self.args[1])})"
+
+    def _latex(self, printer, exp=None) -> str:
+        out = f"{printer._print(self.args[0])}({printer._print(self.args[1])})"
+        return out if exp is None else f"{out}^{{{exp}}}"
 
 
 @dataclass(frozen=True)
@@ -163,12 +190,39 @@ class Vocabulary:
         return self._objects[name][tuple(idx)]
 
     def index_value(self, kind: str, value) -> sp.Basic:
-        """A slot value: a literal of type ``kind`` or an index letter, as a SymPy symbol."""
+        """A slot value: a literal of type ``kind``, an index letter, or, for an individual, a
+        parent of one (``"u(i)"``, ``"m(p(i))"``; see :meth:`parent`), as a SymPy object."""
         if isinstance(value, sp.Basic):
             return value
         if (kind, value) in self._literals:
             return self._literals[(kind, value)]
+        if kind == "individual" and "(" in value:
+            return self.parent(value)
         return self.index(value)
+
+    def parent(self, value: str) -> sp.Basic:
+        """The individual index expression ``value`` as a SymPy object: ``"u(i)"`` is
+        ``Parent(u, i)``, ``"m(p(i))"`` is ``Parent(m, Parent(p, i))``; a bare letter is that
+        index letter. The origin is a literal when declared as one (``m``), else an index
+        letter. Anything else raises ``ValueError``."""
+        value = value.replace(" ", "")
+        if re.fullmatch(r"[A-Za-z]'*", value):
+            return self.index(value)
+        m = _PARENT.match(value)
+        if m is None:
+            raise ValueError(f"{value!r} is not an individual index expression")
+        side, inner = m.groups()
+        origins = {l for fam in self.families for l, kind in fam.slots if kind == "origin"}
+        if ("origin", side) not in self._literals and side not in origins:
+            raise ValueError(f"{side!r} in {value!r} is not an origin letter or literal")
+        return Parent(self.index_value("origin", side), self.parent(inner))
+
+    def is_parent_expression(self, value: str) -> bool:
+        """Whether ``value`` is a (possibly nested) parent of an individual letter."""
+        try:
+            return isinstance(self.parent(value), Parent)
+        except ValueError:
+            return False
 
     @staticmethod
     def index(letter: str) -> sp.Symbol:

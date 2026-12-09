@@ -34,7 +34,7 @@ from sympy.core.function import AppliedUndef
 
 from .domains import Domain
 from .operators import MOMENTS, OVERS
-from .vocabulary import Vocabulary
+from .vocabulary import Parent, Vocabulary
 
 __all__ = ["Rule", "Domain", "Independence", "Premise", "Registry", "KINDS", "head_of"]
 
@@ -54,6 +54,13 @@ def head_of(expr: sp.Basic) -> tuple:
     if isinstance(expr, sp.Pow) and head_of(expr.base) != ("other",):
         return ("pow",) + head_of(expr.base)
     return ("other",)
+
+
+def introduces_parent(lhs: sp.Basic, rhs: sp.Basic) -> bool:
+    """Whether ``rhs`` holds a parent index that ``lhs`` does not: the equation expresses an
+    individual's quantity through its parents' (``x^{(u)}_{ik} := T^{(u)}_{ik}
+    \\breve{x}^{(m)}_{u(i),k} + ...``, ``x_{ik} = \\tfrac12 x_{m(i),k} + ...``)."""
+    return bool(rhs.atoms(Parent) - lhs.atoms(Parent))
 
 
 @dataclass(frozen=True)
@@ -174,7 +181,13 @@ class Registry:
         rhs = rhs.replace(lambda e: isinstance(e, sp.Sum),
                           lambda e: e.xreplace({lim[0]: sp.Dummy(lim[0].name)
                                                 for lim in e.limits}))
-        wilds = {s: sp.Wild(f"{s.name}_") for s in generic}
+        # A rule that expresses an individual through its parents (x_{ik} = x_{m(i),k}/2 + ...)
+        # would rewrite the parents' terms it produces, then the grandparents', without end (or
+        # trade a parent's own variable for its ancestors'): its wildcards match only plain
+        # index values, so it expands the individuals a step names by one generation and never
+        # reaches into a parent index.
+        props = [lambda e: not e.has(Parent)] if introduces_parent(lhs, rhs) else []
+        wilds = {s: sp.Wild(f"{s.name}_", properties=props) for s in generic}
         return Rule(lhs.xreplace(wilds), rhs.xreplace(wilds), text or f"{lhs} = {rhs}")
 
     def premise(self, id: str, kind: str, *,

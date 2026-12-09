@@ -41,6 +41,8 @@ PROVISIONAL_IDS = {
 def vocabulary() -> Vocabulary:
     """The symbols of Sections 1.1 to 1.2.2, named by the shared vocabulary's ids."""
     I, K, U = ("i", "individual"), ("k", "site"), ("u", "origin")
+    H = ("h", "origin")         # the parent's own allele, in a gamete copy
+    J = ("j", "individual")     # the second member of a pair
     fams = [
         Family("y", (I,), IND, latex="y_{%(i)s}"),
         Family("g", (I,), IND, latex="g_{%(i)s}"),
@@ -59,6 +61,22 @@ def vocabulary() -> Vocabulary:
         Family("x_perp", (I, K), BOTH, latex=r"x^{\perp}_{%(i)s%(k)s}"),
         Family("g_perp", (I,), IND, latex=r"g^{\perp}_{%(i)s}"),
         Family("T", (U, I, K), BOTH, "binary", latex="T^{(%(u)s)}_{%(i)s%(k)s}"),
+        # Gamete formation (box Gamete-formation, approved 2026-12-09): the gamete copy of a
+        # parent's allele h (glossary gamete-allele; forms: centered and as a count), the
+        # mutation indicator (mutation-indicator) and the mutation rate (mutation-rate, which
+        # the No-mutation box sets to 0). The copy is indexed by the parent: x_{u(i),k}.
+        Family("x_gamete", (H, I, K), BOTH, latex=r"\breve{x}^{(%(h)s)}_{%(i)s%(k)s}"),
+        Family("G_gamete", (H, I, K), BOTH, "binary", latex=r"\breve{G}^{(%(h)s)}_{%(i)s%(k)s}"),
+        Family("Delta", (H, I, K), BOTH, "binary", latex=r"\Delta^{(%(h)s)}_{%(i)s%(k)s}"),
+        Family("nu", (), frozenset(), "unit", latex=r"\nu"),
+        # Section 1.5, identity by state and genotypic similarity (glossary ids
+        # genotypic-similarity, genotypic-similarity-hat, grm, number-of-genotyped-variants,
+        # ibs-proportion). The pair (i, j) is two individual slots.
+        Family("A", (I, J), IND, latex="A_{%(i)s%(j)s}"),
+        Family("A_hat", (I, J), IND, latex=r"\widehat{A}_{%(i)s%(j)s}"),
+        Family("GRM", (), IND, latex=r"\mathbf{A}"),
+        Family("M_T", (), frozenset(), "positive", latex="M_T"),
+        Family("IBS_bar", (I, J), IND, "unit", latex=r"\overline{\mathrm{IBS}}_{%(i)s%(j)s}"),
         Family("p", (K,), VAR, "unit", latex="p_{%(k)s}"),
         Family("q", (K,), VAR, "unit", latex="q_{%(k)s}"),
         Family("beta", (K,), VAR, latex=r"\beta_{%(k)s}"),

@@ -62,9 +62,11 @@ class _Moment(sp.Function):
         inner = ", ".join(printer._print(a) for a in self.operands)
         return f"{self._label}{_subscript(self.over)}[{inner}]"
 
-    def _latex(self, printer) -> str:
+    def _latex(self, printer, exp=None) -> str:
         inner = ", ".join(printer._print(a) for a in self.operands)
-        return r"\mathrm{%s}%s\left[%s\right]" % (self._label, _latex_subscript(self.over), inner)
+        out = r"\mathrm{%s}%s\left[%s\right]" % (self._label, _latex_subscript(self.over), inner)
+        # SymPy's printer passes ``exp`` for a power of a function node (E[x]^2)
+        return out if exp is None else r"%s^{%s}" % (out, exp)
 
 
 class E(_Moment):

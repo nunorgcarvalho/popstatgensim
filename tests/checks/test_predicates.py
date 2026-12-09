@@ -199,7 +199,7 @@ def test_capabilities_returns_a_fresh_dict_with_the_documented_keys():
 
 
 def test_outbred_founders_after_the_founders_is_not_a_spec_property():
-    out = evaluate({"named": "founders.alleles_not_ibd", "args": {"t_B": 3}}, study())
+    out = evaluate({"named": "founders.alleles_not_ibd", "args": {"t_F": 3}}, study())
     assert out.verdict is Verdict.NOT_APPLICABLE and "pedigree" in out.because[0]["reason"]
 
 

@@ -61,7 +61,7 @@ import sympy as sp
 from ..core import expr as X
 from .domains import Domain, split_membership
 from .operators import MOMENTS, Cov, E, Var, over_symbol
-from .premises import Independence, Premise, Registry, head_of
+from .premises import Independence, Premise, Registry, head_of, introduces_parent
 from .steps import Display, Line, Step
 from .vocabulary import Vocabulary
 
@@ -132,8 +132,11 @@ class ExprReader:
                 raise AdapterError(f"{node.name}: index {letter} is not bound")
             value = given[letter]
             if (kind, value) not in self.vocab._literals and not _LETTER.match(value):
-                raise AdapterError(f"{node.name}: index value {value!r} (an index expression) "
-                                   "is not supported")
+                if kind == "individual" and self.vocab.is_parent_expression(value):
+                    value = self.vocab.parent(value)        # u(i): that parent's variable
+                else:
+                    raise AdapterError(f"{node.name}: index value {value!r} (an index "
+                                       "expression) is not supported")
             values.append(value)
         return self.vocab(node.name, *values)
 
@@ -830,7 +833,9 @@ def premises_from_extractor(items: Any, parse: LatexReader, registry: Registry) 
     ``items`` is an :class:`Extracted`, the extractor's JSON, or a list of items.
 
     - A definition with a ``domain`` (a bare set) gives a definition premise with that domain,
-      for the family of its ``symbol``.
+      for the family of its ``symbol``. A definition whose symbol no item defines gets its
+      defining rule from its ``def`` text (``S := ...``) or by solving the one-line display its
+      ``label`` names (:func:`_defining_rules`); that label becomes an alias of it.
     - A typed item gives a premise of the kind its category's family implies (structural;
       parameter: an assumption; result); an identity is a result. An item with ``:=`` is a
       definition (always available) when it is untyped or when a ``\\definition`` names it as
@@ -867,6 +872,7 @@ def premises_from_extractor(items: Any, parse: LatexReader, registry: Registry) 
                 registry.alias(alias, iid)
         if item.get("parts"):
             registry.alias(iid, _ids(item["parts"]))
+    warnings += _definition_texts(doc, parse, registry)
     warnings += _refinements(doc, registry)
     return warnings
 
@@ -934,6 +940,9 @@ def _refinements(doc: Extracted, registry: Registry) -> list[str]:
     return warnings
 
 
+_INLINE_MATH = re.compile(r"\$([^$]+)\$")
+
+
 def _definition_premise(item: Mapping[str, Any], parse: LatexReader, registry: Registry):
     if not item.get("domain"):
         return
@@ -944,6 +953,96 @@ def _definition_premise(item: Mapping[str, Any], parse: LatexReader, registry: R
     (fam,) = _family_names(parse.expression(var), registry.vocab)
     registry.add(Premise(item["id"], "definition", domains=(Domain(fam, dom),),
                          statement=f"{var} \\in {dom}"))
+
+
+def _definition_texts(doc: Extracted, parse: LatexReader, registry: Registry) -> list[str]:
+    """Definitions stated only in a ``\\definition``'s ``def`` text: for each definition whose
+    symbol no implicit (definition) rule rewrites yet, the formula of its ``def`` that defines
+    the symbol (see :func:`_defining_rules`) becomes a definition premise under the
+    definition's id (merged with its domain premise, if any), and the display it names as its
+    ``label``, when that is not registered itself, an alias of it."""
+    warnings: list[str] = []
+    defined = {head_of(r.lhs) for p in registry.premises.values() if p.implicit for r in p.rules}
+    displays = {i.get("id"): i for i in doc.items}
+    for d in doc.definitions:
+        try:
+            found = _defining_rules(d, parse, registry, displays)
+        except (AdapterError, ValueError, KeyError) as err:
+            warnings.append(f"{d.get('id')}: {err}")
+            continue
+        if not found:
+            continue
+        rules, text = found
+        if any(r.head in defined for r in rules):
+            continue
+        did = d["id"]
+        old = registry.premises.get(did)
+        if old is not None:
+            registry.premises[did] = dataclasses.replace(
+                old, rules=old.rules + tuple(rules), statement=f"{old.statement}; {text}")
+        elif did in registry:
+            continue                # an alias of another premise
+        else:
+            registry.add(Premise(did, "definition", tuple(rules), statement=text))
+        defined.update(r.head for r in rules)
+        label = d.get("label")
+        if label and label not in registry:
+            registry.alias(label, did)
+    return warnings
+
+
+def _defining_rules(item: Mapping[str, Any], parse: LatexReader, registry: Registry,
+                    displays: Mapping[str, Mapping[str, Any]] = {}):
+    """``([rule], text)``: how a ``\\definition`` defines its ``symbol``, or ``None``.
+
+    - A formula ``S := rhs`` of its ``def`` text, with ``S`` the symbol (``x^{\\perp}_{ik} :=
+      x^{\\perp(m)}_{ik} + x^{\\perp(p)}_{ik}``, stated in the prose after the display).
+    - Otherwise, the equation ``a = b`` of the one-line display its ``label`` names, when the
+      symbol occurs in it linearly, with a numeric coefficient: the definition is that equation
+      solved for the symbol (``x^{(u)}_{ik} = \\tfrac12 x_{u(i),k} + x^{\\perp(u)}_{ik}``
+      defines the residual as ``x^{(u)}_{ik} - \\tfrac12 x_{u(i),k}``). A ``def`` text's ``=``
+      is never solved: it may state a property (``\\E[G^{(u)}_{ik}] = p_k``), not the definition.
+    A solved form that holds a moment is not taken."""
+    symbol_tex = item.get("symbol")
+    if not symbol_tex:
+        return None
+    try:
+        target = parse.expression(symbol_tex)
+    except AdapterError:
+        return None
+    if registry.vocab.family_of(target) is None:
+        return None
+    for formula in _INLINE_MATH.findall(item.get("def") or ""):
+        sides, rels = parse(formula)
+        if rels == [":="] and all(v is not None for v, _ in sides) and sides[0][0] == target:
+            return [registry.rule(target, sides[1][0])], formula
+    display = displays.get(item.get("label") or "")
+    lines = (display or {}).get("lines") or []
+    if len(lines) != 1:
+        return None
+    eqs = equations_of(lines[0]["tex"])
+    if len(eqs) != 1:
+        return None
+    sides, rels = parse(eqs[0])
+    if rels != ["="] or any(v is None for v, _ in sides):
+        return None
+    solved = _solve_for(sides[0][0] - sides[1][0], target)
+    if solved is None or solved.atoms(*MOMENTS):
+        return None
+    return [registry.rule(target, solved)], eqs[0]
+
+
+def _solve_for(expr: sp.Basic, target: sp.Basic) -> sp.Basic | None:
+    """``target`` from ``expr = 0`` when ``expr`` is linear in it with a nonzero numeric
+    coefficient, else ``None``."""
+    expr = sp.expand(expr)
+    if not expr.has(target):
+        return None
+    coeff = expr.coeff(target)
+    rest = sp.expand(expr - coeff * target)
+    if not coeff.is_number or coeff == 0 or rest.has(target):
+        return None
+    return sp.expand(-rest / coeff)
 
 
 def _independent(value: Any) -> list[list[str]]:
@@ -970,7 +1069,12 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
         chains = [(s, r) for s, r in chains
                   if not any(p and "independence statement" in p for _, p in s)]
     defining = any(":=" in rels for _, rels in chains)
-    if defining:            # any item whose math is lhs := rhs defines lhs (psgw, round 3)
+    if defining and _through_parents(chains) and doc.kind_of_category(category):
+        # x^{(u)}_{ik} := T^{(u)}_{ik} \breve{x}^{(m)}_{u(i),k} + ... (Segregation) holds for an
+        # individual whose parents are in the pedigree, not for every individual: it is used
+        # when cited, under its category's kind, and the definition it refines stays implicit
+        kind = doc.kind_of_category(category)
+    elif defining:          # any item whose math is lhs := rhs defines lhs (psgw, round 3)
         kind = "definition"
     elif identity:
         kind = "result"
@@ -1039,6 +1143,20 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
     registry.add(Premise(iid, kind, tuple(rules), tuple(domains), tuple(independences),
                          statement or "", item.get("note", "")))
     return warnings
+
+
+def _through_parents(chains) -> bool:
+    """Whether every readable ``:=`` of ``chains`` expresses its left side through parents."""
+    found = False
+    for sides, rels in chains:
+        values = [v for v, _ in sides]
+        for (a, b), rel in zip(zip(values, values[1:]), rels):
+            if rel != ":=" or a is None or b is None:
+                continue
+            if not introduces_parent(a, b):
+                return False
+            found = True
+    return found
 
 
 def _split_top(text: str, sep: str) -> list[str]:

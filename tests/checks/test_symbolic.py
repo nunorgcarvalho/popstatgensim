@@ -345,7 +345,8 @@ def test_expr_reader_maps_trees_to_the_vocabulary(V, idx):
      "conditional"),
     (X.Sum("l", X.Sym("beta", (("k", "l"),)), excluding="k", over="site"), "excluding"),
     (X.Sym("V_A"), "no family"),
-    (X.Sym("G", (("i", "m(i)"), ("k", "k"))), "index expression"),
+    (X.Sym("G", (("i", "i"), ("k", "k+1"))), "index expression"),
+    (X.Sym("G", (("i", "q(i)"), ("k", "k"))), "index expression"),     # q is not an origin
     (X.Stat("corr", (X.Sym("p", (("k", "k"),)), X.Sym("q", (("k", "k"),)))), "corr"),
 ])
 def test_expr_reader_rejects_what_it_does_not_read(V, tree, reason):
@@ -461,3 +462,46 @@ def test_warning_demos_verify_and_warn(checker, V):
     assert over.status == "verified" and over.warnings == ("cited but not needed: Biallelic",)
     assert missing.status == "verified" and missing.warnings == ("cited but not encoded: HWE",)
     assert "Warning demos" in rc.report(probe=False)
+
+
+# -- parent index expressions (u(i), m(i), m(p(i))) --------------------------------------------
+
+def test_a_parent_index_is_that_parents_variable(V, idx):
+    from popstatgensim.checks.symbolic.vocabulary import Parent
+    i, k, u = idx
+    m, p = V.literal("origin", "m"), V.literal("origin", "p")
+    read = ExprReader(V)
+    got = read(X.Sym("x", (("i", "m(i)"), ("k", "k"))))
+    assert got == V("x", Parent(m, i), k)
+    assert read(X.Sym("x_allele", (("u", "p"), ("i", "u(i)"), ("k", "k")))) == \
+        V("x_allele", p, Parent(u, i), k)
+    # nesting: m(p(i)) is the paternal grandmother
+    assert read(X.Sym("g", (("i", "m(p(i))"),))) == V("g", Parent(m, Parent(p, i)))
+    assert V("x", "m(i)", "k") == got
+    assert V.latex(got) == "x_{m(i)k}"
+    # a rule over u and i reaches inside the parent: x^(u)_ik = x_{u(i),k}/2 + resid at u = m
+    R = Registry(V)
+    rule = R.rule(V("x_perp_allele", u, i, k), V("x_allele", u, i, k) - V("x", Parent(u, i), k) / 2)
+    assert rule.apply(V("x_perp_allele", m, i, k)) == \
+        V("x_allele", m, i, k) - V("x", Parent(m, i), k) / 2
+
+
+def test_a_rule_that_recurses_through_a_parent_applies_once(V, idx):
+    from popstatgensim.checks.symbolic.vocabulary import Parent
+    i, k, _ = idx
+    m, p = V.literal("origin", "m"), V.literal("origin", "p")
+    R = Registry(V)
+    # x_ik = x_{m(i),k}/2 + x_{p(i),k}/2 + resid: applied again to x_{m(i),k} it would never end
+    rule = R.rule(V("x", i, k), V("x", Parent(m, i), k) / 2 + V("x", Parent(p, i), k) / 2
+                  + V("x_perp", i, k))
+    assert rule.apply(V("x", i, k)) is not None
+    assert rule.apply(V("x", Parent(m, i), k)) is None
+    # a rule that does not recurse still applies at a parent
+    plain = R.rule(V("x", i, k), V("x_allele", m, i, k) + V("x_allele", p, i, k))
+    assert plain.apply(V("x", Parent(m, i), k)) == \
+        V("x_allele", m, Parent(m, i), k) + V("x_allele", p, Parent(m, i), k)
+
+
+def test_moment_powers_print(V, idx):
+    i, k, _ = idx
+    assert V.latex(E(V("G", i, k), INDIVIDUALS) ** 2) == r"\mathrm{E}\left[G_{ik}\right]^{2}"

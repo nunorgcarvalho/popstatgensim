@@ -97,7 +97,7 @@
   checks:
     structural:
       named: founders.alleles_not_ibd
-      args: {t_B: 0}
+      args: {t_F: 0}
 - box: Unrelated-mates
   conditional_ends:
   - when: {well_behaved_scope: section}

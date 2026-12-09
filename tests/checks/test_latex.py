@@ -301,6 +301,13 @@ def test_any_other_single_letter_may_name_an_individual_and_the_compiler_checks_
     assert sides("y_{m(i)}") == ["y[i=m(i)]"]
 
 
+def test_parent_index_expressions_nest():
+    assert sides("y_{m(p(i))}") == ["y[i=m(p(i))]"]
+    assert sides(r"x_{u(i),k}") == ["x[i=u(i), k=k]"]
+    with pytest.raises(LatexError):
+        parse_latex("y_{k(i)}", TABLE)          # k is a site letter, not an origin
+
+
 def test_ambiguous_templates_are_reported():
     t = SymbolTable([{"tex": "a_{k}", "id": "one", "indices": {"k": "site"}},
                      {"tex": "a_{l}", "id": "two", "indices": {"l": "site"}}])
