@@ -392,3 +392,92 @@ def test_perp_residual_equations_are_read(loaded):
         assert value is not None and problem == ""
     (value, problem), = reader(r"g_i \perp e_i")[0]
     assert value is None and "independence statement" in problem
+
+
+# -- parent index expressions: the transmission equations of Sections 1.4-1.6 -------------------
+
+CENTERED_ALLELE = {"id": "eq:centered-allele", "type": "display",
+                   "tex": r"x^{(u)}_{ik} \;:=\; G^{(u)}_{ik} - p_k"}
+CENTERED_GENOTYPE = {"id": "eq:centered-genotype", "type": "display",
+                     "tex": r"x_{ik} \;:=\; x^{(m)}_{ik} + x^{(p)}_{ik}"}
+RESID = {"id": "eq:allele-transmit-resid", "type": "display",
+         "tex": r"x^{(u)}_{ik} \;=\; \tfrac12 x_{u(i),k} + x^{\perp(u)}_{ik}",
+         "lines": [{"tex": r"x^{(u)}_{ik} \;=\; \tfrac12 x_{u(i),k} + x^{\perp(u)}_{ik}",
+                    "via": []}]}
+RESID_DEF = {"id": "segregation-residual", "symbol": r"x^{\perp(u)}_{ik}",
+             "def": r"The part not given by the parent, $x^{(u)}_{ik} = \tfrac12 x_{u(i),k} + "
+                    r"x^{\perp(u)}_{ik}$.", "label": "eq:allele-transmit-resid",
+             "symbols_yaml": ["x_perp_allele"]}
+GENO_RESID_DEF = {"id": "genotype-segregation-residual", "symbol": r"x^{\perp}_{ik}",
+                  "def": r"The sum, $x^{\perp}_{ik} := x^{\perp(m)}_{ik} + x^{\perp(p)}_{ik}$.",
+                  "label": "eq:genotype-transmit", "symbols_yaml": ["x_perp"]}
+_GT = [r"x_{ik} \;=\; x^{(m)}_{ik} + x^{(p)}_{ik}",
+       r"\;=\; \tfrac12 x_{m(i),k} + x^{\perp(m)}_{ik} \;+\; \tfrac12 x_{p(i),k} + x^{\perp(p)}_{ik}",
+       r"\;=\; \tfrac12 x_{m(i),k} + \tfrac12 x_{p(i),k} + x^{\perp}_{ik}"]
+GENOTYPE_TRANSMIT = {"id": "eq:genotype-transmit", "type": "display", "follows": "identity",
+                     "tex": _GT, "lines": [{"tex": _GT[0], "via": ["eq:centered-genotype"]},
+                                           {"tex": _GT[1], "via": ["eq:allele-transmit-resid"]},
+                                           {"tex": _GT[2], "via": []}]}
+
+
+def test_parent_indexed_transmission_equations_verify(loaded):
+    """x_{m(i),k} is the mother's genotype; the residuals' definitions come from their
+    \\definition blocks (a := in the def text, or the labeled display solved for the symbol)."""
+    _, reader, V = loaded
+    doc = _doc([CENTERED_ALLELE, CENTERED_GENOTYPE, RESID, GENOTYPE_TRANSMIT],
+               [RESID_DEF, GENO_RESID_DEF])
+    R = Registry(V)
+    assert premises_from_extractor(doc, reader, R) == []
+    assert R.premises["segregation-residual"].kind == "definition"
+    assert R.canonical(["eq:allele-transmit-resid"]) == {"segregation-residual"}
+    report = check_document(doc, reader, V, probe=False)
+    rep = next(i for i in report.items if i.id == "eq:genotype-transmit")
+    assert rep.status() == "verified", rep.text()
+    # the identity's result rule expresses x_ik through the parents once, without looping
+    (rule,) = rep.premise.rules
+    assert rule.apply(V("x", "m(i)", "k")) is None
+
+
+def test_a_def_texts_equation_is_not_solved_without_a_label(loaded):
+    _, reader, V = loaded
+    freq = {"id": "allele-frequency", "symbol": "p_k",
+            "def": r"The expected allele, $\E[G^{(u)}_{ik}] = p_k$."}
+    R = Registry(V)
+    assert premises_from_extractor(_doc([], [freq]), reader, R) == []
+    assert "allele-frequency" not in R
+
+
+GAMETE = {"id": "Gamete-formation", "type": "box", "category": "S-eq",
+          "tex": r"\breve{G}^{(h)}_{u(i),k} \;:=\; \big(1 - \Delta^{(h)}_{u(i),k}\big)\, "
+                 r"G^{(h)}_{u(i),k} \;+\; \Delta^{(h)}_{u(i),k}\, \big(1 - G^{(h)}_{u(i),k}\big) , "
+                 r"\qquad \breve{x}^{(h)}_{u(i),k} \;:=\; \breve{G}^{(h)}_{u(i),k} - p_k"}
+SEGREGATION = {"id": "Segregation", "type": "box", "category": "S-eq",
+               "dependson": ["eq:centered-allele", "Gamete-formation"],
+               "tex": r"x^{(u)}_{ik} \;:=\; T^{(u)}_{ik}\, \breve{x}^{(m)}_{u(i),k} \;+\; "
+                      r"\big(1 - T^{(u)}_{ik}\big)\, \breve{x}^{(p)}_{u(i),k}"}
+TRANSMIT_T = {"id": "eq:allele-transmit-T", "type": "display", "follows": "identity",
+              "dependson": ["Segregation", "No-mutation", "eq:allele-transmit-resid"],
+              "tex": r"x^{\perp(u)}_{ik} \;=\; \big(T^{(u)}_{ik} - \tfrac12\big)"
+                     r"\big(x^{(m)}_{u(i),k} - x^{(p)}_{u(i),k}\big)"}
+
+
+@pytest.mark.parametrize("no_mutation, status", [
+    (r"\nu = 0 , \qquad \Delta^{(h)}_{u(i),k} = 0", "verified"),
+    (r"\nu = 0", "failed"),         # nu = 0 alone does not set the indicators to 0
+])
+def test_segregation_through_gamete_copies(loaded, no_mutation, status):
+    _, reader, V = loaded
+    box = {"id": "No-mutation", "type": "box", "category": "P-in", "tex": no_mutation}
+    doc = _doc([CENTERED_ALLELE, CENTERED_GENOTYPE, RESID, GAMETE, box, SEGREGATION,
+                TRANSMIT_T], [RESID_DEF])
+    doc["categories"]["P-in"] = {"family": "parameter", "label": ""}
+    report = check_document(doc, reader, V, probe=False)
+    seg = next(i for i in report.items if i.id == "Segregation")
+    # an allele through its parent's gamete copies holds where the parents are in the
+    # pedigree: used when cited, and eq:centered-allele stays the implicit definition
+    assert seg.premise.kind == "structural"
+    R = Registry(V)
+    premises_from_extractor(doc, reader, R)
+    assert R.premises["eq:centered-allele"].kind == "definition"
+    rep = next(i for i in report.items if i.id == "eq:allele-transmit-T")
+    assert rep.status() == status, rep.text()

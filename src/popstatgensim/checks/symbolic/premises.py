@@ -56,14 +56,11 @@ def head_of(expr: sp.Basic) -> tuple:
     return ("other",)
 
 
-def _recursive(lhs: sp.Basic, rhs: sp.Basic) -> bool:
-    """Whether ``rhs`` holds a node with ``lhs``'s head at a parent index (``x_{m(i),k}`` for
-    ``x_{ik}``), so the rule would apply to its own output."""
-    head = head_of(lhs)
-    if head == ("other",):
-        return False
-    return any(head_of(a) == head and a.has(Parent)
-               for a in sp.preorder_traversal(rhs) if isinstance(a, sp.Basic))
+def introduces_parent(lhs: sp.Basic, rhs: sp.Basic) -> bool:
+    """Whether ``rhs`` holds a parent index that ``lhs`` does not: the equation expresses an
+    individual's quantity through its parents' (``x^{(u)}_{ik} := T^{(u)}_{ik}
+    \\breve{x}^{(m)}_{u(i),k} + ...``, ``x_{ik} = \\tfrac12 x_{m(i),k} + ...``)."""
+    return bool(rhs.atoms(Parent) - lhs.atoms(Parent))
 
 
 @dataclass(frozen=True)
@@ -184,12 +181,12 @@ class Registry:
         rhs = rhs.replace(lambda e: isinstance(e, sp.Sum),
                           lambda e: e.xreplace({lim[0]: sp.Dummy(lim[0].name)
                                                 for lim in e.limits}))
-        # A rule whose right side holds its own left side at a parent (x_{ik} = x_{m(i),k}/2 +
-        # ...) would rewrite that term again, and again for the grandparent, without end: its
-        # wildcards match only plain index values, so it expands an individual in terms of its
-        # parents once and never reaches into a parent index.
-        recursive = _recursive(lhs, rhs)
-        props = [lambda e: not e.has(Parent)] if recursive else []
+        # A rule that expresses an individual through its parents (x_{ik} = x_{m(i),k}/2 + ...)
+        # would rewrite the parents' terms it produces, then the grandparents', without end (or
+        # trade a parent's own variable for its ancestors'): its wildcards match only plain
+        # index values, so it expands the individuals a step names by one generation and never
+        # reaches into a parent index.
+        props = [lambda e: not e.has(Parent)] if introduces_parent(lhs, rhs) else []
         wilds = {s: sp.Wild(f"{s.name}_", properties=props) for s in generic}
         return Rule(lhs.xreplace(wilds), rhs.xreplace(wilds), text or f"{lhs} = {rhs}")
 

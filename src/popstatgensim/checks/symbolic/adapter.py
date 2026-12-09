@@ -61,7 +61,7 @@ import sympy as sp
 from ..core import expr as X
 from .domains import Domain, split_membership
 from .operators import MOMENTS, Cov, E, Var, over_symbol
-from .premises import Independence, Premise, Registry, head_of
+from .premises import Independence, Premise, Registry, head_of, introduces_parent
 from .steps import Display, Line, Step
 from .vocabulary import Vocabulary
 
@@ -1069,7 +1069,12 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
         chains = [(s, r) for s, r in chains
                   if not any(p and "independence statement" in p for _, p in s)]
     defining = any(":=" in rels for _, rels in chains)
-    if defining:            # any item whose math is lhs := rhs defines lhs (psgw, round 3)
+    if defining and _through_parents(chains) and doc.kind_of_category(category):
+        # x^{(u)}_{ik} := T^{(u)}_{ik} \breve{x}^{(m)}_{u(i),k} + ... (Segregation) holds for an
+        # individual whose parents are in the pedigree, not for every individual: it is used
+        # when cited, under its category's kind, and the definition it refines stays implicit
+        kind = doc.kind_of_category(category)
+    elif defining:          # any item whose math is lhs := rhs defines lhs (psgw, round 3)
         kind = "definition"
     elif identity:
         kind = "result"
@@ -1138,6 +1143,20 @@ def _claim_premise(item: Mapping[str, Any], parse: LatexReader, registry: Regist
     registry.add(Premise(iid, kind, tuple(rules), tuple(domains), tuple(independences),
                          statement or "", item.get("note", "")))
     return warnings
+
+
+def _through_parents(chains) -> bool:
+    """Whether every readable ``:=`` of ``chains`` expresses its left side through parents."""
+    found = False
+    for sides, rels in chains:
+        values = [v for v, _ in sides]
+        for (a, b), rel in zip(zip(values, values[1:]), rels):
+            if rel != ":=" or a is None or b is None:
+                continue
+            if not introduces_parent(a, b):
+                return False
+            found = True
+    return found
 
 
 def _split_top(text: str, sep: str) -> list[str]:
