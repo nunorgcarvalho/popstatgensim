@@ -34,8 +34,9 @@ recruits with age-specific participation (UK Biobank's birth-year deciles) under
 ``"ukb_like_families_v2"`` design. ``version=1`` (`UKB_LIKE`, the recipe described above) stays
 available and unchanged. ``version=3`` (`UKB_LIKE_V3`) adds identical and fraternal twins
 (`mating.Twins`), puts the population on a map of Britain's extent where adults settle near
-their birthplace (`population.Dispersal`, fitted to UK Biobank's parent-offspring birthplace
-distances), and recruits by distance to UK Biobank's 22 assessment centers (`UKBLikeDesign`,
+their birthplace and families move between the births of their children (`population.Dispersal`
+kernels, fitted to UK Biobank's parent-offspring and full-sibling birthplace distances), and
+recruits by distance to UK Biobank's 22 assessment centers (`UKBLikeDesign`,
 on the stage language of `cohort.ascertainment`), so relatives are recruited at the same
 center about as often as in UK Biobank. See ``docs/architecture/ukb_like_cohort.md``.
 """
@@ -116,9 +117,10 @@ UKB_CENTER_PARTICIPANTS: dict[str, int] = {
 UKB_REACH_KM: float = 40.2
 
 #: Version 3: version 2's mating with a lower multi-partner scale (0.1) and twins, on a map of
-#: Britain's extent where people settle near where they were born (a `Dispersal` kernel fitted to
-#: the birthplace distances of UK Biobank's parent-offspring pairs), recruited by distance to the
-#: 22 assessment centers (design `UKBLikeDesign`).
+#: Britain's extent where people settle near where they were born and families move between
+#: births (`Dispersal` kernels fitted to the birthplace distances of UK Biobank's parent-offspring
+#: and full-sibling pairs), recruited by distance to the 22 assessment centers (design
+#: `UKBLikeDesign`).
 UKB_LIKE_V3: dict = {
     "partners": "ukb_parents",
     "offspring": "ukb_parents",
