@@ -114,9 +114,74 @@ def test_pcs_and_imputed_parents(cohort, sparse):
     assert any("understates" in m for m in res.messages)
 
 
-def test_exact_stays_the_default(cohort):
+def test_small_cohorts_resolve_to_exact(cohort):
     res = he(cohort, "z", components="rdr")
-    assert "engine" not in res.diagnostics and res.diagnostics["se"] == "sandwich"
+    assert res.diagnostics["engine"] == "exact" and res.diagnostics["se"] == "sandwich"
+    r = res.diagnostics["engine_resolution"]
+    assert r["requested"] == "auto" and r["resolved"] == "exact" and "AUTO_RANDOMIZED_MIN_N" in r["reason"]
+    assert not any("resolved to" in m for m in res.messages)
+    assert he(cohort, "z", components="rdr", engine="exact").diagnostics.get("engine") is None
+
+
+def test_the_auto_constants():
+    import importlib
+
+    rdr_mod = importlib.import_module("popstatgensim.estimators.rdr")
+
+    assert rdr_mod.AUTO_RANDOMIZED_MIN_N == 20_000 and rdr_mod.AUTO_TRACE_PROBES == 100
+
+
+def test_resolution_rule():
+    from popstatgensim.estimators.rdr import AUTO_RANDOMIZED_MIN_N as N, resolve_he_engine
+
+    def f(n, **kw):
+        return resolve_he_engine(n, **{"rdr_cohort": True, "imputed": False, **kw})[0]
+
+    assert f(N) == "randomized" and f(N - 1) == "exact" and f(10 * N) == "randomized"
+    assert f(10 * N, imputed=True) == "exact"
+    assert f(10 * N, exact_only_options=["groups"]) == "exact"
+    assert f(10 * N, rdr_cohort=False) == "exact"
+
+
+def test_auto_picks_randomized_above_the_threshold(cohort, monkeypatch):
+    import importlib
+
+    rdr_mod = importlib.import_module("popstatgensim.estimators.rdr")
+
+    monkeypatch.setattr(rdr_mod, "AUTO_RANDOMIZED_MIN_N", 10)
+    res = he(cohort, "z", components="rdr")
+    d = res.diagnostics
+    assert d["engine"] == "randomized" and d["trace_probes"] == rdr_mod.AUTO_TRACE_PROBES == 100
+    assert d["se"] == "jackknife" and d["engine_resolution"]["resolved"] == "randomized"
+    assert any("resolved to 'randomized'" in m for m in res.messages)
+    # explicit settings win; the sandwich or exact-only options keep it exact
+    assert he(cohort, "z", components="rdr", trace_probes=30).diagnostics["trace_probes"] == 30
+    assert he(cohort, "z", components="rdr", se="none").diagnostics["se_detail"] == "none"
+    assert he(cohort, "z", components="rdr", se="sandwich").diagnostics["engine"] == "exact"
+    assert he(cohort, "z", components="rdr", engine="exact").diagnostics.get("engine") is None
+    assert he(cohort, "z", components="rdr", engine="randomized").diagnostics["trace_probes"] == 50
+
+
+def test_auto_keeps_imputed_parents_exact(sparse, monkeypatch):
+    import importlib
+
+    rdr_mod = importlib.import_module("popstatgensim.estimators.rdr")
+
+    monkeypatch.setattr(rdr_mod, "AUTO_RANDOMIZED_MIN_N", 10)
+    r = sparse.impute_parental("falconer:best")
+    res = he(sparse, "z", components="rdr", imputed=r)
+    assert res.diagnostics["engine"] == "exact" and res.diagnostics["se"] == "sandwich"
+    assert "imputed" in res.diagnostics["engine_resolution"]["reason"]
+
+
+def test_auto_is_exact_without_rdr(cohort, monkeypatch):
+    import importlib
+
+    rdr_mod = importlib.import_module("popstatgensim.estimators.rdr")
+
+    monkeypatch.setattr(rdr_mod, "AUTO_RANDOMIZED_MIN_N", 10)
+    res = he(cohort, "z", components="snp")
+    assert res.diagnostics["se"] == "sandwich" and "engine" not in res.diagnostics
 
 
 def test_the_options_of_each_engine_are_kept_apart(cohort):
@@ -128,7 +193,7 @@ def test_the_options_of_each_engine_are_kept_apart(cohort):
         he(cohort, "z", components="rdr", engine="randomized", se="jackknife",
            groups=np.zeros(cohort.n))
     with pytest.raises(ValueError, match="trace_probes"):
-        he(cohort, "z", components="rdr", trace_probes=100)
+        he(cohort, "z", components="rdr", engine="exact", trace_probes=100)
     with pytest.raises(ValueError, match="components='rdr' alone"):
         he(cohort, "z", components=("rdr", "snp"), engine="randomized")
     with pytest.raises(ValueError, match="engine must be"):

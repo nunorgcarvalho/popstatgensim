@@ -68,6 +68,17 @@ def he_diagnostics(res: Any, labels: Sequence[str]) -> dict[str, Any]:
     return diag
 
 
+def _record_resolution(res: EstimateResult, resolution: dict | None) -> EstimateResult:
+    """Put the resolved engine of ``engine="auto"`` in the diagnostics and the messages."""
+    if resolution is not None:
+        res.diagnostics["engine"] = resolution["resolved"]
+        res.diagnostics["engine_resolution"] = resolution
+        if resolution["resolved"] == "randomized":    # the exact default leaves the log as it was
+            res.messages.insert(0, f"he: engine='auto' resolved to 'randomized': "
+                                   f"{resolution['reason']}")
+    return res
+
+
 def he(
     y: np.ndarray | Cohort,
     grms: Any,
@@ -89,8 +100,8 @@ def he(
     imputed: Any = None,
     min_theta_perp: float | None = RDR_MIN_THETA_PERP,
     pc_set: str | None = None,
-    engine: str = "exact",
-    trace_probes: int = 50,
+    engine: str = "auto",
+    trace_probes: int | None = None,
     trace_seed: int = 0,
 ) -> EstimateResult:
     """Haseman-Elston regression of one phenotype on one or several GRMs, by
@@ -143,12 +154,22 @@ def he(
     n_threads : int or None
         Threads for Falconer's GRM kernels and BLAS, scoped to the call.
         ``None`` (the default) uses the environment's thread count (`core.threads`).
-    engine : {"exact", "randomized"}
-        ``"exact"`` (default) or ``"randomized"`` (``he(cohort, trait, components="rdr")``
-        only; see above and `estimators.rdr`). With ``"randomized"``, ``se`` defaults to
-        ``"jackknife"`` and ``n_probes``, ``seed`` and ``groups`` do not apply.
+    engine : {"auto", "exact", "randomized"}
+        ``"auto"`` (default) resolves for ``he(cohort, trait, components="rdr")`` by
+        `estimators.rdr.resolve_he_engine`: ``"randomized"`` with true parents and at least
+        `estimators.rdr.AUTO_RANDOMIZED_MIN_N` (20,000) individuals, else ``"exact"``; imputed
+        parents, and any exact-engine option (``se="sandwich"``, ``n_probes``, ``seed``,
+        ``groups``, ``chunk_rows``), always give ``"exact"``; every other fit is exact. ``se``
+        then defaults to the resolved engine's (sandwich for exact, jackknife for randomized).
+        The resolved engine and the reason are in ``diagnostics["engine"]`` and
+        ``diagnostics["engine_resolution"]``, and in ``messages`` when it is ``"randomized"``. ``"exact"`` or ``"randomized"``
+        force the engine (``"randomized"``: ``he(cohort, trait, components="rdr")`` only; see
+        above and `estimators.rdr`); with it, ``se`` defaults to ``"jackknife"`` and
+        ``n_probes``, ``seed`` and ``groups`` do not apply.
     trace_probes, trace_seed : int
-        Probes of the randomized engine's traces (default 50) and their seed (default 0).
+        Probes of the randomized engine's traces and their seed (default 0). ``trace_probes``
+        None: 50 with ``engine="randomized"``, `estimators.rdr.AUTO_TRACE_PROBES` (100) when
+        ``"auto"`` picked it. Under ``"auto"`` resolving to exact, both are ignored.
 
     Returns
     -------
@@ -163,8 +184,25 @@ def he(
     """
     from ._cohort import DEFAULT_DEPTH, is_cohort
 
-    if engine not in ("exact", "randomized"):
-        raise ValueError(f"engine must be 'exact' or 'randomized', got {engine!r}")
+    if engine not in ("auto", "exact", "randomized"):
+        raise ValueError(f"engine must be 'auto', 'exact' or 'randomized', got {engine!r}")
+    resolution = None
+    if engine == "auto":
+        from .rdr import AUTO_TRACE_PROBES, resolve_he_engine
+
+        comps_ = (components,) if isinstance(components, str) else tuple(components or ())
+        given = [k for k, v in (("se='sandwich'", se == "sandwich"), ("groups", groups is not None),
+                                ("n_probes", n_probes != 200), ("seed", seed != 0),
+                                ("chunk_rows", chunk_rows is not None)) if v]
+        rdr_cohort = is_cohort(y) and comps_ == ("rdr",)
+        engine, why = resolve_he_engine(y.n if is_cohort(y) else None, rdr_cohort=rdr_cohort,
+                                        imputed=imputed is not None, exact_only_options=given)
+        if rdr_cohort:
+            resolution = {"requested": "auto", "resolved": engine, "reason": why}
+        if engine == "randomized" and trace_probes is None:
+            trace_probes = AUTO_TRACE_PROBES
+        elif engine == "exact":
+            trace_probes, trace_seed = None, 0           # ignored under auto
     if engine == "randomized":
         if not is_cohort(y):
             raise TypeError("engine='randomized' fits RDR from genotypes: use he(cohort, trait, "
@@ -181,22 +219,27 @@ def he(
         from .rdr import randomized_se
 
         randomized_se(se)                                       # refuses the sandwich
-        return on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
-                         depth=depth, diagonal=diagonal, se=se or "jackknife", n_blocks=n_blocks,
-                         n_threads=n_threads, imputed=imputed, min_theta_perp=min_theta_perp,
-                         pc_set=pc_set, engine="randomized", trace_probes=trace_probes,
-                         trace_seed=trace_seed)
-    if trace_probes != 50 or trace_seed != 0:
+        from .rdr import DEFAULT_TRACE_PROBES
+
+        res = on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
+                        depth=depth, diagonal=diagonal, se=se or "jackknife", n_blocks=n_blocks,
+                        n_threads=n_threads, imputed=imputed, min_theta_perp=min_theta_perp,
+                        pc_set=pc_set, engine="randomized",
+                        trace_probes=DEFAULT_TRACE_PROBES if trace_probes is None else trace_probes,
+                        trace_seed=trace_seed)
+        return _record_resolution(res, resolution)
+    if trace_probes is not None or trace_seed != 0:
         raise ValueError("trace_probes= and trace_seed= are used with engine='randomized'")
     se = "sandwich" if se is None else se
     if is_cohort(y):
         from ._cohort import on_cohort
 
-        return on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
-                         depth=depth, diagonal=diagonal, se=se, n_blocks=n_blocks, groups=groups,
-                         n_probes=n_probes, seed=seed,
-                         chunk_rows=chunk_rows, n_threads=n_threads, imputed=imputed,
-                         min_theta_perp=min_theta_perp, pc_set=pc_set)
+        res = on_cohort(he, y, grms, components, covariates=covariates, truth=truth, pcs=pcs,
+                        depth=depth, diagonal=diagonal, se=se, n_blocks=n_blocks, groups=groups,
+                        n_probes=n_probes, seed=seed,
+                        chunk_rows=chunk_rows, n_threads=n_threads, imputed=imputed,
+                        min_theta_perp=min_theta_perp, pc_set=pc_set)
+        return _record_resolution(res, resolution)
     if (components is not None or pcs or depth != DEFAULT_DEPTH or imputed is not None
             or min_theta_perp != RDR_MIN_THETA_PERP or pc_set is not None):
         raise TypeError("components=, pcs=, depth=, imputed=, min_theta_perp= and pc_set= are "

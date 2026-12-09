@@ -31,7 +31,11 @@ See ``falconer/rdr.py`` for what each part is and for its standard error. Withou
 ``v_direct = var[o]`` and ``v_nondirect = var[p] + var[op]``, with the standard error of the sum
 from the fit's sampling covariance.
 
-Engines (``method="he"``): ``engine="exact"`` (the default) fits the three matrices formed in
+Engines (``method="he"``): `he` on a cohort defaults to ``engine="auto"``: randomized with true
+parents from `AUTO_RANDOMIZED_MIN_N` (20,000) individuals (`AUTO_TRACE_PROBES` = 100 probes),
+exact otherwise and always with imputed parents (`resolve_he_engine`; decision D-0104). This
+function's own ``engine=`` is None (operators: randomized, else exact), ``"exact"`` or
+``"randomized"``. ``engine="exact"`` fits the three matrices formed in
 memory; ``engine="randomized"`` fits them as genotype operators (``falconer.rdr.operators``,
 `Cohort.rdr_operators`) by randomized Haseman-Elston, estimating only the traces
 ``tr(P R_a P R_k)`` of the moment equations from ``trace_probes`` random probes (seed
@@ -67,12 +71,43 @@ __all__ = ["rdr", "RDR_METHODS", "RDR_ENGINES", "is_rdr_operators"]
 #: ``rdr(method=...)`` and the estimator each one is (``greml``: REML, ``he``: Haseman-Elston).
 RDR_METHODS = {"reml": "greml", "he": "he"}
 
-#: ``engine=`` of the HE fit, the default first (module docstring; the default is the user's
-#: call, U1).
+#: ``engine=`` of the HE fit (module docstring); `he` also takes ``"auto"``, its default
+#: (decision D-0104, user choice U1).
 RDR_ENGINES = ("exact", "randomized")
 
-#: Default trace probes of the randomized engine (Falconer's).
+#: Default trace probes of an explicit ``engine="randomized"`` (Falconer's).
 DEFAULT_TRACE_PROBES = 50
+
+#: ``he(engine="auto")`` (the default) resolves to the randomized engine from this many
+#: individuals (true parents only; decision D-0104, user choice U1). Below it the exact engine is
+#: fast enough and gives the sandwich standard errors.
+AUTO_RANDOMIZED_MIN_N = 20_000
+
+#: Trace probes of the randomized engine when ``engine="auto"`` picked it (``trace_probes=`` unset).
+AUTO_TRACE_PROBES = 100
+
+
+def resolve_he_engine(n: int | None, *, rdr_cohort: bool, imputed: bool,
+                      exact_only_options: Sequence[str] = ()) -> tuple[str, str]:
+    """``(engine, reason)`` of ``engine="auto"`` for an HE fit.
+
+    The randomized engine needs an RDR fit on a cohort with true parents and at least
+    `AUTO_RANDOMIZED_MIN_N` individuals (``n``, the cohort's size, an upper bound of the members
+    used) and no option of the exact engine (``exact_only_options``, e.g. the sandwich). Imputed
+    parents always resolve to exact: the randomized engine's jackknife standard errors are not
+    calibrated there (until Falconer offers one).
+    """
+    if not rdr_cohort:
+        return "exact", "not an RDR fit on a cohort (only that has a randomized engine)"
+    if imputed:
+        return "exact", ("imputed parents: the randomized engine's jackknife standard errors "
+                         "are not calibrated for them")
+    if exact_only_options:
+        return "exact", f"{', '.join(exact_only_options)} given (options of the exact engine)"
+    if n is not None and n >= AUTO_RANDOMIZED_MIN_N:
+        return "randomized", (f"true parents and n = {n} >= {AUTO_RANDOMIZED_MIN_N} "
+                              f"(AUTO_RANDOMIZED_MIN_N)")
+    return "exact", f"n = {n} < {AUTO_RANDOMIZED_MIN_N} (AUTO_RANDOMIZED_MIN_N)"
 
 
 def is_rdr_operators(x: Any) -> bool:
