@@ -481,3 +481,21 @@ def test_segregation_through_gamete_copies(loaded, no_mutation, status):
     assert R.premises["eq:centered-allele"].kind == "definition"
     rep = next(i for i in report.items if i.id == "eq:allele-transmit-T")
     assert rep.status() == status, rep.text()
+
+
+def test_section_1_5_symbols_are_read(loaded):
+    """Genotypic similarity and IBS symbols (glossary: genotypic-similarity, grm, ...)."""
+    _, reader, V = loaded
+    for src, name in [(r"A_{ij}", "A"), (r"\widehat{A}_{ij}", "A_hat"), (r"\bA", "GRM"),
+                      (r"M_T", "M_T"), (r"\overline{\IBS}_{ij}", "IBS_bar")]:
+        assert V.family_of(reader.expression(src)).name == name
+    grm = {"id": "eq:grm", "type": "display",
+           "tex": r"A_{ij} \;:=\; \frac{1}{M} \sum_{k=1}^{M} \tilde{x}_{ik} \tilde{x}_{jk}"}
+    std = {"id": "eq:standardized", "type": "display",
+           "tex": r"\tilde{x}_{ik} \;:=\; \frac{x_{ik}}{\sqrt{2 p_k q_k}}"}
+    claim = {"id": "grm-unstandardized", "type": "inline", "category": "R-mom",
+             "follows": "identity", "dependson": ["eq:grm", "eq:standardized"],
+             "tex": r"A_{ij} = \frac{1}{M} \sum_{k=1}^{M} \frac{x_{ik} x_{jk}}{2 p_k q_k}"}
+    report = check_document(_doc([grm, std, claim]), reader, V, probe=False)
+    rep = next(i for i in report.items if i.id == "grm-unstandardized")
+    assert rep.status() == "verified", rep.text()

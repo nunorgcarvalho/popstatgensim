@@ -42,6 +42,7 @@ def vocabulary() -> Vocabulary:
     """The symbols of Sections 1.1 to 1.2.2, named by the shared vocabulary's ids."""
     I, K, U = ("i", "individual"), ("k", "site"), ("u", "origin")
     H = ("h", "origin")         # the parent's own allele, in a gamete copy
+    J = ("j", "individual")     # the second member of a pair
     fams = [
         Family("y", (I,), IND, latex="y_{%(i)s}"),
         Family("g", (I,), IND, latex="g_{%(i)s}"),
@@ -68,6 +69,14 @@ def vocabulary() -> Vocabulary:
         Family("G_gamete", (H, I, K), BOTH, "binary", latex=r"\breve{G}^{(%(h)s)}_{%(i)s%(k)s}"),
         Family("Delta", (H, I, K), BOTH, "binary", latex=r"\Delta^{(%(h)s)}_{%(i)s%(k)s}"),
         Family("nu", (), frozenset(), "unit", latex=r"\nu"),
+        # Section 1.5, identity by state and genotypic similarity (glossary ids
+        # genotypic-similarity, genotypic-similarity-hat, grm, number-of-genotyped-variants,
+        # ibs-proportion). The pair (i, j) is two individual slots.
+        Family("A", (I, J), IND, latex="A_{%(i)s%(j)s}"),
+        Family("A_hat", (I, J), IND, latex=r"\widehat{A}_{%(i)s%(j)s}"),
+        Family("GRM", (), IND, latex=r"\mathbf{A}"),
+        Family("M_T", (), frozenset(), "positive", latex="M_T"),
+        Family("IBS_bar", (I, J), IND, "unit", latex=r"\overline{\mathrm{IBS}}_{%(i)s%(j)s}"),
         Family("p", (K,), VAR, "unit", latex="p_{%(k)s}"),
         Family("q", (K,), VAR, "unit", latex="q_{%(k)s}"),
         Family("beta", (K,), VAR, latex=r"\beta_{%(k)s}"),
