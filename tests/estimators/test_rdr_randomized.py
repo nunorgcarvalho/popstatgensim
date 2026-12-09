@@ -119,7 +119,7 @@ def test_small_cohorts_resolve_to_exact(cohort):
     assert res.diagnostics["engine"] == "exact" and res.diagnostics["se"] == "sandwich"
     r = res.diagnostics["engine_resolution"]
     assert r["requested"] == "auto" and r["resolved"] == "exact" and "AUTO_RANDOMIZED_MIN_N" in r["reason"]
-    assert any("resolved to 'exact'" in m for m in res.messages)
+    assert not any("resolved to" in m for m in res.messages)
     assert he(cohort, "z", components="rdr", engine="exact").diagnostics.get("engine") is None
 
 

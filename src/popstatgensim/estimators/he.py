@@ -73,8 +73,9 @@ def _record_resolution(res: EstimateResult, resolution: dict | None) -> Estimate
     if resolution is not None:
         res.diagnostics["engine"] = resolution["resolved"]
         res.diagnostics["engine_resolution"] = resolution
-        res.messages.insert(0, f"he: engine='auto' resolved to {resolution['resolved']!r}: "
-                               f"{resolution['reason']}")
+        if resolution["resolved"] == "randomized":    # the exact default leaves the log as it was
+            res.messages.insert(0, f"he: engine='auto' resolved to 'randomized': "
+                                   f"{resolution['reason']}")
     return res
 
 
@@ -161,7 +162,7 @@ def he(
         ``groups``, ``chunk_rows``), always give ``"exact"``; every other fit is exact. ``se``
         then defaults to the resolved engine's (sandwich for exact, jackknife for randomized).
         The resolved engine and the reason are in ``diagnostics["engine"]`` and
-        ``diagnostics["engine_resolution"]`` and in ``messages``. ``"exact"`` or ``"randomized"``
+        ``diagnostics["engine_resolution"]``, and in ``messages`` when it is ``"randomized"``. ``"exact"`` or ``"randomized"``
         force the engine (``"randomized"``: ``he(cohort, trait, components="rdr")`` only; see
         above and `estimators.rdr`); with it, ``se`` defaults to ``"jackknife"`` and
         ``n_probes``, ``seed`` and ``groups`` do not apply.
