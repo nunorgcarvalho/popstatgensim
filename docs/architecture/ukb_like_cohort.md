@@ -174,6 +174,14 @@ the half siblings and cousins of UK Biobank participants come from parents born 
 1900-1945, who had larger families and far fewer children by several partners. Version 2
 takes those from public data, adds UK Biobank's age-specific participation, and refits.
 
+The first coordinates were written from memory; they were replaced by UK Biobank's own
+(resource 11002). Only "Stockport" (the pilot centre) moved appreciably (13 km west); the others
+moved 0.1-3.3 km. At the fitted design (no refit; a population of 6,000 cohort members per
+generation scale, 6 sampling seeds), the same-center shares changed by at most 0.01 (PO
+0.848 to 0.845, FS 0.740 to 0.733, deg2 0.637 to 0.647, deg3 0.528 to 0.524, random 0.0573 to
+0.0574) and the mean absolute error of the participants-per-center shares stayed at 0.12 points,
+all within sampling noise (`validation/ukb_centers_check.py`).
+
 ### Parameters and their sources
 
 Public sources only; aggregates. "Use" says how the recipe uses each: **fit** (a knob the fit
@@ -388,7 +396,7 @@ relatives depend on:
 | Participants who are a twin or triplet | 2.27% (11,217 of 493,686) | showcase, Data-Field 1777 | input: twin rates (`mz` 0.0063, `dz` 0.0127 per child with an unpaired younger sibling; 2.2% of people born 1937-1970 are twins) |
 | Share of twin births that are identical | about a third (UK, 1940s-1960s: about 3.5-4 identical twin maternities per 1,000 against 10-12 for all twins) | Weinberg's rule; vital statistics of the era (from memory, not checked against a table) | input (simulated 33%) |
 | Parent-offspring birthplace distance | 0 km 24.4%, 0-5 km 22.9%, 5-20 km 22.6%, 20-50 km 7.5%, 50-100 km 6.0%, over 100 km 16.6% (median 6 km) | the user's UK Biobank aggregates (Data-Fields 129-130, KING pairs; thesisMgr `notes/ukb_center_relatedness_aggregates.md`) | fit: the `Dispersal` kernel (0-20 / 20-50 / 50-100 / over 100 km matched exactly, with half of the stayers at distance 0) |
-| Assessment centers | 22 towns, approximate grid coordinates | UK Biobank, Data-Field 54 coding; coordinates written from memory, rounded to a few km | input (`UKB_CENTERS`) |
+| Assessment centers | 22 centers, British National Grid coordinates in km | UK Biobank, Data-Field 54 coding; coordinates from UK Biobank resource 11002, "Assessment centre grid co-ordinates" (`UKB_assessmentcentres_coords.txt`, https://biobank.ctsu.ox.ac.uk/crystal/refer.cgi?id=11002; published in 100 m units, divided by 10; "Stockport" is the file's "Stockport Pilot") | input (`UKB_CENTERS`) |
 | Participants per center | Stockport 0.75% to Leeds 8.80% | Data-Field 54, the user's aggregates (501,939) | input: `match` term of the base stage |
 | Invitation radius | 25 miles (40.2 km) of a center | Fry et al. 2017 | input: the `reach` stage |
 | Share female | 54.4% | Data-Field 31 | input: `match` term |

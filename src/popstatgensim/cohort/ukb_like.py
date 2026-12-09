@@ -84,20 +84,21 @@ UKB_LIKE_V2: dict = {
     "yield": 0.0365,
 }
 
-#: UK Biobank's 22 assessment centers (Data-Field 54) as points on the version-3 map: approximate
-#: British National Grid coordinates (easting, northing) in kilometers of each center's town,
-#: written from memory and rounded to a few kilometers (not checked against a gazetteer; the fit
-#: needs only their rough layout). The order is the code of each center in the design's
-#: ``center`` variable (0, 1, ...).
+#: UK Biobank's 22 assessment centers (Data-Field 54) as points on the version-3 map: British
+#: National Grid coordinates (easting, northing) in kilometers, from UK Biobank's own resource
+#: 11002 "Assessment centre grid co-ordinates" (``UKB_assessmentcentres_coords.txt``, published
+#: in 100 m units, divided by 10 here; https://biobank.ctsu.ox.ac.uk/crystal/refer.cgi?id=11002).
+#: The "Stockport" entry is the file's "Stockport Pilot". The order is the code of each center
+#: in the design's ``center`` variable (0, 1, ...).
 UKB_CENTERS: dict[str, tuple[float, float]] = {
-    "Stockport": (390.0, 390.0), "Manchester": (384.0, 398.0), "Oxford": (451.0, 206.0),
-    "Cardiff": (318.0, 176.0), "Glasgow": (259.0, 665.0), "Edinburgh": (325.0, 673.0),
-    "Stoke": (388.0, 347.0), "Reading": (471.0, 173.0), "Bury": (380.0, 410.0),
-    "Newcastle": (425.0, 564.0), "Leeds": (430.0, 433.0), "Bristol": (359.0, 173.0),
-    "Barts": (532.0, 181.0), "Nottingham": (457.0, 340.0), "Sheffield": (435.0, 387.0),
-    "Liverpool": (335.0, 390.0), "Middlesbrough": (450.0, 520.0), "Hounslow": (513.0, 176.0),
-    "Croydon": (532.0, 165.0), "Birmingham": (407.0, 287.0), "Swansea": (265.0, 193.0),
-    "Wrexham": (333.0, 350.0),
+    "Stockport": (377.0, 388.0), "Manchester": (383.7, 396.5), "Oxford": (451.1, 206.0),
+    "Cardiff": (317.5, 179.3), "Glasgow": (259.0, 666.1), "Edinburgh": (325.4, 674.0),
+    "Stoke": (388.5, 347.5), "Reading": (471.4, 173.6), "Bury": (380.6, 410.6),
+    "Newcastle": (424.6, 563.9), "Leeds": (430.0, 433.6), "Bristol": (359.0, 173.1),
+    "Barts": (532.0, 182.0), "Nottingham": (457.2, 339.3), "Sheffield": (435.2, 387.6),
+    "Liverpool": (334.7, 390.6), "Middlesbrough": (449.5, 520.3), "Hounslow": (513.0, 175.4),
+    "Croydon": (532.5, 165.7), "Birmingham": (406.9, 286.9), "Swansea": (265.2, 192.3),
+    "Wrexham": (333.5, 350.4),
 }
 
 #: Participants per assessment center (Data-Field 54, baseline visit, after withdrawals:
