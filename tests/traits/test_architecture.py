@@ -31,7 +31,7 @@ def full_architecture() -> Architecture:
     arch.trait(
         "edu",
         Additive(var=0.4, n_causal=200, alpha=-0.5, dist="laplace", maf_min=0.01),
-        Dominance(var=0.02, n_causal=0.1, calibrate="none", dist="equal_symmetric"),
+        Dominance(var=0.02, n_causal=0.1, calibrate="none", dist="equal_symmetric", polymorphic_only=False),
         ParentalGenetic(var=0.05, dist="laplace"),
         ParentalGenetic(var=0.01, parent="mother", sites=np.array([1, 5, 9, 40]), calibrate="realized"),
         Transmission(source="edu", coef=0.15),

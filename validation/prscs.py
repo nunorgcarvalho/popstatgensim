@@ -2,7 +2,8 @@
 
 Simulated: `Copying` founders with varying LD (as in ``ldsc.py``: mean LD Score 8, r^2 decay
 0.3 cM, regional rate variation 0.5) on a 2-Morgan map; ``y = A + E`` with ``h2 = 0.5`` and
-``n_causal`` causal sites (sparse, the setting where shrinkage should beat marginal weights).
+``n_causal`` causal sites drawn among sites polymorphic in the founders (sparse, the setting where
+shrinkage should beat marginal weights).
 The founders are split at random into two mating demes without migration for one generation
 of random mating. GWAS on ``n`` founders of deme 0; LD reference: ``nref`` founders of deme 1
 (1 cM blocks); targets of ``ntarget`` each: founders of deme 1 (same generation, unrelated to
