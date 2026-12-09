@@ -62,7 +62,8 @@ names live in one module only, `adapter.py` (section 7).
 
 `popstatgensim.checks.symbolic` is a subpackage of the checks framework, outside
 `checks.core` (which stays standard library and numpy only). SymPy is a new **optional**
-dependency, the extra `symbolic` in `pyproject.toml` (`pip install popstatgensim[symbolic]`);
+dependency, part of the verification engine's extra `checks` in `pyproject.toml`
+(`pip install popstatgensim[checks]`);
 importing the subpackage without SymPy raises an `ImportError` that says so. Nothing else in
 psgs imports it. The tests skip without SymPy.
 

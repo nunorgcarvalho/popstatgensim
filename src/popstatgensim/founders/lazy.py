@@ -19,8 +19,10 @@ Reads come in two shapes, chosen per request:
   consecutive in each block's stream, so they are drawn in one sweep from one jump
   (`_draw_range`), and not cached.
 
-The realized frequencies (today's ``p0``) are counted in one sweep when first asked for
-(`LazyFounderHaplotypes.allele_freq`), without storing alleles.
+The founders' reference frequency ``p0`` is the model's root frequency (`Founders.freq`,
+user decisions D-0099 and D-0101), known from the layout pass, so nothing is counted at construction. The
+realized frequencies are counted on demand for the stream blocks holding the sites asked for
+(`LazyFounderHaplotypes.allele_freq`, `Founders.realized_freq`), without storing alleles.
 
 Not eligible (`lazy_founders` returns None, and the caller draws eagerly): specs that are not
 frequency models (`Copying`, `FromArrays`, `Coalescent`), allele streams whose bit generator
@@ -213,7 +215,8 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         self.cache_bytes = int(cache_bytes)
         self._cache: OrderedDict[int, tuple[np.ndarray, np.ndarray]] = OrderedDict()
         self._cached = 0
-        self._freq: np.ndarray | None = None
+        self._counts: np.ndarray | None = None      # realized counts of the counted blocks
+        self._counted: np.ndarray | None = None     # (n_blocks,) bool
         self._jump_tables = None
         #: Pieces drawn so far (rows x stream blocks), sparse and dense reads together.
         self.pieces_drawn = 0
@@ -445,20 +448,31 @@ class LazyFounderHaplotypes(FounderHaplotypes):
 
     # -- frequencies ------------------------------------------------------------------------
 
-    def allele_freq(self) -> np.ndarray:
-        """(M,) float64 frequency of allele 1 over the ``K`` founder haplotypes.
+    def allele_freq(self, sites=None) -> np.ndarray:
+        """Float64 realized frequency of allele 1 over the ``K`` founder haplotypes: at every
+        site (``(M,)``, the default) or at ``sites`` (an int array).
 
-        One counting sweep over every stream block (nothing stored but the counts), kept after
-        the first call. This is today's realized ``p0``; nothing reads it unless asked.
+        Counts every haplotype in the stream blocks that hold the sites asked for, in one
+        sweep per block (nothing stored but the counts); counted blocks are kept, so asking
+        again costs nothing. The founders' reference frequency ``p0`` is not this but the
+        model's root frequency (`Founders.freq`); this is for diagnostics and tests.
         """
-        if self._freq is None:
-            counts = np.zeros(self._n_sites, dtype=np.int64)
-            _count_blocks(self._states, self._starts, self._widths,
-                          np.arange(self.n_blocks, dtype=np.int64), np.int64(self._n_haps),
-                          self._row_thr, self._thr, self._full, self._stream.dxsm, counts)
-            self._freq = counts / self._n_haps
-            self._freq.setflags(write=False)
-        return self._freq
+        if sites is None:
+            need = np.arange(self.n_blocks, dtype=np.int64)
+        else:
+            sites = _as_index(sites, self._n_sites, "sites")
+            need = np.unique(self._block_of(sites)).astype(np.int64)
+        if self._counted is None:
+            self._counts = np.zeros(self._n_sites, dtype=np.int64)
+            self._counted = np.zeros(self.n_blocks, dtype=bool)
+        need = need[~self._counted[need]]
+        if need.size:
+            _count_blocks(self._states, self._starts, self._widths, need,
+                          np.int64(self._n_haps), self._row_thr, self._thr, self._full,
+                          self._stream.dxsm, self._counts)
+            self._counted[need] = True
+        c = self._counts if sites is None else self._counts[sites]
+        return c / self._n_haps
 
     def materialize(self, packed: bool | None = None) -> FounderHaplotypes:
         """The same alleles in an eager `FounderHaplotypes` (draws everything)."""
@@ -501,8 +515,7 @@ def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
     """Founders of ``spec`` on ``map`` with alleles drawn on demand, or None if not eligible.
 
     Takes ``rng`` as ``spec.generate`` would and gives the same founders (same layout, demes,
-    attributes and alleles). The realized frequencies ``freq`` are counted when first read
-    (`Founders.freq`).
+    attributes, alleles and reference frequencies ``freq``, the model's root ones).
 
     Returns None, leaving ``rng`` untouched, when `lazy_eligible` is False. Admixed founders
     whose per-row thresholds (5 bytes per haplotype row and site) would exceed
@@ -516,4 +529,5 @@ def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
     if layout.n_admixed and 2 * layout.n_admixed * map.n_sites * 5 > max_admixed_bytes:
         return spec._generate_from(map, layout, r_freq, r_alleles, packed)
     stream = _pcg._stream_from(spec, map.n_sites, layout, r_freq, r_alleles)
-    return layout.founders(LazyFounderHaplotypes(stream, cache_bytes=cache_bytes), None)
+    return layout.founders(LazyFounderHaplotypes(stream, cache_bytes=cache_bytes),
+                           stream.root_freq)

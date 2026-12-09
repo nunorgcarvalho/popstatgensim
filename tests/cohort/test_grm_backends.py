@@ -85,8 +85,12 @@ def test_rdr_agrees_with_the_reference_including_parents_in_the_sample(pop):
         kept, a = c.rdr_grms()
         kept2, b = cohort_rdr_grms_native(c)
         assert kept.n == kept2.n
+        # The cross matrix is built by a symmetric-product identity whose single-precision
+        # rounding scales with the largest entry (about 2e-6 relative), so scale the tolerance
+        # (with a factor of 2 for margin).
+        scale = max(1.0, max(np.abs(y.K).max() for y in b))
         for x, y in zip(a, b):
-            np.testing.assert_allclose(x.K, y.K, atol=TOL)
+            np.testing.assert_allclose(x.K, y.K, atol=2 * TOL * scale)
             assert x.n_sites == y.n_sites and x.label == y.label
             np.testing.assert_array_equal(x.individuals, kept.idx)
         assert [g.label for g in a] == ["o", "p", "op"]

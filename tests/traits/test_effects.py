@@ -256,3 +256,101 @@ def test_realize_checks_inputs():
         arch.realize(GenomeMap.unlinked_sites(30), FreqOnly(p0), Streams(1))
     with pytest.raises(TypeError, match="freq"):
         arch.realize(GenomeMap.unlinked_sites(20), object(), Streams(1))
+
+
+# --- polymorphic_only ------------------------------------------------------------------------------
+
+
+@dataclass
+class FakeHaps:
+    """Founder haplotypes stand-in: realized frequencies only; ``calls`` counts the sites asked."""
+
+    freq: np.ndarray
+    calls: int = 0
+
+    def allele_freq(self, sites=None):
+        idx = np.arange(self.freq.size) if sites is None else np.asarray(sites)
+        self.calls += idx.size
+        return self.freq[idx]
+
+
+@dataclass
+class FoundersWithHaps:
+    freq: np.ndarray
+    haplotypes: FakeHaps
+
+
+def _fixed_founders(m=400, frac_fixed=0.3, seed=0):
+    rng = np.random.default_rng(seed)
+    p0 = rng.uniform(0.1, 0.9, m)
+    real = p0.copy()
+    fixed = rng.random(m) < frac_fixed
+    real[fixed] = rng.integers(0, 2, fixed.sum())
+    return p0, real, fixed
+
+
+def _realize_haps(comp, p0, real, seed=1):
+    f = FoundersWithHaps(p0, FakeHaps(real))
+    arch = Architecture().trait("t", comp, Noise(var=1))
+    return arch.realize(GenomeMap.unlinked_sites(p0.size), f, Streams(seed)), f
+
+
+def test_polymorphic_only_default_skips_fixed_sites():
+    p0, real, fixed = _fixed_founders()
+    for comp in (Additive(var=0.4, n_causal=100), Additive(var=0.4, n_causal=0.2), Additive(var=0.4)):
+        s, b = _realize_haps(comp, p0, real)[0].effects("t.additive")
+        assert not fixed[s].any() and np.all(np.diff(s) > 0)
+        assert np.isclose(np.sum(2 * p0[s] * (1 - p0[s]) * b**2), 0.4, rtol=1e-12)
+    s, _ = _realize_haps(Additive(var=0.4, n_causal=100), p0, real)[0].effects("t.additive")
+    assert s.size == 100
+    s, _ = _realize_haps(Additive(var=0.4), p0, real)[0].effects("t.additive")
+    assert s.size == (~fixed).sum()
+
+
+def test_polymorphic_only_false_allows_fixed_sites():
+    p0, real, fixed = _fixed_founders()
+    s, _ = _realize_haps(Additive(var=0.4, n_causal=300, polymorphic_only=False), p0, real)[0].effects("t.additive")
+    assert fixed[s].any() and s.size == 300
+
+
+def test_polymorphic_only_unchanged_when_nothing_is_fixed():
+    p0 = np.random.default_rng(0).uniform(0.1, 0.9, 300)
+    a, _ = _realize_haps(Additive(var=1, n_causal=50), p0, p0)
+    b, _ = _realize_haps(Additive(var=1, n_causal=50, polymorphic_only=False), p0, p0)
+    assert np.array_equal(a.effects("t.additive")[0], b.effects("t.additive")[0])
+    assert np.array_equal(a.effects("t.additive")[1], b.effects("t.additive")[1])
+
+
+def test_polymorphic_only_counts_only_the_sites_drawn():
+    p0, real, _ = _fixed_founders(m=2000)
+    real_, f = _realize_haps(Additive(var=1, n_causal=50), p0, real)
+    assert f.haplotypes.calls < 400
+
+
+def test_polymorphic_only_too_few_sites_is_an_error():
+    p0, real, fixed = _fixed_founders(m=100, frac_fixed=0.9)
+    with pytest.raises(ValueError, match="polymorphic in the founders"):
+        _realize_haps(Additive(var=1, n_causal=50), p0, real)
+    s, _ = _realize_haps(Additive(var=1, n_causal=50, polymorphic_only=False), p0, real)[0].effects("t.additive")
+    assert s.size == 50
+
+
+def test_polymorphic_only_leaves_explicit_sites_and_effects_alone():
+    p0, real, fixed = _fixed_founders()
+    idx = np.flatnonzero(fixed)[:5]
+    s, _ = _realize_haps(Additive(var=1, sites=idx), p0, real)[0].effects("t.additive")
+    assert np.array_equal(s, idx)
+    e = np.zeros(p0.size)
+    e[idx] = 1.0
+    s, _ = _realize_haps(Additive(var=1, effects=e), p0, real)[0].effects("t.additive")
+    assert np.array_equal(s, idx)
+
+
+def test_polymorphic_only_is_shared_in_a_correlated_set():
+    p0, real, fixed = _fixed_founders()
+    arch = Architecture().trait("t", Additive(var=.4, n_causal=100, polymorphic_only=False),
+                                ParentalGenetic(var=.1), Noise(var=1))
+    arch.correlate("t.additive", "t.parental_genetic", 0.5)
+    sets = arch.correlated_sets()
+    assert sets[0].polymorphic_only is False
+    assert Architecture.from_dict(arch.to_dict()) == arch

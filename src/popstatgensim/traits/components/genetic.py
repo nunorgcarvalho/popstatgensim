@@ -1,7 +1,7 @@
 """Genetic components: ``Additive``, ``Dominance``, ``ParentalGenetic`` (design section 7.1).
 
 Each is a sum over its causal sites of a per-allele effect times a *genotype term* centered on
-the reference frequencies ``p0`` (the founders' pooled frequencies):
+the reference frequencies ``p0`` (the founder model's root (ancestral) frequencies):
 
 =================== ======================================= ================ ====================
 component           value for individual i                  genotype term    genic weight v_j
@@ -22,7 +22,7 @@ below subtract the centering term and handle individuals without parents.
 
 Effect sizes (shared by the three)
 ----------------------------------
-``var``, ``n_causal``, ``alpha``, ``dist``, ``sites``, ``maf_min``, ``effects``, ``calibrate``:
+``var``, ``n_causal``, ``alpha``, ``dist``, ``sites``, ``maf_min``, ``polymorphic_only``, ``effects``, ``calibrate``:
 see :class:`GeneticComponent` and :mod:`popstatgensim.traits.effects`.
 """
 
@@ -134,6 +134,13 @@ class GeneticComponent(VarComponent, abstract=True):
         Candidate causal sites, e.g. an annotation.
     maf_min : float
         Causal sites need reference MAF strictly above this (default 0: polymorphic sites).
+    polymorphic_only : bool
+        Causal sites are drawn only from candidates polymorphic in the founders (both alleles
+        present among the founder haplotypes; default True). A site fixed in the founders adds no
+        variance, which matters for small Copying panels where the model frequency ``p0`` can be
+        intermediate while the founders carry one allele. False: any candidate may be causal.
+        Not applied to explicit ``effects`` or to an explicit index-array ``sites`` with no
+        ``n_causal`` (those name the causal set). Only the sites drawn are counted.
     effects : (M,) or (len(sites),) float array, optional
         Explicit per-allele effects, bypassing the draw. A full-length vector makes its nonzero
         entries causal; a vector as long as an index array ``sites`` gives the effects at those
@@ -154,6 +161,7 @@ class GeneticComponent(VarComponent, abstract=True):
     dist: str | tuple[object, ...] = "normal"
     sites: np.ndarray | None = None
     maf_min: float = 0.0
+    polymorphic_only: bool = True
     effects: NDArray[np.float64] | None = None
     calibrate: Literal["genic", "realized", "none"] = "genic"
 
@@ -184,6 +192,8 @@ class GeneticComponent(VarComponent, abstract=True):
         if not math.isfinite(self.alpha):
             raise ValueError(f"alpha must be finite, got {self.alpha}")
         object.__setattr__(self, "dist", _normalize_dist(self.dist))
+        if not isinstance(self.polymorphic_only, (bool, np.bool_)):
+            raise ValueError(f"polymorphic_only must be a bool, got {self.polymorphic_only!r}")
         if not 0 <= self.maf_min < 0.5:
             raise ValueError(f"maf_min must be in [0, 0.5), got {self.maf_min}")
         if self.sites is not None:

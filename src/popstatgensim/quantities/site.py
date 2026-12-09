@@ -460,7 +460,7 @@ def _site_index(ctx, trait, sites, options):
 
 @variable("p", unit="site", exact=True)
 def _site_p(ctx, trait, sites, options):
-    """The reference allele frequency ``p_k`` (the realized founder frequency, ``pop.p0``)."""
+    """The reference allele frequency ``p_k`` (``pop.p0``, the founder model's root frequency)."""
     return p0(ctx)[sites]
 
 

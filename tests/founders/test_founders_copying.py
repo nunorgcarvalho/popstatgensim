@@ -64,9 +64,10 @@ def test_frequencies_preserved_in_expectation():
     f = c.generate(m, np.random.default_rng(1))
     p = BASE.leaf_freq(m.n_sites, np.random.default_rng(1))[0]   # the same leaf frequencies
     v = p * (1 - p) * (1 / 8 + (7 / 8) / 2000)
-    d = f.freq - p
+    d = f.realized_freq() - p        # realized: p0 (freq) is now the base's root frequency
     assert abs(d.mean()) < 8 * np.sqrt(v.mean() / m.n_sites)
     assert abs(np.mean(d ** 2) / v.mean() - 1) < 0.06
+    assert np.array_equal(f.freq, BASE.root_freq(m.n_sites, np.random.default_rng(1)))
     assert np.all(f.site_attrs["switch_rate"] == 100.0)
 
 

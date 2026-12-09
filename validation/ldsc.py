@@ -4,7 +4,8 @@ Simulated: founders from ``founders.Copying.for_targets(Independent, mean_ld_sco
 r2_decay_cm=0.3, rate_variation=0.5)`` on a 5-Morgan, 5-chromosome map (a panel of about ten
 haplotypes per region, so allele frequencies are multiples of 1/P; a lognormal switch-rate
 multiplier per 5 cM region makes LD Scores vary, which is what identifies a free intercept).
-Two traits ``y1``, ``y2``, each ``Additive(var=0.4)`` on every polymorphic site plus
+Two traits ``y1``, ``y2``, each ``Additive(var=0.4)`` on every site polymorphic in the founders (the default ``polymorphic_only``: with a panel of 10 haplotypes
+about 11% of sites are fixed and would otherwise add effects but no variance) plus
 ``Noise(var=0.6)``, with genetic effects correlated ``r = 0.5`` and independent noise. GWAS in
 the founder generation (no relatives, no structure, so the true intercept is 1); LD Scores from a
 separate reference panel of the same generation.

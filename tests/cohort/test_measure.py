@@ -148,8 +148,14 @@ def test_am_quantities_founders(pop):
     m = B.am_quantities(pop, "y", generation=0)
     assert m.generation == 0
     assert m.rho_y is None and m.rho_g is None and m.var_seg is None and m.parent_V_A is None
-    assert m.drift["mean_abs_dp"] == 0.0 and m.drift["rel_dhet"] == 0.0
-    assert m.genic_V_A_current == pytest.approx(m.genic_V_A, rel=1e-12)   # p0 = founder freq
+    # p0 is the founder model's latent frequency (D-0099), so the founders already differ from
+    # it by the sampling noise of their alleles: the "drift" of generation 0 is that noise
+    p0, real = np.asarray(pop.p0), pop.founders.realized_freq()
+    assert m.drift["mean_abs_dp"] == pytest.approx(np.mean(np.abs(real - p0)), rel=1e-12)
+    assert 0 < m.drift["mean_abs_dp"] < 3 * np.sqrt(0.25 / (2 * pop.founders.n))
+    assert m.drift["rel_dhet"] == pytest.approx(
+        np.mean(2 * real * (1 - real)) / np.mean(2 * p0 * (1 - p0)) - 1, rel=1e-9)
+    assert abs(m.genic_V_A_current / m.genic_V_A - 1) < 0.1
     m2 = B.am_quantities(pop, "y", generation=0, hw_departure=False, drift=False)
     assert m2.sum_beta2_a is None and m2.drift is None
     assert m2.genic_V_A_current == pytest.approx(m.genic_V_A_current, rel=1e-12)

@@ -55,7 +55,6 @@ from __future__ import annotations
 
 import math
 import operator
-from functools import partial
 
 import numpy as np
 
@@ -106,7 +105,7 @@ class TraitContext:
     values : TraitValues
     streams : Streams
     p0 : (M,) float64
-        Reference frequencies (the founders' ``freq``).
+        Reference frequencies (the founders' ``freq``: the founder model's root frequencies).
     generation : int
         Negative counts from the latest.
     block_bytes : int
@@ -442,9 +441,7 @@ class RealizedArchitecture:
     spec : Architecture
         A copy of the architecture that was realized.
     p0 : (M,) float64
-        Reference frequencies the effects were calibrated against. An architecture without
-        traits may be given ``(M, read)`` instead, where ``read()`` returns them when first
-        asked for (founders drawn on demand count them only then).
+        Reference frequencies the effects were calibrated against.
     coords : (D, d) float64 or None
         Deme coordinates for ``Field(on="deme")``.
     frozen : dict
@@ -458,11 +455,8 @@ class RealizedArchitecture:
     def __init__(self, spec: Architecture, p0: np.ndarray, effects: dict, fields: dict,
                  coords: np.ndarray | None) -> None:
         self.spec = spec
-        if isinstance(p0, tuple):
-            self.n_sites, self._p0 = int(p0[0]), p0[1]
-        else:
-            self._p0 = p0
-            self.n_sites = int(p0.shape[0])
+        self.p0 = p0
+        self.n_sites = int(p0.shape[0])
         self.coords = coords
         self._effects = effects
         self._fields = fields
@@ -471,12 +465,6 @@ class RealizedArchitecture:
         self._label_draws: dict[str, dict[int, float]] = {}
         self.sets = spec.correlated_sets()
         self._plan()
-
-    @property
-    def p0(self) -> np.ndarray:
-        if callable(self._p0):
-            self._p0 = self._p0()
-        return self._p0
 
     def _plan(self) -> None:
         own, par = [], []
@@ -736,10 +724,6 @@ def _pin(v: np.ndarray, var: float, ev: Evaluation) -> np.ndarray:
     return c
 
 
-def _deferred_p0(founders) -> np.ndarray:
-    return _reference(founders)[0]
-
-
 def _reference(founders) -> tuple[np.ndarray, object]:
     """Reference frequencies p0 and founder haplotypes (or None) from a founders object."""
     if isinstance(founders, FounderHaplotypes):
@@ -767,23 +751,15 @@ def realize(arch: Architecture, map, founders, streams, coords=None,
         raise ValueError(f"draw_keys names unknown traits {unknown}")
     check_architecture(arch.traits, arch.correlations, strict=True)
     spec = Architecture(traits=arch.traits, correlations=arch.correlations)  # unaffected by later builds
+    p0, haplotypes = _reference(founders)
+    if p0.shape != (map.n_sites,):
+        raise ValueError(f"founders have {p0.shape[0]} reference frequencies but the map has "
+                         f"{map.n_sites} sites")
     if coords is not None:
         coords = np.array(coords, dtype=np.float64)
         if coords.ndim != 2 or not np.isfinite(coords).all():
             raise ValueError("coords must be a finite (D, d) array")
         _read_only(coords)
-    if not spec.traits and "freq" not in getattr(founders, "__dict__", {"freq": None}) \
-            and hasattr(founders, "haplotypes"):
-        # founders drawn on demand and nothing to calibrate: p0 is counted only if read
-        if founders.n_sites != map.n_sites:
-            raise ValueError(f"founders have {founders.n_sites} reference frequencies but the "
-                             f"map has {map.n_sites} sites")
-        return RealizedArchitecture(spec, (map.n_sites, partial(_deferred_p0, founders)), {}, {},
-                                    coords)
-    p0, haplotypes = _reference(founders)
-    if p0.shape != (map.n_sites,):
-        raise ValueError(f"founders have {p0.shape[0]} reference frequencies but the map has "
-                         f"{map.n_sites} sites")
     effects = {}
     for cset in spec.correlated_sets():
         comps = [spec.component(m) for m in cset.members]

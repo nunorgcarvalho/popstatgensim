@@ -53,7 +53,16 @@ def test_generate_shapes_and_determinism(spec):
     assert f.deme.dtype == np.int32 and f.deme.shape == (f.n,)
     assert np.all(np.diff(f.deme) >= 0) or isinstance(spec, FromArrays)
     h = f.haplotypes.block(0, 40)
-    assert np.array_equal(f.freq, h.mean(axis=0))          # freq is the pooled realized frequency
+    assert np.array_equal(f.realized_freq(), h.mean(axis=0))
+    assert np.array_equal(f.realized_freq([3, 0, 3]), h.mean(axis=0)[[3, 0, 3]])
+    if isinstance(spec, FromArrays):
+        # given genotypes have no model: p0 is the realized frequency (decision D-0101)
+        assert np.array_equal(f.freq, h.mean(axis=0))
+    else:
+        # freq (p0) is the model's root (ancestral) frequency from afs, not a count (D-0099,
+        # D-0101); a Copying spec takes its base's, from which its panels are drawn
+        model = spec.base if isinstance(spec, Copying) else spec
+        assert np.array_equal(f.freq, model.root_freq(40, np.random.default_rng(3)))
     g = spec.generate(m, np.random.default_rng(3), packed=True)
     assert g.haplotypes.packed
     assert np.array_equal(g.haplotypes.block(0, 40), h)
@@ -117,14 +126,18 @@ def test_independent_frequencies():
     m = GenomeMap.unlinked_sites(5000)
     f = Independent(n=200, afs=("uniform", 0.3, 0.3)).generate(m, np.random.default_rng(0))
     # every allele is Bernoulli(0.3): the pooled frequency is Binomial(400, 0.3) / 400 per site
+    assert np.all(f.freq == 0.3)                       # p0 is the latent frequency (D-0099)
+    r = f.realized_freq()
     se = np.sqrt(0.3 * 0.7 / 400 / m.n_sites)
-    assert abs(f.freq.mean() - 0.3) < 6 * se
-    assert abs(f.freq.var() / (0.3 * 0.7 / 400) - 1) < 0.15
+    assert abs(r.mean() - 0.3) < 6 * se
+    assert abs(r.var() / (0.3 * 0.7 / 400) - 1) < 0.15
     p = np.random.default_rng(1).uniform(0, 1, 5000)
     p[:10], p[10:20] = 0.0, 1.0
     f = Independent(n=50, afs=p).generate(m, np.random.default_rng(2))
-    assert np.all(f.freq[:10] == 0) and np.all(f.freq[10:20] == 1)
-    assert abs(np.mean(f.freq - p)) < 6 * np.sqrt(np.mean(p * (1 - p)) / 100 / 5000)
+    assert np.array_equal(f.freq, p)
+    r = f.realized_freq()
+    assert np.all(r[:10] == 0) and np.all(r[10:20] == 1)
+    assert abs(np.mean(r - p)) < 6 * np.sqrt(np.mean(p * (1 - p)) / 100 / 5000)
 
 
 def test_afs_spectra():
@@ -149,7 +162,10 @@ def test_leaf_frequencies_do_not_depend_on_founder_count(monkeypatch):
     monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 64 * 8 * 8)
     assert base_mod._block_width(100) == 8
     f = Structured.islands(3, 50, 0.1).generate(m, np.random.default_rng(5), packed=True)
-    assert np.array_equal(f.freq, f.haplotypes.allele_freq())
+    assert np.array_equal(f.realized_freq(), f.haplotypes.allele_freq())
+    root = Structured.islands(3, 50, 0.1).root_freq(m.n_sites, np.random.default_rng(5))
+    assert np.array_equal(f.freq, root)                 # p0 is the root frequency (D-0101)
+    assert abs((b.mean(axis=0) - root).mean()) < 0.01   # the leaves drift around it
     fr = f.deme_freq()
     assert np.abs(fr - b).max() < 0.5 and abs((fr - b).mean()) < 0.01
 

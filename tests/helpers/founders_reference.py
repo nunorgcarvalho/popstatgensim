@@ -95,7 +95,15 @@ def frequency_model_reference(spec, genome, rng, packed=None):
     m, k = genome.n_sites, 2 * layout.n
     groups, adm = layout.hap_groups(), layout.hap_ancestry()
     w = base._block_width(k)
-    blocks = ((a, base._draw_block(r_alleles, p, k, groups, adm))
-              for a, p in base._freq_blocks(spec._leaf_freq(m, r_freq), w))
-    haps, freq = assemble_reference(k, m, packed, blocks)
-    return layout.founders(haps, freq), r_alleles
+    roots = []
+
+    def blocks():
+        for root, leaves in spec._freq_chunks(m, r_freq):
+            roots.append(root)
+            for a, p in base._freq_blocks([leaves], w):
+                yield a + sum(r.size for r in roots[:-1]), base._draw_block(r_alleles, p, k,
+                                                                          groups, adm)
+
+    haps, _ = assemble_reference(k, m, packed, blocks())
+    # p0 is the model's root (ancestral) frequency, drawn from afs (decisions D-0099, D-0101)
+    return layout.founders(haps, np.concatenate(roots)), r_alleles

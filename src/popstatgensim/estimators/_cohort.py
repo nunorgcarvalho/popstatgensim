@@ -122,12 +122,19 @@ from .result import estimate_name
 
 __all__ = ["COMPONENTS", "DEFAULT_DEPTH", "RDR_PC_SETS", "is_cohort", "cohort_inputs",
            "cohort_truth", "on_cohort", "pedigree_base", "rdr_matrices", "rdr_pcs",
-           "rdr_theta_perp", "ldsc_on_cohort", "prscs_on_cohort"]
+           "rdr_theta_perp", "rdr_operator_inputs", "ldsc_on_cohort", "prscs_on_cohort"]
 
 COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
 
 #: ``pc_set=`` of the RDR fit, the default first (decision D-0083; module docstring).
 RDR_PC_SETS = ("both", "parental", "proband")
+
+#: Logged and warned by the randomized RDR fit on imputed parents with jackknife standard errors.
+RANDOMIZED_IMPUTED_SE_WARNING = (
+    "rdr: the randomized engine's jackknife over blocks of sites understates the standard "
+    "errors with imputed parents (about 0.3 to 0.6 of the spread of the estimates in "
+    "simulations, worst for var[p]); the estimates are sound, but use engine='exact' for "
+    "standard errors")
 
 #: Rows of parental sums projected at a time (``falconer.rdr.parental_pcs``).
 _PROJECT_ROWS = 1024
@@ -317,6 +324,33 @@ def cohort_inputs(cohort, trait: str, components, covariates=None, pcs: int = 0,
     return used, y, grms, X, comps, messages, part
 
 
+def rdr_operator_inputs(cohort, trait: str, covariates=None, imputed=None,
+                        min_theta_perp: float | None = RDR_MIN_THETA_PERP, n_blocks: int = 100,
+                        n_threads: int | None = None):
+    """``(cohort used, y, RDROperators, covariates or None, messages)``: the inputs of the
+    randomized RDR fit, the members and rule of `rdr_matrices` with the matrices as genotype
+    operators (`Cohort.rdr_operators`)."""
+    if imputed is None:
+        if min_theta_perp != RDR_MIN_THETA_PERP:
+            raise TypeError("min_theta_perp= is used with imputed=")
+        used, ops = cohort.rdr_operators(n_blocks=n_blocks, n_threads=n_threads)
+        msgs = []
+        if used.n < cohort.n:
+            msgs.append(f"rdr: {cohort.n - used.n} of {cohort.n} members lack parents with "
+                        "genotypes and were left out")
+    else:
+        used, ops = cohort.rdr_operators(imputed=imputed, min_theta_perp=min_theta_perp,
+                                         n_blocks=n_blocks, n_threads=n_threads)
+        msgs = [imputed.diagnostics["rdr_filter"]["message"]]
+    t, c = _split(trait)
+    y = used.phenotype(t, c)
+    if np.isnan(y).any():
+        raise MissingDataError(f"{trait!r} is undefined for {int(np.isnan(y).sum())} of the "
+                               "cohort's members")
+    X = used.design(covariates, pcs=0, n_threads=n_threads)
+    return used, y, ops, X, msgs
+
+
 def _partition_truth(cohort, trait: str, part, freq: str = "current") -> dict:
     if freq not in ("current", "reference"):
         raise ValueError(f"freq is 'current' or 'reference', got {freq!r}")
@@ -405,19 +439,28 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
     comps = _components(("snp",) if components is None else components)
     fit_rdr = comps == ("rdr",)
     pc_set = rdr_pc_set(pc_set, fit_rdr)
+    engine = kwargs.pop("engine", "exact")
     # the RDR fit takes the PCs apart from the other covariates (their variance goes to the
     # totals), so they are computed here, on the members used
     n_threads = kwargs.get("n_threads")
-    used, y, grms, X, comps, messages, part = cohort_inputs(
-        cohort, trait, comps, covariates, 0 if fit_rdr else pcs, depth, partition,
-        partition_options, imputed, min_theta_perp, n_threads)
+    if engine == "randomized":
+        # the RDR matrices as genotype operators (no n x n matrix); `he` checked the options
+        used, y, grms, X, messages = rdr_operator_inputs(
+            cohort, trait, covariates, imputed, min_theta_perp, kwargs.pop("n_blocks", 100),
+            n_threads)
+        part = None
+        labels = list(grms.names)
+    else:
+        used, y, grms, X, comps, messages, part = cohort_inputs(
+            cohort, trait, comps, covariates, 0 if fit_rdr else pcs, depth, partition,
+            partition_options, imputed, min_theta_perp, n_threads)
+        labels = [g.label for g in grms]
     P = D = None
     if fit_rdr and pcs:
         P, D = rdr_pcs(used, int(pcs), pc_set, imputed, n_threads)
     t_build = time.time() - t0
     if truth is None:
-        truth = cohort_truth(used, trait, comps, [g.label for g in grms], part,
-                              partition_freq)
+        truth = cohort_truth(used, trait, comps, labels, part, partition_freq)
     elif truth is False:
         truth = None
     if part is not None and pass_counts:
@@ -430,9 +473,14 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
                   theta_perp=rdr_theta_perp(used, imputed), **kwargs)
     else:
         res = fn(y, grms, covariates=X, truth=truth, **kwargs)
+    if engine == "randomized" and imputed is not None and res.diagnostics.get("se") == "jackknife":
+        import warnings
+
+        warnings.warn(RANDOMIZED_IMPUTED_SE_WARNING, stacklevel=3)
+        messages.append(RANDOMIZED_IMPUTED_SE_WARNING)
     res.messages[:0] = messages
     res.timing["relationship_matrices"] = t_build
-    res.diagnostics.update(trait=trait, components=[g.label for g in grms], n_cohort=cohort.n,
+    res.diagnostics.update(trait=trait, components=labels, n_cohort=cohort.n,
                            n_used_cohort=used.n)
     if "pedigree" in comps:
         res.diagnostics["pedigree_depth"] = int(depth)

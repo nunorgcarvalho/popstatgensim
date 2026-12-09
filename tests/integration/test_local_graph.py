@@ -26,6 +26,8 @@ from popstatgensim.simulation import population as popmod
 from popstatgensim.simulation.population import Population
 from popstatgensim.study import complete, digest
 
+pytestmark = pytest.mark.checks  # the verification engine's executors
+
 HAND = Path(__file__).parents[1] / "checks" / "fixtures" / "slice_plan.json"
 
 
