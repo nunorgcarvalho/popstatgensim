@@ -397,3 +397,7 @@ Exports write the record next to the cohort, counts only: `export_cohort` into t
 `export_cohort` gets the column `ascertained_by` and the bundle gets `ascertainment.tsv`
 (`FID IID ascertained_by`): the stage that included each sample, only while the cohort's members are
 those of the draw. A cohort with no record writes nothing.
+
+**Status of the method-by-assumption analysis.** The table of which method relies on which sampling
+assumption (`notes/ascertainment_design.md`, section 3.2 in thesisMgr) is the designer's analysis from
+the methods' designs. No simulation has tested it; it stays untested until the F-3 benchmark matrix runs.
