@@ -39,7 +39,10 @@ memory; ``engine="randomized"`` fits them as genotype operators (``falconer.rdr.
 exact. No n x n matrix is formed. Standard errors are a delete-one-block jackknife over blocks of
 sites (``se="jackknife"``, the default) or none (``se="none"``); the Gaussian sandwich is not
 available. The trace probes are not the sandwich's probes (`he`'s ``n_probes``). The Monte
-Carlo noise of the estimates shrinks as ``1/sqrt(trace_probes)``.
+Carlo noise of the estimates shrinks as ``1/sqrt(trace_probes)``. With true parents the
+jackknife is calibrated in simulations; with imputed parents it understates the standard
+errors (0.3 to 0.6 of the spread of the estimates), so the cohort form warns and the exact
+engine is the one to use for standard errors there.
 
 Effective sample sizes: given ``theta_perp`` (per individual; 1 with true parents), the result
 reports the N_eff of each variance component under the null in trio-equivalent units

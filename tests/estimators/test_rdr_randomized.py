@@ -107,6 +107,11 @@ def test_pcs_and_imputed_parents(cohort, sparse):
     assert res.diagnostics["rdr"]["parents"] == "falconer:best"
     assert res.diagnostics["se"] == "none" and "neff" in res.diagnostics
     assert res.messages[0].startswith("RDR:")
+    assert not any("understates" in m for m in res.messages)
+    # the jackknife over sites is too small with imputed parents: warned and logged
+    with pytest.warns(UserWarning, match="understates the standard errors"):
+        res = he(sparse, "z", components="rdr", imputed=r, engine="randomized")
+    assert any("understates" in m for m in res.messages)
 
 
 def test_exact_stays_the_default(cohort):

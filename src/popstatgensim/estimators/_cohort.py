@@ -129,6 +129,13 @@ COMPONENTS = ("snp", "ibd", "pedigree", "rdr", "snp_partition")
 #: ``pc_set=`` of the RDR fit, the default first (decision D-0083; module docstring).
 RDR_PC_SETS = ("both", "parental", "proband")
 
+#: Logged and warned by the randomized RDR fit on imputed parents with jackknife standard errors.
+RANDOMIZED_IMPUTED_SE_WARNING = (
+    "rdr: the randomized engine's jackknife over blocks of sites understates the standard "
+    "errors with imputed parents (about 0.3 to 0.6 of the spread of the estimates in "
+    "simulations, worst for var[p]); the estimates are sound, but use engine='exact' for "
+    "standard errors")
+
 #: Rows of parental sums projected at a time (``falconer.rdr.parental_pcs``).
 _PROJECT_ROWS = 1024
 
@@ -466,6 +473,11 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
                   theta_perp=rdr_theta_perp(used, imputed), **kwargs)
     else:
         res = fn(y, grms, covariates=X, truth=truth, **kwargs)
+    if engine == "randomized" and imputed is not None and res.diagnostics.get("se") == "jackknife":
+        import warnings
+
+        warnings.warn(RANDOMIZED_IMPUTED_SE_WARNING, stacklevel=3)
+        messages.append(RANDOMIZED_IMPUTED_SE_WARNING)
     res.messages[:0] = messages
     res.timing["relationship_matrices"] = t_build
     res.diagnostics.update(trait=trait, components=labels, n_cohort=cohort.n,
