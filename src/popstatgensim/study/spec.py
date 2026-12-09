@@ -281,6 +281,10 @@ class PopulationSpec(Spec):
     ``birth_years`` (a `BirthYearModel` with ``method: forward``, opt-in) draws birth years during
     the run and lets mating read ``"age"`` (`Population`); when null it is left out of the dict,
     so specs without it are unchanged.
+
+    ``mutation_rate`` (de novo mutation, `Population`) is a probability or a list of per-site
+    probabilities; null or 0 (the default) means no mutation and is left out of the dict, so
+    specs without mutation are unchanged.
     """
 
     schema: Literal["psgs.population/1"] = POPULATION_SCHEMA
@@ -299,9 +303,14 @@ class PopulationSpec(Spec):
     founder_draw: int | None = None
     pedigree: Any = None
     birth_years: BirthYearModel | None = None
+    mutation_rate: Any = None
 
     def validate(self):
         _check_deme_map(self.deme_map)
+        if self.mutation_rate is not None:
+            from ..genome.mutation import mutation_rate
+
+            mutation_rate(self.mutation_rate)
         if self.birth_years is not None:
             if self.birth_years.method != "forward":
                 raise ValueError("birth_years drawn during the run need method: forward")
@@ -337,6 +346,8 @@ class PopulationSpec(Spec):
         out = super()._dump(loc)
         if out.get("birth_years") is None:
             out.pop("birth_years", None)
+        if out.get("mutation_rate") in (None, 0, 0.0):
+            out.pop("mutation_rate", None)
         return out
 
     @property

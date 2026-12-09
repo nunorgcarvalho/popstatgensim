@@ -36,6 +36,7 @@ stream                              draws
 ``("mating", g, deme)``             pairing and offspring numbers (`Mating.pair`)
 ``("sex", g, deme)``                offspring sexes
 ``("meiosis", g)``                  transmission records of generation ``g``
+``("mutation", g)``                 de novo mutations of generation ``g`` (rate > 0 only)
 ``("birth_years:run", g, round)``   birth years drawn during the run (``birth_years=`` only)
 ``"effects:<t.c>"``, ``"noise:<t.c>"``, ...  the trait engine's per-component streams (see
                                     `traits.engine`); an added trait's effects with ``draw_key=k``
@@ -93,6 +94,24 @@ On a linked map whose adjacent sites are effectively unlinked (mean adjacent rec
 fraction at least 0.4, e.g. sites Morgans apart), the mosaic store works at site resolution:
 genotypes are the same, memory is like a dense genome's, and IBD boundaries lie midway between
 sites (`genome.MosaicStore`, ``storage_options={"resolution": ...}`` to force either).
+
+De novo mutation
+----------------
+``mutation_rate=nu`` (default 0) flips each transmitted allele with probability ``nu``
+independently (the psgw Gamete formation box, ``G' = (1 - D) G + D (1 - G)``,
+``D ~ Bernoulli(nu)``); ``nu`` may be one rate per site. The flips are drawn in step 2 from the
+stream ``("mutation", g)`` (`genome.mutation.draw_mutations`, cost proportional to the number of
+mutations) and stored with the generation's records. At rate 0 nothing is drawn or stored and
+the population is exactly that of a simulator without mutation. Mutations change alleles only:
+founder origins and IBD are by descent from the founders, as before (a mutated site stays IBD
+with the founder segment it descends from). ``p0`` stays the founder model's latent frequency
+(D-0099), so under mutation it is the generation-0 expectation, not the current one (the
+expected frequency moves toward 1/2 as ``1/2 + (p0 - 1/2)(1 - 2 nu)^t``); causal sites chosen
+among founder-polymorphic sites (D-0102) are chosen from the founders, so a site monomorphic in
+the founders stays out of them even if a mutation makes it polymorphic later. A mosaic store
+carries the flips with its founder segments at tick resolution, so with mutation an ``"auto"``
+resolution is tick resolution (genotypes are the same at either resolution); a store forced to
+site resolution does not take mutations.
 """
 
 from __future__ import annotations
@@ -107,6 +126,7 @@ from ..core.errors import MissingDataError, SpecError
 from ..core.rng import Streams
 from ..founders.base import Founders, FounderSpec
 from ..genome.map import GenomeMap
+from ..genome.mutation import draw_mutations, mutation_rate as _mutation_rate, rate_is_zero
 from ..genome.store import make_store
 from ..mating.context import MatingContext
 from ..mating.model import Mating, _half_male
@@ -268,6 +288,10 @@ class Population:
         spread). ``pop.log[g]["birth_years"]`` has each generation's realized ``r``, weight,
         spreads and limit redraws. Not available with `from_pedigree` (use
         `population.assign_birth_years` after building it).
+    mutation_rate : float or (M,) float array, optional
+        Probability that a transmitted allele flips (de novo mutation; see the module
+        docstring), or one such rate per site. Default 0: no mutation, nothing drawn, results
+        identical to a simulator without mutation.
 
     Attributes
     ----------
@@ -296,7 +320,7 @@ class Population:
                  seed: int | None = None, storage: str = "auto",
                  storage_options: Mapping[str, Any] | None = None, deme_map=None,
                  keep_genotypes: int | str | None = None, founder_sex=None,
-                 founder_draw: int | None = None, birth_years=None) -> None:
+                 founder_draw: int | None = None, birth_years=None, mutation_rate=None) -> None:
         t0 = time.perf_counter()
         if not isinstance(genome, GenomeMap):
             raise TypeError(f"genome must be a GenomeMap, got {type(genome).__name__}")
@@ -307,7 +331,15 @@ class Population:
         self.storage = ("dense" if genome.unlinked else "mosaic") if storage == "auto" else storage
         self.storage_options = dict(storage_options or {})
         self.keep_genotypes = keep_genotypes
+        self.mutation_rate = _mutation_rate(mutation_rate, genome.n_sites)
         store_options = self._retention_options(keep_genotypes)
+        if self.storage == "mosaic" and not rate_is_zero(self.mutation_rate):
+            # flips ride on founder segments: tick resolution (same genotypes as site resolution)
+            res = store_options.get("resolution", "auto")
+            if res == "site":
+                raise ValueError("mutation_rate > 0 needs a mosaic store at tick resolution "
+                                 "(storage_options resolution 'auto' or 'tick') or storage='dense'")
+            store_options["resolution"] = "tick"
         traits = Architecture() if traits is None else _as_spec(traits, Architecture, "traits")
         self.mating = Mating() if mating is None else _as_spec(mating, Mating, "mating")
         self.structure = _as_spec(structure, Structure, "structure")
@@ -413,6 +445,21 @@ class Population:
             if f is not None:
                 return f
         return self.founder_spec.generate(genome, rng())
+
+    def _draw_mutations(self, g: int, n_gametes: int):
+        """De novo mutations of generation ``g`` from stream ``("mutation", g)``; None (and no
+        draw at all) at mutation rate 0."""
+        if rate_is_zero(self.mutation_rate):
+            return None
+        return draw_mutations(self.map.n_sites, n_gametes, self.mutation_rate,
+                              self.streams.get("mutation", g))
+
+    def _mutation_rate_spec(self):
+        """The mutation rate as a spec writes it: None at rate 0, else a float or a list."""
+        r = self.mutation_rate
+        if rate_is_zero(r):
+            return None
+        return r.tolist() if isinstance(r, np.ndarray) else float(r)
 
     def _retention_options(self, keep) -> dict:
         """Store options for ``keep_genotypes`` merged into ``storage_options``."""
@@ -718,7 +765,8 @@ class Population:
         t = self._stage("mating", g, t, timing)
         # (2) meiosis
         self.genome.add_generation(res.mother, res.father, self.streams.get("meiosis", g),
-                                   clone=_mz_clones(res))
+                                   clone=_mz_clones(res),
+                                   mutations=self._draw_mutations(g, 2 * len(res.mother)))
         t = self._stage("meiosis", g, t, timing)
         # (3) tables
         new = res.append_to(self.individuals, self.unions)
@@ -964,6 +1012,7 @@ class Population:
             "founder_draw": self._initial.get("founder_draw"),
             "pedigree": self._initial.get("pedigree"),
             "birth_years": self._initial.get("birth_years"),
+            "mutation_rate": self._mutation_rate_spec(),
         }).to_dict()
 
     def _seed_spec(self) -> dict:
@@ -990,6 +1039,8 @@ class Population:
                        founder_draw=ps.founder_draw)
         if ps.birth_years is not None:
             options["birth_years"] = ps.birth_years
+        if ps.mutation_rate is not None:
+            options["mutation_rate"] = ps.mutation_rate
         if ps.pedigree is None:
             pop = cls(**options)
         else:
@@ -1111,6 +1162,7 @@ class Population:
                      "keep_genotypes", "mating", "structure", "schedule", "added_traits"):
             setattr(pop, name, parts[name])
         pop.streams = Streams(parts["seed"])
+        pop.mutation_rate = _mutation_rate(parts["mutation_rate"], pop.map.n_sites)
         pop._stage_hook = None
         pop._ped = None
         pop._deme_names = private["deme_names"]
