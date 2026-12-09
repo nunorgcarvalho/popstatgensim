@@ -16,7 +16,6 @@ from popstatgensim.founders import (
 )
 from popstatgensim.founders import base as base_mod
 from popstatgensim.genome import FounderHaplotypes, GenomeMap
-from helpers.founders_reference import latent_reference
 
 ALL_SPECS = [
     Independent(n=5),
@@ -56,14 +55,14 @@ def test_generate_shapes_and_determinism(spec):
     h = f.haplotypes.block(0, 40)
     assert np.array_equal(f.realized_freq(), h.mean(axis=0))
     assert np.array_equal(f.realized_freq([3, 0, 3]), h.mean(axis=0)[[3, 0, 3]])
-    if isinstance(spec, (Copying, FromArrays)):
-        # no rule yet for specs without a per-site frequency model: p0 stays the realized one
+    if isinstance(spec, FromArrays):
+        # given genotypes have no model: p0 is the realized frequency (decision D-0101)
         assert np.array_equal(f.freq, h.mean(axis=0))
     else:
-        # freq (p0) is the model's latent pooled frequency, not a count (decision D-0099)
-        leaf = spec.leaf_freq(40, np.random.default_rng(3))
-        assert np.allclose(f.freq, latent_reference(spec._layout(np.random.default_rng(3)
-                                                                .spawn(3)[0]), leaf))
+        # freq (p0) is the model's root (ancestral) frequency from afs, not a count (D-0099,
+        # D-0101); a Copying spec takes its base's, from which its panels are drawn
+        model = spec.base if isinstance(spec, Copying) else spec
+        assert np.array_equal(f.freq, model.root_freq(40, np.random.default_rng(3)))
     g = spec.generate(m, np.random.default_rng(3), packed=True)
     assert g.haplotypes.packed
     assert np.array_equal(g.haplotypes.block(0, 40), h)
@@ -164,7 +163,9 @@ def test_leaf_frequencies_do_not_depend_on_founder_count(monkeypatch):
     assert base_mod._block_width(100) == 8
     f = Structured.islands(3, 50, 0.1).generate(m, np.random.default_rng(5), packed=True)
     assert np.array_equal(f.realized_freq(), f.haplotypes.allele_freq())
-    assert np.allclose(f.freq, b.mean(axis=0))          # equal leaves: latent p0 is their mean
+    root = Structured.islands(3, 50, 0.1).root_freq(m.n_sites, np.random.default_rng(5))
+    assert np.array_equal(f.freq, root)                 # p0 is the root frequency (D-0101)
+    assert abs((b.mean(axis=0) - root).mean()) < 0.01   # the leaves drift around it
     fr = f.deme_freq()
     assert np.abs(fr - b).max() < 0.5 and abs((fr - b).mean()) < 0.01
 

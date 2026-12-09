@@ -45,10 +45,11 @@ class Independent(_FrequencyModel, kind="independent"):
     def _layout(self, rng):
         return _Layout(leaf_n=np.array([self.n], dtype=np.int64), deme_names=["deme0"])
 
-    def _leaf_freq(self, n_sites: int, rng) -> Iterator[np.ndarray]:
+    def _freq_chunks(self, n_sites: int, rng) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         check_afs_length(self.afs, n_sites)
         for a in range(0, n_sites, _CHUNK):
-            yield draw_afs(self.afs, a, min(a + _CHUNK, n_sites), rng)[None, :]
+            p = draw_afs(self.afs, a, min(a + _CHUNK, n_sites), rng)
+            yield p, p[None, :]
 
 
 class Node(Spec):
@@ -317,7 +318,7 @@ class Structured(_FrequencyModel, kind="structured"):
                        coords=None if self.coords is None else np.asarray(self.coords, float),
                        report_ancestry=adm is not None)
 
-    def _leaf_freq(self, n_sites: int, rng) -> Iterator[np.ndarray]:
+    def _freq_chunks(self, n_sites: int, rng) -> Iterator[tuple[np.ndarray, np.ndarray]]:
         check_afs_length(self.afs, n_sites)
         tree = _Tree(self.tree)
         for a in range(0, n_sites, _CHUNK):
@@ -327,7 +328,7 @@ class Structured(_FrequencyModel, kind="structured"):
             for i, node in enumerate(tree.nodes):
                 parent = root if tree.parent[i] < 0 else p[tree.parent[i]]
                 p[i] = balding_nichols(parent, node.fst, rng)
-            yield p[tree.leaves]
+            yield root, p[tree.leaves]
 
 
 def balding_nichols(p: np.ndarray, fst: float, rng: np.random.Generator) -> np.ndarray:

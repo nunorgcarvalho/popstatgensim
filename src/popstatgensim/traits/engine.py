@@ -105,7 +105,7 @@ class TraitContext:
     values : TraitValues
     streams : Streams
     p0 : (M,) float64
-        Reference frequencies (the founders' ``freq``: the founder model's latent frequencies).
+        Reference frequencies (the founders' ``freq``: the founder model's root frequencies).
     generation : int
         Negative counts from the latest.
     block_bytes : int

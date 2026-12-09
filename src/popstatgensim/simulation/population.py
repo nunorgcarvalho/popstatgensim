@@ -540,7 +540,7 @@ class Population:
 
     @property
     def p0(self) -> np.ndarray:
-        """(M,) reference allele frequencies ``p0``: the founder model's latent pooled
+        """(M,) reference allele frequencies ``p0``: the founder model's root (ancestral)
         frequencies (`founders.Founders.freq`), not counts over the drawn founders; those are
         ``founders.realized_freq()``."""
         return self.founders.freq

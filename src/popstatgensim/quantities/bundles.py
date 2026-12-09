@@ -28,7 +28,7 @@ Scales
 ------
 Per-allele effects are fixed for the whole simulation and every genetic value is
 ``sum_j b_j (x_j - 2 p0_j)``, centered on the reference frequencies ``p0`` (the founder model's
-latent pooled frequencies, `founders.Founders.freq`). So genetic
+root (ancestral) frequencies, `founders.Founders.freq`). So genetic
 values, their variances and covariances are on the trait's own scale and comparable across
 generations; nothing is re-standardized per generation. *Standardized* effects, where a formula
 needs them (``M_e``, ``sum beta^2 a_kk``), are ``beta_j = b_j sqrt(2 p0_j (1 - p0_j))``.
