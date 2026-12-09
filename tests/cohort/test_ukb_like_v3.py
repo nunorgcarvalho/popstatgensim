@@ -59,7 +59,7 @@ def test_population_has_twins_and_homes(pop3):
 
 
 def test_cohort_is_within_reach_and_matches_center_shares(pop3):
-    d = ukb_like_design(3, fraction=0.2)
+    d = ukb_like_design(3, fraction=0.15)
     sc = sample_cohort(pop3, d, seed=1)
     idx = sc.cohort.idx
     code, dist = ukb_like_centers(pop3, idx, d)
@@ -77,7 +77,7 @@ def test_cohort_is_within_reach_and_matches_center_shares(pop3):
 
 
 def test_geography_stats(pop3):
-    d = ukb_like_design(3, fraction=0.2)
+    d = ukb_like_design(3, fraction=0.15)
     sc = sample_cohort(pop3, d, seed=2)
     fs = family_structure(sc.cohort, classify="pedigree")
     assert fs.pair_index is not None and "pair_index" not in fs.to_dict()
