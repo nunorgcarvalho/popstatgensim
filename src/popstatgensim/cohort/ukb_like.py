@@ -137,10 +137,10 @@ UKB_LIKE_V3: dict = {
     # stay in the birth cell, else move exp(-d / scale) or anywhere (long); fitted to UK
     # Biobank's parent-offspring birthplace distances
     "dispersal": {"stay": 0.692, "scale": 25.4, "long": 0.172},
-    # births drawn by the unions, with adults left single in their cell pairing map-wide
-    # (`Structure.births`): fixed births per cell, in cells of ~700 adults, crowd into the unions
-    # that form and gave 2.39-2.41 full siblings per person against 2.32 in one population
-    "births": "unions",
+    # births per cell fixed (`Structure.births`). "unions" gives one population's sibship sizes
+    # (2.32 full siblings per person against 2.39-2.41) but did not cut the cohort's full-sibling
+    # excess when refitted (docs/architecture/ukb_like_cohort.md, "Births per cell")
+    "births": "fixed",
     "design": {},
     # cohort members per individual of one generation (measured with the fitted design)
     "yield": 0.018,
@@ -211,7 +211,7 @@ def ukb_like_structure(n_per_generation: int, version: int = 3, *, dispersal=Non
     """The recipe's map (version 3): `Structure.map` of ``n_per_generation`` offspring per
     generation spread evenly over the cells, with the recipe's `Dispersal` kernel (or
     ``dispersal``, a `Dispersal` or its keyword dict), and the recipe's births per cell
-    (``"births"``, or ``births``: ``"unions"``, ``"adults"`` or ``"fixed"``; `Structure`)."""
+    (``"births"``, or ``births``: ``"fixed"``, ``"adults"`` or ``"unions"``; `Structure`)."""
     from ..population.structure import Dispersal, Structure
 
     rec = ukb_like_recipe(version)
