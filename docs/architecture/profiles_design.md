@@ -8,6 +8,11 @@ points: the centers and their participant counts are parameters of `ascertainmen
 rather than datasets, and the later move is keyed by the population's seed, so version 3's
 members differ from before (versions 1 and 2, and every version's population, are
 bit-identical).
+P4 (the study-spec keys, the `profiles` command line and the generated catalog page; authoring.md
+section 12) is implemented, with two differences from section 4.3: the schema stays
+`psgs.study/1` (the keys are optional, so a spec without them completes to what it did, digest
+included), and `population.profile` takes `n_per_generation` only (no `from_cohort`; the
+`simulation:` key sizes a population from a cohort).
 The sketches below keep their first names: read population `uk_like` as `uk_1900_1970` (D-0124),
 ascertainment `ukb` as `ukb_like` (D-0125), and write every reference with its kind
 (`simulation:ukb_like@3`, D-0125). Direction: D-0119

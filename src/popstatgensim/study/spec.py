@@ -99,6 +99,14 @@ does). The cohort carries the design's record (``cohort.ascertainment``), which 
 `StudyResult.write` write as JSON and as a markdown card, counts only (`export.ascertainment`).
 A later ``with_parents`` or ``n`` step keeps the record and lists itself under ``then``.
 
+Profiles
+--------
+``population.profile``, ``cohorts.<name>.ascertain.profile`` and the top-level ``simulation`` name
+profiles (`popstatgensim.profiles`); `study.complete` expands them, keeping each key with its
+pinned reference and a ``provenance`` block (`profiles.study`). In a complete spec an ``ascertain``
+of a profile is ``{profile, <params>, design, provenance}`` and draws with ``design``
+(`ascertain_design`).
+
 Measurements
 ------------
 ``{id, quantity, on, args}``: the quantity is a request of the quantity API (text or dict form),
