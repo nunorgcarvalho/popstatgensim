@@ -63,15 +63,15 @@ def own(res, sid):
 # -- the scenario field -----------------------------------------------------------------------------
 
 def test_scenario_carries_and_checks_equilibrium():
-    sc = Scenario("s", profiles={"toy": {}}, equilibrium={"from": 12, "tolerance": {"rel": 0.02}})
+    sc = Scenario("s", scales={"toy": {}}, equilibrium={"from": 12, "tolerance": {"rel": 0.02}})
     assert sc.equilibrium == {"from": 12, "tolerance": {"rel": 0.02}}
     d = sc.to_dict()
     assert Scenario.from_dict("s", d).equilibrium == sc.equilibrium
-    assert "equilibrium" not in Scenario("s", profiles={"toy": {}}).to_dict()
+    assert "equilibrium" not in Scenario("s", scales={"toy": {}}).to_dict()
     for bad in ({}, {"from": 1.5}, {"from": True}, {"from": 1, "to": 3}, {"from": 1, "tolerance": {"z": 1}},
                 {"from": 1, "tolerance": {"rel": 0}}, "t>=3"):
         with pytest.raises(ValueError, match="equilibrium"):
-            Scenario("s", profiles={"toy": {}}, equilibrium=bad)
+            Scenario("s", scales={"toy": {}}, equilibrium=bad)
     with pytest.raises(ValueError, match="equilibrium"):
         Scenario("s", "pedigree", spec={}, equilibrium={"from": 1})
     assert is_equilibrium("eq") and not is_equilibrium("each") and not is_equilibrium(3)
@@ -223,13 +223,13 @@ def test_an_absolute_tolerance_serves_a_quantity_whose_equilibrium_value_is_zero
     assert t.tolerance == {"abs": 0.01} and t.band == pytest.approx(0.01) and t.verdict.value == "holds"
 
 
-def test_from_may_be_given_per_profile():
-    sc = Scenario("s", profiles={"toy": {}, "full": {}}, equilibrium={"from": {"toy": 2, "full": 12}})
+def test_from_may_be_given_per_scale():
+    sc = Scenario("s", scales={"toy": {}, "full": {}}, equilibrium={"from": {"toy": 2, "full": 12}})
     assert sc.equilibrium_from("toy") == 2 and sc.equilibrium_from("full") == 12
     assert Scenario.from_dict("s", sc.to_dict()).equilibrium == sc.equilibrium
     for bad in ({"toy": 2}, {"toy": 2, "full": 1, "huge": 3}, {"toy": 2, "full": 1.5}, {}):
         with pytest.raises(ValueError, match="equilibrium"):
-            Scenario("s", profiles={"toy": {}, "full": {}}, equilibrium={"from": bad})
+            Scenario("s", scales={"toy": {}, "full": {}}, equilibrium={"from": bad})
     p = plan([claim("c", 1, sym("V_Aeq"), num(0.55), tolerance={"abs": 0.01})],
              {"sc": eq_scenario(start={"toy": 2})}, EQ_SYMBOLS)
     _, res, fake = run(p, world([0.5, 0.9, 0.55, 0.55], noise=0.0))

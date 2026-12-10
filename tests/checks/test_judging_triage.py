@@ -81,7 +81,7 @@ def assumption(label, pos, checks=None, expect=None, **kw):
 def plan(items, scenarios=None, replicates=4):
     return {"schema": "psgs.plan/1", "document": {}, "conventions": {}, "tolerance": {},
             "relation_sets": {}, "symbols": copy.deepcopy(SYMBOLS),
-            "scenarios": scenarios or {"sc": {"kind": "simulation", "profiles": {"toy": sheet()},
+            "scenarios": scenarios or {"sc": {"kind": "simulation", "scales": {"toy": sheet()},
                                               "replicates": replicates}},
             "items": items}
 
@@ -107,8 +107,8 @@ class Fake:
         return RunResult(out, [])
 
 
-def run(p, fn, profile="toy"):
-    eng = E.Engine(p, profile)
+def run(p, fn, scale="toy"):
+    eng = E.Engine(p, scale)
     fake = Fake(fn)
     return eng, eng.run(fake), fake
 
@@ -426,7 +426,7 @@ def relevance_plan(with_breaker):
     if with_breaker:
         items.append(assumption("B", 2, checks={"structural": RANDOM}))
     items.append(claim("c", 3, S("V_A"), ex.Num(0.5), tolerance={"rel": 0.1}))
-    sc = {"kind": "simulation", "profiles": {"toy": sheet(assort=0.5)}, "replicates": 4}
+    sc = {"kind": "simulation", "scales": {"toy": sheet(assort=0.5)}, "replicates": 4}
     return plan(items, scenarios={"sc": sc})
 
 
@@ -449,7 +449,7 @@ def test_rests_on_alone_does_not_bring_an_assumption_into_a_scenario():
     claims at whose position it is in force."""
     later = assumption("Later", 5, checks={"structural": RANDOM})
     c = claim("early", 1, S("V_A"), ex.Num(0.5), tolerance={"rel": 0.1}, rests_on=["Later"])
-    sc = {"kind": "simulation", "profiles": {"toy": sheet(assort=0.5)}, "replicates": 4}
+    sc = {"kind": "simulation", "scales": {"toy": sheet(assort=0.5)}, "replicates": 4}
     eng, res, _ = run(plan([later, c], scenarios={"sc": sc}), scalar_world({"var(g)": 0.5}))
     assert eng.relevant["Later"] == set()
     assert not [r for r in res if r.subject["id"] == "Later"]
@@ -461,8 +461,8 @@ def test_a_derived_check_that_names_its_scenarios_runs_only_there():
     a = assumption("Screened", 1, checks={"derived": {"lhs": J(S("V_A")), "rhs": J(ex.Num(1.0)),
                                                       "scenarios": ["other"]}})
     c = claim("c", 3, S("V_A"), ex.Num(0.5), tolerance={"rel": 0.1})
-    scen = {"sc": {"kind": "simulation", "profiles": {"toy": sheet()}, "replicates": 4},
-            "other": {"kind": "simulation", "profiles": {"toy": sheet()}, "replicates": 4}}
+    scen = {"sc": {"kind": "simulation", "scales": {"toy": sheet()}, "replicates": 4},
+            "other": {"kind": "simulation", "scales": {"toy": sheet()}, "replicates": 4}}
     eng, res, _ = run(plan([a, c], scenarios=scen), scalar_world({"var(g)": 0.5}))
     assert eng.relevant["Screened"] == {"sc", "other"}
     assert [s for _, s in eng.assumption_runs] == ["other"]
@@ -475,7 +475,7 @@ def test_the_quantities_null_slope_is_an_error_naming_the_request_end_to_end():
     def check(text):
         c = claim("s", 1, ex.parse(text), ex.Num(0.0), tolerance={"abs": 0.5},
                   options={"on": {"generation": 1}})
-        sc = {"kind": "simulation", "profiles": {"toy": sheet()}, "replicates": 2}
+        sc = {"kind": "simulation", "scales": {"toy": sheet()}, "replicates": 2}
         return result(E.Engine(plan([c], scenarios={"sc": sc}), "toy").run(), "s")
 
     rec = check("slope(y ~ f_hat; select=f_hat)")
@@ -490,8 +490,8 @@ def test_the_report_states_each_scenarios_sizes_at_the_top():
     from popstatgensim.checks.report import build_report
 
     c = claim("eq", 1, S("V_A"), ex.Num(0.5))
-    scen = {"sc": {"kind": "simulation", "profiles": {"toy": sheet()}, "replicates": 4},
-            "drawn": {"kind": "simulation", "profiles": {"toy": sheet()},
+    scen = {"sc": {"kind": "simulation", "scales": {"toy": sheet()}, "replicates": 4},
+            "drawn": {"kind": "simulation", "scales": {"toy": sheet()},
                       "replicates": {"population": 2, "traits": 10}},
             "fig": {"kind": "pedigree", "spec": {"schema": "psgs.pedigree/1", "individuals": []}}}
     p = plan([c], scenarios=scen)

@@ -42,14 +42,14 @@ Assumption items add "assumption_kind" (assumption | approximation | implicit), 
 "checks", "justifies", "expect" ({scenario: holds | violated}), "excluded".
 
 Scenarios have one of three kinds (`SCENARIO_KINDS`):
-    simulation   {"kind": "simulation", "profiles": {"toy": spec, "full": spec}, "replicates": n | {level: n},
+    simulation   {"kind": "simulation", "scales": {"toy": spec, "full": spec}, "replicates": n | {level: n},
                   "generation_origin": {"phase": k} | {"generation": g}, "description"?, "title"?}
-                                                        # sized: a spec per profile. The document's
+                                                        # sized: a spec per scale. The document's
                                                         # t = 0 is the generation that first mates under
                                                         # schedule phase k (0-based), or generation g;
-                                                        # default {"generation": 0}. A profile may
+                                                        # default {"generation": 0}. A scale may
                                                         # change sizes, never structure.
-                  "equilibrium"?: {"from": t | {profile: t}, "tolerance"?: {"rel": r, "abs": a}}
+                  "equilibrium"?: {"from": t | {scale: t}, "tolerance"?: {"rel": r, "abs": a}}
                                                         # the equilibrium window, t >= from in document
                                                         # time (design 4.5): a symbol bound with
                                                         # `on: {generation: eq}` is averaged over it,
@@ -60,12 +60,12 @@ Scenarios have one of three kinds (`SCENARIO_KINDS`):
                                                         # map per level ({population: 3, traits: 100};
                                                         # levels `population`, `traits`, `founders`;
                                                         # population defaults to 1), or one of
-                                                        # these per profile ({toy: {...}, full:
+                                                        # these per scale ({toy: {...}, full:
                                                         # {...}}): see `Scenario.counts`.
     pedigree     {"kind": "pedigree", "spec": {...}, "description"?}
     path_model   {"kind": "path_model", "spec": {...}, "description"?}
-The two exact kinds have no sizes: validation rejects "profiles" and "replicates" on them.
-`Scenario.spec_for(profile)` returns the profile's spec for a simulation and `spec` for an exact kind.
+The two exact kinds have no sizes: validation rejects "scales" and "replicates" on them.
+`Scenario.spec_for(scale)` returns the scale's spec for a simulation and `spec` for an exact kind.
 Both exact specs are stored opaque by this model. Their shapes:
     pedigree spec   {"schema": "psgs.pedigree/1",
                      "individuals": [{"id", "generation", "mother"?, "father"?}],
@@ -122,7 +122,7 @@ RELATIONS = ("=", "≈", "!=", "<", ">")
 CLAIM_METHODS = ("simulation", "pedigree", "self", "symbolic")
 STATUSES = ("active", "todo", "skip")
 SCENARIO_KINDS = ("simulation", "pedigree", "path_model")
-EXACT_SCENARIO_KINDS = ("pedigree", "path_model")      # no sizes: one `spec`, no profiles or replicates
+EXACT_SCENARIO_KINDS = ("pedigree", "path_model")      # no sizes: one `spec`, no scales or replicates
 STRUCTURAL_VERDICTS = ("holds", "violated", "by_construction", "assumed", "not_evaluated")
 #: What a claim's moments may average over (design 5.8): the ordinary replicates (populations), the
 #: effect-size draws on fixed genomes (`traits`), or the founder-allele draws on fixed transmissions.
@@ -506,11 +506,11 @@ class Claim:
 
 @dataclass
 class Scenario:
-    """A named scenario: a sized simulation (profiles), or an exact pedigree or path model (one spec)."""
+    """A named scenario: a sized simulation (scales), or an exact pedigree or path model (one spec)."""
 
     name: str
     kind: str = "simulation"
-    profiles: dict[str, Any] = field(default_factory=dict)   # simulation only: {"toy": spec, "full": spec}
+    scales: dict[str, Any] = field(default_factory=dict)   # simulation only: {"toy": spec, "full": spec}
     replicates: int | dict[str, int] | None = None           # simulation only (defaults to 1): populations,
                                                              # or a count per replicate level
     description: str = ""
@@ -523,15 +523,15 @@ class Scenario:
         if self.kind not in SCENARIO_KINDS:
             raise ValueError(f"scenario {self.name}: kind {self.kind!r} not in {SCENARIO_KINDS}")
         if self.kind in EXACT_SCENARIO_KINDS:
-            if self.profiles or self.replicates is not None or self.generation_origin is not None \
+            if self.scales or self.replicates is not None or self.generation_origin is not None \
                     or self.equilibrium is not None:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} is exact and takes no "
-                                 "profiles, replicates, generation_origin or equilibrium")
+                                 "scales, replicates, generation_origin or equilibrium")
             if self.spec is None:
                 raise ValueError(f"scenario {self.name}: kind {self.kind!r} needs a spec")
         else:
             if self.spec is not None:
-                raise ValueError(f"scenario {self.name}: kind {self.kind!r} takes profiles, not a spec")
+                raise ValueError(f"scenario {self.name}: kind {self.kind!r} takes scales, not a spec")
             if self.replicates is None:
                 self.replicates = 1
             self._check_replicates()
@@ -546,23 +546,23 @@ class Scenario:
                 self.equilibrium = self._checked_equilibrium(self.equilibrium)
 
     def _checked_equilibrium(self, eq: Any) -> dict[str, Any]:
-        """``{from: t}`` (document time, an integer, or one per profile) with an optional ``tolerance``."""
+        """``{from: t}`` (document time, an integer, or one per scale) with an optional ``tolerance``."""
         if not isinstance(eq, Mapping) or "from" not in eq or set(eq) - {"from", "tolerance"}:
             raise ValueError(f"scenario {self.name}: equilibrium is {{from: t}} (with an optional "
                              f"tolerance: {{rel: r}}), got {eq!r}")
         t = eq["from"]
-        if isinstance(t, Mapping):                  # one start per profile, naming every profile
-            missing = [p for p in self.profiles if p not in t]
-            extra = [p for p in t if self.profiles and p not in self.profiles]
+        if isinstance(t, Mapping):                  # one start per scale, naming every scale
+            missing = [p for p in self.scales if p not in t]
+            extra = [p for p in t if self.scales and p not in self.scales]
             if not t or missing or extra:
-                raise ValueError(f"scenario {self.name}: equilibrium.from per profile must name every "
-                                 f"profile and no other (missing {missing}, unknown {extra})")
+                raise ValueError(f"scenario {self.name}: equilibrium.from per scale must name every "
+                                 f"scale and no other (missing {missing}, unknown {extra})")
             bad = [v for v in t.values() if isinstance(v, bool) or not isinstance(v, int)]
         else:
             bad = [t] if isinstance(t, bool) or not isinstance(t, int) else []
         if bad:
             raise ValueError(f"scenario {self.name}: equilibrium.from is an integer generation in "
-                             f"document time (or one per profile), got {t!r}")
+                             f"document time (or one per scale), got {t!r}")
         out: dict[str, Any] = {"from": {p: int(v) for p, v in t.items()} if isinstance(t, Mapping) else int(t)}
         if eq.get("tolerance") is not None:
             tol = eq["tolerance"]
@@ -574,25 +574,25 @@ class Scenario:
             out["tolerance"] = {k: float(v) for k, v in tol.items()}
         return out
 
-    def equilibrium_from(self, profile: str) -> int:
-        """The first generation (document time) of the equilibrium window at a profile."""
+    def equilibrium_from(self, scale: str) -> int:
+        """The first generation (document time) of the equilibrium window at a scale."""
         t = self.equilibrium["from"]
-        return int(t[profile] if isinstance(t, Mapping) else t)
+        return int(t[scale] if isinstance(t, Mapping) else t)
 
     @property
-    def per_profile(self) -> bool:
-        """Whether ``replicates`` gives the counts per profile (``{toy: {...}, full: {...}}``)."""
+    def per_scale(self) -> bool:
+        """Whether ``replicates`` gives the counts per scale (``{toy: {...}, full: {...}}``)."""
         r = self.replicates
-        return isinstance(r, Mapping) and any(k in (self.profiles or {}) for k in r)
+        return isinstance(r, Mapping) and any(k in (self.scales or {}) for k in r)
 
     def _check_replicates(self) -> None:
-        if self.per_profile:
-            missing = [p for p in self.profiles if p not in self.replicates]
-            extra = [p for p in self.replicates if self.profiles and p not in self.profiles]
+        if self.per_scale:
+            missing = [p for p in self.scales if p not in self.replicates]
+            extra = [p for p in self.replicates if self.scales and p not in self.scales]
             if missing or extra:
-                raise ValueError(f"scenario {self.name}: replicates per profile must name every profile "
+                raise ValueError(f"scenario {self.name}: replicates per scale must name every scale "
                                  f"and no other (missing {missing}, unknown {extra})")
-            self.replicates = {p: self._checked_counts(r, f" of profile {p}")
+            self.replicates = {p: self._checked_counts(r, f" of scale {p}")
                                for p, r in self.replicates.items()}
             return
         self.replicates = self._checked_counts(self.replicates, "")
@@ -610,20 +610,20 @@ class Scenario:
                              f"from level to a positive integer, got {r!r}")
         return r
 
-    def counts(self, profile: str | None = None) -> dict[str, int]:
-        """The count at each level that has one, at a profile (`population` is 1 when the scenario
-        does not say); exact scenarios have none. ``replicates`` may be one map for every profile or
-        one per profile (design 5.8: ``{toy: {population: 2, traits: 10}, full: {population: 6,
-        traits: 100}}``). Per profile with no profile given: the levels every profile counts, each
+    def counts(self, scale: str | None = None) -> dict[str, int]:
+        """The count at each level that has one, at a scale (`population` is 1 when the scenario
+        does not say); exact scenarios have none. ``replicates`` may be one map for every scale or
+        one per scale (design 5.8: ``{toy: {population: 2, traits: 10}, full: {population: 6,
+        traits: 100}}``). Per scale with no scale given: the levels every scale counts, each
         at its smallest count."""
         if self.exact:
             return {}
         r = self.replicates
-        if self.per_profile:
-            if profile is not None:
-                if profile not in r:
-                    raise KeyError(f"scenario {self.name}: no replicates for profile {profile!r}")
-                return self._level_counts(r[profile])
+        if self.per_scale:
+            if scale is not None:
+                if scale not in r:
+                    raise KeyError(f"scenario {self.name}: no replicates for scale {scale!r}")
+                return self._level_counts(r[scale])
             each = [self._level_counts(v) for v in r.values()]
             common = set.intersection(*(set(c) for c in each))
             return {k: min(c[k] for c in each) for k in common}
@@ -637,15 +637,15 @@ class Scenario:
 
     @property
     def replicate_counts(self) -> dict[str, int]:
-        """`counts` with no profile."""
+        """`counts` with no scale."""
         return self.counts()
 
     @property
     def population_replicates(self) -> int:
-        """The number of populations (no profile): the replicates of the ordinary kind."""
+        """The number of populations (no scale): the replicates of the ordinary kind."""
         return self.counts().get("population", 1)
 
-    def studies(self, levels: Sequence[str] = ("population",), profile: str | None = None
+    def studies(self, levels: Sequence[str] = ("population",), scale: str | None = None
                 ) -> list[dict[str, Any]]:
         """The studies a scenario's replicates expand into, for claims at the given replicate levels.
 
@@ -655,9 +655,9 @@ class Scenario:
         level's count; a claim at level ``population`` needs only the populations. Studies of different
         levels are the union (the draw 0 of every level is the same study). A level with no count
         in the scenario is a ``ValueError`` (the plan validation reports it before this is reached).
-        The counts are the profile's (`counts`).
+        The counts are the scale's (`counts`).
         """
-        counts = self.counts(profile)
+        counts = self.counts(scale)
         out: list[dict[str, Any]] = []
         for level in (*dict.fromkeys(levels), "population"):
             if level not in REPLICATE_LEVELS:
@@ -676,19 +676,19 @@ class Scenario:
     def exact(self) -> bool:
         return self.kind in EXACT_SCENARIO_KINDS
 
-    def spec_for(self, profile: str) -> Any:
-        """The spec to run: the profile's for a simulation, `spec` for an exact kind."""
+    def spec_for(self, scale: str) -> Any:
+        """The spec to run: the scale's for a simulation, `spec` for an exact kind."""
         if self.exact:
             return self.spec
-        if profile not in self.profiles:
-            raise KeyError(f"scenario {self.name}: no profile {profile!r}")
-        return self.profiles[profile]
+        if scale not in self.scales:
+            raise KeyError(f"scenario {self.name}: no scale {scale!r}")
+        return self.scales[scale]
 
     def to_dict(self) -> dict[str, Any]:
         if self.exact:
             d: dict[str, Any] = {"kind": self.kind, "spec": jsonable(self.spec)}
         else:
-            d = {"kind": self.kind, "profiles": jsonable(self.profiles), "replicates": self.replicates,
+            d = {"kind": self.kind, "scales": jsonable(self.scales), "replicates": self.replicates,
                  "generation_origin": dict(self.generation_origin)}
             if self.equilibrium is not None:
                 d["equilibrium"] = jsonable(self.equilibrium)
@@ -702,14 +702,14 @@ class Scenario:
     def from_dict(cls, name: str, d: Mapping[str, Any]) -> "Scenario":
         kind = d.get("kind", "simulation")
         if kind in EXACT_SCENARIO_KINDS:
-            bad = [k for k in ("profiles", "replicates", "generation_origin", "equilibrium") if k in d]
+            bad = [k for k in ("scales", "replicates", "generation_origin", "equilibrium") if k in d]
             if bad:
                 raise ValueError(f"scenario {name}: kind {kind!r} must not have {bad}")
             return cls(name, kind, description=d.get("description", ""), title=d.get("title", ""),
                        spec=dict(_req(d, "spec", f"scenario {name}")))
         if "spec" in d:
             raise ValueError(f"scenario {name}: kind {kind!r} must not have 'spec'")
-        return cls(name, kind, dict(d.get("profiles") or {}), d.get("replicates", 1),
+        return cls(name, kind, dict(d.get("scales") or {}), d.get("replicates", 1),
                    d.get("description", ""), generation_origin=d.get("generation_origin"),
                    equilibrium=d.get("equilibrium"), title=d.get("title", ""))
 

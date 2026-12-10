@@ -188,7 +188,7 @@ class Model:
 
     def provenance(self) -> dict[str, Any]:
         doc = self.document
-        profiles = sorted({str(r["profile"]) for r in self.records if r.get("profile")})
+        scales = sorted({str(r["scale"]) for r in self.records if r.get("scale")})
         tools = sorted({str((r.get("provenance") or {}).get("tool")) for r in self.records
                         if (r.get("provenance") or {}).get("tool")})
         reps: dict[str, list[int]] = {}
@@ -200,41 +200,41 @@ class Model:
         seeds = []
         for name in self.scenario_order:
             sc = (self.plan.get("scenarios") or {})[name]
-            for prof in profiles:
-                spec = ((sc.get("profiles") or {}).get(prof) or {})
+            for prof in scales:
+                spec = ((sc.get("scales") or {}).get(prof) or {})
                 seed = (spec.get("population") or {}).get("seed") if isinstance(spec, dict) else None
                 if seed is not None:
-                    seeds.append({"scenario": name, "profile": prof, "seed": seed})
+                    seeds.append({"scenario": name, "scale": prof, "seed": seed})
         return {
             "tex": doc.get("tex"), "tex_digest": doc.get("digest"), "commit": doc.get("commit"),
             "plan_digest": plan_digest(self.plan), "plan_schema": self.plan.get("schema"),
-            "tools": tools, "profiles": profiles,
+            "tools": tools, "scales": scales,
             "record_schemas": sorted({str(r.get("schema")) for r in self.records}),
             "replicates": {k: sorted(v) for k, v in sorted(reps.items())},
             "seeds": seeds,
         }
 
     def scenario_sizes(self) -> list[dict[str, Any]]:
-        """Per simulation scenario and profile of the records: its individuals (the founders'
+        """Per simulation scenario and scale of the records: its individuals (the founders'
         ``n``), sites, generations (founders included) and replicates, read from the plan.
         Exact scenarios (pedigrees, path models) have no sizes and are listed by kind."""
         from ...study.spec import n_generations
         from ..core.plan import Scenario
 
-        profiles = sorted({str(r["profile"]) for r in self.records if r.get("profile")}) or ["toy"]
+        scales = sorted({str(r["scale"]) for r in self.records if r.get("scale")}) or ["toy"]
         out = []
         for name in self.scenario_order:
             sc = (self.plan.get("scenarios") or {})[name]
             kind = sc.get("kind", "simulation")
             if kind != "simulation":
-                out.append({"scenario": name, "kind": kind, "profile": None})
+                out.append({"scenario": name, "kind": kind, "scale": None})
                 continue
-            for prof in profiles:
-                spec = (sc.get("profiles") or {}).get(prof)
+            for prof in scales:
+                spec = (sc.get("scales") or {}).get(prof)
                 if not isinstance(spec, dict):
                     continue
                 pop = spec.get("population") or {}
-                row: dict[str, Any] = {"scenario": name, "kind": kind, "profile": prof,
+                row: dict[str, Any] = {"scenario": name, "kind": kind, "scale": prof,
                                        "individuals": (pop.get("founders") or {}).get("n"),
                                        "sites": (pop.get("genome") or {}).get("n_sites")}
                 try:

@@ -14,7 +14,7 @@
     "rm": {
       "kind": "simulation",
       "description": "random mating, unlinked sites, y = A + E",
-      "profiles": {
+      "scales": {
         "toy": {"population": {"genome": {"kind": "unlinked_sites", "n_sites": 60},
                                "founders": {"kind": "independent", "n": 400},
                                "traits": {"traits": [{"name": "y", "components": [{"kind": "additive", "var": 0.5}, {"kind": "noise", "var": 0.5}]}]},
@@ -31,7 +31,7 @@
     "am_from_rm": {
       "kind": "simulation",
       "description": "two random-mating generations, then primary assortative mating on y",
-      "profiles": {
+      "scales": {
         "toy": {"population": {"genome": {"kind": "unlinked_sites", "n_sites": 60},
                                "founders": {"kind": "independent", "n": 2000},
                                "traits": {"traits": [{"name": "y", "components": [{"kind": "additive", "var": 0.5}, {"kind": "noise", "var": 0.5}]}]},

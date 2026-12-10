@@ -120,9 +120,8 @@ Three things in this table shape the design.
   (`population`, `traits`, `cohort`, ... ; integration design 6.1). So simmgr needs **no code
   change** for profiles. A sheet can make an axis of `population.profile.version` or of
   `cohorts[name=c].ascertain.profile`, and every cohort node under one population node shares
-  that population. One collision exists: simmgr sheets (`profiles: {toy: ...}`, `--profile`)
-  and psgs checks (`check plan --profile toy`, scenario `profiles: {toy, full}`) already use
-  "profile" for **run size** (Q1).
+  that population. (The collision with the run-size setting, formerly also called "profile",
+  is gone: it is now "scale", D-0123, task P8.)
 - **falconer benchmarks.** `fam_impute/bench/vs_popstatgensim.py` keeps its own catalog `POPS`
   (`rm`, `bn05`, `mig05`, `am3`, `dense`, `bn05_sparse`, ...). Each entry mixes population
   settings (demes, F_ST, migration, assortative mating, offspring law) with ascertainment
@@ -655,7 +654,7 @@ where noted.
 | **P5** | Fit driver (inner and outer levels) that writes fit records; records for v1-v3 entered from the existing numbers (no re-runs); docs tables generated from records (scope per Q8) | M-L | P2 | Opus |
 | **P6** | Read-off sampling predicates (provisional names), joint predicates, cards listing statements, a test that cards match predicates | M | P2, Q7 | Opus |
 | P7 | Ablation ladder and paired comparison helper (3.1, 3.3) | M | P3; **only if Q6 says build** | Opus |
-| P8 | Rename the size "profiles" (toy, full) in psgs checks and simmgr sheets | S-M, two projects | **only if Q1 says rename** | Sonnet |
+| P8 | Rename the size "profiles" (toy, full) to "scale" in psgs checks and simmgr sheets (done; D-0123) | S-M, two projects | Q1 (a) | Sonnet |
 | ext | falconer: `j0_headroom.py` onto the profile API (one call) | S | P2 | Sonnet |
 
 Order: P1, then P2 and P3 in parallel (both on P1), then P4, P5 and P6. About 4-6 working days

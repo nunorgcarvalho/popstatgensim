@@ -221,7 +221,7 @@ def test_plan_json_shape():
     lng = next(i for i in d["items"] if i["label"] == "Large-Ne")
     assert lng["ends"] == {"kind": "never"} and lng["assumption_kind"] == "assumption"
     assert d["conventions"]["breaks"] == "in_force"
-    assert d["scenarios"]["rm"]["profiles"]["toy"] == {"n": 10}
+    assert d["scenarios"]["rm"]["scales"]["toy"] == {"n": 10}
     assert d["symbols"][0]["bindings"]["psgs"] == "var(g)"
 
 
@@ -269,7 +269,7 @@ def test_scenario_kinds_round_trip_and_spec_for():
 
 @pytest.mark.parametrize("kind", ["pedigree", "path_model"])
 def test_exact_scenarios_reject_sizes(kind):
-    for extra in ({"profiles": {"toy": {}}}, {"replicates": 3}):
+    for extra in ({"scales": {"toy": {}}}, {"replicates": 3}):
         with pytest.raises(ValueError):
             Scenario.from_dict("s", {"kind": kind, "spec": {}, **extra})
     with pytest.raises(ValueError):

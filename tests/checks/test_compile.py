@@ -172,25 +172,25 @@ def test_structural_verdicts_by_scenario_kind(plan_dict):
     assert by["Additive"]["fig_step_sib"]["verdict"] == "not_evaluated"        # a pedigree
 
 
-def test_profiles_may_change_sizes_not_structure():
+def test_scales_may_change_sizes_not_structure():
     t = translation()
-    t.scenarios["rm"]["profiles"]["full"] = copy.deepcopy(t.scenarios["am_from_rm"]["profiles"]["toy"])
+    t.scenarios["rm"]["scales"]["full"] = copy.deepcopy(t.scenarios["am_from_rm"]["scales"]["toy"])
     with pytest.raises(CompileError, match=r"assumption [\w-]+, scenario rm: the structural verdict differs "
-                                           r"between profiles .*not structure"):
+                                           r"between scales .*not structure"):
         compile_plan(t, tex(), **EVAL)
     t = translation()                      # a different size and seed leave every verdict equal
-    t.scenarios["rm"]["profiles"]["full"]["population"]["founders"]["n"] = 777
+    t.scenarios["rm"]["scales"]["full"]["population"]["founders"]["n"] = 777
     compile_plan(t, tex(), **EVAL)
 
 
-def test_completed_specs_are_written_for_each_profile(plan_dict):
+def test_completed_specs_are_written_for_each_scale(plan_dict):
     rm = plan_dict["scenarios"]["rm"]
-    assert rm["kind"] == "simulation" and rm["replicates"] == 4 and set(rm["profiles"]) == {"toy", "full"}
-    assert isinstance(rm["profiles"]["toy"]["population"]["seed"]["value"], int)
-    assert rm["profiles"]["toy"]["population"]["genome"]["n_sites"] == 100
-    assert rm["profiles"]["full"]["population"]["genome"]["n_sites"] == 2000
+    assert rm["kind"] == "simulation" and rm["replicates"] == 4 and set(rm["scales"]) == {"toy", "full"}
+    assert isinstance(rm["scales"]["toy"]["population"]["seed"]["value"], int)
+    assert rm["scales"]["toy"]["population"]["genome"]["n_sites"] == 100
+    assert rm["scales"]["full"]["population"]["genome"]["n_sites"] == 2000
     fig = plan_dict["scenarios"]["fig_step_sib"]
-    assert fig["kind"] == "pedigree" and "profiles" not in fig
+    assert fig["kind"] == "pedigree" and "scales" not in fig
 
 
 def test_a_missing_evaluator_is_an_error_not_a_silent_skip():
@@ -213,7 +213,7 @@ def test_compile_takes_plain_data_and_passed_in_functions():
             "structural": lambda p, spec: {"verdict": "holds", "because": []},
             "path_model": lambda p, spec: {"verdict": "holds", "because": []}}
     d = compile_plan(translation(), tex(), **stub)
-    assert d["scenarios"]["rm"]["profiles"]["toy"] == {"completed": BASE_T.scenarios["rm"]["profiles"]["toy"]}
+    assert d["scenarios"]["rm"]["scales"]["toy"] == {"completed": BASE_T.scenarios["rm"]["scales"]["toy"]}
     assert items(d)["Large-N"]["structural"]["rm"]["verdict"] == "not_evaluated"
 
 
@@ -514,14 +514,14 @@ def test_references_to_unknown_ids_and_scenarios_stop_the_compile():
     assert "unknown scenario 'no_such_scenario'" in str(e.value)
 
 
-def test_a_simulation_scenario_needs_both_profiles_and_a_valid_sheet():
+def test_a_simulation_scenario_needs_both_scales_and_a_valid_sheet():
     t = translation()
-    del t.scenarios["rm"]["profiles"]["full"]
-    with pytest.raises(CompileError, match="toy and a full profile"):
+    del t.scenarios["rm"]["scales"]["full"]
+    with pytest.raises(CompileError, match="toy and a full scale"):
         compile_plan(t, tex(), **EVAL)
     t = translation()
-    t.scenarios["rm"]["profiles"]["toy"]["population"]["genome"] = {"kind": "no_such_genome"}
-    with pytest.raises(CompileError, match="profile toy: complete failed"):
+    t.scenarios["rm"]["scales"]["toy"]["population"]["genome"] = {"kind": "no_such_genome"}
+    with pytest.raises(CompileError, match="scale toy: complete failed"):
         compile_plan(t, tex(), **EVAL)
     t = translation()
     t.scenarios["bad@name"] = copy.deepcopy(t.scenarios["rm"])
@@ -538,7 +538,7 @@ def test_a_box_entry_cannot_change_the_kind_the_document_gives():
 # -- the translation as data -------------------------------------------------------------------------
 
 def test_the_yaml_layer_reads_on_as_a_key_not_a_boolean():
-    sheet = BASE_T.scenarios["am_from_rm"]["profiles"]["toy"]["population"]["schedule"][1]
+    sheet = BASE_T.scenarios["am_from_rm"]["scales"]["toy"]["population"]["schedule"][1]
     assert sheet["mating"]["assortment"] == {"on": "y", "r": 0.4}
     assert BASE_T.literals == {"origin": ["m", "p"], "individual": ["m", "p", "o"]}
     assert any(s["id"] == "M" and s.get("size_of") == "site" for s in BASE_T.symbols)
@@ -838,7 +838,7 @@ def test_generation_origin_is_checked():
     assert any("not a phase" in f.message for f in sync_with_scenarios(t))
     t = translation()
     t.scenarios["fig_step_sib"]["generation_origin"] = {"generation": 0}
-    with pytest.raises(CompileError, match="takes no profiles, replicates, generation_origin or equilibrium|must not have"):
+    with pytest.raises(CompileError, match="takes no scales, replicates, generation_origin or equilibrium|must not have"):
         compile_plan(t, tex(), **EVAL)
 
 

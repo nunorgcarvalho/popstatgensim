@@ -5,7 +5,7 @@ rm:
   kind: simulation
   description: random mating, unlinked genome, y = A + E with alpha = -1, four generations
   replicates: 4
-  profiles:
+  scales:
     toy:
       schema: psgs.study/1
       population: &rm_toy
@@ -24,7 +24,7 @@ am_from_rm:
   kind: simulation
   description: two random-mating generations, then primary assortative mating on y
   replicates: 4
-  profiles:
+  scales:
     toy:
       schema: psgs.study/1
       population: &am_toy
@@ -45,7 +45,7 @@ rm_linked:
   kind: simulation
   description: a linked map; a violation study for Independent-assortment
   replicates: 2
-  profiles:
+  scales:
     toy:
       schema: psgs.study/1
       population: &lk_toy

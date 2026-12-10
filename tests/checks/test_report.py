@@ -26,7 +26,7 @@ def slice_run(tmp_path_factory):
     out = tmp_path_factory.mktemp("slice_report")
     plan = compile_directory(FIXTURES / "slice" / "translation", None, "test")
     (out / "plan.json").write_text(json.dumps(plan))
-    cli.main(["check", "run", str(out / "plan.json"), "--profile", "toy", "--out", str(out / "run")])
+    cli.main(["check", "run", str(out / "plan.json"), "--scale", "toy", "--out", str(out / "run")])
     return out, plan, out / "run" / "results.jsonl"
 
 
@@ -85,7 +85,7 @@ def test_the_top_lists_the_inconclusive_claim_with_its_replicates(slice_run):
     # 9609 -> 257949 when causal sites were restricted to sites polymorphic in the founders (D-0102; the
     # toy fixtures have few founders, so some sites are fixed): a different causal set, same machinery.
     assert "needs 257949 replicates (have 8)" in line
-    assert "- profile: toy" in md and "popstatgensim" in md and "rho_y: measured" in md
+    assert "- scale: toy" in md and "popstatgensim" in md and "rho_y: measured" in md
     assert "seeds:" in md
     html = files["index.html"]
     assert 'class="need"' in html and "needs 257949 replicates" in html

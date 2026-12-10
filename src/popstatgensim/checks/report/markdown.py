@@ -34,16 +34,16 @@ def render_markdown(model: Model, title: str = "Verification report") -> str:
     out = [f"# {title}", "", "## What was checked", ""]
     out += [f"- document: `{_v(p['tex'])}`", f"- document digest: `{_v(p['tex_digest'])}`",
             f"- commit: `{_v(p['commit'])}`", f"- plan digest: `{p['plan_digest']}`",
-            f"- tools: {', '.join(p['tools']) or '-'}", f"- profile: {', '.join(p['profiles']) or '-'}",
+            f"- tools: {', '.join(p['tools']) or '-'}", f"- scale: {', '.join(p['scales']) or '-'}",
             "- replicates: " + ("; ".join(f"{k} {', '.join(str(x) for x in v)}" for k, v in p["replicates"].items()) or "-"),
-            "- seeds: " + ("; ".join(f"{s['scenario']}/{s['profile']} {s['seed']}" for s in p["seeds"]) or "-")]
-    out += ["", "## Scenarios", "", "| scenario | profile | individuals | sites | generations | replicates |",
+            "- seeds: " + ("; ".join(f"{s['scenario']}/{s['scale']} {s['seed']}" for s in p["seeds"]) or "-")]
+    out += ["", "## Scenarios", "", "| scenario | scale | individuals | sites | generations | replicates |",
             "|---|---|---|---|---|---|"]
     for x in model.scenario_sizes():
-        if x["profile"] is None:
+        if x["scale"] is None:
             out.append(f"| {model.scenario_text(x['scenario'])} | {x['kind']} | - | - | - | - |")
             continue
-        out.append(f"| {model.scenario_text(x['scenario'])} | {x['profile']} | {_v(x['individuals'])} | {_v(x['sites'])} | "
+        out.append(f"| {model.scenario_text(x['scenario'])} | {x['scale']} | {_v(x['individuals'])} | {_v(x['sites'])} | "
                    f"{_v(x['generations'])} | {replicates_text(x['replicates'])} |")
     out += ["", "## Coverage", ""]
     out += [f"- {k.replace('_', ' ')}: {_v(v)}" for k, v in cov["counts"].items()]

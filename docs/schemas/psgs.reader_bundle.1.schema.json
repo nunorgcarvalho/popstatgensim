@@ -20,10 +20,10 @@
     },
     "run": {
       "type": "object",
-      "required": ["profiles", "evidential", "tools", "plan_digest", "record_schemas", "replicates", "seeds", "expected_from", "records"],
+      "required": ["scales", "evidential", "tools", "plan_digest", "record_schemas", "replicates", "seeds", "expected_from", "records"],
       "properties": {
-        "profiles": {"type": "array", "items": {"type": "string"}},
-        "evidential": {"type": "boolean", "description": "false when any record comes from a profile other than `full` (a toy run): simulation results then do not count as verification"},
+        "scales": {"type": "array", "items": {"type": "string"}},
+        "evidential": {"type": "boolean", "description": "false when any record comes from a scale other than `full` (a toy run): simulation results then do not count as verification"},
         "tools": {"type": "array", "items": {"type": "string"}},
         "plan_digest": {"type": "string"},
         "record_schemas": {"type": "array", "items": {"type": "string"}},
@@ -77,7 +77,7 @@
         "description": {"type": ["string", "null"]},
         "sizes": {
           "type": ["object", "null"],
-          "properties": {"profile": {"type": "string"}, "individuals": {}, "sites": {}, "generations": {}, "replicates": {}}
+          "properties": {"scale": {"type": "string"}, "individuals": {}, "sites": {}, "generations": {}, "replicates": {}}
         },
         "digest": {"type": "string"},
         "diagram": {"type": ["object", "null"], "description": "{\"tikz\": ...} when the scenario carries a path diagram"}

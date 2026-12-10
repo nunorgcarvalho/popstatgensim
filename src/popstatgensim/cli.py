@@ -6,9 +6,9 @@
     python -m popstatgensim run study.yaml --out DIR [--no-population] [--overwrite]
     python -m popstatgensim check sync DIR [--tex FILE] [--lock FILE] [--strict] [--json] [--accept]
     python -m popstatgensim check compile DIR [--tex FILE] -o plan.json [--commit SHA]
-    python -m popstatgensim check plan plan.json [--profile toy] -o requirements.json [--labels labels.jsonl]
+    python -m popstatgensim check plan plan.json [--scale toy] -o requirements.json [--labels labels.jsonl]
     python -m popstatgensim check labels requirements.json [--plan plan.json] -o labels.jsonl
-    python -m popstatgensim check run plan.json [--profile toy] [--jobs N] --out DIR [--strict]
+    python -m popstatgensim check run plan.json [--scale toy] [--jobs N] --out DIR [--strict]
     python -m popstatgensim check judge plan.json --requirements R --measurements M... -o results.jsonl
     python -m popstatgensim check report plan.json results/*.jsonl -o report/ [--macros macros.sty]
     python -m popstatgensim check panel plan.json [results/*.jsonl] -o panel.json [--report-href DIR_OR_URL]
@@ -27,7 +27,7 @@ reports what changed in the ``.tex`` since the lock was accepted (``changed_stat
 ``reordered``); ``--accept`` writes the lock from the document as it is now (and reports nothing
 else), the only way the lock is written. ``check compile`` writes the compiled plan JSON.
 
-``check plan`` writes the studies a compiled plan needs at a profile (`checks.engine`,
+``check plan`` writes the studies a compiled plan needs at a scale (`checks.engine`,
 ``psgs.requirements/1``: the plan's digest and, per study, its complete spec, its digest and the
 roles it serves: scenario, replicate and sweep value).
 ``check plan --labels FILE`` also writes the labels of those studies for the simmgr dashboard
@@ -188,7 +188,7 @@ def _check_engine(args):
     from .checks.engine import Engine, EngineError
 
     try:
-        return Engine(read_sheet(args.plan), args.profile)
+        return Engine(read_sheet(args.plan), args.scale)
     except (EngineError, JudgeError, KeyError) as e:
         raise SpecError(f"{args.plan}: {e}") from None
 
@@ -218,7 +218,7 @@ def _check_plan(args) -> int:
     if args.show_requests is not None:
         print(_show_requests(eng, args.show_requests))
         return 0
-    text = json.dumps(requirements_to_dict(eng.requirements(), args.profile, eng.plan_digest), indent=1)
+    text = json.dumps(requirements_to_dict(eng.requirements(), args.scale, eng.plan_digest), indent=1)
     if args.output in (None, "-"):
         print(text)
     else:
@@ -226,7 +226,7 @@ def _check_plan(args) -> int:
     if args.labels:
         from .checks.sidecars import label_rows, labels_text
 
-        reqs = requirements_to_dict(eng.requirements(), args.profile, eng.plan_digest)
+        reqs = requirements_to_dict(eng.requirements(), args.scale, eng.plan_digest)
         Path(args.labels).write_text(labels_text(label_rows(reqs, eng.raw)), encoding="utf-8")
     return 0
 
@@ -290,7 +290,7 @@ def _check_run(args) -> int:
     eng = _check_engine(args)
     studies = eng.requirements()
     (out / "requirements.json").write_text(
-        json.dumps(requirements_to_dict(studies, args.profile, eng.plan_digest), indent=1) + "\n",
+        json.dumps(requirements_to_dict(studies, args.scale, eng.plan_digest), indent=1) + "\n",
         encoding="utf-8")
     run = LocalExecutor(jobs=args.jobs).run([s.spec for s in studies])
     _write_jsonl(out / "measurements.jsonl", [*run.records, *run.errors])   # errors beside records
@@ -312,10 +312,10 @@ def _check_judge(args) -> int:
 
     req = read_sheet(args.requirements)
     try:
-        studies, profile = requirements_from_dict(req)
+        studies, scale = requirements_from_dict(req)
     except (EngineError, KeyError) as e:
         raise SpecError(f"{args.requirements}: {e}") from None
-    args.profile = profile
+    args.scale = scale
     eng = _check_engine(args)
     if req.get("plan") not in (None, eng.plan_digest):
         print("note: the plan differs from the one the requirements were made from; studies are "
@@ -356,7 +356,7 @@ def _add_check_engine_commands(cs) -> None:
     """``check plan``, ``check run`` and ``check judge`` (the check engine)."""
     pl = cs.add_parser("plan", help="write the studies a compiled plan needs (requirements)")
     pl.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
-    pl.add_argument("--profile", default="toy", help="scenario profile (default: toy)")
+    pl.add_argument("--scale", default="toy", help="scenario scale (default: toy)")
     pl.add_argument("-o", "--output", help="output file (default: standard output)")
     pl.add_argument("--show-requests", nargs="?", const="all", metavar="CLAIM",
                     help="print the quantity requests the claims lower to (one claim, or all) "
@@ -372,7 +372,7 @@ def _add_check_engine_commands(cs) -> None:
     lb.set_defaults(func=_check_labels)
     ru = cs.add_parser("run", help="plan, run with the local executor, and judge")
     ru.add_argument("plan", help="compiled plan (psgs.plan/1, JSON)")
-    ru.add_argument("--profile", default="toy", help="scenario profile (default: toy)")
+    ru.add_argument("--scale", default="toy", help="scenario scale (default: toy)")
     ru.add_argument("--jobs", type=int, default=1, help="processes for the studies (default 1)")
     ru.add_argument("--out", required=True, help="output directory")
     ru.add_argument("--overwrite", action="store_true", help="replace a non-empty output directory")

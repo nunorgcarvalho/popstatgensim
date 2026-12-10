@@ -14,7 +14,7 @@ plan's digest and, per study, its digest (the full sha256 of its canonical compl
 ::
 
     from popstatgensim.checks import engine
-    run = engine.Engine(plan_dict, profile="toy")
+    run = engine.Engine(plan_dict, scale="toy")
     studies = run.requirements()                     # what to simulate (check plan)
     out = LocalExecutor().run([s.spec for s in studies])     # .records and .errors
     results = run.judge(out, studies)                # result records (check judge)
@@ -448,17 +448,17 @@ class _Run:
     draws: dict = field(default_factory=dict)
 
 
-def requirements_to_dict(studies: Sequence[Study], profile: str, plan_digest: str | None = None) -> dict:
+def requirements_to_dict(studies: Sequence[Study], scale: str, plan_digest: str | None = None) -> dict:
     """The requirements file (``psgs.requirements/1``): the studies to run and what each is for."""
-    return {"schema": REQUIREMENTS_SCHEMA, "plan": plan_digest, "profile": profile,
+    return {"schema": REQUIREMENTS_SCHEMA, "plan": plan_digest, "scale": scale,
             "studies": [s.to_dict() for s in studies]}
 
 
 def requirements_from_dict(d: Mapping) -> tuple[list[Study], str]:
-    """``(studies, profile)`` of a requirements file (its ``plan`` digest is ``d["plan"]``)."""
+    """``(studies, scale)`` of a requirements file (its ``plan`` digest is ``d["plan"]``)."""
     if d.get("schema") != REQUIREMENTS_SCHEMA:
         raise EngineError(f"unsupported requirements schema {d.get('schema')!r}")
-    return [Study.from_dict(s) for s in d.get("studies", [])], d.get("profile", "toy")
+    return [Study.from_dict(s) for s in d.get("studies", [])], d.get("scale", "toy")
 
 
 def _tree(side: Any, where: str) -> ex.Node:
@@ -543,14 +543,14 @@ def _rid(request: dict, on: Mapping) -> str:
 # ------------------------------------------------------------------------------------------
 
 class Engine:
-    """Plan, execute and judge one compiled plan at one profile (see the module notes)."""
+    """Plan, execute and judge one compiled plan at one scale (see the module notes)."""
 
-    def __init__(self, plan: Mapping[str, Any] | Plan, profile: str = "toy") -> None:
+    def __init__(self, plan: Mapping[str, Any] | Plan, scale: str = "toy") -> None:
         if isinstance(plan, Plan):
             plan = plan.to_dict()
         self.raw = dict(plan)
         self.plan = Plan.from_dict(self.raw)
-        self.profile = profile
+        self.scale = scale
         self.policy = J.tolerance_policy(self.plan.tolerance)
         self.z = float(self.policy["z"])
         self.conventions = {**DEFAULT_CONVENTIONS, **(self.plan.conventions or {})}
@@ -616,11 +616,11 @@ class Engine:
         return "+".join(dict.fromkeys(r for i in items for r in written(i)))
 
     def scenario_spec(self, name: str) -> dict:
-        """The complete spec of a simulation scenario at this profile (cached)."""
+        """The complete spec of a simulation scenario at this scale (cached)."""
         if name not in self._specs:
             from ..study import complete
 
-            self._specs[name] = complete(self.plan.scenarios[name].spec_for(self.profile))
+            self._specs[name] = complete(self.plan.scenarios[name].spec_for(self.scale))
         return self._specs[name]
 
     def origin(self, scenario: str) -> int:
@@ -686,8 +686,8 @@ class Engine:
                         "requests": reqs})
         if claim_id is not None and not out:
             known = sorted({c.subject["id"] for c, _ in self.claim_runs})
-            raise EngineError(f"no simulation claim {claim_id!r} in this plan at profile "
-                              f"{self.profile!r}" + (f" (claims: {', '.join(known[:8])}...)" if known else ""))
+            raise EngineError(f"no simulation claim {claim_id!r} in this plan at scale "
+                              f"{self.scale!r}" + (f" (claims: {', '.join(known[:8])}...)" if known else ""))
         return out
 
     # -- building the checks -----------------------------------------------------------------
@@ -1013,7 +1013,7 @@ class Engine:
         chk.level = low.level
         chk.spec_paths = tuple(low.spec_paths)
         if chk.level != "population" and chk.scenario:
-            counts = self.plan.scenarios[chk.scenario].counts(self.profile)
+            counts = self.plan.scenarios[chk.scenario].counts(self.scale)
             if chk.level not in counts:
                 raise _Verdict("error", f"replicate_level {chk.level}, but scenario {chk.scenario!r} "
                                f"gives no count for it (`replicates: {{{chk.level}: n}}`)")
@@ -1241,7 +1241,7 @@ class Engine:
 
         spec = chk.spec if chk.spec is not None else self.scenario_spec(chk.scenario)
         t0 = self.origin(chk.scenario)
-        first = self.plan.scenarios[chk.scenario].equilibrium_from(self.profile)
+        first = self.plan.scenarios[chk.scenario].equilibrium_from(self.scale)
         last = n_generations(spec["population"]) - 1 - t0
         if first + t0 < 0 or last < first:
             raise _Verdict("error", f"scenario {chk.scenario!r}: the equilibrium window t >= {first} is "
@@ -1532,7 +1532,7 @@ class Engine:
                 and c.problem is None]
 
     def _replicates(self, scenario: str) -> int:
-        base = self.plan.scenarios[scenario].counts(self.profile).get("population", 1)
+        base = self.plan.scenarios[scenario].counts(self.scale).get("population", 1)
         extra = [c.replicates for c in self.checks_in(scenario) if c.replicates]
         return max([base, *extra])
 
@@ -1600,7 +1600,7 @@ class Engine:
                 continue
             reqs = [r for c in checks for r in c.requests()]
             base = self.scenario_spec(s)
-            counts = self.plan.scenarios[s].counts(self.profile)
+            counts = self.plan.scenarios[s].counts(self.scale)
             levels = sorted({c.level for c in checks} - {"population"})
             if levels:                  # one `redraw` for every study of the scenario (design 2.3)
                 base = {**base, "redraw": levels}
@@ -1918,7 +1918,7 @@ class Engine:
         if v == "not_applicable":
             reason = "; ".join(str(b.get("reason", b)) for b in sv["because"]) or "no reason given"
         rec = CheckResult({"type": "assumption", "id": a.id}, "structural", "spec", v,
-                          scenario=scenario, profile=self.profile, because=list(sv["because"]),
+                          scenario=scenario, scale=self.scale, because=list(sv["because"]),
                           reason=reason,
                           messages=[f"{b.get('path', '')}: {b.get('reason', '')}".strip(": ")
                                     for b in sv["because"] if isinstance(b, Mapping)],
@@ -3109,7 +3109,7 @@ class Engine:
                 if "band" in r:
                     r["band"] = None
         return CheckResult(
-            dict(chk.subject), kind, chk.method, v, scenario=scenario, profile=self.profile,
+            dict(chk.subject), kind, chk.method, v, scenario=scenario, scale=self.scale,
             relation=chk.relation, min=float(chk.options.get("min", 0.0)) if ineq else None,
             flags=list(res.get("flags") or []), lhs=res.get("lhs"), rhs=res.get("rhs"),
             deviation=res.get("deviation"), se=res.get("se"), z=res.get("z"),
@@ -3232,11 +3232,11 @@ class Engine:
             values, paths = self._sweep_values(block)
         except EngineError as e:
             return CheckResult(subject, "sensitivity", "simulation", "error", scenario=scenario,
-                               profile=self.profile, messages=[str(e)])
+                               scale=self.scale, messages=[str(e)])
         targets = self._targets(block, scenario)
         if not targets:
             return CheckResult(subject, "sensitivity", "simulation", "error", scenario=scenario,
-                               profile=self.profile,
+                               scale=self.scale,
                                messages=[f"no target of {block.get('targets')} runs in {scenario}"])
         try:
             own = get_path(self.scenario_spec(scenario), paths[0])
@@ -3297,7 +3297,7 @@ class Engine:
         for c in curves:
             del c["_points"]
         return CheckResult(
-            subject, "sensitivity", "simulation", verdict, scenario=scenario, profile=self.profile,
+            subject, "sensitivity", "simulation", verdict, scenario=scenario, scale=self.scale,
             replicates=int(block.get("replicates") or 0) or None,
             replicates_needed=max(needs) if verdict == "inconclusive" and needs else None,
             table=table, messages=msgs, figure=figure,

@@ -150,7 +150,7 @@ a population quantity, a pedigree-constant regressor in one relation, ...).
 The compiled plan (:func:`compile_plan`)
 ----------------------------------------
 Compilation refuses to proceed while the report has an error. Then: simulation scenarios are
-completed profile by profile; relation templates are expanded; every claim side becomes an
+completed scale by scale; relation templates are expanded; every claim side becomes an
 expression tree with the sum nodes checked against the binding rules of section 5.7 and their
 ``over`` filled in; and every assumption item gets ``"structural": {scenario: {"verdict",
 "because"}}`` for every scenario of every kind: ``structural`` predicates on simulation
@@ -1806,7 +1806,7 @@ def _validate_lowering(plan: Plan, scenarios: Mapping[str, Scenario], lower: Cal
     ``pedigree``) is lowered by the engine's own lowering (passed in as ``lower(plan, claim,
     spec)``, design 5.8): a claim it refuses with ``error`` is an ``unlowerable_claim``. A claim it
     reports ``not_applicable`` or ``not_run`` (a symbol with no psgs binding, or waiting on a
-    quantity) compiles. ``spec`` is the toy profile of the first simulation scenario the claim
+    quantity) compiles. ``spec`` is the toy scale of the first simulation scenario the claim
     lists, for spec values inlined into unit-level expressions."""
     for cl in plan.claims:
         if cl.status != "active" or cl.kind != "quantitative" or cl.lhs is None or cl.rhs is None:
@@ -1816,8 +1816,8 @@ def _validate_lowering(plan: Plan, scenarios: Mapping[str, Scenario], lower: Cal
         spec = None
         for name in cl.scenarios:
             sc = scenarios.get(name)
-            if sc is not None and sc.kind == "simulation" and sc.profiles:
-                spec = sc.profiles.get("toy") or next(iter(sc.profiles.values()))
+            if sc is not None and sc.kind == "simulation" and sc.scales:
+                spec = sc.scales.get("toy") or next(iter(sc.scales.values()))
                 break
         try:
             lower(plan, cl, spec)
@@ -1977,13 +1977,13 @@ def _combine(verdicts: Sequence[dict[str, Any]]) -> dict[str, Any]:
     return {"verdict": worst, "because": [b for v in verdicts if v["verdict"] == worst for b in v["because"]]}
 
 
-def _merge_profiles(results: Mapping[str, dict[str, Any]], where: str) -> dict[str, Any]:
-    """The verdict of a simulation scenario from its profiles. A profile may change sizes, never
-    structure, so the verdict must be the same in every profile; otherwise compilation fails."""
+def _merge_scales(results: Mapping[str, dict[str, Any]], where: str) -> dict[str, Any]:
+    """The verdict of a simulation scenario from its scales. A scale may change sizes, never
+    structure, so the verdict must be the same in every scale; otherwise compilation fails."""
     verdicts = {p: r["verdict"] for p, r in results.items()}
     if len(set(verdicts.values())) > 1:
-        raise CompileError(f"{where}: the structural verdict differs between profiles {verdicts}; a "
-                           "profile may change sizes, not structure")
+        raise CompileError(f"{where}: the structural verdict differs between scales {verdicts}; a "
+                           "scale may change sizes, not structure")
     return next(iter(results.values()))
 
 
@@ -2008,8 +2008,8 @@ def _structural_tables(a: Assumption, scenarios: Mapping[str, Scenario], plan: P
             elif sc.kind == "simulation":
                 if structural is None:
                     raise CompileError(f"{where}: no `structural` evaluator was passed")
-                v = _merge_profiles({p: _evaluate(structural, pred, spec, where)
-                                     for p, spec in sc.profiles.items()}, where)
+                v = _merge_scales({p: _evaluate(structural, pred, spec, where)
+                                     for p, spec in sc.scales.items()}, where)
             else:
                 if path_model is None:
                     raise CompileError(f"{where}: no `path_model` evaluator was passed")
@@ -2144,12 +2144,12 @@ def _check_redraw_scenarios(plan: Plan, raw: Mapping[str, Mapping[str, Any]],
         for sc in cl.scenarios:
             if sc not in scenarios or scenarios[sc].kind != "simulation":
                 continue
-            for profile, sheet in (raw[sc].get("profiles") or {}).items():
+            for scale, sheet in (raw[sc].get("scales") or {}).items():
                 try:
                     done = complete({**copy.deepcopy(dict(sheet)), "redraw": ["traits"]})
                 except Exception as err:                      # the callable's own error types
                     c.bad(f"claim {cl.id}", f"replicate_level traits cannot be used on scenario {sc} "
-                          f"(profile {profile}): {err}")
+                          f"(scale {scale}): {err}")
                     break
                 if claim_traits is None:
                     continue
@@ -2157,7 +2157,7 @@ def _check_redraw_scenarios(plan: Plan, raw: Mapping[str, Mapping[str, Any]],
                 fixed = sorted(set(claim_traits(plan, cl, done)) - covered)
                 if fixed:
                     c.bad(f"claim {cl.id}", f"replicate_level traits reads {', '.join(fixed)} in scenario "
-                          f"{sc} (profile {profile}), which the redraw does not cover: a trait that "
+                          f"{sc} (scale {scale}), which the redraw does not cover: a trait that "
                           "stays in the population node (it drives mating or fertility, or its effects "
                           "are correlated with those of a trait that does) or has no random effects is "
                           "the same in every draw, so a claim about it needs replicate populations "
@@ -2169,23 +2169,23 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
                     c: _Collector) -> Scenario | None:
     subject = f"scenario {name}"
     kind = s.get("kind", "simulation")
-    extra = set(s) - {"kind", "profiles", "replicates", "spec", "description", "title", "generation_origin",
+    extra = set(s) - {"kind", "scales", "replicates", "spec", "description", "title", "generation_origin",
                       "equilibrium"}
     if extra:
         c.bad(subject, f"unknown key(s) {sorted(extra)}")
     try:
         if kind == "simulation":
-            profiles = s.get("profiles") or {}
-            missing = [p for p in ("toy", "full") if p not in profiles]
+            scales = s.get("scales") or {}
+            missing = [p for p in ("toy", "full") if p not in scales]
             if missing:
-                c.bad(subject, f"every simulation scenario has a toy and a full profile; missing {missing}")
+                c.bad(subject, f"every simulation scenario has a toy and a full scale; missing {missing}")
                 return None
             done = {}
-            for p, sheet in profiles.items():
+            for p, sheet in scales.items():
                 try:
                     done[p] = complete(copy.deepcopy(dict(sheet)))
                 except Exception as err:                      # the callable's own error types
-                    c.bad(subject, f"profile {p}: complete failed: {type(err).__name__}: {err}")
+                    c.bad(subject, f"scale {p}: complete failed: {type(err).__name__}: {err}")
                     return None
             sc = Scenario(name, kind, done, s.get("replicates", 1), s.get("description", ""),
                           generation_origin=s.get("generation_origin"), equilibrium=s.get("equilibrium"),
@@ -2197,7 +2197,7 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
                     n = len((spec.get("population") or {}).get("schedule") or [])
                     if phase >= n and n:
                         c.bad(subject, f"generation_origin phase {phase} is not a phase of the {n}-phase "
-                              f"schedule of profile {p}")
+                              f"schedule of scale {p}")
             return sc
         return Scenario.from_dict(name, {**s, "kind": kind})
     except ValueError as err:
@@ -2205,14 +2205,14 @@ def _build_scenario(name: str, s: Mapping[str, Any], complete: Callable[[dict], 
         return None
 
 
-def _check_equilibrium_window(sc: Scenario, profiles: Mapping[str, Mapping[str, Any]], subject: str,
+def _check_equilibrium_window(sc: Scenario, scales: Mapping[str, Mapping[str, Any]], subject: str,
                               c: "_Collector") -> None:
-    """The equilibrium window ``t >= from`` must hold at least two generations in every profile (a
+    """The equilibrium window ``t >= from`` must hold at least two generations in every scale (a
     trend needs two), so that the no-trend check can be judged; a scenario built on a pedigree has
     its generation count from the pedigree and is checked when it runs."""
     if sc.equilibrium is None:
         return
-    for p, spec in profiles.items():
+    for p, spec in scales.items():
         pop = spec.get("population") or {}
         if pop.get("pedigree") is not None:
             continue
@@ -2225,7 +2225,7 @@ def _check_equilibrium_window(sc: Scenario, profiles: Mapping[str, Mapping[str, 
         n = (last - t0) - first + 1
         if n < 2:
             c.bad(subject, f"equilibrium from {first}: the window holds {max(n, 0)} "
-                  f"generation(s) in profile {p} (the last generation is t = {last - t0}); a no-trend "
+                  f"generation(s) in scale {p} (the last generation is t = {last - t0}); a no-trend "
                   "check needs at least two")
 
 

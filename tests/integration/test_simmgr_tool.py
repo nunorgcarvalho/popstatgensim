@@ -422,7 +422,7 @@ def test_simmgr_expands_our_sheet_to_one_study_per_digest(simmgr):
                                              "seed": {"project": 1, "replicate": rep}}}))
         studies.append({"digest": digest(c), "spec": c,
                         "roles": [{"scenario": "a", "replicate": rep, "sweep": None}]})
-    req = {"schema": "psgs.requirements/1", "plan": "ab" * 32, "profile": "toy", "studies": studies}
+    req = {"schema": "psgs.requirements/1", "plan": "ab" * 32, "scale": "toy", "studies": studies}
     sheet = SimmgrExecutor.sheet(req)
     exp = simmgr["sheet"].expand_sheet(sheet)
     assert [s.collection_path for s in exp.studies] == [s["digest"] for s in studies]
@@ -473,7 +473,7 @@ def test_simmgr_expands_a_sheet_of_trait_redraw_and_export_studies(simmgr):
     assert "redraw_traits" in redrawn and "exports" in exported and "exports" not in plain
     for order in ([plain, redrawn, exported], [exported, redrawn, plain]):
         studies = [{"digest": digest(c), "spec": c, "roles": []} for c in order]
-        req = {"schema": "psgs.requirements/1", "plan": "cd" * 32, "profile": "toy",
+        req = {"schema": "psgs.requirements/1", "plan": "cd" * 32, "scale": "toy",
                "studies": studies}
         exp = simmgr["sheet"].expand_sheet(SimmgrExecutor.sheet(req))
         assert [s.collection_path for s in exp.studies] == [s["digest"] for s in studies]
@@ -498,7 +498,7 @@ def test_a_written_sheet_of_founder_redraw_studies_expands_from_the_file(simmgr,
                           draws={"founders": 2, "traits": 1}))
     assert "redraw_traits" in both
     studies = [{"digest": digest(c), "spec": c, "roles": []} for c in (plain, founders, both)]
-    req = {"schema": "psgs.requirements/1", "plan": "ef" * 32, "profile": "toy", "studies": studies}
+    req = {"schema": "psgs.requirements/1", "plan": "ef" * 32, "scale": "toy", "studies": studies}
     path = SimmgrExecutor.write_sheet(req, tmp_path / "sheet.json")
     keys = list(json.loads(path.read_text())["sets"][1]["override"])
     assert keys.index("redraw") < keys.index("draws")

@@ -172,8 +172,8 @@ def panel(rec: dict, show_method: bool = True, model: Model | None = None) -> st
     head = [badge(rec.get("verdict")), tag(rec.get("check"), "check")]
     if show_method:
         head.append(tag(rec.get("method"), "method"))
-    if rec.get("profile"):
-        head.append(tag(f"profile {rec['profile']}"))
+    if rec.get("scale"):
+        head.append(tag(f"scale {rec['scale']}"))
     for f in rec.get("flags") or []:
         head.append(tag(f, "flag-bad" if f in ("unexpected_violation", "structural_measured_conflict") else "flag"))
     d = diagnosis_of(rec)
@@ -439,9 +439,9 @@ def provenance_html(model: Model) -> str:
     rows = [("document", f"<code>{e(p['tex'])}</code>"), ("document digest", f"<code>{e(p['tex_digest'])}</code>"),
             ("commit", f"<code>{e(p['commit'])}</code>"), ("plan digest", f"<code>{e(p['plan_digest'])}</code>"),
             ("tools", ", ".join(e(t) for t in p["tools"]) or "-"),
-            ("profile", ", ".join(e(t) for t in p["profiles"]) or "-"),
+            ("scale", ", ".join(e(t) for t in p["scales"]) or "-"),
             ("replicates", ", ".join(f"<code>{e(k)}</code> {', '.join(str(x) for x in v)}" for k, v in p["replicates"].items()) or "-"),
-            ("seeds", ", ".join(f"<code>{e(s['scenario'])}</code>/{e(s['profile'])} {e(s['seed'])}" for s in p["seeds"]) or "-"),
+            ("seeds", ", ".join(f"<code>{e(s['scenario'])}</code>/{e(s['scale'])} {e(s['seed'])}" for s in p["seeds"]) or "-"),
             ("record schemas", ", ".join(e(s) for s in p["record_schemas"]) or "-")]
     return '<dl class="kv wide">' + "".join(f"<dt>{k}</dt><dd>{v}</dd>" for k, v in rows) + "</dl>"
 
@@ -452,13 +452,13 @@ def scenarios_html(model: Model) -> str:
 
     rows = []
     for x in model.scenario_sizes():
-        if x["profile"] is None:
+        if x["scale"] is None:
             rows.append(f"<tr><th>{scenario_name(model, x['scenario'])}</th><td colspan=\"5\">{e(x['kind'])}</td></tr>")
             continue
-        rows.append(f"<tr><th>{scenario_name(model, x['scenario'])}</th><td>{e(x['profile'])}</td>"
+        rows.append(f"<tr><th>{scenario_name(model, x['scenario'])}</th><td>{e(x['scale'])}</td>"
                     f"<td>{fv(x['individuals'])}</td><td>{fv(x['sites'])}</td>"
                     f"<td>{fv(x['generations'])}</td><td>{e(replicates_text(x['replicates']))}</td></tr>")
-    return ('<div class="scroll"><table class="counts"><thead><tr><th>scenario</th><th>profile</th>'
+    return ('<div class="scroll"><table class="counts"><thead><tr><th>scenario</th><th>scale</th>'
             '<th>individuals</th><th>sites</th><th>generations</th><th>replicates</th></tr></thead>'
             f'<tbody>{"".join(rows)}</tbody></table></div>')
 

@@ -244,8 +244,8 @@ def two_trait_translation(read: str):
     t = translation(claim("ens", "eq:ens", rf"\E[V_{{{read.upper()}}}]", f"V_{{{read.upper()}}}",
                           replicate_level="traits"), symbols=syms)
     t.scenarios["rm"]["replicates"] = {"population": 3, "traits": 5}
-    for profile in t.scenarios["rm"]["profiles"].values():
-        pop = profile["population"]
+    for scale in t.scenarios["rm"]["scales"].values():
+        pop = scale["population"]
         pop["traits"] = {"traits": [
             {"name": "y", "components": [{"kind": "additive", "var": 0.5, "n_causal": 20},
                                          {"kind": "noise", "var": 0.5}]},
@@ -308,7 +308,7 @@ def test_the_counts_of_a_scenario_are_validated():
             compile_plan(level_translation(None, bad), tex_with(COV), **EVAL)
 
 
-def test_replicates_per_profile_compile_and_a_level_must_be_counted_in_every_profile():
+def test_replicates_per_scale_compile_and_a_level_must_be_counted_in_every_scale():
     per = {"toy": {"population": 2, "traits": 10, "founders": 2},
            "full": {"population": 6, "traits": 100, "founders": 5}}
     d = compile_plan(level_translation("traits", per), tex_with(COV), **EVAL)
@@ -412,8 +412,8 @@ def test_a_skipped_entry_with_a_reason_is_kept_without_sides_and_is_not_parsed()
 
 def test_a_traits_claim_on_a_scenario_whose_trait_drives_mating_is_refused_at_compile():
     t = level_translation("traits", {"population": 3, "traits": 5})
-    for profile in t.scenarios["rm"]["profiles"].values():
-        profile["population"]["schedule"] = [{"generations": 1}, {
+    for scale in t.scenarios["rm"]["scales"].values():
+        scale["population"]["schedule"] = [{"generations": 1}, {
             "generations": 3, "mating": {"assortment": {"on": "y", "r": 0.4}}}]
     with pytest.raises(CompileError) as e:
         compile_plan(t, tex_with(COV), **EVAL)
@@ -422,8 +422,8 @@ def test_a_traits_claim_on_a_scenario_whose_trait_drives_mating_is_refused_at_co
     assert "y (it drives mating)" in msg and "replicate_level: population" in msg
     # the same claim at the population level is not affected
     t = level_translation(None, 4)
-    for profile in t.scenarios["rm"]["profiles"].values():
-        profile["population"]["schedule"] = [{"generations": 4, "mating": {"assortment": {"on": "y", "r": 0.4}}}]
+    for scale in t.scenarios["rm"]["scales"].values():
+        scale["population"]["schedule"] = [{"generations": 4, "mating": {"assortment": {"on": "y", "r": 0.4}}}]
     compile_plan(t, tex_with(COV), **EVAL)
 
 
@@ -473,7 +473,7 @@ def test_the_equilibrium_field_is_validated_in_the_compiler():
         compile_plan(ok, doc, **EVAL)
 
 
-def test_a_per_profile_window_is_checked_against_each_profile():
+def test_a_per_scale_window_is_checked_against_each_scale():
     doc = tex_with(EQ_TEX)
     ok = eq_translation({"rm": {"equilibrium": {"from": {"toy": 2, "full": 2}}}})
     assert compile_plan(ok, doc, **EVAL)["scenarios"]["rm"]["equilibrium"] == {"from": {"toy": 2, "full": 2}}

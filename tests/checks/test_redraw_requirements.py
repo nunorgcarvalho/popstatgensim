@@ -46,7 +46,7 @@ def test_every_study_of_a_scenario_has_the_same_redraw_and_retention_and_no_draw
     plain = claim("plain", ex.Sym("x0", ()), ex.Num(1), options={})
     p = {"schema": "psgs.plan/1", "document": {}, "conventions": {}, "tolerance": {}, "relation_sets": {},
          "symbols": copy.deepcopy(SYMBOLS), "items": [ensemble, plain],
-         "scenarios": {"sc": {"kind": "simulation", "profiles": {"toy": sheet()},
+         "scenarios": {"sc": {"kind": "simulation", "scales": {"toy": sheet()},
                               "replicates": {"population": 2, "traits": 4}}}}
     studies = E.Engine(p, "toy").requirements()
     assert len(studies) == 2 * 4
