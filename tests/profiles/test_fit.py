@@ -1,0 +1,207 @@
+"""Fit records, the fit driver and the tables generated from records (profiles P5)."""
+
+from __future__ import annotations
+
+import json
+from pathlib import Path
+
+import pytest
+
+from popstatgensim import profiles
+from popstatgensim.profiles import FitRecord, ProfileError, Registry
+from popstatgensim.profiles.fit import FIT_SCHEMA, fit, record_problems
+from popstatgensim.profiles.fit_tables import render, update
+
+pytestmark = pytest.mark.filterwarnings("ignore")
+
+DOC = Path(__file__).resolve().parents[2] / "docs" / "architecture" / "ukb_like_cohort.md"
+GENOME = {"kind": "uniform", "n_sites": 100, "n_chrom": 2, "morgans": 2.0}
+
+
+def _minimal(**changes) -> dict:
+    doc = {"schema": FIT_SCHEMA, "profile": "simulation:toy@1", "how": "entered",
+           "knobs": [{"name": "fraction", "owner": "ascertainment", "level": "inner",
+                      "target": "FS", "value": 0.02, "previous": 0.03},
+                     {"name": "fst", "owner": "population", "level": "outer", "value": 0.05},
+                     {"name": "family_sd", "owner": "ascertainment", "level": "fixed",
+                      "param": False, "value": 0.0}],
+           "targets": [{"name": "FS", "set": None, "value": 400.0}],
+           "method": {"outer": [{"name": "fst", "params": ["fst"], "points": [
+               {"label": "a", "fst": 0.01, "fs": 0.9},
+               {"label": "b", "fst": 0.05, "fs": 1.01, "chosen": True}]}]},
+           "results": [{"name": "fitted", "rows": [
+               {"quantity": "FS", "label": "FS pairs", "target": 400.0, "achieved": 420.0,
+                "sd": 5.0},
+               {"quantity": "PO", "label": "PO pairs", "target": 100.0, "achieved": 90.0},
+               {"quantity": "share", "target": 50, "achieved": 55, "unit": "%"},
+               {"quantity": "centers", "text": "within 7%"}]}]}
+    doc.update(changes)
+    return doc
+
+
+def _toy_root(tmp_path, record: dict | None = None) -> Path:
+    root = tmp_path / "root"
+    (root / "simulation" / "toy").mkdir(parents=True)
+    fit_line = "fit: fits/toy/1.json\n" if record is not None else ""
+    (root / "simulation" / "toy" / "1.yaml").write_text(
+        "profile: {kind: simulation, name: toy, version: 1, status: draft}\n"
+        "population: population:demes@1\nascertainment: ascertainment:window@1\n"
+        "cohort_yield: 0.2\n" + fit_line)
+    if record is not None:
+        FitRecord(record).write(str(root / "fits" / "toy" / "1.json"))
+    return root
+
+
+# -- the package's records -------------------------------------------------------------------------
+
+@pytest.mark.parametrize("v", [1, 2, 3])
+def test_ukb_like_records_are_linked_and_match_the_profiles(v):
+    sim = profiles.simulation(f"ukb_like@{v}")
+    rec = sim.fit_record()
+    assert rec is not None and rec.profile == sim.ref
+    assert record_problems(sim, rec) == []
+    assert rec.doc["how"] == "entered"
+    # every fitted value of the record is the value the profile holds
+    for owner, vals in rec.fitted().items():
+        prof = sim.population_profile if owner == "population" else sim.ascertainment_profile
+        params = prof.params()
+        for k, val in vals.items():
+            assert params[k] == pytest.approx(val), (owner, k)
+    assert rec.knob("cohort_yield")["value"] == pytest.approx(sim.cohort_yield)
+    assert {r["name"] for r in rec.results} >= {"new_4x20k" if v < 3 else "new_3x20k"}
+
+
+def test_records_do_not_change_released_digests():
+    for v in (1, 2, 3):
+        sim = profiles.simulation(f"ukb_like@{v}")
+        assert sim.digest == sim.recorded_digest
+    assert profiles.registry().validate(raise_on_problem=False) == []
+
+
+def test_ukb_like_cohort_doc_tables_are_generated_from_the_records():
+    assert not update(str(DOC), check=True), (
+        "docs/architecture/ukb_like_cohort.md is out of date: run "
+        "python -m popstatgensim.profiles.fit_tables docs/architecture/ukb_like_cohort.md")
+
+
+# -- the record -----------------------------------------------------------------------------------
+
+def test_record_round_trip_and_accessors(tmp_path):
+    rec = FitRecord(_minimal())
+    path = rec.write(str(tmp_path / "r.json"))
+    back = FitRecord.read(path)
+    assert back.to_dict() == rec.to_dict()
+    assert back.fitted() == {"ascertainment": {"fraction": 0.02}, "population": {"fst": 0.05}}
+    assert back.result("fitted")["rows"][0]["quantity"] == "FS"
+    assert back.grid("fst")["points"][1]["chosen"]
+    with pytest.raises(KeyError):
+        back.result("nope")
+
+
+@pytest.mark.parametrize("change, msg", [
+    ({"schema": "psgs.profile_fit/0"}, "schema"),
+    ({"profile": "ascertainment:ukb_like@3"}, "simulation reference"),
+    ({"profile": "simulation:toy"}, "simulation reference"),
+    ({"how": "guessed"}, "how"),
+    ({"extra": 1}, "unknown keys"),
+    ({"knobs": [{"name": "x", "owner": "cohort", "level": "inner", "value": 1}]}, "owner"),
+    ({"knobs": [{"name": "x", "owner": "population", "level": "deep", "value": 1}]}, "level"),
+    ({"results": [{"name": "a", "rows": [{"quantity": "q"}, {"quantity": "q"}]}]}, "distinct"),
+    ({"notes": [list(range(1001))]}, "aggregates"),
+    ({"notes": [object()]}, "aggregate"),
+])
+def test_record_validation(change, msg):
+    with pytest.raises(ProfileError, match=msg):
+        FitRecord(_minimal(**change))
+
+
+def test_registry_flags_a_record_of_another_profile_and_a_missing_file(tmp_path):
+    root = _toy_root(tmp_path, _minimal(profile="simulation:other@1"))
+    probs = Registry([str(root)]).validate(raise_on_problem=False)
+    assert any("fit record is for simulation:other@1" in p for p in probs)
+    (root / "fits" / "toy" / "1.json").unlink()
+    probs = Registry([str(root)]).validate(raise_on_problem=False)
+    assert any("cannot read fit record" in p for p in probs)
+
+
+def test_registry_flags_digests_that_moved(tmp_path):
+    rec = _minimal(digests={"population": {"ref": "population:demes@1", "digest": "0" * 64}})
+    probs = Registry([str(_toy_root(tmp_path, rec))]).validate(raise_on_problem=False)
+    assert any("vouches for population digest" in p for p in probs)
+
+
+# -- generated tables -----------------------------------------------------------------------------
+
+def test_render_results_knobs_and_grid(tmp_path):
+    reg = Registry([str(_toy_root(tmp_path, _minimal()))])
+    src = "simulation:toy@1/fitted"
+    t = render({"type": "results", "columns": [
+        ["target", f"{src}:target"], ["sim", src], ["ratio", f"{src}:ratio"]],
+        "rows": ["FS", {"label": "FS / PO", "format": "{FS} / {PO}", "field": "achieved"},
+                 "share", "centers", "missing"]}, reg)
+    lines = t.splitlines()
+    assert lines[0] == "| quantity | target | sim | ratio |"
+    assert lines[2] == "| FS pairs | 400.0 | 420.0 +- 5.0 | 1.05 |"
+    assert lines[3] == "| FS / PO | 400.0 / 100.0 | 420.0 / 90.0 | 420.0 / 90.0 |"
+    assert lines[4] == "| share | 50% | 55% | 1.10 |"
+    assert lines[5] == "| centers |  | within 7% | within 7% |"
+    assert lines[6] == "| missing |  |  |  |"
+    k = render({"type": "knobs", "ref": "simulation:toy@1", "names": ["fraction", "family_sd"],
+                "columns": [["knob", "`{name}`"], ["value", "{value}[ ({previous})]"]]}, reg)
+    assert k.splitlines()[2:] == ["| `fraction` | 0.02 (0.03) |", "| `family_sd` | 0.0 |"]
+    g = render({"type": "grid", "ref": "simulation:toy@1", "grid": "fst", "bold_chosen": True,
+                "columns": [["point", "{label}"], ["FS", "{fs:.2f}"]]}, reg)
+    assert g.splitlines()[2:] == ["| a | 0.90 |", "| **b** | **1.01** |"]
+
+
+def test_update_rewrites_marked_blocks_only(tmp_path):
+    reg = Registry([str(_toy_root(tmp_path, _minimal()))])
+    spec = {"type": "results", "columns": [["sim", "simulation:toy@1/fitted:achieved"]],
+            "rows": ["PO"]}
+    doc = tmp_path / "d.md"
+    doc.write_text("text\n<!-- fit-table " + json.dumps(spec) + " -->\nold\n<!-- /fit-table -->\n"
+                   "| hand | table |\n")
+    assert update(str(doc), reg, check=True)
+    assert update(str(doc), reg)
+    assert "| PO pairs | 90.0 |" in doc.read_text() and "old" not in doc.read_text()
+    assert doc.read_text().endswith("| hand | table |\n")
+    assert not update(str(doc), reg, check=True)
+
+
+# -- the fit driver -------------------------------------------------------------------------------
+
+def test_fit_driver_writes_a_record_and_saves_the_refit(tmp_path):
+    root = _toy_root(tmp_path)
+    reg = Registry([str(root)])
+    out = tmp_path / "rec.json"
+    with profiles.use_registry(reg):
+        rec = fit("simulation:toy@1", knobs={"fraction": "FS"}, targets=[{"FS": 300.0}],
+                  n_per_generation=1000, slots={"genome": GENOME}, outer={"fst": [0.01, 0.05]},
+                  outer_targets=["FS"], iters=2, seeds=(1, 2), nverify=2, log=None,
+                  out=str(out))
+        assert FitRecord.read(str(out)).to_dict() == rec.to_dict()
+        assert rec.doc["how"] == "fit_driver"
+        kn = {k["name"]: k for k in rec.knobs}
+        assert kn["fraction"]["owner"] == "ascertainment" and kn["fraction"]["level"] == "inner"
+        assert kn["fst"]["owner"] == "population" and kn["fst"]["level"] == "outer"
+        assert kn["cohort_yield"]["level"] == "measured"
+        pts = rec.grid()["points"]
+        assert len(pts) == 2 and sum(p["chosen"] for p in pts) == 1
+        fs = rec.rows("fitted")["FS"]
+        assert fs["target"] == 300.0 and fs["achieved"] > 0
+        assert rec.doc["code"]["behavior"] == {"demes": 1, "window": 1}
+        ypath, rpath = rec.save_profile(str(root), "toy_refit", 1)
+    reg2 = Registry([str(root)])
+    assert reg2.validate(raise_on_problem=False) == []
+    sim = reg2.simulation("toy_refit@1")
+    assert sim.status == "draft" and sim.fit_record().profile == sim.ref
+    assert sim.fit_record().doc["start"] == "simulation:toy@1"
+    assert sim.ascertainment_profile.params()["fraction"] == pytest.approx(
+        kn["fraction"]["value"])
+    assert sim.cohort_yield == pytest.approx(kn["cohort_yield"]["value"])
+
+
+def test_fit_driver_needs_its_targets():
+    with pytest.raises(ProfileError, match="no target values for FS"):
+        fit("simulation:ukb_like@1", knobs={"fraction": "FS"}, targets=[{"PO": 1.0}],
+            n_per_generation=100, log=None)

@@ -326,3 +326,53 @@ The population family's slots are `genome` (fit-relevant aspect `map_length`), `
 (`.family.mating()`, `.family.birth_year_model()`, `.family.structure(n)`), and the
 ascertainment family's knobs can be refitted with `calibration.calibrate_design(pop,
 profiles.ascertainment("ukb_like@3").family, knobs, targets="targets:ukb_family_counts@1")`.
+
+## 12. Fit records and the fit driver (P5)
+
+A simulation profile's `fit:` names its **fit record**, a JSON file under the registry root
+(`fits/<name>/<k>.json`, schema `psgs.profile_fit/1`, module `profiles.fit`); `fit` is not part of
+the digest, so linking or correcting a record does not change a released profile.
+`sim.fit_record()` reads it as a `FitRecord`, and `Registry.validate()` checks that it is for that
+profile and that the parts' digests it vouches for are the profile's.
+
+| key | content |
+|---|---|
+| `profile`, `digests` | the simulation profile; the digests of it and of both parts |
+| `how`, `date` | `fit_driver` (written by `profiles.fit.fit`) or `entered` (from existing numbers) |
+| `scale` | population size per generation, generations, sites, seeds |
+| `knobs` | per knob: `name`, `owner` (`population`, `ascertainment`, `simulation`), `level` (`inner`, `outer`, `secant`, `measured`, `input`, `fixed`), `target`, `value`, and as known `start`, `bounds`, `previous`, `fitted_to`, `note` |
+| `targets` | per target: `name`, `set` (the target set), `value`, `level`, `use`, `correction` |
+| `method` | `inner` (Newton settings, seeds, iterations, corrections, history), `secant` (one-knob steps), `outer` (grids: `name`, `params`, `points` with `chosen`, `rule`) |
+| `results` | named results (`fitted`, `new_3x20k`, ...): what was run (population, seeds, cohorts) and `rows` of `quantity`, `label`, `target`, `achieved`, `sd`, `ratio`, `unit`, `text` |
+| `cost`, `code`, `provenance`, `notes` | wall time and peak memory per step; git commit and behavior versions; sources |
+
+Only aggregates, never individual-level data: the constructor refuses anything but numbers,
+strings, booleans and short lists or mappings of them.
+
+**The fit driver** refits a simulation profile (D-0127: refit is explicit):
+
+```python
+from popstatgensim import profiles
+from popstatgensim.profiles.fit import fit
+
+rec = fit("simulation:ukb_like@3", n_per_generation=800_000, seed=11,
+          knobs={"fraction": "deg2+3", "enrich_siblings": "FS",
+                 "enrich_parent_offspring": "PO", "enrich_mates": "two_parent_ratio"},
+          secant={"enrich_twins": "MZ"}, rounds=2, iters=8, seeds=(1, 2, 3, 4),
+          outer={"mpf_scale": [0.1, 0.2]}, outer_targets=["deg2"])
+rec.save_profile(root, "ukb_on_x", 1)   # a draft simulation profile with the refit as overrides
+```
+
+Each point of `outer` (population parameters; every combination) gets its own population; on it
+the inner knobs are fitted (`calibration.calibrate_design`, KING/pedigree ratio of `deg2+3`
+applied), then each `secant` knob, `rounds` times; verification cohorts on fresh sampling seeds
+give the point's results, and the point closest to `outer_targets` (sum of squared log ratios)
+is chosen. Population knobs that can be changed on a built population (version 3's later move)
+are not driven yet: the version-3 record enters that step from the run that made it.
+
+**Generated tables.** `profiles.fit_tables` renders markdown tables from records: a document marks
+each with `<!-- fit-table {spec} -->` ... `<!-- /fit-table -->`, the spec (JSON) naming the
+columns as `<simulation ref>/<result>[:field]` (`value`, `achieved`, `target`, `ratio`, or any
+row field), or a knob or grid table by templates of fields (`"{value}[ ({previous})]"`).
+`python -m popstatgensim.profiles.fit_tables PATH [--check]` regenerates them (or reports a
+stale page); `docs/architecture/ukb_like_cohort.md` is checked by a test.

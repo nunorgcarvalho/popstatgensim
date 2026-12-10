@@ -22,8 +22,10 @@ Jacobian went astray). The later move changes no genealogy, so it is fitted on t
 population by replacing the structure's `LaterMove` (a joint fit: a population knob on a cohort
 target). ``--family-sd`` also fits the shared effect by nuclear family and center to the full
 siblings' share, with `calibration.geography_stats` as extra statistics; the verification adds
-the geography statistics against ``targets:ukb_geo@1``. The fitted values go into new profile
-versions by hand (the fit driver that writes fit records is planned, P5).
+the geography statistics against ``targets:ukb_geo@1``. This script is how versions 2 and 3 were
+fitted; their fit records were entered from its outputs. New fits use the fit driver
+`popstatgensim.profiles.fit`, which writes a fit record and can save the refit as a new
+simulation profile.
 """
 
 from __future__ import annotations
