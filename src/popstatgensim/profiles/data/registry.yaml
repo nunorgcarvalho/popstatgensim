@@ -1,0 +1,3 @@
+# Default version of each profile, by kind: a bare name resolves to it. Only a released
+# version can be a default (profiles.registry().validate() checks).
+defaults: {}

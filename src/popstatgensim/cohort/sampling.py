@@ -39,6 +39,7 @@ the cohort you want (10^4 sampled at 1% needs about 10^6 eligible).
 
 from __future__ import annotations
 
+import sys
 from dataclasses import dataclass
 
 import numpy as np
@@ -220,6 +221,9 @@ class SampledCohort:
         As given.
     result : AscertainmentResult
         What each stage drew (the compiled design is ``result.design``).
+    profile_build : dict or None
+        The build record when drawn through an ascertainment or simulation profile
+        (`profiles.build_record`); saved in the ascertainment record's ``info``.
     """
 
     cohort: object
@@ -228,6 +232,7 @@ class SampledCohort:
     design: object
     result: AscertainmentResult | None = None
     loaded_record: object = None
+    profile_build: dict | None = None
 
     def ascertainment_record(self, *, person: bool = False):
         """The `AscertainmentRecord` of the draw, with the composition of the population (counts
@@ -237,7 +242,10 @@ class SampledCohort:
             if self.loaded_record is None:
                 raise ValueError("this cohort has no draw to record")
             return self.loaded_record
-        return self.result.to_record(self.cohort.pop, person=person)
+        rec = self.result.to_record(self.cohort.pop, person=person)
+        if self.profile_build is not None:
+            rec.info["profile_build"] = self.profile_build
+        return rec
 
     def card(self) -> str:
         """The ascertainment card (markdown): the design and its realized counts."""
@@ -260,7 +268,8 @@ class SampledCohort:
         cohort = rec.cohort(pop)
         cohort._ascertainment = rec
         return SampledCohort(cohort=cohort, enriched=rec.included_by != 0,
-                             n_eligible=n_e, design=design, result=None, loaded_record=rec)
+                             n_eligible=n_e, design=design, result=None, loaded_record=rec,
+                             profile_build=rec.info.get("profile_build"))
 
 
 def _year_weights(yob: np.ndarray, quantiles) -> np.ndarray:
@@ -303,9 +312,25 @@ def sample_cohort(pop, design: Ascertainment | SamplingDesign | dict | str, *,
     """Recruit a cohort from ``pop`` by ``design`` (an `Ascertainment`, a `SamplingDesign`, the
     dict of either, or a preset name), through the stage engine (`ascertainment.ascertain`).
 
+    An ascertainment profile (`profiles.AscertainmentProfile`, or its kind-qualified reference
+    ``"ascertainment:<name>@<version>"``) is drawn by its `sample`: compatibility checked and a
+    build record kept.
+
     Draws come from the population's streams (or ``seed``), so they are reproducible. A
     `SamplingDesign` needs the population's birth years (`population.assign_birth_years`).
     """
+    if isinstance(design, str) and design.startswith("ascertainment:"):
+        from .. import profiles
+
+        design = profiles.ascertainment(design)
+    base = sys.modules.get("popstatgensim.profiles.base")   # loaded if a profile exists
+    if base is not None and isinstance(design, base.AscertainmentProfile):
+        return design.sample(pop, seed=seed)
+    return _sample_design(pop, design, seed=seed)
+
+
+def _sample_design(pop, design, *, seed: int | None = None) -> SampledCohort:
+    """`sample_cohort` for a design that is not a profile."""
     if isinstance(design, str):
         design = SamplingDesign.preset(design)
     elif isinstance(design, dict) and "stages" not in design:

@@ -1,6 +1,10 @@
 # Simulation profiles: a population profile plus an ascertainment profile
 
-Status: **design, for the user's review; nothing here is implemented.** Direction: D-0119
+Status: **design; the user's answers are D-0120 and D-0123 to D-0129. P1 (the core) is
+implemented** (`src/popstatgensim/profiles/`; working reference: `docs/profiles/authoring.md`).
+The sketches below keep their first names: read population `uk_like` as `uk_1900_1970` (D-0124),
+ascertainment `ukb` as `ukb_like` (D-0125), and write every reference with its kind
+(`simulation:ukb_like@3`, D-0125). Direction: D-0119
 (2026-12-09). Builds on D-0088 (the stage language is the one way to say how a sample is drawn,
 and the UK Biobank-like cohort is an ascertainment profile kept separate from the population
 profile), D-0113 and D-0117 to D-0118 (UK Biobank-like versions 2 and 3), and the clean-break
