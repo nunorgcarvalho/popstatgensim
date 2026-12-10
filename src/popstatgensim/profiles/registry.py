@@ -282,6 +282,13 @@ class Registry:
                 rep = obj.check()
                 problems += [f"{r}: parts incompatible: {f.feature}: {f.reason}"
                              for f in rep.hard]
+                if obj.fit:
+                    from .fit import record_problems
+
+                    try:
+                        problems += [f"{r}: {p}" for p in record_problems(obj, obj.fit_record())]
+                    except ProfileError as e:
+                        problems.append(f"{r}: {e}")
         if problems and raise_on_problem:
             raise ProfileError("profile registry problems:\n  " + "\n  ".join(problems))
         return problems

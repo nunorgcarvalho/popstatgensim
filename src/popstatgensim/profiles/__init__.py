@@ -36,6 +36,8 @@ The parts:
 * `targets`: `TargetSet`, `Target`, `register_statistic`;
 * `build`: `BuildRecord`, `build_record`, `derive_seeds`, `size_from_yield`;
 * `data`: `Dataset` (named data a profile refers to);
+* `fit`: `FitRecord` (how a simulation profile was fitted), the fit driver `fit.fit`;
+* `fit_tables`: markdown tables generated from fit records;
 * `families`: the package's families (added by later work).
 
 The module-level functions use the default registry (`registry()`, the package's own profiles);
@@ -51,6 +53,7 @@ from .base import (AscertainmentFamily, AscertainmentProfile, PopulationFamily,
                    PopulationProfile, Profile, SimulationProfile)
 from .build import BuildRecord, build_record, derive_seeds, size_from_yield
 from .data import Dataset
+from .fit import FitRecord
 from .refs import KINDS, STATUSES, IncompatibleError, ProfileError, Ref
 from .registry import Registry
 from .requirements import Compatibility, Finding, match, observe, register_feature
@@ -58,9 +61,9 @@ from .targets import Target, TargetSet, register_statistic
 
 __all__ = [
     "AscertainmentFamily", "AscertainmentProfile", "BuildRecord", "Compatibility", "Dataset",
-    "Finding", "IncompatibleError", "KINDS", "PopulationFamily", "PopulationProfile", "Profile",
+    "Finding", "FitRecord", "IncompatibleError", "KINDS", "PopulationFamily", "PopulationProfile", "Profile",
     "ProfileError", "Ref", "Registry", "STATUSES", "SimulationProfile", "Target", "TargetSet",
-    "ascertainment", "build_record", "check", "derive_seeds", "get", "list", "match", "matched_null",
+    "ascertainment", "build_record", "check", "derive_seeds", "fit_record", "get", "list", "match", "matched_null",
     "observe", "plain_null", "population", "register_feature", "register_statistic", "registry", "simulation",
     "size_from_yield", "targets", "use_registry",
 ]
@@ -111,6 +114,11 @@ def simulation(ref: str | Ref) -> SimulationProfile:
 def targets(ref: str | Ref) -> TargetSet:
     """A target set."""
     return registry().targets(ref)
+
+
+def fit_record(ref: str | Ref) -> FitRecord | None:
+    """The fit record of a simulation profile (`SimulationProfile.fit_record`), or None."""
+    return simulation(ref).fit_record()
 
 
 def list(kind: str | None = None, *, include_retired: bool = False) -> builtins.list[dict]:  # noqa: A001

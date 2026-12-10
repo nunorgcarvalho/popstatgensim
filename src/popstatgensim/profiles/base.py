@@ -835,6 +835,18 @@ class SimulationProfile(Profile):
                    behavior={**pop_rec.get("behavior", {}), **rec["behavior"]})
         return dc.replace(sc, profile_build=BuildRecord.from_dict(rec).to_dict())
 
+    def fit_record(self):
+        """The fit record that ``fit`` names (`profiles.fit.FitRecord`; a path relative to
+        the registry root holding this version), or None."""
+        if not self.fit:
+            return None
+        import os
+
+        from .fit import FitRecord
+
+        root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(self.where))))
+        return FitRecord.read(os.path.join(root, self.fit))
+
     def describe(self) -> dict:
         d = super().describe()
         d.update(population=self.population_profile.label,
