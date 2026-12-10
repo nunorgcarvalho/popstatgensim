@@ -1,0 +1,254 @@
+# Writing profiles
+
+How to add a population, ascertainment or simulation profile, or a target set, to
+`popstatgensim.profiles`. The design and its reasons are in
+`docs/architecture/profiles_design.md` (D-0119); this page is the working reference for the code
+that exists (phase P1: the core). The package ships no profiles yet: the UK Biobank-like ones
+come next (P2), the generic ones after (P3).
+
+## 1. The three kinds, and references
+
+| kind | code part | data part | example reference |
+|---|---|---|---|
+| population | a `PopulationFamily` | `data/population/<name>/<k>.yaml` | `population:uk_1900_1970@3` |
+| ascertainment | an `AscertainmentFamily` (the ascertainment function) | `data/ascertainment/<name>/<k>.yaml` | `ascertainment:ukb_like@3` |
+| simulation | none (pairs the two) | `data/simulation/<name>/<k>.yaml` | `simulation:ukb_like@3` |
+| target set | none (registered statistics) | `data/targets/<name>/<k>.yaml` | `targets:ukb_family_counts@1` |
+
+Each kind is its own name space, so an ascertainment profile and a simulation profile can share a
+name (D-0125: both are `ukb_like`). That is why **every written or logged reference names its
+kind**. The accessors (`profiles.population(...)`, the `population:` field of a simulation
+profile) imply the kind, so `"uk_1900_1970@3"` is read there, but it is always written back as
+`population:uk_1900_1970@3`. Without `@k` a reference means the registry's default version.
+
+Names are lowercase letters, digits and underscores. Versions are integers from 1.
+
+## 2. A family
+
+A family is a `Spec` subclass, registered by its `kind`, whose fields are the profile's
+parameters (typed, coerced and validated like any spec).
+
+```python
+from popstatgensim.profiles import PopulationFamily, AscertainmentFamily
+
+class UK1900(PopulationFamily, kind="uk_1900_1970"):
+    behavior = 1                      # bump when the same parameters would give other output
+    data_fields = ("density",)        # fields that name a dataset (section 5)
+
+    mpf_scale: float
+    density: str | None = None
+    generations: int = 10
+
+    def build(self, n_per_generation, slots, data) -> dict:
+        """The psgs.population/1 spec as a dict, without `seed` (the profile sets it).
+        `slots` has every slot of the version (given or default); `data["density"]` is the
+        Dataset (`.load()`)."""
+        ...
+
+    def slot_aspect(self, slot, aspect, value):
+        """Only if a version lists fit-relevant aspects of a slot (e.g. genome.map_length)."""
+        ...
+
+class UKBCenters(AscertainmentFamily, kind="ukb_centers"):
+    behavior = 1
+    fraction: float
+    reach_km: float = 40.2
+
+    def to_ascertainment(self, facts, data):
+        """An Ascertainment (the stage language). `facts` is what the population provides
+        (the `provides` vocabulary, section 4), possibly empty; never arrays of individuals."""
+        ...
+```
+
+Put the module in `profiles/families/` and import it in `profiles/families/__init__.py`; the
+registry imports that package before reading a population or ascertainment version. A family
+defined elsewhere (a test, a user's own module) registers itself when its module is imported.
+
+Population and ascertainment families have separate name spaces of kinds.
+
+## 3. A version
+
+```yaml
+# data/population/uk_1900_1970/3.yaml
+profile:
+  kind: population
+  name: uk_1900_1970
+  version: 3
+  status: draft                 # draft | released | retired
+  description: Britain-like families born about 1900-1970 on a map of Britain
+family: uk_1900_1970
+behavior: 1                     # the family behavior it was made with (required once released)
+params:                         # the fields this version fixes
+  mpf_scale: 0.1
+  density: gb_1975_20km
+slots:                          # free inputs; changing them does not void the fit
+  genome: {default: {kind: human_like, n_sites: 10000}, fit_relevant: [map_length]}
+  traits: {default: null}
+provides:                       # what an ascertainment can rely on (section 4)
+  birth_years: {range: [1890, 1990]}
+  sex: true
+  twins: true
+  positions: {frame: bng_km, at: [birth, home]}
+  pedigree_depth: 6
+size: {unit: per_generation, fitted_at: [800000], valid: [200000, 2000000]}
+targets: [targets:ons_family_size@1]
+provenance: {fit: simulation:ukb_like@3, commit: <sha>, date: 2026-12-09}
+digest: <sha256>                # required once released (section 6)
+```
+
+An **ascertainment** version has `family`, `behavior`, `params`, `requires` (section 4),
+`fitted_on` (a pinned population reference), `targets`, `provenance` and `digest`.
+
+A **simulation** version:
+
+```yaml
+profile: {kind: simulation, name: ukb_like, version: 3, status: draft}
+population: population:uk_1900_1970@3       # pinned
+ascertainment: ascertainment:ukb_like@3     # pinned
+cohort_yield: 0.0189        # cohort members per person of a generation
+export_layout: ukb_like     # default file layout (export/presets.py)
+fit: fits/ukb_like/3.json   # the fit record (P5)
+overrides: {}               # {population: {...}, ascertainment: {...}} after a refit
+targets: []
+provenance: {}
+```
+
+The key is `cohort_yield` (the design's sketch says `yield`, a Python keyword).
+
+**Fixed and free parameters.** A family field the version's `params` sets is *fixed*; any other
+is *free*. `profile.modify(**changes)` (or keyword arguments to the accessors) sorts the changes:
+a fixed field given a new value is an **override** (the profile is *modified*, label
+`...@3+mods`, and the fit no longer vouches for it); a free one is a **use** parameter (ordinary
+use: `profiles.ascertainment("uniform", fraction=0.1)`). Both are recorded in build records.
+Free fields without a default must be given before the profile can be built or drawn.
+
+**Slots** (population profiles) are inputs such as the genome, the founders or the traits. They
+are given at build time, `P.build(n, seed, traits=arch)`, and are passed to the family's `build`.
+A slot's `fit_relevant` aspects are compared with the default's (`slot_aspect`); a difference is
+noted in the build record.
+
+## 4. Provides, requires and the matcher
+
+| feature | provides | requires |
+|---|---|---|
+| `birth_years` | `{range: [first, last]}` or `true` | `{covering: [first, last]}` or `true` |
+| `sex` | `true` | `true` |
+| `twins` | `true` / `false` | `true` |
+| `positions` | `{frame: <name>, at: [birth, home, ...]}` | `{frame: <name>, at: <where or list>}` |
+| `pedigree_depth` | generations above the youngest people | the depth needed |
+
+Any requirement may be `optional`. `A.check(pop)` compares `requires` with the population's
+profile's `provides` (kept in its build record), or with what can be read off a population built
+without a profile (`profiles.observe`). Findings are:
+
+- **hard** (the draw is refused with `IncompatibleError`): no birth years in the window, no
+  positions, a different frame, positions not provided where needed, no twins when required,
+  no sexes;
+- **soft** (drawn, named in the build record): an optional feature missing, birth years covering
+  only part of the window, a shallower pedigree, a frame that cannot be read off a built
+  population;
+- **ok**.
+
+New features: `profiles.register_feature(Feature(...))`
+(`profiles.requirements.Feature`).
+
+## 5. Datasets
+
+A family field listed in `data_fields` names a dataset. Datasets are the population grids of
+`population.maps` (`gb_1975_20km`, with the sha256 of their registry entry) and the files of a
+root's `arrays/`: `<name>.npz` with a sidecar `<name>.yaml` holding `sha256` (of the `.npz`
+file's bytes) and `provenance` (source, license, year, derivation). `Dataset.load()` checks the
+file against the sha256. A profile's digest includes the sha256 of each dataset it names.
+
+## 6. Status, digests and release
+
+- `draft`: may change in place. Its build records say so.
+- `released`: frozen. Values, data and code behavior never change; any change is a new version.
+  The version must pin `behavior` and record `digest`.
+- `retired`: kept and buildable, not listed by default.
+
+Only a released version can be a registry default.
+
+`profile.digest` is the sha256 of the canonical content that determines output and compatibility:
+the family, the behavior version, the parameters the version writes (plus overrides and use
+parameters), the slots, `provides` or `requires`, the sha256 of each dataset, and for a
+simulation profile the parts' digests, the yield and the export layout. It does not cover status,
+description, targets, provenance or `fitted_on`. Defaults of fields the version does not write
+are the family's, governed by its behavior version.
+
+**To release** a version: load it as a draft, copy `profile.digest` into its `digest:` field, set
+`behavior:` to the family's `behavior` and `status: released`. From then on the profile is
+refused at use (build, design, sample) when its content no longer matches the recorded digest or
+the family's behavior moved; `profiles.registry().validate()` lists such problems. The cure is a
+new version or a deliberate refit, never an edit.
+
+## 7. Target sets
+
+```yaml
+# data/targets/ukb_family_counts/1.yaml
+profile: {kind: targets, name: ukb_family_counts, version: 1, status: released}
+description: Relatives per participant (KING classes)
+level: cohort                   # default level of the entries
+source: <citation>              # default source of the entries
+entries:
+  - {name: first_degree_per_10k, statistic: cohort_stats, key: first_degree, value: 123.4,
+     use: fit}
+  - {name: same_center_po, statistic: geography_stats, key: po_same_center, value: 0.5,
+     use: check, correction: {king_to_pedigree: 0.97}}
+```
+
+Only aggregates (a number, a list or a dict of numbers), never individual-level data. A statistic
+is registered once, `@profiles.register_statistic("cohort_stats", "cohort")`, as
+`f(subject, **options) -> float | dict`. `TargetSet.evaluate(cohort)` computes each statistic
+once; `TargetSet.compare(achieved)` returns rows of target, achieved and ratio.
+
+## 8. Registry and defaults
+
+`profiles/data/registry.yaml`:
+
+```yaml
+defaults:
+  simulation: {ukb_like: 3}
+  population: {uk_1900_1970: 3}
+  ascertainment: {ukb_like: 3}
+```
+
+`profiles.Registry(roots=[...])` adds roots of one's own after the package's; a version may be
+defined in one root only, and a later root's defaults replace earlier ones.
+`profiles.use_registry(reg)` makes a registry the default inside a `with` block.
+`Registry.validate()` reads every document and checks defaults (exist, released), target sets
+and `fitted_on` (exist), simulation parts (no hard finding), statistics (registered) and the
+integrity of released versions. A test runs it on the package registry, so a broken data file
+fails the suite.
+
+## 9. Use, seeds and build records
+
+```python
+from popstatgensim import profiles
+
+sim = profiles.simulation("ukb_like")         # default version
+sc = sim.cohort(20_000, seed=1)               # population sized from the yield, run, sampled
+pop = sim.population(20_000, seed=1)          # the population only (run=False: not run)
+P = profiles.population("uk_1900_1970@3")
+pop = P.build(1_000_000, seed=1, traits=arch) # P.spec(...) for the complete population spec
+A = profiles.ascertainment("ukb_like@3")
+A.check(pop); A.design(); A.sample(pop, seed=2)
+sample_cohort(pop, "ascertainment:ukb_like@3")   # the same, through the cohort API
+profiles.build_record(sc)                     # {"population": {...}, "cohort": {...}}
+```
+
+`sim.cohort(n, seed)` derives the population and sampling seeds from one seed
+(`profiles.derive_seeds`: the streams `profiles:population` and `profiles:sampling`); either can
+be given instead (`population_seed=`, `sampling_seed=`). The population has
+`size_from_yield(n, cohort_yield)` people per generation (rounded up to an even number).
+
+An ascertainment profile drawn from a population it was not fitted on is **transported**: the
+same mechanism and knob values (D-0127). The cohort's build record says `mode: transport` and
+from which population; `mode: fitted` when drawn from its own `fitted_on`. Refitting is the fit
+driver's job (P5) and is saved as a new simulation profile.
+
+A **build record** (`BuildRecord`, schema `psgs.profile_build/1`) holds the profile's label and
+digest, its parts (simulation), status, size (and whether it is inside the valid range), seeds,
+overrides and use parameters, slots given, behavior versions, the transport mode, what the
+population provides, the compatibility report, and notes. A population keeps it in its saved
+state (`pop.save()`); a sampled cohort in its ascertainment record (`SampledCohort.save`).

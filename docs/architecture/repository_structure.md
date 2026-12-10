@@ -134,6 +134,14 @@ Typical contents:
 1. statistical formatting helpers,
 2. small general-purpose utilities.
 
+### `profiles/`
+
+Named, versioned population, ascertainment and simulation profiles (`profiles_design.md`,
+D-0119). The package only assembles the domain modules: the families (`profiles/families/`) refer
+to mating presets, structures, birth-year models and stage designs where they live, and the
+version data (`profiles/data/`: YAML versions, target sets, datasets, `registry.yaml`) are kept
+apart from the code. Writing a profile: `docs/profiles/authoring.md`.
+
 ## Root Package Files
 
 The package root contains the curated public API in `__init__.py`.
