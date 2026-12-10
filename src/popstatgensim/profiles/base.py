@@ -14,6 +14,12 @@ registered by its ``kind`` (the family name):
 parameters would give different output. ``data_fields`` names the fields that hold the name of a
 dataset (`data.Dataset`); ``data`` maps them to the datasets.
 
+**Post-build parameters.** A population family may name in ``post_build_fields`` parameters that
+change a population after it is built, because no genealogy depends on them (version 3's later
+move: where people live when recruited). ``apply_post_build(pop)`` sets them on a built
+population in place, and `PopulationProfile.modify_built` changes them on one: the fit driver
+fits such a knob on a single built population instead of building one per value.
+
 **Versions.** A version is a YAML document (``data/<kind>/<name>/<version>.yaml``)::
 
     profile: {kind: population, name: uk_1900_1970, version: 3, status: draft,
@@ -83,6 +89,16 @@ class _FamilyMixin:
 
 class PopulationFamily(_FamilyMixin, Spec, abstract=True):
     """Base of population families; see the module notes. Subclass with ``kind="<family>"``."""
+
+    #: Parameters that can change on a built population (module notes), set by
+    #: `apply_post_build`.
+    post_build_fields: ClassVar[tuple[str, ...]] = ()
+
+    def apply_post_build(self, pop) -> None:
+        """Set this family's ``post_build_fields`` on the built population ``pop`` (in place), so
+        that ``pop`` is what `build` with these values would have made."""
+        if self.post_build_fields:
+            raise NotImplementedError(f"{type(self).__name__}.apply_post_build")
 
     def build(self, n_per_generation: int, slots: Mapping[str, Any],
               data: Mapping[str, Dataset]) -> dict:
@@ -576,6 +592,33 @@ class PopulationProfile(_FamilyProfile):
         pop = Population.from_spec(ps)
         pop._initial[RECORD_KEY] = record.to_dict()
         return pop
+
+    def modify_built(self, pop, **changes) -> "PopulationProfile":
+        """Change post-build parameters (the family's ``post_build_fields``) of a population this
+        profile built: returns ``self.modify(**changes)`` and sets the new values on ``pop`` in
+        place, updating its build record (profile, digest, overrides, use parameters and a note).
+        Any other parameter needs a new build and is refused."""
+        self._need_family()
+        allowed = set(self._family_cls.post_build_fields)
+        bad = sorted(set(changes) - allowed)
+        if bad:
+            raise ProfileError(f"{self.label}: {bad} cannot change on a built population "
+                               f"(post-build parameters: {', '.join(sorted(allowed)) or 'none'})")
+        rec = pop._initial.get(RECORD_KEY)
+        if rec is not None and rec.get("digest") != self.digest:
+            raise ProfileError(f"{self.label}: the population was built by {rec.get('profile')} "
+                               f"(digest {str(rec.get('digest'))[:12]}...), not by this profile")
+        new = self.modify(**changes)
+        new._need_family()
+        new.family.apply_post_build(pop)
+        if rec is not None:
+            note = "post-build parameters changed on the built population: " + ", ".join(
+                sorted(changes))
+            notes = [n for n in rec.get("notes", ()) if n != note] + [note]
+            pop._initial[RECORD_KEY] = {**rec, "profile": new.label, "digest": new.digest,
+                                        "overrides": dict(new.overrides), "use": dict(new.use),
+                                        "notes": notes}
+        return new
 
     def describe(self) -> dict:
         d = super().describe()

@@ -40,6 +40,16 @@ the outer targets. It returns a `FitRecord`; `FitRecord.save_profile` saves the 
 (draft) simulation profile whose ``overrides`` hold the refitted values (D-0127: refit is
 explicit, transport the default).
 
+**Knob names.** A knob is a parameter of either part. A dotted name (``later_move.prob``) is a key
+of a mapping parameter, the rest of the mapping kept. Ascertainment knobs can be inner, secant or
+fixed; population knobs are outer (a population per value) or, when they are **post-build**
+parameters of the population family (`PopulationFamily.post_build_fields`, such as version 3's
+``later_move``, which changes no genealogy), secant knobs fitted on the built population
+(`PopulationProfile.modify_built`) or outer knobs whose points share one built population.
+
+The driver runs from the command line too, from flags or a **fit sheet** (`fit_sheet`):
+``python -m popstatgensim profiles fit SHEET.yaml -o record.json --save ROOT NAME@VERSION``.
+
 The tables of ``docs/architecture/ukb_like_cohort.md`` are generated from the records
 (`profiles.fit_tables`).
 """
@@ -47,6 +57,7 @@ The tables of ``docs/architecture/ukb_like_cohort.md`` are generated from the re
 from __future__ import annotations
 
 import copy
+import dataclasses
 import datetime
 import itertools
 import json
@@ -57,7 +68,8 @@ from typing import Any, Callable, Mapping, Sequence
 
 from .refs import ProfileError, Ref
 
-__all__ = ["FIT_SCHEMA", "FitRecord", "fit", "record_problems"]
+__all__ = ["FIT_SCHEMA", "FitRecord", "fit", "fit_sheet", "read_fit_sheet", "record_problems",
+           "FIT_SHEET_KEYS"]
 
 FIT_SCHEMA = "psgs.profile_fit/1"
 
@@ -88,6 +100,40 @@ def _check_aggregate(v, loc: str, depth: int = 0) -> None:
             _check_aggregate(x, f"{loc}[{i}]", depth + 1)
         return
     raise ProfileError(f"{loc}: {type(v).__name__} is not an aggregate value")
+
+
+def _get(params: Mapping, name: str):
+    """The value of a (dotted) knob name in a part's parameters (None when absent)."""
+    v: Any = params
+    for k in name.split("."):
+        if not isinstance(v, Mapping):
+            return None
+        v = v.get(k)
+    return v
+
+
+def _changes(params: Mapping, values: Mapping[str, Any]) -> dict:
+    """``{parameter: new value}`` for knob values given by (dotted) name: a dotted name changes
+    one key of a mapping parameter and keeps the rest."""
+    out: dict = {}
+    for name, v in values.items():
+        path = name.split(".")
+        top = path[0]
+        if len(path) == 1:
+            out[top] = v
+            continue
+        cur = out.get(top, params.get(top))
+        if not isinstance(cur, Mapping):
+            raise ProfileError(f"knob {name!r}: the parameter {top!r} is not a mapping "
+                               f"(it is {cur!r})")
+        cur = copy.deepcopy(dict(cur))
+        node = cur
+        for k in path[1:-1]:
+            node[k] = dict(node.get(k) or {})
+            node = node[k]
+        node[path[-1]] = v
+        out[top] = cur
+    return out
 
 
 class FitRecord:
@@ -191,8 +237,9 @@ class FitRecord:
         raise KeyError(f"{self.doc['profile']}: no outer grid {name!r}")
 
     def fitted(self) -> dict:
-        """``{owner: {knob: value}}`` of the fitted knobs (levels inner, outer, secant), the
-        values a refit saved as a new profile would hold as ``overrides``."""
+        """``{owner: {knob: value}}`` of the fitted knobs (levels inner, outer, secant); a knob
+        is named as in the fit (dotted for a key of a mapping parameter). `save_profile` turns
+        them into the parameters a refit saved as a new profile holds as ``overrides``."""
         out: dict = {}
         for k in self.knobs:
             if k["level"] in ("inner", "outer", "secant") and k.get("param", True):
@@ -205,8 +252,8 @@ class FitRecord:
     def save_profile(self, root: str, name: str, version: int, *, description: str = "",
                      start=None) -> tuple[str, str]:
         """Save the refit as a draft simulation profile ``simulation:<name>@<version>`` under
-        the registry root ``root``: the starting profile's parts with the fitted values as
-        ``overrides``, the measured yield, and this record at ``fits/<name>/<version>.json``.
+        the registry root ``root``: the starting profile's parts with the fitted values (and the
+        start's own parameter changes) as ``overrides``, the measured yield, and this record at ``fits/<name>/<version>.json``.
         Returns the paths of the YAML and the record."""
         import yaml
 
@@ -218,8 +265,9 @@ class FitRecord:
         ov = {}
         for part, prof in (("population", start.population_profile),
                            ("ascertainment", start.ascertainment_profile)):
-            vals = {k: v for k, v in fitted.get(part, {}).items()
-                    if prof.params().get(k) != v}
+            # the start's own changes (overrides and use parameters) and the fitted values
+            moved = prof.modify(**_changes(prof.params(), fitted.get(part, {})))
+            vals = {**moved.use, **moved.overrides}
             if vals:
                 ov[part] = vals
         try:
@@ -359,10 +407,14 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
     seeds, iters, rounds, damp, bounds, classify
         Of the inner fit (`calibrate_design`), repeated ``rounds`` times with the secant knobs.
     secant : mapping, optional
-        Ascertainment knobs fitted one at a time after each inner fit, knob -> target (a small
-        count such as identical twins), with ``secant_seeds`` (default 3x as many seeds).
+        Knobs fitted one at a time after each inner fit, knob -> target (a small count such as
+        identical twins, or a distance share): ascertainment fields, or post-build population
+        parameters fitted on the built population (``"later_move.prob"``), with
+        ``secant_seeds`` (default 3x as many seeds).
     outer : mapping, optional
-        Population parameter -> values; every combination is a point with its own population.
+        Population parameter (dotted for a key of a mapping) -> values; every combination is a
+        point. A point has its own population, except that points differing only in post-build
+        parameters share one.
     outer_targets : sequence of str
         The targets that choose among the points (the smallest sum of squared log ratios of the
         verification means); the inner targets are added.
@@ -389,52 +441,126 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
     tsets = list(targets) if targets is not None else list(sim.targets)
     entries = _target_entries(tsets)
     tvals = {k: e["value"] for k, e in entries.items()}
-    secant = dict(secant or {})
+    knobs, secant, outer = dict(knobs), dict(secant or {}), dict(outer or {})
     needed = set(knobs.values()) | set(secant.values()) | set(outer_targets)
     missing = sorted(needed - set(tvals))
     if missing:
         raise ProfileError(f"no target values for {', '.join(missing)}")
     slots = dict(slots or {})
     secant_seeds = tuple(secant_seeds or range(1, 3 * len(seeds) + 1))
-    names = list((outer or {}).keys())
-    points = [dict(zip(names, combo)) for combo in
-              itertools.product(*[list(v) for v in (outer or {}).values()])] or [{}]
     P0, A0 = sim.population_profile, sim.ascertainment_profile
+    post = set(P0._family_cls.post_build_fields)
+    pop_fields = {f.name for f in dataclasses.fields(P0._family_cls) if f.init}
+    asc_fields = {f.name for f in dataclasses.fields(A0._family_cls) if f.init}
+
+    def owner(name: str) -> str:
+        top = name.split(".")[0]
+        if top in asc_fields and top not in pop_fields:
+            if "." in name:
+                raise ProfileError(f"knob {name!r}: ascertainment knobs are fields, not keys")
+            return "ascertainment"
+        if top in pop_fields and top not in asc_fields:
+            return "population"
+        raise ProfileError(f"knob {name!r} is not a parameter of {P0.label} or {A0.label}"
+                           if top not in pop_fields else
+                           f"knob {name!r} names a parameter of both parts")
+
+    def is_post(name: str) -> bool:
+        return name.split(".")[0] in post
+
+    for k in knobs:
+        if owner(k) != "ascertainment":
+            raise ProfileError(f"inner knob {k!r} is a population parameter; fit it on the outer "
+                               "grid, or as a secant knob when it can change on a built "
+                               f"population (post-build: {', '.join(sorted(post)) or 'none'})")
+    for k in secant:
+        if owner(k) == "population" and not is_post(k):
+            raise ProfileError(f"secant knob {k!r} needs a new population per value; put it on "
+                               "the outer grid (secant population knobs must be post-build: "
+                               f"{', '.join(sorted(post)) or 'none'})")
+    for k in outer:
+        if owner(k) != "population":
+            raise ProfileError(f"outer knob {k!r} is not a population parameter")
+    both = sorted(set(secant) & set(outer))
+    if both:
+        raise ProfileError(f"{both}: a knob is secant or outer, not both")
+    # build parameters first, so the points that share a population are consecutive
+    names = [k for k in outer if not is_post(k)] + [k for k in outer if is_post(k)]
+    points = [dict(zip(names, combo)) for combo in
+              itertools.product(*[list(outer[k]) for k in names])] or [{}]
     design0 = _Design(A0.family, dict(P0.provides), A0.data)
-    start = {k: getattr(design0, k) for k in list(knobs) + list(secant)}
+    asc_knobs = list(knobs) + [k for k in secant if owner(k) == "ascertainment"]
+    all_knobs = list(knobs) + list(secant)
+
+    def value(k, design, P):
+        return getattr(design, k) if owner(k) == "ascertainment" else _get(P.params(), k)
+
+    start = {k: value(k, design0, P0) for k in all_knobs}
+    state: dict = {}
 
     def secant_fit(pop, d, knob, name):
+        """Fit ``knob`` to target ``name`` by two secant steps; returns the design (with the
+        value set when an ascertainment knob; the population is changed in place when a
+        post-build population knob)."""
+        def setx(x):
+            if owner(knob) == "ascertainment":
+                return d.replace(**{knob: x})
+            cur = state["P"]
+            state["P"] = cur.modify_built(pop, **_changes(cur.params(), {knob: x}))
+            return d
+
         def at(x):
+            dx = setx(x)
             num = den = 0.0
             for sd in secant_seeds:
-                sc = sample_cohort(pop, d.replace(**{knob: x}), seed=sd)
+                sc = sample_cohort(pop, dx, seed=sd)
                 fs = family_structure(sc.cohort, classify=classify)
                 st = cohort_stats(fs)
-                if name not in st and hasattr(d, "places"):
-                    st.update(geography_stats(sc.cohort, fs, d.places))
-                num += st[name] * fs.n
+                if name not in st and hasattr(dx, "places"):
+                    st.update(geography_stats(sc.cohort, fs, dx.places))
+                v = st.get(name)
+                if v is None or (isinstance(v, float) and math.isnan(v)):
+                    continue
+                num += v * fs.n
                 den += fs.n
             return num / den if den else float("nan")
 
         lo, hi = (bounds or {}).get(knob, (0.0, 1.0))
-        x0 = float(getattr(d, knob) or 0.0)
+        x0 = float(value(knob, d, state["P"]) or 0.0)
         x1 = min(hi, x0 * 1.5 + 0.02)
         f0, f1 = at(x0), at(x1)
         for _ in range(2):
-            if f1 == f0 or math.isnan(f1):
+            if f1 == f0 or math.isnan(f1) or math.isnan(f0):
                 break
             x2 = min(hi, max(lo, x1 + (tvals[name] - f1) * (x1 - x0) / (f1 - f0)))
             x0, f0, x1 = x1, f1, x2
             f1 = at(x1)
-        say(f"  {knob} = {x1:.4g}: {name} {f1:.4g} (target {tvals[name]:.4g})")
-        return float(f"{x1:.4g}")
+        x = float(f"{x1:.4g}")
+        say(f"  {knob} = {x:.4g}: {name} {f1:.4g} (target {tvals[name]:.4g})")
+        return setx(x)
 
     summaries, best = [], None
+    built_key, pop, n_built = None, None, 0
     for ip, point in enumerate(points):
-        P = P0.modify(**point) if point else P0
-        pop = P.build(n_per_generation, seed, **slots)
-        say(f"point {ip} {point}: built {pop}")
-        design = _Design(design0.family, dict(P.provides), A0.data)
+        build_part = {k: v for k, v in point.items() if not is_post(k)}
+        post_part = {k: v for k, v in point.items() if is_post(k)}
+        key = json.dumps(build_part, sort_keys=True, default=str)
+        if key != built_key:
+            Pb = P0.modify(**_changes(P0.params(), build_part)) if build_part else P0
+            pop = None                            # free the previous population first
+            pop = Pb.build(n_per_generation, seed, **slots)
+            built_key, n_built = key, n_built + 1
+            state["P"] = Pb
+            say(f"point {ip} {build_part}: built {pop}")
+        if post_part or any(is_post(k) for k in secant):
+            # every point starts its post-build knobs from the point's (or the profile's) values
+            vals = {k: _get(P0.params(), k) for k in secant if is_post(k)}
+            vals.update(post_part)
+            cur = state["P"]
+            state["P"] = cur.modify_built(pop, **_changes(cur.params(), vals))
+            if post_part:
+                say(f"point {ip} {post_part}: set on the built population")
+        design = _Design(design0.family, dict(state["P"].provides), A0.data)
         extra = None
         if hasattr(design, "places") and any(n.startswith(("same_center", "birth_dist"))
                                              for n in needed):
@@ -447,14 +573,15 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
             say(f"KING/pedigree deg2+3 ratio {corr['deg2+3']:.4f}")
         hist = []
         for rnd in range(rounds):
-            res = calibrate_design(pop, design, knobs, targets=tvals, seeds=tuple(seeds),
-                                   iters=iters, damp=damp, classify=classify, corrections=corr,
-                                   bounds=bounds, extra_stats=extra, log=log)
-            design = res.design
+            if knobs:
+                res = calibrate_design(pop, design, knobs, targets=tvals, seeds=tuple(seeds),
+                                       iters=iters, damp=damp, classify=classify,
+                                       corrections=corr, bounds=bounds, extra_stats=extra,
+                                       log=log)
+                design = res.design
             for knob, name in secant.items():
-                design = design.replace(**{knob: secant_fit(pop, design, knob, name)})
-            hist.append({"round": rnd, "x": {k: getattr(design, k)
-                                            for k in list(knobs) + list(secant)}})
+                design = secant_fit(pop, design, knob, name)
+            hist.append({"round": rnd, "x": {k: value(k, design, state["P"]) for k in all_knobs}})
         finals = []
         for k in range(nverify):
             sc = sample_cohort(pop, design, seed=verify_seed + k)
@@ -466,8 +593,10 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
                           if isinstance(v, (int, float))})
             s["cohort_yield"] = s["n"] / n_per_generation
             finals.append(s)
-        means = {q: _mean_sd([f.get(q) for f in finals]) for q in finals[0]}
+        qs = list(dict.fromkeys(q for f in finals for q in f))
+        means = {q: _mean_sd([f.get(q) for f in finals]) for q in qs}
         ratios = {t: means[t][0] / tvals[t] for t in set(outer_targets) | set(knobs.values())
+                  | set(secant.values())
                   if t in means and isinstance(tvals[t], (int, float)) and tvals[t]}
         score = sum(math.log(r) ** 2 for t, r in ratios.items()
                     if t in outer_targets and r > 0) if outer_targets else 0.0
@@ -476,13 +605,15 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
                 "yield": means["cohort_yield"][0]}
         summaries.append(summ)
         if best is None or score < best["score"]:
-            best = {"index": ip, "point": point, "P": P, "design": design, "means": means,
-                    "finals": finals, "hist": hist, "corr": corr, "score": score}
+            best = {"index": ip, "point": point, "P": state["P"], "design": design,
+                    "means": means, "finals": finals, "hist": hist, "corr": corr,
+                    "score": score}
     for i, s in enumerate(summaries):
         s["chosen"] = i == best["index"]
+    pop = None
 
     design = best["design"]
-    A = A0.modify(**{k: getattr(design, k) for k in list(knobs) + list(secant)})
+    A = A0.modify(**{k: getattr(design, k) for k in asc_knobs})
     P = best["P"]
     lo_hi = lambda k: list((bounds or {}).get(k, (1e-4 if k == "fraction" else 0.0, 1.0)))
     knob_rows = []
@@ -491,14 +622,20 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
                           "start": start[k], "bounds": lo_hi(k), "value": getattr(design, k),
                           "rounding": "4 significant digits"})
     for k, t in secant.items():
-        knob_rows.append({"name": k, "owner": "ascertainment", "level": "secant", "target": t,
-                          "start": start[k], "bounds": lo_hi(k), "value": getattr(design, k),
-                          "rounding": "4 significant digits"})
+        row = {"name": k, "owner": owner(k), "level": "secant", "target": t,
+               "start": start[k], "bounds": lo_hi(k), "value": value(k, design, P),
+               "rounding": "4 significant digits"}
+        if owner(k) == "population":
+            row["note"] = "post-build: fitted on the built population"
+        knob_rows.append(row)
     for k in names:
-        knob_rows.append({"name": k, "owner": "population", "level": "outer",
-                          "target": ", ".join(outer_targets) or None,
-                          "start": P0.params().get(k), "grid": list(outer[k]),
-                          "value": best["point"][k]})
+        row = {"name": k, "owner": "population", "level": "outer",
+               "target": ", ".join(outer_targets) or None,
+               "start": _get(P0.params(), k), "grid": list(outer[k]),
+               "value": best["point"][k]}
+        if is_post(k):
+            row["note"] = "post-build: the points share a built population"
+        knob_rows.append(row)
     y = best["means"]["cohort_yield"][0]
     knob_rows.append({"name": "cohort_yield", "owner": "simulation", "level": "measured",
                       "target": None, "param": False, "start": sim.cohort_yield,
@@ -521,6 +658,7 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
                     "population": {"ref": P.label, "digest": P.digest},
                     "ascertainment": {"ref": A.label, "digest": A.digest}},
         "scale": {"n_per_generation": int(n_per_generation), "seed": int(seed),
+                  "populations_built": n_built,
                   "slots": {k: (v if isinstance(v, (int, float, str, type(None))) else repr(v))
                             for k, v in slots.items()}},
         "knobs": knob_rows,
@@ -531,8 +669,8 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
                       "damp": damp, "seeds": list(seeds), "classify": classify,
                       "rounds": rounds, "corrections": best["corr"],
                       "history": best["hist"]},
-            "secant": [{"knob": k, "target": t, "seeds": list(secant_seeds), "steps": 2}
-                       for k, t in secant.items()],
+            "secant": [{"knob": k, "owner": owner(k), "target": t, "seeds": list(secant_seeds),
+                        "steps": 2} for k, t in secant.items()],
             "outer": [{"name": "grid", "params": names, "points": summaries,
                        "rule": ("smallest sum of squared log ratios of " + ", ".join(outer_targets))
                        if outer_targets else "one point"}] if names else []},
@@ -552,3 +690,96 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
     if out:
         rec.write(out)
     return rec
+
+
+# -- fit sheets -----------------------------------------------------------------------------------
+
+#: Top-level keys of a fit sheet.
+FIT_SHEET_KEYS = ("simulation", "population", "fit", "save", "out")
+#: Keys of a fit sheet's ``simulation`` block (those of a study sheet's, without the cohort).
+_SHEET_SIMULATION_KEYS = ("ref", "n_cohort", "population", "ascertainment")
+#: Keys of a fit sheet's ``fit`` block: the driver's keywords.
+_SHEET_FIT_KEYS = ("knobs", "secant", "outer", "outer_targets", "targets", "n_per_generation",
+                   "seed", "seeds", "iters", "rounds", "damp", "bounds", "secant_seeds", "nverify",
+                   "verify_seed", "classify", "classify_verify", "king_correction")
+_SHEET_SAVE_KEYS = ("root", "name", "version", "description")
+
+
+def read_fit_sheet(sheet: Mapping) -> dict:
+    """Check a fit sheet and return the keywords of `fit` (with ``simulation``) plus ``save``
+    and ``out``. A fit sheet names the simulation as a study sheet does::
+
+        simulation: {ref: simulation:ukb_like@3, n_cohort: 20000,   # or fit.n_per_generation
+                     population: {mpf_scale: 0.2}, ascertainment: {}}  # parameter changes
+        population: {genome: {kind: human_like, n_sites: 10000}}       # the population's slots
+        fit:                                                           # the driver's keywords
+          seed: 11
+          knobs: {fraction: deg2+3, enrich_siblings: FS}
+          secant: {later_move.prob: same_center_PO, enrich_twins: MZ}
+          outer: {mpf_scale: [0.1, 0.2]}
+          outer_targets: [deg2]
+        save: {root: my_profiles, name: ukb_on_x, version: 1}           # optional
+        out: fit_record.json                                           # optional
+
+    The population size is ``fit.n_per_generation``, or the simulation's yield applied to
+    ``simulation.n_cohort`` (`SimulationProfile.population_size`).
+    """
+    from .. import profiles
+
+    if not isinstance(sheet, Mapping):
+        raise ProfileError(f"a fit sheet is a mapping, got {type(sheet).__name__}")
+
+    def keys(block, allowed, where):
+        if block is None:
+            return {}
+        if not isinstance(block, Mapping):
+            raise ProfileError(f"{where}: expected a mapping, got {block!r}")
+        extra = sorted(set(block) - set(allowed))
+        if extra:
+            raise ProfileError(f"{where}: unknown keys {extra}; allowed: {', '.join(allowed)}")
+        return dict(block)
+
+    keys(sheet, FIT_SHEET_KEYS, "fit sheet")
+    s = keys(sheet.get("simulation"), _SHEET_SIMULATION_KEYS, "simulation")
+    if "ref" not in s:
+        raise ProfileError("simulation: needs 'ref'")
+    f = keys(sheet.get("fit"), _SHEET_FIT_KEYS, "fit")
+    save = keys(sheet.get("save"), _SHEET_SAVE_KEYS, "save")
+    if save and not {"root", "name", "version"} <= set(save):
+        raise ProfileError("save: needs root, name and version")
+    sim = profiles.simulation(s["ref"])
+    pp, ap = s.get("population") or {}, s.get("ascertainment") or {}
+    if pp or ap:
+        sim = sim.modify(population=pp, ascertainment=ap)
+    slots = keys(sheet.get("population"), tuple(sim.population_profile.slots),
+                 "population (the population profile's slots)")
+    if "n_per_generation" in f and "n_cohort" in s:
+        raise ProfileError("give fit.n_per_generation or simulation.n_cohort, not both")
+    if "n_per_generation" not in f:
+        if "n_cohort" not in s:
+            raise ProfileError("give fit.n_per_generation or simulation.n_cohort")
+        f["n_per_generation"] = sim.population_size(int(s["n_cohort"]))
+    if "knobs" not in f:
+        f["knobs"] = {}
+    for k in ("seeds", "secant_seeds"):
+        if f.get(k) is not None:
+            f[k] = tuple(int(x) for x in f[k])
+    if f.get("bounds"):
+        f["bounds"] = {k: tuple(v) for k, v in f["bounds"].items()}
+    return {"simulation": sim, "slots": slots, **f, "save": save or None,
+            "out": sheet.get("out")}
+
+
+def fit_sheet(sheet: Mapping, *, log: Callable[[str], None] | None = print,
+              out: str | None = None) -> tuple[FitRecord, tuple[str, str] | None]:
+    """Run the fit a fit sheet asks for (`read_fit_sheet`): returns the record and, when the sheet
+    has ``save``, the paths of the saved draft profile and its record."""
+    kw = read_fit_sheet(sheet)
+    save = kw.pop("save")
+    kw["out"] = out or kw.get("out")
+    rec = fit(log=log, **kw)
+    saved = None
+    if save:
+        saved = rec.save_profile(save["root"], save["name"], int(save["version"]),
+                                 description=save.get("description", ""), start=kw["simulation"])
+    return rec, saved
