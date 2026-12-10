@@ -21,7 +21,7 @@
 
 from __future__ import annotations
 
-from typing import Any, Mapping
+from typing import Any, ClassVar, Mapping
 
 from ...core.spec import field
 from ..base import AscertainmentFamily
@@ -40,6 +40,8 @@ class Uniform(AscertainmentFamily, kind="uniform"):
     n: int | None = None
     fraction: float | None = None
     eligible: dict[str, Any] = field(default_factory=dict)
+    #: Use parameters a card reads the design with when none is given (`cards.statements`).
+    card_use: ClassVar[dict] = {"fraction": 0.01}
 
     def validate(self):
         if self.n is not None and self.fraction is not None:
