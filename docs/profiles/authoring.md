@@ -326,3 +326,33 @@ The population family's slots are `genome` (fit-relevant aspect `map_length`), `
 (`.family.mating()`, `.family.birth_year_model()`, `.family.structure(n)`), and the
 ascertainment family's knobs can be refitted with `calibration.calibrate_design(pop,
 profiles.ascertainment("ukb_like@3").family, knobs, targets="targets:ukb_family_counts@1")`.
+
+## 12. Statements and cards (P6)
+
+What holds in a profile is **computed** from its specification, never typed (design section
+4.4). `profiles.statements(ref)` returns `{predicate: Outcome}` for three sides:
+
+- **population**: the structural predicates of `checks.predicates` (`mating.is_random`,
+  `mating.no_assortment`, `mating.no_selection`, `structure.panmictic`,
+  `structure.no_migration_between_differing_demes`, `founders.independent_alleles`,
+  `genome.is_unlinked`), on the profile's complete spec at its fitted size (or 1,000 per
+  generation) with default slots;
+- **ascertainment** (the design alone, on any population): `ascertainment.uniform`,
+  `.independent`, `.ignorable_genotype`, `.no_selection_on_segregation`, `.ancestry_neutral`;
+- **joint** (a simulation profile: the design on its population): `joint.ignorable_genotype`,
+  `.no_selection_on_segregation`, `.ancestry_neutral`, `.ignorable_phenotype` (per trait;
+  `not_applicable` when the population has no traits).
+
+The sampling predicates live in `checks/sampling.py` and are registered named predicates, so they
+also evaluate on a study spec (`{"named": "joint.ancestry_neutral", "args": {"cohort": "ukb"}}`
+reads `cohorts.ukb.ascertain` and `population`). **Their names are provisional** (D-0120): they
+follow `ascertainment_design.md` 3.1 and will be renamed when psgw's sampling boxes are agreed.
+A design-alone `violated` can turn into a joint `holds`: a deme term is harmless in a panmictic
+population, a trait term in a trait with no genetic part. The module notes list the rules.
+
+`profiles.card(ref)` is the markdown card: header (label, description, status, digest), parts
+or family and parameters, targets, the fit (a hook until fit records exist: "No fit record
+yet."), and one table per side (statement, verdict, why with the spec paths). A target set's card
+lists its entries. Cards hold aggregates only. A free parameter without a default is filled from
+the family's `card_use` to read the design (the null reads `fraction=0.01`), and the card says so.
+A test checks that every registered profile's card shows the verdicts the predicates compute.

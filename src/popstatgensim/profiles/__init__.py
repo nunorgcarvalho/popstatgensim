@@ -36,6 +36,8 @@ The parts:
 * `targets`: `TargetSet`, `Target`, `register_statistic`;
 * `build`: `BuildRecord`, `build_record`, `derive_seeds`, `size_from_yield`;
 * `data`: `Dataset` (named data a profile refers to);
+* `cards`: `statements` (the population, sampling and joint predicates of a profile, computed)
+  and `card` (a markdown summary: parts, targets, fit, statements);
 * `families`: the package's families (added by later work).
 
 The module-level functions use the default registry (`registry()`, the package's own profiles);
@@ -60,9 +62,9 @@ __all__ = [
     "AscertainmentFamily", "AscertainmentProfile", "BuildRecord", "Compatibility", "Dataset",
     "Finding", "IncompatibleError", "KINDS", "PopulationFamily", "PopulationProfile", "Profile",
     "ProfileError", "Ref", "Registry", "STATUSES", "SimulationProfile", "Target", "TargetSet",
-    "ascertainment", "build_record", "check", "derive_seeds", "get", "list", "match", "matched_null",
+    "ascertainment", "build_record", "card", "check", "derive_seeds", "get", "list", "match", "matched_null",
     "observe", "plain_null", "population", "register_feature", "register_statistic", "registry", "simulation",
-    "size_from_yield", "targets", "use_registry",
+    "size_from_yield", "statements", "targets", "use_registry",
 ]
 
 _REGISTRY: Registry | None = None
@@ -139,3 +141,17 @@ def plain_null(**kwargs):
     from .families.uniform import plain_null as f
 
     return f(**kwargs)
+
+
+def statements(ref):
+    """The statements of a profile, computed from its specification (`cards.statements`)."""
+    from .cards import statements as f
+
+    return f(ref)
+
+
+def card(ref) -> str:
+    """The card of a profile as markdown: parts, targets, fit and statements (`cards.card`)."""
+    from .cards import card as f
+
+    return f(ref)
