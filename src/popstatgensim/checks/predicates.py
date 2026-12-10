@@ -1058,3 +1058,8 @@ def _is_unlinked(study):
         return _ok()
     return _bad([_item("population.genome.kind", kind,
                        "sites on one chromosome recombine with probability below 1/2")])
+
+
+# The sampling statements (read off an ascertainment design, alone or with its population)
+# register themselves as named predicates too.
+from . import sampling as _sampling  # noqa: E402,F401

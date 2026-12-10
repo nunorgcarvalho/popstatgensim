@@ -327,7 +327,83 @@ The population family's slots are `genome` (fit-relevant aspect `map_length`), `
 ascertainment family's knobs can be refitted with `calibration.calibrate_design(pop,
 profiles.ascertainment("ukb_like@3").family, knobs, targets="targets:ukb_family_counts@1")`.
 
-## 12. Fit records and the fit driver (P5)
+## 12. Statements and cards (P6)
+
+What holds in a profile is **computed** from its specification, never typed (design section
+4.4). `profiles.statements(ref)` returns `{predicate: Outcome}` for three sides:
+
+- **population**: the structural predicates of `checks.predicates` (`mating.is_random`,
+  `mating.no_assortment`, `mating.no_selection`, `structure.panmictic`,
+  `structure.no_migration_between_differing_demes`, `founders.independent_alleles`,
+  `genome.is_unlinked`), on the profile's complete spec at its fitted size (or 1,000 per
+  generation) with default slots;
+- **ascertainment** (the design alone, on any population): `ascertainment.uniform`,
+  `.independent`, `.ignorable_genotype`, `.no_selection_on_segregation`, `.ancestry_neutral`;
+- **joint** (a simulation profile: the design on its population): `joint.ignorable_genotype`,
+  `.no_selection_on_segregation`, `.ancestry_neutral`, `.ignorable_phenotype` (per trait;
+  `not_applicable` when the population has no traits).
+
+The sampling predicates live in `checks/sampling.py` and are registered named predicates, so they
+also evaluate on a study spec (`{"named": "joint.ancestry_neutral", "args": {"cohort": "ukb"}}`
+reads `cohorts.ukb.ascertain` and `population`). **Their names are provisional** (D-0120): they
+follow `ascertainment_design.md` 3.1 and will be renamed when psgw's sampling boxes are agreed.
+A design-alone `violated` can turn into a joint `holds`: a deme term is harmless in a panmictic
+population, a trait term in a trait with no genetic part. The module notes list the rules.
+
+`profiles.card(ref)` is the markdown card: header (label, description, status, digest), parts
+or family and parameters, targets, the fit (a hook until fit records exist: "No fit record
+yet."), and one table per side (statement, verdict, why with the spec paths). A target set's card
+lists its entries. Cards hold aggregates only. A free parameter without a default is filled from
+the family's `card_use` to read the design (the null reads `fraction=0.01`), and the card says so.
+A test checks that every registered profile's card shows the verdicts the predicates compute.
+
+## 13. Profiles in a study spec, and on the command line (P4)
+
+A study sheet names profiles with three keys (`profiles/study.py` has the full rules):
+
+```yaml
+population:
+  profile: {ref: population:uk_1900_1970@3, n_per_generation: 1000000, params: {}}
+  traits: {...}                       # slots stay ordinary fields
+  seed: {project: 1, replicate: 0}
+cohorts:
+  ukb:  {ascertain: {profile: ascertainment:ukb_like@3}}
+  null: {ascertain: {profile: ascertainment:uniform, n: 20000,
+                     eligible: {birth_year: [1937, 1970]}}}
+# or, for a pair:
+simulation: {ref: simulation:ukb_like@3, n_cohort: 20000}   # population + cohort "ukb_like"
+```
+
+- Next to `population.profile` only `seed` and the profile's slots may be given; its parameters
+  change through `params` (overrides make it `+mods`, free ones are use parameters).
+- The other keys of `ascertain: {profile: ...}` are the profile's parameters. With a profile
+  population, `requires` is matched against `provides` at completion (hard mismatches are refused)
+  and the mode (`fitted`, `transport`, `unfitted`) is recorded.
+- `simulation: {ref, n_cohort, cohort, population, ascertainment}` writes `population.profile`
+  (sized from the yield) and the cohort `cohort` (default: the profile's name); `population` and
+  `ascertainment` change the parts' parameters. The study's own seeds are used.
+- `complete` pins each reference, writes the expansion (the population's fields, the cohort's
+  `design`) and a `provenance` block beside each key, and keeps the keys, so simmgr can make axes
+  of `population.profile.ref` or `cohorts.<name>.ascertain.profile`. A completed spec never needs
+  the registry again; an edited request in a completed spec is refused. The reference is
+  provenance, not identity: the population node, the seed and the cohort node are taken without
+  it, so a study written out by hand with the same content shares their nodes.
+
+Command line:
+
+```
+python -m popstatgensim profiles list [--kind KIND] [--all] [--json]
+python -m popstatgensim profiles show simulation:ukb_like@3 [--json]
+python -m popstatgensim profiles check POP_DIR_OR_REF ascertainment:ukb_like@3   # exit 1: hard
+python -m popstatgensim profiles catalog -o docs/profiles/catalog.md
+python -m popstatgensim profiles validate
+```
+
+The catalog page `docs/profiles/catalog.md` is generated (`profiles.catalog`); a test fails when
+it is stale, so regenerate it after changing a profile. One function, `profiles.catalog.summary`,
+renders a profile for `show` and the catalog; the profile card replaces it.
+
+## 14. Fit records and the fit driver (P5)
 
 A simulation profile's `fit:` names its **fit record**, a JSON file under the registry root
 (`fits/<name>/<k>.json`, schema `psgs.profile_fit/1`, module `profiles.fit`); `fit` is not part of

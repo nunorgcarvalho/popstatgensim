@@ -31,7 +31,7 @@ import numpy as np
 from ..core.errors import SpecError
 from .canonical import canonical_json
 from .complete import complete
-from .spec import CohortSpec, StudySpec, combine_draw
+from .spec import CohortSpec, StudySpec, ascertain_design, combine_draw
 
 __all__ = ["StudyResult", "build_cohorts", "run_study"]
 
@@ -145,15 +145,16 @@ def _build(pop, name: str, spec: CohortSpec, parent, draw: int = 0):
     if spec.unrelated is not None:
         c = c.unrelated(spec.unrelated.max_kinship, base_generation=spec.unrelated.base_generation)
     record, then = None, []
-    if isinstance(spec.ascertain, dict):
+    design = ascertain_design(spec.ascertain)      # a profile's expanded design, or as given
+    if isinstance(design, dict):
         # a design (a number is one stage with a value per person): its own streams, keyed by
         # the cohort's seed_key (0 draws from the population's streams, as `ascertain(pop, d)`)
         seed = (None if spec.seed_key == 0 else
                 int(pop.streams.get("study:ascertain", spec.seed_key, c.n).integers(1 << 53)))
-        c = c.ascertain(spec.ascertain, seed=seed)
+        c = c.ascertain(design, seed=seed)
         record = c.ascertainment
-    elif spec.ascertain is not None:
-        c = c.ascertain(spec.ascertain,
+    elif design is not None:
+        c = c.ascertain(design,
                         rng=pop.streams.get("study:ascertain", spec.seed_key, c.n))
         record = c.ascertainment
     if spec.with_parents:
