@@ -82,7 +82,8 @@ class BuildRecord(Spec):
         Family name -> behavior version of the code that built it.
     mode : str or None
         For a cohort: ``"fitted"`` (drawn from the population the ascertainment was fitted on) or
-        ``"transport"`` (same knob values on another population, D-0127).
+        ``"transport"`` (same knob values on another population, D-0127), or ``"unfitted"`` (a
+        generic profile with no fitted population: nothing is transported).
     provides : dict
         What the population provides (for a later compatibility check).
     compatibility : dict or None

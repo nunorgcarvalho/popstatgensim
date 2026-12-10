@@ -1,0 +1,7 @@
+profile: {kind: ascertainment, name: window, version: 1, status: released, description: "People born in a window, each recruited with a probability, with optional family enrichment"}
+family: window
+behavior: 1
+params: {}
+requires: {birth_years: true, twins: optional}
+provenance: {note: generic profile; no fit}
+digest: 0d3b7535f5c74ce54b13152fbee9d380311068a13755ba70df20a0594a103ada
