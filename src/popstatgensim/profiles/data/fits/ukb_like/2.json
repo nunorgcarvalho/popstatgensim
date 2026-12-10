@@ -1,0 +1,724 @@
+{
+ "schema": "psgs.profile_fit/1",
+ "profile": "simulation:ukb_like@2",
+ "how": "entered",
+ "date": "2026-12-10",
+ "digests": {
+  "simulation": "85aae7f8210c70926428bbe43c6a965f429515edaf279ea56f5c48785238ed7e",
+  "population": {
+   "ref": "population:uk_1900_1970@2",
+   "digest": "7013853282488ac16800fb4991413c405c8c90d70e8701e8d889219fe267ccb6"
+  },
+  "ascertainment": {
+   "ref": "ascertainment:ukb_like@2",
+   "digest": "a39f0a37e40d150fd4435f18333d211e6da842e916de892f26a951236bd2ab10"
+  }
+ },
+ "scale": {
+  "n_per_generation": 400000,
+  "generations": 10,
+  "sites": 500,
+  "seed": 11,
+  "verification": "4 x 20,000 (population seeds 101-104) and 1 x 60,000 (seed 201)"
+ },
+ "knobs": [
+  {
+   "name": "mpf_scale",
+   "owner": "population",
+   "level": "outer",
+   "target": "deg2",
+   "value": 0.25,
+   "previous": 1.0,
+   "fitted_to": "KING second-degree pairs per participant (joint: a population knob on a cohort target)"
+  },
+  {
+   "name": "fraction",
+   "owner": "ascertainment",
+   "level": "inner",
+   "target": "deg2+3",
+   "value": 0.0254,
+   "previous": 0.026,
+   "fitted_to": "pooled deg2+3 (KING/pedigree ratio applied)"
+  },
+  {
+   "name": "enrich_siblings",
+   "owner": "ascertainment",
+   "level": "inner",
+   "target": "FS",
+   "value": 0.0054,
+   "previous": 0.015,
+   "fitted_to": "FS per participant"
+  },
+  {
+   "name": "enrich_parent_offspring",
+   "owner": "ascertainment",
+   "level": "inner",
+   "target": "PO",
+   "value": 0.016,
+   "previous": 0.015,
+   "fitted_to": "PO per participant"
+  },
+  {
+   "name": "enrich_mates",
+   "owner": "ascertainment",
+   "level": "inner",
+   "target": "two_parent_ratio",
+   "value": 0.29,
+   "previous": 0.32,
+   "fitted_to": "offspring with two genotyped parents per offspring with one"
+  },
+  {
+   "name": "offspring",
+   "owner": "population",
+   "level": "input",
+   "param": false,
+   "value": "ukb_parents",
+   "fitted_to": "input: ONS completed family size, mothers born 1920-1945"
+  },
+  {
+   "name": "year_quantiles",
+   "owner": "ascertainment",
+   "level": "input",
+   "param": false,
+   "value": "UK Biobank birth-year deciles",
+   "fitted_to": "input: Data-Field 34"
+  },
+  {
+   "name": "cohort_yield",
+   "owner": "simulation",
+   "level": "measured",
+   "param": false,
+   "value": 0.0365,
+   "previous": 0.04,
+   "fitted_to": "cohort members per person of a generation"
+  }
+ ],
+ "targets": [
+  {
+   "name": "deg2+3",
+   "set": "targets:ukb_family_counts@1",
+   "value": 1596.990532357519,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "FS",
+   "set": "targets:ukb_family_counts@1",
+   "value": 463.7647874240508,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "PO",
+   "set": "targets:ukb_family_counts@1",
+   "value": 128.1422955700784,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "two_parent_ratio",
+   "set": "targets:ukb_family_counts@1",
+   "value": 0.25728155339805825,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "deg2",
+   "set": "targets:ukb_family_counts@1",
+   "value": 227.22752075724736,
+   "level": "cohort",
+   "use": "fit"
+  }
+ ],
+ "method": {
+  "inner": {
+   "function": "cohort.calibration.calibrate_design",
+   "iters": 12,
+   "seeds": 6,
+   "classify": "pedigree, with the KING/pedigree ratio of deg2+3 measured once per population",
+   "jacobian": "estimated once, at the start",
+   "estimate": "median of the last half of the iterates"
+  },
+  "secant": [],
+  "outer": [
+   {
+    "name": "mpf_scale",
+    "params": [
+     "mpf_scale"
+    ],
+    "design": "a population of 400,000 per generation per point (10 generations), the design refitted on each, KING classes on 3-4 fresh cohorts",
+    "rule": "a line through the points up to 0.5 (deg2 ratio 0.83 + 0.66 x scale) reaches 1 at 0.255; the recipe uses 0.25",
+    "points": [
+     {
+      "label": "0",
+      "mpf_scale": 0,
+      "parents_mpf": 0,
+      "half_sibs": 0,
+      "full_sibs": 2.34,
+      "deg2_ratio": 0.8,
+      "deg3_ratio": 1.02,
+      "deg2_share_HS": 0,
+      "chosen": false
+     },
+     {
+      "label": "0.1",
+      "mpf_scale": 0.1,
+      "parents_mpf": 0.019,
+      "half_sibs": 0.16,
+      "full_sibs": 2.32,
+      "deg2_ratio": 0.89,
+      "deg3_ratio": 1.06,
+      "deg2_share_HS": 0.11,
+      "chosen": false
+     },
+     {
+      "label": "0.15",
+      "mpf_scale": 0.15,
+      "parents_mpf": 0.027,
+      "half_sibs": 0.23,
+      "full_sibs": 2.3,
+      "deg2_ratio": 0.94,
+      "deg3_ratio": 1.03,
+      "deg2_share_HS": 0.18,
+      "chosen": false
+     },
+     {
+      "label": "0.2",
+      "mpf_scale": 0.2,
+      "parents_mpf": 0.037,
+      "half_sibs": 0.3,
+      "full_sibs": 2.29,
+      "deg2_ratio": 1.0,
+      "deg3_ratio": 1.04,
+      "deg2_share_HS": 0.23,
+      "chosen": false
+     },
+     {
+      "label": "0.25",
+      "mpf_scale": 0.25,
+      "parents_mpf": 0.045,
+      "half_sibs": "0.37-0.38",
+      "full_sibs": 2.28,
+      "deg2_ratio": "0.99-1.01",
+      "deg3_ratio": "1.00-1.01",
+      "deg2_share_HS": "0.25-0.26",
+      "chosen": true
+     },
+     {
+      "label": "0.3",
+      "mpf_scale": 0.3,
+      "parents_mpf": 0.054,
+      "half_sibs": 0.45,
+      "full_sibs": 2.26,
+      "deg2_ratio": 1.0,
+      "deg3_ratio": 1.0,
+      "deg2_share_HS": 0.29,
+      "chosen": false
+     },
+     {
+      "label": "0.35",
+      "mpf_scale": 0.35,
+      "parents_mpf": 0.063,
+      "half_sibs": 0.51,
+      "full_sibs": 2.26,
+      "deg2_ratio": 1.12,
+      "deg3_ratio": 0.99,
+      "deg2_share_HS": 0.32,
+      "chosen": false
+     },
+     {
+      "label": "0.5",
+      "mpf_scale": 0.5,
+      "parents_mpf": 0.088,
+      "half_sibs": 0.69,
+      "full_sibs": 2.22,
+      "deg2_ratio": 1.11,
+      "deg3_ratio": 0.95,
+      "deg2_share_HS": 0.37,
+      "chosen": false
+     },
+     {
+      "label": "1 (1970 cohort)",
+      "mpf_scale": 1.0,
+      "parents_mpf": 0.163,
+      "half_sibs": 1.17,
+      "full_sibs": 2.1,
+      "deg2_ratio": 1.38,
+      "deg3_ratio": 0.93,
+      "deg2_share_HS": 0.54,
+      "chosen": false
+     },
+     {
+      "label": "`uk_1970` mating, age participation",
+      "mpf_scale": null,
+      "parents_mpf": 0.17,
+      "half_sibs": 1.17,
+      "full_sibs": 1.75,
+      "deg2_ratio": 1.29,
+      "deg3_ratio": 0.82,
+      "deg2_share_HS": 0.6,
+      "chosen": false
+     }
+    ]
+   }
+  ]
+ },
+ "results": [
+  {
+   "name": "new_4x20k",
+   "description": "four cohorts of 20,000 on new populations (seeds 101-104), none used in the fit; per 10,000 participants (replicate SD)",
+   "population": "new",
+   "cohorts": 4,
+   "cohort_size": 20000,
+   "population_seeds": [
+    101,
+    102,
+    103,
+    104
+   ],
+   "classify": "king",
+   "rows": [
+    {
+     "quantity": "PO",
+     "label": "PO pairs",
+     "target": 128.1,
+     "achieved": 126.0,
+     "sd": 9.4
+    },
+    {
+     "quantity": "FS",
+     "label": "FS pairs",
+     "target": 463.8,
+     "achieved": 473.0,
+     "sd": 15.9
+    },
+    {
+     "quantity": "deg2",
+     "label": "deg2 pairs",
+     "target": 227.2,
+     "achieved": 229.1,
+     "sd": 5.3
+    },
+    {
+     "quantity": "deg3",
+     "label": "deg3 pairs",
+     "target": 1369.8,
+     "achieved": 1392.1,
+     "sd": 34.3
+    },
+    {
+     "quantity": "deg2+3",
+     "label": "deg2 + deg3",
+     "target": 1597.0,
+     "achieved": 1621.1,
+     "sd": 39.0
+    },
+    {
+     "quantity": "related",
+     "label": "related individuals (deg <= 3)",
+     "target": 3023,
+     "achieved": 3400,
+     "sd": 45
+    },
+    {
+     "quantity": "fs_groups",
+     "label": "FS groups",
+     "target": 412.2,
+     "achieved": 429.4,
+     "sd": 14.4
+    },
+    {
+     "quantity": "fs_groups_3",
+     "label": "FS groups of 3",
+     "target": 20.8,
+     "achieved": 18.9
+    },
+    {
+     "quantity": "fs_groups_4",
+     "label": "FS groups of 4",
+     "target": 1.31,
+     "achieved": 1.14
+    },
+    {
+     "quantity": "fs_groups_5",
+     "label": "FS groups of 5",
+     "target": 0.21,
+     "achieved": 0
+    },
+    {
+     "quantity": "fs_groups_6",
+     "label": "FS groups of 6",
+     "target": 0.04,
+     "achieved": 0
+    },
+    {
+     "quantity": "families_0",
+     "label": "families, 0 parents",
+     "target": 407.8,
+     "achieved": 425.4
+    },
+    {
+     "quantity": "families_1",
+     "label": "families, 1 parents",
+     "target": 80.7,
+     "achieved": 80.7
+    },
+    {
+     "quantity": "families_2",
+     "label": "families, 2 parents",
+     "target": 21.0,
+     "achieved": 20.1
+    },
+    {
+     "quantity": "rdr_offspring",
+     "label": "RDR offspring",
+     "target": 946.0,
+     "achieved": 976.8,
+     "sd": 25.6
+    },
+    {
+     "quantity": "family_members",
+     "label": "offspring + parents",
+     "target": 1058.0,
+     "achieved": 1064.4,
+     "sd": 45.7
+    },
+    {
+     "quantity": "closest_630",
+     "label": "closest relative >= 630 cM",
+     "target": 30.2,
+     "achieved": 33.9,
+     "unit": "%"
+    },
+    {
+     "quantity": "two_parent_ratio",
+     "label": "two-parent ratio",
+     "ratio": 0.96,
+     "note": "families with two genotyped parents per family with one, against UK Biobank's 21.0 / 80.7"
+    },
+    {
+     "quantity": "MZ",
+     "label": "MZ pairs",
+     "target": 3.67,
+     "text": "(none)",
+     "note": "no twins in version 2"
+    }
+   ]
+  },
+  {
+   "name": "new_60k",
+   "description": "one cohort of 60,000 on a new population (seed 201)",
+   "population": "new",
+   "cohorts": 1,
+   "cohort_size": 60000,
+   "population_seeds": [
+    201
+   ],
+   "classify": "king",
+   "rows": [
+    {
+     "quantity": "PO",
+     "label": "PO pairs",
+     "target": 128.1,
+     "achieved": 128.9
+    },
+    {
+     "quantity": "FS",
+     "label": "FS pairs",
+     "target": 463.8,
+     "achieved": 467.8
+    },
+    {
+     "quantity": "deg2",
+     "label": "deg2 pairs",
+     "target": 227.2,
+     "achieved": 212.5
+    },
+    {
+     "quantity": "deg3",
+     "label": "deg3 pairs",
+     "target": 1369.8,
+     "achieved": 1382.4
+    },
+    {
+     "quantity": "deg2+3",
+     "label": "deg2 + deg3",
+     "target": 1597.0,
+     "achieved": 1594.9
+    },
+    {
+     "quantity": "related",
+     "label": "related individuals (deg <= 3)",
+     "target": 3023,
+     "achieved": 3355
+    },
+    {
+     "quantity": "fs_groups",
+     "label": "FS groups",
+     "target": 412.2,
+     "achieved": 414.6
+    },
+    {
+     "quantity": "fs_groups_3",
+     "label": "FS groups of 3",
+     "target": 20.8,
+     "achieved": 20.8
+    },
+    {
+     "quantity": "fs_groups_4",
+     "label": "FS groups of 4",
+     "target": 1.31,
+     "achieved": 2.01
+    },
+    {
+     "quantity": "fs_groups_5",
+     "label": "FS groups of 5",
+     "target": 0.21,
+     "achieved": 0.17
+    },
+    {
+     "quantity": "fs_groups_6",
+     "label": "FS groups of 6",
+     "target": 0.04,
+     "achieved": 0
+    },
+    {
+     "quantity": "families_0",
+     "label": "families, 0 parents",
+     "target": 407.8,
+     "achieved": 411.4
+    },
+    {
+     "quantity": "families_1",
+     "label": "families, 1 parents",
+     "target": 80.7,
+     "achieved": 84.4
+    },
+    {
+     "quantity": "families_2",
+     "label": "families, 2 parents",
+     "target": 21.0,
+     "achieved": 20.3
+    },
+    {
+     "quantity": "rdr_offspring",
+     "label": "RDR offspring",
+     "target": 946.0,
+     "achieved": 956.1
+    },
+    {
+     "quantity": "family_members",
+     "label": "offspring + parents",
+     "target": 1058.0,
+     "achieved": 1070.7
+    },
+    {
+     "quantity": "closest_630",
+     "label": "closest relative >= 630 cM",
+     "target": 30.2,
+     "achieved": 33.5,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "name": "new_4x20k_per_person",
+   "description": "the check of new_4x20k under the stage engine's per-person random numbers (same population seeds); the knobs were not refitted",
+   "population": "new",
+   "cohorts": 4,
+   "cohort_size": 20000,
+   "population_seeds": [
+    101,
+    102,
+    103,
+    104
+   ],
+   "classify": "king",
+   "rows": [
+    {
+     "quantity": "PO",
+     "label": "PO pairs",
+     "target": 128.1,
+     "achieved": 126.8,
+     "sd": 6.1
+    },
+    {
+     "quantity": "FS",
+     "label": "FS pairs",
+     "target": 463.8,
+     "achieved": 475.8,
+     "sd": 7.5
+    },
+    {
+     "quantity": "deg2",
+     "label": "deg2 pairs",
+     "target": 227.2,
+     "achieved": 226.1,
+     "sd": 12.2
+    },
+    {
+     "quantity": "deg3",
+     "label": "deg3 pairs",
+     "target": 1369.8,
+     "achieved": 1363.8,
+     "sd": 23.1
+    },
+    {
+     "quantity": "deg2+3",
+     "label": "deg2 + deg3",
+     "target": 1597.0,
+     "achieved": 1589.8,
+     "sd": 18.7
+    },
+    {
+     "quantity": "related",
+     "label": "related individuals (deg <= 3)",
+     "target": 3023,
+     "achieved": 3395,
+     "sd": 38
+    },
+    {
+     "quantity": "fs_groups",
+     "label": "FS groups",
+     "target": 412.2,
+     "achieved": 430.0,
+     "sd": 5.2
+    },
+    {
+     "quantity": "fs_groups_3",
+     "label": "FS groups of 3",
+     "target": 20.8,
+     "achieved": 19.2
+    },
+    {
+     "quantity": "fs_groups_4",
+     "label": "FS groups of 4",
+     "target": 1.31,
+     "achieved": 1.26
+    },
+    {
+     "quantity": "families_0",
+     "label": "families, 0 parents",
+     "target": 407.8,
+     "achieved": 427.0
+    },
+    {
+     "quantity": "families_1",
+     "label": "families, 1 parents",
+     "target": 80.7,
+     "achieved": 81.9
+    },
+    {
+     "quantity": "families_2",
+     "label": "families, 2 parents",
+     "target": 21.0,
+     "achieved": 20.3
+    },
+    {
+     "quantity": "rdr_offspring",
+     "label": "RDR offspring",
+     "target": 946.0,
+     "achieved": 981.3,
+     "sd": 11.3
+    },
+    {
+     "quantity": "family_members",
+     "label": "offspring + parents",
+     "target": 1058.0,
+     "achieved": 1095.9,
+     "sd": 14.7
+    },
+    {
+     "quantity": "closest_630",
+     "label": "closest relative >= 630 cM",
+     "target": 30.2,
+     "achieved": 33.9,
+     "unit": "%"
+    }
+   ]
+  },
+  {
+   "name": "population",
+   "description": "demography of the simulated population, people born 1937-1970",
+   "population": "new",
+   "rows": [
+    {
+     "quantity": "full_sibs",
+     "label": "full_sibs",
+     "target": 2.23,
+     "achieved": 2.29,
+     "note": "UK Biobank participants report 2.23"
+    },
+    {
+     "quantity": "half_sibs",
+     "label": "half_sibs",
+     "achieved": 0.37
+    },
+    {
+     "quantity": "parents_mpf",
+     "label": "parents_mpf",
+     "achieved": 0.045
+    },
+    {
+     "quantity": "mother_age",
+     "label": "mother_age",
+     "achieved": 28.1,
+     "sd": 6.0,
+     "note": "mean and SD of mother's age at a birth"
+    },
+    {
+     "quantity": "deg2_share_HS",
+     "label": "deg2_share_HS",
+     "achieved": 0.25
+    },
+    {
+     "quantity": "deg2_share_AV",
+     "label": "deg2_share_AV",
+     "achieved": 0.7
+    }
+   ]
+  }
+ ],
+ "cost": [
+  {
+   "step": "one outer grid point (population, inner fit, verification)",
+   "wall": "about 10 min",
+   "peak_gb": 10.5,
+   "where": "one core, 400,000 per generation"
+  },
+  {
+   "step": "a cohort of 20,000",
+   "wall": "5.7 min",
+   "peak_gb": 15.5,
+   "where": "one core, Intel Xeon E5-2683 v4, /usr/bin/time -v"
+  },
+  {
+   "step": "a cohort of 60,000",
+   "wall": "17.5 min",
+   "peak_gb": 46,
+   "where": "one core, Intel Xeon E5-2683 v4, /usr/bin/time -v"
+  },
+  {
+   "step": "the per-person check, four replicates of 20,000",
+   "wall": "11 min",
+   "peak_gb": 27,
+   "where": "one core"
+  }
+ ],
+ "code": {
+  "commit": null,
+  "behavior": {
+   "uk_1900_1970": 1,
+   "window": 1
+  }
+ },
+ "provenance": {
+  "entered_from": [
+   "docs/architecture/ukb_like_cohort.md, Version 2 sections"
+  ],
+  "run": "2026-12-08 (before the profiles); outer grid jobs 62202567-82 and 62203626-31; the migrated profiles reproduce its population and members bit-identically for a fixed seed"
+ },
+ "notes": [
+  "Repeating version 1's flat design on its own population reproduced version 1's knobs (0.027 / 0.016 / 0.016 / 0.33), a check of the loop."
+ ]
+}
