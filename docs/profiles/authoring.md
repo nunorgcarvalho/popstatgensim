@@ -397,7 +397,12 @@ python -m popstatgensim profiles show simulation:ukb_like@3 [--json]
 python -m popstatgensim profiles check POP_DIR_OR_REF ascertainment:ukb_like@3   # exit 1: hard
 python -m popstatgensim profiles catalog -o docs/profiles/catalog.md
 python -m popstatgensim profiles validate
+python -m popstatgensim profiles fit SHEET_OR_REF [flags] -o record.json --save ROOT NAME@VERSION
+python -m popstatgensim complete study.yaml --profiles-root ROOT   # also run and profiles
 ```
+
+`--profiles-root DIR` (repeatable) adds a registry root to the package's, so a study sheet can name
+a draft that `profiles fit --save` wrote there (section 14). The completed spec needs no registry.
 
 The catalog page `docs/profiles/catalog.md` is generated (`profiles.catalog`); a test fails when
 it is stale, so regenerate it after changing a profile. One function, `profiles.catalog.summary`,
@@ -443,8 +448,53 @@ Each point of `outer` (population parameters; every combination) gets its own po
 the inner knobs are fitted (`calibration.calibrate_design`, KING/pedigree ratio of `deg2+3`
 applied), then each `secant` knob, `rounds` times; verification cohorts on fresh sampling seeds
 give the point's results, and the point closest to `outer_targets` (sum of squared log ratios)
-is chosen. Population knobs that can be changed on a built population (version 3's later move)
-are not driven yet: the version-3 record enters that step from the run that made it.
+is chosen.
+
+**Knobs of either part.** A knob is a parameter of the ascertainment or the population part; a
+dotted name (`later_move.prob`) is a key of a mapping parameter, the rest of the mapping kept.
+Inner knobs are ascertainment fields. Population knobs go on the `outer` grid (a population per
+value), unless the population family lists them in `post_build_fields`: parameters that change
+no genealogy and so can change on a built population (`uk_1900_1970`'s `later_move`, where people
+live when recruited). `PopulationProfile.modify_built(pop, **changes)` sets them on a built
+population in place and updates its build record. The driver fits such a knob as a `secant` knob
+on the point's population (version 3's step: `secant={"later_move.prob": "same_center_PO",
+"enrich_twins": "MZ"}`), and outer points that differ only in post-build parameters share one
+built population (`scale.populations_built` counts them). A new family declares its post-build
+parameters and implements `apply_post_build(pop)`. The version-3 record itself stays `entered`
+from the run that made it (D-0129: no re-runs).
+
+**From the command line.** `profiles fit` runs the driver from a **fit sheet** or a reference and
+flags (flags override the sheet; `profiles.fit.read_fit_sheet` has the rules). A fit sheet names
+the simulation as a study sheet does (section 13), gives the population's slots, and the driver's
+keywords under `fit`:
+
+```yaml
+simulation: {ref: simulation:ukb_like@3, n_cohort: 20000,   # or fit.n_per_generation
+             population: {}, ascertainment: {}}             # parameter changes, as in a study
+population: {genome: {kind: human_like, n_sites: 10000}}     # slots only
+fit:
+  seed: 11
+  knobs: {fraction: deg2+3, enrich_siblings: FS, enrich_parent_offspring: PO,
+          enrich_mates: two_parent_ratio}
+  secant: {later_move.prob: same_center_PO, enrich_twins: MZ}
+  outer: {mpf_scale: [0.1, 0.2]}
+  outer_targets: [deg2]
+  rounds: 2
+  iters: 8
+  seeds: [1, 2, 3, 4]
+save: {root: my_profiles, name: ukb_on_x, version: 1}         # optional: a draft profile
+out: fit_record.json                                         # optional
+```
+
+```
+python -m popstatgensim profiles fit fit.yaml
+python -m popstatgensim profiles fit simulation:ukb_like@1 --n-per-generation 200000 \
+    --knob fraction=FS --outer "mpf_scale=[0.1, 0.2]" --outer-target deg2 -o rec.json \
+    --save my_profiles ukb_on_x@1
+python -m popstatgensim complete study.yaml --profiles-root my_profiles   # simulation: {ref: simulation:ukb_on_x@1, ...}
+```
+
+The saved draft's `overrides` hold the fitted values and the start's own parameter changes.
 
 **Generated tables.** `profiles.fit_tables` renders markdown tables from records: a document marks
 each with `<!-- fit-table {spec} -->` ... `<!-- /fit-table -->`, the spec (JSON) naming the

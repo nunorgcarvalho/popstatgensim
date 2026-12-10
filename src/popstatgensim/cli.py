@@ -2,13 +2,15 @@
 
 ::
 
-    python -m popstatgensim complete study.yaml [-o complete.json] [--canonical]
-    python -m popstatgensim run study.yaml --out DIR [--no-population] [--overwrite]
+    python -m popstatgensim complete study.yaml [-o complete.json] [--canonical] [--profiles-root DIR]
+    python -m popstatgensim run study.yaml --out DIR [--no-population] [--overwrite] [--profiles-root DIR]
     python -m popstatgensim profiles list [--kind KIND] [--all] [--json]
     python -m popstatgensim profiles show REF [--json]
     python -m popstatgensim profiles check POP ASC_REF [--json]
     python -m popstatgensim profiles catalog [-o docs/profiles/catalog.md]
     python -m popstatgensim profiles validate
+    python -m popstatgensim profiles fit SHEET_OR_REF [--knob K=T] [--secant K=T] [--outer K=V,V] ...
+        [-o record.json] [--save ROOT NAME@VERSION] [--profiles-root DIR]
     python -m popstatgensim check sync DIR [--tex FILE] [--lock FILE] [--strict] [--json] [--accept]
     python -m popstatgensim check compile DIR [--tex FILE] -o plan.json [--commit SHA]
     python -m popstatgensim check plan plan.json [--scale toy] -o requirements.json [--labels labels.jsonl]
@@ -30,9 +32,15 @@ kind, ``simulation:ukb_like@3``; without ``@k`` the default version) as markdown
 `describe` dict with ``--json``; ``check`` the compatibility of an ascertainment profile with a
 population (a directory written by ``Population.save`` or a population profile reference), exit
 status 1 on a hard mismatch; ``catalog`` writes the generated catalog page; ``validate`` checks
-the whole registry (exit 1 on a problem). Study sheets name profiles with
-``population.profile``, ``cohorts.<name>.ascertain.profile`` and ``simulation``, which
-``complete`` and ``run`` expand (`profiles.study`).
+the whole registry (exit 1 on a problem); ``fit`` refits a simulation profile with the fit driver
+(`profiles.fit.fit`), from a fit sheet (`profiles.fit.read_fit_sheet`: the study sheet's
+``simulation`` block, the population's slots and a ``fit`` block of the driver's keywords) or
+from a reference and flags (flags override the sheet), writes the fit record (``-o``) and with
+``--save ROOT NAME@VERSION`` a draft simulation profile under the registry root ``ROOT``. Study
+sheets name profiles with ``population.profile``, ``cohorts.<name>.ascertain.profile`` and
+``simulation``, which ``complete`` and ``run`` expand (`profiles.study`). ``--profiles-root DIR``
+(repeatable) adds a registry root to the package's, e.g. one a refit was saved to, for
+``complete``, ``run`` and ``profiles``.
 
 ``check sync`` compares a translation directory (design section 5.1) with the ``.tex`` it
 describes (read only) and lists what fell out of step; it exits 1 when a finding fails
@@ -93,6 +101,28 @@ def read_sheet(path: str) -> dict:
         return yaml.load(text, Loader=yaml_loader())  # noqa: S506 (a safe loader)
     except yaml.YAMLError as e:
         raise SpecError(f"{path}: not valid YAML ({e})") from None
+
+
+class _roots:
+    """``with _roots(args):`` reads the profiles from the package's registry and the
+    ``--profiles-root`` directories."""
+
+    def __init__(self, args):
+        self.roots = list(getattr(args, "profiles_root", None) or ())
+        self._cm = None
+
+    def __enter__(self):
+        if self.roots:
+            from .profiles import Registry, use_registry
+
+            self._cm = use_registry(Registry(self.roots))
+            self._cm.__enter__()
+        return self
+
+    def __exit__(self, *exc):
+        if self._cm is not None:
+            return self._cm.__exit__(*exc)
+        return False
 
 
 def _complete(args) -> int:
@@ -202,6 +232,94 @@ def _profiles_validate(args) -> int:
     return 1 if problems else 0
 
 
+def _pairs(items, what: str) -> dict:
+    """``["K=V", ...]`` as ``{K: V}`` with V read as YAML (``0.1``, ``[0.1, 0.2]``, ``deg2+3``)."""
+    import yaml
+
+    out = {}
+    for item in items or ():
+        k, sep, v = item.partition("=")
+        if not sep or not k:
+            raise SpecError(f"{what}: expected NAME=VALUE, got {item!r}")
+        out[k] = yaml.safe_load(v)
+    return out
+
+
+def _ints(text: str | None, what: str):
+    if text is None:
+        return None
+    try:
+        return [int(x) for x in str(text).split(",") if x.strip()]
+    except ValueError:
+        raise SpecError(f"{what}: expected integers separated by commas, got {text!r}") from None
+
+
+def _profiles_fit(args) -> int:
+    from .profiles.fit import fit_sheet
+
+    if Path(args.sheet).is_file():
+        sheet = read_sheet(args.sheet)
+    elif ":" in args.sheet or "@" in args.sheet:
+        sheet = {"simulation": {"ref": args.sheet}}
+    else:
+        raise SpecError(f"{args.sheet}: no such fit sheet, and not a simulation reference")
+    sheet = dict(sheet)
+    sim = dict(sheet.get("simulation") or {})
+    f = dict(sheet.get("fit") or {})
+    if args.n_cohort is not None:
+        sim["n_cohort"] = args.n_cohort
+        f.pop("n_per_generation", None)
+    if args.n_per_generation is not None:
+        f["n_per_generation"] = args.n_per_generation
+        sim.pop("n_cohort", None)
+    for key, flag in (("knobs", args.knob), ("secant", args.secant)):
+        if flag:
+            f[key] = {**(f.get(key) or {}), **{k: str(v) for k, v in
+                                               _pairs(flag, "--" + key.rstrip("s")).items()}}
+    if args.outer:
+        vals = _pairs(args.outer, "--outer")
+        f["outer"] = {**(f.get("outer") or {}),
+                      **{k: v if isinstance(v, list) else [v] for k, v in vals.items()}}
+    if args.bound:
+        f["bounds"] = {**(f.get("bounds") or {}), **_pairs(args.bound, "--bound")}
+    if args.outer_target:
+        f["outer_targets"] = list(args.outer_target)
+    if args.targets:
+        f["targets"] = list(args.targets)
+    for key in ("seed", "iters", "rounds", "nverify", "verify_seed", "damp", "classify",
+                "classify_verify"):
+        v = getattr(args, key)
+        if v is not None:
+            f[key] = v
+    for key in ("seeds", "secant_seeds"):
+        v = _ints(getattr(args, key), "--" + key.replace("_", "-"))
+        if v is not None:
+            f[key] = v
+    if args.no_king_correction:
+        f["king_correction"] = False
+    if args.slot:
+        sheet["population"] = {**(sheet.get("population") or {}),
+                               **_pairs(args.slot, "--slot")}
+    if args.save:
+        root, name_version = args.save
+        name, sep, version = name_version.partition("@")
+        if not sep or not version.isdigit():
+            raise SpecError(f"--save: expected ROOT NAME@VERSION, got {name_version!r}")
+        sheet["save"] = {"root": root, "name": name, "version": int(version)}
+        if args.description:
+            sheet["save"]["description"] = args.description
+    sheet["simulation"], sheet["fit"] = sim, f
+    log = None if args.quiet else (lambda m: print(m, file=sys.stderr))
+    rec, saved = fit_sheet(sheet, log=log, out=args.output)
+    if not (args.output or sheet.get("out")):
+        print(json.dumps(rec.to_dict(), indent=1))
+    else:
+        print(f"wrote the fit record {args.output or sheet.get('out')}", file=sys.stderr)
+    if saved:
+        print(f"saved the draft profile {saved[0]} and its record {saved[1]}", file=sys.stderr)
+    return 0
+
+
 def _add_profiles_commands(sub) -> None:
     pr = sub.add_parser("profiles", help="the profile registry: list, show, check, catalog")
     ps = pr.add_subparsers(dest="profiles_command", required=True)
@@ -225,6 +343,45 @@ def _add_profiles_commands(sub) -> None:
     ca.set_defaults(func=_profiles_catalog)
     va = ps.add_parser("validate", help="check every document of the registry")
     va.set_defaults(func=_profiles_validate)
+    fi = ps.add_parser("fit", help="refit a simulation profile and write its fit record")
+    fi.add_argument("sheet", help="a fit sheet (JSON or YAML: simulation, population slots, fit, "
+                                  "save, out), or a simulation reference")
+    fi.add_argument("--n-per-generation", type=int, help="population size per generation")
+    fi.add_argument("--n-cohort", type=int, help="size the population from the yield instead")
+    fi.add_argument("--knob", action="append", metavar="K=TARGET", help="an inner knob")
+    fi.add_argument("--secant", action="append", metavar="K=TARGET",
+                    help="a secant knob (an ascertainment field or a post-build population "
+                         "parameter such as later_move.prob)")
+    fi.add_argument("--outer", action="append", metavar="K=[V,...]",
+                    help="a population parameter's grid")
+    fi.add_argument("--outer-target", action="append", metavar="T",
+                    help="a target that chooses among the outer points")
+    fi.add_argument("--targets", action="append", metavar="REF", help="a target set reference "
+                    "(default: the simulation profile's)")
+    fi.add_argument("--bound", action="append", metavar="K=[LO,HI]", help="a knob's bounds")
+    fi.add_argument("--slot", action="append", metavar="NAME=VALUE",
+                    help="a population slot, VALUE as YAML (genome={kind: uniform, n_sites: 100})")
+    fi.add_argument("--seed", type=int, help="the population seed")
+    fi.add_argument("--seeds", help="sampling seeds of the inner fit (1,2,3)")
+    fi.add_argument("--secant-seeds", help="sampling seeds of the secant steps")
+    fi.add_argument("--iters", type=int)
+    fi.add_argument("--rounds", type=int)
+    fi.add_argument("--damp", type=float)
+    fi.add_argument("--nverify", type=int, help="verification cohorts")
+    fi.add_argument("--verify-seed", type=int)
+    fi.add_argument("--classify")
+    fi.add_argument("--classify-verify")
+    fi.add_argument("--no-king-correction", action="store_true")
+    fi.add_argument("-o", "--output", help="write the record here (default: the sheet's out, "
+                                           "else standard output)")
+    fi.add_argument("--save", nargs=2, metavar=("ROOT", "NAME@VERSION"),
+                    help="save the refit as a draft simulation profile under a registry root")
+    fi.add_argument("--description", help="the saved profile's description")
+    fi.add_argument("--quiet", action="store_true", help="no progress on standard error")
+    fi.set_defaults(func=_profiles_fit)
+    for p in (ls, sh, ch, ca, va, fi):
+        p.add_argument("--profiles-root", action="append", metavar="DIR",
+                       help="an extra profile registry root (repeatable)")
 
 
 def _check_sync(args) -> int:
@@ -543,12 +700,16 @@ def build_parser() -> argparse.ArgumentParser:
     c.add_argument("-o", "--output", help="output file (default: standard output)")
     c.add_argument("--canonical", action="store_true",
                    help="write canonical JSON (the form that is hashed) instead of indented JSON")
+    c.add_argument("--profiles-root", action="append", metavar="DIR",
+                   help="an extra profile registry root (repeatable), e.g. a saved refit's")
     c.set_defaults(func=_complete)
     r = sub.add_parser("run", help="run a study and write its artifacts and measurement records")
     r.add_argument("spec", help="study sheet or complete spec (JSON or YAML file, or -)")
     r.add_argument("--out", required=True, help="output directory")
     r.add_argument("--no-population", action="store_true", help="do not save the population")
     r.add_argument("--overwrite", action="store_true", help="replace a non-empty output directory")
+    r.add_argument("--profiles-root", action="append", metavar="DIR",
+                   help="an extra profile registry root (repeatable)")
     r.set_defaults(func=_run)
     _add_profiles_commands(sub)
     ck = sub.add_parser("check", help="assumption and approximation checks (translation, plan)")
@@ -575,7 +736,8 @@ def build_parser() -> argparse.ArgumentParser:
 def main(argv=None) -> int:
     args = build_parser().parse_args(argv)
     try:
-        return args.func(args)
+        with _roots(args):
+            return args.func(args)
     except (SpecError, FileExistsError, FileNotFoundError, PopStatGenError, RuntimeError) as e:
         print(f"error: {e}", file=sys.stderr)
         return 2
