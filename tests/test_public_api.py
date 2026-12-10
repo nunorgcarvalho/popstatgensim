@@ -56,8 +56,9 @@ print(json.dumps({"import": t_import, "all": t_all, "early": loaded_early, "heav
     assert all(r["early"] == [] for r in runs)           # nothing heavy until a name is used
     assert min(r["import"] for r in runs) < 1.0
     # every subpackage and name, numba kernels included, with a warm cache: about half a second
-    # on an idle node; the bound is generous because the test node is shared
-    assert min(r["all"] for r in runs) < 5.0
+    # on an idle node; the bound is generous because the test node is shared and the gate runs
+    # this alongside the other xdist workers (6.5 s seen under that load)
+    assert min(r["all"] for r in runs) < 15.0
 
 
 def test_star_import():
