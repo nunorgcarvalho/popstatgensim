@@ -127,6 +127,9 @@ def split_traits(population: Mapping, *, redraw_traits: bool = False) -> TraitSp
     ``redraw_traits`` the retention of the dense store is not a reason to stay (the study's
     completion resolves it to what the moved traits need)."""
     pop = copy.deepcopy(dict(population))
+    # the profile a population was expanded from is provenance, not the node's identity (nor the
+    # seed's): a population written out by hand with the same content is the same population
+    pop.pop("profile", None)
     arch = dict(pop.get("traits") or {})
     traits = [Trait.from_dict(t) for t in arch.get("traits") or ()]
     names = [t.name for t in traits]
