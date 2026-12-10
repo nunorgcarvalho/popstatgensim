@@ -3,8 +3,8 @@
 How to add a population, ascertainment or simulation profile, or a target set, to
 `popstatgensim.profiles`. The design and its reasons are in
 `docs/architecture/profiles_design.md` (D-0119); this page is the working reference for the code
-that exists (phase P1: the core). The package ships no profiles yet: the UK Biobank-like ones
-come next (P2), the generic ones after (P3).
+that exists (phase P1: the core). The generic profiles ship (section 10); the UK Biobank-like ones
+come with P2.
 
 ## 1. The three kinds, and references
 
@@ -244,7 +244,8 @@ be given instead (`population_seed=`, `sampling_seed=`). The population has
 
 An ascertainment profile drawn from a population it was not fitted on is **transported**: the
 same mechanism and knob values (D-0127). The cohort's build record says `mode: transport` and
-from which population; `mode: fitted` when drawn from its own `fitted_on`. Refitting is the fit
+from which population; `mode: fitted` when drawn from its own `fitted_on`, and `mode:
+unfitted` for a generic profile that has no `fitted_on`. Refitting is the fit
 driver's job (P5) and is saved as a new simulation profile.
 
 A **build record** (`BuildRecord`, schema `psgs.profile_build/1`) holds the profile's label and
@@ -252,3 +253,50 @@ digest, its parts (simulation), status, size (and whether it is inside the valid
 overrides and use parameters, slots given, behavior versions, the transport mode, what the
 population provides, the compatibility report, and notes. A population keeps it in its saved
 state (`pop.save()`); a sampled cohort in its ascertainment record (`SampledCohort.save`).
+
+## 10. The generic profiles (P3)
+
+Population profiles (`profiles/families/generic.py`; fixed: the number of generations; the rest
+is given at use, so `profiles.population("demes", fst=0.05, migration=0.2)` is ordinary use, not a
+modification). All draw birth years during the run, so they provide `birth_years: true` (range
+not stated), `sex` and `pedigree_depth`; slots `genome` (default 2000 sites on two chromosomes of
+one Morgan each; a dict or a `GenomeMap`) and `traits`.
+
+| profile | free parameters | notes |
+|---|---|---|
+| `random_mating@1` | `generations` (5), `offspring_pmf` (Poisson), `keep_genotypes`, `track_origin` | one panmictic population |
+| `demes@1` | the above, `k` (2), `fst` (0.05), `migration` (0) | island model; `n_per_generation` is split evenly |
+| `assortative@1` | the above, `trait` (`y`), `r` (0.3); `generations` 8 | default `traits` slot is one trait `y` |
+
+Ascertainment profiles (`families/uniform.py`, `window.py`, `generations.py`):
+
+| profile | what | requires |
+|---|---|---|
+| `uniform@1` | `n` or `fraction`, `eligible` (filters of `AtRisk`); the null | nothing |
+| `window@1` | the fields of `SamplingDesign`: `birth_window`, `fraction`, `n`, `enrich*`, `year_quantiles` | birth years |
+| `sparse_window@1`, `sparse_all_ages@1`, `dense@1` | the presets of `cohort.sampling.DESIGNS`, as fixed versions of `window` | birth years covering their window |
+| `generations@1` | `fractions`, oldest first, for the last generations | pedigree depth 2 |
+
+`profiles.matched_null(A, sc)` is the matched null (D-0128, the default comparison): a `uniform`
+profile with the eligible set of the design `A` (read from its stages) and the size of the cohort
+`sc` drawn from it (or `n=`/`fraction=`); `profiles.plain_null(n=..., generations=2)` is the plain
+null. Draw the null from the same population as the design it is compared with. Its stage has its own
+name, so its people are not paired with the design's (they are with another null of the same size).
+
+### Falconer's benchmark populations
+
+`fam_impute/bench/vs_popstatgensim.py` keeps `POPS`; each entry is a population profile plus an
+ascertainment profile (genome and trait are slots, built by the caller):
+
+| `POPS` key | population profile | ascertainment profile |
+|---|---|---|
+| `rm` | `random_mating` | `generations(fractions=(0.2, 0.35, 0.6))` |
+| `rm_unl` | `random_mating(track_origin=True, keep_genotypes="all")`, genome `unlinked_sites` | same |
+| `bn005`, `bn05` | `demes(fst=0.005 / 0.05, migration=0)` | same |
+| `mig05` | `demes(fst=0.05, migration=0.2)` | same |
+| `am3`, `am6` | `assortative(r=0.3 / 0.6)` (8 generations) | same |
+| `dense` | `random_mating(offspring_pmf=DISPERSED)` | `generations(fractions=(0.1, 0.5, 1.0))` |
+| `bn05_sparse`, `mig05_sparse` | `demes` as above at 4 times the size | `generations(fractions=(0.03, 0.06, 0.12))` |
+
+Falconer's "20 / 35 / 60%" are exact independent draws per generation, as `generations` does
+(its own random numbers, not falconer's `rng`, so the people differ for the same seed).

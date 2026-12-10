@@ -649,11 +649,12 @@ class AscertainmentProfile(_FamilyProfile):
         pop_rec = getattr(pop, "_initial", {}).get(RECORD_KEY) or {}
         pop_ref = (pop_rec.get("parts") or {}).get("population", {}).get("ref") \
             or pop_rec.get("profile")
-        mode = "fitted" if (self.fitted_on is not None and pop_ref == str(self.fitted_on)) \
-            else "transport"
+        if self.fitted_on is None:
+            mode = "unfitted"       # a generic profile: nothing was fitted, nothing is transported
+        else:
+            mode = "fitted" if pop_ref == str(self.fitted_on) else "transport"
         if mode == "transport":
-            notes.append(f"transported: knob values as fitted on "
-                         f"{self.fitted_on or 'no recorded population'}, drawn from "
+            notes.append(f"transported: knob values as fitted on {self.fitted_on}, drawn from "
                          f"{pop_ref or 'an ad hoc population'}")
         notes += [f"{f.feature}: {f.reason}" for f in report.soft]
         extra = dict(record_extra or {})

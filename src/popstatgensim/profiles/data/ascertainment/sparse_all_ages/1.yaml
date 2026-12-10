@@ -1,0 +1,7 @@
+profile: {kind: ascertainment, name: sparse_all_ages, version: 1, status: released, description: "Everyone aged 18 to 90 in 2015, sampled at 1%"}
+family: window
+behavior: 1
+params: {birth_window: [1925, 1997], fraction: 0.01}
+requires: {birth_years: {covering: [1925, 1997]}}
+provenance: {note: the preset of cohort.sampling.DESIGNS of this name}
+digest: 6fbc983140cbda77541baab6b3e91aabe76dc3c672dd8864782efdc8018d15fa

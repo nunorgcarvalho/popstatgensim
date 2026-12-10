@@ -1,3 +1,5 @@
 # Default version of each profile, by kind: a bare name resolves to it. Only a released
 # version can be a default (profiles.registry().validate() checks).
-defaults: {}
+defaults:
+  population: {random_mating: 1, demes: 1, assortative: 1}
+  ascertainment: {uniform: 1, window: 1, sparse_window: 1, sparse_all_ages: 1, dense: 1, generations: 1}

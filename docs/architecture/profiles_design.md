@@ -1,7 +1,7 @@
 # Simulation profiles: a population profile plus an ascertainment profile
 
-Status: **design; the user's answers are D-0120 and D-0123 to D-0129. P1 (the core) is
-implemented** (`src/popstatgensim/profiles/`; working reference: `docs/profiles/authoring.md`).
+Status: **design; the user's answers are D-0120 and D-0123 to D-0129. P1 (the core) and P3 (the
+generic profiles, authoring.md section 10) are implemented** (`src/popstatgensim/profiles/`; working reference: `docs/profiles/authoring.md`).
 The sketches below keep their first names: read population `uk_like` as `uk_1900_1970` (D-0124),
 ascertainment `ukb` as `ukb_like` (D-0125), and write every reference with its kind
 (`simulation:ukb_like@3`, D-0125). Direction: D-0119

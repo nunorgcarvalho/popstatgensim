@@ -1,0 +1,7 @@
+profile: {kind: ascertainment, name: dense, version: 1, status: released, description: "Everyone aged 18 to 90 in 2015, sampled at 20% (a founder biobank)"}
+family: window
+behavior: 1
+params: {birth_window: [1925, 1997], fraction: 0.2}
+requires: {birth_years: {covering: [1925, 1997]}}
+provenance: {note: the preset of cohort.sampling.DESIGNS of this name}
+digest: 8dbc10c0a8946c1f02bdc22d2dc604822a759951f2b59acc5416a76bdd1fab61
