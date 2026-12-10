@@ -23,7 +23,7 @@ Decisions made where the design is silent:
   dashboard shows it under each value); null entries are left out of such a list. Three more
   labels are written: ``sweep_value`` (the value of the sweep's first parameter, only for sweep
   studies), ``draw`` (``base``, or the level that is redrawn: ``traits``, ``founders``) and
-  ``profile`` (the requirements' profile, so a toy run is not mistaken for a full one).
+  ``scale`` (the requirements' scale, so a toy run is not mistaken for a full one).
   Given the plan, two more carry readable names beside the ids, which stay what a filter such as
   ``label.scenario=rm`` matches: ``scenario_title`` (the scenario's ``title`` in ``scenarios.yaml``)
   and ``sweep_title`` (the ``title`` of the sweep's sensitivity block); each is left out when the
@@ -101,7 +101,7 @@ def plan_titles(plan: Mapping | None) -> tuple[dict[str, str], dict[str, str]]:
     return scen, sweeps
 
 
-def study_labels(study: Mapping, profile: str | None = None,
+def study_labels(study: Mapping, scale: str | None = None,
                  titles: tuple[Mapping, Mapping] | None = None) -> dict[str, Any]:
     """The labels of one requirements study, from its roles (see the module docstring). ``titles``
     is `plan_titles` of the plan."""
@@ -117,8 +117,8 @@ def study_labels(study: Mapping, profile: str | None = None,
     if values is not None:
         labels["sweep_value"] = values
     labels["draw"] = _one_or_list(draws)
-    if profile is not None:
-        labels["profile"] = profile
+    if scale is not None:
+        labels["scale"] = scale
     if titles:
         scen, sweep = titles
         for key, src, names in (("scenario_title", scen, [r["scenario"] for r in roles]),
@@ -132,12 +132,12 @@ def study_labels(study: Mapping, profile: str | None = None,
 def label_rows(requirements: Mapping, plan: Mapping | None = None) -> list[dict]:
     """One ``simmgr.labels/1`` row per study of a requirements file (``psgs.requirements/1``);
     with the compiled ``plan``, the rows also carry the scenario and sweep titles."""
-    profile = requirements.get("profile")
+    scale = requirements.get("scale")
     titles = plan_titles(plan) if plan else None
     rows = []
     for s in requirements.get("studies", []):
         rows.append({"schema": LABELS_SCHEMA, "match": {"spec_digest": s["digest"]},
-                     "labels": study_labels(s, profile, titles)})
+                     "labels": study_labels(s, scale, titles)})
     return rows
 
 
@@ -178,7 +178,7 @@ def _tiles(bundle: Mapping) -> list[dict]:
         {"label": "assumptions needing attention", "value": n(a, "attention"),
          "status": "attention" if n(a, "attention") else "done"},
         {"label": "results", "value": bundle["summary"]["records"]["total"], "status": None},
-        {"label": "profile", "value": ", ".join(bundle["run"]["profiles"]) or "no results yet", "status": None},
+        {"label": "scale", "value": ", ".join(bundle["run"]["scales"]) or "no results yet", "status": None},
     ]
     return [{k: v for k, v in t.items() if v is not None} for t in tiles]
 
@@ -293,9 +293,9 @@ def build_panel(plan: dict, records: list[dict], *, report_href: str | None = No
     if updated_at is None:
         updated_at = _dt.datetime.now(_dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
     plan_digest = bundle["run"]["plan_digest"]
-    profiles = ", ".join(bundle["run"]["profiles"])
+    scales = ", ".join(bundle["run"]["scales"])
     source = (f"popstatgensim check panel, plan {str(plan_digest)[:8]}"
-              + (f", profile {profiles}" if profiles else "") + f", {len(records)} results")
+              + (f", scale {scales}" if scales else "") + f", {len(records)} results")
     tables = [_verdict_table(model), _state_table(bundle)]
     for t in (_attention_table(model, report_href), _need_table(model, report_href)):
         if t is not None:

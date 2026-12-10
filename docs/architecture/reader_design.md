@@ -778,19 +778,19 @@ difference (task I1).
 
 ### 7.6 The verification summary
 
-The top bar's "verification" opens a panel: which run this is (profile, date, document commit,
+The top bar's "verification" opens a panel: which run this is (scale, date, document commit,
 tool versions), counts by state, the items that need attention first (discrepancies, unexpected
 violations, conflicts between design and measurement, errors), then items not yet run, not
 checkable and not placed. Every row scrolls to its item. A link opens the full report.
 
 ### 7.7 Toy runs, pilots and staleness
 
-- **Toy profile.** The translation's README says a toy run is a plumbing test whose verdicts say
+- **Toy scale.** The translation's README says a toy run is a plumbing test whose verdicts say
   nothing about the document. A bundle built from a toy run says so (`run.evidential: false`),
   and the reader then draws every simulation-based state as an outline with the word "toy", puts
   a standing line in the top bar ("toy run: not evidence"), and counts nothing as confirmed.
-  Symbolic, exact and by-construction results do not depend on the profile and are shown
-  normally. The reader built for the user to read should use a full-profile bundle or, until one
+  Symbolic, exact and by-construction results do not depend on the scale and are shown
+  normally. The reader built for the user to read should use a full-scale bundle or, until one
   exists, a bundle with no simulation records at all (decision U5).
 - **Pilot and partial runs.** A bundle may hold records for some checks and not others. The
   bundle lists the checks a complete run would contain (8.2, `expected`), so the reader can say
@@ -811,7 +811,7 @@ checkable and not placed. Every row scrolls to its item. A link opens the full r
 `python -m popstatgensim check report PLAN [RESULTS ...] -o DIR` gains a fourth output,
 `reader.json`, beside `index.html`, `report.md` and `results.json`. It is built from the same
 `Model` as the report, is a pure function of the plan and the records, and is committed with a
-full-profile report under `verification/report/` (D-0037). With no result files it describes a
+full-scale report under `verification/report/` (D-0037). With no result files it describes a
 plan that has not been run.
 
 The reader takes this one file. It never reads `plan.json`, `results.jsonl`, the translation
@@ -823,7 +823,7 @@ YAML or `sync.lock`.
 {
  "schema": "psgs.reader_bundle/1",
  "document":   {"tex", "digest", "commit", "coverage", "sync"},
- "run":        {"profiles": ["full"], "evidential": true, "tools": [...], "plan_digest": "...",
+ "run":        {"scales": ["full"], "evidential": true, "tools": [...], "plan_digest": "...",
                 "record_schemas": [...], "replicates": {...}, "seeds": [...]},
  "conventions": {...}, "tolerance": {...}, "notes": {item id: text},
  "scenarios":  {name: {"kind": "simulation" | "pedigree" | "path_model", "title": "Random mating", "description": "...",
@@ -891,7 +891,7 @@ an assumption it rests on failed), or is `not_applicable`. A record is *current*
 digest equals the item's.
 
 `state` uses only records that are evidence: those of an evidential run, and those with no
-profile (symbolic, exact). When the run is not evidential, `preview_state` is the same rule over
+scale (symbolic, exact). When the run is not evidential, `preview_state` is the same rule over
 all records, for the toy display of 7.7.
 
 For an assumption, `by_scenario` is the report's status per scenario where the item is judged in this
@@ -932,8 +932,8 @@ was silent, each stated in the module's docstring:
   (`position`, `pos`, `start`, `scope_as_of`), so an edit elsewhere does not stale a statement it did
   not touch. `provenance.plan_digest` is written beside `item_digest` so that a record of the same
   plan is known to be current even when it predates item digests.
-- **Evidence.** A record is evidence if the run is evidential (every profile `full`; a run with no
-  profiled record counts as evidential), or it has no profile (symbolic, exact), or its method is
+- **Evidence.** A record is evidence if the run is evidential (every scale `full`; a run with no
+  scaled record counts as evidential), or it has no scale (symbolic, exact), or its method is
   `spec` or `self` (true by construction: a test of the simulator, not of sampling), or its verdict
   is `by_construction`. Everything else in a toy run is only in `preview_state`.
 - **Current and stale.** A record is stale if its `item_digest` differs from the item's; it is then
@@ -959,7 +959,7 @@ was silent, each stated in the module's docstring:
 - **Scenario titles.** `scenarios[].title` is the scenario's optional `title` in `scenarios.yaml`; without one it is derived from the name (separators to spaces, first letter capitalized: `am_from_rm` is "Am from rm"), so a translation that wants a nicer title adds the key.
 - **Scatter axes.** A scatter is titled `predicted` (horizontal, the right side) and `measured` (vertical, the left side), with five tick labels on each axis.
 - **Extras beyond 8.2**: `summary` (counts by state and by verdict), `outside` (records whose subject
-  is not an item), `run.expected_from`, `run.records`, `scenarios[].sizes.profile`, `rollup.checks`
+  is not an item), `run.expected_from`, `run.records`, `scenarios[].sizes.scale`, `rollup.checks`
   (`expected` and `consistent` counts, for "Confirmed in 1 of 3 checks").
 
 ---

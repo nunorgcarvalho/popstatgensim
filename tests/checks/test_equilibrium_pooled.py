@@ -41,7 +41,7 @@ def eq_scenario(replicates=1, start=2):
            "traits": {"traits": [{"name": "y", "components": [
                {"kind": "additive", "var": 0.5}, {"kind": "noise", "var": 0.5}]}]},
            "seed": {"project": 1}, "schedule": [{"generations": len(GENS) - 1}]}
-    return {"kind": "simulation", "profiles": {"toy": {"population": pop}}, "replicates": replicates,
+    return {"kind": "simulation", "scales": {"toy": {"population": pop}}, "replicates": replicates,
             "equilibrium": {"from": start}}
 
 

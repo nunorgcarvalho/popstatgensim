@@ -281,7 +281,7 @@ it adds. The completed seed is `{project, replicate, value}`: `value` is the res
 recomputed from `project` and `replicate` whenever `project` is not null, and taken as given
 when the sheet wrote a plain integer (stored as `{project: null, replicate: null, value: n}`).
 A replicate index set on a seed that was given as a plain integer is an error. Overrides
-(profiles, axes, replicates) are always applied to the base **as written** and the result is
+(scales, axes, replicates) are always applied to the base **as written** and the result is
 completed once; the completion of the base serves only to check that a path exists. Applying
 an override to a completed spec would leave resolved values stale (a causal count resolved
 from a fraction, after the number of sites changed).
@@ -340,7 +340,7 @@ each, on purpose not shared):
 
 ```yaml
 base: <a study spec, partial>
-profiles:                      # named overrides, chosen at run time: toy sizes vs full sizes
+scales:                      # named overrides, chosen at run time: toy sizes vs full sizes
   toy:  {population.founders.n: 2000, population.genome.n_sites: 200}
   full: {population.founders.n: 20000, population.genome.n_sites: 2000}
 axes:                          # each key is a path into the study spec
@@ -652,14 +652,14 @@ report
   simmgr sheet, simmgr runs it on Slurm, `check judge --results <file>` reads the exported
   records. It writes and reads files and does not import simmgr.
 - **Requirements.** `check plan` also writes what it asked for (`schema: psgs.requirements/1`):
-  `{"plan": <digest of the compiled plan>, "profile", "studies": [{"digest", "spec", "roles":
+  `{"plan": <digest of the compiled plan>, "scale", "studies": [{"digest", "spec", "roles":
   [{"scenario", "replicate", "sweep": {"check", "value"} | null}]}]}`. A study is keyed by its
   digest and may serve several roles (a sweep's own value is the base scenario), in which case
   it is run once. The judge maps records back to scenario, replicate and sweep value through
   this file, and reports a check whose measurement is an error as `error` and one whose
   measurement is absent as `not_run`.
-- **Profiles.** Every scenario has a `toy` profile (seconds, for tests and for developing a
-  translation) and a `full` profile (the sizes a report quotes), as `validation/` has today.
+- **Scales.** Every scenario has a `toy` scale (seconds, for tests and for developing a
+  translation) and a `full` scale (the sizes a report quotes), as `validation/` has today.
 
 ### 4.2 Structural checks: predicates over the complete spec
 
@@ -921,12 +921,12 @@ form.
 
 | kind | what it is | shape in the compiled plan |
 |---|---|---|
-| `simulation` | a spec sheet with profiles and a replicate count | `{"kind", "profiles": {"toy": spec, "full": spec}, "replicates": n}` |
+| `simulation` | a spec sheet with scales and a replicate count | `{"kind", "scales": {"toy": spec, "full": spec}, "replicates": n}` |
 | `pedigree` | a hand-built pedigree, evaluated exactly by psgs (the pedigrees of the document's figures; abstract people, no data) | `{"kind", "spec": {...}}` |
 | `path_model` | a path model, evaluated symbolically by pathMgr (section 7) | `{"kind", "spec": {...}}` |
 
-The two exact kinds have no sizes, so they carry one `spec` and neither `profiles` nor
-`replicates`; `Scenario.spec_for(profile)` returns the right spec for any kind. A pedigree spec
+The two exact kinds have no sizes, so they carry one `spec` and neither `scales` nor
+`replicates`; `Scenario.spec_for(scale)` returns the right spec for any kind. A pedigree spec
 is
 
 ```json
@@ -956,13 +956,13 @@ literal indices such as the superscript `(0)`. The engine converts with `g = t +
 keep absolute generations; result tables show `t` and keep the absolute generation in the row.
 A negative `t` is a generation before the origin.
 
-**Equilibrium.** A simulation scenario may carry `equilibrium: {from: t}` (document time; `from` may be `{toy: t1, full: t2}`, one start per profile,
-for a toy profile that runs fewer generations; optionally
+**Equilibrium.** A simulation scenario may carry `equilibrium: {from: t}` (document time; `from` may be `{toy: t1, full: t2}`, one start per scale,
+for a toy scale that runs fewer generations; optionally
 `tolerance: {rel: r}` and/or `{abs: a}`, see below). A symbol written with the document's `(eq)`
 superscript is bound like its `(t)` version with `on: {generation: eq}` (a symbol's own `on`, a
 claim's `on` or an `on_symbol` entry; `eq` takes no offset). The window is `t >= from` up to the last
 generation of the run, in document time (so it moves with `generation_origin`), and holds at least
-two generations in every profile (the compiler refuses a smaller one). A claim that reads a quantity
+two generations in every scale (the compiler refuses a smaller one). A claim that reads a quantity
 at `eq` in a scenario with no `equilibrium` is a compile error.
 
 - **The average.** The engine requests the quantity at the window's generations in one measurement
@@ -1117,7 +1117,7 @@ suspected error in the document is verified one level down before it is reported
 ```json
 {"schema": "psgs.check_result/1",
  "subject": {"type": "claim", "id": "eq:rhog-t"},
- "check": "derived", "method": "simulation", "scenario": "am_from_rm", "profile": "full",
+ "check": "derived", "method": "simulation", "scenario": "am_from_rm", "scale": "full",
  "relation": "=", "min": null,
  "verdict": "holds", "flags": ["nonzero_deviation"], "diagnosis": "confirmed",
  "lhs": 0.2391, "rhs": 0.2402, "deviation": -0.0011, "se": 0.0003, "z": -3.7,
@@ -1388,7 +1388,7 @@ the cited assumption has an end `replaced_by`, and inside a do-not-edit block.
 Every entry has `status: active | todo | skip` (with a `reason`), so coverage is explicit and
 the report can say how much of the document is translated. This is what keeps the translation
 cheap to update when the `.tex` changes: run `make sync`, fix what it lists, run the toy
-profile (seconds), then the full one.
+scale (seconds), then the full one.
 
 ### 5.4 How an equation in psgw notation is evaluated
 
@@ -1563,7 +1563,7 @@ self-contained JSON file (`schema: psgs.plan/1`):
 - for every assumption: its interval of force, its checks, its expectations per scenario, and
   its structural verdict in every scenario (structural checks need no simulation, so they are
   evaluated at compile time);
-- the scenarios: simulation scenarios already completed (section 2.3) for each profile, and the
+- the scenarios: simulation scenarios already completed (section 2.3) for each scale, and the
   specs of the pedigree and path-model scenarios (section 4.5). A path-model scenario written
   in `scenarios.yaml` as a template over a relation (`pedigree: {relation: $R}`) is expanded
   here, one concrete scenario per relation of the claim's `for`, named `<template>@<relation>`,
@@ -1584,11 +1584,11 @@ that need the rest of psgs are **functions passed in** (`complete`: `study.compl
 wires them. Compilation refuses to proceed while the sync report (section 5.3) has an error, and
 the error says which entries. A template that no claim uses is dropped, one that a claim uses
 without naming a relation set in `for` is an error, and a scenario name may not contain `@`.
-A simulation scenario needs both profiles, and may carry `generation_origin: {phase: k}` (the
+A simulation scenario needs both scales, and may carry `generation_origin: {phase: k}` (the
 document's `t = 0` is the generation that first mates under schedule phase `k`) or `{generation:
-g}`, default `{generation: 0}`, written into the compiled scenario. **A profile may change sizes,
+g}`, default `{generation: 0}`, written into the compiled scenario. **A scale may change sizes,
 not structure**: the structural verdict of an assumption in a scenario must be equal in every
-profile, and compilation fails naming the assumption and scenario otherwise. Besides the fields above the plan has, under
+scale, and compilation fails naming the assumption and scenario otherwise. Besides the fields above the plan has, under
 `document`, the `.tex` path, its digest, the commit, the sync counts and the coverage counts
 (how much of the document is translated), and `scenario_templates` (each template with the
 names it expanded to); and, among the items, one `{"kind": "definition", "label", "position",
@@ -1603,7 +1603,7 @@ every kind, with `verdict` one of `holds`, `violated`, `by_construction`, `assum
 only, section 7) and `not_evaluated` (the assumption has no predicate for that kind of
 scenario). A reader that finds no entry treats it as `not_evaluated`. Which predicate applies
 depends on the scenario's kind: a simulation scenario gets `checks.structural` evaluated on each
-profile's complete spec (the verdicts must agree, as stated above); a path-model scenario gets `checks.path_model`, a predicate over its spec
+scale's complete spec (the verdicts must agree, as stated above); a path-model scenario gets `checks.path_model`, a predicate over its spec
 or the string `assumed`; a pedigree scenario has no predicate kind and is always
 `not_evaluated`. An entry with `status: todo` or `skip`, or no predicate of the right kind, is
 `not_evaluated` everywhere; a predicate that cannot be evaluated is a compile error naming the
@@ -1778,7 +1778,7 @@ replicates):
   operators inside them reduce over units as usual. The scenario supplies the draws through its
   replicate counts per level (`replicates: {population: 3, traits: 100}`), which the engine
   turns into studies that differ only in `draws.traits` or `draws.founders` (section 2.3). The
-  counts may differ by profile (`replicates: {toy: {population: 2, traits: 10, founders: 2},
+  counts may differ by scale (`replicates: {toy: {population: 2, traits: 10, founders: 2},
   full: {population: 6, traits: 100, founders: 5}}`). A draw study carries only the requests of
   the claims at its level; draw 0 is the population's own study.
 - **A population-level argument** (`V_A`, itself a variance over individuals): each draw gives
@@ -1922,7 +1922,7 @@ schema: simmgr.sheet/1
 tool: popstatgensim.integration.simmgr:tool
 project_seed: 1
 base: {population: {...}, cohorts: {...}, measurements: [...]}     # a study spec, partial
-profiles: {toy: {...}, full: {...}}
+scales: {toy: {...}, full: {...}}
 sets:
   - name: am_strength
     axes:
@@ -1934,7 +1934,7 @@ sets:
         replicates: {population: 20, cohort: 3}
 ```
 
-- Expansion is generic: apply the profile, walk the sets (a nested set inherits and
+- Expansion is generic: apply the scale, walk the sets (a nested set inherits and
   overrides), take products and zips of axes, apply replicates. A replicate count is given per
   kind and goes where the kind's `replicate_path` says: one path per kind (for psgs,
   `population.seed.replicate`, `draws.traits`, `draws.cohort`; section 2.3). Overrides are
@@ -2150,13 +2150,13 @@ plan and result records from any tool and writes `index.html` (one self-containe
 `docs/schemas/psgs.reader_bundle.1.schema.json`). For
 the psgw document the page and `results.json` are committed beside the translation (D-0037),
 with a provenance block: the commits of popstatgensim and pathMgr, the digest of the compiled
-plan, the profile and the seeds.
+plan, the scale and the seeds.
 
 - **Document order.** Items appear in the order of the `.tex`, under its section headings.
   Nothing in the report is written by hand: every sentence comes from a record, plus the
   `note:` fields of the translation.
 - **Top of the report.** What was checked (the `.tex` digest and commit, tool versions,
-  profile, replicate counts); coverage (boxes and labeled results translated, to do, skipped,
+  scale, replicate counts); coverage (boxes and labeled results translated, to do, skipped,
   with reasons); counts by verdict and method; then, listed by name: every `discrepancy`, every
   unexpected violation, every `inconclusive` result with the replicates it would need, and the
   conventions in use with the decisions still open.
@@ -2269,7 +2269,7 @@ document may be amended after the slice, through the coordinator, before wave 3 
 | Q6 | psgs | Q1 | Estimators and records in the quantity registry (`cost="heavy"`, named `records`), measurement rows from `EstimateResult` | Sonnet | GREML and Haseman-Elston on one cohort share one GRM record; rows carry truth beside estimate |
 | C4 | psgs | C1, C2, C3, P1 | `texdoc.py` and `compile.py`: anchors, document order, the sync report, the compiled plan (scenarios completed, structural predicates evaluated) | Sonnet | run on a copy of the real `.tex` with a fixture translation: all 34 boxes found, order matches the inventory, each of the seven sync findings is triggered by a test |
 | C5 | psgs | C1, C2, C3, P1, Q1 | `engine.py`, `judge.py`, `executors.py` (local): requirements, one study per scenario, three-zone verdicts, aggregation modes, conditional claims, sweeps with tripping points, diagnosis, the `check` commands | Opus | the vertical slice runs; every judge rule has a test that flips its verdict with a wrong right side (D-0022) |
-| S2 | simmgr | S1 | Sheets: profiles, nested sets, product and zip axes, replicates per kind, expansion through `complete` and `plan`, the stored expansion | Sonnet | a sheet with two nested sets expands to the expected studies and shared nodes; an unknown path is an error |
+| S2 | simmgr | S1 | Sheets: scales, nested sets, product and zip axes, replicates per kind, expansion through `complete` and `plan`, the stored expansion | Sonnet | a sheet with two nested sets expands to the expected studies and shared nodes; an unknown path is an error |
 | S3 | simmgr | S1 | Artifact store for any kind (completion marker, claim), `run-node`, the group runner with a cache of loaded parents, events | Sonnet | the two-stage tests' semantics carried over; a second run of a complete node is skipped; a claimed node is not run twice |
 | M2 | pathMgr | M1 | Builder from a path-model spec (families, `stage`, pedigree by relation or figure), relation names shared with psgs | Opus | every relation name psgs registers that pathMgr supports builds; `am_first_generation` reproduces `Cov[g_o, g_m]` of R63 |
 
@@ -2284,8 +2284,8 @@ document may be amended after the slice, through the coordinator, before wave 3 
 | S6 | simmgr | S2 | `export-results`, hierarchy-aware selection, `diff-sheet`, `gc` | Sonnet | exported rows carry collection path, axes, replicates and node ids |
 | M3 | pathMgr | M2 | Statement evaluators and the `check` command: identity by simplification, numeric path for `≈`, `not_applicable` reasons, decomposition attached | Sonnet | fixture claims give `holds`, `violated` with a difference, and `not_applicable` as designed |
 | W1 | psgw | C4 | `document.yaml`, `symbols.yaml` (the 119 symbols of the inventory's Part 1, with the clashes resolved), `scenarios.yaml` | Opus | `check sync` reports no missing symbol for a fixture of 20 results taken from the inventory; every `psgs` binding resolves |
-| W2 | psgw | W1, C3, C5, Q2-Q5 | `assumptions.yaml`: 34 boxes and 13 implicit assumptions with their checks | Opus | `check compile` succeeds; the in-force timeline equals the inventory's; toy profile runs |
-| W3 | psgw | W1, C2, C5, Q2-Q5 | `claims.yaml`: the 64 results and the 41 definitions | Opus | `check sync --strict` passes; toy profile runs for every active claim |
+| W2 | psgw | W1, C3, C5, Q2-Q5 | `assumptions.yaml`: 34 boxes and 13 implicit assumptions with their checks | Opus | `check compile` succeeds; the in-force timeline equals the inventory's; toy scale runs |
+| W3 | psgw | W1, C2, C5, Q2-Q5 | `claims.yaml`: the 64 results and the 41 definitions | Opus | `check sync --strict` passes; toy scale runs for every active claim |
 
 ### Wave 4
 
@@ -2311,7 +2311,7 @@ asserts into claims.
 | U2 (reports) | The generated report (HTML page and `results.json`) is committed beside the translation with a provenance block, because fixed seeds make it reproducible | D-0037 | sections 5.1, 8 |
 | U3, V14 | Default tolerances: exact claims 2% of the predicted value; quantities predicted to be zero 0.01 absolute; approximations 5%; decisions at 3 standard errors; any entry may override | D-0032 | sections 4.3, 5.6 (`zero` applies as it stands only to quantities without units; others name a scale) |
 | U4 | The v1-era `simulation/` folder may be deleted once superseded | D-0039 | task W5 |
-| U5 | Sizes and replicate counts of full runs and sweeps are the coordinator's call, starting from those of `docs/validation_report.md` | D-0040 | scenario profiles |
+| U5 | Sizes and replicate counts of full runs and sweeps are the coordinator's call, starting from those of `docs/validation_report.md` | D-0040 | scenario scales |
 | V4 | `Random-mating` covers pairing only females with males; the report notes it | D-0035 | the predicate `mating.is_random` |
 | V10, C1 | `Unrelated-mates` and `Max-MRCAs` apply to the whole document. `Random-mates-unrelated` only shows that random mating is (approximately) sufficient for `Unrelated-mates`; under assortative mating `Unrelated-mates` still holds and that approximation is not relevant | D-0033 | `well_behaved_scope: document`; a `justifies` chain (`Large-Ne` and `Random-mating` justify `Random-mates-unrelated`, which supports `Unrelated-mates`), with no conflict flagged; `Unrelated-mates` keeps its own derived check |
 | V11, C2 | "Breaks" is a revocation at the sentence that says so, and only for the relations the text names. Boxes whose related text says "no assortative mating" are revoked with `Random-mating` until section 3 of the document is written out; those entries are provisional | D-0034 | `breaks: revokes`; `partial_ends` with `pairs`; `provisional`; sections 4.5, 5.5, 5.7 |

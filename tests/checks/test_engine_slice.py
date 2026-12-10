@@ -36,7 +36,7 @@ def FIXTURE(request, tmp_path_factory):
 @pytest.fixture(scope="module")
 def slice_run(FIXTURE, tmp_path_factory):
     out = tmp_path_factory.mktemp("slice")
-    code = cli.main(["check", "run", str(FIXTURE), "--profile", "toy", "--out", str(out / "run")])
+    code = cli.main(["check", "run", str(FIXTURE), "--scale", "toy", "--out", str(out / "run")])
     results = [json.loads(x) for x in (out / "run" / "results.jsonl").read_text().splitlines()]
     return out, code, results
 
@@ -80,7 +80,7 @@ def test_claim_rhog(slice_run):
     assert len(r["band"]) == 3 and r["tolerance"] == {"rel": 0.02}
     assert all(row["nominal"] == {"rho_y": 0.5} for row in r["table"])   # bound to psgs and spec
     assert r["rests_on"] == {"Primary-AM": "holds"}
-    # the toy profile runs 8 replicates (design 4.3: with 3 the Student quantile is 19 and nothing
+    # the toy scale runs 8 replicates (design 4.3: with 3 the Student quantile is 19 and nothing
     # short of an enormous deviation is conclusive); the interval is d +- q s with q on 7 df at
     # the Bonferroni-adjusted confidence (3 labels), the adjustment first and the quantile after
     assert r["replicates"] == 8 and r["figure"]["kind"] == "series"
@@ -144,8 +144,8 @@ def test_check_plan_lists_the_studies(FIXTURE, tmp_path):
     out = tmp_path / "req.json"
     assert cli.main(["check", "plan", str(FIXTURE), "-o", str(out)]) == 0
     req = json.loads(out.read_text())
-    studies, profile = E.requirements_from_dict(req)
-    assert profile == "toy" and req["plan"] == E.Engine(json.loads(FIXTURE.read_text())).plan_digest
+    studies, scale = E.requirements_from_dict(req)
+    assert scale == "toy" and req["plan"] == E.Engine(json.loads(FIXTURE.read_text())).plan_digest
     assert all(len(s.digest) == 64 for s in studies)           # the full sha256 of the complete spec
     roles = [r for s in studies for r in s.roles]
     main = [r for r in roles if r.sweep is None]
@@ -229,7 +229,7 @@ def test_engine_lowered_lists_the_requests_of_a_claim():
 
 
 def test_check_plan_show_requests(capsys):
-    assert cli.main(["check", "plan", str(HAND), "--profile", "toy", "--show-requests"]) == 0
+    assert cli.main(["check", "plan", str(HAND), "--scale", "toy", "--show-requests"]) == 0
     out = capsys.readouterr().out
     assert "eq:rhog-t [am_from_rm" in out and "corr(g[i], g[j]; pairs=mates)" in out
     assert cli.main(["check", "plan", str(HAND), "--show-requests", "eq:rhog-t"]) == 0

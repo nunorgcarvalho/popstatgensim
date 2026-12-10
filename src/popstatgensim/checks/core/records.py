@@ -223,7 +223,7 @@ class CheckResult:
     method: Method
     verdict: Verdict
     scenario: str | None = None
-    profile: str | None = None
+    scale: str | None = None
     relation: str | None = None                 # the relation judged: =, ≈, !=, <, > (derived checks)
     min: float | None = None                    # the margin of a sign or inequality claim
     flags: list[str] = field(default_factory=list)

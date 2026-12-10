@@ -34,8 +34,8 @@ def role(scenario, replicate=0, sweep=None, draws=None):
     return d
 
 
-def requirements(*studies, profile="full"):
-    return {"schema": "psgs.requirements/1", "plan": "p" * 64, "profile": profile, "studies": list(studies)}
+def requirements(*studies, scale="full"):
+    return {"schema": "psgs.requirements/1", "plan": "p" * 64, "scale": scale, "studies": list(studies)}
 
 
 def rec(sid, kind="claim", check="derived", method="simulation", verdict="holds", scenario="rm", **kw):
@@ -53,9 +53,9 @@ def test_a_study_gets_its_scenario_replicate_and_sweep_from_its_role():
         study("d" * 64, role("rm", 0, draws={"founders": 2})))
     rows = label_rows(req)
     assert [r["match"] for r in rows] == [{"spec_digest": x * 64} for x in "abcd"]
-    assert rows[0]["labels"] == {"scenario": "rm", "replicate": 3, "sweep": None, "draw": "base", "profile": "full"}
+    assert rows[0]["labels"] == {"scenario": "rm", "replicate": 3, "sweep": None, "draw": "base", "scale": "full"}
     assert rows[1]["labels"] == {"scenario": "rm", "replicate": 0, "sweep": "Large-Ne.sensitivity",
-                                 "sweep_value": 25, "draw": "base", "profile": "full"}
+                                 "sweep_value": 25, "draw": "base", "scale": "full"}
     assert rows[2]["labels"]["draw"] == "traits" and rows[3]["labels"]["draw"] == "founders"
 
 
@@ -67,7 +67,7 @@ def test_a_study_serving_several_roles_gets_a_list_where_they_differ():
     assert lab["replicate"] == [0, 1]
     assert lab["sweep"] == "Large-Ne.sensitivity"             # the role without a sweep adds no value
     assert lab["sweep_value"] == "[1, 2]"                     # a structured value is text, not a list of values
-    assert lab["profile"] == "toy"
+    assert lab["scale"] == "toy"
 
 
 def test_every_row_validates_and_matches_by_exactly_one_key():
@@ -121,7 +121,7 @@ def plan():
 @pytest.fixture(scope="module")
 def toy_results(tmp_path_factory):
     out = tmp_path_factory.mktemp("panel_slice")
-    assert cli.main(["check", "run", str(HAND), "--profile", "toy", "--out", str(out)]) == 0
+    assert cli.main(["check", "run", str(HAND), "--scale", "toy", "--out", str(out)]) == 0
     return out / "results.jsonl"
 
 
@@ -135,7 +135,7 @@ def test_a_plan_not_yet_run_has_a_valid_panel_with_every_claim_not_run(plan):
     tiles = {t["label"]: t for t in panel["tiles"]}
     assert tiles["claims confirmed"]["value"] == 0 and tiles["results"]["value"] == 0
     assert tiles["claims not run"]["value"] >= 1
-    assert tiles["profile"]["value"] == "no results yet"
+    assert tiles["scale"]["value"] == "no results yet"
     assert panel["links"] == []                               # no report given, no links
     assert [t["title"] for t in panel["tables"]] == ["Results by scenario", "Items by state"]
 
@@ -151,7 +151,7 @@ def test_a_toy_run_gives_a_valid_panel_with_the_counts_of_its_records(plan, toy_
     assert total == len(records) == {t["label"]: t for t in panel["tiles"]}["results"]["value"]
     for row in by_scenario["rows"]:                            # the verdict columns add up to the row total
         assert sum(row[1:-1]) == row[-1]
-    assert {t["label"]: t for t in panel["tiles"]}["profile"]["value"] == "toy"
+    assert {t["label"]: t for t in panel["tiles"]}["scale"]["value"] == "toy"
     assert panel["links"] == [
         {"label": "Verification report", "href": "/some/where/report/index.html"},
         {"label": "Reader bundle (reader.json)", "href": "/some/where/report/reader.json"},

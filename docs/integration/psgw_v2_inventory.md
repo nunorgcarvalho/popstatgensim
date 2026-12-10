@@ -1718,7 +1718,7 @@ No new row has a simulation check in psgw.
 | V19 (4bfcd8a) | `\toself{I haven't fully revised the next two sections}` (L1789): how should findings in Compounding and Equilibrium be reported? | E7, C8 | Mark those entries `provisional: "unrevised (L1789)"`, and report C8 as a finding for the user's revision, not as a verified error of a finished section |
 | V20 (4bfcd8a) | `=` against `≈` in displays derived from A40 or A41 (C10) | R93-R95, R97, R98 | Treat them as `≈` (5%, with A41's `error_scale`), and say so in each entry's note |
 | V21 (4bfcd8a) | "$M_e \gg 1$" and "$1 - \rhogeq$ is not close to zero" have no thresholds | A38, A39 | As for Large-Ne (V7): sensitivity sweeps, over the number of causal sites for A38 and over `r` for A39, with A40 and A41 as targets |
-| V22 (4bfcd8a) | When is a simulated population at equilibrium (A37)? | A37, R85-R98 | A window from `t = 12` (theory: `V_A` within 0.4%). The full `am_from_rm` profile then needs about 16-20 assortative generations; it has 10 today |
+| V22 (4bfcd8a) | When is a simulated population at equilibrium (A37)? | A37, R85-R98 | A window from `t = 12` (theory: `V_A` within 0.4%). The full `am_from_rm` scale then needs about 16-20 assortative generations; it has 10 today |
 | V23 (4bfcd8a) | `tab:am-recursion`'s "$t \leq 0$" column: `\gamma` and `D` take those values at every `t \leq 0`, but the `\rhogt` cell (`\rho_y\hsqo`) holds at `t = 0` only (`\rho_g^{(t)} = 0` for `t < 0`). The segregation-variance row is labeled `x^{\perp(u)\;(t+1)}` while the caption says each column gives "that generation's own value" | R84 | Read column `t` of that row as the residual of generation `t+1` in terms of generation-`t` quantities, and the `\rhogt` cell of the first column as `t = 0` |
 | Q3 (4bfcd8a) | "the error in this discarded term is guaranteed to be smaller than the error in the term we are approximating" (L2073): not shown | R91, A40 | Numerically consistent (the `eq:VA-eq-correction` residual is 1.4e-5 against `eq:VA-eq`'s 2.7e-3), but not a proof. Ask whether the user wants it checked or reworded |
 | Q4 (4bfcd8a) | The caption of `tab:am-recursion` says "only $\gamma$ is a recursion the others do not feed: the two disequilibrium coefficients are read off it", and also "The three recursions therefore reach back to $t-1$". `D^{(t)}_{kl}` follows its own recursion (`eq:D-gametic-recursion`) | R84 | `D^{(t)}_{kl}` is read off the history of `\gamma` (`\sum_{s<t}2^{-(t-s)}D^{(s)}_{k/l}`), so the sentence is loose rather than wrong; wording only |
@@ -1969,8 +1969,8 @@ covers it; listing it states that it is a definition.
 1. `am_from_rm`:
    - Under V16 option a, drop the random-mating phase and set `generation_origin: {generation:
      0}`. Under option b, keep the phase.
-   - Lengthen the full profile's assortative phase to 20 generations and add `equilibrium:
-     {from: 12}` (V22). The toy profile needs at least 6 generations to exercise the window.
+   - Lengthen the full scale's assortative phase to 20 generations and add `equilibrium:
+     {from: 12}` (V22). The toy scale needs at least 6 generations to exercise the window.
 2. A sensitivity scenario `am_few_sites` (few causal sites, small `M_e`), as a violation study
    for Uniform-inflation and VA-inflation. It can instead be the `n_sites` sweep of Large-Me.
 3. Header comment: update the "Not here yet" list (equilibrium window, the `M_e` sweep), and point

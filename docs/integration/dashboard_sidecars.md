@@ -12,7 +12,7 @@ files, and the schema copies in `docs/schemas/` (`simmgr.labels.1.schema.json`,
 ## Labels (`simmgr.labels/1`)
 
 ```
-python -m popstatgensim check plan plan.json --profile full -o requirements.json --labels labels.jsonl
+python -m popstatgensim check plan plan.json --scale full -o requirements.json --labels labels.jsonl
 python -m popstatgensim check labels requirements.json -o labels.jsonl      # from a requirements file already written
 ```
 
@@ -26,7 +26,7 @@ the digest simmgr stores for its spec (checked on the pilot: all 126 digests are
 | `sweep` | the sensitivity check's name, null for a study that is not a sweep value |
 | `sweep_value` | the sweep's first parameter value (only for sweep studies) |
 | `draw` | `base`, or the level that is redrawn (`traits`, `founders`) |
-| `profile` | the requirements' profile (`toy`, `full`), so a toy run is not mistaken for a full one |
+| `scale` | the requirements' scale (`toy`, `full`), so a toy run is not mistaken for a full one |
 | `scenario_title` | the scenario's `title:` in `scenarios.yaml` (only with the plan, and only where it has one) |
 | `sweep_title` | the `title:` of the sweep's `sensitivity` block (same conditions) |
 
@@ -51,7 +51,7 @@ files it describes a plan that has not been run. The same plan, records and `--u
 same bytes.
 
 - **Tiles**: claims confirmed, partly confirmed, inconclusive, not run; discrepancies; claims with
-  errors; assumptions needing attention; results; profile. `status` is `done`, `pending` or
+  errors; assumptions needing attention; results; scale. `status` is `done`, `pending` or
   `attention` where it means something, and absent where it does not.
 - **Tables**: results by scenario (verdict counts; a scenario with a result that needs attention is
   marked); items by state; needs attention (discrepancies, unexpected violations, structure and

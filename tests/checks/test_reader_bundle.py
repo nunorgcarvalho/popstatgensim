@@ -30,14 +30,14 @@ SCHEMA = json.loads((Path(__file__).parents[2] / "docs" / "schemas" / "psgs.read
 
 @pytest.fixture(scope="module")
 def slice_run(tmp_path_factory):
-    """The slice compiled and run at the toy profile, and its report with the bundle."""
+    """The slice compiled and run at the toy scale, and its report with the bundle."""
     pytest.importorskip("yaml")
     from popstatgensim.checks.translation import compile_directory
 
     out = tmp_path_factory.mktemp("bundle_slice")
     plan = compile_directory(FIXTURES / "slice" / "translation", None, "test")
     (out / "plan.json").write_text(json.dumps(plan))
-    cli.main(["check", "run", str(out / "plan.json"), "--profile", "toy", "--out", str(out / "run")])
+    cli.main(["check", "run", str(out / "plan.json"), "--scale", "toy", "--out", str(out / "run")])
     results = out / "run" / "results.jsonl"
     code = cli.main(["check", "report", str(out / "plan.json"), str(results), "-o", str(out / "report")])
     assert code == 0
@@ -180,25 +180,25 @@ def test_design_only_keeps_the_design_verdicts_of_unjudged_scenarios_apart():
 # -- toy runs: nothing simulated counts as evidence (7.7) --------------------------------------
 
 def test_a_toy_simulation_does_not_count_but_previews():
-    toy = rec("X", profile="toy")
+    toy = rec("X", scale="toy")
     r = roll(item(), [toy], [exp()], evidential=False)
     assert r["state"] == "not_run" and r["preview_state"] == "confirmed" and r["counts"] == {}
-    full = roll(item(), [rec("X", profile="full")], [exp()], evidential=True)
+    full = roll(item(), [rec("X", scale="full")], [exp()], evidential=True)
     assert full["state"] == "confirmed" and full["preview_state"] is None
 
 
 def test_symbolic_exact_self_and_structural_results_count_in_a_toy_run():
     for r in (rec("X", method="symbolic", scenario="pm"), rec("X", method="pedigree", scenario="ped"),
-              rec("X", method="self", profile="toy"), rec("X", verdict="by_construction", profile="toy")):
+              rec("X", method="self", scale="toy"), rec("X", verdict="by_construction", scale="toy")):
         out = roll(item(), [r], [exp(r["scenario"], r["method"])], evidential=False)
         assert out["state"] == "confirmed", r
-    a = roll(item("assumption"), [rec("X", "assumption", "structural", "spec", profile="toy")],
+    a = roll(item("assumption"), [rec("X", "assumption", "structural", "spec", scale="toy")],
              [exp(method="spec", check="structural")], evidential=False)
     assert a["state"] == "as_expected"
 
 
 def test_a_toy_discrepancy_is_only_a_preview():
-    r = roll(item(), [rec("X", verdict="violated", diagnosis="discrepancy", profile="toy")], [exp()], evidential=False)
+    r = roll(item(), [rec("X", verdict="violated", diagnosis="discrepancy", scale="toy")], [exp()], evidential=False)
     assert r["state"] == "not_run" and r["preview_state"] == "discrepancy"
 
 
@@ -288,7 +288,7 @@ def test_a_stored_toy_run_gives_a_valid_bundle_and_identical_bytes_when_built_tw
     assert (out / "report" / "reader.json").read_bytes() == one
     bundle = json.loads(one)
     assert validate(bundle, SCHEMA) == []
-    assert bundle["run"]["profiles"] == ["toy"] and bundle["run"]["evidential"] is False
+    assert bundle["run"]["scales"] == ["toy"] and bundle["run"]["evidential"] is False
     assert bundle["run"]["plan_digest"] == plan_digest(plan) and bundle["run"]["expected_from"] == "engine"
     assert bundle["document"]["digest"] == plan["document"]["digest"]
     assert [i["label"] for i in bundle["items"]] == [it["label"] for it in plan["items"]]
@@ -368,7 +368,7 @@ def test_a_bundle_from_a_plan_alone_has_every_active_item_not_run(slice_run):
     mixed = mixed_plan(plan)
     bundle = bundle_of(mixed, [])
     assert validate(bundle, SCHEMA) == []
-    assert bundle["run"]["records"] == 0 and bundle["run"]["profiles"] == [] and bundle["run"]["evidential"] is True
+    assert bundle["run"]["records"] == 0 and bundle["run"]["scales"] == [] and bundle["run"]["evidential"] is True
     by_label = {i["label"]: i for i in bundle["items"]}
     for i in bundle["items"]:
         r = i["rollup"]
@@ -396,10 +396,10 @@ def test_an_empty_record_set_on_the_slice_plan(slice_run):
 def test_a_full_run_confirms_and_a_changed_statement_makes_records_stale(slice_run):
     out, plan, results = slice_run
     recs = records_of(results)
-    for r in recs:                      # a full-profile run: every simulation result is evidence
-        r["profile"] = "full" if r.get("profile") else r.get("profile")
+    for r in recs:                      # a full-scale run: every simulation result is evidence
+        r["scale"] = "full" if r.get("scale") else r.get("scale")
     bundle = bundle_of(plan, recs)
-    assert bundle["run"]["profiles"] == ["full"] and bundle["run"]["evidential"] is True
+    assert bundle["run"]["scales"] == ["full"] and bundle["run"]["evidential"] is True
     claim = next(i for i in bundle["items"] if i["label"] == "eq:rhog-t")
     assert claim["rollup"]["preview_state"] is None and claim["rollup"]["state"] != "not_run"
     # edit the statement: the plan's item changes, the stored records now judged the old item
@@ -417,7 +417,7 @@ def test_a_hand_made_plan_the_engine_cannot_read_still_gets_a_bundle(slice_run):
     out, plan, results = slice_run
     hand = copy.deepcopy(plan)
     for sc in hand["scenarios"].values():
-        sc["profiles"] = {}                 # the engine cannot complete a scenario with no profile
+        sc["scales"] = {}                 # the engine cannot complete a scenario with no scale
     bundle = bundle_of(hand, [])
     assert bundle["run"]["expected_from"] == "plan"
     assert validate(bundle, SCHEMA) == []

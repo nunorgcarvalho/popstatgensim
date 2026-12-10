@@ -32,7 +32,7 @@ def sheet(n=100, assort=None):
 
 
 def scenario(n=100, replicates=6, assort=None):
-    return {"kind": "simulation", "profiles": {"toy": sheet(n, assort)}, "replicates": replicates}
+    return {"kind": "simulation", "scales": {"toy": sheet(n, assort)}, "replicates": replicates}
 
 
 def assumption(label, pos, checks=None, expect=None, **kw):
@@ -172,8 +172,8 @@ def am_world(bias=0.0, noise=0.001):
 RHOG_RHS = op("mul", sym("rho_y"), op("div", sym("V_A"), sym("V_Y")))
 
 
-def run(p, fn, profile="toy"):
-    eng = E.Engine(p, profile)
+def run(p, fn, scale="toy"):
+    eng = E.Engine(p, scale)
     fake = Fake(fn)
     return eng, eng.run(fake), fake
 

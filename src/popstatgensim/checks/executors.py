@@ -341,7 +341,7 @@ class SimmgrExecutor:
             del st["_spec"]
         plan = (requirements.get("plan") or "")[:12]
         return {"schema": "simmgr.sheet/1", "tool": "popstatgensim.integration.simmgr:tool",
-                "name": name or f"psgs-check-{plan or 'plan'}-{requirements.get('profile', 'toy')}",
+                "name": name or f"psgs-check-{plan or 'plan'}-{requirements.get('scale', 'toy')}",
                 "description": "popstatgensim check studies, one set per study digest",
                 "base": base, "sets": sets}
 

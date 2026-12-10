@@ -12,10 +12,10 @@ are *current* (judged the item as it is now). The reader only draws them.
 
 Decisions made where the design is silent:
 
-* A record is *evidence* when the run is evidential, or when it carries no profile (symbolic and
+* A record is *evidence* when the run is evidential, or when it carries no scale (symbolic and
   exact results), or is a structural (``spec``) or ``self`` result (true by construction: a test
-  of the simulator, whose truth does not depend on the profile), or is ``by_construction``. A run is
-  evidential when every profile in its records is ``full``; a run without profiled records is
+  of the simulator, whose truth does not depend on the scale), or is ``by_construction``. A run is
+  evidential when every scale in its records is ``full``; a run without scaled records is
   evidential (nothing in it is a toy).
 * A record is *current* when its ``provenance.item_digest`` equals the item's ``digest``. A record
   without the field is counted as current and makes the item's ``stale`` ``"unknown"``, unless its
@@ -43,7 +43,7 @@ from .figures import MAX_POINTS, figure_svg, fitted_slope, thin
 from .model import Model, rank, status_of
 
 BUNDLE_SCHEMA = "psgs.reader_bundle/1"
-EVIDENTIAL_PROFILES = frozenset({"full"})
+EVIDENTIAL_SCALES = frozenset({"full"})
 TABLE_ROWS = 60                  # rows kept of a record's table (``rows_total`` says how many there were)
 RAN = frozenset({"holds", "by_construction", "violated", "inconclusive", "error"})
 MEASURED = frozenset({"derived", "sensitivity"})
@@ -102,11 +102,11 @@ def currency(rec: dict, digest: str, plan_digest: str) -> str:
 
 # -- the checks a complete run contains ---------------------------------------------------------
 
-def _run_profile(model: Model) -> str:
-    profiles = [p for p in model.provenance()["profiles"]]
+def _run_scale(model: Model) -> str:
+    scales = [p for p in model.provenance()["scales"]]
     avail = {p for sc in (model.plan.get("scenarios") or {}).values()
-             for p in ((sc.get("profiles") or {}) if isinstance(sc, dict) else {})}
-    for p in ("toy", *profiles):
+             for p in ((sc.get("scales") or {}) if isinstance(sc, dict) else {})}
+    for p in ("toy", *scales):
         if p in avail or not avail:
             return p
     return sorted(avail)[0] if avail else "toy"
@@ -145,7 +145,7 @@ def expected_checks(model: Model) -> tuple[dict[tuple[str, str], list[dict]], st
     try:
         from ..engine import Engine
 
-        engine = Engine(plan, _run_profile(model))
+        engine = Engine(plan, _run_scale(model))
     except Exception:  # noqa: BLE001 - a plan the engine cannot read still gets a bundle
         engine = None
     for it in model.items:
@@ -192,7 +192,7 @@ def _matches(e: dict, r: dict) -> bool:
 # -- the summary state --------------------------------------------------------------------------
 
 def _evidence(rec: dict, evidential: bool) -> bool:
-    return (evidential or rec.get("profile") is None or rec.get("method") in ("spec", "self")
+    return (evidential or rec.get("scale") is None or rec.get("method") in ("spec", "self")
             or rec.get("verdict") == "by_construction")
 
 
@@ -397,11 +397,11 @@ def scenario_title(name: str, sc: dict) -> str:
     return s[:1].upper() + s[1:]
 
 
-def build_scenarios(model: Model, profile: str | None) -> dict[str, dict]:
+def build_scenarios(model: Model, scale: str | None) -> dict[str, dict]:
     sizes = {}
     for row in model.scenario_sizes():
-        if row.get("profile") is not None:
-            sizes.setdefault(row["scenario"], {})[row["profile"]] = row
+        if row.get("scale") is not None:
+            sizes.setdefault(row["scenario"], {})[row["scale"]] = row
     out = {}
     for name in model.scenario_order:
         sc = (model.plan.get("scenarios") or {})[name]
@@ -409,9 +409,9 @@ def build_scenarios(model: Model, profile: str | None) -> dict[str, dict]:
         s = None
         if kind == "simulation":
             by = sizes.get(name) or {}
-            row = by.get(profile) or by.get("full") or (by[sorted(by)[0]] if by else None)
+            row = by.get(scale) or by.get("full") or (by[sorted(by)[0]] if by else None)
             if row is not None:
-                s = {"profile": row["profile"], "individuals": row.get("individuals"), "sites": row.get("sites"),
+                s = {"scale": row["scale"], "individuals": row.get("individuals"), "sites": row.get("sites"),
                      "generations": row.get("generations"), "replicates": row.get("replicates")}
         out[name] = {"kind": kind, "title": scenario_title(name, sc), "description": sc.get("description"), "sizes": s,
                      "digest": sha256(canonical(sc)), "diagram": sc.get("diagram")}
@@ -433,8 +433,8 @@ def build_bundle(model: Model) -> dict[str, Any]:
     """The bundle as plain data."""
     prov = model.provenance()
     plan_dig = prov["plan_digest"]
-    profiles = prov["profiles"]
-    evidential = all(p in EVIDENTIAL_PROFILES for p in profiles)
+    scales = prov["scales"]
+    evidential = all(p in EVIDENTIAL_SCALES for p in scales)
     expected, source = expected_checks(model)
     items = build_items(model, expected, evidential, plan_dig)
     states: dict[str, int] = {}
@@ -449,12 +449,12 @@ def build_bundle(model: Model) -> dict[str, Any]:
         "schema": BUNDLE_SCHEMA,
         "document": {"tex": doc.get("tex"), "digest": doc.get("digest"), "commit": doc.get("commit"),
                      "coverage": doc.get("coverage") or {}, "sync": doc.get("sync") or {}},
-        "run": {"profiles": profiles, "evidential": evidential, "tools": prov["tools"],
+        "run": {"scales": scales, "evidential": evidential, "tools": prov["tools"],
                 "plan_digest": plan_dig, "record_schemas": prov["record_schemas"],
                 "replicates": prov["replicates"], "seeds": prov["seeds"], "expected_from": source,
                 "records": len(model.records)},
         "conventions": conv["conventions"], "tolerance": conv["tolerance"], "notes": conv["notes"],
-        "scenarios": build_scenarios(model, profiles[0] if len(profiles) == 1 else None),
+        "scenarios": build_scenarios(model, scales[0] if len(scales) == 1 else None),
         "symbols": build_symbols(model.plan),
         "items": items,
         "attention": attention,

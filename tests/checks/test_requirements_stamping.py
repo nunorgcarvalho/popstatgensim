@@ -31,7 +31,7 @@ def draws_plan():
     plain = claim("plain", ex.Sym("x0", ()), ex.Num(1), options={})
     return {"schema": "psgs.plan/1", "document": {}, "conventions": {}, "tolerance": {},
             "relation_sets": {}, "symbols": copy.deepcopy(SYMBOLS), "items": [ensemble, plain],
-            "scenarios": {"sc": {"kind": "simulation", "profiles": {"toy": sheet()},
+            "scenarios": {"sc": {"kind": "simulation", "scales": {"toy": sheet()},
                                  "replicates": {"population": 3, "traits": 4}}}}
 
 
