@@ -26,7 +26,8 @@ individual of a generation); it runs `UKB_LIKE["generations"]` generations so th
 member has at least six generations of pedigree above it (relationships and exact IBD to
 third cousins).
 
-**Versions.** ``version=2`` (the default, `UKB_LIKE_V2`) replaces the 1970-cohort mating of the
+**Versions.** ``version=3`` (the default since 2026-12-09, `UKB_LIKE_V3`; see below).
+``version=2`` (`UKB_LIKE_V2`, the default until then) replaces the 1970-cohort mating of the
 recipe above with the ``"ukb_parents"`` era recipe (the parents of participants, born about 1900-1945: ONS completed
 family size of the mothers' cohorts and multi-partner fertility at 0.25 times the 1970
 cohort's, fitted to UK Biobank's second-degree pairs), and
@@ -160,7 +161,7 @@ UKB_LIKE_V3: dict = {
 UKB_LIKE_VERSIONS: dict = {1: UKB_LIKE, 2: UKB_LIKE_V2, 3: UKB_LIKE_V3}
 
 #: The version used when none is given.
-DEFAULT_VERSION: int = 2
+DEFAULT_VERSION: int = 3
 
 
 def ukb_like_recipe(version: int = DEFAULT_VERSION) -> dict:
@@ -418,9 +419,9 @@ def ukb_like_population(n_cohort: int = 10_000, *, genome=None, seed: int | None
     run : bool
         Run the generations (default); False returns the founders only.
     version : int
-        Recipe version (`UKB_LIKE_VERSIONS`): 2 (the default, `DEFAULT_VERSION`, `UKB_LIKE_V2`),
-        1 (`UKB_LIKE`) or 3 (`UKB_LIKE_V3`: twins, and the map of `ukb_like_structure` with
-        founders spread evenly over its cells).
+        Recipe version (`UKB_LIKE_VERSIONS`): 3 (the default, `DEFAULT_VERSION`, `UKB_LIKE_V3`:
+        twins, and the map of `ukb_like_structure` with founders spread over its cells in
+        proportion to their sizes), 2 (`UKB_LIKE_V2`) or 1 (`UKB_LIKE`).
     **kwargs
         Passed to `Population` (``storage``, ``keep_genotypes``, ...).
     """

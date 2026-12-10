@@ -31,7 +31,8 @@ def pop(request):
 
 @pytest.fixture(scope="module")
 def pop1():
-    return ukb_like_population(150, genome=psg.GenomeMap.human_like(50), seed=21, generations=6)
+    return ukb_like_population(150, genome=psg.GenomeMap.human_like(50), seed=21, generations=6,
+                               version=2)
 
 
 def _variants():
