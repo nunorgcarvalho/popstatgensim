@@ -66,7 +66,7 @@ names were removed, with no wrappers):
 | `ukb_like_cohort(n, version=k)` | `profiles.simulation("ukb_like@k").cohort(n)` |
 | `ukb_like_population(n, version=k)` | `profiles.simulation("ukb_like@k").population(n)` |
 | recipes `UKB_LIKE`, `UKB_LIKE_V2`, `UKB_LIKE_V3`; `ukb_like_mating`, `ukb_like_birth_years`, `ukb_like_structure` | `population:uk_1900_1970@1..3` (family `uk_1900_1970`: `.mating()`, `.birth_year_model()`, `.structure(n)`); yields in `simulation:ukb_like@1..3` |
-| designs `"ukb_like_families"`, `"ukb_like_families_v2"` | `ascertainment:ukb_like@1`, `@2` (family `ukb_like_window`) |
+| designs `"ukb_like_families"`, `"ukb_like_families_v2"` | `ascertainment:ukb_like@1`, `@2` (settings of the generic family `window`) |
 | `UKBLikeDesign`, `ukb_like_design(3)`, `UKB_CENTERS`, `UKB_CENTER_PARTICIPANTS`, `UKB_REACH_KM` | `ascertainment:ukb_like@3` (family `ukb_centers`; the centers and counts are its parameters) |
 | the later move `UKBLikeDesign.move`, `move_scale` (`Places.move`) | `later_move` of `population:uk_1900_1970@3` (`Structure.later_move`, read at `"residence"`) |
 | `UKB_TARGETS`, `UKB_GEO_TARGETS`, `UKB_FACTS` | `targets:ukb_family_counts@1`, `targets:ukb_geo@1`, `targets:ukb_facts@1` |

@@ -398,7 +398,7 @@ def test_free_parameters_given_at_use(tmp_path, toy_pop):
     U2 = reg.ascertainment("toy_uniform@1", fraction=0.2)
     assert U2.use == {"fraction": 0.2} and not U2.modified and U2.digest != U.digest
     rec = U2.sample(toy_pop, seed=1).profile_build
-    assert rec["use"] == {"fraction": 0.2} and rec["mode"] == "transport"
+    assert rec["use"] == {"fraction": 0.2} and rec["mode"] == "unfitted"
 
 
 def test_sample_cohort_accepts_profiles(reg, toy_pop, tmp_path):

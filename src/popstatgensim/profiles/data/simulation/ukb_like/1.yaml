@@ -14,4 +14,4 @@ targets: [targets:ukb_family_counts@1, targets:ukb_facts@1]
 provenance:
   doc: docs/architecture/ukb_like_cohort.md (version 1)
   migrated_from: "cohort.ukb_like (version 1, 2026-12-10)"
-digest: 6654495cb063144e1f7961766ccf48f448f594c872931e0145e2667068e4d23b
+digest: a77f3cc83f32f18349eb47b7b9117e99c1a86dea3bb752b2f72a8b8f859442c3

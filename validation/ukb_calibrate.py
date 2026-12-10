@@ -72,7 +72,11 @@ def run_point(a):
     ps = population_stats(pop)
     log(f"population: {ps}")
 
-    design = profiles.ascertainment("ukb_like@2").family
+    from popstatgensim.cohort.sampling import SamplingDesign
+
+    fam = profiles.ascertainment("ukb_like@2").family       # the window family's knobs
+    design = SamplingDesign(name="window",
+                            **{k: v for k, v in fam.to_dict().items() if k != "kind"})
     if a.flat_years:
         design = design.replace(year_quantiles=None)
     if a.start:

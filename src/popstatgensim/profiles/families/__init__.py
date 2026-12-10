@@ -5,4 +5,5 @@ registers them by their ``kind``. The registry imports this package before readi
 or ascertainment version, so add each new family module to the imports below.
 """
 
-from . import ukb_like  # noqa: F401  (uk_1900_1970, ukb_like_window, ukb_centers)
+from . import generations, generic, uniform, window  # noqa: E402,F401
+from . import ukb_like  # noqa: E402,F401  (uk_1900_1970, ukb_centers)

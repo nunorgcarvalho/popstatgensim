@@ -1,0 +1,7 @@
+profile: {kind: ascertainment, name: sparse_window, version: 1, status: released, description: "A 30-year window, sampled at 1% (mostly one generation)"}
+family: window
+behavior: 1
+params: {birth_window: [1940, 1969], fraction: 0.01}
+requires: {birth_years: {covering: [1940, 1969]}}
+provenance: {note: the preset of cohort.sampling.DESIGNS of this name}
+digest: 500028213ee7995b4a34fd25393c3524d317f04bcbd520e114c5e291493ce594

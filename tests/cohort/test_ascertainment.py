@@ -19,11 +19,11 @@ from popstatgensim.cohort.sampling import DESIGNS
 from popstatgensim import profiles
 from popstatgensim.core.errors import SpecError
 
-from helpers.ukb import ukb_population
+from helpers.ukb import ukb_population, ukb_sampling_design
 
 #: The UK Biobank-like designs of versions 1 and 2, as `SamplingDesign`s.
-V1 = profiles.ascertainment("ukb_like@1").family.sampling_design()
-V2 = profiles.ascertainment("ukb_like@2").family.sampling_design()
+V1 = ukb_sampling_design(1)
+V2 = ukb_sampling_design(2)
 
 DECILES = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971)
 

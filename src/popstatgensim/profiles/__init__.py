@@ -60,8 +60,8 @@ __all__ = [
     "AscertainmentFamily", "AscertainmentProfile", "BuildRecord", "Compatibility", "Dataset",
     "Finding", "IncompatibleError", "KINDS", "PopulationFamily", "PopulationProfile", "Profile",
     "ProfileError", "Ref", "Registry", "STATUSES", "SimulationProfile", "Target", "TargetSet",
-    "ascertainment", "build_record", "check", "derive_seeds", "get", "list", "match", "observe",
-    "population", "register_feature", "register_statistic", "registry", "simulation",
+    "ascertainment", "build_record", "check", "derive_seeds", "get", "list", "match", "matched_null",
+    "observe", "plain_null", "population", "register_feature", "register_statistic", "registry", "simulation",
     "size_from_yield", "targets", "use_registry",
 ]
 
@@ -123,3 +123,19 @@ def check(pop, asc: str | Ref | AscertainmentProfile) -> Compatibility:
     profile)."""
     a = asc if isinstance(asc, AscertainmentProfile) else ascertainment(asc)
     return a.check(pop)
+
+
+def matched_null(design, sample=None, **size):
+    """The matched null of a design (D-0128): a uniform sample with the design's eligibility and
+    size (`families.uniform.matched_null`)."""
+    from .families.uniform import matched_null as f
+
+    return f(design, sample, **size)
+
+
+def plain_null(**kwargs):
+    """The plain null: a uniform sample of the latest generations or a calendar window
+    (`families.uniform.plain_null`)."""
+    from .families.uniform import plain_null as f
+
+    return f(**kwargs)

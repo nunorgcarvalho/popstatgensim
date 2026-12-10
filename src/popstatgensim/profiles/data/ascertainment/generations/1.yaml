@@ -1,0 +1,7 @@
+profile: {kind: ascertainment, name: generations, version: 1, status: released, description: "A sampled fraction of each of the latest generations, oldest first (falconer benchmark cohorts)"}
+family: generations
+behavior: 1
+params: {}
+requires: {pedigree_depth: 2}
+provenance: {note: generic profile; no fit}
+digest: 1671c1fdb2f1c4ed18d901f5a33af481e753bc36652add770ed01cb0819ec96b

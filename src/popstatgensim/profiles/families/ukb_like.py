@@ -6,9 +6,9 @@ recruitment (docs/architecture/ukb_like_cohort.md, docs/architecture/profiles_de
   Britain where adults settle near their birthplace, families move between births and people
   move once more after their children are born (the later move, `population.LaterMove`). The
   versions are ``population:uk_1900_1970@1..3``.
-* `UKBLikeWindow` (ascertainment family ``ukb_like_window``): UK Biobank's birth window, a
-  sampled fraction and family-based referral (a `cohort.SamplingDesign`): versions
-  ``ascertainment:ukb_like@1`` and ``@2``.
+* versions ``ascertainment:ukb_like@1`` and ``@2`` (UK Biobank's birth window, a sampled
+  fraction and family-based referral) are settings of the generic family ``window``
+  (`families.window`);
 * `UKBCenters` (ascertainment family ``ukb_centers``): recruitment by distance to UK Biobank's
   22 assessment centers, with age-, sex- and center-specific participation and referral of
   relatives and mates: version ``ascertainment:ukb_like@3``.
@@ -28,7 +28,7 @@ import numpy as np
 from ...cohort import calibration as _calibration  # noqa: F401  (registers the statistics)
 from ..base import AscertainmentFamily, PopulationFamily
 
-__all__ = ["UK1900To1970", "UKBLikeWindow", "UKBCenters", "UNIFORM_MAP", "founder_deme_map"]
+__all__ = ["UK1900To1970", "UKBCenters", "UNIFORM_MAP", "founder_deme_map"]
 
 #: A null map for version 3: a uniformly populated rectangle of 20 x 30 cells of 20 km from
 #: (200, 120) km on the British National Grid, covering the 22 centers (version 3's map until
@@ -214,36 +214,6 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
 
         g = value if isinstance(value, GenomeMap) else GenomeMap.from_dict(dict(value))
         return round(float(g.morgans), 6)
-
-
-class UKBLikeWindow(AscertainmentFamily, kind="ukb_like_window"):
-    """UK Biobank's birth window, a sampled fraction, and referral of first-degree relatives and
-    mates: the design of a `cohort.SamplingDesign` (its fields, same meaning)."""
-
-    behavior = 1
-
-    birth_window: tuple[int, int] = (1937, 1970)
-    fraction: float
-    enrich: float = 0.0
-    enrich_siblings: float | None = None
-    enrich_parent_offspring: float | None = None
-    enrich_twins: float = 0.0
-    enrich_mates: float = 0.0
-    year_quantiles: tuple[float, ...] | None = None
-
-    def sampling_design(self):
-        """The `SamplingDesign` of these knobs."""
-        from ...cohort.sampling import SamplingDesign
-
-        d = self.to_dict()
-        d.pop("kind", None)
-        return SamplingDesign(name="ukb_like", **d)
-
-    def validate(self):
-        self.sampling_design()
-
-    def to_ascertainment(self, facts=None, data=None):
-        return self.sampling_design().to_ascertainment()
 
 
 class UKBCenters(AscertainmentFamily, kind="ukb_centers"):

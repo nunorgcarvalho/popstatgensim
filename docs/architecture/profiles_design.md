@@ -1,13 +1,13 @@
 # Simulation profiles: a population profile plus an ascertainment profile
 
-Status: **design; the user's answers are D-0120 and D-0123 to D-0129. P1 (the core) and P2 (the
-UK Biobank-like profiles; the old `ukb_like_*` API removed) are implemented**
-(`src/popstatgensim/profiles/`; working reference: `docs/profiles/authoring.md`, section 10 for
-P2). As built, P2 differs from the plan below in three points: versions 1 and 2 use the family
-`ukb_like_window` (the generic `window` is P3's), the centers and their participant counts are
-parameters of `ascertainment:ukb_like@3` rather than datasets, and the later move is keyed by
-the population's seed, so version 3's members differ from before (versions 1 and 2, and every
-version's population, are bit-identical).
+Status: **design; the user's answers are D-0120 and D-0123 to D-0129. P1 (the core), P2 (the
+UK Biobank-like profiles, authoring.md section 11; the old `ukb_like_*` API removed) and P3 (the
+generic profiles, authoring.md section 10) are implemented** (`src/popstatgensim/profiles/`;
+working reference: `docs/profiles/authoring.md`). As built, P2 differs from the plan below in two
+points: the centers and their participant counts are parameters of `ascertainment:ukb_like@3`
+rather than datasets, and the later move is keyed by the population's seed, so version 3's
+members differ from before (versions 1 and 2, and every version's population, are
+bit-identical).
 The sketches below keep their first names: read population `uk_like` as `uk_1900_1970` (D-0124),
 ascertainment `ukb` as `ukb_like` (D-0125), and write every reference with its kind
 (`simulation:ukb_like@3`, D-0125). Direction: D-0119

@@ -1,0 +1,20 @@
+profile:
+  kind: population
+  name: assortative
+  version: 1
+  status: released
+  description: Primary assortative mating on a trait in every generation (falconer am3, am6)
+family: assortative
+behavior: 1
+params: {generations: 8}
+slots:
+  genome: {default: {kind: uniform, n_sites: 2000, n_chrom: 2, morgans: 2.0}}
+  traits: {default: {"traits": [{"name": "y", "components": [{"kind": "additive", "var": 0.5, "n_causal": 100}, {"kind": "noise", "var": 0.5}]}], "correlations": []}}
+provides:
+  birth_years: true
+  sex: true
+  twins: false
+  pedigree_depth: 8
+size: {unit: per_generation}
+provenance: {note: generic profile; no fit}
+digest: 3f175d3c50d8efc036d9f72b9ec55192f4685bacb4aa4f8b1e0f51c62ece8160

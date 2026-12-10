@@ -17,9 +17,9 @@ from popstatgensim.cohort.sampling import _year_weights
 from popstatgensim.mating import presets as P
 from popstatgensim.mating.offspring import pmf_mean
 
-from helpers.ukb import ukb_population
+from helpers.ukb import ukb_population, ukb_sampling_design
 
-V2 = profiles.ascertainment("ukb_like@2").family.sampling_design()
+V2 = ukb_sampling_design(2)
 
 
 @pytest.fixture(scope="module")
@@ -78,8 +78,8 @@ def test_version_3_is_the_default_and_versions_1_2_stay_available():
     assert profiles.ascertainment("ukb_like").ref.version == 3
     f1 = _family(1)
     assert f1.partners == "uk_1970" and f1.mpf_scale is None
-    assert profiles.ascertainment("ukb_like@1").family.sampling_design() == SamplingDesign(
-        name="ukb_like", birth_window=(1937, 1970), fraction=0.026, enrich=0.015,
+    assert ukb_sampling_design(1) == SamplingDesign(
+        name="window", birth_window=(1937, 1970), fraction=0.026, enrich=0.015,
         enrich_mates=0.32)
     assert profiles.simulation("ukb_like@1").cohort_yield == 0.040
     m = f1.mating()

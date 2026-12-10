@@ -2,5 +2,5 @@
 # version can be a default (profiles.registry().validate() checks).
 defaults:
   simulation: {ukb_like: 3}
-  population: {uk_1900_1970: 3}
-  ascertainment: {ukb_like: 3}
+  population: {random_mating: 1, demes: 1, assortative: 1, uk_1900_1970: 3}
+  ascertainment: {uniform: 1, window: 1, sparse_window: 1, sparse_all_ages: 1, dense: 1, generations: 1, ukb_like: 3}

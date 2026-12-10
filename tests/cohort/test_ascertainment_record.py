@@ -112,7 +112,7 @@ def test_person_arrays_only_on_request(tmp_path, pop, sc):
 
 def test_card_is_counts_only(sc, pop):
     text = sc.card()
-    assert text.startswith("# Ascertainment card: ukb_like")
+    assert text.startswith("# Ascertainment card: window")
     for word in ("eligible", "base", "relatives", "mates", "per_person", sc.result.digest[:16]):
         assert word in text
     assert "Composition" in text and "birth_year" in text

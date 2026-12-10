@@ -4,7 +4,7 @@ profile:
   version: 1
   status: released
   description: "UK Biobank's birth window (1937-1970), a sampled fraction and referral of first-degree relatives and mates"
-family: ukb_like_window
+family: window
 behavior: 1
 params:
   birth_window: [1937, 1970]
@@ -21,4 +21,4 @@ targets: [targets:ukb_family_counts@1, targets:ukb_facts@1]
 provenance:
   fit: simulation:ukb_like@1
   migrated_from: "cohort.sampling.DESIGNS[ukb_like_families] (2026-12-10)"
-digest: 3d145d2ea5ae0e7deb31c99b04daa63e5300706ebd1ff9970e1e1705e9d9b1e9
+digest: 7bda6d59075ba59de6eda666ff8669c8904322911f39339901f833f7bd0ff135

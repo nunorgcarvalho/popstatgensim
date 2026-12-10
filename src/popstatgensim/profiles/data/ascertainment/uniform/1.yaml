@@ -1,0 +1,7 @@
+profile: {kind: ascertainment, name: uniform, version: 1, status: released, description: "Null: a uniform random sample of n people (or a fraction) from an eligible set; see matched_null and plain_null"}
+family: uniform
+behavior: 1
+params: {}
+requires: {}
+provenance: {note: generic profile; no fit}
+digest: ad86aef265e30ec5b63d9dac0ab2840efa0fa04dc1bb8814fdfdbd468c08b79e

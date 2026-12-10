@@ -181,3 +181,18 @@ def test_density_map_and_the_null_map():
     assert null.digest != profiles.population("uk_1900_1970@3").digest
     with pytest.raises(profiles.ProfileError, match="not both"):
         profiles.population("uk_1900_1970@3", grid=UNIFORM_MAP)
+
+
+def test_matched_null_of_version_3(pop3):
+    """The matched null (D-0128) of ``ascertainment:ukb_like@3``: the birth window and the size
+    of the cohort, nothing else (reach, centers and referral are recruitment)."""
+    sc = sample_cohort(pop3, _feasible(pop3, D3), seed=3)
+    for null in (profiles.matched_null(profiles.ascertainment("ukb_like@3"), sc),
+                 profiles.matched_null(sc)):
+        assert null.family.eligible == {"birth_year": [1937.0, 1970.0]}
+        assert null.family.n == sc.cohort.n
+    nc = null.sample(pop3, seed=4)
+    assert nc.cohort.n == sc.cohort.n
+    yb = np.floor(nc.cohort.attr("birth_year"))
+    assert yb.min() >= 1937 and yb.max() <= 1970
+    assert profiles.build_record(nc)["cohort"]["mode"] == "unfitted"

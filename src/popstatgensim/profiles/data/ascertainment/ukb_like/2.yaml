@@ -4,7 +4,7 @@ profile:
   version: 2
   status: released
   description: "UK Biobank's birth window with age-specific participation (birth-year deciles) and referral of first-degree relatives and mates"
-family: ukb_like_window
+family: window
 behavior: 1
 params:
   birth_window: [1937, 1970]
@@ -23,4 +23,4 @@ targets: [targets:ukb_family_counts@1, targets:ukb_facts@1]
 provenance:
   fit: simulation:ukb_like@2
   migrated_from: "cohort.sampling.DESIGNS[ukb_like_families_v2] (2026-12-10)"
-digest: f305d81a1b52ea9c5f53bbef74429d336e7f1f73c137f5bb0bdb7e78abb9aa02
+digest: a39f0a37e40d150fd4435f18333d211e6da842e916de892f26a951236bd2ab10

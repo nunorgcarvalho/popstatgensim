@@ -1,0 +1,20 @@
+profile:
+  kind: population
+  name: demes
+  version: 1
+  status: released
+  description: Discrete generations in k demes with Balding-Nichols founders and migration (falconer bn005, bn05, mig05)
+family: demes
+behavior: 1
+params: {generations: 5}
+slots:
+  genome: {default: {kind: uniform, n_sites: 2000, n_chrom: 2, morgans: 2.0}}
+  traits: {default: null}
+provides:
+  birth_years: true
+  sex: true
+  twins: false
+  pedigree_depth: 5
+size: {unit: per_generation}
+provenance: {note: generic profile; no fit}
+digest: 7c6c366033686dc845680f16ef3dd4422defe42cfa85965fed7f79165d2e8d9b
