@@ -82,6 +82,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
 
     behavior = 1
     data_fields = ("density",)
+    #: The later move changes no genealogy: it can change on a built population.
+    post_build_fields = ("later_move",)
 
     partners: Literal["uk_1970", "ukb_parents"]
     offspring: Literal["uk_1970", "ukb_parents"]
@@ -181,6 +183,18 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
                              later_move=lm)
 
     # the family's interface -------------------------------------------------------------------
+
+    def apply_post_build(self, pop) -> None:
+        """Set the later move on a built population (the structure in force, which
+        `Population.positions` reads at ``"residence"``)."""
+        from ...population.structure import LaterMove
+
+        if pop.structure is None:
+            if self.later_move is not None:
+                raise ValueError("a later move needs a population with a map")
+            return
+        lm = None if self.later_move is None else LaterMove(**self.later_move)
+        pop.structure = pop.structure.replace(later_move=lm)
 
     def build(self, n_per_generation, slots, data) -> dict:
         genome = slots.get("genome")

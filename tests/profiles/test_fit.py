@@ -205,3 +205,132 @@ def test_fit_driver_needs_its_targets():
     with pytest.raises(ProfileError, match="no target values for FS"):
         fit("simulation:ukb_like@1", knobs={"fraction": "FS"}, targets=[{"PO": 1.0}],
             n_per_generation=100, log=None)
+
+
+# -- post-build knobs (version 3's later move) ----------------------------------------------------
+
+#: A small version 3: a coarse uniform map, six generations, a smaller sampled fraction and more
+#: parent-offspring referral so that the toy cohorts hold some relatives.
+_TOY_MOVE = """profile: {kind: simulation, name: toymove, version: 1, status: draft}
+population: population:uk_1900_1970@3
+ascertainment: ascertainment:ukb_like@3
+cohort_yield: 0.002
+overrides:
+  population: {density: null, grid: {nx: 4, ny: 6, cell: 100.0, origin: [200.0, 120.0]},
+               generations: 6}
+  ascertainment: {fraction: 0.003, enrich_parent_offspring: 0.3}
+"""
+
+
+def _toy_move_root(tmp_path) -> Path:
+    root = tmp_path / "moveroot"
+    (root / "simulation" / "toymove").mkdir(parents=True)
+    (root / "simulation" / "toymove" / "1.yaml").write_text(_TOY_MOVE)
+    return root
+
+
+def test_modify_built_changes_the_later_move_of_a_built_population():
+    P = profiles.population("uk_1900_1970@3").modify(
+        density=None, grid={"nx": 2, "ny": 2, "cell": 100.0, "origin": [200.0, 120.0]},
+        generations=2)
+    pop = P.build(400, 3, genome=GENOME)
+    assert pop.structure.later_move.prob == pytest.approx(0.04946)
+    P2 = P.modify_built(pop, later_move={"prob": 0.5, "mean": 30.0})
+    assert pop.structure.later_move.prob == 0.5 and pop.structure.later_move.mean == 30.0
+    rec = profiles.build_record(pop)
+    assert rec["digest"] == P2.digest and rec["overrides"]["later_move"]["prob"] == 0.5
+    assert any("post-build" in n for n in rec["notes"])
+    with pytest.raises(ProfileError, match="cannot change on a built population"):
+        P2.modify_built(pop, generations=3)
+    with pytest.raises(ProfileError, match="not by this profile"):
+        P.modify_built(pop, later_move={"prob": 0.1, "mean": 30.0})
+    P2.modify_built(pop, later_move=None)
+    assert pop.structure.later_move is None
+
+
+def test_fit_driver_fits_a_post_build_knob_on_one_built_population(tmp_path):
+    root = _toy_move_root(tmp_path)
+    with profiles.use_registry(Registry([str(root)])):
+        rec = fit("simulation:toymove@1", knobs={}, n_per_generation=20000, slots={"genome": GENOME},
+                  secant={"later_move.prob": "same_center_related"},
+                  outer={"later_move.mean": [40.0, 120.0]}, outer_targets=["same_center_related"],
+                  targets=[{"same_center_related": 0.6}], secant_seeds=(1, 2), nverify=2,
+                  bounds={"later_move.prob": (0.0, 0.5)}, king_correction=False, log=None)
+        assert rec.doc["scale"]["populations_built"] == 1          # the points share it
+        kn = {k["name"]: k for k in rec.knobs}
+        prob, mean = kn["later_move.prob"], kn["later_move.mean"]
+        assert prob["owner"] == "population" and prob["level"] == "secant"
+        assert prob["start"] == pytest.approx(0.04946) and 0.0 <= prob["value"] <= 0.5
+        assert prob["value"] != prob["start"]
+        assert mean["level"] == "outer" and mean["value"] in (40.0, 120.0)
+        assert len(rec.grid()["points"]) == 2
+        assert rec.doc["digests"]["population"]["ref"] == "population:uk_1900_1970@3+mods"
+        assert rec.doc["method"]["secant"][0]["owner"] == "population"
+        assert rec.fitted()["population"] == {"later_move.prob": prob["value"],
+                                              "later_move.mean": mean["value"]}
+        rec.save_profile(str(root), "toymove_refit", 1)
+    sim = Registry([str(root)]).simulation("toymove_refit@1")
+    ov = sim.part_overrides["population"]
+    assert ov["later_move"] == {"prob": prob["value"], "mean": mean["value"]}
+    assert ov["generations"] == 6 and ov["density"] is None        # the start's own changes kept
+    assert sim.part_overrides["ascertainment"]["fraction"] == 0.003
+
+
+def test_fit_driver_refuses_misplaced_knobs():
+    with pytest.raises(ProfileError, match="needs a new population per value"):
+        fit("simulation:ukb_like@3", knobs={}, secant={"mpf_scale": "deg2"},
+            targets=[{"deg2": 1.0}], n_per_generation=100, log=None)
+    with pytest.raises(ProfileError, match="is a population parameter"):
+        fit("simulation:ukb_like@3", knobs={"later_move.prob": "deg2"},
+            targets=[{"deg2": 1.0}], n_per_generation=100, log=None)
+    with pytest.raises(ProfileError, match="not a parameter"):
+        fit("simulation:ukb_like@3", knobs={"nonsense": "deg2"},
+            targets=[{"deg2": 1.0}], n_per_generation=100, log=None)
+
+
+# -- the command line and fit sheets --------------------------------------------------------------
+
+def test_fit_sheet_is_checked():
+    from popstatgensim.profiles.fit import read_fit_sheet
+
+    with pytest.raises(ProfileError, match="unknown keys"):
+        read_fit_sheet({"simulation": {"ref": "simulation:ukb_like@1"}, "fitt": {}})
+    with pytest.raises(ProfileError, match="slots"):
+        read_fit_sheet({"simulation": {"ref": "simulation:ukb_like@1", "n_cohort": 100},
+                        "population": {"generations": 3}})
+    kw = read_fit_sheet({"simulation": {"ref": "simulation:ukb_like@1", "n_cohort": 1000},
+                         "fit": {"knobs": {"fraction": "FS"}, "seeds": [1, 2]}})
+    assert kw["n_per_generation"] == profiles.simulation("ukb_like@1").population_size(1000)
+    assert kw["seeds"] == (1, 2) and kw["save"] is None
+
+
+def test_cli_fit_writes_a_record_and_a_draft_that_a_study_sheet_completes(tmp_path):
+    import yaml
+
+    from popstatgensim.cli import main
+
+    root = _toy_root(tmp_path)
+    sheet = tmp_path / "fit.yaml"
+    sheet.write_text(yaml.safe_dump({
+        "simulation": {"ref": "simulation:toy@1"},
+        "population": {"genome": GENOME},
+        "fit": {"n_per_generation": 1000, "knobs": {"fraction": "FS"},
+                "targets": [{"FS": 300.0}], "iters": 2, "seeds": [1, 2], "nverify": 2}}))
+    out = tmp_path / "rec.json"
+    assert main(["profiles", "fit", str(sheet), "--outer", "fst=[0.01, 0.05]",
+                 "--outer-target", "FS", "-o", str(out), "--save", str(root), "toy_refit@1",
+                 "--profiles-root", str(root), "--quiet"]) == 0
+    rec = FitRecord.read(str(out))
+    assert rec.knob("fst")["level"] == "outer" and rec.knob("fraction")["level"] == "inner"
+    assert (root / "simulation" / "toy_refit" / "1.yaml").is_file()
+    study = tmp_path / "study.yaml"
+    study.write_text(yaml.safe_dump({
+        "population": {"genome": GENOME, "seed": {"project": 1, "replicate": 0}},
+        "simulation": {"ref": "simulation:toy_refit@1", "n_cohort": 50}}))
+    done = tmp_path / "complete.json"
+    assert main(["complete", str(study), "-o", str(done)]) == 2          # not in the package
+    assert main(["complete", str(study), "-o", str(done), "--profiles-root", str(root)]) == 0
+    spec = json.loads(done.read_text())
+    assert spec["simulation"]["ref"] == "simulation:toy_refit@1"
+    assert spec["cohorts"]["toy_refit"]["ascertain"]["fraction"] == pytest.approx(
+        rec.knob("fraction")["value"])

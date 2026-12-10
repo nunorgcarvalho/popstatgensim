@@ -452,7 +452,8 @@ src/popstatgensim/profiles/
   requirements.py      provides/requires vocabulary and the matcher
   targets.py           TargetSet, registered statistic functions
   build.py             build records; seeds; size from yield
-  fit.py               the fit driver over calibrate_design (inner) and an outer grid; writes records
+  fit.py               the fit driver over calibrate_design (inner), secant steps (ascertainment or
+                       post-build population knobs) and an outer grid; fit sheets; writes records
   ladder.py            ablation ladder from a stage design (3.1; only if Q6 says build)
   families/
     uk_like.py         population family (from ukb_like_population, ukb_like_structure, ukb_like_mating)
