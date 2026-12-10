@@ -55,7 +55,8 @@ from .sampling import SampledCohort, SamplingDesign, sample_cohort
 __all__ = ["UKB_LIKE", "UKB_LIKE_V2", "UKB_LIKE_V3", "UKB_LIKE_VERSIONS", "DEFAULT_VERSION",
            "UKB_CENTERS", "UKB_CENTER_PARTICIPANTS", "UKB_REACH_KM", "UKBLikeDesign",
            "ukb_like_recipe", "ukb_like_mating", "ukb_like_birth_years", "ukb_like_structure",
-           "ukb_like_design", "ukb_like_population", "ukb_like_cohort", "ukb_like_centers"]
+           "ukb_like_design", "ukb_like_population", "ukb_like_cohort", "ukb_like_centers",
+           "UNIFORM_MAP", "founder_deme_map"]
 
 #: Version 1, the first fitted recipe (the sampling design is ``DESIGNS["ukb_like_families"]``).
 #: Available as ``version=1``; no longer the default.
@@ -133,23 +134,26 @@ UKB_LIKE_V3: dict = {
     # twin births per child with an unpaired younger sibling (fitted to UK Biobank's 2.27%
     # reporting a multiple birth, a third of twin births identical)
     "twins": {"mz": 0.0063, "dz": 0.0127},
-    # 20 x 30 cells of 20 km from (200, 120) km: easting 200-600, northing 120-720 (10 km
-    # cells gave demes of a few hundred people per generation and three times the inbreeding)
-    "map": {"nx": 20, "ny": 30, "cell": 20.0, "origin": (200.0, 120.0)},
-    # adults: stay in the birth cell, else move exp(-d / scale) or anywhere (long); with the
-    # family moves below, fitted to UK Biobank's parent-offspring birthplace distances
-    "dispersal": {"stay": 0.90, "scale": 25.4, "long": 0.03},
+    # where people live: Great Britain's population in 1975 on the British National Grid, 20 km
+    # cells (`population.maps`, "gb_1975_20km": easting 0-660 km, northing 0-1220 km), each cell
+    # with offspring in proportion to its people; cells that would get fewer than 50 per
+    # generation get none (until 2026-12-09: `UNIFORM_MAP`, a uniform rectangle)
+    "map": {"density": "gb_1975_20km", "min_size": 50},
+    # adults: stay in the birth cell, else move locally (by distance and the destination's size,
+    # balanced so each cell keeps its people) or anywhere (by size); with the family moves
+    # below, fitted to UK Biobank's parent-offspring birthplace distances
+    "dispersal": {"stay": 0.85, "scale": 25.4, "long": 0.08, "balance": True},
     # families move between the births of their children (same kernel form; per gap between
     # births), fitted to UK Biobank's full siblings born apart (13.7% over 20 km, 6.7% over
     # 100 km): siblings are born, and so live, apart (D-0117)
-    "family_moves": {"stay": 0.826, "scale": 25.4, "long": 0.122},
+    "family_moves": {"stay": 0.90, "scale": 25.4, "long": 0.06, "balance": True},
     # births per cell fixed (`Structure.births`). "unions" gives one population's sibship sizes
     # (2.32 full siblings per person against 2.39-2.41) but did not cut the cohort's full-sibling
     # excess when refitted (docs/architecture/ukb_like_cohort.md, "Births per cell")
     "births": "fixed",
     "design": {},
     # cohort members per individual of one generation (measured with the fitted design)
-    "yield": 0.0189,
+    "yield": 0.04,
 }
 
 #: The recipes by version.
@@ -212,28 +216,57 @@ def ukb_like_birth_years(version: int = DEFAULT_VERSION):
     return BirthYearModel(**ukb_like_recipe(version)["birth_years"])
 
 
+#: A null map: a uniformly populated rectangle of 20 x 30 cells of 20 km from (200, 120) km on the
+#: British National Grid, covering the 22 centers (version 3's map until 2026-12-09). Use it
+#: (``ukb_like_structure(..., map=UNIFORM_MAP)``) to separate what the real population density
+#: does from what recruitment does.
+UNIFORM_MAP: dict = {"nx": 20, "ny": 30, "cell": 20.0, "origin": (200.0, 120.0)}
+
+
 def ukb_like_structure(n_per_generation: int, version: int = 3, *, dispersal=None,
-                       births=None, family_moves=...):
+                       births=None, family_moves=..., map=None):
     """The recipe's map (version 3): `Structure.map` of ``n_per_generation`` offspring per
     generation spread evenly over the cells, with the recipe's `Dispersal` kernel (or
     ``dispersal``, a `Dispersal` or its keyword dict), the recipe's births per cell
     (``"births"``, or ``births``: ``"fixed"``, ``"adults"`` or ``"unions"``; `Structure`) and the
     recipe's moves of families between births (``"family_moves"``, or ``family_moves``: a
-    `Dispersal`, its keyword dict, or None for none)."""
+    `Dispersal`, its keyword dict, or None for none).
+
+    The recipe's ``"map"`` (or ``map``) is either a population grid, ``{"density": <name in
+    population.maps.POPULATION_GRIDS>, "min_size": m}``: the grid's cells with people, each
+    with offspring in proportion to its people (cells that would get fewer than ``m`` get none;
+    `PopulationGrid.sizes`), or a uniform rectangle ``{"nx", "ny", "cell", "origin"}`` (e.g.
+    `UNIFORM_MAP`), the same number in every cell."""
     from ..population.structure import Dispersal, Structure
 
     rec = ukb_like_recipe(version)
     if "map" not in rec:
         raise ValueError(f"version {version} has no map")
-    m = rec["map"]
+    m = rec["map"] if map is None else map
     d = rec["dispersal"] if dispersal is None else dispersal
     d = d if isinstance(d, Dispersal) else Dispersal(**d)
     b = rec.get("births", "fixed") if births is None else births
     fm = rec.get("family_moves") if family_moves is ... else family_moves
     if fm is not None and not isinstance(fm, Dispersal):
         fm = Dispersal(**fm)
+    if "density" in m:
+        from ..population.maps import population_grid
+
+        g = population_grid(m["density"])
+        sizes = g.sizes(int(n_per_generation), int(m.get("min_size", 0)))
+        return Structure.map(g.nx, g.ny, sizes.tolist(), g.cell, d, origin=g.origin, births=b,
+                             family_moves=fm, drop_empty=True)
     return Structure.map(m["nx"], m["ny"], float(n_per_generation), m["cell"], d,
                          origin=m["origin"], births=b, family_moves=fm)
+
+
+def founder_deme_map(structure):
+    """(1, D) founders' deme map of a map structure: founders spread over the demes in
+    proportion to their sizes (evenly on a uniform map)."""
+    import numpy as np
+
+    w = np.asarray(structure.sizes, dtype=np.float64)
+    return (w / w.sum())[None, :]
 
 
 class UKBLikeDesign(Spec):
@@ -401,8 +434,7 @@ def ukb_like_population(n_cohort: int = 10_000, *, genome=None, seed: int | None
     genome = psg.GenomeMap.human_like(10_000) if genome is None else genome
     if "map" in rec and "structure" not in kwargs:
         S = ukb_like_structure(n, version)
-        kwargs = {**kwargs, "structure": S,
-                  "deme_map": np.full((1, S.n_demes), 1.0 / S.n_demes)}
+        kwargs = {**kwargs, "structure": S, "deme_map": founder_deme_map(S)}
     pop = psg.Population(genome=genome, founders=psg.founders.Independent(n=n), traits=traits,
                          mating=ukb_like_mating(version=version) if mating is None else mating,
                          seed=seed, birth_years=ukb_like_birth_years(version), **kwargs)
