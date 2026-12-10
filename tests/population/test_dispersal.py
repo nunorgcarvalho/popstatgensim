@@ -249,3 +249,53 @@ def test_population_family_moves_separate_siblings_and_move_parents():
     rows0 = pop0.individuals.generation_slice(-1)
     d0, u0 = np.asarray(pop0.individuals.deme)[rows0], np.asarray(pop0.individuals.union)[rows0]
     assert all(len(set(d0[u0 == u])) == 1 for u in np.unique(u0)[:500])
+
+
+def test_local_moves_never_land_in_empty_demes():
+    sizes = [100] * 80
+    sizes[45] = 0
+    S = Structure.map(10, 8, sizes, 10.0, Dispersal(stay=0.5, scale=8.0, long=0.1))
+    M = S.migration_matrix()
+    np.testing.assert_allclose(M.sum(axis=1), 1.0)
+    assert M[np.arange(80) != 45, 45].max() == 0.0
+    # uniform sizes: unchanged from the plain distance kernel
+    U = _map(8000.0).migration_matrix()
+    d = np.sqrt(((_map().coords[:, None] - _map().coords[None]) ** 2).sum(-1))
+    k = np.exp(-d / 8.0)
+    np.fill_diagonal(k, 0)
+    np.testing.assert_allclose(U - np.diag(np.diag(U)),
+                               (0.4 * k / k.sum(1, keepdims=True) + 0.1 / 80)
+                               - np.diag(np.full(80, 0.1 / 80)), atol=1e-12)
+
+
+def test_balanced_kernel_keeps_uneven_deme_sizes():
+    rng = np.random.default_rng(3)
+    sizes = rng.integers(1, 2000, 80).tolist()
+    sizes[7] = 0
+    for bal, ok in ((False, False), (True, True)):
+        S = Structure.map(10, 8, sizes, 10.0, Dispersal(stay=0.6, scale=12.0, long=0.05,
+                                                        balance=bal))
+        M = S.migration_matrix()
+        w = np.asarray(S.sizes, float)
+        np.testing.assert_allclose(M.sum(axis=1), 1.0)
+        assert np.allclose(w @ M, w, rtol=1e-9) is ok
+    live = w > 0
+    F = w[:, None] * M
+    np.testing.assert_allclose(F[np.ix_(live, live)], F[np.ix_(live, live)].T, rtol=1e-8,
+                               atol=1e-9)
+    # local moves still take each adult away with probability 1 - stay - long
+    off = M.copy()
+    np.fill_diagonal(off, 0)
+    loc = off.sum(1) - 0.05 * (1 - w / w.sum())
+    np.testing.assert_allclose(loc[live], 0.35, atol=1e-9)
+    assert S.to_dict()["dispersal"]["balance"] is True
+    assert Structure.from_dict(S.to_dict()) == S
+
+
+def test_map_drops_empty_cells():
+    sizes = [10] * 12
+    sizes[0] = sizes[5] = 0
+    S = Structure.map(4, 3, sizes, 5.0, Dispersal(), drop_empty=True)
+    assert S.n_demes == 10 and 0 not in S.sizes
+    assert "x0y0" not in S.names and "x1y1" not in S.names and S.names[0] == "x1y0"
+    np.testing.assert_allclose(S.coords[0], (7.5, 2.5))
