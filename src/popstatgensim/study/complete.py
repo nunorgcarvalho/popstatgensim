@@ -23,6 +23,9 @@ What `complete` decides, beyond writing defaults:
 * **Added traits.** ``after: null`` becomes the number of phases in the schedule.
 * **The pedigree** of a designed population is written in its normalized form (string ids,
   ``schema``, ``matings``).
+* **Profiles.** ``population.profile``, ``cohorts.<name>.ascertain.profile`` and ``simulation``
+  are expanded into the population spec and the cohort's design, with each reference pinned and a
+  ``provenance`` block beside it (`profiles.study`); a completed spec needs no registry.
 * **The tool block** ``tool: {name, behavior}`` with the behavior version of each node kind
   (`BEHAVIOR`); a sheet that already carries a different block is refused.
 
@@ -253,6 +256,10 @@ def complete(sheet: Mapping | StudySpec, *, completed: bool | None = None) -> di
     if d.get("schema", STUDY_SCHEMA) != STUDY_SCHEMA:
         raise SpecError(f"schema: {d['schema']!r} is not {STUDY_SCHEMA!r}; this version cannot "
                         "read it")
+    from ..profiles.study import expand, uses_profiles
+
+    if uses_profiles(d):
+        d = expand(d)       # population.profile, cohorts.*.ascertain.profile, simulation
     if "population" not in d:
         raise SpecError("StudySpec: missing required field 'population'")
     tool = d.get("tool")

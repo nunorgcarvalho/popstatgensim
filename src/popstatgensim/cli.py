@@ -4,6 +4,11 @@
 
     python -m popstatgensim complete study.yaml [-o complete.json] [--canonical]
     python -m popstatgensim run study.yaml --out DIR [--no-population] [--overwrite]
+    python -m popstatgensim profiles list [--kind KIND] [--all] [--json]
+    python -m popstatgensim profiles show REF [--json]
+    python -m popstatgensim profiles check POP ASC_REF [--json]
+    python -m popstatgensim profiles catalog [-o docs/profiles/catalog.md]
+    python -m popstatgensim profiles validate
     python -m popstatgensim check sync DIR [--tex FILE] [--lock FILE] [--strict] [--json] [--accept]
     python -m popstatgensim check compile DIR [--tex FILE] -o plan.json [--commit SHA]
     python -m popstatgensim check plan plan.json [--scale toy] -o requirements.json [--labels labels.jsonl]
@@ -18,6 +23,16 @@ input) and writes the complete spec (`study.complete`). ``run`` completes the st
 (`study.run_study`) and writes ``spec.json``, ``cohorts.npz``, ``measurements.jsonl`` and
 ``population/`` into ``--out``. Errors in a spec are reported as ``error: <location>: <detail>``
 with exit status 2.
+
+``profiles`` reads the profile registry (`popstatgensim.profiles`): ``list`` the profiles, their
+versions with status, and the default; ``show`` one profile or target set (a reference with its
+kind, ``simulation:ukb_like@3``; without ``@k`` the default version) as markdown, or its
+`describe` dict with ``--json``; ``check`` the compatibility of an ascertainment profile with a
+population (a directory written by ``Population.save`` or a population profile reference), exit
+status 1 on a hard mismatch; ``catalog`` writes the generated catalog page; ``validate`` checks
+the whole registry (exit 1 on a problem). Study sheets name profiles with
+``population.profile``, ``cohorts.<name>.ascertain.profile`` and ``simulation``, which
+``complete`` and ``run`` expand (`profiles.study`).
 
 ``check sync`` compares a translation directory (design section 5.1) with the ``.tex`` it
 describes (read only) and lists what fell out of step; it exits 1 when a finding fails
@@ -102,6 +117,114 @@ def _run(args) -> int:
           f"{len(result.cohorts)} cohorts, {len(result.measurements)} measurement records -> {out}",
           file=sys.stderr)
     return 0
+
+
+def _profiles_list(args) -> int:
+    from . import profiles
+    from .profiles.catalog import list_markdown
+
+    rows = profiles.list(args.kind, include_retired=args.all)
+    print(json.dumps(rows, indent=2) if args.json else list_markdown(rows))
+    return 0
+
+
+def _profile_ref(text: str):
+    """A kind-qualified reference; a bare name is read as the one kind that has it."""
+    from . import profiles
+    from .profiles import ProfileError, Ref
+
+    if ":" in text:
+        return Ref.parse(text)
+    name = text.split("@")[0]
+    kinds = [k for k in profiles.KINDS if profiles.registry().versions(k, name)]
+    if len(kinds) != 1:
+        found = ", ".join(f"{k}:{text}" for k in kinds) or "none"
+        raise ProfileError(f"{text!r} names no kind; write it with its kind (found: {found})")
+    return Ref.parse(text, kinds[0])
+
+
+def _profiles_show(args) -> int:
+    from . import profiles
+    from .profiles.catalog import summary
+
+    obj = profiles.get(_profile_ref(args.ref))
+    if args.json:
+        d = obj.describe() if hasattr(obj, "describe") else {
+            "ref": str(obj.ref), "status": obj.status, "description": obj.description,
+            "digest": obj.digest, "entries": [e.to_dict() for e in obj]}
+        print(json.dumps(d, indent=2, default=str))
+    else:
+        print(summary(obj), end="")
+    return 0
+
+
+def _profiles_check(args) -> int:
+    from . import profiles
+
+    if Path(args.population).is_dir():
+        from .simulation.population import Population
+
+        pop = Population.load(args.population)
+    else:
+        pop = profiles.population(args.population)
+    asc = profiles.ascertainment(args.ascertainment)
+    report = profiles.check(pop, asc)
+    if args.json:
+        print(json.dumps(report.to_dict(), indent=2))
+    else:
+        print(f"{asc.label} against {report.against}: "
+              f"{'hard mismatch' if report.hard else 'compatible'}")
+        for f in report.findings:
+            print(f"  {f.level:4}  {f.feature}: {f.reason}")
+    return 1 if report.hard else 0
+
+
+def _profiles_catalog(args) -> int:
+    from .profiles.catalog import catalog_markdown
+
+    text = catalog_markdown()
+    if args.output in (None, "-"):
+        print(text, end="")
+    else:
+        Path(args.output).write_text(text, encoding="utf-8")
+        print(f"wrote {args.output}", file=sys.stderr)
+    return 0
+
+
+def _profiles_validate(args) -> int:
+    from . import profiles
+
+    problems = profiles.registry().validate(raise_on_problem=False)
+    for p in problems:
+        print(p)
+    if not problems:
+        print("the profile registry is sound", file=sys.stderr)
+    return 1 if problems else 0
+
+
+def _add_profiles_commands(sub) -> None:
+    pr = sub.add_parser("profiles", help="the profile registry: list, show, check, catalog")
+    ps = pr.add_subparsers(dest="profiles_command", required=True)
+    ls = ps.add_parser("list", help="list the profiles, their versions and defaults")
+    ls.add_argument("--kind", choices=["population", "ascertainment", "simulation", "targets"])
+    ls.add_argument("--all", action="store_true", help="include retired versions")
+    ls.add_argument("--json", action="store_true", help="write the rows as JSON")
+    ls.set_defaults(func=_profiles_list)
+    sh = ps.add_parser("show", help="show one profile or target set")
+    sh.add_argument("ref", help="a reference with its kind, e.g. simulation:ukb_like@3")
+    sh.add_argument("--json", action="store_true", help="write its describe() dict as JSON")
+    sh.set_defaults(func=_profiles_show)
+    ch = ps.add_parser("check", help="compatibility of an ascertainment profile with a population")
+    ch.add_argument("population", help="a saved population directory, or a population profile "
+                                       "reference")
+    ch.add_argument("ascertainment", help="an ascertainment profile reference")
+    ch.add_argument("--json", action="store_true", help="write the report as JSON")
+    ch.set_defaults(func=_profiles_check)
+    ca = ps.add_parser("catalog", help="write the generated catalog page")
+    ca.add_argument("-o", "--output", help="output file (default: standard output)")
+    ca.set_defaults(func=_profiles_catalog)
+    va = ps.add_parser("validate", help="check every document of the registry")
+    va.set_defaults(func=_profiles_validate)
 
 
 def _check_sync(args) -> int:
@@ -427,6 +550,7 @@ def build_parser() -> argparse.ArgumentParser:
     r.add_argument("--no-population", action="store_true", help="do not save the population")
     r.add_argument("--overwrite", action="store_true", help="replace a non-empty output directory")
     r.set_defaults(func=_run)
+    _add_profiles_commands(sub)
     ck = sub.add_parser("check", help="assumption and approximation checks (translation, plan)")
     cs = ck.add_subparsers(dest="check_command", required=True)
     sy = cs.add_parser("sync", help="report what fell out of step between a translation and its .tex")

@@ -558,3 +558,36 @@ def test_source_version_follows_the_commit_and_marks_edits(tmp_path):
     assert source_version(repo / "src" / "popstatgensim") not in (v, f"{v}.dirty")
     # not a checkout of this package: the package version alone
     assert source_version(tmp_path) == popstatgensim.__version__
+
+
+def test_simmgr_expands_a_sheet_with_profile_axes(simmgr):
+    # axes over population.profile.ref and cohorts.<name>.ascertain.profile: both paths exist in
+    # our completion; cohorts drawn by one profile share the population node of their population
+    base = {"population": {"profile": {"ref": "random_mating", "n_per_generation": 100}},
+            "cohorts": {"c": {"ascertain": {"profile": "ascertainment:window",
+                                            "birth_window": [1960, 1990], "fraction": 0.2}}},
+            "measurements": [{"id": "n", "quantity": "count()", "on": {"cohort": "c"}}]}
+    sheet = {"schema": "simmgr.sheet/1", "tool": "popstatgensim.integration.simmgr:tool",
+             "project_seed": 3, "project_seed_path": "population.seed.project", "base": base,
+             "axes": [{"product": {
+                 "population.profile.ref": ["population:random_mating@1", "population:demes@1"],
+                 "cohorts.c.ascertain.profile": ["ascertainment:window@1",
+                                                 "ascertainment:sparse_window@1"]}}]}
+    # sparse_window fixes birth_window and fraction: overriding them is allowed (+mods)
+    exp = simmgr["sheet"].expand_sheet(sheet)
+    assert len(exp.studies) == 4
+    pops = {s.plan.complete["population"]["profile"]["ref"] for s in exp.studies}
+    assert pops == {"population:random_mating@1", "population:demes@1"}
+    labels = {s.plan.complete["cohorts"]["c"]["ascertain"]["provenance"]["label"]
+              for s in exp.studies}
+    assert labels == {"ascertainment:window@1", "ascertainment:sparse_window@1+mods"}
+    kinds = {}
+    for n in exp.nodes:
+        kinds[n.kind] = kinds.get(n.kind, 0) + 1
+    assert kinds["population"] == 2
+    # the profile reference is provenance: a node's spec does not carry it
+    for n in exp.nodes:
+        if n.kind == "population":
+            assert "profile" not in n.spec
+        if n.kind == "cohort":
+            assert "provenance" not in (n.spec.get("ascertain") or {})

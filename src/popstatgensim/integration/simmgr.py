@@ -65,7 +65,7 @@ import numpy as np
 from ..genome.store import genome_resolution
 from ..study.canonical import canonical_json
 from ..study.complete import BEHAVIOR, complete as complete_study
-from ..study.spec import added_trait_is_random, cohort_is_random, combine_draw
+from ..study.spec import added_trait_is_random, ascertain_design, cohort_is_random, combine_draw
 
 __all__ = ["KINDS", "PsgsTool", "tool", "TOOL_REF", "graft", "evaluate_requests"]
 
@@ -437,6 +437,8 @@ class PsgsTool:
         for name in used:
             c = cohorts[name]
             spec = {k: v for k, v in c.items() if k != "from"}
+            # a profile's reference and provenance are not the node's identity: its design is
+            spec["ascertain"] = ascertain_design(spec.get("ascertain"))
             if cohort_is_random(c):
                 spec["draw"] = study["draws"]["cohort"]
             add(f"cohort:{name}", "cohort", spec, population="pop",

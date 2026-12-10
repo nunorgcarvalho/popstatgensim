@@ -99,6 +99,14 @@ does). The cohort carries the design's record (``cohort.ascertainment``), which 
 `StudyResult.write` write as JSON and as a markdown card, counts only (`export.ascertainment`).
 A later ``with_parents`` or ``n`` step keeps the record and lists itself under ``then``.
 
+Profiles
+--------
+``population.profile``, ``cohorts.<name>.ascertain.profile`` and the top-level ``simulation`` name
+profiles (`popstatgensim.profiles`); `study.complete` expands them, keeping each key with its
+pinned reference and a ``provenance`` block (`profiles.study`). In a complete spec an ``ascertain``
+of a profile is ``{profile, <params>, design, provenance}`` and draws with ``design``
+(`ascertain_design`).
+
 Measurements
 ------------
 ``{id, quantity, on, args}``: the quantity is a request of the quantity API (text or dict form),
@@ -138,7 +146,7 @@ __all__ = ["POPULATION_SCHEMA", "STUDY_SCHEMA", "PhaseSpec", "AddedTrait", "Seed
            "combine_draw", "added_trait_is_random", "cohort_is_random", "PopulationSpec",
            "UnrelatedSpec", "CohortSpec", "RecordSpec", "GrmRecord", "GrmPartitionRecord", "SumstatsRecord",
            "LdScoresRecord", "LdBlocksRecord", "ExportSpec", "EXPORT_OPTIONS", "MeasurementSpec", "ToolSpec", "StudySpec",
-           "effective_phases", "n_generations", "REDRAW_LEVELS"]
+           "effective_phases", "n_generations", "REDRAW_LEVELS", "ascertain_design"]
 
 STUDY_SCHEMA = "psgs.study/1"
 POPULATION_SCHEMA = "psgs.population/1"
@@ -285,6 +293,11 @@ class PopulationSpec(Spec):
     ``mutation_rate`` (de novo mutation, `Population`) is a probability or a list of per-site
     probabilities; null or 0 (the default) means no mutation and is left out of the dict, so
     specs without mutation are unchanged.
+
+    ``profile`` (written by `study.complete` from ``population.profile``, `profiles.study`) is the
+    population profile the rest was expanded from: ``{ref, n_per_generation, params,
+    provenance}``. It is provenance, not identity (the population node and the seed are taken
+    without it); when null it is left out of the dict.
     """
 
     schema: Literal["psgs.population/1"] = POPULATION_SCHEMA
@@ -304,9 +317,13 @@ class PopulationSpec(Spec):
     pedigree: Any = None
     birth_years: BirthYearModel | None = None
     mutation_rate: Any = None
+    profile: dict[str, Any] | None = None
 
     def validate(self):
         _check_deme_map(self.deme_map)
+        if self.profile is not None:
+            _check_profile_block(self.profile, "profile", ("ref", "n_per_generation", "params",
+                                                           "provenance"))
         if self.mutation_rate is not None:
             from ..genome.mutation import mutation_rate
 
@@ -348,6 +365,8 @@ class PopulationSpec(Spec):
             out.pop("birth_years", None)
         if out.get("mutation_rate") in (None, 0, 0.0):
             out.pop("mutation_rate", None)
+        if out.get("profile") is None:
+            out.pop("profile", None)
         return out
 
     @property
@@ -367,6 +386,26 @@ class UnrelatedSpec(Spec):
             raise ValueError(f"max_kinship must be in [0, 1], got {self.max_kinship}")
 
 
+def _check_profile_block(block, where: str, keys) -> None:
+    if not isinstance(block, Mapping):
+        raise ValueError(f"{where} must be a mapping, got {block!r}")
+    extra = sorted(set(block) - set(keys))
+    if extra:
+        raise ValueError(f"{where}: unknown keys {extra}; allowed: {', '.join(keys)}")
+    if block.get("provenance") is None:
+        raise ValueError(f"{where}: a profile reference is expanded by study.complete; complete "
+                         "the study first")
+
+
+def ascertain_design(a):
+    """The design an ``ascertain`` value draws with: the stage-language dict of a profile
+    (``{profile, ..., design, provenance}``, as completion writes it), else the value itself (a
+    probability, a design dict or None)."""
+    if isinstance(a, Mapping) and "profile" in a:
+        return a["design"]
+    return a
+
+
 def _design_dict(a) -> dict:
     """The canonical dict of an ascertainment design given as a dict, YAML text or a preset name
     (`cohort.ascertainment.Ascertainment`; names are those of `cohort.sampling.DESIGNS`)."""
@@ -381,6 +420,13 @@ def _design_dict(a) -> dict:
                              f"(presets: {sorted(DESIGNS)}); give a probability, a design as a "
                              "dict or YAML, or a preset name")
         return SamplingDesign.preset(a).to_ascertainment().to_dict()
+    if "profile" in a:
+        # an ascertainment profile, expanded by `study.complete` (`profiles.study`): its design is
+        # what is drawn; the reference, parameters and provenance are kept beside it
+        if a.get("design") is None or a.get("provenance") is None:
+            raise ValueError(f"ascertain names the profile {a['profile']!r}, which study.complete "
+                             "expands; complete the study first")
+        return {**a, "design": as_ascertainment(dict(a["design"])).to_dict()}
     if "ascertainment" in a and len(a) == 1:
         a = a["ascertainment"]
     return as_ascertainment(dict(a)).to_dict()
@@ -546,10 +592,13 @@ class StudySpec(Spec):
     records: dict[str, RecordSpec] = field(default_factory=dict)
     measurements: tuple[MeasurementSpec, ...] = ()
     exports: tuple[ExportSpec, ...] = ()
+    simulation: dict[str, Any] | None = None
     tool: ToolSpec | None = None
 
     def _dump(self, loc: str) -> dict:
         out = super()._dump(loc)
+        if out.get("simulation") is None:
+            out.pop("simulation", None)  # optional: a study without it keeps its digest
         if not self.exports:
             del out["exports"]      # optional section: a study without it keeps its digest
         if not self.redraw_traits:
@@ -557,6 +606,10 @@ class StudySpec(Spec):
         return out
 
     def validate(self):
+        if self.simulation is not None:
+            _check_profile_block(self.simulation, "simulation",
+                                 ("ref", "n_cohort", "cohort", "population", "ascertainment",
+                                  "provenance"))
         bad = [r for r in self.redraw if r not in REDRAW_LEVELS]
         if bad or len(set(self.redraw)) != len(self.redraw):
             raise ValueError(f"redraw lists each of {list(REDRAW_LEVELS)} at most once, got "
