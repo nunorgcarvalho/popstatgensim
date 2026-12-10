@@ -3,8 +3,7 @@
 How to add a population, ascertainment or simulation profile, or a target set, to
 `popstatgensim.profiles`. The design and its reasons are in
 `docs/architecture/profiles_design.md` (D-0119); this page is the working reference for the code
-that exists (phase P1: the core). The package ships no profiles yet: the UK Biobank-like ones
-come next (P2), the generic ones after (P3).
+that exists (P1: the core; P2: the UK Biobank-like profiles, section 10).
 
 ## 1. The three kinds, and references
 
@@ -252,3 +251,30 @@ digest, its parts (simulation), status, size (and whether it is inside the valid
 overrides and use parameters, slots given, behavior versions, the transport mode, what the
 population provides, the compatibility report, and notes. A population keeps it in its saved
 state (`pop.save()`); a sampled cohort in its ascertainment record (`SampledCohort.save`).
+
+## 10. The UK Biobank-like profiles (a worked example)
+
+| reference | family (module `profiles/families/ukb_like.py`) | what |
+|---|---|---|
+| `population:uk_1900_1970@1..3` | `uk_1900_1970` | mating, birth years, generations; `@3` adds twins, the 1975 density map (`density: gb_1975_20km`, a dataset), dispersal, family moves and the later move |
+| `ascertainment:ukb_like@1`, `@2` | `ukb_like_window` | birth window, fraction, referral of first-degree relatives and mates (a `SamplingDesign`); `@2` adds birth-year deciles |
+| `ascertainment:ukb_like@3` | `ukb_centers` | reach of the 22 assessment centers at `residence`, participation by center, birth year and sex, referral |
+| `simulation:ukb_like@1..3` | (pairs) | the pairs, with the yields 0.040, 0.0365 and 0.0272 |
+| `targets:ukb_family_counts@1`, `ukb_geo@1`, `ukb_facts@1` | statistics `cohort_stats`, `geography_stats`, `population_stats`, `cohort_composition` (`cohort/calibration.py`) | UK Biobank's aggregates |
+
+All are released; the registry's defaults are version 3. Version 3's population **provides**
+positions `at: [birth, home, residence]` in the frame `bng_km`, and its ascertainment
+**requires** `at: residence`. `residence` is where a person lives after the population's
+**later move** (`Structure.later_move`, a `population.LaterMove`): a population process,
+so every ascertainment drawn from one population sees the same residences
+(`Population.positions(idx, at="residence")`; the home when the structure has no later move).
+
+The population family's slots are `genome` (fit-relevant aspect `map_length`), `traits`,
+`storage`, `storage_options` and `keep_genotypes`. A null map for version 3 is
+`profiles.population("uk_1900_1970@3", density=None, grid=UNIFORM_MAP)`
+(`profiles.families.ukb_like.UNIFORM_MAP`): `density` is fixed, so the profile becomes modified;
+`grid` is free, a use parameter. The family's parts are also available alone
+(`.family.mating()`, `.family.birth_year_model()`, `.family.structure(n)`), and the
+ascertainment family's knobs can be refitted with `calibration.calibrate_design(pop,
+profiles.ascertainment("ukb_like@3").family, knobs, targets="targets:ukb_family_counts@1")`.
+
