@@ -30,7 +30,7 @@ around 1985, so the generation before is born around 1955 and the one before tha
   holds for the population of `cohort.ukb_like` version 1 (its mating and birth years), the
   design of ``ukb_like_cohort(version=1)``.
 * ``ukb_like_families_v2``: the same knobs refitted for `cohort.ukb_like` version 2 (the default
-  version), with UK Biobank's age-specific participation (``year_quantiles``); use
+  version until 2026-12-09; version 3's design is `cohort.ukb_like.UKBLikeDesign`), with UK Biobank's age-specific participation (``year_quantiles``); use
   `cohort.ukb_like_cohort` to get the population and this design together.
 
 The sampled cohort's size is the fraction times the number eligible, so scale the population to
@@ -57,7 +57,7 @@ DESIGNS: dict[str, dict] = {
     # version 1, fitted in docs/architecture/ukb_like_cohort.md (cohort.ukb_like version=1)
     "ukb_like_families": {"birth_window": (1937, 1970), "fraction": 0.026, "enrich": 0.015,
                           "enrich_mates": 0.32},
-    # version 2 (fitted; the default of cohort.ukb_like): age-specific
+    # version 2 (fitted; the default of cohort.ukb_like until 2026-12-09): age-specific
     # participation (UK Biobank's birth-year deciles, mating.presets.UKB_BIRTH_YEAR_DECILES)
     "ukb_like_families_v2": {"birth_window": (1937, 1970), "fraction": 0.0254,
                              "enrich_siblings": 0.0054, "enrich_parent_offspring": 0.016,

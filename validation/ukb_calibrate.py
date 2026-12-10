@@ -112,18 +112,21 @@ def run_point_v3(a):
     def log(m):
         print(f"[{time.time() - t0:7.0f}s] {m}", flush=True)
 
-    from popstatgensim.cohort.ukb_like import ukb_like_mating, ukb_like_structure
+    from popstatgensim.cohort.ukb_like import (founder_deme_map, ukb_like_mating,
+                                               ukb_like_structure)
 
     n_cohort = a.n_gen * UKB_LIKE_V3["yield"]
     extra = {}
-    if a.births is not None or a.family_moves is not None or a.dispersal is not None:
+    if (a.births is not None or a.family_moves is not None or a.dispersal is not None
+            or a.map is not None):
         # births per cell, moves of families between births, adults' dispersal kernel
         # (default: the recipe's; `Structure`)
         n = int(np.ceil(n_cohort / UKB_LIKE_V3["yield"]))
         fm = ... if a.family_moves is None else json.loads(a.family_moves)
         S = ukb_like_structure(n + n % 2, 3, births=a.births, family_moves=fm,
-                               dispersal=None if a.dispersal is None else json.loads(a.dispersal))
-        extra = {"structure": S, "deme_map": np.full((1, S.n_demes), 1.0 / S.n_demes)}
+                               dispersal=None if a.dispersal is None else json.loads(a.dispersal),
+                               map=None if a.map is None else json.loads(a.map))
+        extra = {"structure": S, "deme_map": founder_deme_map(S)}
     pop = ukb_like_population(n_cohort, genome=psg.GenomeMap.human_like(a.sites), seed=a.seed,
                               version=3, mating=ukb_like_mating(version=3, mpf_scale=a.mpf_scale),
                               **extra)
@@ -270,6 +273,9 @@ def main():
                          "(default: the recipe's)")
     ap.add_argument("--dispersal", default=None,
                     help="version 3: JSON Dispersal of the adults (default: the recipe's)")
+    ap.add_argument("--map", default=None,
+                    help="version 3: JSON map, e.g. {\"density\": \"gb_1975_20km\", "
+                         "\"min_size\": 50} or a uniform rectangle (default: the recipe's)")
     ap.add_argument("--tag", default="", help="suffix of the output file")
     ap.add_argument("--partners", choices=["ukb_parents", "uk_1970"], default="ukb_parents")
     ap.add_argument("--flat-years", action="store_true", help="no age-specific participation")

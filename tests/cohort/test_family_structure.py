@@ -93,11 +93,12 @@ def test_compare_table_and_targets(cohort):
 
 
 def test_ukb_like_cohort_recipe():
-    """The default recipe is version 2."""
+    """Version 2 (the default until 2026-12-09)."""
     from popstatgensim.cohort import SamplingDesign, ukb_like_cohort
     from popstatgensim.cohort.ukb_like import UKB_LIKE_V2
 
-    sc = ukb_like_cohort(400, seed=3, genome=psg.GenomeMap.human_like(200), generations=7)
+    sc = ukb_like_cohort(400, seed=3, genome=psg.GenomeMap.human_like(200), generations=7,
+                         version=2)
     c = sc.cohort
     pop = c.pop
     assert sc.design == SamplingDesign.preset("ukb_like_families_v2")
@@ -112,12 +113,11 @@ def test_ukb_like_cohort_recipe():
     assert fs.classify == "king" and fs.pairs["FS"] > 0
     with pytest.raises(TypeError):
         ukb_like_cohort(400, pop=pop, generations=3)
-    again = ukb_like_cohort(pop=pop)
+    again = ukb_like_cohort(pop=pop, version=2)
     np.testing.assert_array_equal(again.cohort.idx, c.idx)
-    # an explicit version=2 is the default
-    explicit = ukb_like_cohort(400, seed=3, genome=psg.GenomeMap.human_like(200), generations=7,
-                               version=2)
-    np.testing.assert_array_equal(explicit.cohort.idx, c.idx)
+    # the default is version 3: its design
+    from popstatgensim.cohort.ukb_like import UKBLikeDesign, ukb_like_design
+    assert isinstance(ukb_like_design(), UKBLikeDesign)
 
 
 def test_ukb_like_cohort_version_1():

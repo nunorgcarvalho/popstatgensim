@@ -199,7 +199,7 @@ def test_ukb_like_cohort_is_identical():
     out = {}
     for mode in ("eager", "auto"):
         pop = ukb_like_population(300, seed=4, storage_options={"compose": mode},
-                                  genome=GenomeMap.human_like(500))
+                                  genome=GenomeMap.human_like(500), version=2)
         sc = sample_cohort(pop, SamplingDesign.preset(UKB_LIKE["design"]), seed=7)
         idx = np.asarray(sc.cohort.idx)
         out[mode] = (idx, pop.genome.genotypes(idx), family_structure(sc.cohort).to_dict())

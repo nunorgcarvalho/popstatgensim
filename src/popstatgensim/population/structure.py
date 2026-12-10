@@ -75,17 +75,32 @@ class Dispersal(Spec):
     (``d`` the distance between the demes' positions); and moves anywhere with probability
     ``long``, to deme ``l`` with chance proportional to its size (a move that can land at home).
 
+    A local move never lands in a deme of size 0 (nobody is born there, so an adult moving in
+    could only stay childless); a long move already goes by size.
+
+    With ``balance=True`` local moves go by distance and by the size of the destination, scaled
+    so that every deme keeps its people: the local part of the matrix is
+    ``a_k a_l w_l exp(-d_kl / scale)`` (``w`` the sizes), with the factors ``a`` chosen
+    (symmetric Sinkhorn scaling) so each row's local moves add up to ``1 - stay - long``. Then
+    ``w_k M_kl = w_l M_lk``: as many people move from ``k`` to ``l`` as from ``l`` to ``k``, and
+    deme sizes are kept in expectation however uneven they are (a map with a real population
+    density). Without it (the default) a large deme sends more local movers to a small
+    neighbor than it receives from it.
+
     Parameters
     ----------
     stay, long : float
         Probabilities, with ``stay + long <= 1``.
     scale : float
         Length scale of local moves, in the units of the structure's coordinates (> 0).
+    balance : bool
+        Local moves weighted by destination size and balanced (above).
     """
 
     stay: float = 0.5
     scale: float = 10.0
     long: float = 0.1
+    balance: bool = False
 
     def validate(self):
         if not (0.0 <= self.stay <= 1.0 and 0.0 <= self.long <= 1.0
@@ -104,19 +119,50 @@ class Dispersal(Spec):
         if w.sum() > 0:
             M += self.long * (w / w.sum())[None, :]
         local = 1.0 - self.stay - self.long
-        if D > 1 and local > 0:
+        live = w > 0 if w.sum() > 0 else np.ones(D, bool)
+        if D > 1 and local > 0 and live.sum() > 1:
+            K = np.empty((D, D))
             for a in range(0, D, 512):
                 d = np.sqrt(((xy[a:a + 512, None, :] - xy[None, :, :]) ** 2).sum(-1))
-                k = np.exp(-d / self.scale)
-                k[np.arange(k.shape[0]), np.arange(a, a + k.shape[0])] = 0.0
-                M[a:a + 512] += local * k / k.sum(axis=1, keepdims=True)
+                K[a:a + 512] = np.exp(-d / self.scale)
+            K[np.arange(D), np.arange(D)] = 0.0
+            K[:, ~live] = 0.0                 # no local move into a deme of size 0
+            if self.balance:
+                M += local * _balanced_local(K, np.where(live, w, 0.0))
+            else:
+                rs = K.sum(axis=1, keepdims=True)
+                M += local * np.divide(K, rs, out=np.zeros_like(K), where=rs > 0)
+                M[np.arange(D), np.arange(D)] += local * (rs[:, 0] <= 0)
         else:
-            self_share = local
-            M[np.arange(D), np.arange(D)] += self_share
+            M[np.arange(D), np.arange(D)] += local
         M[np.arange(D), np.arange(D)] += self.stay
         if w.sum() <= 0:
             M[np.arange(D), np.arange(D)] += self.long
         return M
+
+
+def _balanced_local(K: np.ndarray, w: np.ndarray, iters: int = 2000,
+                    tol: float = 1e-12) -> np.ndarray:
+    """Row-stochastic (D, D) matrix ``P_kl = a_k a_l w_l K_kl`` (rows of demes with ``w_k > 0``
+    sum to 1; ``w_k P_kl`` symmetric), by damped symmetric Sinkhorn steps; rows of empty demes
+    (and of demes with no neighbor) stay home."""
+    D = K.shape[0]
+    live = w > 0
+    G = K * w[None, :]
+    a = np.where(live, 1.0, 0.0)
+    for _ in range(iters):
+        r = a * (G @ a)
+        ok = live & (r > 0)
+        if np.max(np.abs(r[ok] - 1.0), initial=0.0) < tol:
+            break
+        a[ok] = a[ok] / np.sqrt(r[ok])
+    P = a[:, None] * G * a[None, :]
+    rs = P.sum(axis=1)
+    stuck = rs <= 0
+    P[stuck] = 0.0
+    P[np.flatnonzero(stuck), np.flatnonzero(stuck)] = 1.0
+    P[~stuck] /= rs[~stuck, None]       # remove the last rounding of the iteration
+    return P
 
 
 class Structure(Spec):
@@ -307,7 +353,7 @@ class Structure(Spec):
     def map(cls, nx: int, ny: int, n, cell: float, dispersal: Dispersal,
             origin=(0.0, 0.0), groups=None,
             births: Literal["fixed", "adults", "unions"] = "fixed",
-            family_moves: Dispersal | None = None) -> "Structure":
+            family_moves: Dispersal | None = None, drop_empty: bool = False) -> "Structure":
         """Demes as the square cells of an ``nx`` by ``ny`` grid with side ``cell`` (kilometers,
         say), migration by a `Dispersal` kernel.
 
@@ -334,6 +380,10 @@ class Structure(Spec):
             (class notes).
         family_moves : Dispersal, optional
             Moves of a family between births (module notes).
+        drop_empty : bool
+            Leave out the cells of size 0 (the sea, on a map with a real population density,
+            `population.maps`): the demes are then the other cells, in row-major order, each
+            keeping its name and position.
         """
         nx, ny = int(nx), int(ny)
         if nx < 1 or ny < 1:
@@ -351,7 +401,12 @@ class Structure(Spec):
             sizes[:total - base * D] += 1
             n = sizes.tolist()
         names = tuple(f"x{a}y{b}" for a, b in zip(ix.tolist(), iy.tolist()))
-        return cls(sizes=_sizes(n, D), coords=coords, names=names, dispersal=dispersal,
+        sizes = _sizes(n, D)
+        if drop_empty:
+            keep = np.flatnonzero(np.asarray(sizes) > 0)
+            sizes = tuple(sizes[k] for k in keep)
+            coords, names = coords[keep], tuple(names[k] for k in keep)
+        return cls(sizes=sizes, coords=coords, names=names, dispersal=dispersal,
                    groups=dict(groups or {}), births=births, family_moves=family_moves)
 
     # --- derived -----------------------------------------------------------------------------

@@ -31,25 +31,25 @@ minutes and 14.1 GB on the same core. The run-time birth-year draw, which was ab
 a 20,000 run, is now about 4% of it (about 9 s against 37 s per run; its output is bit
 identical).
 
-**Versions.** The default is **version 2** (`ukb_like_cohort(..., version=2)`, `DEFAULT_VERSION`):
-the recipe refitted for the era of the participants' parents (mating from ONS family sizes and
-a lower multi-partner fertility) and UK Biobank's age-specific participation; see
+**Versions.** The default is **version 3** (`ukb_like_cohort(..., version=3)`, `DEFAULT_VERSION`
+since 2026-12-09, recipe `UKB_LIKE_V3`, design `UKBLikeDesign`): version 2's mating with
+identical and fraternal twins, a population living on a map of Great Britain's population
+density where adults settle near their birthplace and families move between births, and
+recruitment by distance to UK Biobank's 22 assessment centers on the stage language for
+ascertainment; see [Version 3](#version-3-twins-geography-and-recruitment-by-center) and
+[A population-density map of Britain](#a-population-density-map-of-britain). It became the
+default under D-0113 once its full siblings matched UK Biobank's (1.00x) with the other counts
+holding. **Version 2** (`version=2`, the default from 2026-12-08 to 2026-12-09) is the recipe
+refitted for the era of the participants' parents (mating from ONS family sizes and a lower
+multi-partner fertility) with UK Biobank's age-specific participation and no places; see
 [Version 2](#version-2-the-parents-era-and-age-specific-participation). **Version 1** is the
 first recipe, kept unchanged: ask for it with `ukb_like_cohort(..., version=1)` (also
 `ukb_like_population(..., version=1)`, `ukb_like_mating(version=1)`); it uses the mating
 presets `"uk_1970"` and the sampling design `"ukb_like_families"`, whose names and values are
 unchanged (`sample_cohort(pop, "ukb_like_families")`), and a fixed seed reproduces its previous
 output exactly (`tests/cohort/test_family_structure.py`). Until 2026-12-08 version 1 was the
-default; code that relied on that now passes `version=1`. Its description and results are in
-the sections headed "Version 1" below. Both are fitted with the shared calibration framework,
-`cohort/calibration.py`.
-
-**Version 3** (`ukb_like_cohort(..., version=3)`, recipe `UKB_LIKE_V3`, design `UKBLikeDesign`)
-adds identical and fraternal twins, puts the population on a map where adults settle near
-their birthplace, and recruits by distance to UK Biobank's 22 assessment centers on the stage
-language for ascertainment; see [Version 3](#version-3-twins-geography-and-recruitment-by-center).
-It is not the default yet: its full siblings are still 1.08-1.10x UK Biobank's (see
-[Siblings born apart](#siblings-born-apart-families-that-move-between-births)).
+default. Its description and results are in the sections headed "Version 1" below. All are
+fitted with the shared calibration framework, `cohort/calibration.py`.
 
 Rates per participant do not depend on the cohort's size (they depend on the fraction of the
 eligible population recruited, which the preset fixes), so a cohort of any size has UK
@@ -363,18 +363,25 @@ relatives depend on:
   identical twins a sex. The pedigree treats identical twins as one genome for kinship (their
   kinship is 1/2 and their relatives' kinship with either is the same), `pair_types` labels
   them `MZ`, and the stage language has the relations `twins`, `mz_twins` and `dz_twins`.
-* **A map** (`Structure.map`): 20 x 30 square cells of 20 km covering Britain's extent
-  (easting 200-600 km, northing 120-720 km on the British National Grid), the same number of
-  people in every cell. An adult lives (mates and has its first child) in its birth cell with
-  probability 0.90, moves locally with probability 0.07 (to another cell with chance
-  proportional to exp(-d / 25.4 km)), and moves anywhere with probability 0.03 (a
-  `Dispersal` kernel). **Families move between births** (`Structure.family_moves`, a kernel of
-  the same form): between one birth and the next a family stays with probability 0.826, moves
-  locally (25.4 km) with probability 0.052 and anywhere with probability 0.122, and later
+* **A map of Britain's population** (`Structure.map` on `population.maps`' grid
+  `"gb_1975_20km"`): Great Britain on the British National Grid in square cells of 20 km
+  (easting 0-660 km, northing 0-1220 km), each cell with offspring in proportion to its people
+  in 1975 (GHS-POP; cells that would get fewer than 50 per generation get none: 531 cells at
+  800,000 per generation). An adult lives (mates and has its first child) in its birth cell
+  with probability 0.85, moves locally with probability 0.07 and anywhere with probability
+  0.08 (a `Dispersal` kernel). A local move goes to another cell by distance (exp(-d / 25.4
+  km)) and by its size, balanced so that as many people move from one cell to another as back
+  (`Dispersal(balance=True)`), so every cell keeps its population; a move anywhere goes to a
+  cell in proportion to its size. **Families move between births** (`Structure.family_moves`,
+  a kernel of the same form): between one birth and the next a family stays with probability
+  0.90, moves locally with probability 0.04 and anywhere with probability 0.06, and later
   children are born where the family then lives; twins are born together, and the parents'
   home becomes the cell of their last child's birth. So siblings are born, and grow up, apart
-  as often as in UK Biobank (see "Siblings born apart" below; until 2026-12-09 every sibship
-  was born in one cell, with the adults' kernel 0.692 / 25.4 km / 0.172). Cells of 10 km
+  as often as in UK Biobank. See "A population-density map of Britain" below for the map and
+  the fit; until 2026-12-09 the map was a uniformly populated rectangle (`UNIFORM_MAP`, still
+  available as a null map: easting 200-600 km, northing 120-720 km), with the adults' kernel
+  0.90 / 0.03 and family moves 0.826 / 0.122, and before that every sibship was born in one
+  cell (adults' kernel 0.692 / 25.4 km / 0.172). Cells of 10 km
   (kernel 0.667 / 23.8 km / 0.174, without family moves) held only a few hundred people per
   generation at the fitted population size: the mean inbreeding of the last three generations
   was 3.5e-3 against 1.1e-3 with 20 km cells. Each cell has a fixed number of births per
@@ -405,6 +412,7 @@ relatives depend on:
 | Share of twin births that are identical | about a third (UK, 1940s-1960s: about 3.5-4 identical twin maternities per 1,000 against 10-12 for all twins) | Weinberg's rule; vital statistics of the era (from memory, not checked against a table) | input (simulated 33%) |
 | Parent-offspring birthplace distance | 0 km 24.4%, 0-5 km 22.9%, 5-20 km 22.6%, 20-50 km 7.5%, 50-100 km 6.0%, over 100 km 16.6% (median 6 km) | the user's UK Biobank aggregates (Data-Fields 129-130, KING pairs; thesisMgr `notes/ukb_center_relatedness_aggregates.md`) | fit: the adults' `Dispersal` kernel, jointly with the family moves (cohort, verification: 0.75 / 0.06 / 0.04 / 0.15 against 0.70 / 0.075 / 0.06 / 0.17) |
 | Full-sibling birthplace distance | 0 km 45.9%, 0-5 km 24.2%, 5-20 km 16.2%, 20-50 km 4.2%, 50-100 km 2.8%, over 100 km 6.7% (median 1 km): 13.7% of full siblings born more than 20 km apart (20,720 KING FS pairs with both birthplaces in Great Britain) | the user's aggregates (Data-Fields 129-130; thesisMgr `notes/ukb_center_relatedness_aggregates.md`, section 3) | fit: the family moves (`Structure.family_moves`; cohort, verification: 0.86 / 0.05 / 0.02 / 0.07) |
+| Population density of Great Britain | people per 20 km cell of the British National Grid in 1975 (789 cells, 54.8 million) | GHS-POP R2023A, epoch 1975, 1 km (European Commission, Joint Research Centre; doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE; CC BY 4.0), reprojected and summed by `validation/gb_density_grid.py`; `population.maps`, `"gb_1975_20km"` | input: offspring per cell (population side) |
 | Assessment centers | 22 centers, British National Grid coordinates in km | UK Biobank, Data-Field 54 coding; coordinates from UK Biobank resource 11002, "Assessment centre grid co-ordinates" (`UKB_assessmentcentres_coords.txt`, https://biobank.ctsu.ox.ac.uk/crystal/refer.cgi?id=11002; published in 100 m units, divided by 10; "Stockport" is the file's "Stockport Pilot") | input (`UKB_CENTERS`) |
 | Participants per center | Stockport 0.75% to Leeds 8.80% | Data-Field 54, the user's aggregates (501,939) | input: `match` term of the base stage |
 | Invitation radius | 25 miles (40.2 km) of a center | Fry et al. 2017 | input: the `reach` stage |
@@ -460,18 +468,21 @@ with the design refitted:
   born 1937-1970, nearer the register data for later Dutch cohorts (0.06-0.12 living) than
   version 2's 0.37.
 
-Fitted knobs (`UKBLikeDesign` defaults, refitted 2026-12-09 with the family moves): `fraction`
-0.04703, `enrich_siblings` 0 (at its bound: full siblings come out above UK Biobank's without
-any sibling referral, see below), `enrich_parent_offspring` 0.007482, `enrich_mates` 0.2803,
-`enrich_twins` 0.03261, `move` 0.149 (mean 80 km), `family_sd` 0. Yield 0.0189 cohort members
-per person of a generation, half of version 2's, because only about 29% of the map is within
-reach of a center: a cohort of 20,000 needs 1.06 million people per generation (12 million in
-all). The fit without family moves (until 2026-12-09) had `fraction` 0.0435,
-`enrich_parent_offspring` 0.0048, `enrich_mates` 0.369, `enrich_twins` 0.056, `move` 0.172 and
-yield 0.018; its results are in the "v3 before" columns of "Siblings born apart" below.
+Fitted knobs (`UKBLikeDesign` defaults, refitted 2026-12-09 on the density map): `fraction`
+0.02869, `enrich_siblings` 0.0008 (off its bound of 0 for the first time),
+`enrich_parent_offspring` 0.01249, `enrich_mates` 0.2897, `enrich_twins` 0.02946, `move`
+0.0495 (mean 80 km), `family_sd` 0. Yield 0.0272 cohort members per person of a generation:
+about 66% of the people born 1937-1970 live within reach of a center (29% on the uniform
+map), so a cohort of 20,000 needs 735,000 people per generation (8.1 million in all). The
+earlier fits: on the uniform map with family moves `fraction` 0.04703, `enrich_siblings` 0,
+`enrich_parent_offspring` 0.007482, `enrich_mates` 0.2803, `enrich_twins` 0.03261, `move`
+0.149, yield 0.0189; without family moves `fraction` 0.0435, `enrich_parent_offspring`
+0.0048, `enrich_mates` 0.369, `enrich_twins` 0.056, `move` 0.172, yield 0.018. Their results
+are in "Siblings born apart" and the next two sections, which describe the uniform map.
 
-### Result
+### Result on the uniform map (until 2026-12-09)
 
+The results on the density map are in "A population-density map of Britain" below.
 Three verification cohorts of about 14,800 on the fitted population (sampling seeds not used in
 the fit; KING classes; per 10,000 participants, mean +- SD):
 
@@ -539,7 +550,7 @@ not in UK Biobank's pattern (its London centers are lowest; here they are near t
 because the map's density is uniform. Cost: 12.5 minutes for the three replicates of 20,000
 (about 4 minutes each) and 15.7 GB peak, on one core.
 
-### What is still off, and why
+### What was still off on the uniform map, and why
 
 * **Full siblings 1.08-1.10x** (before the family moves 1.14-1.18x) with no sibling referral
   at all (`enrich_siblings` at 0). The population has 2.37 full siblings per person born
@@ -699,12 +710,155 @@ offspring, as the fit does.) The family moves cut the full-sibling excess by abo
 and bring second-degree pairs, the two-parent ratio and every birthplace distribution of
 relatives close to UK Biobank's, with participants per center still matched. Full siblings stay
 1.08-1.10x (3-5 replicate standard errors above UK Biobank), against version 2's 1.02x, so the
-default stays version 2 (D-0113). What is left points again at recruitment on a uniform map:
+default stayed version 2 (D-0113). What is left points again at recruitment on a uniform map:
 the per-center rates vary several-fold to give UK Biobank's participants per center, which
 raises the chance that two relatives living together are both recruited, most for full siblings
 (dropping the match gave FS / (deg2+3) 1.07 before the family moves). A population-weighted map
 density, so the centers' catchments differ in people rather than in rates, is the lever left;
-it needs a population grid of Britain.
+it needs a population grid of Britain. It was tried next (below): the rates stayed uneven, but
+the excess went away.
+
+### A population-density map of Britain
+
+Until 2026-12-09 the map was a uniformly populated rectangle (`UNIFORM_MAP`), and full siblings
+stayed 1.08-1.10x UK Biobank's. Version 3 now places people by Great Britain's real population
+density (D-0118), and the fit holds: full siblings 1.00x, with the other counts at UK Biobank's.
+It is the default since then (D-0113).
+
+**The data.** GHS-POP R2023A, epoch 1975, 1 km (European Commission, Joint Research Centre,
+Global Human Settlement Layer; doi:10.2905/2FF68A52-5B5B-4A22-8F40-C41DA8332CFE; CC BY 4.0,
+(c) European Union 1995-2026). 1975 is its earliest epoch, the nearest to the participants'
+childhood and their parents' adulthood. `validation/gb_density_grid.py` takes each 1 km pixel's
+center to the British National Grid (inverse Mollweide, Helmert to OSGB36, Transverse
+Mercator), drops pixels outside Great Britain by a coarse latitude-longitude mask (Ireland,
+Northern Ireland, the Isle of Man, the Channel Islands, France), and sums the people into 20 km
+cells: 789 cells, 54.8 million people (Great Britain's mid-1970s population was about 54
+million). The package ships only that grid (`population/data/gb_1975_20km.npz`, 11 KB), with
+its source, licence, derivation and checksums in `population.maps.POPULATION_GRIDS`; the
+loader `population.maps.population_grid("gb_1975_20km")` checks the content's sha256. The
+grid is population-side data: it says where people live, and the recipe refers to it by name
+(`"map": {"density": "gb_1975_20km", "min_size": 50}`).
+
+**The map.** All of Great Britain on the National Grid (easting 0-660 km, northing 0-1220 km;
+87% of its people live in the old rectangle), the centers where they were. Each cell has
+offspring in proportion to its people (`PopulationGrid.sizes`; a cell that would get fewer than
+50 per generation gets none, so 531 cells at 800,000 per generation), and founders are placed
+the same way (`ukb_like.founder_deme_map`). Two changes to `Dispersal` came with it:
+
+* a local move never lands in a cell of size 0 (before, it could, and an adult moving into an
+  empty cell stayed childless; long moves already went by size);
+* `Dispersal(balance=True)` weights local moves by the destination's size and balances them
+  (symmetric Sinkhorn scaling: as many people move from one cell to another as back), so every
+  cell keeps its population. Without it, local moves send people from cities to their sparse
+  neighbors: up to 1.9x a cell's size per generation on this map.
+
+**What density does, and what it does not.** The base stage's per-center rates are needed for
+UK Biobank's participants per center, and they stay uneven on the real density: relative rates
+from 0.1 (Wrexham) and 0.22 (Barts) to 2.5 (Bristol), and E[r^2] / E[r]^2 over the people
+reached is 1.33, the same as on the uniform map (1.33). London had many people but few
+participants; real centers differed in their response. So density does not remove the cause
+put forward in D-0118. It removes the excess another way: on the uniform map relatives live in
+compact, equal cells near a center; on the real map people live in cells of very different
+sizes, moves by size take them to distant cities, and siblings born apart end up farther apart.
+At the design fitted on the uniform map (with `fraction` scaled to the larger reach), the full
+siblings relative to second and third-degree pairs (FS / (deg2+3), ratio to UK Biobank's) fell
+from 1.04 on the uniform map to 0.93-1.01 on the density map (800,000 per generation, seed 11,
+three KING cohorts):
+
+| population | FS / (deg2+3) |
+|---|---|
+| uniform map, kernels of the uniform fit | 1.04 |
+| density, same kernels, balanced | 0.93 |
+| density, same kernels, balanced, no per-center match | 0.90 |
+| density, same kernels, not balanced | 1.01 |
+
+With a deficit in place of the excess, the sibling referral (`enrich_siblings`, at its bound of
+0 in every earlier fit) has room, and the refit reaches 1.00. In short: the full-sibling excess
+came from the population side (uniform, compact settlement), not from recruitment, so the
+density map and kernels belong to a UK-like population profile and the per-center rates to a UK
+Biobank ascertainment profile (D-0119).
+
+**The kernels** were refitted on the density map, with the design held fixed, to UK Biobank's
+parent-offspring and full-sibling birthplace distances (cohort-observed, KING pairs; local moves
+at 25.4 km throughout, three cohorts each, about 100 PO pairs per cohort, so the PO bins move by
+about 0.02):
+
+| adults (stay / long) | family moves (stay / long) | FS / (deg2+3) | PO within 20 km / over 100 km | FS within 20 km / over 100 km | deg3 within 20 km |
+|---|---|---|---|---|---|
+| 0.90 / 0.03 (uniform fit) | 0.826 / 0.122 | 0.93 | 0.70 / 0.17 | 0.78 / 0.11 | 0.48 |
+| **0.85 / 0.08** | **0.90 / 0.06** | **0.98** | **0.72 / 0.13** | **0.88 / 0.06** | **0.57** |
+| 0.88 / 0.06 | 0.90 / 0.06 | 0.93 | 0.82 / 0.09 | 0.88 / 0.05 | 0.61 |
+| 0.85 / 0.08 | 0.93 / 0.04 | 0.94 | 0.82 / 0.09 | 0.91 / 0.04 | 0.62 |
+| 0.80 / 0.10 | 0.88 / 0.07 | 0.99 | 0.68 / 0.13 | 0.85 / 0.07 | 0.46 |
+| 0.83 / 0.10 | 0.90 / 0.06 | 1.01 | 0.72 / 0.17 | 0.88 / 0.06 | 0.54 |
+| 0.85 / 0.10 | 0.91 / 0.055 | 0.97 | 0.79 / 0.13 | 0.89 / 0.05 | 0.57 |
+| UK Biobank | | 1 | 0.70 / 0.17 | 0.86 / 0.07 | 0.65 |
+
+The recipe takes the bold row: it matches the full siblings' bins and second-degree birthplaces,
+with parent-offspring pairs born over 100 km apart a little short; the row below it with
+adults' long moves at 0.10 fixes that at the cost of third-degree relatives and same-center
+shares.
+
+**The fit** (`validation/ukb_calibrate.py --version 3 --map ...`, as before: 800,000 per
+generation, seed 11, multi-partner scale 0.1, two rounds; 1 hour 8 minutes, 7.4 GB). What is
+fitted, to what, and on which side:
+
+| knob | side | fitted to | value (uniform fit) |
+|---|---|---|---|
+| map | population | input: GHS-POP 1975 | uniform rectangle |
+| adults' kernel (stay / long) | population | PO birthplace distances (cohort-observed, with the family moves) | 0.85 / 0.08 (0.90 / 0.03) |
+| family moves (stay / long) | population | FS birthplace distances (cohort-observed) | 0.90 / 0.06 (0.826 / 0.122) |
+| `fraction` | ascertainment | deg2+3 per participant (cohort, KING/pedigree ratio applied) | 0.02869 (0.04703) |
+| `enrich_siblings` | ascertainment | FS per participant | 0.0008 (0) |
+| `enrich_parent_offspring` | ascertainment | PO per participant | 0.01249 (0.007482) |
+| `enrich_mates` | ascertainment | two-parent ratio | 0.2897 (0.2803) |
+| `move` (later move, mean 80 km; a population process kept in the design for now) | ascertainment | PO recruited at the same center | 0.0495 (0.149) |
+| `enrich_twins` | ascertainment | MZ pairs per participant | 0.02946 (0.03261) |
+| yield | (measured) | cohort members per person of a generation | 0.0272 (0.0189) |
+
+The later move falls to a third: on the real map relatives are already spread apart.
+
+**Result**, beside version 2 and version 3 on the uniform map (ratio to UK Biobank, KING
+classes; "fitted": three verification cohorts of about 21,800 on the fitted population; "new":
+three cohorts of 20,000 on population seeds 101-103, none used in the fit):
+
+| quantity | UKB per 10k | v2 (4 x 20k) | v3 uniform, new | v3 density, fitted | v3 density, new |
+|---|---|---|---|---|---|
+| PO pairs | 128.1 | 0.98 | 1.01 | 0.97 | 0.99 |
+| FS pairs | 463.8 | 1.02 | 1.10 | 1.00 | 1.00 |
+| deg2 pairs | 227.2 | 1.01 | 1.08 | 0.99 | 1.02 |
+| deg3 pairs | 1369.8 | 1.02 | 1.01 | 1.00 | 1.00 |
+| two-parent ratio | 0.26 | 0.96 | 0.89 | 0.89 | 0.94 |
+| FS groups | 412.2 | 1.04 | 1.10 | 1.03 | 1.02 |
+| related individuals | 3023 | 1.12 | 1.08 | 1.09 | 1.09 |
+| RDR offspring | 946.0 | | 1.09 | 1.02 | 1.01 |
+| MZ pairs | 3.67 | (none) | 0.76 | 1.05 | 0.72 |
+| same center PO / FS / deg2 / deg3 | 0.84 / 0.69 / 0.64 / 0.50 | | 0.85 / 0.68 / 0.61 / 0.53 | 0.83 / 0.69 / 0.63 / 0.50 | 0.84 / 0.67 / 0.61 / 0.50 |
+| FS born over 20 km apart | 0.137 | | 0.15 | 0.12 | 0.12 |
+| participants per center | | | within 10% but Wrexham (1.9x) | within 7% | within 6% but Wrexham (1.15x) |
+
+(As before, the two-parent ratio of the "new" columns and of version 2 is the ratio of families
+with two genotyped parents to families with one; the fitted column uses offspring.) The MZ pairs
+are about 5 per cohort of 20,000, so their ratio moves by 0.3 between fits. Other figures on new
+populations: participants with 0 / 1 / 2+ relatives 0.67 / 0.24 / 0.09 (UK Biobank 0.70 / 0.22 /
+0.08), related individuals per related pair 1.50 (1.38), twins 2.34% of participants (2.27%),
+women 52.7% (54.4%), full siblings per person born 1937-1970 2.36. Cost: 5.5 minutes and 11.1 GB
+for the three replicates of 20,000 (12.5 minutes and 15.7 GB on the uniform map), because more
+of the population is within reach.
+
+**What is still off.**
+
+* Birthplaces of relatives: parent-offspring pairs born within 20 km 0.74-0.78 (0.70) and over
+  100 km 0.12-0.14 (0.17); third-degree relatives born 20-50 km apart 0.15-0.16 (0.07), and
+  within 20 km 0.56 (0.65), the 20 km cells' artifact noted above.
+* Random pairs born within 20 km 0.01 (0.04): cells of 20 km put few pairs that close.
+* The share of participants with a relative by center now has UK Biobank's London pattern in
+  part (Barts 0.21, Croydon 0.23, Wrexham 0.16 lowest; Newcastle 0.40, Bristol 0.42 highest;
+  UK Biobank 16% at Barts to 40% at Stoke and Newcastle).
+* Distant relatives (Nait Saada et al.'s curve): 60% of participants have a relative sharing at
+  least 226.5 cM (UK Biobank 23%; version 2 64%), as the population is far smaller than
+  Britain's.
+* Women 52.7% (54.4%): the mates added are mostly men.
 
 ### Cost of the stage engine at this scale
 
