@@ -92,44 +92,39 @@ def test_compare_table_and_targets(cohort):
     assert "0x2" in d["families"] or not t.families
 
 
-def test_ukb_like_cohort_recipe():
-    """Version 2 (the default until 2026-12-09)."""
-    from popstatgensim.cohort import SamplingDesign, ukb_like_cohort
-    from popstatgensim.cohort.ukb_like import UKB_LIKE_V2
+def test_ukb_like_cohort_version_2():
+    """``simulation:ukb_like@2`` through the profiles: its design, window, yield and seeds."""
+    from popstatgensim import profiles
+    from helpers.ukb import ukb_simulation
 
-    sc = ukb_like_cohort(400, seed=3, genome=psg.GenomeMap.human_like(200), generations=7,
-                         version=2)
+    sim = ukb_simulation(2, generations=7)
+    assert sim.label == "simulation:ukb_like@2+mods"
+    sc = sim.cohort(400, population_seed=3, sampling_seed=1, genome=psg.GenomeMap.human_like(200))
     c = sc.cohort
     pop = c.pop
-    assert sc.design == SamplingDesign.preset("ukb_like_families_v2")
+    assert sc.design == profiles.ascertainment("ukb_like@2").design()
     yob = np.floor(c.attr("birth_year"))
     assert yob.min() >= 1937 and yob.max() <= 1970
     # the window spans several generations (birth years drawn during the run)
     assert len(np.unique(c.attr("generation"))) >= 2
-    assert pop.individuals.generation_sizes[0] >= 400 / UKB_LIKE_V2["yield"]
+    assert pop.individuals.generation_sizes[0] >= 400 / sim.cohort_yield
     assert 0.5 * 400 < c.n < 2 * 400
     assert sc.enriched.any()
     fs = family_structure(c)
     assert fs.classify == "king" and fs.pairs["FS"] > 0
-    with pytest.raises(TypeError):
-        ukb_like_cohort(400, pop=pop, generations=3)
-    again = ukb_like_cohort(pop=pop, version=2)
+    again = sim.cohort(400, pop=pop, sampling_seed=1)
     np.testing.assert_array_equal(again.cohort.idx, c.idx)
-    # the default is version 3: its design
-    from popstatgensim.cohort.ukb_like import UKBLikeDesign, ukb_like_design
-    assert isinstance(ukb_like_design(), UKBLikeDesign)
+    rec = profiles.build_record(again)["cohort"]
+    assert rec["mode"] == "transport"      # the population is modified (+mods), not @2 itself
 
 
-def test_ukb_like_cohort_version_1():
-    """Version 1 stays available: its design and population, and its output for a fixed seed
-    (cohort size, pair counts and a digest of members, birth years and generations). The members
-    drawn before the stage engine (recorded before version 2 became the default) are reproduced
-    by the deprecated legacy numbers; the default per-person numbers have their own reference."""
+def test_ukb_like_cohort_version_1_is_reproducible():
+    """``simulation:ukb_like@1`` gives the same cohort for fixed seeds (cohort size, pair counts
+    and a digest of members, birth years and generations: references recorded at the migration
+    to profiles, 2026-12-10)."""
     import hashlib
 
-    from popstatgensim.cohort import SamplingDesign, ukb_like_cohort
-    from popstatgensim.cohort._legacy_sampling import legacy_sample_cohort
-    from popstatgensim.cohort.ukb_like import UKB_LIKE
+    from helpers.ukb import ukb_simulation
 
     def digest(c):
         h = hashlib.sha256()
@@ -137,20 +132,15 @@ def test_ukb_like_cohort_version_1():
             h.update(np.ascontiguousarray(np.asarray(a)).tobytes())
         return h.hexdigest()[:16]
 
-    sc = ukb_like_cohort(400, seed=3, sampling_seed=5, genome=psg.GenomeMap.human_like(200),
-                         generations=7, version=1)
+    sim = ukb_simulation(1, generations=7)
+    sc = sim.cohort(400, population_seed=3, sampling_seed=5, genome=psg.GenomeMap.human_like(200))
     c = sc.cohort
-    assert sc.design == SamplingDesign.ukb_like_families()
-    assert c.pop.individuals.generation_sizes[0] >= 400 / UKB_LIKE["yield"]
+    assert c.pop.individuals.generation_sizes[0] >= 400 / sim.cohort_yield
+    # the same as ukb_like_cohort(version=1) drew before the migration: the profile path is
+    # bit-identical for versions 1 and 2
     assert c.n == 423
     assert dict(family_structure(c).pairs) == {"MZ": 0, "PO": 6, "FS": 15, "deg2": 9, "deg3": 58}
     assert digest(c) == "c74d6fdff690b8cd"
-    with pytest.warns(DeprecationWarning):
-        old = legacy_sample_cohort(c.pop, "ukb_like_families", seed=5).cohort
-    assert old.n == 385
-    assert dict(family_structure(old).pairs) == {"MZ": 0, "PO": 3, "FS": 17, "deg2": 3,
-                                                 "deg3": 48}
-    assert digest(old) == "6e086823eebd0c1a"
 
 
 def test_compare_table_aligns_replicates_with_different_families():

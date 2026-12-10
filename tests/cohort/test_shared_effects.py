@@ -11,16 +11,17 @@ import pytest
 import popstatgensim as psg
 from popstatgensim.cohort import Ascertainment, ascertain
 from popstatgensim.cohort.ascertainment import Shared, Spread, Stage, shared_effects
-from popstatgensim.cohort.ukb_like import ukb_like_population
 from popstatgensim.core.errors import SpecError
+
+from helpers.ukb import ukb_population, ukb_simulation
 
 N_REGIONS = 4
 
 
 @pytest.fixture(scope="module")
 def pop():
-    p = ukb_like_population(100, genome=psg.GenomeMap.human_like(50), seed=31, version=2,
-                            generations=5)
+    p = ukb_population(100, genome=psg.GenomeMap.human_like(50), seed=31, version=2,
+                       generations=5)
     # an integer-coded grouping with a few levels, for group-level tables
     p.individuals.add_attr("region", np.arange(p.individuals.n) % N_REGIONS)
     return p
@@ -367,17 +368,17 @@ CROSS = "community×nuclear_family"   # the pair is sorted
 def demes_pop():
     """A UK Biobank-like population in four communities (islands; a quarter of adults mate
     outside their birth community, so some parents and children live apart)."""
-    import math
-
-    from popstatgensim.cohort.ukb_like import ukb_like_recipe
     from popstatgensim.population import Structure
 
-    n = int(math.ceil(100 / ukb_like_recipe(2)["yield"]))
-    n += n % 2
+    sim = ukb_simulation(2)
+    fam = sim.population_profile.family
+    n = sim.population_size(100)
     s = Structure.islands(N_DEMES, n=n // N_DEMES, m=0.3)
-    return ukb_like_population(100, genome=psg.GenomeMap.human_like(50), seed=31, version=2,
-                               generations=5, structure=s,
-                               deme_map=np.full((1, N_DEMES), 1 / N_DEMES))
+    pop = psg.Population(genome=psg.GenomeMap.human_like(50),
+                         founders=psg.founders.Independent(n=n), mating=fam.mating(),
+                         birth_years=fam.birth_year_model(), structure=s,
+                         deme_map=np.full((1, N_DEMES), 1 / N_DEMES), seed=31)
+    return pop.run(5)
 
 
 def _child_mother(pop):

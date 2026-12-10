@@ -1,0 +1,17 @@
+profile:
+  kind: simulation
+  name: ukb_like
+  version: 2
+  status: released
+  description: "A UK Biobank-like cohort, version 2: population:uk_1900_1970@2 recruited by ascertainment:ukb_like@2, fitted jointly to UK Biobank's relatives"
+population: population:uk_1900_1970@2
+ascertainment: ascertainment:ukb_like@2
+cohort_yield: 0.0365             # cohort members per person of a generation (measured with the fitted design)
+export_layout: ukb_like
+fit: null                       # the fit record (P5); the fit is described in docs/architecture/ukb_like_cohort.md
+overrides: {}
+targets: [targets:ukb_family_counts@1, targets:ukb_facts@1]
+provenance:
+  doc: docs/architecture/ukb_like_cohort.md (version 2)
+  migrated_from: "cohort.ukb_like (version 2, 2026-12-10)"
+digest: b6824253132ddfd3ed90f4e9050daac79e7fe6dc872eec930fddd83ff5bf6eb7

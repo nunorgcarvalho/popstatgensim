@@ -1,9 +1,9 @@
 """Simulate UK Biobank-like cohorts and tabulate their family structure beside UK Biobank's.
 
-Each replicate builds a population with `cohort.ukb_like_population` (its own seed), recruits
-a cohort with the recipe's design (version 2, ``"ukb_like_families_v2"``, by default;
-``--version 1``: ``"ukb_like_families"``; ``--version 3``: `UKBLikeDesign`, with the geography
-statistics of `calibration.geography_stats` against `UKB_GEO_TARGETS`) and tabulates it with
+Each replicate draws a cohort from ``simulation:ukb_like@<version>`` (`popstatgensim.profiles`;
+default the registry's default version, 3; one seed per replicate gives the population and
+sampling seeds), with the geography statistics of `calibration.geography_stats` against
+``targets:ukb_geo@1`` for version 3, and tabulates it with
 `cohort.family_structure.family_structure` (KING classes from exact IBD). The table gives UK
 Biobank's counts (`UKB_FAMILY_COUNTS`, aggregates) and the simulated ones per 10,000
 participants (replicates pooled, with the replicate SD) and scaled to UK Biobank's 487,661.
@@ -66,24 +66,28 @@ def main():
     ap.add_argument("--seed", type=int, default=1, help="seed of the first replicate")
     ap.add_argument("--sites", type=int, default=2000, help="sites on the human-like map")
     ap.add_argument("--no-distant", action="store_true", help="skip the closest-relative check")
-    ap.add_argument("--version", type=int, default=2,
-                    help="recipe version (cohort.ukb_like; default 2, the current default)")
+    ap.add_argument("--version", type=int, default=None,
+                    help="version of simulation:ukb_like (default: the registry's default)")
     ap.add_argument("--out", default="validation_out")
     a = ap.parse_args()
 
     import popstatgensim as psg
-    from popstatgensim.cohort import ukb_like_cohort
-    from popstatgensim.cohort.calibration import (UKB_FACTS, UKB_GEO_TARGETS, geography_stats,
-                                                  population_stats, target_table)
+    from popstatgensim import profiles
+    from popstatgensim.cohort.calibration import (geography_stats, population_stats,
+                                                  target_table, target_values)
     from popstatgensim.cohort.family_structure import (UKB_FAMILY_COUNTS, compare_table,
                                                        family_structure)
+
+    sim = profiles.simulation("ukb_like" if a.version is None else f"ukb_like@{a.version}")
+    a.version = sim.ref.version
+    FACTS = target_values("targets:ukb_facts@1")
+    GEO = target_values("targets:ukb_geo@1")
 
     os.makedirs(a.out, exist_ok=True)
     counts, reps = [], []
     for r in range(a.reps):
         t0 = time.time()
-        sc = ukb_like_cohort(a.n_cohort, seed=a.seed + r, version=a.version,
-                             genome=psg.GenomeMap.human_like(a.sites))
+        sc = sim.cohort(a.n_cohort, seed=a.seed + r, genome=psg.GenomeMap.human_like(a.sites))
         fs = family_structure(sc.cohort)
         rec = fs.to_dict()
         rec.update(seed=a.seed + r, n_eligible=sc.n_eligible, n_enriched=int(sc.enriched.sum()))
@@ -91,8 +95,8 @@ def main():
         yb = np.floor(sc.cohort.attr("birth_year"))
         rec["birth_year_deciles"] = np.percentile(yb, np.arange(10, 100, 10)).tolist()
         if a.version == 3:
-            from popstatgensim.cohort.ukb_like import ukb_like_design
-            rec["geography"] = geography_stats(sc.cohort, fs, ukb_like_design(3).places)
+            rec["geography"] = geography_stats(sc.cohort, fs,
+                                               sim.ascertainment_profile.family.places)
             co = np.asarray(sc.cohort.pop.individuals.attrs["co_twin"])
             ywin = np.floor(np.asarray(sc.cohort.pop.individuals.attrs["birth_year"]))
             win = (ywin >= 1937) & (ywin <= 1970)
@@ -107,7 +111,7 @@ def main():
         print(f"replicate {r}: n={fs.n} pairs={fs.pairs} ({time.time() - t0:.0f}s)", flush=True)
 
     table = compare_table(counts, UKB_FAMILY_COUNTS)
-    lines = [f"# UK Biobank-like cohorts (recipe version {a.version}): {a.reps} replicate(s) of "
+    lines = [f"# UK Biobank-like cohorts ({sim.label}): {a.reps} replicate(s) of "
              f"about {a.n_cohort:,}", "",
              table, ""]
     if not a.no_distant:
@@ -119,26 +123,25 @@ def main():
     ps = [rec["population"] for rec in reps]
     dec = np.mean([rec["birth_year_deciles"] for rec in reps], axis=0)
     lines += ["", "| population (born 1937-1970) | UKB / literature | simulated |", "|---|---|---|",
-              f"| full siblings | {UKB_FACTS['full_sibs_reported']:.2f} (reported) | "
+              f"| full siblings | {FACTS['full_sibs_reported']:.2f} (reported) | "
               f"{np.mean([p['full_sibs'] for p in ps]):.2f} |",
               f"| half siblings | - | {np.mean([p['half_sibs'] for p in ps]):.2f} |",
               f"| parents with offspring by 2+ partners | - | "
               f"{np.mean([p['parents_mpf'] for p in ps]):.3f} |",
-              f"| cohort birth-year deciles | {UKB_FACTS['birth_year_deciles'][1:-1]} | "
+              f"| cohort birth-year deciles | {FACTS['birth_year_deciles'][1:-1]} | "
               f"{tuple(int(round(x)) for x in dec)} |"]
     if a.version == 3:
         geo = [rec["geography"] for rec in reps]
-        names = [k for k in UKB_GEO_TARGETS if not k.startswith("center_share")]
+        names = [k for k in GEO if not k.startswith("center_share")]
         lines += ["", "Geography (shares; per replicate mean +- SD):", "",
-                  target_table(geo, UKB_GEO_TARGETS, names), "",
-                  target_table(geo, UKB_GEO_TARGETS,
-                               [k for k in UKB_GEO_TARGETS if k.startswith("center_share")]), "",
+                  target_table(geo, GEO, names), "",
+                  target_table(geo, GEO, [k for k in GEO if k.startswith("center_share")]), "",
                   "| related share by center | simulated (mean) |", "|---|---|"]
         for k in sorted({k for g in geo for k in g if k.startswith("related_share_")}):
             lines.append(f"| {k[14:]} | {np.mean([g[k] for g in geo if k in g]):.2f} |")
         lines += ["", "| twins | UKB | simulated |", "|---|---|---|",
                   f"| share of participants who are twins | "
-                  f"{UKB_FACTS['multiple_birth_share']:.4f} (any multiple birth) | "
+                  f"{FACTS['multiple_birth_share']:.4f} (any multiple birth) | "
                   f"{np.mean([r['cohort_twin_share'] for r in reps]):.4f} |",
                   f"| female share | 0.544 | {np.mean([r['female_share'] for r in reps]):.3f} |"]
     md = "\n".join(lines)
