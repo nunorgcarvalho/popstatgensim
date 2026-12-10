@@ -1,8 +1,9 @@
 # Simulation profiles: a population profile plus an ascertainment profile
 
 Status: **design; the user's answers are D-0120 and D-0123 to D-0129. P1 (the core), P2 (the
-UK Biobank-like profiles, authoring.md section 11; the old `ukb_like_*` API removed) and P3 (the
-generic profiles, authoring.md section 10) are implemented** (`src/popstatgensim/profiles/`;
+UK Biobank-like profiles, authoring.md section 11; the old `ukb_like_*` API removed), P3 (the
+generic profiles, authoring.md section 10) and P5 (fit records and the fit driver, authoring.md
+section 12) are implemented** (`src/popstatgensim/profiles/`;
 working reference: `docs/profiles/authoring.md`). As built, P2 differs from the plan below in two
 points: the centers and their participant counts are parameters of `ascertainment:ukb_like@3`
 rather than datasets, and the later move is keyed by the population's seed, so version 3's

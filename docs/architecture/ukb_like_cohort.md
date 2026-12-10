@@ -57,6 +57,17 @@ description and results are in the sections headed "Version 1" below. All are fi
 shared calibration framework, `cohort/calibration.py`, against the target sets
 `targets:ukb_family_counts@1`, `targets:ukb_geo@1` and `targets:ukb_facts@1`.
 
+**Fit records.** Each version's fit is stored as a fit record,
+`profiles/data/fits/ukb_like/<k>.json` (`profiles.simulation("ukb_like@3").fit_record()`; the
+schema is in `profiles.fit` and [../profiles/authoring.md](../profiles/authoring.md) section 12):
+the knobs by side (population or ascertainment) and level (inner, outer, secant), the targets,
+the method, scale, results and cost. The records of versions 1 to 3 were entered on 2026-12-10
+from the numbers of the runs described below; nothing was re-run. The result, grid and knob
+tables on this page are generated from the records (`python -m popstatgensim.profiles.fit_tables
+docs/architecture/ukb_like_cohort.md`; a test fails when the page is out of date), so edit a
+record, not a table. The prose, and the tables of earlier attempts that were superseded, stay
+hand-written.
+
 **Names before the profiles (2026-12-10).** The sections below record the fits as they were
 run, under the names of the time. They map to the profiles as follows (D-0124 to D-0126; the old
 names were removed, with no wrappers):
@@ -135,6 +146,7 @@ What drove the design:
 Four replicates of 20,000 (seeds 101-104) and one of 60,000 (seed 201), none used in the fit;
 per 10,000 participants (replicate SD), and the 60,000 cohort scaled to UK Biobank's size:
 
+<!-- fit-table {"type": "results", "columns": [["UKB per 10k", "simulation:ukb_like@1/new_4x20k:target"], ["4 x 20k per 10k", "simulation:ukb_like@1/new_4x20k"], ["60k per 10k", "simulation:ukb_like@1/new_60k"], ["UKB count", "simulation:ukb_like@1/new_60k:target_count", ",d"], ["60k scaled to 487,661", "simulation:ukb_like@1/new_60k:scaled_count", ",d"]], "rows": ["PO", "FS", "deg2", "deg3", "deg2+3", "MZ", "related", "fs_groups", {"label": "of 2 / 3 / 4", "format": "{fs_groups_2} / {fs_groups_3} / {fs_groups_4}"}, {"label": "of 5 / 6", "format": "{fs_groups_5} / {fs_groups_6}"}, {"label": "families, 0 parents (offspring)", "format": "{families_0} ({families_0_offspring})"}, {"label": "families, 1 parent (offspring)", "format": "{families_1} ({families_1_offspring})"}, {"label": "families, 2 parents (offspring)", "format": "{families_2} ({families_2_offspring})"}, "rdr_offspring", "family_members"]} -->
 | quantity | UKB per 10k | 4 x 20k per 10k | 60k per 10k | UKB count | 60k scaled to 487,661 |
 |---|---|---|---|---|---|
 | PO pairs | 128.1 | 122.7 +- 9.5 | 132.6 | 6,249 | 6,468 |
@@ -145,13 +157,14 @@ per 10,000 participants (replicate SD), and the 60,000 cohort scaled to UK Bioba
 | MZ pairs | 3.7 | 0 | 0 | 179 | 0 |
 | related individuals (deg <= 3) | 3023 | 3323 +- 32 | 3364 | 147,428 | 164,054 |
 | FS groups | 412.2 | 427.2 +- 3.3 | 418.1 | 20,102 | 20,391 |
-| of 2 / 3 / 4 | 389.8 / 20.8 / 1.3 | 408.7 / 17.5 / 1.0 | 397.5 / 19.2 / 1.4 | 19,010 / 1,016 / 64 | 19,387 / 938 / 66 |
+| of 2 / 3 / 4 | 389.8 / 20.8 / 1.31 | 408.7 / 17.5 / 1.0 | 397.5 / 19.2 / 1.4 | 19,010 / 1,016 / 64 | 19,387 / 938 / 66 |
 | of 5 / 6 | 0.21 / 0.04 | 0 / 0 | 0 / 0 | 10 / 2 | 0 / 0 |
 | families, 0 parents (offspring) | 407.8 (839.7) | 423.2 (865.9) | 414.1 (849.8) | 19,889 (40,951) | 20,193 (41,439) |
 | families, 1 parent (offspring) | 80.7 (84.5) | 79.6 (83.1) | 82.3 (86.7) | 3,934 (4,120) | 4,016 (4,230) |
 | families, 2 parents (offspring) | 21.0 (21.7) | 19.2 (19.8) | 23.0 (23.0) | 1,024 (1,060) | 1,119 (1,119) |
 | RDR offspring | 946.0 | 968.8 +- 6.2 | 959.4 | 46,131 | 46,788 |
 | offspring + parents | 1058.0 | 1078.8 +- 9.9 | 1076.5 | 51,596 | 52,499 |
+<!-- /fit-table -->
 
 Reproduce with `PYTHONPATH=src python validation/ukb_family_structure.py --version 1
 --n-cohort 20000 --reps 4 --seed 101` (the table and closest-relative shares go to `--out`).
@@ -258,9 +271,10 @@ Two levels, with the targets and statistics of `cohort/calibration.py` (`UKB_TAR
   populations (400,000 per generation, 10 generations), the design refitted on each, then KING
   classes on 3-4 fresh cohorts per point:
 
+<!-- fit-table {"type": "grid", "ref": "simulation:ukb_like@2", "grid": "mpf_scale", "columns": [["multi-partner scale", "{label}"], ["parents with offspring by 2+ partners", "{parents_mpf}"], ["half sibs per person", "{half_sibs:.2f}"], ["full sibs per person", "{full_sibs:.2f}"], ["KING deg2 / UKB", "{deg2_ratio:.2f}"], ["deg3 / UKB", "{deg3_ratio:.2f}"], ["deg2 that are HS", "{deg2_share_HS:.2f}"]]} -->
 | multi-partner scale | parents with offspring by 2+ partners | half sibs per person | full sibs per person | KING deg2 / UKB | deg3 / UKB | deg2 that are HS |
 |---|---|---|---|---|---|---|
-| 0 | 0 | 0 | 2.34 | 0.80 | 1.02 | 0 |
+| 0 | 0 | 0.00 | 2.34 | 0.80 | 1.02 | 0.00 |
 | 0.1 | 0.019 | 0.16 | 2.32 | 0.89 | 1.06 | 0.11 |
 | 0.15 | 0.027 | 0.23 | 2.30 | 0.94 | 1.03 | 0.18 |
 | 0.2 | 0.037 | 0.30 | 2.29 | 1.00 | 1.04 | 0.23 |
@@ -269,7 +283,8 @@ Two levels, with the targets and statistics of `cohort/calibration.py` (`UKB_TAR
 | 0.35 | 0.063 | 0.51 | 2.26 | 1.12 | 0.99 | 0.32 |
 | 0.5 | 0.088 | 0.69 | 2.22 | 1.11 | 0.95 | 0.37 |
 | 1 (1970 cohort) | 0.163 | 1.17 | 2.10 | 1.38 | 0.93 | 0.54 |
-| `uk_1970` mating, age participation | 0.170 | 1.17 | 1.75 | 1.29 | 0.82 | 0.60 |
+| `uk_1970` mating, age participation | 0.17 | 1.17 | 1.75 | 1.29 | 0.82 | 0.60 |
+<!-- /fit-table -->
 
 A line through the points up to 0.5 (deg2 ratio 0.83 + 0.66 x scale) reaches 1 at 0.255; the
 recipe uses 0.25. With no half siblings at all, avuncular pairs alone give 80% of UK Biobank's
@@ -289,6 +304,7 @@ Version 2 on new population seeds, none used in the fit: four replicates of 20,0
 101-104) and one of 60,000 (seed 201); per 10,000 participants (replicate SD), version 1's
 result beside them.
 
+<!-- fit-table {"type": "results", "columns": [["UKB per 10k", "simulation:ukb_like@2/new_4x20k:target"], ["v2, 4 x 20k", "simulation:ukb_like@2/new_4x20k"], ["v2, 60k", "simulation:ukb_like@2/new_60k:achieved"], ["v1, 4 x 20k", "simulation:ukb_like@1/new_4x20k:achieved"], ["v1, 60k", "simulation:ukb_like@1/new_60k:achieved"]], "rows": ["PO", "FS", "deg2", "deg3", "deg2+3", "related", "fs_groups", {"label": "of 3 / 4", "format": "{fs_groups_3} / {fs_groups_4}"}, {"label": "of 5 / 6", "format": "{fs_groups_5} / {fs_groups_6}"}, {"label": "families, 0 / 1 / 2 parents", "format": "{families_0} / {families_1} / {families_2}"}, "rdr_offspring", "family_members", "closest_630"]} -->
 | quantity | UKB per 10k | v2, 4 x 20k | v2, 60k | v1, 4 x 20k | v1, 60k |
 |---|---|---|---|---|---|
 | PO pairs | 128.1 | 126.0 +- 9.4 | 128.9 | 122.7 | 132.6 |
@@ -304,6 +320,7 @@ result beside them.
 | RDR offspring | 946.0 | 976.8 +- 25.6 | 956.1 | 968.8 | 959.4 |
 | offspring + parents | 1058.0 | 1064.4 +- 45.7 | 1070.7 | 1078.8 | 1076.5 |
 | closest relative >= 630 cM | 30.2% | 33.9% | 33.5% | 33% | 33% |
+<!-- /fit-table -->
 
 Demography of the simulated population (people born 1937-1970): 2.29 full siblings per person
 (UK Biobank participants report 2.23), 0.37 half siblings, 4.5% of their parents with offspring
@@ -333,6 +350,7 @@ deprecated private path, for a test that shows the engine reproduces the old mem
 Version 2's fit re-checked under the new numbers, with the command of the table above (same
 population seeds 101-104, 4 x 20,000; per 10,000, replicate SD):
 
+<!-- fit-table {"type": "results", "columns": [["UKB per 10k", "simulation:ukb_like@2/new_4x20k:target"], ["v2 before", "simulation:ukb_like@2/new_4x20k"], ["v2, per-person numbers", "simulation:ukb_like@2/new_4x20k_per_person"]], "rows": ["PO", "FS", "deg2", "deg3", "deg2+3", "related", "fs_groups", {"label": "of 3 / 4", "format": "{fs_groups_3} / {fs_groups_4}"}, {"label": "families, 0 / 1 / 2 parents", "format": "{families_0} / {families_1} / {families_2}"}, "rdr_offspring", "family_members", "closest_630"]} -->
 | quantity | UKB per 10k | v2 before | v2, per-person numbers |
 |---|---|---|---|
 | PO pairs | 128.1 | 126.0 +- 9.4 | 126.8 +- 6.1 |
@@ -347,6 +365,7 @@ population seeds 101-104, 4 x 20,000; per 10,000, replicate SD):
 | RDR offspring | 946.0 | 976.8 +- 25.6 | 981.3 +- 11.3 |
 | offspring + parents | 1058.0 | 1064.4 +- 45.7 | 1095.9 +- 14.7 |
 | closest relative >= 630 cM | 30.2% | 33.9% | 33.9% |
+<!-- /fit-table -->
 
 Every fitted target is within replicate noise of the earlier run and of UK Biobank, so the knobs
 were not refitted. Cost was unchanged (11 minutes, 27 GB peak for the four replicates).
@@ -547,6 +566,7 @@ On new populations (`validation/ukb_family_structure.py --version 3 --n-cohort 2
 --seed 101`: population seeds 101-103, none used in the fit, 2,000 sites, KING classes), per
 10,000 participants (replicate SD):
 
+<!-- fit-table {"type": "results", "columns": [["UKB", "simulation:ukb_like@3/uniform_new:target"], ["v3, 3 x 20k", "simulation:ukb_like@3/uniform_new"], ["ratio", "simulation:ukb_like@3/uniform_new:ratio"]], "rows": ["MZ", "PO", "FS", "deg2", "deg3", "related", {"label": "FS groups (of 3 / 4)", "format": "{fs_groups} ({fs_groups_3} / {fs_groups_4})"}, {"label": "families, 0 / 1 / 2 parents", "format": "{families_0} / {families_1} / {families_2}"}, "rdr_offspring", {"label": "closest relative >= 630 / 226.5 / 56.6 cM", "format": "{closest_630} / {closest_226} / {closest_57}"}, {"label": "same center: MZ / PO / FS / deg2 / deg3", "fmt": ".2f", "format": "{same_center_MZ} / {same_center_PO} / {same_center_FS} / {same_center_deg2} / {same_center_deg3}"}, {"label": "FS born more than 20 / 100 km apart", "format": "{fs_born_over_20km} / {fs_born_over_100km}"}, {"label": "participants with 0 / 1 / 2+ relatives", "fmt": ".2f", "format": "{relatives_0} / {relatives_1} / {relatives_2+}"}, "related_per_pair", "twin_share", "female_share"]} -->
 | quantity | UKB | v3, 3 x 20k | ratio |
 |---|---|---|---|
 | MZ pairs | 3.67 | 2.8 +- 1.3 | 0.76 |
@@ -555,16 +575,17 @@ On new populations (`validation/ukb_family_structure.py --version 3 --n-cohort 2
 | deg2 pairs | 227.2 | 245.2 +- 8.7 | 1.08 |
 | deg3 pairs | 1369.8 | 1383.9 +- 34.6 | 1.01 |
 | related individuals (deg <= 3) | 3023 | 3267 +- 37 | 1.08 |
-| FS groups (of 3 / 4) | 412.2 (20.8 / 1.31) | 453.7 (25.4 / 1.32) | 1.10 |
+| FS groups (of 3 / 4) | 412.2 (20.8 / 1.31) | 453.7 (25.4 / 1.32) | 1.10 (1.22 / 1.01) |
 | families, 0 / 1 / 2 parents | 407.8 / 80.7 / 21.0 | 448.9 / 83.3 / 19.3 | 1.10 / 1.03 / 0.92 |
 | RDR offspring | 946.0 | 1033.7 +- 17.8 | 1.09 |
-| closest relative >= 630 / 226.5 / 56.6 cM | 30.2% / 23.4% / 64.6% | 32.6% / 56.2% / 93.8% | |
-| same center: MZ / PO / FS / deg2 / deg3 | 0.79 / 0.84 / 0.69 / 0.64 / 0.50 | 0.64 / 0.85 / 0.68 / 0.61 / 0.53 | |
-| FS born more than 20 / 100 km apart | 13.7% / 6.7% | 15% / 8% | |
-| participants with 0 / 1 / 2+ relatives | 0.70 / 0.22 / 0.08 | 0.67 / 0.23 / 0.09 | |
-| related individuals per related pair | 1.379 | 1.44 | |
-| participants who are twins | 2.27% (any multiple birth) | 2.24% | |
-| women | 54.4% | 53.4% | |
+| closest relative >= 630 / 226.5 / 56.6 cM | 30.2% / 23.4% / 64.6% | 32.6% / 56.2% / 93.8% | 1.08 / 2.40 / 1.45 |
+| same center: MZ / PO / FS / deg2 / deg3 | 0.79 / 0.84 / 0.69 / 0.64 / 0.50 | 0.64 / 0.85 / 0.68 / 0.61 / 0.53 | 0.81 / 1.01 / 0.99 / 0.95 / 1.06 |
+| FS born more than 20 / 100 km apart | 0.137 / 0.067 | 0.15 / 0.08 | 1.09 / 1.19 |
+| participants with 0 / 1 / 2+ relatives | 0.70 / 0.22 / 0.08 | 0.67 / 0.23 / 0.09 | 0.96 / 1.05 / 1.12 |
+| related individuals per related pair | 1.379 | 1.44 | 1.04 |
+| participants who are twins | 2.27% | 2.24% | 0.99 |
+| women | 54.4% | 53.4% | 0.98 |
+<!-- /fit-table -->
 
 The full-sibling excess is larger on new populations than on the fitted one (1.10x against
 1.08x), as it was before the family moves (1.18x against 1.14x). Against Nait Saada et al.'s
@@ -810,16 +831,18 @@ parent-offspring and full-sibling birthplace distances (cohort-observed, KING pa
 at 25.4 km throughout, three cohorts each, about 100 PO pairs per cohort, so the PO bins move by
 about 0.02):
 
-| adults (stay / long) | family moves (stay / long) | FS / (deg2+3) | PO within 20 km / over 100 km | FS within 20 km / over 100 km | deg3 within 20 km |
-|---|---|---|---|---|---|
-| 0.90 / 0.03 (uniform fit) | 0.826 / 0.122 | 0.93 | 0.70 / 0.17 | 0.78 / 0.11 | 0.48 |
-| **0.85 / 0.08** | **0.90 / 0.06** | **0.98** | **0.72 / 0.13** | **0.88 / 0.06** | **0.57** |
-| 0.88 / 0.06 | 0.90 / 0.06 | 0.93 | 0.82 / 0.09 | 0.88 / 0.05 | 0.61 |
-| 0.85 / 0.08 | 0.93 / 0.04 | 0.94 | 0.82 / 0.09 | 0.91 / 0.04 | 0.62 |
-| 0.80 / 0.10 | 0.88 / 0.07 | 0.99 | 0.68 / 0.13 | 0.85 / 0.07 | 0.46 |
-| 0.83 / 0.10 | 0.90 / 0.06 | 1.01 | 0.72 / 0.17 | 0.88 / 0.06 | 0.54 |
-| 0.85 / 0.10 | 0.91 / 0.055 | 0.97 | 0.79 / 0.13 | 0.89 / 0.05 | 0.57 |
-| UK Biobank | | 1 | 0.70 / 0.17 | 0.86 / 0.07 | 0.65 |
+<!-- fit-table {"type": "grid", "ref": "simulation:ukb_like@3", "grid": "kernels", "bold_chosen": true, "columns": [["point", "{label}"], ["adults (stay / long)", "{adults_stay:.2f} / {adults_long:.2f}"], ["family moves (stay / long)", "{moves_stay} / {moves_long}"], ["FS / (deg2+3)", "{fs_over_deg23:.2f}"], ["PO within 20 km / over 100 km", "{po_le20:.2f} / {po_gt100:.2f}"], ["FS within 20 km / over 100 km", "{fs_le20:.2f} / {fs_gt100:.2f}"], ["deg3 within 20 km", "{deg3_le20:.2f}"]]} -->
+| point | adults (stay / long) | family moves (stay / long) | FS / (deg2+3) | PO within 20 km / over 100 km | FS within 20 km / over 100 km | deg3 within 20 km |
+|---|---|---|---|---|---|---|
+| uniform fit | 0.90 / 0.03 | 0.826 / 0.122 | 0.93 | 0.70 / 0.17 | 0.78 / 0.11 | 0.48 |
+| **g1** | **0.85 / 0.08** | **0.9 / 0.06** | **0.98** | **0.72 / 0.13** | **0.88 / 0.06** | **0.57** |
+| g2 | 0.88 / 0.06 | 0.9 / 0.06 | 0.93 | 0.82 / 0.09 | 0.88 / 0.05 | 0.61 |
+| g3 | 0.85 / 0.08 | 0.93 / 0.04 | 0.94 | 0.82 / 0.09 | 0.91 / 0.04 | 0.62 |
+| g4 | 0.80 / 0.10 | 0.88 / 0.07 | 0.99 | 0.68 / 0.13 | 0.85 / 0.07 | 0.46 |
+| g5 | 0.83 / 0.10 | 0.9 / 0.06 | 1.01 | 0.72 / 0.17 | 0.88 / 0.06 | 0.54 |
+| g6 | 0.85 / 0.10 | 0.91 / 0.055 | 0.97 | 0.79 / 0.13 | 0.89 / 0.05 | 0.57 |
+| UK Biobank |  |  | 1.00 | 0.70 / 0.17 | 0.86 / 0.07 | 0.65 |
+<!-- /fit-table -->
 
 The recipe takes the bold row: it matches the full siblings' bins and second-degree birthplaces,
 with parent-offspring pairs born over 100 km apart a little short; the row below it with
@@ -830,18 +853,23 @@ shares.
 generation, seed 11, multi-partner scale 0.1, two rounds; 1 hour 8 minutes, 7.4 GB). What is
 fitted, to what, and on which side:
 
-| knob | side | fitted to | value (uniform fit) |
-|---|---|---|---|
-| map | population | input: GHS-POP 1975 | uniform rectangle |
-| adults' kernel (stay / long) | population | PO birthplace distances (cohort-observed, with the family moves) | 0.85 / 0.08 (0.90 / 0.03) |
-| family moves (stay / long) | population | FS birthplace distances (cohort-observed) | 0.90 / 0.06 (0.826 / 0.122) |
-| `fraction` | ascertainment | deg2+3 per participant (cohort, KING/pedigree ratio applied) | 0.02869 (0.04703) |
-| `enrich_siblings` | ascertainment | FS per participant | 0.0008 (0) |
-| `enrich_parent_offspring` | ascertainment | PO per participant | 0.01249 (0.007482) |
-| `enrich_mates` | ascertainment | two-parent ratio | 0.2897 (0.2803) |
-| `move` (later move, mean 80 km; a population process kept in the design for now) | ascertainment | PO recruited at the same center | 0.0495 (0.149) |
-| `enrich_twins` | ascertainment | MZ pairs per participant | 0.02946 (0.03261) |
-| yield | (measured) | cohort members per person of a generation | 0.0272 (0.0189) |
+<!-- fit-table {"type": "knobs", "ref": "simulation:ukb_like@3", "names": ["map", "dispersal", "family_moves", "mpf_scale", "twins", "fraction", "enrich_siblings", "enrich_parent_offspring", "enrich_mates", "later_move", "enrich_twins", "family_sd", "cohort_yield"], "columns": [["knob", "`{name}`"], ["side", "{owner}"], ["level", "{level}"], ["fitted to", "{fitted_to}"], ["value (uniform fit)", "{value}[ ({previous})]"]]} -->
+| knob | side | level | fitted to | value (uniform fit) |
+|---|---|---|---|---|
+| `map` | population | input | input: GHS-POP 1975 | gb_1975_20km (uniform rectangle) |
+| `dispersal` | population | outer | PO birthplace distances (cohort-observed, with the family moves) | 0.85 / 0.08 (0.90 / 0.03) |
+| `family_moves` | population | outer | FS birthplace distances (cohort-observed) | 0.90 / 0.06 (0.826 / 0.122) |
+| `mpf_scale` | population | outer | KING second-degree pairs (two points on the uniform map: 0.25 gave 1.26x, 0.1 gave 1.08x) | 0.1 (0.1) |
+| `twins` | population | input | input: 2.27% of participants report a multiple birth | mz 0.0063, dz 0.0127 |
+| `fraction` | ascertainment | inner | deg2+3 per participant (cohort, KING/pedigree ratio applied) | 0.02869 (0.04703) |
+| `enrich_siblings` | ascertainment | inner | FS per participant | 0.0008183 (0) |
+| `enrich_parent_offspring` | ascertainment | inner | PO per participant | 0.01249 (0.007482) |
+| `enrich_mates` | ascertainment | inner | two-parent ratio | 0.2897 (0.2803) |
+| `later_move` | population | secant | PO recruited at the same center | 0.04946 (0.149) |
+| `enrich_twins` | ascertainment | secant | MZ pairs per participant | 0.02946 (0.03261) |
+| `family_sd` | ascertainment | fixed | in the design, not fitted | 0.0 |
+| `cohort_yield` | simulation | measured | cohort members per person of a generation | 0.0272 (0.0189) |
+<!-- /fit-table -->
 
 The later move falls to a third: on the real map relatives are already spread apart.
 
@@ -849,6 +877,7 @@ The later move falls to a third: on the real map relatives are already spread ap
 classes; "fitted": three verification cohorts of about 21,800 on the fitted population; "new":
 three cohorts of 20,000 on population seeds 101-103, none used in the fit):
 
+<!-- fit-table {"type": "results", "columns": [["UKB per 10k", "simulation:ukb_like@3/new_3x20k:target"], ["v2 (4 x 20k)", "simulation:ukb_like@2/new_4x20k:ratio"], ["v3 uniform, new", "simulation:ukb_like@3/uniform_new:ratio"], ["v3 density, fitted", "simulation:ukb_like@3/fitted:ratio"], ["v3 density, new", "simulation:ukb_like@3/new_3x20k:ratio"]], "rows": [{"label": "PO pairs", "format": "{PO}", "fmt": ".1f"}, {"label": "FS pairs", "format": "{FS}", "fmt": ".1f"}, {"label": "deg2 pairs", "format": "{deg2}", "fmt": ".1f"}, {"label": "deg3 pairs", "format": "{deg3}", "fmt": ".1f"}, {"label": "two-parent ratio", "format": "{two_parent_ratio}", "fmt": ".2f"}, {"label": "FS groups", "format": "{fs_groups}", "fmt": ".1f"}, {"label": "related individuals", "format": "{related}", "fmt": ".0f"}, {"label": "RDR offspring", "format": "{rdr_offspring}", "fmt": ".1f"}, {"label": "MZ pairs", "format": "{MZ}", "fmt": ".2f"}, {"label": "same center PO / FS / deg2 / deg3", "field": "achieved", "fmt": ".2f", "format": "{same_center_PO} / {same_center_FS} / {same_center_deg2} / {same_center_deg3}"}, {"label": "FS born over 20 km apart", "field": "achieved", "fmt": ".2f", "format": "{fs_born_over_20km}"}, "participants_per_center"]} -->
 | quantity | UKB per 10k | v2 (4 x 20k) | v3 uniform, new | v3 density, fitted | v3 density, new |
 |---|---|---|---|---|---|
 | PO pairs | 128.1 | 0.98 | 1.01 | 0.97 | 0.99 |
@@ -858,11 +887,12 @@ three cohorts of 20,000 on population seeds 101-103, none used in the fit):
 | two-parent ratio | 0.26 | 0.96 | 0.89 | 0.89 | 0.94 |
 | FS groups | 412.2 | 1.04 | 1.10 | 1.03 | 1.02 |
 | related individuals | 3023 | 1.12 | 1.08 | 1.09 | 1.09 |
-| RDR offspring | 946.0 | | 1.09 | 1.02 | 1.01 |
+| RDR offspring | 946.0 | 1.03 | 1.09 | 1.02 | 1.01 |
 | MZ pairs | 3.67 | (none) | 0.76 | 1.05 | 0.72 |
-| same center PO / FS / deg2 / deg3 | 0.84 / 0.69 / 0.64 / 0.50 | | 0.85 / 0.68 / 0.61 / 0.53 | 0.83 / 0.69 / 0.63 / 0.50 | 0.84 / 0.67 / 0.61 / 0.50 |
-| FS born over 20 km apart | 0.137 | | 0.15 | 0.12 | 0.12 |
-| participants per center | | | within 10% but Wrexham (1.9x) | within 7% | within 6% but Wrexham (1.15x) |
+| same center PO / FS / deg2 / deg3 | 0.84 / 0.69 / 0.64 / 0.50 |  | 0.85 / 0.68 / 0.61 / 0.53 | 0.83 / 0.69 / 0.63 / 0.50 | 0.84 / 0.67 / 0.61 / 0.50 |
+| FS born over 20 km apart | 0.14 |  | 0.15 | 0.12 | 0.12 |
+| participants per center |  |  | within 10% but Wrexham (1.9x) | within 7% | within 6% but Wrexham (1.15x) |
+<!-- /fit-table -->
 
 (As before, the two-parent ratio of the "new" columns and of version 2 is the ratio of families
 with two genotyped parents to families with one; the fitted column uses offspring.) The MZ pairs

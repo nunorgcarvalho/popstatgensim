@@ -590,7 +590,18 @@ A UK Biobank-like cohort, version 1: population:uk_1900_1970@1 recruited by asce
 
 #### Fit
 
-No fit record yet.
+Record `fits/ukb_like/1.json` (entered, 2026-12-10).
+
+| knob | owner | level | value |
+|---|---|---|---|
+| `fraction` | ascertainment | inner | 0.026 |
+| `enrich` | ascertainment | inner | 0.015 |
+| `enrich_mates` | ascertainment | inner | 0.32 |
+
+| result | targeted | within 10% | within 25% |
+|---|---|---|---|
+| `new_4x20k`: four cohorts of 20,000 on new populations (seeds 101-104), none used in the fit; per 10,000 participants (replicate SD) | 22 | 16 | 18 |
+| `new_60k`: one cohort of 60,000 on a new population (seed 201); per 10,000 participants, and scaled to UK Biobank's 487,661 | 22 | 17 | 18 |
 
 #### Statements
 
@@ -653,7 +664,22 @@ A UK Biobank-like cohort, version 2: population:uk_1900_1970@2 recruited by asce
 
 #### Fit
 
-No fit record yet.
+Record `fits/ukb_like/2.json` (entered, 2026-12-10).
+
+| knob | owner | level | value |
+|---|---|---|---|
+| `mpf_scale` | population | outer | 0.25 |
+| `fraction` | ascertainment | inner | 0.0254 |
+| `enrich_siblings` | ascertainment | inner | 0.0054 |
+| `enrich_parent_offspring` | ascertainment | inner | 0.016 |
+| `enrich_mates` | ascertainment | inner | 0.29 |
+
+| result | targeted | within 10% | within 25% |
+|---|---|---|---|
+| `new_4x20k`: four cohorts of 20,000 on new populations (seeds 101-104), none used in the fit; per 10,000 participants (replicate SD) | 18 | 13 | 16 |
+| `new_60k`: one cohort of 60,000 on a new population (seed 201) | 17 | 12 | 15 |
+| `new_4x20k_per_person`: the check of new_4x20k under the stage engine's per-person random numbers (same population seeds); the knobs were not refitted | 15 | 13 | 15 |
+| `population`: demography of the simulated population, people born 1937-1970 | 1 | 1 | 1 |
 
 #### Statements
 
@@ -717,7 +743,26 @@ A UK Biobank-like cohort, version 3: population:uk_1900_1970@3 recruited by asce
 
 #### Fit
 
-No fit record yet.
+Record `fits/ukb_like/3.json` (entered, 2026-12-10).
+
+| knob | owner | level | value |
+|---|---|---|---|
+| `dispersal` | population | outer | 0.85 / 0.08 |
+| `family_moves` | population | outer | 0.90 / 0.06 |
+| `mpf_scale` | population | outer | 0.1 |
+| `fraction` | ascertainment | inner | 0.02869 |
+| `enrich_siblings` | ascertainment | inner | 0.0008183 |
+| `enrich_parent_offspring` | ascertainment | inner | 0.01249 |
+| `enrich_mates` | ascertainment | inner | 0.2897 |
+| `later_move` | population | secant | 0.04946 |
+| `enrich_twins` | ascertainment | secant | 0.02946 |
+
+| result | targeted | within 10% | within 25% |
+|---|---|---|---|
+| `fitted`: three verification cohorts of about 21,800 on the fitted population (sampling seeds 5000-5002, not used in the fit); KING classes | 68 | 50 | 60 |
+| `new_3x20k`: three cohorts of 20,000 on new populations (seeds 101-103, 2,000 sites), none used in the fit; KING classes; per 10,000 participants (replicate SD) | 83 | 60 | 72 |
+
+Superseded results kept for comparison: `uniform_new`.
 
 #### Statements
 

@@ -114,9 +114,47 @@ def statements(ref) -> dict[str, Any]:
 
 
 def fit_summary(profile: Profile) -> list[str] | None:
-    """Markdown lines summarizing the profile's fit record (achieved against target), or None
-    when it has none. Hook for the fit records (P5): until they exist, every profile has none."""
-    return None
+    """Markdown lines summarizing the profile's fit record, or None when it has none: how and
+    when it was fitted, the fitted knobs, and for each current result how many of its targeted
+    quantities land within 10% and 25% of the target. Superseded results are listed by name
+    only. The full tables are generated from the record (`profiles.fit_tables`)."""
+    from .base import SimulationProfile
+
+    if not isinstance(profile, SimulationProfile):
+        return None
+    rec = profile.fit_record()
+    if rec is None:
+        return None
+    doc = rec.doc
+    out = [f"Record `{profile.fit}` ({doc.get('how', 'fit_driver')}, {doc.get('date', 'undated')})."]
+    knobs = [k for k in rec.knobs if k["level"] in ("inner", "outer", "secant")]
+    if knobs:
+        out += ["", "| knob | owner | level | value |", "|---|---|---|---|"]
+        out += [f"| `{k['name']}` | {k['owner']} | {k['level']} | {_cell(k.get('value'))} |"
+                for k in knobs]
+    current = [r for r in rec.results if not str(r.get("fit", "")).startswith("superseded")]
+    old = [r["name"] for r in rec.results if r not in current]
+    if current:
+        out += ["", "| result | targeted | within 10% | within 25% |", "|---|---|---|---|"]
+    for r in current:
+        ratios = []
+        for row in r.get("rows", ()):
+            ratio = row.get("ratio")
+            if ratio is None and isinstance(row.get("target"), (int, float)) \
+                    and isinstance(row.get("achieved"), (int, float)) and row["target"]:
+                ratio = row["achieved"] / row["target"]
+            if isinstance(ratio, (int, float)):
+                ratios.append(abs(ratio - 1))
+        n = len(ratios)
+        out.append(f"| `{r['name']}`: {_cell(r.get('description', ''))} | {n} | "
+                   f"{sum(x <= 0.10 for x in ratios)} | {sum(x <= 0.25 for x in ratios)} |")
+    if old:
+        out += ["", "Superseded results kept for comparison: " + ", ".join(f"`{n}`" for n in old) + "."]
+    return out
+
+
+def _cell(v) -> str:
+    return str(v).replace("|", "\\|").replace("\n", " ")
 
 
 # --------------------------------------------------------------------------------------------

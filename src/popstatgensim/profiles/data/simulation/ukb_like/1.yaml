@@ -8,7 +8,7 @@ population: population:uk_1900_1970@1
 ascertainment: ascertainment:ukb_like@1
 cohort_yield: 0.04             # cohort members per person of a generation (measured with the fitted design)
 export_layout: ukb_like
-fit: null                       # the fit record (P5); the fit is described in docs/architecture/ukb_like_cohort.md
+fit: fits/ukb_like/1.json      # the fit record (profiles.fit; tables in docs/architecture/ukb_like_cohort.md are generated from it)
 overrides: {}
 targets: [targets:ukb_family_counts@1, targets:ukb_facts@1]
 provenance:

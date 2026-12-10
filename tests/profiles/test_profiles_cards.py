@@ -112,7 +112,8 @@ def test_card_matches_the_predicates(ref):
     independently built spec."""
     p = profiles.get(ref)
     text = profiles.card(ref)
-    rows = dict(re.findall(r"^\| `([a-z_.]+)` \| ([^|]+?) \|", text, flags=re.M))
+    statements = text[text.index("## Statements"):]
+    rows = dict(re.findall(r"^\| `([a-z_.]+)` \| ([^|]+?) \|", statements, flags=re.M))
     P = p.population_profile if p.kind == "simulation" else p if p.kind == "population" else None
     A = p.ascertainment_profile if p.kind == "simulation" else \
         p if p.kind == "ascertainment" else None
@@ -137,11 +138,11 @@ def test_card_matches_the_predicates(ref):
     assert "## Statements" in text
 
 
-def test_card_of_a_simulation_profile_has_parts_targets_and_fit_hook():
+def test_card_of_a_simulation_profile_has_parts_targets_and_fit():
     text = profiles.card("simulation:ukb_like@3")
     assert "population: `population:uk_1900_1970@3`" in text
     assert "`targets:ukb_family_counts@1`: 12 entries" in text
-    assert "No fit record yet." in text
+    assert "No fit record yet." not in text and "## Fit\n\nRecord " in text
     with pytest.raises(profiles.ProfileError, match="names no kind"):
         profiles.card("ukb_like@3")
     with pytest.raises(profiles.ProfileError, match="only population"):
@@ -284,3 +285,19 @@ def test_joint_geography_depends_on_structure(demes, panmictic):
 def test_joint_statements_need_a_population():
     with pytest.raises(pr.PredicateError, match="reads the population"):
         pr.evaluate({"named": "joint.ancestry_neutral"}, _alone(_design(ELIGIBLE)))
+
+
+def test_card_fit_section_reads_the_fit_record():
+    from popstatgensim import profiles
+    from popstatgensim.profiles.cards import fit_summary
+
+    sim = profiles.simulation("simulation:ukb_like@3")
+    lines = fit_summary(sim)
+    text = "\n".join(lines)
+    assert "fits/ukb_like/3.json" in text
+    for k in sim.fit_record().knobs:
+        if k["level"] in ("inner", "outer", "secant"):
+            assert f"`{k['name']}`" in text
+    assert "Superseded results kept for comparison: `uniform_new`." in text
+    assert "## Fit\n\nRecord " in profiles.card("simulation:ukb_like@3")
+    assert fit_summary(profiles.ascertainment("ascertainment:ukb_like@3")) is None
