@@ -640,12 +640,22 @@ class Population:
         person was born. ``at="home"``: where the person lives as an adult, the deme it mated in
         (the attribute ``"home_deme"``, recorded under a structure with a `Dispersal` kernel),
         under the structure in force when its children were born; the birth deme for people who
-        never mated (the latest generation) or when no home was recorded.
+        never mated (the latest generation) or when no home was recorded. ``at="residence"``:
+        where the person lives later, after the later move of the structure in force
+        (`Structure.later_move`, keyed by the population's seed and the person's index); the
+        home when the structure has none.
         """
         from ..population.structure import HOME_DEME_ATTR
 
-        if at not in ("home", "birth"):
-            raise ValueError(f"at must be 'home' or 'birth', got {at!r}")
+        if at not in ("home", "birth", "residence"):
+            raise ValueError(f"at must be 'home', 'birth' or 'residence', got {at!r}")
+        if at == "residence":
+            xy = self.positions(individuals, at="home")
+            lm = None if self.structure is None else self.structure.later_move
+            if lm is None:
+                return xy
+            idx = np.asarray(individuals, dtype=np.int64).reshape(-1)
+            return lm.apply(xy, idx, self.seed)
         ind = self.individuals
         idx = np.asarray(individuals, dtype=np.int64).reshape(-1)
         gen = np.asarray(ind.generation)[idx]

@@ -122,25 +122,44 @@ def test_population_group_tables_are_read_when_the_design_has_none():
     assert (np.asarray(pop.individuals.deme)[r2.members] == 0).all()
 
 
-def test_places_later_moves_are_fixed_per_person_and_spread_people():
+def test_later_moves_are_fixed_per_person_and_spread_people():
+    """`Structure.later_move`: residences after a move keyed by the population's seed and the
+    person's index (`Population.positions` at ``"residence"``), read by `Places`."""
     from popstatgensim.cohort.ascertainment import Places
+    from popstatgensim.population.structure import LaterMove
 
-    pts = {"a": [0.0, 0.0]}
+    lm = LaterMove(prob=0.3, mean=50.0)
     xy = np.zeros((20_000, 2))
     idx = np.arange(20_000)
-    still = Places(points=pts)
-    np.testing.assert_array_equal(still.moved(xy, idx), xy)
-    assert "move" not in still.to_dict()
-    pl = Places(points=pts, move=0.3, move_scale=50.0)
-    a = pl.moved(xy, idx, "center")
-    np.testing.assert_array_equal(a, pl.moved(xy, idx, "center"))      # fixed per person
-    np.testing.assert_array_equal(a[5:9], pl.moved(xy[5:9], idx[5:9], "center"))
+    a = lm.apply(xy, idx, seed=1)
+    np.testing.assert_array_equal(a, lm.apply(xy, idx, seed=1))           # fixed per person
+    np.testing.assert_array_equal(a[5:9], lm.apply(xy[5:9], idx[5:9], seed=1))
+    assert not np.array_equal(a, lm.apply(xy, idx, seed=2))   # a property of the population
     r = np.sqrt((a ** 2).sum(axis=1))
     assert np.mean(r > 0) == pytest.approx(0.3, abs=0.02)
     assert r[r > 0].mean() == pytest.approx(50.0, rel=0.05)
-    assert Places.from_dict(pl.to_dict()) == pl
     with pytest.raises(Exception):
-        Places(points=pts, move=0.3)
+        LaterMove(prob=0.3, mean=0.0)
+    S = _map(n=2000.0)
+    assert "later_move" not in S.to_dict()                # the default keeps the dict it had
+    Sm = S.replace(later_move=lm)
+    assert Structure.from_dict(Sm.to_dict()) == Sm
+    with pytest.raises(Exception):
+        Structure(sizes=(5, 5), later_move=lm)            # needs coords
+    still, moved = _pop(S, generations=2), _pop(Sm, generations=2)
+    ids = np.arange(moved.individuals.n)
+    np.testing.assert_array_equal(still.positions(ids, at="residence"),
+                                  still.positions(ids, at="home"))
+    home, res = moved.positions(ids, at="home"), moved.positions(ids, at="residence")
+    # moves change no genealogy
+    np.testing.assert_array_equal(home, still.positions(ids, at="home"))
+    np.testing.assert_array_equal(res, lm.apply(home, ids, moved.seed))
+    assert 0.25 < np.mean((res != home).any(axis=1)) < 0.35
+    pl = Places(points={"a": [50.0, 40.0]}, at="residence")
+    assert Places.from_dict(pl.to_dict()) == pl
+    from popstatgensim.cohort.ascertainment import _place_columns
+    cols = _place_columns(moved, {"c": pl}, ids)
+    np.testing.assert_allclose(cols["c_distance"], np.sqrt(((res - [50.0, 40.0]) ** 2).sum(1)))
 
 
 def test_births_follow_adults_split_exactly_and_round_trip():
@@ -174,8 +193,9 @@ def test_population_births_follow_adults():
 
 
 def test_births_drawn_by_unions_pool_singles_and_keep_the_size():
-    from popstatgensim.cohort.ukb_like import ukb_like_birth_years, ukb_like_mating
+    from popstatgensim import profiles
 
+    fam = profiles.population("uk_1900_1970@3").family
     S = Structure.map(10, 8, 6000.0, 10.0, Dispersal(stay=0.5, scale=8.0, long=0.1),
                       births="unions")
     assert Structure.from_dict(S.to_dict()) == S
@@ -184,8 +204,7 @@ def test_births_drawn_by_unions_pool_singles_and_keep_the_size():
     pop = psg.Population(genome=psg.GenomeMap.human_like(100),
                          founders=psg.founders.Independent(n=S.n), structure=S,
                          deme_map=np.full((1, D), 1.0 / D), seed=2,
-                         mating=ukb_like_mating(version=3),
-                         birth_years=ukb_like_birth_years(3))
+                         mating=fam.mating(), birth_years=fam.birth_year_model())
     pop.run(3)
     ind = pop.individuals
     assert (np.asarray(ind.generation_sizes) == S.n).all()

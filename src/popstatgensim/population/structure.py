@@ -36,6 +36,15 @@ children's birth demes (the adults' mating demes still produce them).
 Merging, splitting and admixing populations are changes of ``sizes`` and ``migration`` between
 runs; a structure is a spec, so it can be replaced at any time.
 
+**Later moves.** With ``later_move`` (a `LaterMove`), people also move after their children are
+born: each person moves with probability ``prob``, a distance drawn from an exponential
+distribution with mean ``mean``, in a uniform direction, from where it lives as an adult
+(``"home"``). The genealogy is unchanged, but relatives are spread apart by the time they are
+recruited: `Population.positions` with ``at="residence"`` gives these positions. The draws are a
+function of the population's seed and the person's global index only, so they are a fixed
+property of the population's people: every design drawn from one population sees the same
+residences. The structure in force (the latest) says whether and how people move.
+
 **A map with dispersal by distance.** `Structure.map` lays demes out as square cells of a grid
 with positions in kilometers and replaces the migration matrix with a `Dispersal` kernel: an adult
 stays in its birth deme, moves locally with a chance that falls exponentially with distance, or
@@ -60,7 +69,7 @@ from typing import Literal
 
 from ..core.spec import Spec, field
 
-__all__ = ["Structure", "Dispersal", "HOME_DEME_ATTR"]
+__all__ = ["Structure", "Dispersal", "LaterMove", "HOME_DEME_ATTR"]
 
 #: Individual attribute: the deme an adult mated in (where it lives), recorded under a structure
 #: with a `Dispersal` kernel; -1 for people who never mated (the latest generation).
@@ -165,6 +174,39 @@ def _balanced_local(K: np.ndarray, w: np.ndarray, iters: int = 2000,
     return P
 
 
+class LaterMove(Spec):
+    """A move after the children are born (module notes): with probability ``prob``, a distance
+    drawn from an exponential distribution with mean ``mean`` (in the units of the structure's
+    coordinates), in a uniform direction."""
+
+    prob: float
+    mean: float
+
+    def validate(self):
+        if not 0.0 <= self.prob <= 1.0:
+            raise ValueError(f"prob must be a probability, got {self.prob}")
+        if not (np.isfinite(self.mean) and self.mean > 0):
+            raise ValueError(f"mean must be > 0, got {self.mean}")
+
+    def apply(self, xy: np.ndarray, idx: np.ndarray, seed: int) -> np.ndarray:
+        """The positions ``xy`` of the people ``idx`` (global indices) after their later moves,
+        keyed by ``seed`` and the indices only."""
+        from ..cohort.ascertainment import _keyed_uniform, _root
+
+        xy = np.array(xy, dtype=np.float64)
+        if not self.prob or not len(idx):
+            return xy
+        ids = np.column_stack([np.asarray(idx, dtype=np.int64),
+                               np.zeros((len(idx), 2), dtype=np.int64)])
+        u = [_keyed_uniform(_root(int(seed), "later_move", str(j)), ids) for j in range(3)]
+        go = u[0] < self.prob
+        r = -self.mean * np.log(u[1][go])
+        th = 2.0 * np.pi * u[2][go]
+        xy[go, 0] += r * np.cos(th)
+        xy[go, 1] += r * np.sin(th)
+        return xy
+
+
 class Structure(Spec):
     """Demes with migration.
 
@@ -201,6 +243,9 @@ class Structure(Spec):
     family_moves : Dispersal or None
         Moves of a family between the births of its children (module notes); None (default):
         every child is born in its parents' mating deme. Needs ``coords``.
+    later_move : LaterMove or None
+        Moves after the children are born (module notes); None (default): people live where
+        they mated (``"home"``). Needs ``coords``.
 
     Examples
     --------
@@ -218,6 +263,7 @@ class Structure(Spec):
     groups: dict[str, dict[str, dict[str, float]]] = field(default_factory=dict)
     births: Literal["fixed", "adults", "unions"] = "fixed"
     family_moves: Dispersal | None = None
+    later_move: LaterMove | None = None
 
     @classmethod
     def from_dict(cls, data, *, _loc=None):
@@ -230,7 +276,7 @@ class Structure(Spec):
     def _dump(self, loc: str) -> dict:
         out = super()._dump(loc)
         for k, empty in (("dispersal", None), ("groups", {}), ("births", "fixed"),
-                         ("family_moves", None)):
+                         ("family_moves", None), ("later_move", None)):
             if out.get(k) == empty:       # a structure without them keeps the dict it had
                 del out[k]
         return out
@@ -268,6 +314,8 @@ class Structure(Spec):
                 raise ValueError("a dispersal kernel needs coords")
         if self.family_moves is not None and self.coords is None:
             raise ValueError("family_moves needs coords")
+        if self.later_move is not None and self.coords is None:
+            raise ValueError("later_move needs coords")
         for g, tab in self.groups.items():
             for var, lv in tab.items():
                 for k, v in lv.items():
@@ -353,7 +401,8 @@ class Structure(Spec):
     def map(cls, nx: int, ny: int, n, cell: float, dispersal: Dispersal,
             origin=(0.0, 0.0), groups=None,
             births: Literal["fixed", "adults", "unions"] = "fixed",
-            family_moves: Dispersal | None = None, drop_empty: bool = False) -> "Structure":
+            family_moves: Dispersal | None = None, drop_empty: bool = False,
+            later_move: LaterMove | None = None) -> "Structure":
         """Demes as the square cells of an ``nx`` by ``ny`` grid with side ``cell`` (kilometers,
         say), migration by a `Dispersal` kernel.
 
@@ -384,6 +433,8 @@ class Structure(Spec):
             Leave out the cells of size 0 (the sea, on a map with a real population density,
             `population.maps`): the demes are then the other cells, in row-major order, each
             keeping its name and position.
+        later_move : LaterMove, optional
+            Moves after the children are born (module notes).
         """
         nx, ny = int(nx), int(ny)
         if nx < 1 or ny < 1:
@@ -407,7 +458,8 @@ class Structure(Spec):
             sizes = tuple(sizes[k] for k in keep)
             coords, names = coords[keep], tuple(names[k] for k in keep)
         return cls(sizes=sizes, coords=coords, names=names, dispersal=dispersal,
-                   groups=dict(groups or {}), births=births, family_moves=family_moves)
+                   groups=dict(groups or {}), births=births, family_moves=family_moves,
+                   later_move=later_move)
 
     # --- derived -----------------------------------------------------------------------------
 
