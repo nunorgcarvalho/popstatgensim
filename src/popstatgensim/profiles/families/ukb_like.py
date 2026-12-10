@@ -1,0 +1,334 @@
+"""The UK Biobank-like families: a population of Britain born about 1900-1970, and UK Biobank's
+recruitment (docs/architecture/ukb_like_cohort.md, docs/architecture/profiles_design.md).
+
+* `UK1900To1970` (population family ``uk_1900_1970``): mating (partner and offspring numbers,
+  partners matched by age, twins), birth years drawn during the run, and, for version 3, a map of
+  Britain where adults settle near their birthplace, families move between births and people
+  move once more after their children are born (the later move, `population.LaterMove`). The
+  versions are ``population:uk_1900_1970@1..3``.
+* versions ``ascertainment:ukb_like@1`` and ``@2`` (UK Biobank's birth window, a sampled
+  fraction and family-based referral) are settings of the generic family ``window``
+  (`families.window`);
+* `UKBCenters` (ascertainment family ``ukb_centers``): recruitment by distance to UK Biobank's
+  22 assessment centers, with age-, sex- and center-specific participation and referral of
+  relatives and mates: version ``ascertainment:ukb_like@3``.
+
+The pairs are ``simulation:ukb_like@1..3``. `UNIFORM_MAP` is a null map for version 3:
+``profiles.population("uk_1900_1970@3", density=None, grid=UNIFORM_MAP)`` puts the same number of
+people in every cell of a rectangle covering the centers, which separates what the real
+population density does from what recruitment does.
+"""
+
+from __future__ import annotations
+
+from typing import Any, Literal, Mapping
+
+import numpy as np
+
+from ...cohort import calibration as _calibration  # noqa: F401  (registers the statistics)
+from ..base import AscertainmentFamily, PopulationFamily
+
+__all__ = ["UK1900To1970", "UKBCenters", "UNIFORM_MAP", "founder_deme_map"]
+
+#: A null map for version 3: a uniformly populated rectangle of 20 x 30 cells of 20 km from
+#: (200, 120) km on the British National Grid, covering the 22 centers (version 3's map until
+#: 2026-12-09). Use it as the ``grid`` parameter of ``population:uk_1900_1970@3`` (with
+#: ``density=None``).
+UNIFORM_MAP: dict = {"nx": 20, "ny": 30, "cell": 20.0, "origin": [200.0, 120.0]}
+
+
+def founder_deme_map(structure) -> list[list[float]]:
+    """(1, D) founders' deme map of a map structure: founders spread over the demes in proportion
+    to their sizes (evenly on a uniform map)."""
+    w = np.asarray(structure.sizes, dtype=np.float64)
+    return [(w / w.sum()).tolist()]
+
+
+class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
+    """Britain-like families of people born about 1900-1970 (see the module notes).
+
+    Parameters
+    ----------
+    partners, offspring : {"uk_1970", "ukb_parents"}
+        Presets of `mating.Partners` and `mating.Offspring` (`mating.presets`).
+    mpf_scale : float, optional
+        For ``"ukb_parents"``: multi-partner fertility as the 1970 cohort's times this; the
+        offspring pmf is derived for the resulting partner curve. None: the preset's own scale.
+    age_assortment : float
+        Correlation of partners' ages (`mating.Assortment` on ``"age"``).
+    birth_years : dict
+        `population.BirthYearModel` keywords (drawn during the run; ``method: forward``).
+    generations : int
+        Generations run after the founders.
+    twins : dict, optional
+        `mating.Twins` keywords (``mz``, ``dz``); None: no twins.
+    density : str, optional
+        A population grid of `population.maps` (a dataset): the map's cells with people, each
+        with offspring in proportion to its people (cells that would get fewer than
+        ``min_size`` get none).
+    min_size : int
+        See ``density``.
+    grid : dict, optional
+        A uniform rectangle ``{nx, ny, cell, origin}`` instead of ``density`` (`UNIFORM_MAP`).
+    dispersal, family_moves : dict, optional
+        `population.Dispersal` keywords: where adults settle, and how families move between
+        births (None: they do not). Need a map.
+    births : {"fixed", "adults", "unions"}
+        Births per cell (`population.Structure`).
+    later_move : dict, optional
+        `population.LaterMove` keywords (``prob``, ``mean`` in km): a move after the children
+        are born, read by recruitment at ``"residence"``. Needs a map.
+    """
+
+    behavior = 1
+    data_fields = ("density",)
+
+    partners: Literal["uk_1970", "ukb_parents"]
+    offspring: Literal["uk_1970", "ukb_parents"]
+    mpf_scale: float | None = None
+    age_assortment: float = 0.9
+    birth_years: dict[str, Any]
+    generations: int = 10
+    twins: dict[str, float] | None = None
+    density: str | None = None
+    min_size: int = 0
+    grid: dict[str, Any] | None = None
+    dispersal: dict[str, Any] | None = None
+    family_moves: dict[str, Any] | None = None
+    births: Literal["fixed", "adults", "unions"] = "fixed"
+    later_move: dict[str, float] | None = None
+
+    def validate(self):
+        if self.generations < 1:
+            raise ValueError(f"generations must be >= 1, got {self.generations}")
+        if self.mpf_scale is not None:
+            if self.partners != "ukb_parents":
+                raise ValueError("mpf_scale applies to partners 'ukb_parents' only")
+            if self.mpf_scale < 0:
+                raise ValueError(f"mpf_scale must be >= 0, got {self.mpf_scale}")
+        if self.density is not None and self.grid is not None:
+            raise ValueError("give a density grid or a uniform grid, not both")
+        has_map = self.density is not None or self.grid is not None
+        if not has_map:
+            for k in ("dispersal", "family_moves", "later_move"):
+                if getattr(self, k) is not None:
+                    raise ValueError(f"{k} needs a map (density or grid)")
+        elif self.dispersal is None:
+            raise ValueError("a map needs a dispersal kernel")
+        if self.grid is not None and set(self.grid) != {"nx", "ny", "cell", "origin"}:
+            raise ValueError("grid must have exactly nx, ny, cell and origin")
+        # the parts check themselves
+        self.mating()
+        self.birth_year_model()
+        if self.later_move is not None:
+            from ...population.structure import LaterMove
+
+            LaterMove(**self.later_move)
+
+    # the parts --------------------------------------------------------------------------------
+
+    def mating(self):
+        """The `Mating` (partner and offspring numbers, age matching, twins)."""
+        from ...mating import Assortment, Mating, Offspring, Partners, Twins
+        from ...mating.presets import (UKB_PARENTS_MPF_SCALE, derive_ukb_parents_offspring_pmf,
+                                       ukb_parents_q)
+
+        assortment = Assortment(r=self.age_assortment, on="age")
+        twins = None if not self.twins else Twins(**self.twins)
+        if self.partners == "ukb_parents" and self.mpf_scale is not None \
+                and self.mpf_scale != UKB_PARENTS_MPF_SCALE:
+            if self.offspring != "ukb_parents":
+                raise ValueError("mpf_scale derives the offspring pmf of 'ukb_parents'; "
+                                 "offspring must be 'ukb_parents' too")
+            q = ukb_parents_q(self.mpf_scale)
+            return Mating(partners=Partners(q=q),
+                          offspring=Offspring.pmf(derive_ukb_parents_offspring_pmf(q)),
+                          assortment=assortment, twins=twins)
+        return Mating(partners=Partners.preset(self.partners),
+                      offspring=Offspring.preset(self.offspring), assortment=assortment,
+                      twins=twins)
+
+    def birth_year_model(self):
+        """The `BirthYearModel` (drawn during the run)."""
+        from ...population import BirthYearModel
+
+        return BirthYearModel(**self.birth_years)
+
+    def structure(self, n_per_generation: int, data: Mapping | None = None):
+        """The map (`Structure.map`) at ``n_per_generation`` offspring per generation, or None
+        without a map."""
+        from ...population.structure import Dispersal, LaterMove, Structure
+
+        if self.density is None and self.grid is None:
+            return None
+        d = Dispersal(**self.dispersal)
+        fm = None if self.family_moves is None else Dispersal(**self.family_moves)
+        lm = None if self.later_move is None else LaterMove(**self.later_move)
+        if self.density is not None:
+            if data and "density" in data:
+                g = data["density"].load()
+            else:
+                from ...population.maps import population_grid
+
+                g = population_grid(self.density)
+            sizes = g.sizes(int(n_per_generation), int(self.min_size))
+            return Structure.map(g.nx, g.ny, sizes.tolist(), g.cell, d, origin=g.origin,
+                                 births=self.births, family_moves=fm, drop_empty=True,
+                                 later_move=lm)
+        m = self.grid
+        return Structure.map(m["nx"], m["ny"], float(n_per_generation), m["cell"], d,
+                             origin=tuple(m["origin"]), births=self.births, family_moves=fm,
+                             later_move=lm)
+
+    # the family's interface -------------------------------------------------------------------
+
+    def build(self, n_per_generation, slots, data) -> dict:
+        genome = slots.get("genome")
+        if genome is not None and not isinstance(genome, Mapping):
+            genome = genome.to_dict()
+        traits = slots.get("traits")
+        if traits is not None and not isinstance(traits, Mapping):
+            traits = traits.to_dict()
+        spec = {
+            "genome": genome,
+            "founders": {"kind": "independent", "n": int(n_per_generation)},
+            "mating": self.mating().to_dict(),
+            "birth_years": self.birth_year_model().to_dict(),
+            "schedule": [{"generations": int(self.generations)}],
+        }
+        if traits is not None:
+            spec["traits"] = traits
+        for k in ("storage", "storage_options", "keep_genotypes"):
+            if slots.get(k) is not None:
+                spec[k] = slots[k]
+        S = self.structure(n_per_generation, data)
+        if S is not None:
+            spec["structure"] = S.to_dict()
+            spec["deme_map"] = founder_deme_map(S)
+        return spec
+
+    def slot_aspect(self, slot, aspect, value):
+        if (slot, aspect) != ("genome", "map_length"):
+            raise NotImplementedError(f"slot aspect {slot}.{aspect}")
+        from ...genome.map import GenomeMap
+
+        g = value if isinstance(value, GenomeMap) else GenomeMap.from_dict(dict(value))
+        return round(float(g.morgans), 6)
+
+
+class UKBCenters(AscertainmentFamily, kind="ukb_centers"):
+    """Recruitment by distance to UK Biobank's assessment centers. Compiles to the stages
+
+    * ``eligible``: born in ``birth_window``;
+    * ``reach`` (a filter): living (`Population.positions` at ``at``, by default
+      ``"residence"``: after the population's later move) within ``reach_km`` of the nearest of
+      ``centers`` (the ``center`` and ``center_distance`` variables);
+    * ``base``: taking part, at the marginal rate ``fraction`` of those reached (``log`` link),
+      with ``match`` terms that give the participants the shares by center
+      (``center_participants``, counts), the birth-year quantiles (``year_quantiles``) and the
+      female share (``female_share``), and a shared effect by nuclear family and center
+      (``family_sd``);
+    * ``relatives``: referral (``noisy_or``) of parents and children
+      (``enrich_parent_offspring``), full siblings (``enrich_siblings``) and twins
+      (``enrich_twins``, on top of being full siblings) of a participant, among those reached;
+    * ``mates``: referral of the mates of a participant (``enrich_mates``), among those reached.
+
+    The knobs are fields, so `calibration.calibrate_design` fits them (on the family instance).
+    """
+
+    behavior = 1
+
+    birth_window: tuple[int, int] = (1937, 1970)
+    reach_km: float
+    centers: dict[str, tuple[float, float]]
+    at: Literal["home", "birth", "residence"] = "residence"
+    center_participants: dict[str, int] | None = None
+    year_quantiles: tuple[float, ...] | None = None
+    female_share: float | None = None
+    fraction: float
+    family_sd: float = 0.0
+    enrich_siblings: float = 0.0
+    enrich_parent_offspring: float = 0.0
+    enrich_twins: float = 0.0
+    enrich_mates: float = 0.0
+
+    def validate(self) -> None:
+        if not self.centers:
+            raise ValueError("centers must name at least one center")
+        if self.center_participants is not None:
+            if set(self.center_participants) - set(self.centers):
+                raise ValueError("center_participants names centers not in centers")
+            if any(v < 0 for v in self.center_participants.values()) or \
+                    sum(self.center_participants.values()) <= 0:
+                raise ValueError("center_participants must be counts >= 0 with a positive total")
+        if not 0.0 < self.fraction <= 1.0:
+            raise ValueError(f"fraction must be in (0, 1], got {self.fraction}")
+        for k in ("enrich_siblings", "enrich_parent_offspring", "enrich_twins", "enrich_mates"):
+            if not 0.0 <= getattr(self, k) <= 1.0:
+                raise ValueError(f"{k} must be in [0, 1], got {getattr(self, k)}")
+        if self.family_sd < 0:
+            raise ValueError(f"family_sd must be >= 0, got {self.family_sd}")
+        if self.reach_km <= 0:
+            raise ValueError(f"reach_km must be > 0, got {self.reach_km}")
+        if self.female_share is not None and not 0.0 < self.female_share < 1.0:
+            raise ValueError(f"female_share must be in (0, 1), got {self.female_share}")
+
+    @property
+    def center_shares(self) -> dict[str, float] | None:
+        """Participants per center as shares (None when not matched)."""
+        if not self.center_participants:
+            return None
+        tot = sum(self.center_participants.values())
+        return {k: v / tot for k, v in self.center_participants.items()}
+
+    @property
+    def places(self):
+        """The centers as `Places` (``center`` and ``center_distance``)."""
+        from ...cohort.ascertainment import Places
+
+        return Places(points={k: tuple(v) for k, v in self.centers.items()}, at=self.at)
+
+    def to_ascertainment(self, facts=None, data=None):
+        from ...cohort.ascertainment import (Ascertainment, AtRisk, Base, Match, RelativesIn,
+                                             Shared, Stage)
+
+        names = list(self.centers)
+        terms = []
+        shares = self.center_shares
+        if shares:
+            terms.append(Match(on="center", table={str(names.index(k)): float(v)
+                                                   for k, v in shares.items()}))
+        if self.year_quantiles is not None:
+            terms.append(Match(on="birth_year", quantiles=self.year_quantiles))
+        if self.female_share is not None:
+            terms.append(Match(on="sex", table={"female": self.female_share,
+                                                "male": 1.0 - self.female_share}))
+        shared = (() if self.family_sd <= 0 else
+                  (Shared(by=("nuclear_family", "center"), sd=float(self.family_sd)),))
+        stages = [
+            Stage(name="eligible", at_risk=AtRisk(birth_year=self.birth_window)),
+            Stage(name="reach", at_risk=AtRisk(stage="eligible", attribute={
+                "center_distance": (None, float(self.reach_km))})),
+            Stage(name="base", at_risk=AtRisk(stage="reach"), link="log",
+                  base=Base(rate=self.fraction), terms=tuple(terms), shared=shared),
+            Stage(name="relatives", link="noisy_or",
+                  at_risk=AtRisk(stage="reach", relative_of="base",
+                                 relations=("parent_offspring", "full_siblings", "twins")),
+                  terms=(RelativesIn(relation="parent_offspring",
+                                     prob=self.enrich_parent_offspring),
+                         RelativesIn(relation="full_siblings", prob=self.enrich_siblings),
+                         RelativesIn(relation="twins", prob=self.enrich_twins))),
+            Stage(name="mates", link="noisy_or",
+                  at_risk=AtRisk(stage="reach", relative_of=("base", "relatives"),
+                                 relations="mates"),
+                  terms=(RelativesIn(relation="mates", prob=self.enrich_mates),)),
+        ]
+        return Ascertainment(name="ukb_like", stages=tuple(stages),
+                             sample=("base", "relatives", "mates"),
+                             places={"center": self.places})
+
+    def centers_of(self, pop, idx):
+        """(center code, distance to it) of the individuals ``idx``: the nearest center to where
+        each lives (at ``at``)."""
+        pl = self.places
+        return pl.nearest(pop.positions(np.asarray(idx, dtype=np.int64), at=pl.at))

@@ -342,7 +342,8 @@ def test_observe_reads_a_built_population(toy_pop):
     assert seen["sex"] is True and seen["pedigree_depth"] == 3
     lo, hi = seen["birth_years"]["range"]
     assert lo < hi
-    assert seen["positions"] == {"frame": None, "at": ["birth", "home"]}
+    # residence: home after the structure's later move (none here, so the home)
+    assert seen["positions"] == {"frame": None, "at": ["birth", "home", "residence"]}
     assert "twins" not in seen
 
 

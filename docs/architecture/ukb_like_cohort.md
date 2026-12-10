@@ -1,55 +1,81 @@
 # A UK Biobank-like cohort: family structure fitted to UK Biobank's
 
-`cohort.ukb_like_cohort` simulates a population and recruits a cohort whose relatives occur at
-UK Biobank's rates per participant: related pairs up to third degree, full-sibling groups, and
-families by number of genotyped parents. Use it when an analysis needs UK Biobank's numbers of
-relatives (effective sample sizes of family designs, imputation of parental genotypes, relative
-pruning) at a smaller size.
+The simulation profile `simulation:ukb_like` (`popstatgensim.profiles`; design:
+[profiles_design.md](profiles_design.md), reference: [../profiles/authoring.md](../profiles/authoring.md))
+simulates a population and recruits a cohort whose relatives occur at UK Biobank's rates per
+participant: related pairs up to third degree, full-sibling groups, and families by number of
+genotyped parents. Use it when an analysis needs UK Biobank's numbers of relatives (effective
+sample sizes of family designs, imputation of parental genotypes, relative pruning) at a smaller
+size.
 
 ```python
-from popstatgensim.cohort import ukb_like_cohort, family_structure
+from popstatgensim import profiles
+from popstatgensim.cohort import family_structure
 
-sc = ukb_like_cohort(20_000, seed=1)       # population + recruitment; sc.cohort is the Cohort
+sim = profiles.simulation("ukb_like")      # the default version (3); "ukb_like@2" for version 2
+sc = sim.cohort(20_000, seed=1)            # population + recruitment; sc.cohort is the Cohort
 fs = family_structure(sc.cohort)           # pairs, sibling groups, families (KING classes)
 print(fs.compare())                        # beside UK Biobank, per 10,000 and at 487,661
+profiles.build_record(sc)                  # profile, digests, both seeds, compatibility notes
 ```
 
-`ukb_like_cohort(n, seed=, genome=, traits=, ...)` passes its keyword arguments to
-`ukb_like_population`, which builds the `Population` (pass `traits=` for phenotypes,
-`genome=` for the map; default `GenomeMap.human_like(10_000)`). To recruit from a population
-you built yourself with the same recipe, use `ukb_like_cohort(pop=pop)` or
-`sample_cohort(pop, "ukb_like_families_v2")`. The recruitment designs are presets of the stage
-language for ascertainment ([ascertainment.md](ascertainment.md)); see
-[Members and the stage engine](#members-and-the-stage-engine) for what that changed. The
-population's size is
-`n / yield` per generation (`UKB_LIKE_V2["yield"]` = 0.0365; cohorts come out about 1-2% under
-`n`). Cost of version 2 at 20,000: about 5.7 minutes and 15.5 GB on one core (10 generations of
-548,000), and 17.5 minutes and 46 GB at 60,000 (measured with `/usr/bin/time -v` on an Intel
-Xeon E5-2683 v4 at 2.1 GHz; a newer core is faster, about 3 minutes at 20,000 on a Xeon
-Platinum 8468, and timings on a shared node vary by tens of percent). Version 1 at 20,000: 4.7
-minutes and 14.1 GB on the same core. The run-time birth-year draw, which was about a fifth of
-a 20,000 run, is now about 4% of it (about 9 s against 37 s per run; its output is bit
-identical).
+The simulation profile pairs a **population profile**, `population:uk_1900_1970@k` (mating,
+birth years, twins, the map, dispersal, family moves and the later move), with an
+**ascertainment profile**, `ascertainment:ukb_like@k` (UK Biobank's recruitment), and holds the
+yield. `sim.cohort(n, seed=, genome=, traits=, ...)` gives the population's slots (`genome=` for
+the map, default `GenomeMap.human_like(10_000)`; `traits=` for phenotypes; `storage=`,
+`storage_options=`, `keep_genotypes=`); one seed gives the population and sampling seeds
+(`population_seed=` and `sampling_seed=` set either). To recruit from a population built
+already, use `sim.cohort(n, pop=pop)` or `sample_cohort(pop, "ascertainment:ukb_like@3")`; the
+designs are written in the stage language for ascertainment ([ascertainment.md](ascertainment.md));
+see [Members and the stage engine](#members-and-the-stage-engine) for what that changed. The
+population's size is `n / yield` per generation (`sim.cohort_yield`: 0.0272 for version 3,
+0.0365 for version 2; cohorts come out about 1-2% under `n`). Cost of version 2 at 20,000: about
+5.7 minutes and 15.5 GB on one core (10 generations of 548,000), and 17.5 minutes and 46 GB at
+60,000 (measured with `/usr/bin/time -v` on an Intel Xeon E5-2683 v4 at 2.1 GHz; a newer core is
+faster, about 3 minutes at 20,000 on a Xeon Platinum 8468, and timings on a shared node vary by
+tens of percent). Version 1 at 20,000: 4.7 minutes and 14.1 GB on the same core. The run-time
+birth-year draw, which was about a fifth of a 20,000 run, is now about 4% of it (about 9 s
+against 37 s per run; its output is bit identical).
 
-**Versions.** The default is **version 3** (`ukb_like_cohort(..., version=3)`, `DEFAULT_VERSION`
-since 2026-12-09, recipe `UKB_LIKE_V3`, design `UKBLikeDesign`): version 2's mating with
-identical and fraternal twins, a population living on a map of Great Britain's population
-density where adults settle near their birthplace and families move between births, and
+**Versions.** The default is **version 3** (`simulation:ukb_like@3`, the registry's default
+since 2026-12-09): version 2's mating with identical and fraternal twins, a population living
+on a map of Great Britain's population density where adults settle near their birthplace,
+families move between births and people move once more after their children are born, and
 recruitment by distance to UK Biobank's 22 assessment centers on the stage language for
 ascertainment; see [Version 3](#version-3-twins-geography-and-recruitment-by-center) and
 [A population-density map of Britain](#a-population-density-map-of-britain). It became the
 default under D-0113 once its full siblings matched UK Biobank's (1.00x) with the other counts
-holding. **Version 2** (`version=2`, the default from 2026-12-08 to 2026-12-09) is the recipe
+holding. **Version 2** (`simulation:ukb_like@2`, the default from 2026-12-08 to 2026-12-09) is
 refitted for the era of the participants' parents (mating from ONS family sizes and a lower
 multi-partner fertility) with UK Biobank's age-specific participation and no places; see
-[Version 2](#version-2-the-parents-era-and-age-specific-participation). **Version 1** is the
-first recipe, kept unchanged: ask for it with `ukb_like_cohort(..., version=1)` (also
-`ukb_like_population(..., version=1)`, `ukb_like_mating(version=1)`); it uses the mating
-presets `"uk_1970"` and the sampling design `"ukb_like_families"`, whose names and values are
-unchanged (`sample_cohort(pop, "ukb_like_families")`), and a fixed seed reproduces its previous
-output exactly (`tests/cohort/test_family_structure.py`). Until 2026-12-08 version 1 was the
-default. Its description and results are in the sections headed "Version 1" below. All are
-fitted with the shared calibration framework, `cohort/calibration.py`.
+[Version 2](#version-2-the-parents-era-and-age-specific-participation). **Version 1**
+(`simulation:ukb_like@1`) is the first recipe, unchanged: the mating presets `"uk_1970"` and
+version 1's design; a fixed seed reproduces its output exactly
+(`tests/cohort/test_family_structure.py`). Until 2026-12-08 version 1 was the default. Its
+description and results are in the sections headed "Version 1" below. All are fitted with the
+shared calibration framework, `cohort/calibration.py`, against the target sets
+`targets:ukb_family_counts@1`, `targets:ukb_geo@1` and `targets:ukb_facts@1`.
+
+**Names before the profiles (2026-12-10).** The sections below record the fits as they were
+run, under the names of the time. They map to the profiles as follows (D-0124 to D-0126; the old
+names were removed, with no wrappers):
+
+| before 2026-12-10 | now |
+|---|---|
+| `ukb_like_cohort(n, version=k)` | `profiles.simulation("ukb_like@k").cohort(n)` |
+| `ukb_like_population(n, version=k)` | `profiles.simulation("ukb_like@k").population(n)` |
+| recipes `UKB_LIKE`, `UKB_LIKE_V2`, `UKB_LIKE_V3`; `ukb_like_mating`, `ukb_like_birth_years`, `ukb_like_structure` | `population:uk_1900_1970@1..3` (family `uk_1900_1970`: `.mating()`, `.birth_year_model()`, `.structure(n)`); yields in `simulation:ukb_like@1..3` |
+| designs `"ukb_like_families"`, `"ukb_like_families_v2"` | `ascertainment:ukb_like@1`, `@2` (settings of the generic family `window`) |
+| `UKBLikeDesign`, `ukb_like_design(3)`, `UKB_CENTERS`, `UKB_CENTER_PARTICIPANTS`, `UKB_REACH_KM` | `ascertainment:ukb_like@3` (family `ukb_centers`; the centers and counts are its parameters) |
+| the later move `UKBLikeDesign.move`, `move_scale` (`Places.move`) | `later_move` of `population:uk_1900_1970@3` (`Structure.later_move`, read at `"residence"`) |
+| `UKB_TARGETS`, `UKB_GEO_TARGETS`, `UKB_FACTS` | `targets:ukb_family_counts@1`, `targets:ukb_geo@1`, `targets:ukb_facts@1` |
+| `UNIFORM_MAP` | `profiles.population("uk_1900_1970@3", density=None, grid=UNIFORM_MAP)` (`profiles.families.ukb_like.UNIFORM_MAP`) |
+
+For fixed seeds every version builds the same population as before the migration, and versions
+1 and 2 draw the same members. The later move is now keyed by the population's seed (it was keyed
+by a fixed seed and the person's index), so version 3's members differ from those drawn before
+(same distribution).
 
 Rates per participant do not depend on the cohort's size (they depend on the fraction of the
 eligible population recruited, which the preset fixes), so a cohort of any size has UK
@@ -181,7 +207,8 @@ moved 0.1-3.3 km. At the fitted design (no refit; a population of 6,000 cohort m
 generation scale, 6 sampling seeds), the same-center shares changed by at most 0.01 (PO
 0.848 to 0.845, FS 0.740 to 0.733, deg2 0.637 to 0.647, deg3 0.528 to 0.524, random 0.0573 to
 0.0574) and the mean absolute error of the participants-per-center shares stayed at 0.12 points,
-all within sampling noise (`validation/ukb_centers_check.py`).
+all within sampling noise (checked with `validation/ukb_centers_check.py`, removed with the
+migration to profiles).
 
 ### Parameters and their sources
 

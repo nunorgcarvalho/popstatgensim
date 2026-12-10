@@ -193,14 +193,15 @@ def test_population_with_traits_is_identical(seed):
 
 def test_ukb_like_cohort_is_identical():
     """The UK Biobank-like recipe: cohort, its genotypes and its family structure (exact IBD)."""
-    from popstatgensim.cohort import SamplingDesign, family_structure, sample_cohort
-    from popstatgensim.cohort.ukb_like import UKB_LIKE, ukb_like_population
+    from popstatgensim.cohort import family_structure
+    from popstatgensim import profiles
 
     out = {}
     for mode in ("eager", "auto"):
-        pop = ukb_like_population(300, seed=4, storage_options={"compose": mode},
-                                  genome=GenomeMap.human_like(500), version=2)
-        sc = sample_cohort(pop, SamplingDesign.preset(UKB_LIKE["design"]), seed=7)
+        sc = profiles.simulation("ukb_like@2").cohort(
+            300, population_seed=4, sampling_seed=7, storage_options={"compose": mode},
+            genome=GenomeMap.human_like(500))
+        pop = sc.cohort.pop
         idx = np.asarray(sc.cohort.idx)
         out[mode] = (idx, pop.genome.genotypes(idx), family_structure(sc.cohort).to_dict())
     (ia, ga, fa), (ib, gb, fb) = out["eager"], out["auto"]

@@ -16,8 +16,14 @@ from popstatgensim.cohort.ascertainment import (AtRisk, Base, Draw, Levels, Matc
                                                 require_per_person)
 from popstatgensim.cohort._legacy_sampling import legacy_cohort_ascertain, legacy_sample_cohort
 from popstatgensim.cohort.sampling import DESIGNS
-from popstatgensim.cohort.ukb_like import ukb_like_population
+from popstatgensim import profiles
 from popstatgensim.core.errors import SpecError
+
+from helpers.ukb import ukb_population, ukb_sampling_design
+
+#: The UK Biobank-like designs of versions 1 and 2, as `SamplingDesign`s.
+V1 = ukb_sampling_design(1)
+V2 = ukb_sampling_design(2)
 
 DECILES = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971)
 
@@ -25,19 +31,19 @@ DECILES = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971)
 @pytest.fixture(scope="module", params=[1, 2])
 def pop(request):
     v = request.param
-    return ukb_like_population(150, genome=psg.GenomeMap.human_like(50), seed=10 + v,
-                               version=v, generations=6)
+    return ukb_population(150, genome=psg.GenomeMap.human_like(50), seed=10 + v,
+                          version=v, generations=6)
 
 
 @pytest.fixture(scope="module")
 def pop1():
-    return ukb_like_population(150, genome=psg.GenomeMap.human_like(50), seed=21, generations=6,
-                               version=2)
+    return ukb_population(150, genome=psg.GenomeMap.human_like(50), seed=21, generations=6,
+                          version=2)
 
 
 def _variants():
-    v2 = SamplingDesign.preset("ukb_like_families_v2")
-    return [SamplingDesign.preset(n) for n in DESIGNS] + [
+    v2 = V2
+    return [SamplingDesign.preset(n) for n in DESIGNS] + [V1, V2,
         v2.replace(n=40, fraction=0.0),
         v2.replace(year_quantiles=None, n=40),
         v2.replace(enrich_siblings=0.3, enrich_parent_offspring=0.0, enrich_mates=0.0),
@@ -66,7 +72,7 @@ def test_legacy_numbers_reproduce_the_old_members(pop, seed):
 def test_presets_draw_what_they_did_in_distribution(pop):
     """Per-person numbers change the members under a seed, not the design: the base draw's size
     is binomial(eligible, fraction) and the referral stages add relatives of the right kinds."""
-    d = SamplingDesign.preset("ukb_like_families_v2")
+    d = V2
     sizes, old = [], []
     for seed in range(1, 9):
         sc = sample_cohort(pop, d, seed=seed)
@@ -84,16 +90,20 @@ def test_presets_draw_what_they_did_in_distribution(pop):
 
 
 def test_preset_names_and_dicts_go_through_the_engine(pop1):
-    a = sample_cohort(pop1, "ukb_like_families", seed=2)
-    b = sample_cohort(pop1, Ascertainment.preset("ukb_like_families"), seed=2)
-    c = sample_cohort(pop1, DESIGNS["ukb_like_families"], seed=2)
-    d = sample_cohort(pop1, Ascertainment.preset("ukb_like_families").to_dict(), seed=2)
-    for x in (b, c, d):
+    a = sample_cohort(pop1, V1, seed=2)
+    b = sample_cohort(pop1, V1.to_ascertainment(), seed=2)
+    c = sample_cohort(pop1, V1.to_dict(), seed=2)
+    d = sample_cohort(pop1, V1.to_ascertainment().to_dict(), seed=2)
+    e = sample_cohort(pop1, "ascertainment:ukb_like@1", seed=2)     # the profile: same design
+    for x in (b, c, d, e):
         np.testing.assert_array_equal(a.cohort.idx, x.cohort.idx)
     assert a.result.counts()["eligible"]["passed"] == a.n_eligible
     assert a.result.uniforms == "per_person"
     assert a.result.rule == {"eligible": "filter", "base": "independent",
                              "relatives": "independent", "mates": "independent"}
+    p = sample_cohort(pop1, "sparse_window", seed=2)                  # a preset by name
+    for x in (Ascertainment.preset("sparse_window"), DESIGNS["sparse_window"]):
+        np.testing.assert_array_equal(p.cohort.idx, sample_cohort(pop1, x, seed=2).cohort.idx)
 
 
 def test_cohort_ascertain(pop1):

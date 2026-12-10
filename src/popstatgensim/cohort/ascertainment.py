@@ -698,41 +698,21 @@ class Places(Spec):
     it, in the map's units. Filters, terms and groupings read them like attributes:
     ``at_risk: {attribute: {center_distance: [null, 40.2]}}`` keeps those within reach.
 
-    **Later moves.** ``move`` and ``move_scale`` move people after their children are born,
-    which leaves the genealogy as it is but spreads relatives apart by the time they are
-    recruited: each person moves with probability ``move``, a distance drawn from an
-    exponential distribution with mean ``move_scale``, in a uniform direction, from the
-    position ``at`` gives. The draws are a function of ``move_seed``, the places' name and the
-    person's global index only (not of the sampling seed), so they are a fixed property of the
-    population's people: every draw of a design from one population sees the same positions.
+    Where people live when recruited, after any later move, is a property of the population
+    (`Structure.later_move`): ``at="residence"`` reads it, so every design drawn from one
+    population sees the same residences.
 
     Parameters
     ----------
     points : dict
         Name -> ``[x, y]``, in the order the codes ``0, 1, ...`` follow.
-    at : {"home", "birth"}
-        The person's position: where they live as adults (`Population.positions`) or where they
-        were born.
-    move : float
-        Probability of a later move (default 0: none).
-    move_scale : float
-        Mean distance of a later move, in the map's units.
-    move_seed : int
-        Keys the moves' random numbers.
+    at : {"home", "birth", "residence"}
+        The person's position (`Population.positions`): where they live as adults, where they
+        were born, or where they live later, after the population's later moves.
     """
 
     points: dict[str, tuple[float, float]]
-    at: Literal["home", "birth"] = "home"
-    move: float = 0.0
-    move_scale: float = 0.0
-    move_seed: int = 0
-
-    def _dump(self, loc: str) -> dict:
-        out = super()._dump(loc)
-        if not self.move:       # places without later moves keep the dict they had
-            for k in ("move", "move_scale", "move_seed"):
-                del out[k]
-        return out
+    at: Literal["home", "birth", "residence"] = "home"
 
     def validate(self) -> None:
         if not self.points:
@@ -740,28 +720,6 @@ class Places(Spec):
         for k, xy in self.points.items():
             if not all(np.isfinite(v) for v in xy):
                 raise ValueError(f"point {k!r} must have finite coordinates")
-        if not 0.0 <= self.move <= 1.0:
-            raise ValueError(f"move must be a probability, got {self.move}")
-        if not (np.isfinite(self.move_scale) and self.move_scale >= 0):
-            raise ValueError(f"move_scale must be >= 0, got {self.move_scale}")
-        if self.move > 0 and self.move_scale <= 0:
-            raise ValueError("a later move (move > 0) needs move_scale > 0")
-
-    def moved(self, xy: np.ndarray, idx: np.ndarray, name: str = "") -> np.ndarray:
-        """The positions ``xy`` of the people ``idx`` (global indices) after their later moves."""
-        xy = np.array(xy, dtype=np.float64)
-        if not self.move:
-            return xy
-        ids = np.column_stack([np.asarray(idx, dtype=np.int64),
-                               np.zeros((len(idx), 2), dtype=np.int64)])
-        u = [_keyed_uniform(_root(self.move_seed, "places.move", f"{name}.{j}"), ids)
-             for j in range(3)]
-        go = u[0] < self.move
-        r = -self.move_scale * np.log(u[1][go])
-        th = 2.0 * np.pi * u[2][go]
-        xy[go, 0] += r * np.cos(th)
-        xy[go, 1] += r * np.sin(th)
-        return xy
 
     def nearest(self, xy: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
         """(code of the nearest point, distance to it) of each position (NaN code and distance
@@ -1151,7 +1109,7 @@ def _place_columns(pop, places: dict, U: np.ndarray) -> dict:
         if not hasattr(pop, "positions"):
             raise MissingDataError("places need a population with positions (a structure with "
                                    "coordinates)")
-        c, d = pl.nearest(pl.moved(pop.positions(U, at=pl.at), U, name))
+        c, d = pl.nearest(pop.positions(U, at=pl.at))
         code[U], dist[U] = c, d
         out[name] = code
         out[f"{name}_distance"] = dist

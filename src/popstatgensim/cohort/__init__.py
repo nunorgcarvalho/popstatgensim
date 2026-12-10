@@ -10,8 +10,9 @@ are `popstatgensim.quantities`); parental-genotype imputation (``impute_parental
 (``pop.cohort(...)``). How a cohort is drawn is written in the stage language of module ``ascertainment``
 (``Ascertainment``: stages with at-risk filters, propensities and draws; ``ascertain`` runs one);
 ``SamplingDesign`` is its compact form for recruitment by birth year and family enrichment, and
-``sample_cohort`` draws either; and a UK Biobank-like cohort is one call (``ukb_like_cohort``; its family
-structure, beside UK Biobank's, from ``family_structure``); module ``relatedness`` gives the
+``sample_cohort`` draws either (a UK Biobank-like cohort is one call of `popstatgensim.profiles`:
+``profiles.simulation("ukb_like").cohort(n, seed=1)``; its family structure, beside UK
+Biobank's, from ``family_structure``); module ``relatedness`` gives the
 relatedness evidence of a cohort (exact IBD segments, KING statistics) and the true
 relationships.
 """
@@ -31,7 +32,6 @@ from .ascertainment_record import AscertainmentRecord
 from .ascertainment import Ascertainment, AscertainmentResult, AtRisk, Stage, ascertain
 from .sampling import DESIGNS, SampledCohort, SamplingDesign, as_ascertainment, sample_cohort
 from .family_structure import FamilyStructure, family_structure
-from .ukb_like import ukb_like_cohort, ukb_like_population
 from .records import GRM, LDBlocks, LDScores, SumStats, intersect, load, site_names
 
 __all__ = ["Cohort", "rdr_grms", "rdr_operators", "grm_partition", "GRMPartition", "GRM", "LDBlocks", "LDScores", "SumStats", "intersect", "load", "site_names",
@@ -41,4 +41,4 @@ __all__ = ["Cohort", "rdr_grms", "rdr_operators", "grm_partition", "GRMPartition
            "SamplingDesign", "SampledCohort", "sample_cohort", "DESIGNS", "relatedness",
            "ascertainment", "Ascertainment", "AscertainmentResult", "AtRisk", "Stage",
            "ascertain", "as_ascertainment", "AscertainmentRecord",
-           "FamilyStructure", "family_structure", "ukb_like_cohort", "ukb_like_population"]
+           "FamilyStructure", "family_structure"]

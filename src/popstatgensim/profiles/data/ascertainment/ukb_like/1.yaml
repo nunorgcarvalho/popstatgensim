@@ -1,0 +1,24 @@
+profile:
+  kind: ascertainment
+  name: ukb_like
+  version: 1
+  status: released
+  description: "UK Biobank's birth window (1937-1970), a sampled fraction and referral of first-degree relatives and mates"
+family: window
+behavior: 1
+params:
+  birth_window: [1937, 1970]
+  fraction: 0.026
+  enrich: 0.015
+  enrich_mates: 0.32
+requires:
+  birth_years: {covering: [1937, 1970]}
+  sex: true
+  twins: optional                 # twin referral is inert without twins
+  pedigree_depth: 4               # KING classes to third degree
+fitted_on: population:uk_1900_1970@1
+targets: [targets:ukb_family_counts@1, targets:ukb_facts@1]
+provenance:
+  fit: simulation:ukb_like@1
+  migrated_from: "cohort.sampling.DESIGNS[ukb_like_families] (2026-12-10)"
+digest: 7bda6d59075ba59de6eda666ff8669c8904322911f39339901f833f7bd0ff135

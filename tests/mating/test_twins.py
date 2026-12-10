@@ -185,10 +185,11 @@ def test_twin_relations_and_enrich_twins():
     assert (_relation_hits(pop, members, "mz_twins")[second] == 1).all()
     assert (_relation_hits(pop, members, "dz_twins")[second] == 0).all()
     assert (_relation_hits(pop, members, "twins")[second] == 1).all()
-    plain = SamplingDesign.preset("ukb_like_families_v2")
-    assert plain.to_ascertainment() == SamplingDesign.preset(
-        "ukb_like_families_v2", enrich_twins=0.0).to_ascertainment()
-    d = SamplingDesign.preset("ukb_like_families_v2", enrich_twins=0.1).to_ascertainment()
+    from helpers.ukb import ukb_sampling_design
+
+    plain = ukb_sampling_design(2)
+    assert plain.to_ascertainment() == plain.replace(enrich_twins=0.0).to_ascertainment()
+    d = plain.replace(enrich_twins=0.1).to_ascertainment()
     rel = d.stage("relatives")
     assert "twins" in rel.at_risk.relations
     assert rel.terms[-1].relation == ("twins",)

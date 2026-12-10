@@ -24,14 +24,11 @@ around 1985, so the generation before is born around 1955 and the one before tha
 * ``sparse_window``: a 30-year window, 1940-1969, sampling fraction 1% (like UK Biobank: mostly
   one generation, so few parent-offspring pairs and many siblings and cousins);
 * ``sparse_all_ages``: everyone aged 18 to 90 in 2015 (born 1925-1997), 1%;
-* ``dense``: the same ages, 20% (like a founder biobank; pair it with a small population);
-* ``ukb_like_families``: UK Biobank's window (born 1937-1970) with a base fraction and enrichment
-  of siblings, parents and children, and partners fitted to UK Biobank's family structure. The fit
-  holds for the population of `cohort.ukb_like` version 1 (its mating and birth years), the
-  design of ``ukb_like_cohort(version=1)``.
-* ``ukb_like_families_v2``: the same knobs refitted for `cohort.ukb_like` version 2 (the default
-  version until 2026-12-09; version 3's design is `cohort.ukb_like.UKBLikeDesign`), with UK Biobank's age-specific participation (``year_quantiles``); use
-  `cohort.ukb_like_cohort` to get the population and this design together.
+* ``dense``: the same ages, 20% (like a founder biobank; pair it with a small population).
+
+The UK Biobank-like designs are ascertainment profiles (`popstatgensim.profiles`:
+``ascertainment:ukb_like@1`` to ``@3``); ``sample_cohort(pop, "ascertainment:ukb_like@2")``
+draws one.
 
 The sampled cohort's size is the fraction times the number eligible, so scale the population to
 the cohort you want (10^4 sampled at 1% needs about 10^6 eligible).
@@ -55,16 +52,6 @@ DESIGNS: dict[str, dict] = {
     "sparse_window": {"birth_window": (1940, 1969), "fraction": 0.01},
     "sparse_all_ages": {"birth_window": (1925, 1997), "fraction": 0.01},
     "dense": {"birth_window": (1925, 1997), "fraction": 0.2},
-    # version 1, fitted in docs/architecture/ukb_like_cohort.md (cohort.ukb_like version=1)
-    "ukb_like_families": {"birth_window": (1937, 1970), "fraction": 0.026, "enrich": 0.015,
-                          "enrich_mates": 0.32},
-    # version 2 (fitted; the default of cohort.ukb_like until 2026-12-09): age-specific
-    # participation (UK Biobank's birth-year deciles, mating.presets.UKB_BIRTH_YEAR_DECILES)
-    "ukb_like_families_v2": {"birth_window": (1937, 1970), "fraction": 0.0254,
-                             "enrich_siblings": 0.0054, "enrich_parent_offspring": 0.016,
-                             "enrich_mates": 0.29,
-                             "year_quantiles": (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956,
-                                                1960, 1964, 1971)},
 }
 
 
@@ -163,10 +150,6 @@ class SamplingDesign(Spec):
     @classmethod
     def dense(cls, **overrides) -> "SamplingDesign":
         return cls.preset("dense", **overrides)
-
-    @classmethod
-    def ukb_like_families(cls, **overrides) -> "SamplingDesign":
-        return cls.preset("ukb_like_families", **overrides)
 
     def to_ascertainment(self) -> Ascertainment:
         """This design in the stage language (see the module notes)."""

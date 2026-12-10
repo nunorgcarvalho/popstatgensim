@@ -1,0 +1,69 @@
+# UK Biobank by assessment center and birthplace, in the units of calibration.geography_stats:
+# same_center_<class>, the share of related pairs of a class recruited at the same center
+# (random: two participants at random); related_per_pair; relatives_<k>, the share of
+# participants with k relatives in the sample; center_share_<center>, participants per center
+# (Data-Field 54); birth_dist_<class>_<bin>, the distance between a pair's birthplaces
+# (Data-Fields 129-130) in bins le20, le50, le100, gt100 km. Use: the targets of version 3's
+# fit (population and ascertainment knobs); the rest are checks. Aggregates only.
+profile:
+  kind: targets
+  name: ukb_geo
+  version: 1
+  status: released
+description: UK Biobank's relatives by assessment center and birthplace distance
+level: cohort
+source: "the user's aggregates from UK Biobank data (KING pairs to third degree, all ancestries; thesisMgr notes/ukb_center_relatedness_aggregates.md); participants per center from Data-Field 54 (501,939 at baseline after withdrawals)"
+entries:
+  - {name: "same_center_MZ", statistic: geography_stats, key: "same_center_MZ", value: 0.788, use: check}
+  - {name: "same_center_PO", statistic: geography_stats, key: "same_center_PO", value: 0.836, use: fit}
+  - {name: "same_center_FS", statistic: geography_stats, key: "same_center_FS", value: 0.69, use: check}
+  - {name: "same_center_deg2", statistic: geography_stats, key: "same_center_deg2", value: 0.636, use: check}
+  - {name: "same_center_deg3", statistic: geography_stats, key: "same_center_deg3", value: 0.497, use: check}
+  - {name: "same_center_related", statistic: geography_stats, key: "same_center_related", value: 0.572, use: check}
+  - {name: "same_center_random", statistic: geography_stats, key: "same_center_random", value: 0.059, use: check}
+  - {name: "related_per_pair", statistic: geography_stats, key: "related_per_pair", value: 1.37880658436214, use: check}
+  - {name: "relatives_0", statistic: geography_stats, key: "relatives_0", value: 0.6977, use: check}
+  - {name: "relatives_1", statistic: geography_stats, key: "relatives_1", value: 0.2177, use: check}
+  - {name: "relatives_2+", statistic: geography_stats, key: "relatives_2+", value: 0.0846, use: check}
+  - {name: "center_share_Stockport", statistic: geography_stats, key: "center_share_Stockport", value: 0.007542749218530539, use: check}
+  - {name: "center_share_Manchester", statistic: geography_stats, key: "center_share_Manchester", value: 0.02774639946288294, use: check}
+  - {name: "center_share_Oxford", statistic: geography_stats, key: "center_share_Oxford", value: 0.027975510968464297, use: check}
+  - {name: "center_share_Cardiff", statistic: geography_stats, key: "center_share_Cardiff", value: 0.03561189706318895, use: check}
+  - {name: "center_share_Glasgow", statistic: geography_stats, key: "center_share_Glasgow", value: 0.03711606390417959, use: check}
+  - {name: "center_share_Edinburgh", statistic: geography_stats, key: "center_share_Edinburgh", value: 0.034235235755739245, use: check}
+  - {name: "center_share_Stoke", statistic: geography_stats, key: "center_share_Stoke", value: 0.038668045320248076, use: check}
+  - {name: "center_share_Reading", statistic: geography_stats, key: "center_share_Reading", value: 0.05848917896397769, use: check}
+  - {name: "center_share_Bury", statistic: geography_stats, key: "center_share_Bury", value: 0.05634549218132084, use: check}
+  - {name: "center_share_Newcastle", statistic: geography_stats, key: "center_share_Newcastle", value: 0.07365038381157869, use: check}
+  - {name: "center_share_Leeds", statistic: geography_stats, key: "center_share_Leeds", value: 0.08795491085570159, use: check}
+  - {name: "center_share_Bristol", statistic: geography_stats, key: "center_share_Bristol", value: 0.08557215119765549, use: check}
+  - {name: "center_share_Barts", statistic: geography_stats, key: "center_share_Barts", value: 0.02501100731363771, use: check}
+  - {name: "center_share_Nottingham", statistic: geography_stats, key: "center_share_Nottingham", value: 0.06741855085976582, use: check}
+  - {name: "center_share_Sheffield", statistic: geography_stats, key: "center_share_Sheffield", value: 0.06048942202140101, use: check}
+  - {name: "center_share_Liverpool", statistic: geography_stats, key: "center_share_Liverpool", value: 0.06530076363860947, use: check}
+  - {name: "center_share_Middlesbrough", statistic: geography_stats, key: "center_share_Middlesbrough", value: 0.04237566716274288, use: check}
+  - {name: "center_share_Hounslow", statistic: geography_stats, key: "center_share_Hounslow", value: 0.057455188777919226, use: check}
+  - {name: "center_share_Croydon", statistic: geography_stats, key: "center_share_Croydon", value: 0.05446080101366899, use: check}
+  - {name: "center_share_Birmingham", statistic: geography_stats, key: "center_share_Birmingham", value: 0.05074521007532788, use: check}
+  - {name: "center_share_Swansea", statistic: geography_stats, key: "center_share_Swansea", value: 0.00454238463239557, use: check}
+  - {name: "center_share_Wrexham", statistic: geography_stats, key: "center_share_Wrexham", value: 0.001292985801063476, use: check}
+  - {name: "birth_dist_PO_le20", statistic: geography_stats, key: "birth_dist_PO_le20", value: 0.6990000000000001, use: fit}
+  - {name: "birth_dist_PO_le50", statistic: geography_stats, key: "birth_dist_PO_le50", value: 0.075, use: fit}
+  - {name: "birth_dist_PO_le100", statistic: geography_stats, key: "birth_dist_PO_le100", value: 0.06, use: fit}
+  - {name: "birth_dist_PO_gt100", statistic: geography_stats, key: "birth_dist_PO_gt100", value: 0.166, use: fit}
+  - {name: "birth_dist_FS_le20", statistic: geography_stats, key: "birth_dist_FS_le20", value: 0.863, use: fit}
+  - {name: "birth_dist_FS_le50", statistic: geography_stats, key: "birth_dist_FS_le50", value: 0.042, use: fit}
+  - {name: "birth_dist_FS_le100", statistic: geography_stats, key: "birth_dist_FS_le100", value: 0.027999999999999997, use: fit}
+  - {name: "birth_dist_FS_gt100", statistic: geography_stats, key: "birth_dist_FS_gt100", value: 0.067, use: fit}
+  - {name: "birth_dist_deg2_le20", statistic: geography_stats, key: "birth_dist_deg2_le20", value: 0.7509999999999999, use: check}
+  - {name: "birth_dist_deg2_le50", statistic: geography_stats, key: "birth_dist_deg2_le50", value: 0.068, use: check}
+  - {name: "birth_dist_deg2_le100", statistic: geography_stats, key: "birth_dist_deg2_le100", value: 0.05, use: check}
+  - {name: "birth_dist_deg2_gt100", statistic: geography_stats, key: "birth_dist_deg2_gt100", value: 0.131, use: check}
+  - {name: "birth_dist_deg3_le20", statistic: geography_stats, key: "birth_dist_deg3_le20", value: 0.649, use: check}
+  - {name: "birth_dist_deg3_le50", statistic: geography_stats, key: "birth_dist_deg3_le50", value: 0.07400000000000001, use: check}
+  - {name: "birth_dist_deg3_le100", statistic: geography_stats, key: "birth_dist_deg3_le100", value: 0.062, use: check}
+  - {name: "birth_dist_deg3_gt100", statistic: geography_stats, key: "birth_dist_deg3_gt100", value: 0.21600000000000003, use: check}
+  - {name: "birth_dist_random_le20", statistic: geography_stats, key: "birth_dist_random_le20", value: 0.039299999999999995, use: check}
+  - {name: "birth_dist_random_le50", statistic: geography_stats, key: "birth_dist_random_le50", value: 0.0588, use: check}
+  - {name: "birth_dist_random_le100", statistic: geography_stats, key: "birth_dist_random_le100", value: 0.12359999999999999, use: check}
+  - {name: "birth_dist_random_gt100", statistic: geography_stats, key: "birth_dist_random_gt100", value: 0.7781999999999999, use: check}

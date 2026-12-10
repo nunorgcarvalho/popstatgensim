@@ -1,0 +1,22 @@
+# Facts from UK Biobank's showcase summaries (baseline visit, 2006-2010), used as checks.
+# Aggregates only.
+profile:
+  kind: targets
+  name: ukb_facts
+  version: 1
+  status: released
+description: UK Biobank's reported siblings, multiple births and birth-year deciles
+level: cohort
+source: UK Biobank showcase summaries
+entries:
+  - {name: full_sibs_reported, statistic: population_stats, key: full_sibs, level: population,
+     value: 2.23434, use: check,
+     source: "Data-Fields 1873 + 1883, instance 0: mean full brothers 1.157 + full sisters 1.077 (including deceased and twin siblings)",
+     note: "reported by participants; compared with the mean full siblings of the people born in the window"}
+  - {name: multiple_birth_share, statistic: cohort_composition, key: twin_share,
+     value: 0.02272091977491766, use: check,
+     source: "Data-Field 1777, instance 0: 11,217 of 493,686 answered yes (twin, triplet or other)"}
+  - {name: birth_year_deciles, statistic: cohort_composition, key: birth_year_deciles,
+     value: [1937.0, 1941.0, 1944.0, 1946.0, 1948.0, 1950.0, 1953.0, 1956.0, 1960.0, 1964.0, 1971.0], use: check, source: "Data-Field 34 (the window ends 1937 and 1971 as the 0th and 10th)"}
+  - {name: female_share, statistic: cohort_composition, key: female_share, value: 0.544, use: check,
+     source: "Data-Field 31"}

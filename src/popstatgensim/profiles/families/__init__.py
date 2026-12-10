@@ -6,3 +6,4 @@ or ascertainment version, so add each new family module to the imports below.
 """
 
 from . import generations, generic, uniform, window  # noqa: E402,F401
+from . import ukb_like  # noqa: E402,F401  (uk_1900_1970, ukb_centers)

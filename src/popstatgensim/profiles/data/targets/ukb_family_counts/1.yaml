@@ -1,0 +1,37 @@
+# UK Biobank's family structure as rates per 10,000 participants (or ratios): aggregate KING
+# counts to third degree, assembled into families (cohort.family_structure.UKB_FAMILY_COUNTS).
+# Use: the targets the UK Biobank-like fits answered to (inner and outer levels); the rest are
+# checks. Aggregates only.
+profile:
+  kind: targets
+  name: ukb_family_counts
+  version: 1
+  status: released
+description: UK Biobank's relatives per participant (KING classes to third degree), sibling groups and families
+level: cohort
+source: "Bycroft et al. 2018, Nature 562:203 (KING to third degree, 487,661 participants after withdrawals); families from the user's IRI pipeline (thesisMgr notes/ukb_family_structure_counts.md)"
+entries:
+  - {name: "PO", statistic: cohort_stats, key: "PO", value: 128.1422955700784, use: fit,
+     note: "parent-offspring pairs per 10,000 participants"}
+  - {name: "FS", statistic: cohort_stats, key: "FS", value: 463.7647874240508, use: fit,
+     note: "full-sibling pairs per 10,000"}
+  - {name: "deg2", statistic: cohort_stats, key: "deg2", value: 227.22752075724736, use: fit,
+     note: "second-degree pairs per 10,000"}
+  - {name: "deg3", statistic: cohort_stats, key: "deg3", value: 1369.7630116002715, use: check,
+     note: "third-degree pairs per 10,000"}
+  - {name: "deg2+3", statistic: cohort_stats, key: "deg2+3", value: 1596.990532357519, use: fit,
+     note: "second- and third-degree pairs per 10,000 (KING separates them poorly)"}
+  - {name: "MZ", statistic: cohort_stats, key: "MZ", value: 3.6705826383491815, use: fit,
+     note: "identical-twin pairs per 10,000"}
+  - {name: "two_parent_ratio", statistic: cohort_stats, key: "two_parent_ratio", value: 0.25728155339805825, use: fit,
+     note: "offspring in families with two genotyped parents per offspring with one"}
+  - {name: "fs_groups", statistic: cohort_stats, key: "fs_groups", value: 412.21258210109073, use: check,
+     note: "full-sibling groups per 10,000"}
+  - {name: "fs_groups_3plus", statistic: cohort_stats, key: "fs_groups_3plus", value: 22.3926046987559, use: check,
+     note: "full-sibling groups of 3 or more per 10,000"}
+  - {name: "fs_groups_5plus", statistic: cohort_stats, key: "fs_groups_5plus", value: 0.2460725791072077, use: check,
+     note: "full-sibling groups of 5 or more per 10,000"}
+  - {name: "related", statistic: cohort_stats, key: "related", value: 3023.1656827181178, use: check,
+     note: "related individuals (to third degree) per 10,000"}
+  - {name: "rdr_offspring", statistic: cohort_stats, key: "rdr_offspring", value: 945.9645122328832, use: check,
+     note: "offspring in families (the RDR sample) per 10,000"}

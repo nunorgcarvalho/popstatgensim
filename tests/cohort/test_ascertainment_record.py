@@ -13,18 +13,22 @@ from popstatgensim.cohort import (Ascertainment, AscertainmentRecord, SampledCoh
                                   sample_cohort)
 from popstatgensim.cohort.ascertainment import Term
 from popstatgensim.cohort.records import load
-from popstatgensim.cohort.ukb_like import ukb_like_population
+from popstatgensim import profiles
+
+from helpers.ukb import ukb_population
+
+V2 = profiles.ascertainment("ukb_like@2").design()
 
 
 @pytest.fixture(scope="module")
 def pop():
-    return ukb_like_population(150, genome=psg.GenomeMap.human_like(50), seed=12, version=2,
-                               generations=6)
+    return ukb_population(150, genome=psg.GenomeMap.human_like(50), seed=12, version=2,
+                          generations=6)
 
 
 @pytest.fixture(scope="module")
 def sc(pop):
-    return sample_cohort(pop, "ukb_like_families_v2", seed=3)
+    return sample_cohort(pop, V2, seed=3)
 
 
 def test_record_counts_match_the_result(sc):
@@ -96,7 +100,7 @@ def test_save_load_round_trip(tmp_path, pop, sc):
 
 def test_person_arrays_only_on_request(tmp_path, pop, sc):
     f = tmp_path / "p.npz"
-    res = ascertain(pop, "ukb_like_families_v2", seed=3, keep_propensity=True)
+    res = ascertain(pop, V2, seed=3, keep_propensity=True)
     res.to_record(pop, person=True).save(f)
     rec = AscertainmentRecord.load(f)
     assert rec.person["universe"].size == res.universe.size
@@ -108,7 +112,7 @@ def test_person_arrays_only_on_request(tmp_path, pop, sc):
 
 def test_card_is_counts_only(sc, pop):
     text = sc.card()
-    assert text.startswith("# Ascertainment card: ukb_like_families_v2")
+    assert text.startswith("# Ascertainment card: window")
     for word in ("eligible", "base", "relatives", "mates", "per_person", sc.result.digest[:16]):
         assert word in text
     assert "Composition" in text and "birth_year" in text

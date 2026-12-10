@@ -232,7 +232,7 @@ terms never enter the solved intercept, so `base: {rate}` is the stage's rate be
 | `SampledCohort.enriched` | included by a stage other than the first of `sample` (`result.included_by`) |
 | `Cohort.ascertain(prob)` | one stage, `link: identity`, a `values` term; `Cohort.ascertain(design)` runs any design on the cohort |
 | `Cohort.unrelated`, `with_parents`, generations | `at_risk` filters (`unrelated`, `with_parents`, `generation`) |
-| presets `sparse_window`, `sparse_all_ages`, `dense`, `ukb_like_families`, `ukb_like_families_v2` | `Ascertainment.preset(name)` |
+| presets `sparse_window`, `sparse_all_ages`, `dense` | `Ascertainment.preset(name)`; the UK Biobank-like designs are ascertainment profiles, `ascertainment:ukb_like@1..3` (`popstatgensim.profiles`) |
 
 The study spec's cohorts (`study.spec.CohortSpec`) still take a probability for `ascertain`;
 taking a design there comes with the cohort record.

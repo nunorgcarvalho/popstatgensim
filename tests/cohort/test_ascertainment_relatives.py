@@ -10,15 +10,16 @@ import popstatgensim as psg
 from popstatgensim.cohort import Ascertainment, ascertain
 from popstatgensim.cohort.ascertainment import _relation_hits
 from popstatgensim.cohort.ascertainment_record import AscertainmentRecord
-from popstatgensim.cohort.ukb_like import ukb_like_population
 from popstatgensim.core.errors import SpecError
 from popstatgensim.population.relations import enumerate_relation
+
+from helpers.ukb import ukb_population
 
 
 @pytest.fixture(scope="module")
 def pop():
-    return ukb_like_population(60, genome=psg.GenomeMap.human_like(50), seed=41, version=2,
-                               generations=5)
+    return ukb_population(60, genome=psg.GenomeMap.human_like(50), seed=41, version=2,
+                          generations=5)
 
 
 def _members(pop, frac, seed=3):
@@ -79,8 +80,8 @@ def test_degree_matches_kinship(pop, d):
 @pytest.mark.parametrize("d", [1, 2, 3])
 def test_degree_is_full_kinship_when_the_window_reaches_the_founders(d):
     """With at most d + 1 generations above the founders, the bound cuts nothing off."""
-    pop = ukb_like_population(60, genome=psg.GenomeMap.human_like(50), seed=43, version=2,
-                              generations=2)
+    pop = ukb_population(60, genome=psg.GenomeMap.human_like(50), seed=43, version=2,
+                         generations=2)
     m = _members(pop, 0.3)
     phi = pop.pedigree.kinship_matrix(np.arange(pop.individuals.n)).toarray()
     np.fill_diagonal(phi, 0.0)

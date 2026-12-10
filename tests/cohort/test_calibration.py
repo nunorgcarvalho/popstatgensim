@@ -1,4 +1,5 @@
-"""UK Biobank-like recipe, version 2, and the calibration framework (cohort/calibration.py)."""
+"""The UK Biobank-like profiles' parts (mating, design) and the calibration framework
+(cohort/calibration.py, the target sets and registered statistics)."""
 
 from __future__ import annotations
 
@@ -7,21 +8,24 @@ import pytest
 
 import popstatgensim as psg
 from popstatgensim.cohort import SamplingDesign, family_structure, sample_cohort
-from popstatgensim.cohort.calibration import (UKB_FACTS, UKB_TARGETS, calibrate_design,
-                                              cohort_stats, population_stats, target_table)
+from popstatgensim import profiles
+from popstatgensim.cohort.calibration import (calibrate_design, cohort_composition,
+                                              cohort_stats, population_stats, target_table,
+                                              target_values)
 from popstatgensim.cohort.family_structure import UKB_FAMILY_COUNTS
 from popstatgensim.cohort.sampling import _year_weights
-from popstatgensim.cohort.ukb_like import (DEFAULT_VERSION, UKB_LIKE, UKB_LIKE_V2,
-                                           ukb_like_birth_years, ukb_like_mating,
-                                           ukb_like_population, ukb_like_recipe)
 from popstatgensim.mating import presets as P
 from popstatgensim.mating.offspring import pmf_mean
+
+from helpers.ukb import ukb_population, ukb_sampling_design
+
+V2 = ukb_sampling_design(2)
 
 
 @pytest.fixture(scope="module")
 def pop2():
-    return ukb_like_population(300, genome=psg.GenomeMap.human_like(200), seed=4, version=2,
-                               generations=7)
+    return ukb_population(300, genome=psg.GenomeMap.human_like(200), seed=4, version=2,
+                          generations=7)
 
 
 # --- mating presets for the participants' parents ------------------------------------------
@@ -62,33 +66,35 @@ def test_ukb_parents_q_and_pmf():
     assert pmf_mean(f) == pytest.approx(2.0 / sum(q))
 
 
-# --- versions ------------------------------------------------------------------------------
+# --- versions (the profiles of the UK Biobank-like cohort) ---------------------------------
+
+def _family(v):
+    return profiles.population(f"uk_1900_1970@{v}").family
+
 
 def test_version_3_is_the_default_and_versions_1_2_stay_available():
-    assert DEFAULT_VERSION == 3
-    assert ukb_like_recipe() is ukb_like_recipe(3) and ukb_like_recipe(1) is UKB_LIKE
-    assert ukb_like_recipe(2) is UKB_LIKE_V2
-    assert UKB_LIKE["partners"] == "uk_1970" and UKB_LIKE["design"] == "ukb_like_families"
-    assert UKB_LIKE_V2["design"] == "ukb_like_families_v2"
-    assert SamplingDesign.ukb_like_families() == SamplingDesign(
-        name="ukb_like_families", birth_window=(1937, 1970), fraction=0.026, enrich=0.015,
+    assert profiles.simulation("ukb_like").ref.version == 3
+    assert profiles.population("uk_1900_1970").ref.version == 3
+    assert profiles.ascertainment("ukb_like").ref.version == 3
+    f1 = _family(1)
+    assert f1.partners == "uk_1970" and f1.mpf_scale is None
+    assert ukb_sampling_design(1) == SamplingDesign(
+        name="window", birth_window=(1937, 1970), fraction=0.026, enrich=0.015,
         enrich_mates=0.32)
-    # the unversioned helpers give version 3; version 1's are unchanged
-    assert ukb_like_mating().partners.q == ukb_like_mating(version=3).partners.q
-    assert ukb_like_birth_years() == ukb_like_birth_years(version=3)
-    m = ukb_like_mating(version=1)
-    assert m.partners.q == (1.0, 0.1630, 0.0323, 0.0095)
-    with pytest.raises(ValueError):
-        ukb_like_mating(version=1, mpf_scale=0.5)
-    with pytest.raises(ValueError):
-        ukb_like_recipe(9)
+    assert profiles.simulation("ukb_like@1").cohort_yield == 0.040
+    m = f1.mating()
+    assert m.partners.q == (1.0, 0.1630, 0.0323, 0.0095) and m.twins is None
+    with pytest.raises(profiles.ProfileError, match="mpf_scale"):
+        profiles.population("uk_1900_1970@1", mpf_scale=0.5)
+    with pytest.raises(profiles.ProfileError):
+        profiles.simulation("ukb_like@9")
 
 
 def test_version_2_mating():
-    m = ukb_like_mating(version=2)
-    assert m.partners.q == P.ukb_parents_q(UKB_LIKE_V2["mpf_scale"])
+    m = _family(2).mating()
+    assert m.partners.q == P.ukb_parents_q(_family(2).mpf_scale)
     assert pmf_mean(m.offspring.f) == pytest.approx(2.0 / m.partners.kappa)
-    m0 = ukb_like_mating(version=2, mpf_scale=0.0)
+    m0 = profiles.population("uk_1900_1970@2", mpf_scale=0.0).family.mating()
     assert m0.partners.q == (1.0,)
 
 
@@ -97,7 +103,7 @@ def test_version_2_mating():
 def test_year_weights_reach_the_target_distribution():
     rng = np.random.default_rng(1)
     yob = np.floor(rng.uniform(1937, 1971, 200_000))
-    qs = UKB_FACTS["birth_year_deciles"]
+    qs = profiles.targets("ukb_facts@1")["birth_year_deciles"].value
     w = _year_weights(yob, qs)
     assert w.mean() == pytest.approx(1.0)
     pick = yob[rng.random(yob.size) < 0.2 * w]
@@ -106,7 +112,7 @@ def test_year_weights_reach_the_target_distribution():
 
 
 def test_year_quantiles_design(pop2):
-    d = SamplingDesign.preset("ukb_like_families_v2")
+    d = V2
     assert d.year_quantiles[0] == 1937
     sc = sample_cohort(pop2, d, seed=2)
     flat = sample_cohort(pop2, d.replace(year_quantiles=None), seed=2)
@@ -123,15 +129,23 @@ def test_year_quantiles_design(pop2):
 # --- statistics and the fit loop -----------------------------------------------------------
 
 def test_targets_match_the_counts():
+    """The target sets hold UK Biobank's aggregate counts as rates (checked against the raw
+    table of `family_structure`)."""
     s = 1e4 / UKB_FAMILY_COUNTS["n"]
-    assert UKB_TARGETS["FS"] == pytest.approx(22_616 * s)
-    assert UKB_TARGETS["deg2+3"] == pytest.approx((11_081 + 66_798) * s)
-    assert UKB_TARGETS["two_parent_ratio"] == pytest.approx(1060 / 4120)
-    assert UKB_FACTS["full_sibs_reported"] == pytest.approx(2.234, abs=1e-3)
+    t = target_values("targets:ukb_family_counts@1")
+    assert t["FS"] == pytest.approx(22_616 * s)
+    assert t["deg2+3"] == pytest.approx((11_081 + 66_798) * s)
+    assert t["two_parent_ratio"] == pytest.approx(1060 / 4120)
+    for k, v in t.items():
+        assert profiles.targets("ukb_family_counts@1")[k].statistic == "cohort_stats"
+    facts = target_values(["targets:ukb_facts@1", profiles.targets("ukb_geo@1")])
+    assert facts["full_sibs_reported"] == pytest.approx(2.234, abs=1e-3)
+    assert facts["same_center_PO"] == 0.836
+    assert facts["center_share_Leeds"] == pytest.approx(44_148 / 501_939)
 
 
 def test_cohort_and_population_stats(pop2):
-    sc = sample_cohort(pop2, SamplingDesign.preset("ukb_like_families_v2"), seed=1)
+    sc = sample_cohort(pop2, V2, seed=1)
     fs = family_structure(sc.cohort)
     st = cohort_stats(fs)
     assert st["n"] == fs.n
@@ -142,12 +156,23 @@ def test_cohort_and_population_stats(pop2):
     assert 1.0 < ps["full_sibs"] < 4.0
     assert 0.0 <= ps["parents_mpf"] < 0.2
     assert 20 < ps["mother_age"][0] < 35
-    tab = target_table([st, st], names=["FS", "PO"])
+    tab = target_table([st, st], "targets:ukb_family_counts@1", names=["FS", "PO"])
     assert "| FS |" in tab and "+-" in tab
+    # through the target sets: the registered statistics on a sampled cohort
+    T = profiles.targets("ukb_family_counts@1")
+    got = T.evaluate(sc, options={"cohort_stats": {"classify": fs.classify}})
+    assert got["FS"] == pytest.approx(st["FS"])
+    F = profiles.targets("ukb_facts@1")
+    facts = F.evaluate(sc)
+    assert facts["full_sibs_reported"] == pytest.approx(ps["full_sibs"])
+    assert facts["multiple_birth_share"] == 0.0           # version 2 has no twins
+    comp = cohort_composition(sc)
+    assert len(comp["birth_year_deciles"]) == 11 and 0 < comp["female_share"] < 1
+    assert {r["target"] for r in F.compare(facts)} == set(facts)
 
 
 def test_calibrate_design_moves_toward_targets(pop2):
-    d = SamplingDesign.preset("ukb_like_families_v2", fraction=0.01)
+    d = V2.replace(fraction=0.01)
     st0 = cohort_stats(family_structure(sample_cohort(pop2, d, seed=1).cohort,
                                         classify="pedigree"))
     # a target twice the starting rate: the fit must raise the fraction
@@ -164,5 +189,5 @@ def test_ukb_parents_presets_are_the_derivation():
     assert Partners.preset("ukb_parents").q == P.ukb_parents_q(P.UKB_PARENTS_MPF_SCALE)
     np.testing.assert_allclose(P.derive_ukb_parents_offspring_pmf(P.UKB_PARENTS_Q),
                                Offspring.preset("ukb_parents").f, rtol=1e-12)
-    m = ukb_like_mating(version=2)
+    m = _family(2).mating()
     assert m.partners.q == P.UKB_PARENTS_Q
