@@ -913,9 +913,67 @@ of the population is within reach.
   part (Barts 0.21, Croydon 0.23, Wrexham 0.16 lowest; Newcastle 0.40, Bristol 0.42 highest;
   UK Biobank 16% at Barts to 40% at Stoke and Newcastle).
 * Distant relatives (Nait Saada et al.'s curve): 60% of participants have a relative sharing at
-  least 226.5 cM (UK Biobank 23%; version 2 64%), as the population is far smaller than
-  Britain's.
+  least 226.5 cM (UK Biobank 23%; version 2 64%). A larger population does not change this; see
+  [Distant relatives and population size](#distant-relatives-and-population-size).
 * Women 52.7% (54.4%): the mates added are mostly men.
+
+### Distant relatives and population size
+
+The excess of distant relatives was put down to the population's small size (D-0130 asked for a
+measurement, with no refit). It is not the cause. `validation/ukb_scale_check.py` builds
+`simulation:ukb_like@3` with every setting fixed but the size: a cohort of `scale` x 20,000
+drawn with the profile's yield, so the population is `scale` x 735,000 per generation and the
+recruited fraction of each generation is the same at every scale. That is the comparison that
+isolates size: rates of close relatives per participant depend on the fraction, not the size.
+(A cohort of 20,000 from a larger population would lower the fraction too, and with it the
+close relatives.) Exact IBD over segments of at least 2 cM, 2,000 sites, population seeds
+101-103 (101-102 at 4x, 101 at 8x); means over replicates, with the replicate SD:
+
+| scale | people per generation (in all) | cohort | closest relative at least 56.6 / 100 / 226.5 / 400 / 630 cM | PO / FS / deg2 / deg3 (ratio to UKB) | 226.5 cM on half / a quarter of the cohort | wall time, peak RSS |
+|---|---|---|---|---|---|---|
+| 0.25 | 0.18 M (2.0 M) | 5,044 | 0.98 / 0.88 / 0.618 +- 0.001 / 0.41 / 0.34 | 0.90 / 1.03 / 1.05 / 1.07 | 0.40 / 0.23 | 0.6 min, 2.1 GB |
+| 0.5 | 0.37 M (4.0 M) | 10,070 | 0.98 / 0.86 / 0.609 +- 0.014 / 0.41 / 0.33 | 1.04 / 1.03 / 0.94 / 1.02 | 0.39 / 0.23 | 1.1 min, 3.8 GB |
+| 1 (fitted) | 0.74 M (8.1 M) | 19,840 | 0.97 / 0.86 / 0.596 +- 0.008 / 0.39 / 0.32 | 0.94 / 0.95 / 0.95 / 0.97 | 0.38 / 0.22 | 2.0 min, 6.9 GB |
+| 2 | 1.47 M (16.2 M) | 40,347 | 0.97 / 0.86 / 0.602 +- 0.002 / 0.40 / 0.33 | 0.97 / 1.00 / 0.96 / 1.02 | 0.39 / 0.23 | 9.3 min, 13.4 GB |
+| 4 | 2.94 M (32.4 M) | 80,299 | 0.97 / 0.85 / 0.596 +- 0.000 / 0.40 / 0.33 | 0.99 / 0.96 / 0.98 / 0.99 | 0.38 / 0.22 | 14.2 min, 26.1 GB |
+| 8 | 5.88 M (64.7 M) | 160,495 | 0.97 / 0.85 / 0.595 / 0.39 / 0.32 | 1.01 / 0.96 / 0.95 / 0.99 | 0.38 / 0.23 | 30.9 min, 52.1 GB |
+| UK Biobank | | 487,661 | 0.646 at 56.6, 0.234 at 226.5 (Nait Saada et al.); 0.302 with a KING relative to third degree (about 630 cM) | 1 | | |
+
+(Times are one core, Xeon Platinum 8468 up to 2x and Xeon E5-2683 v4 at 4x and 8x, so the
+step from 2x to 4x understates the slower core; peak RSS by `/usr/bin/time -v`. Most of the time
+is the population build; family structure and IBD take about a quarter.)
+
+* **Size barely moves the curve.** From 0.25x to 8x (a 32-fold range) the share at 226.5 cM goes
+  from 0.62 to 0.60, and from the fitted size up it is flat (0.596, 0.602, 0.596, 0.595). A
+  linear fit on log2(scale) gives -0.4 percentage points per doubling over all points and -0.1
+  from 1x up. Reaching 23% would take some 90 doublings (all points) or more: no population size
+  does it. Background IBD does fall as 1 / size (mean total IBD per cohort pair 0.124 cM at 1x,
+  0.0155 cM at 8x), but it is not what puts a relative above 226.5 cM.
+* **Close relatives stay matched** at every size (PO, FS, deg2, deg3 within 0.90-1.07 of UK
+  Biobank's, in the noise of the fitted runs), as expected at a fixed fraction.
+* **The recruited fraction is what moves it.** On a random half of each cohort (the same
+  population at half the fraction) the share at 226.5 cM is 0.38-0.40, on a quarter 0.22-0.23,
+  at every size. Each participant's closest relative above 226.5 cM is a genealogical relative
+  (second cousins and closer) recruited with them; how many are recruited is set by the
+  fraction, which the close-relative targets fix.
+* **The 630 cM point matches** (0.32-0.33 against KING's 0.302), while the 226.5 cM target (0.234)
+  is below it. Since a share at a lower threshold cannot be smaller than at a higher one, Nait
+  Saada et al.'s totals run low for close relatives (as noted under Version 1), and the 23% is not
+  a quantity the simulation's exact IBD should reproduce.
+
+**Cost.** Time and memory grow about linearly with size: about 6.5 GB of peak memory per 735,000
+people per generation, so the 9-hour, 128 GB job limit allows at most about 18x (13 million per
+generation, about 360,000 participants) in one job. Since no size reaches 23%, there is no
+extrapolated size to cost.
+
+**Recommendation.** Leave version 3 as it is; neither a larger version 4 nor a version 4 fitted to
+Nait Saada et al.'s curve. A larger population costs memory linearly and leaves the curve where it
+is. Fitting the curve would mean recruiting fewer genealogical relatives, which the close-relative
+targets forbid at UK Biobank's fraction, and the 226.5 cM target is itself inconsistent with
+KING's counts. If distant relatives matter to an analysis, the comparison should be made with the
+same detection model on both sides (FastSMC-like segment calling on the simulated genotypes), or
+against counts of fourth- and fifth-degree pairs from a consistent IBD caller; the gap may then be
+mostly in the measurement.
 
 ### Cost of the stage engine at this scale
 
