@@ -249,17 +249,40 @@ def _draw(map: GenomeMap, n_gametes: int, rng: np.random.Generator, sink,
     uniforms are moved onto the sex-averaged axis (`_to_average_axis`; not needed for
     proportional maps) before the sink sees them; the random numbers drawn are the same calls
     in the same order.
+
+    With crossover interference (`GenomeMap.interference_nu`) the counts and uniforms of a
+    chunk come from `kernels.gamma_crossovers` instead (its own random-number order) and are
+    handed to the sink in the same blocks.
     """
     sex = _parent_sex(map, n_gametes, parent_sex)
     lam = map.chrom_cm / 100.0
+    proportional = True
     if sex is not None:
         lam_sex = np.stack([map.chrom_cm_female, map.chrom_cm_male]) / 100.0
         proportional = map._sex_axis(0) is None
     n_c = map.n_chrom
     start = rng.integers(0, 2, size=n_gametes, dtype=np.uint8)
     sink.start = start
+    nu = map.interference_nu
+    if nu is not None:
+        lengths = np.ascontiguousarray(lam[None, :] if sex is None else lam_sex)
+        sex_rows = np.zeros(n_gametes, dtype=np.int8) if sex is None else sex
+        expected = float(lengths.sum(axis=1).max())
     for g0 in range(0, n_gametes, DRAW_CHUNK):
         g1 = min(n_gametes, g0 + DRAW_CHUNK)
+        if nu is not None:
+            counts = np.empty((g1 - g0, n_c), dtype=np.int64)
+            u_all = _k.gamma_crossovers(rng, lengths, sex_rows[g0:g1], nu, counts,
+                                        int((g1 - g0) * (expected * 1.25 + 8)))
+            per = counts.sum(axis=1)
+            sink.chunk(g0, g1, counts, per)
+            for a, b, cum in _uniform_blocks(per, UNIFORM_BLOCK):
+                u = u_all[cum[a]:cum[b]]
+                if sex is not None and not proportional:
+                    u = _to_average_axis(map, u, counts[a:b], sex[g0 + a:g0 + b])
+                sink.uniforms(a, b, u, cum[a:b] - cum[a])
+            sink.boundaries(rng.integers(0, 2, size=(g1 - g0, n_c - 1), dtype=np.uint8))
+            continue
         if sex is None:
             counts = rng.poisson(lam, size=(g1 - g0, n_c))
         else:
@@ -361,6 +384,20 @@ def draw_transmission(map: GenomeMap, n_gametes: int, rng: np.random.Generator,
     crossover counts ``(chunk, C)``, the crossover uniforms, and the boundary bits ``(chunk, C-1)``.
     The uniforms are drawn in blocks of at most `UNIFORM_BLOCK` (the same numbers as one draw),
     so the temporary memory beyond the result is bounded.
+
+    **Crossover interference.** On a map with ``interference_nu = nu`` (`GenomeMap`) the
+    crossovers of each chromosome are instead those of a gamma-renewal chiasma model: chiasmata
+    of the bivalent at 2 per Morgan with gamma(``nu``, rate ``2 nu``) spacings, stationary (the
+    first at ``U * Gamma(nu + 1, 2 nu)``), each a crossover of this gamete with probability 1/2
+    (no chromatid interference); the chi-square model of Zhao, Speed and McPeek (1995) for
+    integer ``nu``, and the gamma model of Broman and Weber (2000) and of Ped-sim (Caballero et
+    al. 2019) without its escape fraction. The mean number of crossovers per chromosome is still
+    its length in Morgans; their count is less variable than Poisson and they are spread more
+    evenly (the map function is `map.recombination_fraction`). On a sex-specific map each sex's
+    process runs on its own map, with the same ``nu``. Random-number order: ``start`` for all
+    gametes, then per chunk the draws of `kernels.gamma_crossovers` (per gamete, then
+    chromosome) and the boundary bits. A map without the field (``None``, the default) draws
+    exactly as before.
     """
     n_gametes = _check_draw(map, n_gametes)
     sink = _SwitchSink(map, n_gametes)

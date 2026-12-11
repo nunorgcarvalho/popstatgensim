@@ -9,7 +9,7 @@ See docs/architecture/beta_design.md, sections 2, 4.2-4.6 and 4.9.
 from . import ibd
 from .founders import FounderHaplotypes
 from .ibd import IBDSegments, IBDSharing
-from .map import GenomeMap
+from .map import GenomeMap, recombination_fraction
 from .mosaic import Mosaic, compose
 from .mutation import Mutations, draw_mutations
 from .store import DenseStore, GenomeStore, GenotypeReader, MosaicStore, decode_mosaic, make_store
@@ -22,6 +22,7 @@ from .transmission import (
 
 __all__ = [
     "GenomeMap",
+    "recombination_fraction",
     "FounderHaplotypes",
     "Transmission",
     "UnlinkedTransmission",

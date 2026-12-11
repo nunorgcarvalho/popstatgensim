@@ -248,10 +248,11 @@ class Transmission:
 def draw_transmission(map: GenomeMap, n_gametes: int, rng) -> Transmission
 ```
 
-Model (Haldane): on each chromosome the number of crossovers is Poisson with mean equal to its
-length in Morgans, positions uniform on the chromosome's ticks, independent of each other: there
-is **no crossover interference**, on any map. (If interference is ever added, it must sit behind
-a flag that turns it off and keeps these draws.) At every chromosome boundary except the first
+Model (Haldane, the default): on each chromosome the number of crossovers is Poisson with mean
+equal to its length in Morgans, positions uniform on the chromosome's ticks, independent of each
+other: there is **no crossover interference**. Crossover interference is an option of the map
+(`GenomeMap.interference_nu`, section 4.4.1 below); when it is unset (None, the default) the draws
+are exactly these. At every chromosome boundary except the first
 the strand switches with probability 1/2 (independent assortment), recorded as a switch at the
 boundary tick. Coincident switches cancel in pairs, so the stored list is strictly increasing.
 `start` is Bernoulli(1/2).
@@ -266,6 +267,57 @@ chromosome ends. So between adjacent sites the crossover probability is exactly 
 sex-specific map's. The random-number calls and their order are those of the default draw; for
 `sex_ratio_fm` the move is the identity and is skipped, and `sex_ratio_fm = 1` reproduces the
 default draws exactly.
+
+#### 4.4.1 Crossover interference (D-0145)
+
+`GenomeMap.with_interference(nu)` sets `interference_nu = nu > 0`; meioses on that map draw
+their crossovers from a **gamma-renewal chiasma model** (`kernels.gamma_crossovers`): on each
+chromosome the chiasmata of the bivalent are a stationary renewal process with gamma(nu, rate
+2 nu) spacings, so 2 per Morgan, the first at `U * Gamma(nu + 1, 2 nu)` (the forward recurrence
+time); each chiasma involves the gamete's chromatid with probability 1/2 (no chromatid
+interference) and is then a crossover. This is the chi-square model of Zhao, Speed and McPeek
+(1995) for integer nu (nu = m + 1) and the gamma model of Broman and Weber (2000) and of Ped-sim
+(Caballero et al. 2019) without the escape fraction p of the Housworth-Stahl variant. nu = 1 is
+Haldane's model (drawn another way); larger nu spreads the crossovers more evenly. The mean
+number of crossovers per chromosome is still its length in Morgans; their count is less variable
+than Poisson. On a sex-specific map each meiosis runs the process on its parent's map (the same
+nu for both sexes) and its uniforms are moved onto the sex-averaged axis as above. The counts and
+uniforms go to the same placement kernels as Haldane's, so tick and site resolution, the boundary
+switches and the record layout are unchanged. Random-number order: `start` for all gametes, then
+per chunk the gamma model's draws (per gamete, then chromosome: a uniform and a gamma for the
+first chiasma, then per chiasma a coin and a gamma) and the boundary bits. The draw consumes the
+generator it is given in that fixed order, so a future child-keyed mode (D-0096: each child's
+crossovers from a generator keyed by seed, child and parent) can call it with that child's own
+generator unchanged.
+
+**Map function.** With interference the recombination fraction between two points d Morgans
+apart is (Mather's formula `r = (1 - p0(d))/2`, p0 the chance of no chiasma in the interval)
+
+    r(d) = 1/2 [1 - Q(nu + 1, 2 nu d) + 2 d Q(nu, 2 nu d)],
+
+Q the regularized upper incomplete gamma function (`genome.recombination_fraction(d, nu)`;
+Haldane's `(1 - exp(-2d))/2` at nu = 1). For integer nu = m + 1 it equals the chi-square form
+`1/2 [1 - exp(-2 nu d) sum_{k=0}^{m} (1 - k/nu) (2 nu d)^k / k!]`. r'(0) = 1 and r -> 1/2 as in
+Haldane's, but r rises faster at intermediate distances (nu = 4: 0.196 at 20 cM against 0.165).
+`mean_adjacent_recombination` (the store's resolution rule) uses the map's own map function.
+
+**What assumes Haldane.** These results hold only with interference off; the profile
+statement `genome.no_interference` says whether a study's map has it:
+
+- the exact theory of `validation/ibd_by_relationship.py`: the variance of realized relatedness
+  (Hill and Weir 2011, which integrates Haldane's two-locus covariance) and the expected number and
+  length of IBD segments at a threshold (segments start at rate `m 2^-m` and end at rate `m` per
+  Morgan, so lengths are exponential); with nu = 4 the SD of realized relatedness is about 10%
+  smaller for full siblings through second cousins, and long segments are rarer (see
+  `docs/validation/ibd_by_relationship.md`);
+- `test_recombination_fraction_matches_haldane` and any check that compares a two-locus
+  recombination rate or the decay of LD across generations with `(1 - exp(-2d))/2`;
+- the UK-like profiles' KING classes, which read realized relatedness: version 5 (interference)
+  and version 4 (Haldane) classify a few pairs differently at the class boundaries (see
+  `docs/architecture/ukb_like_cohort.md`, version 5).
+
+Means do not depend on it: the expected relatedness of any pair and the expected number of
+crossovers are the same under both models.
 
 For an unlinked map the record is instead a packed bit matrix:
 
@@ -376,7 +428,7 @@ there are sites, and the composed mosaics gain about that many segments per hapl
 generation, so a tick-exact store outgrows a dense genome many times over (a 20,000-site,
 16,000-person benchmark ran out of 32 GB this way). `MosaicStore` therefore takes
 `resolution="auto" | "tick" | "site"`; `"auto"`, the default, picks `"site"` when
-`mean_adjacent_recombination(map)` (Haldane's r between adjacent sites on a chromosome, 1/2
+`mean_adjacent_recombination(map)` (the map function's r between adjacent sites on a chromosome, 1/2
 across chromosomes, averaged over the M-1 adjacent pairs) is at least
 `SITE_RESOLUTION_THRESHOLD = 0.4`, and `"tick"` otherwise. Ordinary maps (human-like, a few
 Morgans) are far below the threshold and unaffected. At site resolution:

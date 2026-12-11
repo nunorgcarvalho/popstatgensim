@@ -486,6 +486,13 @@ def test_genome_kinds():
     assert not any(holds({"named": "genome.is_unlinked"}, study(genome=g)) for g in bad)
 
 
+def test_genome_no_interference():
+    assert holds({"named": "genome.no_interference"},
+                 study(genome={"kind": "human_like", "n_sites": 10}))
+    assert not holds({"named": "genome.no_interference"},
+                     study(genome={"kind": "human_like", "n_sites": 10, "interference_nu": 4.0}))
+
+
 def test_founders_in_equilibrium():
     assert holds({"named": "founders.in_equilibrium"}, study())
     assert not holds({"named": "founders.in_equilibrium"}, study(founders=STRUCTURED))

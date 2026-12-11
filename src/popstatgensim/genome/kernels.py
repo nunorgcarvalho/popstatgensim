@@ -625,6 +625,50 @@ def dense_apply_unlinked(P, pidx, strand_bits, out):
 # ---------------------------------------------------------------------------------------------
 
 @njit(cache=True)
+def gamma_crossovers(rng, morgans, sex, nu, counts, cap):
+    """Crossovers of a gamma-renewal chiasma model (crossover interference), as counts and
+    uniforms in the layout of the Haldane draw.
+
+    For gamete ``g`` and chromosome ``c`` of length ``L = morgans[sex[g], c]`` Morgans, the
+    chiasmata of the bivalent are a stationary renewal process with gamma(``nu``, rate
+    ``2 nu``) spacings (2 per Morgan): the first at ``U * Gamma(nu + 1, 2 nu)`` (the forward
+    recurrence time of a stationary process: a uniform fraction of a length-biased spacing),
+    the next ones a gamma spacing further, up to ``L``. Each chiasma involves the gamete's
+    chromatid with probability 1/2 (no chromatid interference) and is then a crossover, at
+    position ``pos`` with uniform ``pos / L``. Draws, per gamete then chromosome (none on a
+    chromosome of length 0): a uniform and a gamma for the first chiasma, then per chiasma a
+    uniform (the coin) and a gamma (the next spacing).
+
+    Writes ``counts`` (G, C) and returns the uniforms, gamete-major then by chromosome, in
+    increasing order within a chromosome. ``cap`` is the initial capacity (grown as needed).
+    """
+    n_g = counts.shape[0]
+    n_c = counts.shape[1]
+    scale = 1.0 / (2.0 * nu)
+    u = np.empty(max(cap, 16), dtype=np.float64)
+    k = 0
+    for g in range(n_g):
+        s = sex[g]
+        for c in range(n_c):
+            length = morgans[s, c]
+            n = 0
+            if length > 0.0:
+                pos = rng.random() * rng.gamma(nu + 1.0, scale)
+                while pos < length:
+                    if rng.random() < 0.5:
+                        if k == u.shape[0]:
+                            bigger = np.empty(2 * k, dtype=np.float64)
+                            bigger[:k] = u[:k]
+                            u = bigger
+                        u[k] = pos / length
+                        k += 1
+                        n += 1
+                    pos += rng.gamma(nu, scale)
+            counts[g, c] = n
+    return u[:k]
+
+
+@njit(cache=True)
 def _crossover_tick(u, lo, width):
     """Tick of a crossover from its uniform, as in `assemble_switches`."""
     off = np.int64(u * width)

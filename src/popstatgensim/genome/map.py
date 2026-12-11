@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import copy
 from dataclasses import dataclass, field
 
 import numpy as np
 
-__all__ = ["GenomeMap", "SEXES"]
+__all__ = ["GenomeMap", "SEXES", "recombination_fraction"]
 
 #: Ticks per Morgan are chosen so the whole linked genome spans at most 2**31 ticks ...
 _AXIS_TICKS = 2**31
@@ -62,6 +63,45 @@ def _local_ratio(df: np.ndarray, dm: np.ndarray) -> np.ndarray:
     r[(dm == 0) & (df > 0)] = np.inf
     r[(dm == 0) & (df == 0)] = np.nan
     return r
+
+
+def _check_nu(nu, unlinked: bool) -> float | None:
+    """``interference_nu`` checked: None, or a finite positive float on a linked map."""
+    if nu is None:
+        return None
+    if isinstance(nu, (bool, np.bool_)):
+        raise TypeError("interference_nu must be a number or None")
+    nu = float(nu)
+    if not np.isfinite(nu) or nu <= 0:
+        raise ValueError(f"interference_nu must be finite and positive, got {nu}")
+    if unlinked:
+        raise ValueError("an unlinked map cannot have crossover interference (no crossovers)")
+    return nu
+
+
+def recombination_fraction(d_morgans, nu: float | None = None) -> np.ndarray:
+    """Recombination fraction between two points ``d`` Morgans apart on one chromosome: the map
+    function of `GenomeMap`'s meiosis.
+
+    ``nu = None`` (or 1): Haldane's ``(1 - exp(-2 d)) / 2``. Otherwise the gamma-renewal
+    chiasma model of shape ``nu`` (`GenomeMap.interference_nu`). With chiasmata a stationary
+    renewal process of gamma(``nu``, rate ``2 nu``) spacings (2 per Morgan) and no chromatid
+    interference, Mather's formula ``r = (1 - p0(d)) / 2``, with ``p0`` the chance of no
+    chiasma in the interval, gives
+
+        r(d) = 1/2 [1 - Q(nu + 1, 2 nu d) + 2 d Q(nu, 2 nu d)],
+
+    ``Q`` the regularized upper incomplete gamma function. For integer ``nu = m + 1`` this is
+    the chi-square map function (Zhao, Speed and McPeek 1995); at ``nu = 1`` it is Haldane's.
+    """
+    d = np.maximum(np.asarray(d_morgans, dtype=np.float64), 0.0)
+    if nu is None or float(nu) == 1.0:
+        return 0.5 * -np.expm1(-2.0 * d)
+    from scipy.special import gammaincc
+
+    nu = float(nu)
+    x = 2.0 * nu * d
+    return 0.5 * (1.0 - gammaincc(nu + 1.0, x) + 2.0 * d * gammaincc(nu, x))
 
 
 def _readonly(a: np.ndarray) -> np.ndarray:
@@ -131,6 +171,18 @@ class GenomeMap:
     inverse is `sex_ratios`); or (c) as one constant ratio (``sex_ratio_fm``,
     `with_sex_ratio`), which is also remembered, so the draw can skip the move between axes
     and `to_dict` stays a short recipe.
+
+    **Crossover interference.** ``interference_nu`` (default None) selects the meiosis model.
+    None is Haldane's: on each chromosome the crossovers are a Poisson process (no
+    interference), and the draws are those of a map without the field. A positive ``nu``
+    gives the gamma-renewal chiasma model of `draw_transmission` (the chi-square model for
+    integer ``nu``): chiasmata at 2 per Morgan with gamma(``nu``) spacings, each passed to the
+    gamete with probability 1/2. The map lengths, and so the mean number of crossovers, are
+    unchanged; only their spacing is. ``nu = 1`` is Haldane's model drawn another way; human
+    estimates are about 2 to 5 (D-0145 uses 4 for the UK-like profiles). The recombination
+    fraction at distance ``d`` is then `recombination_fraction(d, nu)` instead of Haldane's
+    ``(1 - exp(-2 d)) / 2``. Set it with `with_interference`; on a sex-specific map the same
+    ``nu`` applies to both sexes, each on its own map.
     """
 
     chrom: np.ndarray
@@ -143,6 +195,7 @@ class GenomeMap:
     chrom_cm_female: np.ndarray | None = None
     chrom_cm_male: np.ndarray | None = None
     sex_ratio_fm: float | None = None
+    interference_nu: float | None = None
     _ticks: np.ndarray = field(init=False, repr=False, compare=False)
     _chrom_ticks: np.ndarray = field(init=False, repr=False, compare=False)
     _tpm: float = field(init=False, repr=False, compare=False)
@@ -206,6 +259,7 @@ class GenomeMap:
         set_(self, "_chrom_ticks", _readonly(chrom_ticks.astype(np.uint32)))
         set_(self, "_tpm", tpm)
         set_(self, "_site_offsets", _readonly(site_offsets))
+        set_(self, "interference_nu", _check_nu(self.interference_nu, self.unlinked))
         self._init_sex_maps(chrom, pos_cm, chrom_cm)
 
     def _init_sex_maps(self, chrom: np.ndarray, pos_cm: np.ndarray, chrom_cm: np.ndarray) -> None:
@@ -359,7 +413,8 @@ class GenomeMap:
         its recipe, so `to_dict` writes the call plus ``sex_ratio_fm``."""
         base = self.sex_averaged()
         out = GenomeMap(base.chrom, base.pos_bp, base.pos_cm, base.chrom_cm,
-                        unlinked=base.unlinked, sex_ratio_fm=ratio_fm)
+                        unlinked=base.unlinked, sex_ratio_fm=ratio_fm,
+                        interference_nu=self.interference_nu)
         recipe = getattr(base, "_recipe", None)
         if recipe is not None:
             out._with_recipe(**recipe)
@@ -372,7 +427,7 @@ class GenomeMap:
         return GenomeMap(self.chrom, self.pos_bp, self.pos_cm, self.chrom_cm,
                          unlinked=self.unlinked, pos_cm_female=pos_cm_female,
                          pos_cm_male=pos_cm_male, chrom_cm_female=chrom_cm_female,
-                         chrom_cm_male=chrom_cm_male)
+                         chrom_cm_male=chrom_cm_male, interference_nu=self.interference_nu)
 
     def _tail_share(self, pf: np.ndarray, pm: np.ndarray, pa: np.ndarray) -> np.ndarray:
         """(C,) female share (``2 r / (1 + r)``) of each chromosome's last interval of positive
@@ -446,7 +501,8 @@ class GenomeMap:
         return GenomeMap(base.chrom, base.pos_bp, base.pos_cm, base.chrom_cm,
                          pos_cm_female=pf, pos_cm_male=pm,
                          chrom_cm_female=np.maximum(base.chrom_cm + tdev, 0.0),
-                         chrom_cm_male=np.maximum(base.chrom_cm - tdev, 0.0))
+                         chrom_cm_male=np.maximum(base.chrom_cm - tdev, 0.0),
+                         interference_nu=self.interference_nu)
 
     def sex_ratios(self) -> tuple[np.ndarray, np.ndarray]:
         """``(ratio_fm, tail_ratio_fm)``: the local female-to-male ratio of every site's interval
@@ -464,14 +520,27 @@ class GenomeMap:
         return _local_ratio(df, dm), _local_ratio(tf, tm)
 
     def sex_averaged(self) -> "GenomeMap":
-        """This map without its sex-specific maps (itself when it has none)."""
+        """This map without its sex-specific maps (itself when it has none); its crossover
+        interference (`interference_nu`) is kept."""
         if not self.sex_specific:
             return self
         out = GenomeMap(self.chrom, self.pos_bp, self.pos_cm, self.chrom_cm,
-                        unlinked=self.unlinked)
+                        unlinked=self.unlinked, interference_nu=self.interference_nu)
         recipe = getattr(self, "_recipe", None)
         if recipe is not None:
             out._with_recipe(**recipe)
+        return out
+
+    def with_interference(self, nu: float | None) -> "GenomeMap":
+        """This map with the gamma-renewal crossover interference of shape ``nu`` (see the class
+        notes), or without interference (Haldane's meiosis) for ``nu = None``. Everything else,
+        the recipe of a named constructor included, is kept."""
+        nu = _check_nu(nu, self.unlinked)
+        if nu == self.interference_nu:
+            return self
+        out = copy.copy(self)
+        object.__setattr__(out, "interference_nu", nu)
+        object.__setattr__(out, "_sex_knots", {})
         return out
 
     def to_sex_cm(self, sex, chrom, pos_cm) -> np.ndarray:
@@ -733,7 +802,7 @@ class GenomeMap:
         else:
             sex = {}
         return GenomeMap(self.chrom[idx], self.pos_bp[idx], self.pos_cm[idx], self.chrom_cm,
-                         unlinked=self.unlinked, **sex)
+                         unlinked=self.unlinked, interference_nu=self.interference_nu, **sex)
 
     # -- plain-JSON form ---------------------------------------------------------------------
 
@@ -749,13 +818,16 @@ class GenomeMap:
         (``{"kind": "arrays", "chrom": [...], "pos_bp": [...], "pos_cm": [...],
         "chrom_cm": [...], "unlinked": ...}``). A sex-specific map adds ``"sex_ratio_fm"``
         (proportional maps) or, for arrays, ``"pos_cm_female"``, ``"pos_cm_male"``,
-        ``"chrom_cm_female"`` and ``"chrom_cm_male"``; a map without them writes neither.
+        ``"chrom_cm_female"`` and ``"chrom_cm_male"``; a map without them writes neither. A map
+        with crossover interference adds ``"interference_nu"`` (written only when set).
         """
         recipe = getattr(self, "_recipe", None)
         if recipe is not None and (not self.sex_specific or self._sex_scale is not None):
             out = dict(recipe)
             if self.sex_specific:
                 out["sex_ratio_fm"] = self.sex_ratio_fm
+            if self.interference_nu is not None:
+                out["interference_nu"] = self.interference_nu
             return out
         out = {"kind": "arrays", "chrom": self.chrom.tolist(), "pos_bp": self.pos_bp.tolist(),
                "pos_cm": self.pos_cm.tolist(), "chrom_cm": self.chrom_cm.tolist(),
@@ -765,6 +837,8 @@ class GenomeMap:
         elif self.sex_specific:
             for k in ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male"):
                 out[k] = getattr(self, k).tolist()
+        if self.interference_nu is not None:
+            out["interference_nu"] = self.interference_nu
         return out
 
     @classmethod
@@ -773,16 +847,19 @@ class GenomeMap:
         d = dict(data)
         kind = d.pop("kind", "arrays")
         ratio = d.pop("sex_ratio_fm", None)
+        nu = d.pop("interference_nu", None)
         if kind in ("uniform", "human_like", "unlinked_sites"):
             mp = getattr(cls, kind)(**d)
-            return mp if ratio is None else mp.with_sex_ratio(ratio)
+            mp = mp if ratio is None else mp.with_sex_ratio(ratio)
+            return mp.with_interference(nu)
         if kind == "arrays":
             sex = {k: np.asarray(d[k], dtype=np.float64) for k in
                    ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_male") if k in d}
             return cls(np.asarray(d["chrom"], dtype=np.int64), np.asarray(d["pos_bp"], dtype=np.int64),
                        np.asarray(d["pos_cm"], dtype=np.float64),
                        np.asarray(d["chrom_cm"], dtype=np.float64),
-                       unlinked=bool(d.get("unlinked", False)), sex_ratio_fm=ratio, **sex)
+                       unlinked=bool(d.get("unlinked", False)), sex_ratio_fm=ratio,
+                       interference_nu=nu, **sex)
         raise ValueError(f"unknown GenomeMap kind {kind!r}; expected 'uniform', 'human_like', "
                          "'unlinked_sites' or 'arrays'")
 
@@ -797,6 +874,7 @@ class GenomeMap:
                 and np.array_equal(self.pos_cm, other.pos_cm)
                 and np.array_equal(self.chrom_cm, other.chrom_cm)
                 and self.sex_ratio_fm == other.sex_ratio_fm
+                and self.interference_nu == other.interference_nu
                 and self.sex_specific == other.sex_specific
                 and (not self.sex_specific or all(
                     np.array_equal(getattr(self, k), getattr(other, k)) for k in
@@ -806,4 +884,6 @@ class GenomeMap:
         kind = "unlinked" if self.unlinked else f"{self.morgans:.4g} Morgans"
         if self.sex_specific:
             kind += (f" (female {self.sex_morgans(0):.4g}, male {self.sex_morgans(1):.4g})")
+        if self.interference_nu is not None:
+            kind += f", interference nu={self.interference_nu:g}"
         return f"GenomeMap(n_sites={self.n_sites}, n_chrom={self.n_chrom}, {kind})"

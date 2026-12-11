@@ -29,7 +29,8 @@ __all__ = ["POPULATION_STATEMENTS", "card", "statements", "fit_summary"]
 #: Population statements a card lists (registered predicates of `checks.predicates`).
 POPULATION_STATEMENTS = ("mating.is_random", "mating.no_assortment", "mating.no_selection",
                          "structure.panmictic", "structure.no_migration_between_differing_demes",
-                         "founders.independent_alleles", "genome.is_unlinked")
+                         "founders.independent_alleles", "genome.is_unlinked",
+                         "genome.no_interference")
 #: The size a population is read at when its version states no fitted size.
 READ_SIZE = 1000
 _COHORT = "cohort"

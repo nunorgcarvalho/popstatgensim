@@ -1118,6 +1118,21 @@ def _is_unlinked(study):
                        "sites on one chromosome recombine with probability below 1/2")])
 
 
+@named("genome.no_interference")
+def _no_interference(study):
+    """Meioses are Haldane's: crossovers a Poisson process on each chromosome, no crossover
+    interference (`GenomeMap.interference_nu` unset). Results in Haldane's map function (segment
+    lengths exponential at rate m per Morgan, Hill & Weir's variance of realized relatedness)
+    rest on it."""
+    g = study["population"].get("genome") or {}
+    nu = g.get("interference_nu")
+    if nu is None:
+        return _ok()
+    return _bad([_item("population.genome.interference_nu", nu,
+                       "gamma-renewal crossover interference: crossovers are spread more evenly "
+                       "than a Poisson process")])
+
+
 # The sampling statements (read off an ascertainment design, alone or with its population)
 # register themselves as named predicates too.
 from . import sampling as _sampling  # noqa: E402,F401
