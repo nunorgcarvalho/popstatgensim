@@ -40,8 +40,6 @@ CACHE_BYTES = 2**30
 TS_BYTES = 2**32
 #: Target bytes of one packed tile (sets the tile width for a number of haplotypes).
 _TILE_BYTES = 2**25
-#: Sites decoded into one unpacked temporary before packing ((rows, K) uint8).
-_PACK_ROWS = 64
 #: Bounds of the tile width (sites; multiples of 8).
 _MIN_TILE, _MAX_TILE = 64, 4096
 
@@ -243,25 +241,25 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
         return v
 
     def _decode(self, a: int, b: int) -> np.ndarray:
-        """Packed alleles of every row at sites ``a:b`` (``a`` a multiple of 8): (K, ceil(w/8))."""
+        """Packed alleles of every row at sites ``a:b`` (``a`` a multiple of 8): (K, ceil(w/8)).
+
+        Each site is decoded for every haplotype and packed into one row of a site-major
+        bit matrix (`kernels.pack_site`), which is then bit-transposed to haplotype rows
+        (`kernels.transpose_tile`): the bits of ``np.packbits``, without an unpacked
+        temporary."""
+        from . import kernels as K
+
         k_rows = self._n_haps
         w = b - a
-        out = np.zeros((k_rows, (w + 7) // 8), dtype=np.uint8)
-        buf = np.zeros((_PACK_ROWS, k_rows), dtype=np.uint8)
+        P = np.zeros(((w + 7) // 8 * 8, (k_rows + 7) // 8), dtype=np.uint8)
         c = np.searchsorted(self._offsets, np.arange(a, b), side="right") - 1
-        for j0 in range(0, w, _PACK_ROWS):
-            j1 = min(w, j0 + _PACK_ROWS)
-            for j in range(j0, j1):
-                s = a + j
-                k = int(c[j])
-                v = self._variant(k)
-                v.decode(int(self._chroms[k].site_ids[s - self._offsets[k]]))
-                buf[j - j0] = v.genotypes
-            n = j1 - j0
-            if n < _PACK_ROWS:
-                buf[n:] = 0
-            packed = np.packbits(buf[:(n + 7) // 8 * 8], axis=0)           # (ceil(n/8), K)
-            out[:, j0 // 8:j0 // 8 + packed.shape[0]] = packed.T
+        for j in range(w):
+            k = int(c[j])
+            v = self._variant(k)
+            v.decode(int(self._chroms[k].site_ids[a + j - self._offsets[k]]))
+            K.pack_site(v.genotypes, P[j])
+        out = np.empty((k_rows, P.shape[0] // 8), dtype=np.uint8)
+        K.transpose_tile(P, k_rows, out)
         self.tiles_decoded += 1
         return out
 
