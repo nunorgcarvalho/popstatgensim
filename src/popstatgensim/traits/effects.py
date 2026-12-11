@@ -227,6 +227,8 @@ def calibration_factor(comp: GeneticComponent, who: str, sites: np.ndarray, b0: 
 
 def _polymorphic(haplotypes, idx: np.ndarray) -> np.ndarray:
     """Bool mask: the founder haplotypes carry both alleles at each site of ``idx``."""
+    if hasattr(haplotypes, "polymorphic"):
+        return np.asarray(haplotypes.polymorphic(idx), dtype=bool)
     f = np.asarray(haplotypes.allele_freq(idx), dtype=np.float64)
     return (f > 0) & (f < 1)
 

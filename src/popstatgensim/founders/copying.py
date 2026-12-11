@@ -472,6 +472,27 @@ class CopyingHaplotypes(FounderHaplotypes):
     def _slab_rows(self, width: int) -> int:
         return max(1, self._SLAB_BYTES // max(1, width))
 
+    def polymorphic(self, sites) -> np.ndarray:
+        """Bool mask: both alleles occur among the founder haplotypes at each of ``sites`` (the
+        same as ``0 < allele_freq(sites) < 1``). Rows are copied in growing slabs, and a site
+        is no longer read once both alleles have been seen at it, so a common site costs a few
+        hundred rows instead of all of them."""
+        sites = _as_index(sites, self._n_sites, "sites")
+        if self._bulk is not None:
+            return super().polymorphic(sites)
+        seen0 = np.zeros(sites.shape[0], dtype=bool)
+        seen1 = np.zeros(sites.shape[0], dtype=bool)
+        todo = np.arange(sites.shape[0], dtype=np.int64)
+        r0, step = 0, 256
+        while todo.shape[0] and r0 < self._n_haps:
+            r1 = min(self._n_haps, r0 + step)
+            blk = self.take(sites[todo], np.arange(r0, r1, dtype=np.int64))
+            seen1[todo] |= blk.any(axis=0)
+            seen0[todo] |= ~blk.all(axis=0)
+            todo = todo[~(seen0[todo] & seen1[todo])]
+            r0, step = r1, min(2 * step, self._slab_rows(max(1, todo.shape[0])))
+        return seen0 & seen1
+
     def allele_freq(self, sites=None) -> np.ndarray:
         """Realized frequency of allele 1 over all haplotypes (copies every row read)."""
         if sites is not None:
