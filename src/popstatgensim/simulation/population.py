@@ -495,8 +495,16 @@ class Population:
 
         rng = (self.streams.get("founders") if founder_draw is None
                else self.streams.get("founders", founder_draw))
-        return spec.make(slot, rng, cache_bytes=int(self.storage_options.get(
+        mp, f = spec.make(slot, rng, cache_bytes=int(self.storage_options.get(
             "founder_cache_bytes", BULK_BYTES)))
+        if not self.storage_options.get("lazy_founders", True):
+            # every allele up front (the same alleles); the provenance stays with the founders
+            src = f.haplotypes
+            f = Founders(src.materialize(), f.deme, f.deme_names, f.freq, f.attrs, f.site_attrs)
+            src.clear_cache()
+            f.haplotypes.provenance = src.provenance
+            f.haplotypes.source = src          # its tree sequences, for saving
+        return mp, f
 
     def _founder_log(self, f: Founders) -> dict:
         """Generation 0's log entry for the founders (with the provenance of founders from a

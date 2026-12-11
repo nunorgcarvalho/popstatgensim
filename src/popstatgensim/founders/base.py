@@ -69,8 +69,10 @@ class Founders:
         for `Independent` the frequency every allele is drawn from; for `Structured` (admixed
         founders included) the frequency at the root of the tree, from which the demes drift;
         for `Copying` that of its base model, from which the panels are drawn. `FromArrays`
-        (given genotypes) has no model, so ``freq`` is the realized frequency there. The
-        realized frequency is `realized_freq`.
+        (given genotypes) has no model, so ``freq`` is the realized frequency there. For
+        founders from the long time scale (`Coalescent`, `TreeSequence`) it is the frequency
+        realized in the founders, who are the whole population at the hand-off (D-0144,
+        D-0148). The realized frequency is `realized_freq`.
     attrs : dict of str -> (n,) array
         Optional per-founder columns, e.g. ``"x"``, ``"y"`` (grid coordinates) or
         ``"ancestry_<deme name>"`` (admixture proportions).

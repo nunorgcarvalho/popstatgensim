@@ -345,7 +345,8 @@ def _genotypes(pop):
     return pop.genome.genotypes(np.arange(pop.individuals.n))
 
 
-@pytest.mark.parametrize("opts", [{}, {"crossover_draw": "keyed"}, {"compose": "eager"}])
+@pytest.mark.parametrize("opts", [{}, {"crossover_draw": "keyed"}, {"compose": "eager"},
+                                  {"lazy_founders": False}])
 def test_population_runs_saves_reloads_and_continues(tmp_path, opts):
     spec = small(n=60)
     pop = psg.Population(genome={"kind": "sites", "select": "sequence"}, founders=spec,
@@ -362,6 +363,8 @@ def test_population_runs_saves_reloads_and_continues(tmp_path, opts):
     same_population(pop, q)
     assert np.array_equal(G, _genotypes(q))
     assert isinstance(q.founders.haplotypes, TreeSequenceHaplotypes)
+    assert isinstance(pop.founders.haplotypes, TreeSequenceHaplotypes) == opts.get(
+        "lazy_founders", True)
     pop.run(1)
     q.run(1)
     same_population(pop, q)

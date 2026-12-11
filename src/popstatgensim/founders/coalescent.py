@@ -498,7 +498,9 @@ class Coalescent(FounderSpec, kind="coalescent"):
         ts = msprime.sim_ancestry(
             samples={k: int(v) for k, v in self.samples.items()},
             demography=self.demography_model(), recombination_rate=self.rate_map(chrom),
-            model=model, random_seed=a_seed, discrete_genome=True)
+            model=model, random_seed=a_seed, discrete_genome=True,
+            record_provenance=False)       # it would hold the whole genetic map; the recipe is
+        #                                  # the provenance
         return msprime.sim_mutations(ts, rate=self._mutation_rate(), random_seed=m_seed,
                                      model=msprime.BinaryMutationModel(), discrete_genome=True)
 
@@ -709,7 +711,7 @@ def copy_tree_sequences(founders: Founders, dest) -> list[str]:
     dest = Path(dest)
     dest.mkdir(parents=True, exist_ok=True)
     out = []
-    haps = founders.haplotypes
+    haps = getattr(founders.haplotypes, "source", founders.haplotypes)
     prov = getattr(haps, "provenance", {})
     digests = prov.get("digests") or {}
     for src in haps.chromosomes:
