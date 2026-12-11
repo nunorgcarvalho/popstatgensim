@@ -140,7 +140,7 @@ def greml(
     components. ``truth=None`` fills the simulator's true values where they are unambiguous,
     ``truth=False`` leaves them out, a dict is used as given. ``components="rdr"`` takes
     ``imputed=`` (a `ParentalImputation` of the cohort) to fit RDR on imputed parental sums,
-    leaving out the members with ``theta_perp < min_theta_perp`` (default 0.02; None keeps
+    leaving out the members with ``theta_perp < min_theta_perp`` (default 0.01; None keeps
     everyone), the way a real-data analysis runs it; the count left out is in ``messages`` and
     ``diagnostics["rdr"]``. ``components="rdr"`` alone fits through ``falconer.rdr.fit``
     (`estimators.rdr`): the estimates of the plain fit plus ``v_direct``, ``v_nondirect`` and, with

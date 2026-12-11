@@ -112,7 +112,7 @@ def he(
     depth=3, ...)``, building the relationship matrices from a `Cohort` exactly as `greml` does
     (``depth``: generations of ancestry the ``"pedigree"`` matrix traces). With
     ``components="rdr"``, ``imputed=`` (a `ParentalImputation` of the cohort) fits RDR on imputed
-    parental sums, leaving out the members with ``theta_perp < min_theta_perp`` (default 0.02;
+    parental sums, leaving out the members with ``theta_perp < min_theta_perp`` (default 0.01;
     None keeps everyone); ``components="rdr"`` alone fits through ``falconer.rdr.fit``
     (``method="he"``), with ``pc_set`` choosing its PCs (default ``"both"``) and ``pc_fit`` the
     PCA's fit set (default ``"held_out"``, without the probands); see `greml`.

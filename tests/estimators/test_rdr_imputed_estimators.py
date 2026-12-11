@@ -45,7 +45,7 @@ def test_end_to_end_from_impute_parental_with_the_rule_applied(sparse):
     # the count of probands left out is in the result, as one line and as numbers
     assert res.messages[0].startswith("RDR:") and "left out" in res.messages[0]
     d = res.diagnostics["rdr"]
-    assert d["parents"] == "falconer:best" and d["min_theta_perp"] == 0.02
+    assert d["parents"] == "falconer:best" and d["min_theta_perp"] == 0.01
     assert d["n_kept"] == kept.n and d["n_excluded"] == sparse.n - kept.n > 0
     assert sum(d["excluded_by_source"].values()) == d["n_excluded"]
     assert res.diagnostics["n_used_cohort"] == kept.n and res.diagnostics["n_cohort"] == sparse.n
