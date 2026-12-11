@@ -306,3 +306,28 @@ def test_rare_variant_overlay():
     assert np.array_equal(lazy.block(1000, 1500, [5, 9]), h[[5, 9], 1000:1500])
     with pytest.raises(ValueError):
         Copying(base=base, overlay_maf="sometimes")
+
+
+def test_polymorphic_stops_early_and_equals_frequencies():
+    """`polymorphic` (rows read in growing slabs until both alleles are seen) is
+    ``0 < allele_freq < 1`` at every site, rare overlay sites and fixed sites included, in any
+    order and with repeats; served from the bulk keep it is the same."""
+    base = Independent(n=1500, afs=("uniform", 0.0, 0.2))
+    m = GenomeMap.uniform(3000, n_chrom=2, morgans=0.5)
+    c = Copying(base=base, panel_size=8, switches_per_morgan=40.0, overlay_maf="auto")
+    eager = c.generate(m, np.random.default_rng(3)).haplotypes.block(0, m.n_sites)
+    p = eager.mean(axis=0)
+    want_all = (p > 0) & (p < 1)
+    assert 0 < want_all.mean() < 1                           # some sites are fixed
+    rng = np.random.default_rng(1)
+    for sites in (np.arange(m.n_sites), rng.choice(m.n_sites, 700), np.flatnonzero(~want_all)):
+        lazy = c.generate(m, np.random.default_rng(3), lazy=True).haplotypes
+        got = lazy.polymorphic(sites)
+        assert got.dtype == bool and np.array_equal(got, want_all[sites])
+        f = lazy.allele_freq(sites)
+        assert np.array_equal(got, (f > 0) & (f < 1))
+    lazy = c.generate(m, np.random.default_rng(3), lazy=True).haplotypes
+    lazy.bulk_bytes = 2**24
+    for _ in range(3):
+        lazy.block(0, m.n_sites)
+    assert lazy.bulk and np.array_equal(lazy.polymorphic(np.arange(m.n_sites)), want_all)

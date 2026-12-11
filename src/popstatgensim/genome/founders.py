@@ -166,6 +166,12 @@ class FounderHaplotypes:
         np.bitwise_and(out, np.uint8(1), out=out)
         return out
 
+    def polymorphic(self, sites) -> np.ndarray:
+        """Bool mask: the ``K`` founder haplotypes carry both alleles at each of ``sites``
+        (``0 < allele_freq(sites) < 1``)."""
+        f = np.asarray(self.allele_freq(sites), dtype=np.float64)
+        return (f > 0) & (f < 1)
+
     def allele_freq(self, sites=None) -> np.ndarray:
         """Float64 frequency of allele 1 over the ``K`` founder haplotypes: at every site
         (``(M,)``, the default) or at ``sites`` (an int array)."""
