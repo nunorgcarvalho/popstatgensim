@@ -14,6 +14,7 @@ and the uniforms held at a time stay small (``_SLAB_DRAWS``).
 
 from __future__ import annotations
 
+from collections import deque
 from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field
 
@@ -32,6 +33,10 @@ _CHUNK = 4096
 _BLOCK_BYTES = 2**27
 #: Sites a tile spans (consecutive stream blocks drawn together over one slab of rows).
 _TILE_SITES = 512
+#: Version of the rule that turns (spec, map, seed, stream key) into founder alleles. Saved
+#: founder recipes (`io.population`) record it; bump it whenever a spec would draw different
+#: alleles from the same seed, so old recipes are refused instead of regenerated differently.
+FOUNDER_STREAM_VERSION = 1
 #: Uniforms drawn per call: a slab has ``_SLAB_DRAWS // w`` rows for stream blocks of ``w`` sites.
 _SLAB_DRAWS = 2**18
 
@@ -467,6 +472,16 @@ def _finish_store(buf: np.ndarray, n_sites: int, packed: bool) -> FounderHaploty
     return FounderHaplotypes(buf, packed=False)
 
 
+def _draw_threads() -> int:
+    """Threads for the founder draw: numba's current thread count."""
+    try:
+        from numba import get_num_threads
+
+        return max(1, int(get_num_threads()))
+    except Exception:           # pragma: no cover
+        return 1
+
+
 def _can_jump(bg: np.random.BitGenerator) -> bool:
     """Whether ``bg.advance(n)`` skips exactly what ``bg.random_raw(n)`` would draw."""
     return type(bg) in (np.random.PCG64, np.random.PCG64DXSM)
@@ -509,18 +524,26 @@ def _draw_alleles(rng: np.random.Generator, chunks: Iterable[np.ndarray], rows: 
         slab = max(2, (_SLAB_DRAWS // int(widths.sum())) & ~1)
         thr = np.ascontiguousarray(_thresholds(p))
         full = np.ascontiguousarray(p >= 1.0, dtype=np.uint8)
+        ubuf = np.empty(min(slab, r_stop - r_start) * int(widths.sum()), dtype=np.uint32)
         for s0 in range(r_start, r_stop, slab):
             s1 = min(s0 + slab, r_stop)
             sizes = (s1 - s0) * widths
             off = np.concatenate([[0], np.cumsum(sizes)])
-            u = np.empty(int(off[-1]), dtype=np.uint32)
-            for g, o, n in zip(streams, off, sizes):
+            u = ubuf[:int(off[-1])]                    # reused: a fresh 1 MB array per slab
+            for g, o, n in zip(streams, off, sizes):   # would fault in new pages every time
                 u[o:o + n] = g.random_raw(int(n) // 2).view(np.uint32)
             kernels.draw_bits(u, off[:-1], widths, s0, s1, blocks[0][0], row_thr, thr, full,
                               buf, counts, packed)
 
     group: list[tuple[int, np.ndarray]] = []
     done = 0
+
+    def run_tile(blocks, streams):
+        if n_leaf:
+            tiles(blocks, streams, 0, n_leaf, np.concatenate([p for _, p in blocks], axis=1))
+        if adm is not None:
+            for blk, g in zip(blocks, streams):
+                tiles([blk], [g], n_leaf, rows, np.clip(adm[1] @ blk[1], 0.0, 1.0))
 
     def flush():
         # stream block i starts where block i - 1 ends, rows * w_i / 2 64-bit draws later
@@ -530,24 +553,54 @@ def _draw_alleles(rng: np.random.Generator, chunks: Iterable[np.ndarray], rows: 
             g.state = streams[i - 1].state
             g.advance(rows * group[i - 1][1].shape[1] // 2)
             streams.append(g)
-        if n_leaf:
-            tiles(group, streams, 0, n_leaf, np.concatenate([p for _, p in group], axis=1))
-        if adm is not None:
-            for blk, g in zip(group, streams):
-                tiles([blk], [g], n_leaf, rows, np.clip(adm[1] @ blk[1], 0.0, 1.0))
+        run_tile(group, streams)
         if len(streams) > 1:
             bg.state = streams[-1].state
 
-    for a, p in _freq_blocks(chunks, w):
-        if a != done or a % 8:
-            raise RuntimeError("internal error: allele blocks out of order or misaligned")
-        done = a + p.shape[1]
-        group.append((a, p))
-        if len(group) == per_tile:
+    workers = _draw_threads() if _can_jump(bg) else 1
+    pool = None
+    pending: deque = deque()
+    if workers > 1:
+        from concurrent.futures import ThreadPoolExecutor
+
+        pool = ThreadPoolExecutor(max_workers=workers)
+        cur = type(bg)()
+
+        def flush():                              # noqa: F811
+            # Tiles write disjoint sites, so they run in threads, each on generators placed at
+            # its blocks' starts (`advance` skips exactly what the draws consume); ``bg`` moves
+            # on past the tile, to the state the serial draw leaves it in.
+            starts = []
+            cur.state = bg.state
+            for _, p in group:
+                starts.append(cur.state)
+                cur.advance(rows * p.shape[1] // 2)
+            bg.state = cur.state
+            gens = []
+            for st in starts:
+                g = type(bg)()
+                g.state = st
+                gens.append(g)
+            while len(pending) >= 2 * workers:
+                pending.popleft().result()
+            pending.append(pool.submit(run_tile, list(group), gens))
+
+    try:
+        for a, p in _freq_blocks(chunks, w):
+            if a != done or a % 8:
+                raise RuntimeError("internal error: allele blocks out of order or misaligned")
+            done = a + p.shape[1]
+            group.append((a, p))
+            if len(group) == per_tile:
+                flush()
+                group = []
+        if group:
             flush()
-            group = []
-    if group:
-        flush()
+        while pending:
+            pending.popleft().result()
+    finally:
+        if pool is not None:
+            pool.shutdown(wait=True, cancel_futures=True)
     if done != n_sites:
         raise RuntimeError("internal error: allele blocks do not cover every site")
     return _finish_store(buf, n_sites, packed), counts / rows
