@@ -250,7 +250,8 @@ def rdr_neff(theta_perp, n_components: int, fit: Any = None) -> dict | None:
     dict or None
         ``unit`` (``"trio"``), ``model`` (``"null"``), ``ncomp``, ``source``, ``available``;
         when available ``N``, ``Theta``, ``neff`` ({``v_o``, ``v_p``[, ``c``]}: N_eff),
-        ``labels`` (the matrix label of each component), ``estimable`` and ``log`` (one line);
+        ``labels`` (the matrix label of each component), ``estimable``, ``n_negative`` (probands with
+        theta_perp below zero, which falconer counts as 0 and warns about) and ``log`` (one line);
         when not, ``reason`` and ``log``. The closed form assumes unrelated probands (relative
         pairs among them add information it leaves out, ``neff_design.md`` section 4.3).
     """
@@ -278,7 +279,7 @@ def rdr_neff(theta_perp, n_components: int, fit: Any = None) -> dict | None:
     else:
         try:
             res = neff_module().neff_rdr(tp, ncomp=int(n_components))
-        except ValueError as e:                 # theta_perp < 0: the proband is not conditioned on
+        except ValueError as e:                 # falconer refuses the input
             reason = str(e)
     if reason is not None:
         return {**base, "available": False, "reason": reason,
@@ -287,6 +288,7 @@ def rdr_neff(theta_perp, n_components: int, fit: Any = None) -> dict | None:
     out = {**base, "available": True, "N": float(res["N"]), "Theta": float(res["Theta"]),
            "neff": {c: float(res[c]["neff"]) for c in comps},
            "labels": {c: _RDR_LABELS[c] for c in comps},
-           "estimable": {c: bool(res[c]["estimable"]) for c in comps}}
+           "estimable": {c: bool(res[c]["estimable"]) for c in comps},
+           "n_negative": int(res.get("n_negative", 0))}   # counted as 0 by falconer (with a warning)
     out["log"] = _rdr_line(out)
     return out

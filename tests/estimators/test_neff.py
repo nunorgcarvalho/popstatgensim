@@ -321,9 +321,11 @@ def test_rdr_array_call_and_unavailable_cases(sparse, nf):
     bad[0] = np.nan
     d = rdr(y, mats, method="he", theta_perp=bad).diagnostics["neff"]
     assert not d["available"] and "no theta_perp" in d["reason"] and "not available" in d["log"]
+    # a negative theta_perp counts as 0 (falconer warns with the count) and is reported
     bad[0] = -1.0
-    d = rdr(y, mats, method="he", theta_perp=bad).diagnostics["neff"]
-    assert not d["available"] and "C2" in d["reason"]
+    with pytest.warns(RuntimeWarning):
+        d = rdr(y, mats, method="he", theta_perp=bad).diagnostics["neff"]
+    assert d["available"] and d["n_negative"] == 1
 
 
 def test_rdr_neff_passes_a_fitted_value_through():
