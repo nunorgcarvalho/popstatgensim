@@ -127,6 +127,41 @@ def _coerce(v, tp, loc):
     return v  # an instance of tp, Any, or a typing construct that is not checked
 
 
+_NUMBER = (int, float, np.integer, np.floating)
+
+
+def _coercer(tp):
+    """A ``(v, loc) -> canonical v`` function for annotation ``tp``, built once per field.
+
+    Common scalar annotations get a fast path for an already-canonical value; every other value
+    (and every error) goes through :func:`_coerce`, so the result is the same either way.
+    """
+    if tp is Any or tp is object:
+        return lambda v, loc: v
+    if tp is float:
+        return lambda v, loc: (float(v) if isinstance(v, _NUMBER) and not isinstance(v, bool)
+                               else _coerce(v, tp, loc))
+    if tp is int:
+        return lambda v, loc: (v if type(v) is int else _coerce(v, tp, loc))
+    if tp is bool:
+        return lambda v, loc: (v if type(v) is bool else _coerce(v, tp, loc))
+    if tp is str:
+        return lambda v, loc: (v if type(v) is str else _coerce(v, tp, loc))
+    return lambda v, loc: _coerce(v, tp, loc)
+
+
+def _plan(cls):
+    """Per-class ``(((name, coercer), ...), (validate, ...))``, built once and cached on ``cls``."""
+    plan = cls.__dict__.get("_plan_cache")
+    if plan is None:
+        hints = typing.get_type_hints(cls)
+        plan = (tuple((f.name, _coercer(hints[f.name])) for f in dataclasses.fields(cls)),
+                tuple(k.__dict__["validate"] for k in reversed(cls.__mro__)
+                      if "validate" in k.__dict__))
+        cls._plan_cache = plan
+    return plan
+
+
 def _to_json(v, loc):
     if isinstance(v, Spec):
         return v._dump(loc)
@@ -163,7 +198,7 @@ class Spec:
         name = cls.__qualname__
         if "__post_init__" in cls.__dict__:
             raise TypeError(f"{name}: define validate(self) instead of __post_init__")
-        cls.kind, cls._abstract, cls._registry, cls._hints = kind, abstract, {}, None
+        cls.kind, cls._abstract, cls._registry, cls._plan_cache = kind, abstract, {}, None
         dataclasses.dataclass(cls, frozen=True, kw_only=True, eq=False, repr=False)
         if "kind" in cls.__dataclass_fields__ or (abstract and kind is not None):
             raise TypeError(f"{name}: 'kind' is set in the class statement, and not on abstracts")
@@ -180,16 +215,15 @@ class Spec:
         cls = type(self)
         if cls._abstract:
             raise _err(cls.__name__, f"is abstract; use one of its kinds {sorted(cls._registry)}")
-        cls._hints = cls._hints or typing.get_type_hints(cls)
-        for f in dataclasses.fields(self):
-            v = _coerce(getattr(self, f.name), cls._hints[f.name], f"{cls.__name__}.{f.name}")
-            object.__setattr__(self, f.name, v)
-        for klass in reversed(cls.__mro__):
-            if "validate" in klass.__dict__:
-                try:
-                    klass.__dict__["validate"](self)
-                except (ValueError, TypeError) as e:
-                    raise _err(cls.__name__, getattr(e, "detail", str(e))) from e
+        prefix = cls.__name__ + "."
+        coercers, validators = _plan(cls)
+        for name, coerce in coercers:
+            object.__setattr__(self, name, coerce(getattr(self, name), prefix + name))
+        for validate in validators:
+            try:
+                validate(self)
+            except (ValueError, TypeError) as e:
+                raise _err(cls.__name__, getattr(e, "detail", str(e))) from e
 
     @classmethod
     def from_dict(cls, data: Mapping, *, _loc: str | None = None) -> "Spec":

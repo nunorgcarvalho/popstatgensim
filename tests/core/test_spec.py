@@ -373,3 +373,37 @@ def test_static_signatures_are_visible_to_type_checkers():
     params = inspect.signature(psg.Additive).parameters
     assert {"var", "n_causal", "name"} <= set(params)
     assert all(p.kind is inspect.Parameter.KEYWORD_ONLY for p in params.values())
+
+
+# --- K2: per-class coercer plan gives exactly the generic coercion ---------------------------
+
+
+def test_cached_coercers_match_generic_coerce():
+    from popstatgensim.core import spec as spec_mod
+
+    values = [1, 1.0, 2.5, True, np.int64(3), np.float32(0.5), "a", None, 1e5, float("nan"), [1]]
+    for tp in (float, int, bool, str, int | None):
+        coerce = spec_mod._coercer(tp)
+        for v in values:
+            try:
+                want = spec_mod._coerce(v, tp, "loc")
+            except SpecError as e:
+                with pytest.raises(SpecError, match=str(e.detail)[:20]):
+                    coerce(v, "loc")
+                continue
+            got = coerce(v, "loc")
+            assert type(got) is type(want)
+            assert got == want or (got != got and want != want)
+
+
+def test_plan_is_built_once_per_class():
+    from popstatgensim.core import spec as spec_mod
+
+    class P(Spec):
+        x: float = 1.0
+
+    P(), P(x=2)
+    plan = P.__dict__["_plan_cache"]
+    P(x=3)
+    assert P.__dict__["_plan_cache"] is plan
+    assert spec_mod._plan(P) is plan
