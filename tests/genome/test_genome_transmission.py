@@ -154,6 +154,46 @@ def test_validation(start, offsets, switches):
         Transmission(np.array(start), np.array(offsets), np.array(switches, dtype=np.int64))
 
 
+def _verdict(start, offsets, switches):
+    try:
+        Transmission(start, offsets, switches)
+    except ValueError as e:
+        return str(e)
+    return None
+
+
+def test_compiled_check_matches_numpy_check():
+    """The compiled check of the package's own dtypes gives the numpy check's verdict and
+    message, on valid records and on records broken in each way (some in several)."""
+    rng = np.random.default_rng(11)
+    seen = set()
+    for trial in range(400):
+        g = int(rng.integers(0, 6))
+        n = rng.integers(0, 4, size=g)
+        off = np.zeros(g + 1, dtype=np.int64)
+        np.cumsum(n, out=off[1:])
+        sw = np.concatenate([np.sort(rng.choice(np.arange(1, 40), size=k, replace=False))
+                             for k in n] or [np.zeros(0)]).astype(np.int64)
+        st = rng.integers(0, 2, size=g)
+        for _ in range(int(rng.integers(0, 3))):
+            what = int(rng.integers(0, 4))
+            if what == 0 and g > 1:              # offsets decrease (same end)
+                q = int(rng.integers(1, g))
+                off[q] = off[q + 1] + 1 if off[q + 1] + 1 <= off[-1] else off[q]
+            elif what == 1 and g:
+                st[int(rng.integers(0, g))] = 2
+            elif what == 2 and sw.size:
+                sw[int(rng.integers(0, sw.size))] = 0
+            elif what == 3 and sw.size > 1:
+                i = int(rng.integers(1, sw.size))
+                sw[i] = sw[i - 1]
+        fast = _verdict(st.astype(np.uint8), off, sw.astype(np.uint32))
+        slow = _verdict(st.astype(np.int64), off, sw)
+        assert fast == slow
+        seen.add(fast)
+    assert len(seen) == 5                         # valid, and each of the four messages
+
+
 def test_equal_ticks_across_gametes_are_allowed():
     t = Transmission(np.array([0, 1]), np.array([0, 2, 3]), np.array([5, 9, 5]))
     assert t.n_gametes == 2 and np.array_equal(t.n_switches, [2, 1])

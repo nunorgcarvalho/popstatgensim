@@ -23,6 +23,12 @@ __all__ = [
 DRAW_CHUNK = 2**17
 
 
+#: Messages of the checks of `Transmission` (codes of `kernels.check_transmission`).
+_RECORD_ERRORS = {1: "offsets must be non-decreasing", 2: "start must be 0 or 1",
+                  3: "switches must be ticks in (0, 2**32)",
+                  4: "switches must be strictly increasing within each gamete"}
+
+
 def _ro_view(a: np.ndarray) -> np.ndarray:
     v = a.view()
     v.setflags(write=False)
@@ -87,23 +93,34 @@ class Transmission:
         g = start.shape[0]
         if offsets.shape[0] != g + 1 or offsets[0] != 0 or offsets[-1] != switches.shape[0]:
             raise ValueError("offsets must have n_gametes+1 entries from 0 to len(switches)")
+        if start.dtype == np.uint8 and offsets.dtype == np.int64 and switches.dtype == np.uint32:
+            # the layout every record of the package has: one compiled pass, no temporaries
+            code = _k.check_transmission(start, offsets, switches)
+            if code:
+                raise ValueError(_RECORD_ERRORS[code])
+        else:
+            self._check_numpy(start, offsets, switches)
+        set_ = object.__setattr__
+        set_(self, "start", _ro_view(start.astype(np.uint8, copy=False)))
+        set_(self, "offsets", _ro_view(offsets.astype(np.int64, copy=False)))
+        set_(self, "switches", _ro_view(switches.astype(np.uint32, copy=False)))
+
+    @staticmethod
+    def _check_numpy(start, offsets, switches) -> None:
+        g = start.shape[0]
         if g and np.any(np.diff(offsets) < 0):
-            raise ValueError("offsets must be non-decreasing")
+            raise ValueError(_RECORD_ERRORS[1])
         if g and (start.min() < 0 or start.max() > 1):
-            raise ValueError("start must be 0 or 1")
+            raise ValueError(_RECORD_ERRORS[2])
         if switches.size:
             if switches.min() <= 0 or switches.max() > np.iinfo(np.uint32).max:
-                raise ValueError("switches must be ticks in (0, 2**32)")
+                raise ValueError(_RECORD_ERRORS[3])
             bad = np.diff(switches.astype(np.int64)) <= 0
             inner = offsets[1:-1]
             inner = inner[(inner > 0) & (inner < switches.shape[0])]
             bad[inner - 1] = False
             if np.any(bad):
-                raise ValueError("switches must be strictly increasing within each gamete")
-        set_ = object.__setattr__
-        set_(self, "start", _ro_view(start.astype(np.uint8, copy=False)))
-        set_(self, "offsets", _ro_view(offsets.astype(np.int64, copy=False)))
-        set_(self, "switches", _ro_view(switches.astype(np.uint32, copy=False)))
+                raise ValueError(_RECORD_ERRORS[4])
 
     @property
     def n_gametes(self) -> int:

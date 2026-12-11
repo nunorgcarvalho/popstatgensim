@@ -182,6 +182,29 @@ def compact_rows(buf, src_off, offsets, out):
             out[b + k] = buf[a + k]
 
 
+@njit(cache=True)
+def check_transmission(start, offsets, switches):
+    """First failing check of a transmission record (uint8 ``start``, int64 ``offsets``, uint32
+    ``switches``; shapes and the end offsets already checked), in the order of
+    `Transmission.__post_init__`: 1 offsets decrease, 2 a start above 1, 3 a switch at tick 0,
+    4 switches not strictly increasing within a gamete; 0 when the record is valid."""
+    g = start.shape[0]
+    for q in range(g):
+        if offsets[q + 1] < offsets[q]:
+            return 1
+    for q in range(g):
+        if start[q] > 1:
+            return 2
+    for i in range(switches.shape[0]):
+        if switches[i] == 0:
+            return 3
+    for q in range(g):
+        for i in range(offsets[q] + 1, offsets[q + 1]):
+            if switches[i] <= switches[i - 1]:
+                return 4
+    return 0
+
+
 @njit(cache=True, parallel=True)
 def csr_take(offsets, values, rows, new_offsets, out):
     """Gather CSR rows: ``out`` row ``i`` is ``values`` row ``rows[i]``."""
