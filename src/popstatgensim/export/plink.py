@@ -16,6 +16,12 @@ and sexes. Sex is in PLINK coding (1 male, 2 female, 0 unknown), fixed by the fo
     ``cm=True``). ``.psam``: ``#FID IID SEX`` (option ``fid=False``: ``#IID SEX``; option
     ``parents="in_export"`` adds ``PAT MAT``).
 
+    Option ``phased=True`` writes the hardcalls with phase (every call phased, pgenlib
+    ``hardcall_phase_present``): the first allele of a genotype is the maternal haplotype and the
+    second the paternal one, the same convention as the haplotype 1 / haplotype 2 of
+    `hapibd.ibd` (export/ibd.py; "0|1" is maternal 0, paternal 1). A missing call is missing on
+    both haplotypes. plink2 ``--export vcf`` then writes ``maternal|paternal``.
+
 With ``{chrom}`` in the output path each chromosome gets its own file set (the sample file is
 the same in each).
 """
@@ -127,16 +133,24 @@ def write_plink1(ctx, path, *, chrom=None, sex_coding=PLINK_SEX, parents: str = 
 
 @writer("plink2", kind="genotypes", sex="plink", chromosome=True)
 def write_plink2(ctx, path, *, chrom=None, sex_coding=PLINK_SEX, fid: bool = True,
-                 parents: str = "none", cm: bool = False,
+                 parents: str = "none", cm: bool = False, phased: bool = False,
                  block_size: int | None = None) -> list[Path]:
     """Write ``<path>.pgen/.pvar/.psam`` (see the module notes; needs ``pgenlib``)."""
     pgenlib = require("pgenlib", "export")
     path = os.fspath(path)
     sl = _slice(ctx, chrom)
-    w = pgenlib.PgenWriter(os.fsencode(path + ".pgen"), ctx.n, sl.stop - sl.start)
+    w = pgenlib.PgenWriter(os.fsencode(path + ".pgen"), ctx.n, variant_ct=sl.stop - sl.start,
+                           hardcall_phase_present=phased)
     try:
-        for _, g in ctx.genotype_blocks(sl, block_size):
-            w.append_biallelic_batch(np.ascontiguousarray(g.T))
+        if phased:
+            for _, h in ctx.phased_blocks(sl, block_size):
+                # (w, 2n) alleles, sample-major: maternal, paternal; -9 on both when missing
+                a = np.ascontiguousarray(h.transpose(2, 0, 1).reshape(h.shape[2], -1),
+                                         dtype=np.int32)
+                w.append_alleles_batch(a, all_phased=True)
+        else:
+            for _, g in ctx.genotype_blocks(sl, block_size):
+                w.append_biallelic_batch(np.ascontiguousarray(g.T))
     finally:
         w.close()
     v = ctx.variants

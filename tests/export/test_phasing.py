@@ -133,3 +133,36 @@ def test_manifest_records_phase_errors(cohort, tmp_path):
     assert m["phase_errors"]["streams"] == ["phase_switch", "phase_flip"]
     res0 = export_cohort(cohort, tmp_path / "r0", lay.replace(phase_errors=PhaseErrors()), seed=1)
     assert "phase_errors" not in json.loads((res0.truth_root / "export.json").read_text())
+
+
+def _read_pgen(path, m, n):
+    pgenlib = pytest.importorskip("pgenlib")
+    r = pgenlib.PgenReader(path.encode())
+    h = np.empty((m, 2 * n), np.int32)
+    ph = np.empty((m, n), np.uint8)
+    r.read_alleles_and_phasepresent_range(0, m, h, ph)
+    return np.stack([h[:, 0::2], h[:, 1::2]], axis=1)       # (m, 2, n)
+
+
+def test_phased_pgen_carries_phase_errors(cohort, tmp_path):
+    import csv
+    outs = (Output(writer="plink2", path="g/chr{chrom}", options={"phased": True}),)
+    lay0 = Layout(name="t", outputs=outs)
+    lay1 = lay0.replace(phase_errors=PhaseErrors(switch_per_het=0.2))
+    r0 = export_cohort(cohort, tmp_path / "a", lay0, seed=5)
+    r1 = export_cohort(cohort, tmp_path / "b", lay1, seed=5)
+    with open(r0.truth_root / "samples.tsv") as fh:
+        rows = list(csv.DictReader(fh, delimiter="\t"))
+    gi = np.array([int(x["global_index"]) for x in rows])
+    with open(r0.truth_root / "variants.tsv") as fh:
+        vr = [x for x in csv.DictReader(fh, delimiter="\t") if x["CHROM"] == "1"]
+    sites = np.array([int(x["site"]) for x in vr])
+    truth = cohort.genotypes.store.haplotypes(gi, cohort.genotypes.sites[sites]).transpose(2, 1, 0)
+    h0 = _read_pgen(str(r0.root / "g/chr1.pgen"), len(vr), len(gi))
+    h1 = _read_pgen(str(r1.root / "g/chr1.pgen"), len(vr), len(gi))
+    assert np.array_equal(h0, truth)                       # rate 0: bit-identical to the truth
+    assert not np.array_equal(h1, truth)
+    assert np.array_equal(h1.sum(axis=1), truth.sum(axis=1))   # genotypes unchanged
+    m = json.loads((r1.truth_root / "export.json").read_text())["phase_errors"]["realized"]
+    assert m["switch"] > 0 and m["het"] > 0 and m["flip"] == 0
+    assert json.loads((r0.truth_root / "export.json").read_text()).get("phase_errors") is None
