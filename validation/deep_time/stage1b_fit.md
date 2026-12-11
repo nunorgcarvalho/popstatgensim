@@ -178,7 +178,29 @@ Founders sampled at the hand-off as stage 1a draws them (`simulate.py --at-hando
 all 183,824 founders of a 5,000 cohort, hand-off size 150,736 (Ne), UK-fitted history (`n1`
 90,000 in the scan), one core.
 
-DTWF_TABLE
+Spectrum (scan, `n1` 90,000; one job per window, nodes differ):
+
+| recent model | singletons / doubletons, all 183,824 founders | singletons, first 499 | sites | simulate |
+|---|---|---|---|---|
+| Hudson only | 0.241 / 0.114 | 0.394 | 1,873,015 | 96 min |
+| DTWF 10 generations | 0.275 / 0.104 | 0.385 | 1.94 M | 63 min |
+| DTWF 25 | 0.275 / 0.104 | 0.392 | 1.93 M | 28 min |
+| DTWF 50 | 0.275 / 0.104 | 0.385 | 1.94 M | 61 min |
+| DTWF 100 | 0.275 / 0.104 | 0.385 | 1.94 M | 61 min |
+| DTWF 200 | 0.275 / 0.104 | 0.392 | 1.94 M | 20 min |
+
+Cost on one node, one after another (the recommended `n1` 115,000; `dtwf_timing.sbatch`):
+
+| DTWF window (above the hand-off) | 25 | 100 | 155 | 200 |
+|---|---|---|---|---|
+| ancestry simulation, chr22 | 1,439 s | 2,152 s | 1,407 s | 1,147 s |
+
+Every window from 10 generations on gives the same spectrum, including the founders' own
+singletons; Hudson's coalescent alone gives 12% fewer singletons among the founders (the
+large-sample bias stage 1a saw) and is the slowest. The cost is not monotone in the window: what
+is slow is Hudson's coalescent with many lineages left inside the steep recent epoch (here 10 to
+155 generations above the hand-off, where the size changes by a factor of 12). A window that
+ends past that epoch is the cheapest. Peak memory 2.1-2.3 GB in every case.
 
 ## 8. Recommendations (for the user, through the coordinator)
 
@@ -187,4 +209,12 @@ DTWF_TABLE
    4A21 is not adopted (too little LD at 0.1-0.75 cM, a third of the 2-4 cM sharing, an excess of
    doubletons).
 2. **`handoff_ratio = 0.82`**: popstatgensim's measured Ne / N.
-3. **DTWF window: DTWF_REC**
+3. **DTWF window: 200 generations** above the hand-off, i.e. past the end of the fitted recent
+   epoch (155 generations above it). Same spectrum as any window from 10 on, the cheapest
+   measured (1,147 s for chr22 at 183,824 founders against 1,439 s for 25 and 2,152 s for
+   100), and Hudson's large-sample bias is avoided. Rule if the history changes: the window
+   should end after the last steep size change.
+4. **Follow-ups, not decided here**: the spectrum excess (too many singletons today) and the
+   scale dependence of 4-10 cM sharing both come from the run-in's size, a stage-2 question; a
+   run-in time offset in `Coalescent` so the history stays fixed in time before today; a
+   genome-wide 2 cM real call set to firm up the 2-4 cM target.
