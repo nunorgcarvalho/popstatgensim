@@ -103,6 +103,12 @@ whole genome, with about 4 s of loading per chromosome at 100,000 founders, 8 wo
 bring a 36-minute decode pass to about 5 to 6 minutes (projected, not measured), and every
 later pass or job reads the file instead.
 
+Batch 2: the first chromosome's tree sequence was loaded twice when the founders were built
+(once for the samples and demes, again for the counts); it is now loaded once. Building the
+founders of chr21 and chr22 from the cache at 100,000 founders: 9.9 -> 7.7 s (Xeon 8468, same
+node). What remains there is tskit: `general_stat` for the site counts (4.5 s) and tszip's
+decompression and `load_tables` (about 2.6 s per chromosome).
+
 ## Scaling to 300,000 founders
 
 Per chromosome, chr22 measured at 300,000 founders (table above): simulate 2,944 s, tree
