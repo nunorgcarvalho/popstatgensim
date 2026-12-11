@@ -82,14 +82,23 @@ class Copying(FounderSpec, kind="copying"):
     ``region_cm`` sets the scale of the variation; keep it several times the LD Score window
     (default 5 cM against a 1 cM window), or the window averages the variation away.
 
+    Rare-variant overlay. A panel of ``P`` haplotypes loses most alleles rarer than about
+    ``1/(2P)`` (they are fixed in the panel) and turns the rest into frequency ``1/P``. With
+    ``overlay_maf = c > 0`` (``"auto"``: ``c = 1/(2P)``), sites whose root MAF is below ``c`` are
+    not copied: each founder allele there is drawn independently at the frequency of the leaf of
+    the panel row being copied (its own leaf; an admixed haplotype's current ancestry tract).
+    Those sites keep the spectrum's frequencies and have no LD; the others are copied as above.
+    ``p0`` is unchanged (the base's root frequency). A shortcut: rare variants with realistic
+    haplotype structure would need a genealogy (``Coalescent``).
+
     Drawing. The panels (``panel_size`` rows per leaf over every site) are drawn up front;
     each founder haplotype is then copied from them by a counter-based switch stream of its own
     (`CopyingHaplotypes`), so its alleles can be drawn alone, on demand (``generate(...,
     lazy=True)``, and ``storage_options: {lazy_founders: true}`` on a mosaic population), and
     the eager draw is the same as the lazy one. In a gap between sites only the last switch
-    matters, and its row is a fresh draw: each site has two uniforms, one deciding a switch
+    matters, and its row is a fresh draw: each site has three uniforms, one deciding a switch
     (probability ``1 - exp(-expected switches in the gap)``, certain at a chromosome's first
-    site) and one choosing the new row. That is the Poisson process exactly, at a bounded cost
+    site), one choosing the new row and one drawing an overlay allele. That is the Poisson process exactly, at a bounded cost
     per site whatever the switch rate.
 
     Random substreams: ``rng.spawn(5)`` gives the layout, frequency, panel, region-multiplier
@@ -102,6 +111,7 @@ class Copying(FounderSpec, kind="copying"):
     switches_per_morgan: float = 50.0
     rate_variation: float = 0.0
     region_cm: float = 5.0
+    overlay_maf: float | str = 0.0
 
     def validate(self):
         if not isinstance(self.base, _FrequencyModel):
@@ -115,6 +125,19 @@ class Copying(FounderSpec, kind="copying"):
             raise ValueError("rate_variation must be finite and >= 0")
         if not self.region_cm > 0:
             raise ValueError("region_cm must be > 0")
+        if isinstance(self.overlay_maf, str):
+            if self.overlay_maf != "auto":
+                raise ValueError(f"overlay_maf must be a number or 'auto', got "
+                                 f"{self.overlay_maf!r}")
+        elif not 0.0 <= self.overlay_maf <= 0.5:
+            raise ValueError("overlay_maf must be in [0, 0.5]")
+
+    @property
+    def overlay_cut(self) -> float:
+        """The overlay's MAF bound: ``overlay_maf``, or ``1 / (2 P)`` for ``"auto"``."""
+        if self.overlay_maf == "auto":
+            return 1.0 / (2.0 * self.panel_size)
+        return float(self.overlay_maf)
 
     # -- expectations -----------------------------------------------------------------------
 
@@ -262,8 +285,12 @@ class Copying(FounderSpec, kind="copying"):
         panel = np.empty((rows, m), dtype=np.uint8)
         groups = [(leaf * P, (leaf + 1) * P, leaf) for leaf in range(n_leaves)]
         roots: list[np.ndarray] = []
+        cut = self.overlay_cut
+        leaf_blocks: list[np.ndarray] = []          # leaf frequencies, kept for the overlay
         for a, p in _freq_blocks(base._leaf_freq(m, r_freq, roots), _block_width(rows)):
             panel[:, a:a + p.shape[1]] = _draw_block(r_panel, p, rows, groups)
+            if cut > 0:
+                leaf_blocks.append(p.astype(np.float64, copy=False))
         row_leaf = np.repeat(layout.deme().astype(np.int64), 2)
         row_adm = np.full(k, -1, dtype=np.int64)
         row_leaf[row_leaf >= n_leaves] = -1
@@ -274,9 +301,22 @@ class Copying(FounderSpec, kind="copying"):
             cumq = np.ascontiguousarray(np.cumsum(adm[1], axis=1))
             row_adm[adm[0]:] = np.arange(k - adm[0])
         seed = int(r_switch.integers(0, 2**63, dtype=np.int64))
-        hap = CopyingHaplotypes(panel, thr, row_leaf, row_adm, cumq, P, seed)
+        root = _root(roots)
+        # rare-variant overlay: sites whose root MAF is below the cut are drawn, not copied,
+        # at the frequency of the copied row's leaf
+        ov_sites = np.flatnonzero(np.minimum(root, 1.0 - root) < cut) if cut > 0 \
+            else np.zeros(0, dtype=np.int64)
+        ov_idx = np.full(m, -1, dtype=np.int64)
+        ov_idx[ov_sites] = np.arange(ov_sites.size)
+        if ov_sites.size:
+            leaf_p = np.concatenate(leaf_blocks, axis=1)[:, ov_sites]
+            ov_thr = np.minimum(np.floor(np.clip(leaf_p, 0.0, 1.0) * 2.0**53),
+                                2.0**53).astype(np.uint64)
+        else:
+            ov_thr = np.zeros((n_leaves, 0), dtype=np.uint64)
+        hap = CopyingHaplotypes(panel, thr, row_leaf, row_adm, cumq, P, seed, ov_idx, ov_thr)
         # p0: the root frequency of the base model the panels are drawn from (D-0101)
-        return hap, layout, _root(roots), rate
+        return hap, layout, root, rate
 
 
 class CopyingHaplotypes(FounderHaplotypes):
@@ -296,9 +336,14 @@ class CopyingHaplotypes(FounderHaplotypes):
     #: Rows per slab when reading many rows over many sites (bounds the temporary).
     _SLAB_BYTES = 2**27
 
-    def __init__(self, panel, thr, row_leaf, row_adm, cumq, P, seed):
+    def __init__(self, panel, thr, row_leaf, row_adm, cumq, P, seed, ov_idx=None, ov_thr=None):
         self._panel = np.ascontiguousarray(panel, dtype=np.uint8)
         self._thr = np.ascontiguousarray(thr, dtype=np.uint64)
+        m = self._thr.shape[0]
+        self._ov_idx = np.ascontiguousarray(np.full(m, -1, np.int64) if ov_idx is None
+                                            else ov_idx, dtype=np.int64)
+        self._ov_thr = np.ascontiguousarray(np.zeros((panel.shape[0] // max(int(P), 1), 0))
+                                            if ov_thr is None else ov_thr, dtype=np.uint64)
         self._row_leaf = np.ascontiguousarray(row_leaf, dtype=np.int64)
         self._row_adm = np.ascontiguousarray(row_adm, dtype=np.int64)
         self._cumq = np.ascontiguousarray(cumq, dtype=np.float64)
@@ -321,14 +366,16 @@ class CopyingHaplotypes(FounderHaplotypes):
     def nbytes(self) -> int:
         """Bytes held: panels, switch probabilities and row tables."""
         return int(self._panel.nbytes + self._thr.nbytes + self._row_leaf.nbytes
-                   + self._row_adm.nbytes + self._cumq.nbytes)
+                   + self._row_adm.nbytes + self._cumq.nbytes + self._ov_idx.nbytes
+                   + self._ov_thr.nbytes)
 
     def _copy(self, urows: np.ndarray, a: int, b: int) -> np.ndarray:
         from . import kernels
 
         out = np.empty((urows.shape[0], b - a), dtype=np.uint8)
         if out.size:
-            kernels.copy_read(urows, np.int64(a), np.int64(b), self._thr, self._panel,
+            kernels.copy_read(urows, np.int64(a), np.int64(b), self._thr, self._ov_idx,
+                              self._ov_thr, self._panel,
                               self._row_leaf, self._row_adm, self._cumq, np.int64(self._P),
                               np.uint64(self._seed), out)
         return out

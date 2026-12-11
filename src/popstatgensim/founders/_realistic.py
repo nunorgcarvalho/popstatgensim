@@ -20,9 +20,11 @@ fix the two parameters:
   Score methods see; its decay is a single exponential, faster in its tail and slower at the
   shortest distances than the real one).
 
-The founders' frequencies are the panels': multiples of ``1/P``, so alleles rarer than about
-``1/(2P)`` are mostly lost (fixed in the founders) and the founders' heterozygosity is
-``(1 - 1/P)`` times the spectrum's. ``p0`` stays the model's root frequency (D-0099, D-0101).
+Copied sites have the panels' frequencies, multiples of ``1/P``, so alleles rarer than about
+``1/(2P)`` would mostly be lost. The rare-variant overlay (D-0135, ``overlay_maf="auto"``) draws
+sites with a root MAF below ``1/(2P)`` independently instead, at the spectrum's frequencies and
+without LD. ``p0`` stays the model's root frequency (D-0099, D-0101). The overlay is a shortcut:
+ideally rare variants would sit on realistic haplotypes, which needs a genealogy.
 
 Changing `REALISTIC` changes the output of every profile that uses ``founders: realistic``:
 bump the behavior version of those families (``profiles``) when doing so.
@@ -37,7 +39,8 @@ from .structured import Independent
 __all__ = ["REALISTIC", "realistic"]
 
 #: The realistic founder model: spectrum name, panel size and switches per Morgan.
-REALISTIC: dict = {"spectrum": "ukb_array", "panel_size": 13, "switches_per_morgan": 417.0}
+REALISTIC: dict = {"spectrum": "ukb_array", "panel_size": 13, "switches_per_morgan": 417.0,
+                   "overlay_maf": "auto"}
 
 
 def realistic(base: FounderSpec | int) -> Copying:
@@ -50,4 +53,5 @@ def realistic(base: FounderSpec | int) -> Copying:
                          f"or a number of founders, got {type(base).__name__}")
     base = base.replace(afs=("spectrum", REALISTIC["spectrum"]))
     return Copying(base=base, panel_size=int(REALISTIC["panel_size"]),
-                   switches_per_morgan=float(REALISTIC["switches_per_morgan"]))
+                   switches_per_morgan=float(REALISTIC["switches_per_morgan"]),
+                   overlay_maf=REALISTIC["overlay_maf"])

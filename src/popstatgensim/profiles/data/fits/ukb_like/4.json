@@ -1927,9 +1927,9 @@
    "verification jobs 62553633 (validation/ukb_family_structure.py --version 3 and 4, aggregates)"
   ],
   "task": "task-20261210-232945",
-  "decision": "D-0134"
+  "decision": "D-0134, D-0135"
  },
  "notes": [
-  "Version 4 is version 3 with founders: realistic (D-0134). The founders' genotypes do not enter the genealogy (pedigree, births, places and recruitment draw from their own streams), so version 3's fit holds unchanged; the results after v4_equals_v3 are version 3's, kept as its fit's evidence."
+  "Version 4 is version 3 with founders: realistic (D-0134). The founders' genotypes do not enter the genealogy (pedigree, births, places and recruitment draw from their own streams), so version 3's fit holds unchanged; the results after v4_equals_v3 are version 3's, kept as its fit's evidence. The rare-variant overlay (D-0135) changes only founder genotypes, so the check v4_equals_v3 (run before it) still holds."
  ]
 }
