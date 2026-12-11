@@ -1090,7 +1090,8 @@ it.
 **Cost** (Xeon, `/usr/bin/time -v`; `validation/realistic_founders_cost.py`). Founders alone at
 UK-like size, 800,000 founders on 10,000 sites, drawn in full: independent 48 s and 2.1 GB,
 realistic 42 s and 2.4 GB (before this version's change to `Copying`, 313 s). Drawn on demand
-(`storage_options: {lazy_founders: true}`): realistic founders hold only the panels and switch
+(`storage_options: {lazy_founders: true}`, the default on a mosaic population since the
+genomes-on-demand default): realistic founders hold only the panels and switch
 probabilities (26 MB at 10,000 sites, 25 MB at 716,197). Reading 20,000 haplotypes over 716,197
 sites took 18 s and 0.3 GB. Whole cohorts at the array's density (716,197 sites, 8,000
 participants, on demand, chromosome 22's dosages read): version 3 55 s and 2.7 GB, version 4 56 s

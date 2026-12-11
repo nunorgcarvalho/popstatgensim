@@ -295,8 +295,9 @@ founders="realistic")` is ordinary use; the profile then names the spectrum as a
 digest covers it. Realistic founders need a linked genome, and their LD shows only at a density
 of tens of sites per cM or more (the array has about 200). The overlay keeps the rare sites
 polymorphic (89% of the array's sites with 150,000 founders, heterozygosity 0.156), but they
-carry no LD, which halves the mean LD Score among sites with MAF of at least 1%. They can be drawn on demand like independent
-ones (`storage_options: {lazy_founders: true}` on a mosaic population). The model, its
+carry no LD, which halves the mean LD Score among sites with MAF of at least 1%. They are drawn on demand, like independent
+ones, by default (`storage_options: {lazy_founders: false}` draws every founder allele up front;
+the genotypes are identical). The model, its
 parameters and their sources are in
 [../architecture/ukb_like_cohort.md](../architecture/ukb_like_cohort.md#founders-realistic-founders-version-4).
 

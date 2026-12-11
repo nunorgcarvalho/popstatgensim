@@ -400,7 +400,17 @@ unlinked one.
   `"on_demand"` a new generation is not composed when added: a request composes the individuals
   it asks for and their ancestors, oldest first, freeing each ancestor generation once used, and
   keeps the asked mosaics; `auto` composes a generation when added only if the one before it was
-  read in bulk (`compose="eager"`: always). Results are identical in all modes. Decoding is a numba kernel that, per block of
+  read in bulk (`compose="eager"`: always). Results are identical in all modes.
+  **Genomes on demand are the package default** (2026-12-11): `Population` draws frequency-model and
+  `Copying` founders lazily (`storage_options["lazy_founders"]`, default True; False draws every
+  founder allele up front) and the store composes with `compose="auto"`, so only the people and
+  alleles that are read cost time or memory. Genotypes are bit-identical to
+  `{"lazy_founders": False, "compose": "eager"}` (`tests/genome/test_genomes_on_demand_default.py`).
+  At UK-like scale on demand uses 3 to 4.5 times less peak memory and is faster (G-6,
+  `notes/genomes_on_demand_g6_validation.md` in thesisMgr); the dense store needs 49 GB for a 20k
+  cohort. Dense is for an unlinked map (`storage="auto"` picks it) or when asked for; it keeps only
+  the latest generations, and a cohort sampled from an older one is refused at sampling with a
+  message suggesting the mosaic store or `keep_genotypes="all"`. Decoding is a numba kernel that, per block of
   sites, gathers founder alleles segment by segment; memory is O(n × block), never O(n × M).
 - **`DenseStore`** keeps `(n, 2, M)` uint8 haplotypes per generation and applies the same records
   by segment copies (linked) or by strand bits (unlinked). `retain` actually frees old

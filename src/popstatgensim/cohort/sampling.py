@@ -41,6 +41,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..core.errors import MissingDataError
 from ..core.spec import Spec
 from .ascertainment import (Ascertainment, AscertainmentResult, AtRisk, Base, Draw, Match,
                             RelativesIn, Stage, ascertain)
@@ -325,6 +326,15 @@ def _sampled(pop, design, res: AscertainmentResult) -> SampledCohort:
     from .cohort import Cohort
 
     first = res.design.sample[0]
+    if getattr(pop, "storage", None) == "dense":
+        # fail now, not after the build when the genotypes are first read: a dense store keeps
+        # only its latest generations
+        gone = sorted(set(np.asarray(pop.individuals.generation)[res.members].tolist())
+                      - set(pop.genotypes_available()))
+        if gone and res.members.size:
+            raise MissingDataError(
+                f"the sampled cohort is drawn from generation(s) {gone}, whose genotypes the dense "
+                f"store did not keep ({pop._retention_text()})")
     cohort = Cohort(pop, res.members)
     cohort._ascertainment = res
     return SampledCohort(cohort=cohort, enriched=res.included_by != 0,
