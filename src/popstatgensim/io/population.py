@@ -405,7 +405,7 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             except ValueError:
                 continue
             if genome_resolution(store) == "site":
-                t = store._records[g]          # the kept strand bits (compact, same content)
+                t = store._full_record(g)      # the kept strand bits (compact, same content)
             g_state["records"].append(g)
             if isinstance(t, Transmission):
                 w.add("genome.npz", f"t{g}_start", t.start)

@@ -19,6 +19,7 @@ import copy
 import numpy as np
 
 from ..core.errors import SpecError
+from ..genome.transmission import KeyedTransmission
 from ..mating.context import MatingResult
 from ..mating.model import Mating
 from ..population.structure import Structure
@@ -112,7 +113,9 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
     for g in range(1, old.n_generations):
         rows = ind0.generation_slice(g)
         try:
-            t = old.genome.transmission(g)
+            t = getattr(old.genome, "_records", [None] * (g + 1))[g]
+            if not isinstance(t, KeyedTransmission):   # keyed: the same records, undrawn
+                t = old.genome.transmission(g)
         except ValueError as e:
             raise SpecError(f"redraw_founders: {e}; build the population with "
                             "keep_genotypes='all' to keep every transmission record") from None

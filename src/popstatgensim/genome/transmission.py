@@ -10,9 +10,11 @@ from ._lazy import kernels as _k
 from .map import GenomeMap
 
 __all__ = [
+    "KeyedTransmission",
     "Transmission",
     "UnlinkedTransmission",
     "draw_transmission",
+    "draw_keyed_transmission",
     "draw_unlinked_transmission",
 ]
 
@@ -411,6 +413,170 @@ def draw_transmission(map: GenomeMap, n_gametes: int, rng: np.random.Generator,
     else:
         switches = np.zeros(0, dtype=np.uint32)
     return Transmission(start, offsets, switches)
+
+
+def _keyed_cap(expected: float) -> int:
+    """Uniforms buffered per gamete in a keyed draw (a gamete with more is redrawn alone; not
+    part of the random-number order)."""
+    return int(expected + 6.0 * np.sqrt(expected) + 8)
+
+
+def _draw_keyed(map: GenomeMap, key: np.ndarray, gametes: np.ndarray, sink) -> np.ndarray:
+    """`_draw` for keyed records: gamete ``q`` of ``gametes`` (local gamete ids of a
+    generation, ``2*child + parent``) drawn from its own generator (`kernels.keyed_crossovers`),
+    handed to ``sink`` in the same chunks and blocks. Returns ``start``."""
+    n = gametes.shape[0]
+    child = np.ascontiguousarray(gametes >> 1, dtype=np.int64)
+    parent = np.ascontiguousarray(gametes & 1, dtype=np.int64)
+    lam = map.chrom_cm / 100.0
+    if map.sex_specific:
+        lengths = np.ascontiguousarray(np.stack([map.chrom_cm_female, map.chrom_cm_male]) / 100.0)
+        sex = parent.astype(np.int8)                 # the maternal gamete's parent is female
+        proportional = map._sex_axis(0) is None
+    else:
+        lengths = np.ascontiguousarray(lam[None, :])
+        sex = np.zeros(n, dtype=np.int8)
+        proportional = True
+    nu = 0.0 if map.interference_nu is None else float(map.interference_nu)
+    k0, k1 = np.uint64(key[0]), np.uint64(key[1])
+    n_c = map.n_chrom
+    start = np.empty(n, dtype=np.uint8)
+    sink.start = start
+    expected = float(lengths.sum(axis=1).max())
+    cap = _keyed_cap(expected)
+    chunk = max(1, min(DRAW_CHUNK, 2**25 // cap))    # bounds the uniform buffer (256 MB)
+    for g0 in range(0, n, chunk):
+        g1 = min(n, g0 + chunk)
+        counts = np.empty((g1 - g0, n_c), dtype=np.int64)
+        bnd = np.empty((g1 - g0, n_c - 1), dtype=np.uint8)
+        ubuf = np.empty((g1 - g0, cap), dtype=np.float64)
+        per = np.empty(g1 - g0, dtype=np.int64)
+        _k.keyed_crossovers(k0, k1, child[g0:g1], parent[g0:g1], lengths, sex[g0:g1], nu,
+                            counts, start[g0:g1], bnd, ubuf, per)
+        u_off = np.zeros(g1 - g0 + 1, dtype=np.int64)
+        np.cumsum(per, out=u_off[1:])
+        u_all = np.empty(int(u_off[-1]), dtype=np.float64)
+        _k.keyed_gather(ubuf, per, u_off, u_all)
+        del ubuf
+        for i in np.flatnonzero(per > cap):          # rare: more crossovers than the buffer
+            row = np.empty((1, int(per[i])), dtype=np.float64)
+            _k.keyed_crossovers(k0, k1, child[g0 + i:g0 + i + 1], parent[g0 + i:g0 + i + 1],
+                                lengths, sex[g0 + i:g0 + i + 1], nu, counts[i:i + 1].copy(),
+                                np.empty(1, np.uint8), bnd[i:i + 1].copy(), row,
+                                np.empty(1, np.int64))
+            u_all[u_off[i]:u_off[i + 1]] = row[0]
+        sink.chunk(g0, g1, counts, per)
+        for a, b, cum in _uniform_blocks(per, UNIFORM_BLOCK):
+            u = u_all[cum[a]:cum[b]]
+            if not proportional:
+                u = _to_average_axis(map, u, counts[a:b], sex[g0 + a:g0 + b])
+            sink.uniforms(a, b, u, cum[a:b] - cum[a])
+        sink.boundaries(bnd)
+    return start
+
+
+def draw_keyed_transmission(map: GenomeMap, key, gametes, site: bool = False
+                            ) -> Transmission | UnlinkedTransmission:
+    """The records of local gametes ``gametes`` of a generation whose meioses are keyed.
+
+    Gamete ``q = 2*child + parent`` (``parent`` 0 maternal, 1 paternal) is drawn from numpy's
+    Philox4x64-10 with key ``key`` (two uint64 words, the generation's) and counter
+    ``(0, 0, child, parent)``, so its record is a function of the key and ``q`` alone: any set
+    of gametes, in any order and any batch, gives each gamete the same record. The law is that
+    of `draw_transmission` (Haldane, or the gamma-renewal model on a map with
+    ``interference_nu``; each meiosis on its parent's map on a sex-specific map, the parent's
+    sex being its slot), with different numbers. Per gamete: a uniform for ``start``, then
+    per chromosome a Poisson count by inversion and the uniform positions (or the draws of the
+    gamma model in the order of `kernels.gamma_crossovers`), then the boundary bits.
+
+    Returns a `Transmission` (rows in the order of ``gametes``), or with ``site`` the strand
+    bits at the sites (what `draw_site_strands` gives).
+    """
+    n = _check_draw(map, np.asarray(gametes).shape[0])
+    gam = np.ascontiguousarray(np.asarray(gametes, dtype=np.int64).reshape(-1))
+    if gam.size and gam.min() < 0:
+        raise ValueError("gametes must be non-negative local gamete ids")
+    key = np.asarray(key, dtype=np.uint64).reshape(-1)
+    if key.shape != (2,):
+        raise ValueError("key must hold two uint64 words")
+    if site:
+        sink = _StrandSink(map, n)
+        _draw_keyed(map, key, gam, sink)
+        return UnlinkedTransmission(sink.bits)
+    sink = _SwitchSink(map, n)
+    start = _draw_keyed(map, key, gam, sink)
+    offsets = np.zeros(n + 1, dtype=np.int64)
+    np.cumsum(sink.n_out, out=offsets[1:])
+    if len(sink.pieces) == 1:
+        switches = sink.pieces[0]
+    elif sink.pieces:
+        switches = np.concatenate(sink.pieces)
+    else:
+        switches = np.zeros(0, dtype=np.uint32)
+    return Transmission(start, offsets, switches)
+
+
+class KeyedTransmission:
+    """The records of a generation drawn on lookup (``MosaicStore(crossover_draw="keyed")``).
+
+    Holds the generation's key and, for identical twins, which gamete's key each gamete uses;
+    no crossovers. `take` draws the records of the gametes asked for with
+    `draw_keyed_transmission`, in the form the store keeps (``site``): the same records
+    whatever else is asked for, before or after.
+
+    Attributes
+    ----------
+    map : GenomeMap
+    key : (2,) uint64
+    n_gametes : int
+    source : (n_gametes,) int64 or None
+        Gamete ``q`` is drawn as gamete ``source[q]`` (None: as itself).
+    site : bool
+        Return strand bits at the sites (a site-resolution store) instead of switch lists.
+    """
+
+    def __init__(self, map: GenomeMap, key, n_gametes: int, source=None,
+                 site: bool = False) -> None:
+        self.map = map
+        key = np.asarray(key, dtype=np.uint64).reshape(-1).copy()
+        if key.shape != (2,):
+            raise ValueError("key must hold two uint64 words")
+        key.setflags(write=False)
+        self.key = key
+        self.n_gametes = int(n_gametes)
+        if source is not None:
+            source = np.asarray(source, dtype=np.int64).copy()
+            if source.shape != (self.n_gametes,):
+                raise ValueError("source must have one entry per gamete")
+            source.setflags(write=False)
+        self.source = source
+        self.site = bool(site)
+
+    def select(self, gametes) -> "KeyedTransmission":
+        """The keyed records of the given gametes, in that order, still undrawn (identical
+        twins take their co-twin's gametes this way)."""
+        rows = _as_rows(gametes, self.n_gametes)
+        src = rows if self.source is None else self.source[rows]
+        return KeyedTransmission(self.map, self.key, rows.shape[0], src, self.site)
+
+    def with_site(self, site: bool) -> "KeyedTransmission":
+        """The same keyed records, returned at site resolution or not."""
+        return KeyedTransmission(self.map, self.key, self.n_gametes, self.source, site)
+
+    def take(self, gametes) -> Transmission | UnlinkedTransmission:
+        """The records of the given gametes, in that order (drawn now)."""
+        rows = _as_rows(gametes, self.n_gametes)
+        if self.source is not None:
+            rows = self.source[rows]
+        return draw_keyed_transmission(self.map, self.key, rows, site=self.site)
+
+    def full(self) -> Transmission | UnlinkedTransmission:
+        """Every gamete's record (drawn now)."""
+        return self.take(np.arange(self.n_gametes, dtype=np.int64))
+
+    def __repr__(self) -> str:
+        return (f"KeyedTransmission(n_gametes={self.n_gametes}, key={self.key.tolist()}, "
+                f"site={self.site})")
 
 
 def draw_site_strands(map: GenomeMap, n_gametes: int, rng: np.random.Generator,

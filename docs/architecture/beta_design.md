@@ -286,9 +286,8 @@ uniforms go to the same placement kernels as Haldane's, so tick and site resolut
 switches and the record layout are unchanged. Random-number order: `start` for all gametes, then
 per chunk the gamma model's draws (per gamete, then chromosome: a uniform and a gamma for the
 first chiasma, then per chiasma a coin and a gamma) and the boundary bits. The draw consumes the
-generator it is given in that fixed order, so a future child-keyed mode (D-0096: each child's
-crossovers from a generator keyed by seed, child and parent) can call it with that child's own
-generator unchanged.
+generator it is given in that fixed order. The child-keyed mode (4.4.2) draws the same model
+per gamete with its own compiled generator.
 
 **Map function.** With interference the recombination fraction between two points d Morgans
 apart is (Mather's formula `r = (1 - p0(d))/2`, p0 the chance of no chiasma in the interval)
@@ -330,6 +329,42 @@ def draw_unlinked_transmission(n_sites: int, n_gametes: int, rng) -> UnlinkedTra
 
 Gamete `2*j` of a generation's record is the maternal gamete of offspring `j`, gamete `2*j+1` the
 paternal one.
+
+#### 4.4.2 Keyed crossovers (D-0096)
+
+`MosaicStore(crossover_draw="keyed")` (through `Population`: `storage_options={"crossover_draw":
+"keyed"}`) is an opt-in store mode in which a gamete's crossovers are a function of the seed, the
+child and the parent alone, so they are drawn only when that child's genome, or a descendant's,
+is asked for. The default, `"stream"`, is unchanged and bit-identical to before.
+
+- **The key.** `add_generation` draws two 64-bit words from the generation's meiosis stream
+  (`streams.get("meiosis", g)`, so a function of the seed and the generation) and stores them in
+  a `KeyedTransmission` in place of the records; no crossovers are drawn or kept.
+- **The generator.** Gamete `q = 2 j + p` (offspring `j` of the generation, `p` 0 maternal, 1
+  paternal) is drawn from numpy's Philox4x64-10 with that key and counter `(0, 0, j, p)`. The
+  kernel reimplements Philox in Numba bit for bit (tested against `numpy.random.Philox.random_raw`),
+  so each gamete's uniforms are those of `Generator(Philox(key, counter)).random()`; the uniforms
+  start each meiosis from a fresh state, so any set of gametes, in any order or batch, gives each
+  the same record. Identical twins take their co-twin's gamete ids.
+- **The law.** Per gamete: a uniform for `start`; per chromosome, on a map without interference
+  a Poisson count with mean the chromosome's length in Morgans (by inversion of one uniform) and
+  that many uniform positions, with interference the gamma-renewal model of 4.4.1 in the same
+  draw order (gamma variates by Marsaglia and Tsang, normals by the polar method), each on the
+  parent's map on a sex-specific map; then one 64-bit word per 64 chromosome-boundary bits. The
+  counts and uniforms go to the same placement kernels as the stream draw, so ticks, site
+  resolution, boundary switches and the record layout are those of 4.4. Same law, other
+  numbers: a seed gives other genomes than in stream mode (decision U6).
+- **On lookup.** Composition reads records through `_meiosis_records`, which draws the requested
+  gametes; `meioses`, `crossovers` and `transmission` draw what they return. Nothing drawn is
+  cached; kept mosaics (4.6) make repeated reads free.
+- **Fallback.** When a whole generation's records are needed in `add_generation` (eager
+  composition, the `"auto"` rule after a bulk read, or tracked sites, i.e. a trait engine
+  evaluating everyone each generation, the case where genotypes can feed back into mating),
+  they are drawn there in full, with the same records, and dropped after use. Results are
+  unchanged; the mode then saves nothing. The store warns once (`store.KeyedFullDraw`) and lists
+  such generations in `keyed_full_draws`.
+- **Elsewhere.** `redraw_founders` passes the keyed records on undrawn; `save` writes the drawn
+  records, so a loaded population is a stream-mode store with the same genomes.
 
 ### 4.5 Mosaics (`genome/mosaic.py`)
 
