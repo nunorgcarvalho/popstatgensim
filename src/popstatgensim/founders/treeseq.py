@@ -59,9 +59,21 @@ def site_counts(ts, samples: np.ndarray) -> np.ndarray:
     the derived allele is ``"1"`` (a mutation back to ``"0"`` restores the ancestral state)."""
     if ts.num_sites == 0:
         return np.zeros(0, dtype=np.int64)
-    c = ts.sample_count_stat([np.asarray(samples, dtype=np.int32)], lambda x: x, 1,
-                             windows="sites", mode="site", polarised=True,
-                             span_normalise=False, strict=False)
+    samples = np.asarray(samples, dtype=np.int32)
+    # tskit's sample_count_stat builds this weight matrix with a Python membership test per
+    # sample (quadratic in the samples: 13 s of chr22's 15 s at 200,000 haplotypes, 88 s at 600,000);
+    # the same weights, its same checks, built vectorized, then the same general_stat call
+    all_samples = ts.samples()
+    if samples.shape[0] == 0:
+        raise ValueError("Elements of sample_sets cannot be empty.")
+    if np.unique(samples).shape[0] != samples.shape[0]:
+        raise ValueError("Elements of sample_sets must be lists without repeated elements.")
+    member = np.isin(all_samples, samples)
+    if int(member.sum()) != samples.shape[0]:
+        raise ValueError("Not all elements of sample_sets are samples.")
+    W = member.astype(np.float64)[:, None]
+    c = ts.general_stat(W, lambda x: x, 1, windows="sites", mode="site", polarised=True,
+                        span_normalise=False, strict=False)
     return np.rint(c[:, 0]).astype(np.int64)
 
 
