@@ -78,6 +78,31 @@ above large subtrees, so they cost tskit more per site than the mostly rare sequ
 2e-9 s per site per haplotype for those). Seeking between sparse sites is cheap: one `Variant`
 per chromosome already advances in site order.
 
+**Efficiency pass, round 2** (bit-identical; same-node A/B on one E5-2683 v4 core, ukb_like@5
+with `founders: coalescent` on chr21 and chr22, array rule, 18,001 sites, both genealogies
+cached; genotype digests identical in every run):
+
+| run | 10,000 founders: build / first pass / total (s) | 100,000 founders: build / first pass / total (s) |
+|---|---|---|
+| integration d81021b | 11.9 / 5.9 / 21.9 | 44.8 / 37.9 / 88.6 |
+| site counts vectorized, one variant lookup per run | 9.9 / 4.4 / 19.0 | 23.1 / 36.1 / 64.6 |
+| plus tile store, first job (8 worker processes) | 17.7 / 0.5 / 21.5 | 43.3 / 2.2 / 51.5 |
+| plus tile store, a later job (file reused) | 10.0 / 0.2 / 15.8 | 22.9 / 0.4 / 28.1 |
+
+The site counts (`site_counts`) went through tskit's `sample_count_stat`, whose weight matrix
+is built with a Python membership test per sample, quadratic in the samples: on chr22, 13.2 s
+at 100,000 founders and 87.6 s at 300,000; now 2.2 s and 4.5 s. Over 22 chromosomes that is
+about 4 minutes of every build at 100,000 founders and about 30 minutes at 300,000.
+
+The tile store (`founder_tiles`, opt-in) writes the decoded tiles to a file once per
+realization and site selection; a second pass in the same run was already free here, because
+the 18 tiles (429 MB) fit the 1 GiB tile cache, but the whole array does not (about 18 GB at
+100,000 founders). Each worker process starts in about 5 to 8 s (imports, loading its
+chromosomes), so on two chromosomes 8 workers decode 1.8 times as fast as one core; over the
+whole genome, with about 4 s of loading per chromosome at 100,000 founders, 8 workers should
+bring a 36-minute decode pass to about 5 to 6 minutes (projected, not measured), and every
+later pass or job reads the file instead.
+
 ## Scaling to 300,000 founders
 
 Per chromosome, chr22 measured at 300,000 founders (table above): simulate 2,944 s, tree
@@ -109,8 +134,9 @@ Reading:
 - The packed array genotypes at 300,000 founders (about 54 GB) do not fit the default 1 GiB
   founder cache. Lazy founders decode tiles on demand, and a full pass costs about 1.7 h of
   decode: 74.8 s for chr22's 8,745 array sites, scaled to about 716,000 sites. That was about
-  3.4 h before the efficiency pass. Workloads that read every founder site several times should
-  materialize once or raise `founder_cache_bytes`.
+  3.4 h before the efficiency pass. Workloads that read every founder site several times, or
+  several jobs on one realization, should use the tile store (`founder_tiles`: one decode, in
+  parallel worker processes, into about 54 GB of disk) or raise `founder_cache_bytes`.
 
 ## Whole population at 10,000 founders
 
