@@ -67,8 +67,10 @@ __all__ = ["BEHAVIOR", "complete", "complete_population", "derive_seed", "seed_d
 
 #: Behavior version per node kind: bump a kind's number by hand when the same complete spec
 #: would produce different output (a changed random stream, a fixed bug in a kernel).
-BEHAVIOR: dict[str, int] = {"population": 2, "traits": 1, "cohort": 1, "records": 1,
-                            "measure": 2, "estimate": 1, "export": 1}
+#: records 2, estimate 2 (2026-12-11): imputed-RDR records changed with D-0115 and falconer's
+#: theta_perp fixes; simmgr node ids do not include RecordStore's RECORD_BEHAVIOR token.
+BEHAVIOR: dict[str, int] = {"population": 2, "traits": 1, "cohort": 1, "records": 2,
+                            "measure": 2, "estimate": 2, "export": 1}
 
 _SEED_BITS = 53
 
