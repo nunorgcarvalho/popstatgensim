@@ -592,7 +592,9 @@ def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
     if not lazy_eligible(spec, rng):
         return None
     if isinstance(spec, Copying):
-        return spec.generate(map, rng, lazy=True)
+        f = spec.generate(map, rng, lazy=True)
+        f.haplotypes.bulk_bytes = int(bulk_bytes)
+        return f
     r_layout, r_freq, r_alleles = rng.spawn(3)
     layout = spec._layout(r_layout)
     if layout.n_admixed and 2 * layout.n_admixed * map.n_sites * 5 > max_admixed_bytes:

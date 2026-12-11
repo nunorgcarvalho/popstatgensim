@@ -278,6 +278,132 @@ def compose_fill(p_off, p_left, p_founder, pog, start, t_off, sw, out_off, out_l
 
 
 # ---------------------------------------------------------------------------------------------
+# Tracing back (MosaicStore: the mosaics of a few individuals of a deep pedigree)
+#
+# A haplotype being traced is a list of pieces tiling the genome, each held by an ancestral
+# haplotype (``holder >= 0``, a global haplotype id ``2 * individual + strand``) or resolved to a
+# founder haplotype ``f`` (``holder = -(f + 1)``). One step takes every piece held in one
+# generation to the parents' strands the holder's gamete copied there, or, when the holder's
+# mosaic is at hand, to the founders of that mosaic. Adjacent pieces with the same holder are
+# merged as they are written, so once every piece is resolved the pieces are the haplotype's
+# minimal mosaic: what composing forward gives.
+# ---------------------------------------------------------------------------------------------
+
+@njit(cache=True)
+def trace_mark(holder, h0, h1, mark):
+    """``mark[h - h0] = 1`` for every pending holder ``h`` in ``[h0, h1)``."""
+    for i in range(holder.shape[0]):
+        h = holder[i]
+        if h >= h0 and h < h1:
+            mark[h - h0] = 1
+
+
+@njit(cache=True)
+def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder,
+               qmap, start, t_off, sw, ppar, out_lo, out_holder, w0, write):
+    n = 0
+    last = np.int64(0)
+    for i in range(p0, p1):
+        a = np.int64(lo[i])
+        b = np.int64(lo[i + 1]) if i + 1 < p1 else _BIG
+        h = holder[i]
+        if h < 0 or h < h0 or h >= h1:
+            # not held in this generation: copied as it is
+            if n == 0 or h != last:
+                if write:
+                    out_lo[w0 + n] = a
+                    out_holder[w0 + n] = h
+                n += 1
+                last = h
+            continue
+        lh = h - h0
+        if founders:
+            v = -(h + 1)
+            if n == 0 or v != last:
+                if write:
+                    out_lo[w0 + n] = a
+                    out_holder[w0 + n] = v
+                n += 1
+                last = v
+            continue
+        rr = amap[lh >> 1] if amap.shape[0] else np.int64(-1)
+        if rr >= 0:
+            # the holder's mosaic is at hand: its founders on [a, b)
+            row = 2 * rr + (lh & 1)
+            s = _upper_bound(r_left, r_off[row], r_off[row + 1], a) - 1
+            v = -(np.int64(r_founder[s]) + 1)
+            if n == 0 or v != last:
+                if write:
+                    out_lo[w0 + n] = a
+                    out_holder[w0 + n] = v
+                n += 1
+                last = v
+            s += 1
+            e = r_off[row + 1]
+            while s < e and np.int64(r_left[s]) < b:
+                v = -(np.int64(r_founder[s]) + 1)
+                if v != last:
+                    if write:
+                        out_lo[w0 + n] = r_left[s]
+                        out_holder[w0 + n] = v
+                    n += 1
+                    last = v
+                s += 1
+            continue
+        # the strands of the parent that the holder's gamete copied on [a, b)
+        q = qmap[lh]
+        base = 2 * ppar[q]
+        k0, k1 = t_off[q], t_off[q + 1]
+        j = _upper_bound(sw, k0, k1, a)
+        strand = (np.int64(start[q]) + (j - k0)) & 1
+        v = base + strand
+        if n == 0 or v != last:
+            if write:
+                out_lo[w0 + n] = a
+                out_holder[w0 + n] = v
+            n += 1
+            last = v
+        while j < k1 and np.int64(sw[j]) < b:
+            strand ^= 1
+            v = base + strand
+            if v != last:
+                if write:
+                    out_lo[w0 + n] = sw[j]
+                    out_holder[w0 + n] = v
+                n += 1
+                last = v
+            j += 1
+    return n
+
+
+@njit(cache=True, parallel=True)
+def trace_count(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, qmap,
+                start, t_off, sw, ppar, counts):
+    """Pass 1 of a trace step: the number of pieces of every traced haplotype after it."""
+    d_lo = np.empty(0, dtype=np.uint32)
+    d_h = np.empty(0, dtype=np.int64)
+    for k in prange(p_off.shape[0] - 1):
+        counts[k] = _trace_row(p_off[k], p_off[k + 1], lo, holder, h0, h1, founders, amap,
+                               r_off, r_left, r_founder, qmap, start, t_off, sw, ppar,
+                               d_lo, d_h, 0, False)
+
+
+@njit(cache=True, parallel=True)
+def trace_fill(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, qmap,
+               start, t_off, sw, ppar, out_off, out_lo, out_holder):
+    """Pass 2 of a trace step: write the pieces at the offsets from pass 1.
+
+    Pieces held by haplotypes ``[h0, h1)`` (generation ``g``) move: with ``founders`` (``g`` is
+    0) to founder ``h``; when ``amap[local individual] >= 0`` to the founders of that row of the
+    mosaic ``(r_off, r_left, r_founder)``; else to the parent's strands, from the record row
+    ``qmap[local haplotype]`` (``start``, ``t_off``, ``sw``) and its parent ``ppar``.
+    """
+    for k in prange(p_off.shape[0] - 1):
+        _trace_row(p_off[k], p_off[k + 1], lo, holder, h0, h1, founders, amap, r_off, r_left,
+                   r_founder, qmap, start, t_off, sw, ppar, out_lo, out_holder, out_off[k], True)
+
+
+# ---------------------------------------------------------------------------------------------
 # Mutated sites (flips) carried through meiosis
 # ---------------------------------------------------------------------------------------------
 
@@ -715,7 +841,7 @@ def _philox_round(x0, x1, x2, x3, k0, k1):
     return hi1 ^ x1 ^ k0, lo1, hi0 ^ x3 ^ k1, lo0
 
 
-@njit(cache=True)
+@njit(cache=True, inline="always")
 def _philox_block(st):
     """Advance the counter and refill the buffer: ``st`` is a (11,) uint64 state
     ``[ctr0..3, key0, key1, buf0..3, pos]`` (numpy's Philox4x64-10: the counter is incremented
@@ -802,7 +928,7 @@ def philox_raw(k0, k1, child, parent, n):
     return out
 
 
-@njit(cache=True)
+@njit(cache=True, inline="always")
 def _keyed_normal(st, fs):
     """A standard normal (Marsaglia's polar method: one of each accepted pair returned, the
     other kept in ``fs`` for the next call)."""
@@ -821,7 +947,7 @@ def _keyed_normal(st, fs):
     return x * f
 
 
-@njit(cache=True)
+@njit(cache=True, inline="always")
 def _keyed_gamma(st, fs, shape, scale):
     """A gamma(``shape``, ``scale``) variate (Marsaglia and Tsang 2000; for shape < 1 a
     gamma(shape + 1) times ``U ** (1 / shape)``)."""

@@ -919,6 +919,12 @@ class MosaicStore(GenomeStore):
     positions. A record given to `add_generation` is reduced to its strands at the sites.
     """
 
+    #: Requests for individuals whose ancestors are not at hand are traced back from each
+    #: haplotype (`_trace_back`) instead of composing every ancestor forward, when the store
+    #: allows it (tick resolution, no mutations; see `_can_trace`). Same mosaics; False
+    #: composes forward always (for comparison).
+    trace_back = True
+
     def __init__(self, map: GenomeMap, founders: FounderHaplotypes, mosaic_cache: int = 3,
                  founder_block_bytes: int = 2**28, resolution: str = "auto",
                  site_cache: bool = True, compose: str = "auto",
@@ -1197,6 +1203,13 @@ class MosaicStore(GenomeStore):
                 need[g] = miss
         if not need:
             return self._gather(ids, {})
+        if self.trace_back and self._can_trace(targets):
+            rep = self._trace_back(ids)
+            for g, target in targets.items():
+                sel = ids[gens == g]
+                rows = _hap_rows(np.searchsorted(ids, sel)).reshape(-1)
+                self._keep(g, target, {g: (sel, rep.take(rows))})
+            return rep
         asked = {int(g) for g in np.unique(gens)}
         # walk back: every needed individual needs its parents, down to those at hand
         last_use: dict[int, int] = {}
@@ -1229,6 +1242,77 @@ class MosaicStore(GenomeStore):
                 if gp in targets or gp not in asked:   # asked rows not kept are still needed
                     del built[gp]
         return self._gather(ids, built)
+
+    def _can_trace(self, targets: dict) -> bool:
+        """Whether a request can be traced back (`_trace_back`): tick resolution, no mutated
+        sites, and no generation to be composed and cached in full."""
+        return (not self._site and not self.has_mutations
+                and all(t is not None for t in targets.values()))
+
+    def _trace_back(self, ids: np.ndarray) -> Mosaic:
+        """Mosaics of sorted unique ``ids`` (rows ``2r, 2r+1``), traced back from each
+        haplotype through the crossovers of its ancestors (`kernels.trace_fill`).
+
+        Composing forward builds the mosaics of every ancestor of ``ids``, which for a deep
+        pedigree is whole generations; tracing back follows only the pieces of genome that
+        ``ids`` inherit, one generation at a time, oldest last, and stops at founders and at
+        mosaics at hand (cached generations, kept individuals). Memory scales with the result.
+        Same mosaics (both are the minimal mosaic of each haplotype).
+        """
+        n = ids.shape[0]
+        p_off = np.arange(2 * n + 1, dtype=np.int64)
+        lo = np.zeros(2 * n, dtype=np.uint32)
+        holder = _hap_rows(ids).reshape(-1)
+        e_i64, e_u32, e_i32 = (np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.uint32),
+                               np.zeros(0, dtype=np.int32))
+        e_u8 = np.zeros(0, dtype=np.uint8)
+        top = int(np.searchsorted(self._starts, ids[-1], side="right") - 1)
+        for g in range(top, -1, -1):
+            s0 = int(self._starts[g])
+            size = self._generation_size(g)
+            h0, h1 = 2 * s0, 2 * (s0 + size)
+            founders = g == 0
+            amap, r_off, r_left, r_founder = e_i64, e_i64, e_u32, e_i32
+            qmap, start, t_off, sw, ppar = e_i64, e_u8, e_i64, e_u32, e_i64
+            if not founders:
+                mark = np.zeros(h1 - h0, dtype=np.uint8)
+                _k.trace_mark(holder, h0, h1, mark)
+                lh = np.flatnonzero(mark)
+                if lh.shape[0] == 0:
+                    continue
+                rep = None
+                if self._available(g):
+                    rep = self._generation_mosaic(g)
+                    amap = np.arange(size, dtype=np.int64)
+                else:
+                    kept = self._kept.get(g)
+                    if kept is not None:
+                        rep = kept[1]
+                        amap = np.full(size, -1, dtype=np.int64)
+                        amap[kept[0] - s0] = np.arange(kept[0].shape[0], dtype=np.int64)
+                        lh = lh[amap[lh >> 1] < 0]
+                if rep is not None:
+                    r_off, r_left, r_founder = rep.offsets, rep.left, rep.founder
+                if lh.shape[0]:
+                    t = self._meiosis_records(g, lh)
+                    par = self._meiosis_parents(g, lh >> 1)
+                    ppar = np.ascontiguousarray(par[2 * np.arange(lh.shape[0]) + (lh & 1)])
+                    qmap = np.full(h1 - h0, -1, dtype=np.int64)
+                    qmap[lh] = np.arange(lh.shape[0], dtype=np.int64)
+                    start, t_off, sw = t.start, t.offsets, t.switches
+                del mark
+            counts = np.empty(2 * n, dtype=np.int64)
+            args = (p_off, lo, holder, np.int64(h0), np.int64(h1), founders, amap, r_off,
+                    r_left, r_founder, qmap, start, t_off, sw, ppar)
+            _k.trace_count(*args, counts)
+            off = np.zeros(2 * n + 1, dtype=np.int64)
+            np.cumsum(counts, out=off[1:])
+            n_lo = np.empty(int(off[-1]), dtype=np.uint32)
+            n_holder = np.empty(int(off[-1]), dtype=np.int64)
+            _k.trace_fill(*args, off, n_lo, n_holder)
+            p_off, lo, holder = off, n_lo, n_holder
+            del args
+        return Mosaic(p_off, lo, (-(holder + 1)).astype(np.int32))
 
     def _parents_of(self, pog: np.ndarray, built: dict):
         """``(parents, pidx)`` for `_compose` from parent-of-gamete global ids: read in place
