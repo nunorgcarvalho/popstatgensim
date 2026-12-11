@@ -286,6 +286,9 @@ class Population:
         genotypes are bit-identical to ``False``, which draws every founder allele up front).
         ``compose`` (default ``"auto"``) is the store's own option: when a new generation's
         mosaics are composed.
+        ``founder_cache_bytes`` (default 1 GiB; 0 off) bounds the packed founder matrix that
+        on-demand founders keep once reads have drawn about half of it (a run that reads every
+        generation at every site), so it is drawn once and not on each read.
     keep_genotypes : None, int or "all"
         Generations whose genotypes are kept (see the module docstring): None the store's
         default (mosaic: all; dense: the latest 2), an int the latest that many, ``"all"``
@@ -466,9 +469,10 @@ class Population:
                     else self.streams.get("founders", founder_draw))
 
         if self.storage_options.get("lazy_founders", True) and self.storage == "mosaic":
-            from ..founders.lazy import lazy_founders
+            from ..founders.lazy import BULK_BYTES, lazy_founders
 
-            f = lazy_founders(self.founder_spec, genome, rng())
+            f = lazy_founders(self.founder_spec, genome, rng(),
+                                bulk_bytes=int(self.storage_options.get("founder_cache_bytes", BULK_BYTES)))
             if f is not None:
                 return f
         return self.founder_spec.generate(genome, rng())
@@ -492,6 +496,7 @@ class Population:
         """Store options for ``keep_genotypes`` merged into ``storage_options``."""
         opts = dict(self.storage_options)
         opts.pop("lazy_founders", None)
+        opts.pop("founder_cache_bytes", None)
         if keep is None:
             return opts
         if not (keep == "all" or (isinstance(keep, (int, np.integer)) and not isinstance(keep, bool)

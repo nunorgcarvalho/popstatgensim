@@ -17,7 +17,13 @@ Reads come in two shapes, chosen per request:
   used block evicted first), so reading the same people again draws nothing;
 - **dense rows** (a run of consecutive haplotypes, or all of them): the rows' uniforms are
   consecutive in each block's stream, so they are drawn in one sweep from one jump
-  (`_draw_range`), and not cached.
+  (`_draw_range`), and not cached;
+- **bulk**: once the pieces drawn so far (sparse and dense reads together) reach
+  `BULK_TRIGGER` times the whole matrix (haplotypes x stream blocks) -- a run that reads
+  every generation at every site -- the whole matrix is drawn once, in sweeps, and kept packed
+  (``bulk_bytes`` bounds it; over the bound nothing is kept and reads stay on demand). Later
+  reads are served from it by `FounderHaplotypes`. A workload that reads little never reaches
+  the trigger and never holds more than the sparse path does.
 
 The founders' reference frequency ``p0`` is the model's root frequency (`Founders.freq`,
 user decisions D-0099 and D-0101), known from the layout pass, so nothing is counted at construction. The
@@ -51,6 +57,10 @@ __all__ = ["LazyFounderHaplotypes", "lazy_founders", "lazy_eligible"]
 #: (G-2 benchmarks) drawing was about a quarter of the decode once jumps went through tables,
 #: and the cache's bookkeeping cost more than a re-read saved.
 CACHE_BYTES = 0
+#: Default bound on the whole drawn founder matrix kept after bulk reads (packed bits).
+BULK_BYTES = 2**30
+#: Drawn pieces, as a multiple of the whole matrix, after which the matrix is kept (see above).
+BULK_TRIGGER = 0.5
 #: Bound on the unpacked temporary of one dense sweep (rows x sites, uint8).
 _SWEEP_BYTES = 2**27
 #: Default `LazyFounderHaplotypes.decode_width` (sites). UK Biobank-like cohort (21,194 people,
@@ -201,9 +211,13 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         The layout pass's result.
     cache_bytes : int
         Bound on the cache of drawn pieces (packed bits); 0 disables it.
+    bulk_bytes : int
+        Bound on the whole drawn matrix kept once reads have drawn `BULK_TRIGGER` times its
+        pieces (packed bits, ``n_haplotypes * ceil(n_sites / 8)``); 0 disables it.
     """
 
-    def __init__(self, stream: _pcg.FounderStream, cache_bytes: int = CACHE_BYTES) -> None:
+    def __init__(self, stream: _pcg.FounderStream, cache_bytes: int = CACHE_BYTES,
+                 bulk_bytes: int = BULK_BYTES) -> None:
         self._stream = stream
         self._n_haps = stream.n_haplotypes
         self._n_sites = stream.n_sites
@@ -218,6 +232,9 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         self.cache_bytes = int(cache_bytes)
         self._cache: OrderedDict[int, tuple[np.ndarray, np.ndarray]] = OrderedDict()
         self._cached = 0
+        self.bulk_bytes = int(bulk_bytes)
+        self._bulk: FounderHaplotypes | None = None   # the whole matrix, once kept
+        self._bulk_building = False
         self._counts: np.ndarray | None = None      # realized counts of the counted blocks
         self._counted: np.ndarray | None = None     # (n_blocks,) bool
         self._jump_tables = None
@@ -248,7 +265,8 @@ class LazyFounderHaplotypes(FounderHaplotypes):
     def nbytes(self) -> int:
         """Bytes held: block states, thresholds and the piece cache."""
         return int(self._states.nbytes + self._thr.nbytes + self._full.nbytes
-                   + self._row_thr.nbytes + self._cached)
+                   + self._row_thr.nbytes + self._cached
+                   + (self._bulk.nbytes if self._bulk is not None else 0))
 
     @property
     def cached_bytes(self) -> int:
@@ -256,9 +274,45 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         return int(self._cached)
 
     def clear_cache(self) -> None:
-        """Drop every cached piece."""
+        """Drop every cached piece and the kept matrix."""
         self._cache.clear()
         self._cached = 0
+        self._bulk = None
+
+    # -- bulk -------------------------------------------------------------------------------
+
+    @property
+    def bulk(self) -> bool:
+        """Whether the whole matrix is kept (after bulk reads)."""
+        return self._bulk is not None
+
+    def _maybe_bulk(self) -> bool:
+        """Keep the whole matrix when reads have drawn enough pieces and it fits the bound;
+        True if it is kept (so reads are served from it)."""
+        if self._bulk is not None:
+            return True
+        if self._bulk_building or not self.bulk_bytes:
+            return False
+        if self.pieces_drawn < BULK_TRIGGER * self._n_haps * self.n_blocks:
+            return False
+        if self._n_haps * ((self._n_sites + 7) // 8) > self.bulk_bytes:
+            self.bulk_bytes = 0                  # does not fit: stop asking
+            return False
+        self._bulk_building = True
+        try:
+            k, m = self._n_haps, self._n_sites
+            bits = np.empty((k, (m + 7) // 8), dtype=np.uint8)
+            step = max(1, _SWEEP_BYTES // max(m, 1))
+            blocks = np.arange(self.n_blocks, dtype=np.int64)
+            for r0 in range(0, k, step):
+                r1 = min(k, r0 + step)
+                bits[r0:r1] = np.packbits(self._read(np.arange(r0, r1), blocks), axis=1)
+            self._bulk = FounderHaplotypes.from_packed(bits, m, copy=False)
+        finally:
+            self._bulk_building = False
+        self._cache.clear()
+        self._cached = 0
+        return True
 
     # -- drawing ----------------------------------------------------------------------------
 
@@ -401,6 +455,8 @@ class LazyFounderHaplotypes(FounderHaplotypes):
         start, stop = int(start), int(stop)
         if not 0 <= start <= stop <= self._n_sites:
             raise IndexError(f"block [{start}, {stop}) out of range [0, {self._n_sites}]")
+        if self._maybe_bulk():
+            return self._bulk.block(start, stop, rows)
         if rows is not None:
             rows = _as_index(rows, self._n_haps, "rows")
         k = self._n_haps if rows is None else rows.shape[0]
@@ -416,6 +472,8 @@ class LazyFounderHaplotypes(FounderHaplotypes):
 
     def take(self, sites, rows=None) -> np.ndarray:
         """Alleles at the given sites as (K, len(sites)) uint8 (rows ``rows`` if given)."""
+        if self._maybe_bulk():
+            return self._bulk.take(sites, rows)
         sites = _as_index(sites, self._n_sites, "sites")
         if rows is not None:
             rows = _as_index(rows, self._n_haps, "rows")
@@ -517,6 +575,7 @@ def lazy_eligible(spec, rng: np.random.Generator | None = None) -> bool:
 
 def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
                   packed: bool | None = None, cache_bytes: int = CACHE_BYTES,
+                  bulk_bytes: int = BULK_BYTES,
                   max_admixed_bytes: int = MAX_ADMIXED_BYTES):
     """Founders of ``spec`` on ``map`` with alleles drawn on demand, or None if not eligible.
 
@@ -539,5 +598,6 @@ def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
     if layout.n_admixed and 2 * layout.n_admixed * map.n_sites * 5 > max_admixed_bytes:
         return spec._generate_from(map, layout, r_freq, r_alleles, packed)
     stream = _pcg._stream_from(spec, map.n_sites, layout, r_freq, r_alleles)
-    return layout.founders(LazyFounderHaplotypes(stream, cache_bytes=cache_bytes),
+    return layout.founders(LazyFounderHaplotypes(stream, cache_bytes=cache_bytes,
+                                                    bulk_bytes=bulk_bytes),
                            stream.root_freq)
