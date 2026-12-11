@@ -322,13 +322,20 @@ Falconer's "20 / 35 / 60%" are exact independent draws per generation, as `gener
 
 | reference | family (module `profiles/families/ukb_like.py` unless noted) | what |
 |---|---|---|
-| `population:uk_1900_1970@1..4` | `uk_1900_1970` | mating, birth years, generations; `@3` adds twins, the 1975 density map (`density: gb_1975_20km`, a dataset), dispersal, family moves and the later move; `@4` adds realistic founders |
+| `population:uk_1900_1970@1..5` | `uk_1900_1970` | mating, birth years, generations; `@3` adds twins, the 1975 density map (`density: gb_1975_20km`, a dataset), dispersal, family moves and the later move; `@4` adds realistic founders; `@5` adds crossover interference (`interference_nu: 4`) |
 | `ascertainment:ukb_like@1`, `@2` | `window` (section 10) | birth window, fraction, referral of first-degree relatives and mates (a `SamplingDesign`); `@2` adds birth-year deciles |
-| `ascertainment:ukb_like@3`, `@4` | `ukb_centers` | reach of the 22 assessment centers at `residence`, participation by center, birth year and sex, referral |
-| `simulation:ukb_like@1..4` | (pairs) | the pairs, with the yields 0.040, 0.0365, 0.0272 and 0.0272 |
+| `ascertainment:ukb_like@3`, `@4`, `@5` | `ukb_centers` | reach of the 22 assessment centers at `residence`, participation by center, birth year and sex, referral |
+| `simulation:ukb_like@1..5` | (pairs) | the pairs, with the yields 0.040, 0.0365, 0.0272, 0.0272 and 0.0272 |
 | `targets:ukb_family_counts@1`, `ukb_geo@1`, `ukb_facts@1` | statistics `cohort_stats`, `geography_stats`, `population_stats`, `cohort_composition` (`cohort/calibration.py`) | UK Biobank's aggregates |
 
-Versions 1 to 4 are released; the registry's defaults are version 4 (since 2026-12-11).
+Versions 1 to 5 are released; the registry's defaults are version 5 (since 2026-12-11; version 4
+before). **Version 5** (`population:uk_1900_1970@5`, `ascertainment:ukb_like@5`,
+`simulation:ukb_like@5`) is version 4 with crossover interference in meiosis (D-0145): the
+population family's field `interference_nu` (default None, Haldane's meiosis) is 4, and the
+family sets it on the genome slot's map (`GenomeMap.with_interference`; a genome slot that sets
+another value is refused). Meioses draw from their own random stream, so the genealogy,
+recruitment and fit are version 4's; only the genomes differ. Studies pinned to version 4 keep
+Haldane's meiosis. The population statement `genome.no_interference` is violated for version 5.
 **Version 4** (`population:uk_1900_1970@4`, `ascertainment:ukb_like@4`, `simulation:ukb_like@4`)
 is version 3 with realistic founders (`founders: realistic`, D-0134, D-0135). The family's field `founders` (default `independent`) is what
 changes, and version 3's genealogy, recruitment and fit carry over unchanged (the founders'
@@ -356,7 +363,7 @@ What holds in a profile is **computed** from its specification, never typed (des
 - **population**: the structural predicates of `checks.predicates` (`mating.is_random`,
   `mating.no_assortment`, `mating.no_selection`, `structure.panmictic`,
   `structure.no_migration_between_differing_demes`, `founders.independent_alleles`,
-  `genome.is_unlinked`), on the profile's complete spec at its fitted size (or 1,000 per
+  `genome.is_unlinked`, `genome.no_interference`), on the profile's complete spec at its fitted size (or 1,000 per
   generation) with default slots;
 - **ascertainment** (the design alone, on any population): `ascertainment.uniform`,
   `.relatedness`, `.ignorable_genotype`, `.no_selection_on_segregation`, `.no_structure.broad`,
