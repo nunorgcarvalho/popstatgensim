@@ -165,6 +165,13 @@ _MARK = {"holds": "holds", "by_construction": "holds (by construction)", "violat
          "not_applicable": "n/a"}
 
 
+def _mark(o) -> str:
+    """The verdict column: a value outcome (``ascertainment.relatedness``) shows its value."""
+    if getattr(o, "value", None) is not None:
+        return o.value.replace("_", " ")
+    return _MARK.get(o.verdict.value, o.verdict.value)
+
+
 def _why(o) -> str:
     if o.holds:
         return ""
@@ -185,7 +192,7 @@ def _why(o) -> str:
 def _table(outcomes: dict) -> list[str]:
     lines = ["| statement | verdict | why |", "|---|---|---|"]
     for name, o in outcomes.items():
-        lines.append(f"| `{name}` | {_MARK.get(o.verdict.value, o.verdict.value)} | "
+        lines.append(f"| `{name}` | {_mark(o)} | "
                      f"{_why(o).replace('|', '/')} |")
     return lines
 
@@ -269,7 +276,8 @@ def card(ref) -> str:
         lines += ["", "## Fit", ""] + (fit if fit else ["No fit record yet."])
     lines += ["", "## Statements", "",
               "Computed from the specification (names provisional, D-0120). `holds`: guaranteed "
-              "by construction; `violated`: not guaranteed."]
+              "by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows "
+              "its value against uniform sampling: at random, enriched or depleted."]
     if st["use"]:
         lines.append("Read with " + ", ".join(f"`{k}={v!r}`" for k, v in st["use"].items())
                      + " (free parameters without a default; the verdicts do not depend on "

@@ -38,7 +38,7 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -70,7 +70,7 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -102,7 +102,7 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -139,7 +139,7 @@ No fit record yet.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -176,7 +176,7 @@ No fit record yet.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -214,7 +214,7 @@ No fit record yet.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -247,25 +247,27 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Ascertainment (the design alone, on any population)
 
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | holds |  |
-| `ascertainment.independent` | holds |  |
+| `ascertainment.relatedness` | at random |  |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | holds |  |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `ascertainment:generations@1`
@@ -283,25 +285,27 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Ascertainment (the design alone, on any population)
 
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | violated | 3 stages draw at random (generation_3, generation_2, generation_1), so chances differ between the people each reaches `stages` |
-| `ascertainment.independent` | holds |  |
+| `ascertainment.relatedness` | at random |  |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | holds |  |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `ascertainment:sparse_all_ages@1`
@@ -319,25 +323,27 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Ascertainment (the design alone, on any population)
 
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | holds |  |
-| `ascertainment.independent` | holds |  |
+| `ascertainment.relatedness` | at random |  |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | holds |  |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `ascertainment:sparse_window@1`
@@ -355,25 +361,27 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Ascertainment (the design alone, on any population)
 
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | holds |  |
-| `ascertainment.independent` | holds |  |
+| `ascertainment.relatedness` | at random |  |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | holds |  |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `ascertainment:ukb_like@1`
@@ -396,25 +404,27 @@ No fit record yet.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Ascertainment (the design alone, on any population)
 
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | violated | referral on relatives: eligibility or inclusion depends on relatives or an analysis subset `stages[2].at_risk.relative_of`; 3 stages draw at random (base, relatives, mates), so chances differ between the people each reaches `stages` |
-| `ascertainment.independent` | violated | referral on relatives: a person's inclusion depends on their relatives' inclusion `stages[2].at_risk.relative_of` |
+| `ascertainment.relatedness` | enriched | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | violated | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `ascertainment:ukb_like@2`
@@ -437,25 +447,27 @@ No fit record yet.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Ascertainment (the design alone, on any population)
 
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | violated | referral on relatives: eligibility or inclusion depends on relatives or an analysis subset `stages[2].at_risk.relative_of`; 3 stages draw at random (base, relatives, mates), so chances differ between the people each reaches `stages`; term on birth year: the chance depends on it `stages[1].terms[0]` |
-| `ascertainment.independent` | violated | referral on relatives: a person's inclusion depends on their relatives' inclusion `stages[2].at_risk.relative_of` |
+| `ascertainment.relatedness` | enriched | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | violated | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `ascertainment:ukb_like@3`
@@ -479,25 +491,27 @@ No fit record yet.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Ascertainment (the design alone, on any population)
 
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | violated | referral on relatives: eligibility or inclusion depends on relatives or an analysis subset `stages[3].at_risk.relative_of`; 3 stages draw at random (base, relatives, mates), so chances differ between the people each reaches `stages`; term on place 'center': the chance depends on it `stages[2].terms[0]`; and 2 more |
-| `ascertainment.independent` | violated | referral on relatives: a person's inclusion depends on their relatives' inclusion `stages[3].at_risk.relative_of` |
+| `ascertainment.relatedness` | enriched | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[3].at_risk.relative_of` |
 | `ascertainment.ignorable_genotype` | violated | filter on place 'center_distance': place carries ancestry in a structured population; the joint statement decides `stages[1].at_risk.attribute.center_distance`; term on place 'center': place carries ancestry in a structured population; the joint statement decides `stages[2].terms[0]` |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | violated | filter on place 'center_distance': place carries ancestry in a structured population; the joint statement decides `stages[1].at_risk.attribute.center_distance`; term on place 'center': place carries ancestry in a structured population; the joint statement decides `stages[2].terms[0]` |
+| `ascertainment.no_structure.broad` | violated | filter on place 'center_distance': place carries ancestry in a structured population; the joint statement decides `stages[1].at_risk.attribute.center_distance`; term on place 'center': place carries ancestry in a structured population; the joint statement decides `stages[2].terms[0]` |
+| `ascertainment.no_structure.fine` | violated | filter on place 'center_distance': place carries family lineage when the population keeps relatives close together; the joint statement decides `stages[1].at_risk.attribute.center_distance`; term on place 'center': place carries family lineage when the population keeps relatives close together; the joint statement decides `stages[2].terms[0]`; referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[3].at_risk.relative_of` |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `ascertainment:uniform@1`
@@ -515,7 +529,7 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 Read with `fraction=0.01` (free parameters without a default; the verdicts do not depend on their values).
 
 ##### Ascertainment (the design alone, on any population)
@@ -523,18 +537,20 @@ Read with `fraction=0.01` (free parameters without a default; the verdicts do no
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | holds |  |
-| `ascertainment.independent` | holds |  |
+| `ascertainment.relatedness` | at random |  |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | holds |  |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `ascertainment:window@1`
@@ -552,25 +568,27 @@ None.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Ascertainment (the design alone, on any population)
 
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | holds |  |
-| `ascertainment.independent` | holds |  |
+| `ascertainment.relatedness` | at random |  |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | holds |  |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ## Simulation profiles
@@ -605,7 +623,7 @@ Record `fits/ukb_like/1.json` (entered, 2026-12-10).
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -626,10 +644,11 @@ Read from the complete spec at 400,000 per generation, default slots.
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | violated | referral on relatives: eligibility or inclusion depends on relatives or an analysis subset `stages[2].at_risk.relative_of`; 3 stages draw at random (base, relatives, mates), so chances differ between the people each reaches `stages` |
-| `ascertainment.independent` | violated | referral on relatives: a person's inclusion depends on their relatives' inclusion `stages[2].at_risk.relative_of` |
+| `ascertainment.relatedness` | enriched | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | violated | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 
 ##### Joint (the design on this population)
 
@@ -637,16 +656,18 @@ Read from the complete spec at 400,000 per generation, default slots.
 |---|---|---|
 | `joint.ignorable_genotype` | holds |  |
 | `joint.no_selection_on_segregation` | holds |  |
-| `joint.ancestry_neutral` | holds |  |
+| `joint.no_structure.broad` | holds |  |
+| `joint.no_structure.fine` | violated | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 | `joint.ignorable_phenotype` | n/a | the population has no traits `population.traits` |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `simulation:ukb_like@2`
@@ -683,7 +704,7 @@ Record `fits/ukb_like/2.json` (entered, 2026-12-10).
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -704,10 +725,11 @@ Read from the complete spec at 400,000 per generation, default slots.
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | violated | referral on relatives: eligibility or inclusion depends on relatives or an analysis subset `stages[2].at_risk.relative_of`; 3 stages draw at random (base, relatives, mates), so chances differ between the people each reaches `stages`; term on birth year: the chance depends on it `stages[1].terms[0]` |
-| `ascertainment.independent` | violated | referral on relatives: a person's inclusion depends on their relatives' inclusion `stages[2].at_risk.relative_of` |
+| `ascertainment.relatedness` | enriched | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 | `ascertainment.ignorable_genotype` | holds |  |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | holds |  |
+| `ascertainment.no_structure.broad` | holds |  |
+| `ascertainment.no_structure.fine` | violated | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 
 ##### Joint (the design on this population)
 
@@ -715,16 +737,18 @@ Read from the complete spec at 400,000 per generation, default slots.
 |---|---|---|
 | `joint.ignorable_genotype` | holds |  |
 | `joint.no_selection_on_segregation` | holds |  |
-| `joint.ancestry_neutral` | holds |  |
+| `joint.no_structure.broad` | holds |  |
+| `joint.no_structure.fine` | violated | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[2].at_risk.relative_of` |
 | `joint.ignorable_phenotype` | n/a | the population has no traits `population.traits` |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ### `simulation:ukb_like@3`
@@ -766,7 +790,7 @@ Superseded results kept for comparison: `uniform_new`.
 
 #### Statements
 
-Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed.
+Computed from the specification (names provisional, D-0120). `holds`: guaranteed by construction; `violated`: not guaranteed. `ascertainment.relatedness` shows its value against uniform sampling: at random, enriched or depleted.
 
 ##### Population
 
@@ -787,10 +811,11 @@ Read from the complete spec at 800,000 per generation, default slots.
 | statement | verdict | why |
 |---|---|---|
 | `ascertainment.uniform` | violated | referral on relatives: eligibility or inclusion depends on relatives or an analysis subset `stages[3].at_risk.relative_of`; 3 stages draw at random (base, relatives, mates), so chances differ between the people each reaches `stages`; term on place 'center': the chance depends on it `stages[2].terms[0]`; and 2 more |
-| `ascertainment.independent` | violated | referral on relatives: a person's inclusion depends on their relatives' inclusion `stages[3].at_risk.relative_of` |
+| `ascertainment.relatedness` | enriched | referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[3].at_risk.relative_of` |
 | `ascertainment.ignorable_genotype` | violated | filter on place 'center_distance': place carries ancestry in a structured population; the joint statement decides `stages[1].at_risk.attribute.center_distance`; term on place 'center': place carries ancestry in a structured population; the joint statement decides `stages[2].terms[0]` |
 | `ascertainment.no_selection_on_segregation` | holds |  |
-| `ascertainment.ancestry_neutral` | violated | filter on place 'center_distance': place carries ancestry in a structured population; the joint statement decides `stages[1].at_risk.attribute.center_distance`; term on place 'center': place carries ancestry in a structured population; the joint statement decides `stages[2].terms[0]` |
+| `ascertainment.no_structure.broad` | violated | filter on place 'center_distance': place carries ancestry in a structured population; the joint statement decides `stages[1].at_risk.attribute.center_distance`; term on place 'center': place carries ancestry in a structured population; the joint statement decides `stages[2].terms[0]` |
+| `ascertainment.no_structure.fine` | violated | filter on place 'center_distance': place carries family lineage when the population keeps relatives close together; the joint statement decides `stages[1].at_risk.attribute.center_distance`; term on place 'center': place carries family lineage when the population keeps relatives close together; the joint statement decides `stages[2].terms[0]`; referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[3].at_risk.relative_of` |
 
 ##### Joint (the design on this population)
 
@@ -798,16 +823,18 @@ Read from the complete spec at 800,000 per generation, default slots.
 |---|---|---|
 | `joint.ignorable_genotype` | violated | filter on place 'center_distance': the population is structured, so place carries the genotype `stages[1].at_risk.attribute.center_distance`; term on place 'center': the population is structured, so place carries the genotype `stages[2].terms[0]` |
 | `joint.no_selection_on_segregation` | holds |  |
-| `joint.ancestry_neutral` | violated | filter on place 'center_distance': the population is structured, so place carries ancestry `stages[1].at_risk.attribute.center_distance`; term on place 'center': the population is structured, so place carries ancestry `stages[2].terms[0]` |
+| `joint.no_structure.broad` | violated | filter on place 'center_distance': the population is structured, so place carries ancestry `stages[1].at_risk.attribute.center_distance`; term on place 'center': the population is structured, so place carries ancestry `stages[2].terms[0]` |
+| `joint.no_structure.fine` | violated | filter on place 'center_distance': the population keeps relatives close together, so place carries family lineage `stages[1].at_risk.attribute.center_distance`; term on place 'center': the population keeps relatives close together, so place carries family lineage `stages[2].terms[0]`; referral on relatives: a person's inclusion rises with their relatives' inclusion `stages[3].at_risk.relative_of` |
 | `joint.ignorable_phenotype` | n/a | the population has no traits `population.traits` |
 
 The sampling statements:
 
 - `uniform`: everyone eligible has the same chance, drawn independently
-- `independent`: given people's own variables, inclusions are independent
+- `relatedness`: relatives are included at random, enriched or depleted, against uniform sampling from the same eligible population
 - `ignorable_genotype`: whether a relative is missing does not depend on its genotype
 - `no_selection_on_segregation`: given the parents, a child's inclusion does not depend on the alleles it received
-- `ancestry_neutral`: inclusion does not depend on ancestry, directly or through community
+- `no_structure.broad`: inclusion does not depend on broad-scale structure: deme, ancestry, region or place, or traits that differ between demes
+- `no_structure.fine`: inclusion does not take people of the same family lineage more often than uniform sampling would
 - `ignorable_phenotype`: inclusion does not depend on the trait or anything correlated with it
 
 ## Target sets

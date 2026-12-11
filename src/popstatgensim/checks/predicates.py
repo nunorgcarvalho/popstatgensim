@@ -75,10 +75,15 @@ _SATISFIED = (Verdict.HOLDS, Verdict.BY_CONSTRUCTION)
 
 @dataclass
 class Outcome:
-    """The result of a structural predicate: a verdict and, unless satisfied, why."""
+    """The result of a structural predicate: a verdict and, unless satisfied, why.
+
+    A predicate with more than two answers also sets ``value`` (for example
+    ``ascertainment.relatedness``: ``at_random``, ``enriched``, ``depleted``); the verdict then
+    says whether the statement's reference answer holds."""
 
     verdict: Verdict
     because: list[dict[str, Any]] = field(default_factory=list)
+    value: str | None = None
 
     @property
     def holds(self) -> bool:
@@ -86,7 +91,10 @@ class Outcome:
         return self.verdict in _SATISFIED
 
     def to_dict(self) -> dict[str, Any]:
-        return {"verdict": self.verdict.value, "because": [dict(b) for b in self.because]}
+        out = {"verdict": self.verdict.value, "because": [dict(b) for b in self.because]}
+        if self.value is not None:
+            out["value"] = self.value
+        return out
 
 
 def _ok(by_construction: bool = False) -> Outcome:
