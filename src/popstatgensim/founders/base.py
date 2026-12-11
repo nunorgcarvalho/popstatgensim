@@ -31,8 +31,11 @@ _CHUNK = 4096
 #: Sets the stream block width (`_block_width`), which fixes the random stream's layout, and
 #: bounds the temporaries of `Copying`'s blocks and of `Founders.deme_freq`.
 _BLOCK_BYTES = 2**27
-#: Sites a tile spans (consecutive stream blocks drawn together over one slab of rows).
-_TILE_SITES = 512
+#: Sites a tile spans (consecutive stream blocks drawn together over one slab of rows). Tiles
+#: are also the unit of work of the threaded draw. Measured at 1,000,000 haplotypes: 128 sites
+#: (one stream block there) is as fast serially as 512 and 3.3x faster on 4 threads (512: 1.8x;
+#: 2048: slower than serial).
+_TILE_SITES = 128
 #: Version of the rule that turns (spec, map, seed, stream key) into founder alleles. Saved
 #: founder recipes (`io.population`) record it; bump it whenever a spec would draw different
 #: alleles from the same seed, so old recipes are refused instead of regenerated differently.
