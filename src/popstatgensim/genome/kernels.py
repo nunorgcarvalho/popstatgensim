@@ -1,7 +1,9 @@
 """Numba kernels of the genome layer.
 
 Every kernel takes and returns plain arrays and draws no random numbers: randomness is drawn
-with numpy in the calling module and passed in. Positions are ticks on the genome's integer
+with numpy in the calling module and passed in. The exceptions are `gamma_crossovers`, which
+draws from the numpy generator it is given, and the keyed-crossover kernels, which run their own
+counter-based generator (numpy's Philox4x64-10, bit for bit) per gamete. Positions are ticks on the genome's integer
 axis (``GenomeMap.ticks``); a switch or segment start *at* tick ``x`` applies to every position
 ``>= x``.
 
@@ -16,7 +18,9 @@ Each kernel has a plain numpy/Python reference implementation in ``tests/genome`
 from __future__ import annotations
 
 import numpy as np
-from numba import njit, prange
+from llvmlite import ir
+from numba import njit, prange, types
+from numba.extending import intrinsic
 
 # A tick sentinel above every uint32 tick, compared in int64.
 _BIG = np.int64(1) << np.int64(40)
@@ -666,6 +670,272 @@ def gamma_crossovers(rng, morgans, sex, nu, counts, cap):
                     pos += rng.gamma(nu, scale)
             counts[g, c] = n
     return u[:k]
+
+
+# ---------------------------------------------------------------------------------------------
+# Keyed crossovers (MosaicStore(crossover_draw="keyed"); design section 4.4.2)
+#
+# Each gamete's meiosis is drawn from its own counter-based generator: numpy's Philox4x64-10
+# with key ``(k0, k1)`` (the generation's key) and counter ``(0, 0, child, parent)``, so a
+# gamete's crossovers are a pure function of (seed, generation, child, parent) and can be
+# drawn for any set of gametes, in any order, with the same result. `philox_raw` reproduces
+# ``numpy.random.Philox(counter=(0, 0, child, parent), key=(k0, k1)).random_raw()`` bit for bit
+# and `_philox_double` its ``Generator.random()``; the distributions (Poisson by inversion, gamma
+# by Marsaglia and Tsang) are this module's own.
+# ---------------------------------------------------------------------------------------------
+
+_S11 = np.uint64(11)
+_PHILOX_M0 = np.uint64(0xD2E7470EE14C6C93)
+_PHILOX_M1 = np.uint64(0xCA5A826395121157)
+_PHILOX_W0 = np.uint64(0x9E3779B97F4A7C15)
+_PHILOX_W1 = np.uint64(0xBB67AE8584CAA73B)
+_TWO_M53 = 1.0 / 9007199254740992.0
+
+
+@intrinsic
+def _umulhi64(typingctx, a, b):
+    """High 64 bits of the 128-bit product of two uint64 (one machine multiply)."""
+    sig = types.uint64(types.uint64, types.uint64)
+
+    def codegen(context, builder, signature, args):
+        i128 = ir.IntType(128)
+        p = builder.mul(builder.zext(args[0], i128), builder.zext(args[1], i128))
+        return builder.trunc(builder.lshr(p, ir.Constant(i128, 64)), ir.IntType(64))
+
+    return sig, codegen
+
+
+@njit(cache=True, inline="always")
+def _philox_round(x0, x1, x2, x3, k0, k1):
+    """One Philox4x64 round (multipliers 0xD2E7470EE14C6C93 and 0xCA5A826395121157)."""
+    hi0 = _umulhi64(_PHILOX_M0, x0)
+    lo0 = _PHILOX_M0 * x0
+    hi1 = _umulhi64(_PHILOX_M1, x2)
+    lo1 = _PHILOX_M1 * x2
+    return hi1 ^ x1 ^ k0, lo1, hi0 ^ x3 ^ k1, lo0
+
+
+@njit(cache=True)
+def _philox_block(st):
+    """Advance the counter and refill the buffer: ``st`` is a (11,) uint64 state
+    ``[ctr0..3, key0, key1, buf0..3, pos]`` (numpy's Philox4x64-10: the counter is incremented
+    before each block; ten rounds, unrolled, with the key bumped between them)."""
+    c0 = st[0] + np.uint64(1)
+    st[0] = c0
+    if c0 == np.uint64(0):
+        st[1] += np.uint64(1)
+        if st[1] == np.uint64(0):
+            st[2] += np.uint64(1)
+            if st[2] == np.uint64(0):
+                st[3] += np.uint64(1)
+    x0, x1, x2, x3 = st[0], st[1], st[2], st[3]
+    k0, k1 = st[4], st[5]
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    k0 += _PHILOX_W0
+    k1 += _PHILOX_W1
+    x0, x1, x2, x3 = _philox_round(x0, x1, x2, x3, k0, k1)
+    st[6] = x0
+    st[7] = x1
+    st[8] = x2
+    st[9] = x3
+    st[10] = np.uint64(0)
+
+
+@njit(cache=True, inline="always")
+def _philox_init(st, k0, k1, child, parent):
+    st[0] = np.uint64(0)
+    st[1] = np.uint64(0)
+    st[2] = np.uint64(child)
+    st[3] = np.uint64(parent)
+    st[4] = k0
+    st[5] = k1
+    st[10] = np.uint64(4)          # empty buffer: the first draw advances the counter
+
+
+@njit(cache=True, inline="always")
+def _philox_next(st):
+    if st[10] >= np.uint64(4):
+        _philox_block(st)
+    out = st[6 + np.int64(st[10])]
+    st[10] += np.uint64(1)
+    return out
+
+
+@njit(cache=True, inline="always")
+def _philox_double(st):
+    """A uniform on [0, 1) as numpy's ``Generator.random()``."""
+    return np.float64(_philox_next(st) >> _S11) * _TWO_M53
+
+
+@njit(cache=True)
+def philox_raw(k0, k1, child, parent, n):
+    """The first ``n`` raw 64-bit outputs of the keyed generator (a reference for tests)."""
+    st = np.zeros(11, dtype=np.uint64)
+    _philox_init(st, np.uint64(k0), np.uint64(k1), child, parent)
+    out = np.empty(n, dtype=np.uint64)
+    for i in range(n):
+        out[i] = _philox_next(st)
+    return out
+
+
+@njit(cache=True)
+def _keyed_normal(st, fs):
+    """A standard normal (Marsaglia's polar method: one of each accepted pair returned, the
+    other kept in ``fs`` for the next call)."""
+    if fs[0] != 0.0:
+        fs[0] = 0.0
+        return fs[1]
+    while True:
+        x = 2.0 * _philox_double(st) - 1.0
+        y = 2.0 * _philox_double(st) - 1.0
+        r2 = x * x + y * y
+        if 0.0 < r2 < 1.0:
+            break
+    f = np.sqrt(-2.0 * np.log(r2) / r2)
+    fs[1] = y * f
+    fs[0] = 1.0
+    return x * f
+
+
+@njit(cache=True)
+def _keyed_gamma(st, fs, shape, scale):
+    """A gamma(``shape``, ``scale``) variate (Marsaglia and Tsang 2000; for shape < 1 a
+    gamma(shape + 1) times ``U ** (1 / shape)``)."""
+    boost = 1.0
+    a = shape
+    if a < 1.0:
+        boost = (1.0 - _philox_double(st)) ** (1.0 / a)
+        a += 1.0
+    d = a - 1.0 / 3.0
+    c = 1.0 / np.sqrt(9.0 * d)
+    while True:
+        x = _keyed_normal(st, fs)
+        v = 1.0 + c * x
+        if v <= 0.0:
+            continue
+        v = v * v * v
+        u = _philox_double(st)
+        x2 = x * x
+        if u < 1.0 - 0.0331 * x2 * x2:
+            return d * v * scale * boost
+        if np.log(1.0 - u) < 0.5 * x2 + d * (1.0 - v + np.log(v)):
+            return d * v * scale * boost
+
+
+@njit(cache=True)
+def _keyed_poisson(st, lam):
+    """A Poisson(``lam``) variate by inversion of one uniform (0 without a draw for lam <= 0)."""
+    if lam <= 0.0:
+        return 0
+    u = _philox_double(st)
+    k = 0
+    p = np.exp(-lam)
+    f = p
+    while u >= f:
+        k += 1
+        p *= lam / k
+        if p == 0.0:
+            break
+        f += p
+    return k
+
+
+@njit(cache=True)
+def _keyed_gamete(k0, k1, child, parent, morgans, s, nu, counts_row, bnd_row, u, cap):
+    """One gamete's meiosis from its own generator: returns ``start`` and its number of
+    crossovers, writing ``counts_row`` (C,), ``bnd_row`` (C-1,) and the first ``cap``
+    crossover uniforms into ``u``.
+
+    Draws, in order: one uniform for ``start`` (``< 0.5`` gives 0); per chromosome, with
+    ``nu <= 0`` (Haldane) a Poisson count with mean ``morgans[s, c]`` by inversion and that many
+    uniform positions, else the gamma-renewal model of `gamma_crossovers` (a uniform and a
+    gamma for the first chiasma, then per chiasma a uniform coin and a gamma spacing); then one
+    raw word per 64 boundary bits (bit ``j`` of word ``j // 64``, low bits first).
+    """
+    st = np.empty(11, dtype=np.uint64)
+    fs = np.zeros(2, dtype=np.float64)
+    _philox_init(st, k0, k1, child, parent)
+    start = 0 if _philox_double(st) < 0.5 else 1
+    n_c = morgans.shape[1]
+    k = 0
+    for c in range(n_c):
+        length = morgans[s, c]
+        n = 0
+        if nu > 0.0:
+            if length > 0.0:
+                scale = 1.0 / (2.0 * nu)
+                pos = _philox_double(st) * _keyed_gamma(st, fs, nu + 1.0, scale)
+                while pos < length:
+                    if _philox_double(st) < 0.5:
+                        if k < cap:
+                            u[k] = pos / length
+                        k += 1
+                        n += 1
+                    pos += _keyed_gamma(st, fs, nu, scale)
+        else:
+            n = _keyed_poisson(st, length)
+            for _ in range(n):
+                x = _philox_double(st)
+                if k < cap:
+                    u[k] = x
+                k += 1
+        counts_row[c] = n
+    one = np.uint64(1)
+    w = np.uint64(0)
+    for j in range(bnd_row.shape[0]):
+        if j % 64 == 0:
+            w = _philox_next(st)
+        bnd_row[j] = np.uint8(w & one)
+        w = w >> one
+    return start, k
+
+
+@njit(cache=True, parallel=True)
+def keyed_crossovers(k0, k1, child, parent, morgans, sex, nu, counts, start, bnd, ubuf, per):
+    """The meioses of gametes ``g`` (child ``child[g]``, parent slot ``parent[g]``, parent sex
+    ``sex[g]``), each from its own generator (`_keyed_gamete`): ``start`` (G,), ``counts``
+    (G, C), boundary bits ``bnd`` (G, C-1), the number of crossovers ``per`` (G,) and the
+    first ``ubuf.shape[1]`` crossover uniforms of each gamete in its row of ``ubuf``."""
+    cap = ubuf.shape[1]
+    for g in prange(counts.shape[0]):
+        start[g], per[g] = _keyed_gamete(k0, k1, child[g], parent[g], morgans, sex[g], nu,
+                                         counts[g], bnd[g], ubuf[g], cap)
+
+
+@njit(cache=True, parallel=True)
+def keyed_gather(ubuf, per, u_off, u):
+    """Copy each gamete's uniforms from its row of ``ubuf`` to ``u[u_off[g]:]`` (those that
+    fit; the rest are redrawn by the caller)."""
+    cap = ubuf.shape[1]
+    for g in prange(per.shape[0]):
+        if per[g] <= cap:
+            o = u_off[g]
+            for i in range(per[g]):
+                u[o + i] = ubuf[g, i]
 
 
 @njit(cache=True)

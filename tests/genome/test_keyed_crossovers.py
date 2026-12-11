@@ -1,0 +1,329 @@
+"""Keyed crossovers (``MosaicStore(crossover_draw="keyed")``, D-0096): each meiosis from its own
+counter-based generator, drawn on lookup. A gamete's record depends on the generation's key and
+the gamete only, so any request order or batch gives the same genomes; the law is that of the
+stream draw (Haldane, or the gamma-renewal model with interference), the numbers differ."""
+
+import warnings
+
+import numpy as np
+import pytest
+from scipy import stats
+
+import popstatgensim as psg
+from popstatgensim.genome import FounderHaplotypes, GenomeMap, MosaicStore, recombination_fraction
+from popstatgensim.genome import kernels as K
+from popstatgensim.genome import transmission as tmod
+from popstatgensim.genome.store import KeyedFullDraw
+from popstatgensim.genome.transmission import (
+    KeyedTransmission,
+    draw_keyed_transmission,
+    draw_transmission,
+    strand_bits_of,
+)
+
+from genome.test_genome_store import tricky_map
+
+Z = 6.0
+KEY = np.array([0x9E3779B97F4A7C15, 0xD1B54A32D192ED03], dtype=np.uint64)
+
+
+def _maps():
+    base = GenomeMap.uniform(300, n_chrom=3, morgans=3.0)
+    return {
+        "haldane": GenomeMap.human_like(800, 22),
+        "nu4": GenomeMap.human_like(800, 22).with_interference(4),
+        "nu0.6": GenomeMap.uniform(200, 2, 1.5).with_interference(0.6),
+        "tricky": tricky_map(),
+        "sex_nu4": base.with_sex_ratios(np.where(base.pos_cm < 50, 3.0, 1 / 3)).with_interference(4),
+        "sex_prop": base.with_sex_ratio(1.6),
+    }
+
+
+# -- the generator -------------------------------------------------------------------------------
+
+def test_philox_is_numpys():
+    rng = np.random.default_rng(0)
+    for _ in range(20):
+        key = rng.integers(0, 2**64, size=2, dtype=np.uint64)
+        child, parent = int(rng.integers(0, 2**40)), int(rng.integers(0, 2))
+        bg = np.random.Philox(counter=np.array([0, 0, child, parent], dtype=np.uint64), key=key)
+        assert np.array_equal(K.philox_raw(key[0], key[1], child, parent, 41), bg.random_raw(41))
+    # Generator.random() is (raw >> 11) * 2**-53
+    g = np.random.Generator(np.random.Philox(counter=np.array([0, 0, 5, 1], dtype=np.uint64),
+                                             key=KEY))
+    raw = K.philox_raw(KEY[0], KEY[1], 5, 1, 9)
+    assert np.array_equal(g.random(9), (raw >> np.uint64(11)) * 2.0**-53)
+
+
+# -- a gamete's record is a function of the key and the gamete -----------------------------------
+
+@pytest.mark.parametrize("name", list(_maps()))
+def test_any_subset_order_and_batch_gives_the_same_records(name, monkeypatch):
+    m = _maps()[name]
+    n = 3000
+    full = draw_keyed_transmission(m, KEY, np.arange(n))
+    rng = np.random.default_rng(1)
+    sub = rng.choice(n, size=400, replace=True)              # repeats, any order
+    assert draw_keyed_transmission(m, KEY, sub) == full.take(sub)
+    # site resolution: the strands of the same meioses
+    assert draw_keyed_transmission(m, KEY, sub, site=True) == strand_bits_of(full.take(sub), m)
+    # chunking and the per-gamete buffer change nothing
+    monkeypatch.setattr(tmod, "DRAW_CHUNK", 97)
+    monkeypatch.setattr(tmod, "UNIFORM_BLOCK", 50)
+    monkeypatch.setattr(tmod, "_keyed_cap", lambda e: 2)     # nearly every gamete overflows
+    assert draw_keyed_transmission(m, KEY, np.arange(n)) == full
+    # another key, other records
+    assert draw_keyed_transmission(m, KEY + np.uint64(1), np.arange(n)) != full
+
+
+def test_keyed_record_placeholder():
+    m = _maps()["nu4"]
+    kt = KeyedTransmission(m, KEY, 600)
+    full = kt.full()
+    rows = np.array([5, 4, 5, 599, 0])
+    assert kt.take(rows) == full.take(rows)
+    sel = kt.select(rows)                                    # undrawn: twins take co-twin rows
+    assert isinstance(sel, KeyedTransmission) and sel.n_gametes == 5
+    assert sel.full() == full.take(rows)
+    assert sel.take([2, 0]) == full.take([5, 5])
+    assert kt.with_site(True).take(rows) == strand_bits_of(full.take(rows), m)
+
+
+# -- the law: the same as the stream draw ------------------------------------------------------------
+
+def _counts(t, m, g):
+    """(g, C) crossovers per gamete and chromosome (boundary switches left out) and the
+    crossovers' fractions along their chromosome."""
+    ct = m.chrom_ticks.astype(np.int64)
+    sw = t.switches.astype(np.int64)
+    keep = ~np.isin(sw, ct[1:-1])
+    gam = np.repeat(np.arange(g), t.n_switches)[keep]
+    sw = sw[keep]
+    chrom = np.searchsorted(ct, sw, side="right") - 1
+    n = np.zeros((g, m.n_chrom))
+    np.add.at(n, (gam, chrom), 1)
+    frac = (sw - ct[chrom]) / (ct[chrom + 1] - ct[chrom])
+    return n, frac, chrom
+
+
+@pytest.mark.parametrize("nu", [None, 4.0])
+def test_counts_and_positions_match_the_stream_draw(nu):
+    m = GenomeMap.human_like(500, 22).with_interference(nu)
+    g = 40_000
+    keyed = draw_keyed_transmission(m, KEY, np.arange(g))
+    stream = draw_transmission(m, g, np.random.default_rng(3))
+    nk, fk, ck = _counts(keyed, m, g)
+    ns, fs, cs = _counts(stream, m, g)
+    lam = m.chrom_cm / 100
+    se = np.sqrt(lam / g)
+    assert np.all(np.abs(nk.mean(axis=0) - lam) < Z * se)
+    assert np.all(np.abs(nk.mean(axis=0) - ns.mean(axis=0)) < Z * np.sqrt(2) * se)
+    if nu is None:                                          # Poisson: variance = mean
+        assert np.all(np.abs(nk.var(axis=0) / lam - 1) < 0.06)
+    else:                                                   # less variable, as the stream draw
+        assert np.all(nk.var(axis=0) < 0.85 * lam)
+        assert np.all(np.abs(nk.var(axis=0) - ns.var(axis=0)) < 0.06 * lam)
+    # positions: same distribution along the chromosome as the stream draw (and uniform)
+    for c in (0, 7, 21):
+        assert stats.ks_2samp(fk[ck == c], fs[cs == c]).pvalue > 1e-4
+        if nu is None:
+            assert stats.kstest(fk[ck == c], "uniform").pvalue > 1e-4
+    # chromosome-boundary switches: fair coins
+    on = np.isin(keyed.switches, m.chrom_ticks[1:-1]).sum() / (g * (m.n_chrom - 1))
+    assert abs(on - 0.5) < Z * np.sqrt(0.25 / (g * (m.n_chrom - 1)))
+    assert abs(keyed.start.mean() - 0.5) < Z * np.sqrt(0.25 / g)
+
+
+@pytest.mark.parametrize("nu", [None, 1.0, 4.0])
+def test_recombination_fraction_is_the_map_function(nu):
+    m = GenomeMap.uniform(201, 1, 2.0).with_interference(nu)
+    g = 60_000
+    t = draw_keyed_transmission(m, KEY, np.arange(g))
+    sites = np.array([0, 10, 25, 50, 100, 200])
+    st = t.strand(m.ticks[sites])
+    d = (m.pos_cm[sites[1:]] - m.pos_cm[0]) / 100
+    rec = (st[:, 1:] != st[:, :1]).mean(axis=0)
+    r = recombination_fraction(d, nu if nu is not None else 1.0)
+    assert np.all(np.abs(rec - r) < Z * np.sqrt(r * (1 - r) / g))
+
+
+def test_sex_specific_maps_use_the_parents_map():
+    m = _maps()["sex_nu4"]
+    g = 60_000
+    t = draw_keyed_transmission(m, KEY, np.arange(g))
+    for sex in (0, 1):                                     # gamete 2j maternal, 2j+1 paternal
+        tt = t.take(np.arange(sex, g, 2))
+        inner = ~np.isin(tt.switches, m.chrom_ticks[1:-1])
+        n = tt.n_gametes
+        assert abs(inner.sum() / n - m.sex_morgans(sex)) < Z * np.sqrt(m.sex_morgans(sex) / n)
+        sites = np.array([0, 20, 50, 80, 99])
+        st = tt.strand(m.ticks[sites])
+        pos = m.sex_map(sex)[0][sites] / 100
+        rec = (st[:, 1:] != st[:, :1]).mean(axis=0)
+        r = recombination_fraction(pos[1:] - pos[0], 4.0)
+        assert np.all(np.abs(rec - r) < Z * np.sqrt(r * (1 - r) / n))
+
+
+# -- the store ----------------------------------------------------------------------------------
+
+def _run(stores, map, rng, n_gen=6, sizes=(30, 45, 25, 40)):
+    """Identical random generations (overlapping, some selfing) given to every store with the
+    same meiosis generator, so keyed stores draw the same keys."""
+    s0 = stores[0]
+    for g in range(n_gen):
+        n = sizes[g % len(sizes)]
+        last = s0.generation_slices[-1]
+        mother = rng.integers(last.start, last.stop, size=n)
+        father = rng.integers(last.start, last.stop, size=n)
+        flip = rng.random(n) < 0.2
+        father[flip] = rng.integers(0, last.stop, size=flip.sum())
+        seed = int(rng.integers(2**31))
+        for s in stores:
+            s.add_generation(mother, father, np.random.default_rng(seed))
+
+
+@pytest.mark.parametrize("resolution", ["tick", "site"])
+@pytest.mark.parametrize("nu", [None, 4.0])
+def test_keyed_store_is_the_same_whatever_composes_when(resolution, nu):
+    rng = np.random.default_rng(5)
+    if resolution == "tick":
+        map = tricky_map().with_interference(nu)
+    else:
+        map = GenomeMap.uniform(60, n_chrom=3, morgans=40.0).with_interference(nu)
+    fh = FounderHaplotypes(rng.integers(0, 2, size=(60, map.n_sites), dtype=np.uint8))
+    stores = {c: MosaicStore(map, fh, resolution=resolution, compose=c, crossover_draw="keyed",
+                             mosaic_cache=2) for c in ("eager", "on_demand", "auto")}
+    with warnings.catch_warnings(record=True) as w:
+        warnings.simplefilter("always")
+        _run(list(stores.values()), map, rng)
+    assert [x.category for x in w] == [KeyedFullDraw]       # the eager store, once
+    assert stores["eager"].keyed_full_draws == list(range(1, 7))
+    assert stores["on_demand"].keyed_full_draws == []
+    eager = stores["eager"]
+    n = eager.n_individuals
+    last = eager.generation_slices[-1]
+    reqs = [np.arange(last.start, last.stop)[::5], rng.choice(n, 40, replace=False),
+            rng.permutation(n)]
+    for req in reqs:
+        ref = eager.genotypes(req)
+        for st in stores.values():
+            assert np.array_equal(st.genotypes(req), ref)
+            assert st.mosaics(req) == eager.mosaics(req)
+    u = np.unique(reqs[1])
+    pairs = np.column_stack([u[:-1], u[1:]])
+    ref = eager.ibd_sharing(pairs)
+    for st in stores.values():
+        assert np.array_equal(st.ibd_sharing(pairs).kinship, ref.kinship)
+    # records: lookups, a whole generation, and per-individual meioses agree
+    st = stores["on_demand"]
+    for g in (1, 4, 6):
+        t = st.transmission(g)
+        sl = st.generation_slices[g]
+        local = np.arange(sl.stop - sl.start)
+        assert t == eager.transmission(g)
+        mei = st.meioses(np.arange(sl.start, sl.stop)[::-1])
+        rows = np.column_stack([2 * local[::-1], 2 * local[::-1] + 1]).reshape(-1)
+        assert mei == t.take(rows) or (resolution == "site")
+    assert st.crossovers(u[u >= st.generation_slices[1].start])["tick"].size > 0 \
+        or resolution == "site"
+
+
+def test_keyed_differs_from_stream_but_stream_is_unchanged():
+    rng = np.random.default_rng(9)
+    map = GenomeMap.human_like(400, 22)
+    fh = FounderHaplotypes(rng.integers(0, 2, size=(80, map.n_sites), dtype=np.uint8))
+    stream = MosaicStore(map, fh)
+    default = MosaicStore(map, fh, crossover_draw="stream")
+    keyed = MosaicStore(map, fh, crossover_draw="keyed")
+    _run([stream, default, keyed], map, rng, n_gen=3)
+    assert stream.crossover_draw == "stream" and keyed.crossover_draw == "keyed"
+    every = np.arange(stream.n_individuals)
+    assert np.array_equal(stream.genotypes(every), default.genotypes(every))
+    assert not np.array_equal(stream.genotypes(every), keyed.genotypes(every))
+    with pytest.raises(ValueError, match="crossover_draw"):
+        MosaicStore(map, fh, crossover_draw="lazy")
+
+
+def test_tracked_sites_fall_back_to_a_full_draw_with_the_same_genomes():
+    rng = np.random.default_rng(4)
+    map = GenomeMap.human_like(300, 22).with_interference(4)
+    fh = FounderHaplotypes(rng.integers(0, 2, size=(60, map.n_sites), dtype=np.uint8))
+    plain = MosaicStore(map, fh, crossover_draw="keyed", compose="on_demand")
+    tracked = MosaicStore(map, fh, crossover_draw="keyed", compose="on_demand")
+    sites = np.sort(rng.choice(map.n_sites, 25, replace=False))
+    tracked.track_sites(sites)
+    with pytest.warns(KeyedFullDraw, match="drawn in full"):
+        _run([plain, tracked], map, rng, n_gen=4)
+    assert tracked.keyed_full_draws == [1, 2, 3, 4] and plain.keyed_full_draws == []
+    last = tracked.generation_slices[-1]
+    ids = np.arange(last.start, last.stop)
+    assert np.array_equal(tracked.genotypes(ids, sites), plain.genotypes(ids, sites))
+    assert np.array_equal(tracked.genotypes(ids), plain.genotypes(ids))
+
+
+def test_identical_twins_share_keyed_gametes():
+    rng = np.random.default_rng(2)
+    map = GenomeMap.human_like(300, 22)
+    fh = FounderHaplotypes(rng.integers(0, 2, size=(40, map.n_sites), dtype=np.uint8))
+    st = MosaicStore(map, fh, crossover_draw="keyed")
+    mother = np.array([0, 0, 2, 4])
+    father = np.array([1, 1, 3, 5])
+    st.add_generation(mother, father, np.random.default_rng(1), clone=np.array([-1, 0, -1, -1]))
+    kids = np.arange(20, 24)
+    g = st.genotypes(kids)
+    assert np.array_equal(g[0], g[1]) and not np.array_equal(g[0], g[2])
+    m = st.meioses(kids[:2])
+    assert m.take([0, 1]) == m.take([2, 3])
+
+
+# -- the population -----------------------------------------------------------------------------
+
+def _pop(crossovers, seed=3, **kw):
+    return psg.Population(psg.GenomeMap.human_like(300, 22).with_interference(4),
+                          psg.founders.Independent(n=200, afs=np.full(300, 0.3)), seed=seed,
+                          storage_options={"crossover_draw": crossovers}, **kw)
+
+
+def test_population_keyed_is_reproducible_and_lazy():
+    a, b = _pop("keyed"), _pop("keyed")
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")                     # no fallback without traits
+        a.run(5)
+        b.run(5)
+    assert a.genome.crossover_draw == "keyed" and a.genome.keyed_full_draws == []
+    sample = np.arange(a.genome.generation_slices[-1].start, a.genome.n_individuals)[::9]
+    ga = a.genome.genotypes(sample)
+    # b reads everyone first, in another order: the sample's genomes are the same
+    every = np.arange(b.genome.n_individuals)[::-1]
+    b.genome.genotypes(every)
+    assert np.array_equal(b.genome.genotypes(sample), ga)
+    s = _pop("stream")
+    s.run(5)
+    assert np.array_equal(s.individuals.mother, a.individuals.mother)   # same pedigree
+    assert not np.array_equal(s.genome.genotypes(sample), ga)          # other numbers
+
+
+def test_population_with_traits_falls_back_clearly():
+    p = _pop("keyed")
+    p.add_trait("y", psg.Additive(var=0.5, n_causal=30), psg.Noise(var=0.5))
+    with pytest.warns(KeyedFullDraw):
+        p.run(3)
+    assert p.genome.keyed_full_draws == [1, 2, 3]
+
+
+def test_redraw_founders_keeps_keyed_transmissions():
+    a = _pop("keyed")
+    a.run(3)
+    b = a.redraw_founders(5)
+    for g in (1, 2, 3):
+        assert b.genome.transmission(g) == a.genome.transmission(g)
+    assert isinstance(b.genome._records[3], KeyedTransmission)
+
+
+def test_save_and_load_keyed(tmp_path):
+    a = _pop("keyed")
+    a.run(3)
+    a.save(tmp_path / "p")
+    b = psg.Population.load(tmp_path / "p")
+    ids = np.arange(a.genome.n_individuals)
+    assert np.array_equal(b.genome.genotypes(ids), a.genome.genotypes(ids))
