@@ -28,7 +28,9 @@ named, and the store builds it once. An estimator names its records (the ``grms`
 ``sumstats``, ``ld``, ... arguments hold record names) or gives a spec inline. A study's
 ``records:`` section is the table of named specs (`study.spec`); simmgr makes each record and
 each heavy measurement its own node, which is what lets several estimators run on one stored
-sample in parallel.
+sample in parallel. The digest also holds the behavior version `RECORD_BEHAVIOR` (bump it when a
+default or builder changes what a spec builds; see there) and, for records Falconer builds,
+Falconer's version, so records saved by older behavior are not reused.
 
 =============  =====================================================================
 kind           args (all optional unless marked)
@@ -95,8 +97,18 @@ from ..checks.core.records import Measurement
 from ..core.errors import MissingDataError
 from .registry import quantity
 
-__all__ = ["RECORD_KINDS", "RecordStore", "attach_records", "record_store", "measurements",
+__all__ = ["RECORD_KINDS", "RECORD_BEHAVIOR", "RecordStore", "attach_records", "record_store", "measurements",
            "estimate_rows"]
+
+#: Behavior version of the records: part of every record's digest (`RecordStore.digest`), so a
+#: record saved by older behavior is not found, and not reused, after a bump. **Bump it by hand
+#: when the same record spec would build a different record**: a changed default (for example
+#: the PC-aware ``"falconer:best"`` imputation, D-0115), a fixed bug in a builder, a changed
+#: random stream or a changed information rule. Do not bump for a refactor, speed-up or new
+#: option that leaves existing specs' records as they were. History: 1 = through the pooled-mean
+#: ``"falconer:best"`` imputation; 2 = PC-aware ``"falconer:best"`` (D-0115) and
+#: ``min_theta_perp`` 0.01. A bump makes every saved record miss (they are rebuilt).
+RECORD_BEHAVIOR = 2
 
 RECORD_KINDS = ("grm", "grm_partition", "sumstats", "ld_scores", "ld_blocks")
 
@@ -221,10 +233,18 @@ class RecordStore:
         return default if c is None else np.asarray(self.cohorts[c].idx, dtype=np.int64)
 
     def digest(self, ref, default_ids) -> str:
-        """The content address of a record: its kind, arguments and individuals."""
+        """The content address of a record: its kind, arguments and individuals, the record
+        behavior version (`RECORD_BEHAVIOR`) and, for a record built by Falconer, Falconer's
+        version (``git describe`` of its checkout), so a saved record is reused only when the
+        same code would build it again."""
         _, spec = self.spec(ref)
         ids = self._individuals(spec, np.asarray(default_ids, dtype=np.int64))
-        h = hashlib.sha256(_json({"kind": spec["kind"], "args": spec["args"]}).encode())
+        key = {"kind": spec["kind"], "args": spec["args"], "behavior": RECORD_BEHAVIOR}
+        if _uses_falconer(spec):
+            from ..estimators.result import _falconer_version
+
+            key["falconer"] = _falconer_version()
+        h = hashlib.sha256(_json(key).encode())
         h.update(ids.tobytes())
         return h.hexdigest()[:16]
 
@@ -281,6 +301,12 @@ class RecordStore:
 
 
 # -- builders ----------------------------------------------------------------------------------
+
+def _uses_falconer(spec: dict) -> bool:
+    """Whether Falconer builds this record (a pedigree or IBD GRM is built here alone)."""
+    return not (spec["kind"] == "grm"
+                and spec["args"].get("component", "snp") in ("ibd", "pedigree"))
+
 
 def _is_imputed_rdr(spec: dict) -> bool:
     return (spec["kind"] == "grm" and spec["args"].get("component", "snp") == "rdr"
