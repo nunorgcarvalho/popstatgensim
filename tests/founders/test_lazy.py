@@ -181,7 +181,7 @@ def test_decode_mosaic_equal():
 def _population(lazy: bool, seed: int, founders, traits=None, mating=None, structure=None):
     return psg.Population(genome=psg.GenomeMap.uniform(800, n_chrom=3, morgans=3.0),
                           founders=founders, traits=traits, mating=mating, structure=structure,
-                          seed=seed, storage_options={"lazy_founders": True} if lazy else None)
+                          seed=seed, storage_options={"lazy_founders": lazy})
 
 
 @pytest.mark.parametrize("seed", [1, 9, 23])
