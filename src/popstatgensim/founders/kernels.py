@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numba import njit, prange
 
-__all__ = ["copy_read", "copy_key", "draw_bits", "pack_bits"]
+__all__ = ["copy_read", "copy_take", "copy_key", "draw_bits", "pack_bits"]
 
 
 @njit(cache=True)
@@ -89,6 +89,47 @@ def copy_read(rows, a, b, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P
             else:
                 out[k, jj - a] = np.uint8(_bits53(key, c + np.uint64(2))
                                           < ov_thr[src // P, o])
+
+
+@njit(cache=True, parallel=True)
+def copy_take(rows, sites, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P, seed, out):
+    """Alleles of haplotypes ``rows`` at the sorted sites ``sites`` into ``out``
+    (len(rows), len(sites)): the alleles `copy_read` gives at those sites.
+
+    Walks each row from site to site, checking for a switch at every site in between, and looks
+    back to the last switch (as `copy_read` does at its first site) across a gap of more than
+    64 sites, so a read of scattered sites does not pay for the sites between them.
+    """
+    three = np.uint64(3)
+    n_s = sites.shape[0]
+    for k in prange(rows.shape[0]):
+        r = rows[k]
+        leaf = row_leaf[r]
+        adm = row_adm[r]
+        key = copy_key(seed, r)
+        src = 0
+        cur = np.int64(-1)                 # the site ``src`` is in force at
+        for i in range(n_s):
+            s = sites[i]
+            if cur < 0 or s - cur > 64:
+                j = s
+                while _bits53(key, three * np.uint64(j)) >= thr[j]:
+                    j -= 1
+                src = _dense_source(np.float64(_bits53(key, three * np.uint64(j) + np.uint64(1)))
+                                    * _TWO53, leaf, adm, cumq, P)
+            else:
+                for jj in range(cur + 1, s + 1):
+                    c = three * np.uint64(jj)
+                    if _bits53(key, c) < thr[jj]:
+                        src = _dense_source(np.float64(_bits53(key, c + np.uint64(1))) * _TWO53,
+                                            leaf, adm, cumq, P)
+            cur = s
+            o = ov_idx[s]
+            if o < 0:
+                out[k, i] = panel[src, s]
+            else:
+                out[k, i] = np.uint8(_bits53(key, three * np.uint64(s) + np.uint64(2))
+                                     < ov_thr[src // P, o])
 
 
 _MAGIC = np.uint64(0x8040201008040201)   # gathers the low bits of 8 bytes, first byte on top

@@ -395,19 +395,31 @@ class CopyingHaplotypes(FounderHaplotypes):
 
     def take(self, sites, rows=None) -> np.ndarray:
         """Alleles at the given sites as (K, len(sites)) uint8 (rows ``rows`` if given)."""
+        from . import kernels
+
         sites = _as_index(sites, self._n_sites, "sites")
-        k = self._n_haps if rows is None else len(_as_index(rows, self._n_haps, "rows"))
-        out = np.empty((k, sites.shape[0]), dtype=np.uint8)
+        if rows is None:
+            urows, inv = np.arange(self._n_haps, dtype=np.int64), None
+        else:
+            rows = _as_index(rows, self._n_haps, "rows")
+            urows, inv = np.unique(rows, return_inverse=True)
+            if urows.shape[0] == rows.shape[0] and np.array_equal(urows, rows):
+                inv = None
+        k = urows.shape[0] if inv is None else rows.shape[0]
         if sites.shape[0] == 0 or k == 0:
-            return out
-        order = np.argsort(sites, kind="stable")
-        ss = sites[order]
-        # runs of sites close enough to copy in one span (gaps up to 64 sites)
-        cut = np.flatnonzero(np.diff(ss) > 64) + 1
-        for g in np.split(np.arange(ss.shape[0]), cut):
-            lo, hi = int(ss[g[0]]), int(ss[g[-1]]) + 1
-            out[:, order[g]] = self.block(lo, hi, rows)[:, ss[g] - lo]
-        return out
+            return np.empty((k, sites.shape[0]), dtype=np.uint8)
+        ordered = bool(np.all(sites[1:] >= sites[:-1]))
+        order = None if ordered else np.argsort(sites, kind="stable")
+        ss = np.ascontiguousarray(sites if ordered else sites[order])
+        out = np.empty((urows.shape[0], ss.shape[0]), dtype=np.uint8)
+        kernels.copy_take(np.ascontiguousarray(urows, dtype=np.int64), ss, self._thr,
+                          self._ov_idx, self._ov_thr, self._panel, self._row_leaf, self._row_adm,
+                          self._cumq, np.int64(self._P), np.uint64(self._seed), out)
+        if order is not None:
+            res = np.empty_like(out)
+            res[:, order] = out
+            out = res
+        return out if inv is None else out[inv.reshape(-1)]
 
     def _slab_rows(self, width: int) -> int:
         return max(1, self._SLAB_BYTES // max(1, width))
