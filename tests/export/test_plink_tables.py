@@ -344,3 +344,44 @@ def test_no_simulation_ids_in_the_release(cohort, export):
         assert "\ts0\t" not in text and "i0 " not in text
     assert all(x.isdigit() or x.startswith("-") for x in s["IID"])
     assert all(x.startswith("rs") for x in v["ID"])
+
+
+# -- phased pgen ------------------------------------------------------------------------------
+
+def test_plink2_phased_haplotypes_round_trip(cohort, tmp_path):
+    """phased=True stores maternal|paternal ALT alleles; pgenlib reads them back and the
+    unphased genotype of the same export is their sum; plink2 agrees through VCF."""
+    pgenlib = pytest.importorskip("pgenlib")
+    lay = layout(outputs=(Output(writer="plink2", path="g/chr{chrom}", options={"phased": True}),
+                          Output(writer="plink2", path="u/chr{chrom}")))
+    r = export_cohort(cohort, tmp_path / "rel", lay, seed=5)
+    s, v = _truth(r)
+    sites = np.array(v["site"], dtype=np.int64)
+    rows = np.flatnonzero(np.array(v["CHROM"]) == "1")
+    n = len(s["IID"])
+    reader = pgenlib.PgenReader(os.fsencode(str(r.root / "g/chr1.pgen")))
+    assert reader.hardcall_phase_present()
+    h = np.empty((rows.size, 2 * n), np.int32)
+    ph = np.empty((rows.size, n), np.uint8)
+    reader.read_alleles_and_phasepresent_range(0, rows.size, h, ph)
+    miss = h[:, 0::2] < 0
+    assert (h[:, 1::2] < 0).tolist() == miss.tolist()
+    assert ph[~miss].all()
+    u = pgenlib.PgenReader(os.fsencode(str(r.root / "u/chr1.pgen")))
+    g = np.empty((rows.size, n), np.int8)
+    u.read_range(0, rows.size, g)
+    np.testing.assert_array_equal(np.where(miss, -9, h[:, 0::2] + h[:, 1::2]), g)
+    # the first allele is the maternal haplotype of the cohort
+    gi = np.array(s["global_index"], dtype=np.int64)
+    pos = {g: k for k, g in enumerate(cohort.idx.tolist())}
+    haps = cohort.genotypes.store.haplotypes(gi, cohort.genotypes.sites[sites[rows]])
+    np.testing.assert_array_equal(h[:, 0::2][~miss], haps[:, 0].T[~miss])
+    np.testing.assert_array_equal(h[:, 1::2][~miss], haps[:, 1].T[~miss])
+    assert (haps[:, 0] != haps[:, 1]).any()                    # the test can tell the two apart
+    if shutil.which("plink2") or os.access(_PLINK2, os.X_OK):
+        _plink2("--pfile", r.root / "g/chr1", "--export", "vcf", "--out", tmp_path / "v")
+        body = [l.split("\t") for l in open(f"{tmp_path}/v.vcf") if not l.startswith("#")]
+        gt = np.array([[c[:3] for c in b[9:]] for b in body])
+        a1 = np.where(miss, ".", h[:, 0::2].astype(str))
+        a2 = np.where(miss, ".", h[:, 1::2].astype(str))
+        np.testing.assert_array_equal(gt, np.char.add(np.char.add(a1, "|"), a2))
