@@ -50,8 +50,22 @@ recorded and the fit no longer vouches for it. Giving a free one is ordinary use
 **Digest.** sha256 of the canonical content that determines output and compatibility: the
 family, behavior, every parameter (defaults written), slots, ``provides`` or ``requires``, the
 sha256 of each named dataset, the overrides and use parameters, and for a simulation profile the
-parts' digests, yield and export layout. Status, description, targets, provenance and
-``fitted_on`` are not part of it.
+parts' digests, yield and export layout. Status, description, targets, provenance, ``measured``
+and ``fitted_on`` are not part of it.
+
+**Measured** (`profiles.measure`). A version's ``measured`` block holds numbers measured on it
+that the package reads, such as ``handoff_ratio`` (the short time scale's ``Ne / N``, D-0152),
+each ``{value: ..., ...how it was measured}``. Population versions hold it (the hand-off ratio is
+a property of the genealogy); `PopulationProfile.handoff_ratio` reads it and
+`SimulationProfile.handoff_ratio` reads its population part's.
+
+**Coalescent founders** (D-0152). When a population version runs with ``founders: coalescent``,
+its build fills what the family's ``coalescent`` parameter leaves out: the family's default
+history (``coalescent_history``; ``uk_fitted@1`` for ``uk_1900_1970``) with its deme, the
+run-in (``runin``, the version's ``generations``) for a history written in time before today,
+and ``handoff_ratio`` from the version's measurement. The build record's notes say what was
+filled. A version modified in a parameter that shapes the mating law (anything but
+`measure.KEEPS_HANDOFF_RATIO`) does not lend its measured ratio.
 
 **Integrity** (`Profile.problems`). A released or retired version must pin ``behavior`` and
 record its ``digest``; the family's behavior must still be the pinned one and the digest must
@@ -100,6 +114,9 @@ class PopulationFamily(_FamilyMixin, Spec, abstract=True):
     #: Parameters that can change on a built population (module notes), set by
     #: `apply_post_build`.
     post_build_fields: ClassVar[tuple[str, ...]] = ()
+    #: The history (`founders.histories`) of ``founders: coalescent`` when the ``coalescent``
+    #: parameter names none (module notes); None: `founders.Coalescent`'s one constant deme.
+    coalescent_history: ClassVar[str | None] = None
 
     def apply_post_build(self, pop) -> None:
         """Set this family's ``post_build_fields`` on the built population ``pop`` (in place), so
@@ -188,7 +205,8 @@ class SlotInfo(Spec):
     fit_relevant: tuple[str, ...] = ()
 
 
-_COMMON = {"profile", "family", "behavior", "params", "targets", "provenance", "digest"}
+_COMMON = {"profile", "family", "behavior", "params", "targets", "provenance", "digest",
+           "measured"}
 _KEYS = {
     "population": _COMMON | {"slots", "provides", "size"},
     "ascertainment": _COMMON | {"requires", "fitted_on"},
@@ -263,6 +281,11 @@ class Profile:
         if not isinstance(prov, Mapping):
             raise ProfileError(f"{where}: provenance must be a mapping")
         self.provenance = dict(prov)
+        measured = doc.get("measured") or {}
+        if not isinstance(measured, Mapping) or not all(
+                isinstance(v, Mapping) and "value" in v for v in measured.values()):
+            raise ProfileError(f"{where}: measured must map names to {{value: ..., ...}}")
+        self.measured = {k: dict(v) for k, v in measured.items()}
         self.recorded_digest = doc.get("digest")
         self.overrides: dict[str, Any] = {}
         self.use: dict[str, Any] = {}
@@ -553,7 +576,9 @@ class PopulationProfile(_FamilyProfile):
         self._need_family()
         notes = self._guard()
         full = self._slots(slots)
-        spec = dict(self.family.build(n_per_generation, full, self.data))
+        family, co_notes = self._coalescent_defaults()
+        notes += co_notes
+        spec = dict(family.build(n_per_generation, full, self.data))
         if "seed" in spec:
             raise ProfileError(f"family {self.family_name!r} wrote a seed; the profile sets it")
         seed = fresh_seed() if seed is None else seed
@@ -580,6 +605,51 @@ class PopulationProfile(_FamilyProfile):
             notes=tuple(notes + size_notes + self._slot_notes(slots)
                         + ([] if run else ["built without running its generations"])))
         return ps, record
+
+    @property
+    def handoff_ratio(self) -> float | None:
+        """The version's measured hand-off ratio (``measured.handoff_ratio``), or None."""
+        m = self.measured.get("handoff_ratio")
+        return None if m is None else float(m["value"])
+
+    def _coalescent_defaults(self):
+        """The family with ``coalescent`` completed for ``founders: coalescent`` (module notes),
+        and the notes saying what was filled."""
+        from ..founders import histories
+        from .measure import KEEPS_HANDOFF_RATIO
+
+        fam = self.family
+        if getattr(fam, "founders", None) != "coalescent":
+            return fam, []
+        co = dict(fam.coalescent or {})
+        notes = []
+        if co.get("model") is None and co.get("demography") is None \
+                and type(fam).coalescent_history is not None:
+            co["model"] = type(fam).coalescent_history
+            co.setdefault("deme", histories.history(co["model"]).deme)
+            notes.append(f"coalescent founders: history {co['model']} (the family's default)")
+        if histories.is_named(co.get("model")):
+            if co.get("runin") is None:
+                co["runin"] = float(getattr(fam, "generations", 0))
+                notes.append(f"coalescent founders: run-in of {co['runin']:g} generations (the "
+                             "version's generations)")
+            notes += histories.history(co["model"]).notes(co["runin"])
+        if co.get("handoff_ratio") is None and co.get("handoff_size") is None:
+            shaped = sorted(set(self.overrides) - KEEPS_HANDOFF_RATIO)
+            r = self.handoff_ratio
+            if r is not None and not shaped:
+                co["handoff_ratio"] = r
+                notes.append(f"coalescent founders: handoff_ratio {r:g}, measured on {self.ref}")
+            elif r is not None:
+                notes.append(f"coalescent founders: the measured handoff_ratio of {self.ref} is "
+                             f"not used: {', '.join(shaped)} changed, which shapes the mating law; "
+                             "the hand-off size is the founders' number")
+            else:
+                notes.append(f"coalescent founders: {self.ref} has no measured handoff_ratio; "
+                             "the hand-off size is the founders' number")
+        if co == dict(fam.coalescent or {}):
+            return fam, notes
+        return fam.replace(coalescent=co), notes
 
     def spec(self, n_per_generation: int, seed: int | None = None, *, run: bool = True,
              **slots):
@@ -818,6 +888,15 @@ class SimulationProfile(Profile):
                          (("population", new.population_profile),
                           ("ascertainment", new.ascertainment_profile)) if p.overrides}
         return new
+
+    @property
+    def handoff_ratio(self) -> float | None:
+        """The population part's measured hand-off ratio (None when it has none, or when the
+        part is modified in a parameter that shapes the genealogy)."""
+        from .measure import KEEPS_HANDOFF_RATIO
+
+        p = self.population_profile
+        return None if set(p.overrides) - KEEPS_HANDOFF_RATIO else p.handoff_ratio
 
     def population_size(self, n_cohort: int) -> int:
         """Individuals per generation for a cohort of about ``n_cohort`` (`size_from_yield`)."""

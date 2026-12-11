@@ -88,7 +88,10 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         places either way.
     coalescent : dict, optional
         For ``founders: coalescent``: `founders.Coalescent` keywords plus ``deme`` and
-        ``handoff_ratio`` (`profiles.families._founders`).
+        ``handoff_ratio`` (`profiles.families._founders`). What it leaves out is filled at build
+        (D-0152, `profiles.base`): the history ``uk_fitted@1`` (provisional: valid for cohorts
+        near 20,000 with a 50-generation run-in), the run-in (``generations``) and the version's
+        measured ``handoff_ratio`` (0.82 for version 5).
     interference_nu : float, optional
         Crossover interference of the meioses: the gamma-renewal model of shape ``nu``
         (`GenomeMap.with_interference`), set on the genome slot's map. None (the default):
@@ -100,6 +103,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     data_fields = ("density",)
     #: The later move changes no genealogy: it can change on a built population.
     post_build_fields = ("later_move",)
+    #: The default history of ``founders: coalescent`` (D-0152; provisional).
+    coalescent_history = "uk_fitted@1"
 
     partners: Literal["uk_1970", "ukb_parents"]
     offspring: Literal["uk_1970", "ukb_parents"]
