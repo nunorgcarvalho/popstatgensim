@@ -254,7 +254,7 @@ def test_from_spec_of_loaded_population_replays_it(tmp_path):
 
 def test_layout_and_no_pickles(tmp_path):
     pop = small_population(n=80, traits=rich_arch(), generations=2)
-    path = pop.save(tmp_path / "pop")
+    path = pop.save(tmp_path / "pop", founders="alleles")
     assert sorted(os.listdir(path)) == ["architecture.npz", "founders.npz", "genome.npz",
                                         "log.json", "manifest.json", "map.npz", "tables.npz",
                                         "values.npz"]      # no coordinates: islands have none

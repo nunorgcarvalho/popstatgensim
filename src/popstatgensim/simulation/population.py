@@ -1169,7 +1169,8 @@ class Population:
 
     # -- persistence (io/population.py) ---------------------------------------------------------
 
-    def save(self, path, *, overwrite: bool = False, compress: bool = False):
+    def save(self, path, *, overwrite: bool = False, compress: bool = False,
+             founders: str = "auto"):
         """Save the population's state to the directory ``path`` (arrays and JSON, no pickles).
 
         The founders' haplotypes, every generation's transmission record, the tables, values,
@@ -1184,14 +1185,18 @@ class Population:
                    "pending_map": None if self._pending_map is None else self._pending_map.to_json(),
                    "deme_names": self._deme_names, "coords": list(self._coords),
                    "initial": self._initial}
-        return write_population(self, path, private, overwrite=overwrite, compress=compress)
+        return write_population(self, path, private, overwrite=overwrite, compress=compress,
+                                founders=founders)
 
     @classmethod
-    def load(cls, path, *, verify: bool = True) -> "Population":
-        """Load a population written by `save` (``verify`` checks every array's checksum)."""
+    def load(cls, path, *, verify: bool = True, lazy_founders: bool | None = None) -> "Population":
+        """Load a population written by `save` (``verify`` checks every array's checksum).
+
+        Founders saved as a recipe are regenerated, on demand when the saved ``storage_options``
+        say so; ``lazy_founders`` True/False overrides that (the alleles are the same)."""
         from ..io.population import read_population
 
-        parts = read_population(path, verify=verify)
+        parts = read_population(path, verify=verify, lazy_founders=lazy_founders)
         private = parts.pop("private")
         pop = cls.__new__(cls)
         for name in ("map", "founders", "founder_spec", "genome", "individuals", "unions",

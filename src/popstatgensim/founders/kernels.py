@@ -99,7 +99,7 @@ def _bit(x, t, f):
     return np.int64(x < t) | f
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def _draw_run(u, o, wi, r0, ra, rb, a, c, t, f, out, counts, packed):
     """Rows ``ra:rb`` (one threshold row ``t``, ``f``) of one segment: see `draw_bits`.
 
@@ -160,7 +160,7 @@ def _draw_run(u, o, wi, r0, ra, rb, a, c, t, f, out, counts, packed):
                 out[r, (a + j) >> 3] = byte << (8 - rem)
 
 
-@njit(cache=True)
+@njit(cache=True, nogil=True)
 def draw_bits(u, seg_off, seg_w, r0, r1, a, row_thr, thr, full, out, counts, packed):
     """Bernoulli alleles of rows ``r0:r1`` at sites ``a:a + W``, written straight into storage.
 

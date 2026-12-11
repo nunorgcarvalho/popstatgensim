@@ -967,13 +967,23 @@ As implemented (`simulation/population.py`):
   are recomputable from their streams.
 
 **Persistence and export, as implemented** (`io/`). `pop.save(path)` writes the state, not a
-recipe: a directory with `manifest.json` (versions, seed, spec, encoded state, and the dtype, shape
+replay (only the founders can be a recipe, see below): a directory with `manifest.json` (versions, seed, spec, encoded state, and the dtype, shape
 and SHA-256 of every array), `log.json`, and `.npz` files for the map, the packed founders, the
 tables, every generation's transmission records (plus packed haplotypes for the generations a
 dense store still holds), trait values and the realized architecture. `Population.load(path)`
 reads it back with no mating, no trait evaluation and no random draws; because streams are a pure
 function of seed, name and key, a loaded population continues `run()` exactly as the original
-would. Nothing is pickled. A test fails if orchestrator state is added without updating
+would. Nothing is pickled.
+**Founders as a recipe** (D-0098): `pop.save(path, founders="auto")` (default) does not write the
+founder alleles when the founder spec is `Independent`, `Structured` or `Copying`; the manifest
+holds the spec, seed, stream key, the recipe-format and founder-stream versions
+(`founders.base.FOUNDER_STREAM_VERSION`, bumped whenever a spec would draw different alleles
+from the same seed) and a fingerprint of a fixed sample of the alleles. `load` regenerates the
+alleles (on demand when `storage_options` has `lazy_founders`, or `lazy_founders=` forces it),
+checks the fingerprint, demes, frequencies and attributes, and raises `FounderRecipeError` on a
+version it does not have or any mismatch; it never regenerates different alleles silently.
+`founders="alleles"` writes the alleles in full (archives, other tools; always used for
+`FromArrays` founders). A test fails if orchestrator state is added without updating
 save/load. Exports share one ID scheme (`IID = <prefix><global index>`, FID by sibship):
 `write_plink` (PLINK 1 `.bed/.bim/.fam`, streamed; by default a parent is named in the `.fam`
 only if it is also exported, because PLINK otherwise treats everyone as a non-founder),
