@@ -27,7 +27,7 @@ import numpy as np
 
 from ...cohort import calibration as _calibration  # noqa: F401  (registers the statistics)
 from ..base import AscertainmentFamily, PopulationFamily
-from ._founders import founder_refs, founder_spec
+from ._founders import check_genome_slot, founder_refs, founder_spec
 
 __all__ = ["UK1900To1970", "UKBCenters", "UNIFORM_MAP", "founder_deme_map"]
 
@@ -79,12 +79,16 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     later_move : dict, optional
         `population.LaterMove` keywords (``prob``, ``mean`` in km): a move after the children
         are born, read by recruitment at ``"residence"``. Needs a map.
-    founders : {"independent", "realistic"}
+    founders : {"independent", "realistic", "coalescent"}
         The founders' genotypes: sites in linkage equilibrium at frequencies uniform on
-        0.05-0.95, or `founders.realistic` (linkage disequilibrium by copying a small panel,
-        frequencies from the UK Biobank array's spectrum; version 4's, D-0134). Founder
+        0.05-0.95, `founders.realistic` (linkage disequilibrium by copying a small panel,
+        frequencies from the UK Biobank array's spectrum; version 4's, D-0134), or the long time
+        scale (`founders.Coalescent`; the genome slot is then a site selection). Founder
         genotypes do not enter the genealogy: the same seed gives the same pedigree, births and
         places either way.
+    coalescent : dict, optional
+        For ``founders: coalescent``: `founders.Coalescent` keywords plus ``deme`` and
+        ``handoff_ratio`` (`profiles.families._founders`).
     interference_nu : float, optional
         Crossover interference of the meioses: the gamma-renewal model of shape ``nu``
         (`GenomeMap.with_interference`), set on the genome slot's map. None (the default):
@@ -111,8 +115,9 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     family_moves: dict[str, Any] | None = None
     births: Literal["fixed", "adults", "unions"] = "fixed"
     later_move: dict[str, float] | None = None
-    founders: Literal["independent", "realistic"] = "independent"
+    founders: Literal["independent", "realistic", "coalescent"] = "independent"
     interference_nu: float | None = None
+    coalescent: dict[str, Any] | None = None
 
     @classmethod
     def dataset_refs(cls, values):
@@ -231,9 +236,10 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         traits = slots.get("traits")
         if traits is not None and not isinstance(traits, Mapping):
             traits = traits.to_dict()
+        check_genome_slot(self.founders, genome)
         spec = {
             "genome": genome,
-            "founders": founder_spec(self.founders, int(n_per_generation)),
+            "founders": founder_spec(self.founders, int(n_per_generation), self.coalescent),
             "mating": self.mating().to_dict(),
             "birth_years": self.birth_year_model().to_dict(),
             "schedule": [{"generations": int(self.generations)}],
@@ -254,6 +260,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             raise NotImplementedError(f"slot aspect {slot}.{aspect}")
         from ...genome.map import GenomeMap
 
+        if not isinstance(value, GenomeMap) and dict(value).get("kind") == "sites":
+            return None                 # a site selection: the founders make the map
         g = value if isinstance(value, GenomeMap) else GenomeMap.from_dict(dict(value))
         return round(float(g.morgans), 6)
 

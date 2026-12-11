@@ -438,3 +438,25 @@ def test_population_with_a_genetic_map_and_model():
     assert spec._mutation_rate() == stdpopsim.get_species("HomSap").get_demographic_model(
         "AncientEurope_4A21").mutation_rate
     assert cmod._rate_map_cm(rm, [rm.sequence_length])[0] == pytest.approx(100 * rm.total_mass)
+
+
+# -- profiles ---------------------------------------------------------------------------------
+
+def test_profile_families_take_coalescent_founders():
+    from popstatgensim import profiles
+
+    co = {"genetic_map": None, "length_bp": 5e5, "recombination_rate": 1e-8,
+          "chromosomes": ["a"], "mutation_rate": 3e-8, "handoff_ratio": 2.0}
+    p = profiles.population("random_mating", founders="coalescent", coalescent=co, generations=2)
+    spec = p.spec(40, seed=1, genome={"kind": "sites", "select": "sequence"})
+    f = spec.founders
+    assert isinstance(f, Coalescent) and f.samples == {"pop": 40} and f.handoff_size == 80.0
+    pop = p.build(40, seed=1, genome={"kind": "sites", "select": "sequence"})
+    assert pop.individuals.n_generations == 3 and pop.map.n_sites > 0
+    with pytest.raises(Exception, match="site selection"):
+        p.build(40, seed=1)                              # the default genome slot is a map
+    with pytest.raises(Exception, match="founders that supply the map"):
+        profiles.population("random_mating", generations=1).build(
+            20, seed=1, genome={"kind": "sites"})
+    uk = profiles.population("uk_1900_1970@1")
+    assert uk.family.slot_aspect("genome", "map_length", {"kind": "sites"}) is None
