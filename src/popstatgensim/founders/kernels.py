@@ -8,7 +8,7 @@ from numba import njit, prange
 __all__ = ["copy_read", "copy_take", "copy_key", "draw_bits", "pack_bits"]
 
 
-@njit(cache=True)
+@njit(cache=True, inline="always")
 def _dense_source(v, leaf, a, cumq, P):
     """Panel row chosen by the uniform ``v``: leaf ``leaf`` (or, for an admixed haplotype with
     ``a >= 0``, the leaf where ``v`` falls in ``cumq[a]``), then a uniform haplotype of it."""
@@ -51,6 +51,46 @@ def _bits53(key, ctr):
     return _mix(key + (ctr + np.uint64(1)) * _GOLDEN) >> np.uint64(11)
 
 
+@njit(cache=True, inline="always")
+def _source_at(key, j, thr, src, leaf, adm, cumq, P):
+    """The row copied at site ``j`` given the row ``src`` copied before it: a fresh draw when
+    uniform ``3 j`` falls below the switch probability. Both uniforms are drawn and the new row
+    selected without a branch (the switch is a coin flip at most sites); the same rows as
+    `_dense_source` after a branch."""
+    c = np.uint64(3) * np.uint64(j)
+    v = np.float64(_bits53(key, c + np.uint64(1))) * _TWO53
+    if adm < 0:
+        h = np.int64(v * P)
+        cand = leaf * P + (h if h < P else P - 1)
+    else:
+        cand = _dense_source(v, leaf, adm, cumq, P)
+    return cand if _bits53(key, c) < thr[j] else src
+
+
+@njit(cache=True, inline="always")
+def _source_back(key, j, thr, leaf, adm, cumq, P):
+    """The row copied at site ``j``, looking back to the last switch at or before it."""
+    three = np.uint64(3)
+    while _bits53(key, three * np.uint64(j)) >= thr[j]:
+        j -= 1
+    return _dense_source(np.float64(_bits53(key, three * np.uint64(j) + np.uint64(1))) * _TWO53,
+                         leaf, adm, cumq, P)
+
+
+@njit(cache=True, inline="always")
+def _allele(key, j, src, leaf, adm, ov_idx, ov_thr, panel, P, overlay):
+    """Allele at site ``j`` of a haplotype copying panel row ``src``: the panel's, or at an
+    overlay site a draw from uniform ``3 j + 2`` (selected without a branch)."""
+    x = panel[src, j]
+    if overlay:
+        o = ov_idx[j]
+        lf = leaf if adm < 0 else src // P
+        d = np.uint8(_bits53(key, np.uint64(3) * np.uint64(j) + np.uint64(2))
+                     < ov_thr[lf, o if o > 0 else 0])
+        x = d if o >= 0 else x
+    return x
+
+
 @njit(cache=True, parallel=True)
 def copy_read(rows, a, b, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P, seed, out):
     """Alleles of haplotypes ``rows`` at sites ``a:b`` into ``out`` (len(rows), b - a).
@@ -67,28 +107,19 @@ def copy_read(rows, a, b, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P
     and site range can be drawn alone: the row in force at ``a`` is found by looking back to
     the last switch.
     """
-    three = np.uint64(3)
+    overlay = ov_thr.shape[1] > 0
     for k in prange(rows.shape[0]):
         r = rows[k]
         leaf = row_leaf[r]
         adm = row_adm[r]
         key = copy_key(seed, r)
-        j = a
-        while _bits53(key, three * np.uint64(j)) >= thr[j]:
-            j -= 1
-        src = _dense_source(np.float64(_bits53(key, three * np.uint64(j) + np.uint64(1)))
-                            * _TWO53, leaf, adm, cumq, P)
-        for jj in range(a, b):
-            c = three * np.uint64(jj)
-            if jj > a and _bits53(key, c) < thr[jj]:
-                src = _dense_source(np.float64(_bits53(key, c + np.uint64(1))) * _TWO53,
-                                    leaf, adm, cumq, P)
-            o = ov_idx[jj]
-            if o < 0:
-                out[k, jj - a] = panel[src, jj]
-            else:
-                out[k, jj - a] = np.uint8(_bits53(key, c + np.uint64(2))
-                                          < ov_thr[src // P, o])
+        if b <= a:
+            continue
+        src = _source_back(key, a, thr, leaf, adm, cumq, P)
+        out[k, 0] = _allele(key, a, src, leaf, adm, ov_idx, ov_thr, panel, P, overlay)
+        for jj in range(a + 1, b):
+            src = _source_at(key, jj, thr, src, leaf, adm, cumq, P)
+            out[k, jj - a] = _allele(key, jj, src, leaf, adm, ov_idx, ov_thr, panel, P, overlay)
 
 
 @njit(cache=True, parallel=True)
@@ -100,36 +131,24 @@ def copy_take(rows, sites, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, 
     back to the last switch (as `copy_read` does at its first site) across a gap of more than
     64 sites, so a read of scattered sites does not pay for the sites between them.
     """
-    three = np.uint64(3)
+    overlay = ov_thr.shape[1] > 0
     n_s = sites.shape[0]
     for k in prange(rows.shape[0]):
         r = rows[k]
         leaf = row_leaf[r]
         adm = row_adm[r]
         key = copy_key(seed, r)
-        src = 0
+        src = np.int64(0)
         cur = np.int64(-1)                 # the site ``src`` is in force at
         for i in range(n_s):
             s = sites[i]
             if cur < 0 or s - cur > 64:
-                j = s
-                while _bits53(key, three * np.uint64(j)) >= thr[j]:
-                    j -= 1
-                src = _dense_source(np.float64(_bits53(key, three * np.uint64(j) + np.uint64(1)))
-                                    * _TWO53, leaf, adm, cumq, P)
+                src = _source_back(key, s, thr, leaf, adm, cumq, P)
             else:
                 for jj in range(cur + 1, s + 1):
-                    c = three * np.uint64(jj)
-                    if _bits53(key, c) < thr[jj]:
-                        src = _dense_source(np.float64(_bits53(key, c + np.uint64(1))) * _TWO53,
-                                            leaf, adm, cumq, P)
+                    src = _source_at(key, jj, thr, src, leaf, adm, cumq, P)
             cur = s
-            o = ov_idx[s]
-            if o < 0:
-                out[k, i] = panel[src, s]
-            else:
-                out[k, i] = np.uint8(_bits53(key, three * np.uint64(s) + np.uint64(2))
-                                     < ov_thr[src // P, o])
+            out[k, i] = _allele(key, s, src, leaf, adm, ov_idx, ov_thr, panel, P, overlay)
 
 
 _MAGIC = np.uint64(0x8040201008040201)   # gathers the low bits of 8 bytes, first byte on top
