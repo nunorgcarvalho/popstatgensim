@@ -1,0 +1,17 @@
+profile:
+  kind: simulation
+  name: ukb_like
+  version: 5
+  status: released
+  description: "A UK Biobank-like cohort, version 5: version 4 with crossover interference in meiosis (gamma model, nu = 4; D-0145): population:uk_1900_1970@5 recruited by ascertainment:ukb_like@5"
+population: population:uk_1900_1970@5
+ascertainment: ascertainment:ukb_like@5
+cohort_yield: 0.0272             # versions 3 and 4's (the same genealogy and design)
+export_layout: ukb_like
+fit: fits/ukb_like/5.json      # the fit record (profiles.fit; tables in docs/architecture/ukb_like_cohort.md are generated from it)
+overrides: {}
+targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
+provenance:
+  doc: docs/architecture/ukb_like_cohort.md (version 5)
+  from: "simulation:ukb_like@4 with crossover interference (D-0145); fit carried over (meioses do not enter the genealogy; fits/ukb_like/5.json)"
+digest: 149149015857124295aef01119b945547c2dfbcfee4245b5b2680aa184f8edd7

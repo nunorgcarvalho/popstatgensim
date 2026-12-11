@@ -27,16 +27,16 @@ def pop3():
 
 
 def test_versions_are_released_with_their_parts():
-    for v in (1, 2, 3, 4):
+    for v in (1, 2, 3, 4, 5):
         sim = profiles.simulation(f"ukb_like@{v}")
         assert sim.status == "released" and not sim.problems()
         assert str(sim.population_profile.ref) == f"population:uk_1900_1970@{v}"
         assert str(sim.ascertainment_profile.ref) == f"ascertainment:ukb_like@{v}"
         assert sim.ascertainment_profile.fitted_on == sim.population_profile.ref
         assert sim.check().ok
-    assert [profiles.simulation(f"ukb_like@{v}").cohort_yield for v in (1, 2, 3, 4)] == \
-        [0.040, 0.0365, 0.0272, 0.0272]
-    assert profiles.simulation("ukb_like").ref.version == 4
+    assert [profiles.simulation(f"ukb_like@{v}").cohort_yield for v in (1, 2, 3, 4, 5)] == \
+        [0.040, 0.0365, 0.0272, 0.0272, 0.0272]
+    assert profiles.simulation("ukb_like").ref.version == 5
     # a released version is frozen: an override makes a modified profile, recorded as such
     mod = profiles.population("uk_1900_1970@3", mpf_scale=0.25)
     assert mod.label.endswith("+mods") and mod.overrides == {"mpf_scale": 0.25}
@@ -201,7 +201,7 @@ def test_matched_null_of_version_3(pop3):
 def test_version_4_is_version_3_with_realistic_founders():
     """D-0134, D-0135: realistic founders; the genealogy, recruitment and fit are version 3's."""
     sim4, sim3 = profiles.simulation("ukb_like@4"), profiles.simulation("ukb_like@3")
-    assert sim4.status == "released" and profiles.simulation("ukb_like").ref.version == 4
+    assert sim4.status == "released"
     P4, P3 = sim4.population_profile, sim3.population_profile
     assert P4.family.founders == "realistic" and P3.family.founders == "independent"
     assert P4.family.replace(founders="independent") == P3.family
@@ -224,6 +224,43 @@ def test_version_4_draws_version_3s_cohort():
                                                  genome=psg.GenomeMap.human_like(200))
     b = profiles.simulation("ukb_like@4").cohort(3000, seed=5,
                                                  genome=psg.GenomeMap.human_like(200))
+    assert np.array_equal(a.cohort.idx, b.cohort.idx)
+    for k in ("mother", "father", "sex"):
+        assert np.array_equal(np.asarray(getattr(a.cohort.pop.individuals, k)),
+                              np.asarray(getattr(b.cohort.pop.individuals, k)))
+
+
+def test_version_5_is_version_4_with_crossover_interference():
+    """D-0145: gamma-model crossover interference (nu = 4); the genealogy, recruitment and fit
+    are version 4's."""
+    sim5, sim4 = profiles.simulation("ukb_like@5"), profiles.simulation("ukb_like@4")
+    assert sim5.status == "released" and profiles.simulation("ukb_like").ref.version == 5
+    P5, P4 = sim5.population_profile, sim4.population_profile
+    assert P5.family.interference_nu == 4.0 and P4.family.interference_nu is None
+    assert P5.family.replace(interference_nu=None) == P4.family
+    assert sim5.ascertainment_profile.family == sim4.ascertainment_profile.family
+    assert sim5.ascertainment_profile.fitted_on == P5.ref
+    assert sim5.cohort_yield == sim4.cohort_yield
+    assert sim5.fit_record().profile == sim5.ref
+    spec = P5.spec(200_000, seed=1, run=False).to_dict()
+    assert spec["genome"]["interference_nu"] == 4.0
+    assert "interference_nu" not in P4.spec(200_000, seed=1, run=False).to_dict()["genome"]
+    st = profiles.statements(P5)["population"]["genome.no_interference"]
+    assert st.verdict == "violated"
+    assert profiles.statements(P4)["population"]["genome.no_interference"].verdict == "holds"
+    # a genome slot that sets another nu is refused; the same nu is accepted
+    with pytest.raises(ValueError, match="interference_nu"):
+        P5.family.build(1000, {"genome": {"kind": "human_like", "n_sites": 100,
+                                          "interference_nu": 2.0}}, {})
+
+
+@pytest.mark.slow
+def test_version_5_draws_version_4s_cohort():
+    a = profiles.simulation("ukb_like@4").cohort(3000, seed=5,
+                                                 genome=psg.GenomeMap.human_like(200))
+    b = profiles.simulation("ukb_like@5").cohort(3000, seed=5,
+                                                 genome=psg.GenomeMap.human_like(200))
+    assert b.cohort.pop.map.interference_nu == 4.0 and a.cohort.pop.map.interference_nu is None
     assert np.array_equal(a.cohort.idx, b.cohort.idx)
     for k in ("mother", "father", "sex"):
         assert np.array_equal(np.asarray(getattr(a.cohort.pop.individuals, k)),

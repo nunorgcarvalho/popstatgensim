@@ -78,6 +78,7 @@ ALONE = {
     "ascertainment:ukb_like@2": (V, E, H, H, H, V),
     "ascertainment:ukb_like@3": (V, E, V, H, V, V),
     "ascertainment:ukb_like@4": (V, E, V, H, V, V),
+    "ascertainment:ukb_like@5": (V, E, V, H, V, V),
 }
 # ignorable_genotype, no_selection_on_segregation, no_structure.broad, no_structure.fine,
 # ignorable_phenotype
@@ -86,6 +87,7 @@ JOINT = {
     "simulation:ukb_like@2": (H, H, H, V, NA),
     "simulation:ukb_like@3": (V, H, V, V, NA),
     "simulation:ukb_like@4": (V, H, V, V, NA),
+    "simulation:ukb_like@5": (V, H, V, V, NA),
 }
 
 

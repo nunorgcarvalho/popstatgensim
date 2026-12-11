@@ -85,6 +85,11 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         frequencies from the UK Biobank array's spectrum; version 4's, D-0134). Founder
         genotypes do not enter the genealogy: the same seed gives the same pedigree, births and
         places either way.
+    interference_nu : float, optional
+        Crossover interference of the meioses: the gamma-renewal model of shape ``nu``
+        (`GenomeMap.with_interference`), set on the genome slot's map. None (the default):
+        Haldane's meiosis. Version 5's is 4 (D-0145). Meioses draw from their own random
+        stream, so the genealogy is the same either way for a seed; only the genomes differ.
     """
 
     behavior = 1
@@ -107,6 +112,7 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     births: Literal["fixed", "adults", "unions"] = "fixed"
     later_move: dict[str, float] | None = None
     founders: Literal["independent", "realistic"] = "independent"
+    interference_nu: float | None = None
 
     @classmethod
     def dataset_refs(cls, values):
@@ -115,6 +121,9 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     def validate(self):
         if self.generations < 1:
             raise ValueError(f"generations must be >= 1, got {self.generations}")
+        if self.interference_nu is not None and not (np.isfinite(self.interference_nu)
+                                                     and self.interference_nu > 0):
+            raise ValueError(f"interference_nu must be positive, got {self.interference_nu}")
         if self.mpf_scale is not None:
             if self.partners != "ukb_parents":
                 raise ValueError("mpf_scale applies to partners 'ukb_parents' only")
@@ -212,6 +221,13 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         genome = slots.get("genome")
         if genome is not None and not isinstance(genome, Mapping):
             genome = genome.to_dict()
+        if genome is not None and self.interference_nu is not None:
+            given = genome.get("interference_nu")
+            if given is not None and float(given) != float(self.interference_nu):
+                raise ValueError(f"the genome slot sets interference_nu = {given}, the profile "
+                                 f"{self.interference_nu}; change the profile's parameter "
+                                 "interference_nu instead")
+            genome = {**genome, "interference_nu": float(self.interference_nu)}
         traits = slots.get("traits")
         if traits is not None and not isinstance(traits, Mapping):
             traits = traits.to_dict()
