@@ -344,7 +344,7 @@ def test_expr_reader_maps_trees_to_the_vocabulary(V, idx):
     (X.Stat("mean", (X.Sym("G", (("i", "i"), ("k", "k"))),), given=(X.Sym("p", (("k", "k"),)),)),
      "conditional"),
     (X.Sum("l", X.Sym("beta", (("k", "l"),)), excluding="k", over="site"), "excluding"),
-    (X.Sym("V_A"), "no family"),
+    (X.Sym("Z_A"), "no family"),
     (X.Sym("G", (("i", "i"), ("k", "k+1"))), "index expression"),
     (X.Sym("G", (("i", "q(i)"), ("k", "k"))), "index expression"),     # q is not an origin
     (X.Stat("corr", (X.Sym("p", (("k", "k"),)),)), "corr"),       # one argument
