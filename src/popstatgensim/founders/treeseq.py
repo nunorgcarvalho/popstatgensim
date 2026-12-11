@@ -265,11 +265,16 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
         w = b - a
         P = np.zeros(((w + 7) // 8 * 8, (k_rows + 7) // 8), dtype=np.uint8)
         c = np.searchsorted(self._offsets, np.arange(a, b), side="right") - 1
-        for j in range(w):
+        j = 0
+        while j < w:                     # one run of sites per chromosome the tile spans
             k = int(c[j])
+            e = j + int(np.searchsorted(c[j:], k, side="right"))
             v = self._variant(k)
-            v.decode(int(self._chroms[k].site_ids[a + j - self._offsets[k]]))
-            K.pack_site(v.genotypes, P[j])
+            ids = self._chroms[k].site_ids[a + j - self._offsets[k]:a + e - self._offsets[k]]
+            for i, sid in enumerate(ids.tolist()):
+                v.decode(sid)
+                K.pack_site(v.genotypes, P[j + i])
+            j = e
         out = np.empty((k_rows, P.shape[0] // 8), dtype=np.uint8)
         K.transpose_tile(P, k_rows, out)
         self.tiles_decoded += 1
