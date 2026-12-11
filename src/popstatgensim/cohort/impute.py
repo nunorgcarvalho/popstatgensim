@@ -60,7 +60,7 @@ imputation knows almost nothing about their parents beyond their own genotype** 
 ``falconer/fam_impute/methods/rdr.md``). The measure is ``theta_perp`` (``1 - tau2 / tau2_self``,
 the share of the parental variance left after the proband's own genotype that the imputation
 recovers): 0 for a lone proband imputed from frequencies, 1 for a trio. Probands below
-``min_theta_perp`` (default `RDR_MIN_THETA_PERP`, 0.02; ``None`` keeps everyone) are left out, and
+``min_theta_perp`` (default `RDR_MIN_THETA_PERP`, 0.01, which keeps first cousins (D-0137); ``None`` keeps everyone) are left out, and
 the count by method goes to the log and to ``diagnostics["rdr_filter"]``. Each imputation records
 ``theta_perp`` and ``source`` per member (`ParentalImputation.rdr_filter`):
 
@@ -91,7 +91,7 @@ _FALCONER = "falconer:"
 
 #: Default ``min_theta_perp`` of the RDR information rule (D-0065, D-0068); the same number as
 #: ``falconer.fam_impute.RDR_MIN_THETA_PERP`` (a test keeps the two equal).
-RDR_MIN_THETA_PERP = 0.02
+RDR_MIN_THETA_PERP = 0.01
 
 #: ``theta_perp`` of a member imputed by its true parents (the stage-5 truth plug-in): a trio,
 #: whose imputation is exact (``neff_design.md`` section 1; decision D-0084).
@@ -153,7 +153,7 @@ class ParentalImputation:
         Parameters
         ----------
         min_theta_perp : float or None
-            Members with ``theta_perp`` below this are left out (default 0.02); None keeps every
+            Members with ``theta_perp`` below this are left out (default 0.01); None keeps every
             imputed member. A member with no ``theta_perp`` (NaN) is kept.
 
         Returns

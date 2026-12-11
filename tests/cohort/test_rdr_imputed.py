@@ -41,7 +41,7 @@ def sparse(pop):
 # -- the rule on built-in methods (no Falconer needed for the opt-out) -----------------------------
 
 def test_default_threshold_is_falconers():
-    assert RDR_MIN_THETA_PERP == 0.02
+    assert RDR_MIN_THETA_PERP == 0.01
     if falconer_available():
         from falconer.fam_impute import RDR_MIN_THETA_PERP as theirs
         assert RDR_MIN_THETA_PERP == theirs

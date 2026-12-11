@@ -1152,7 +1152,7 @@ and a readable `str()`):
   NaN when the method does not report it) and `source` (the method that imputed it).
   `Cohort.rdr_grms(imputed=imputation)` builds the RDR matrices from the imputed sums
   (`cohort.grm.rdr_grms_from_sums`) and, as Falconer's own RDR path does, leaves out the members
-  with `theta_perp < min_theta_perp` (default 0.02, `None` keeps everyone; falconer's
+  with `theta_perp < min_theta_perp` (default 0.01 since D-0137, `None` keeps everyone; falconer's
   `rdr_information` decides, `fam_impute/methods/rdr.md` explains and calibrates it). The count
   left out, by method, goes to the log and to `imputation.diagnostics["rdr_filter"]`; members with
   no `theta_perp` are kept. `freq` and `pcs` have `theta_perp = 0`, so the rule leaves all of them
@@ -1181,7 +1181,7 @@ and a readable `str()`):
     `"parental"` / `"proband"` alone; the parental PCs are `falconer.rdr.parental_pcs` of the true
     or imputed parental sums on one `falconer.pca` of the members used (`estimators._cohort.rdr_pcs`).
   - *Still duplicated in popstatgensim:* (1) the NumPy reference RDR matrices, now only in
-    `tests/helpers/native_reference.py` as the independent check (no library fallback); (2) the number 0.02 (`RDR_MIN_THETA_PERP`, a test keeps it equal
+    `tests/helpers/native_reference.py` as the independent check (no library fallback); (2) the number 0.01 (`RDR_MIN_THETA_PERP`, 0.02 before D-0137, a test keeps it equal
     to Falconer's); (3) the built-in imputers `sibs`, `freq` and `pcs` with their hand-set
     `theta_perp` (0 or unknown), which Falconer's `lin_eq2`, `uaf_pop` and `uaf_pc` cover with
     Falconer's own `theta_perp`; (4) the simulator-side truth of the RDR components

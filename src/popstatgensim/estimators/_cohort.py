@@ -32,7 +32,7 @@ RDR from imputed parents
 ------------------------
 ``greml(cohort, "y", components="rdr", imputed=r)`` (and ``he``) fits RDR on the members of the
 imputation ``r = cohort.impute_parental(method)`` that carry information about their parents:
-`Cohort.rdr_grms` leaves out those with ``theta_perp < min_theta_perp`` (default 0.02, ``None``
+`Cohort.rdr_grms` leaves out those with ``theta_perp < min_theta_perp`` (default 0.01, ``None``
 keeps everyone; Falconer's information rule, decisions D-0065 and D-0068). The matrices are
 Falconer's (`falconer.grm.rdr` on the imputed sums), the fit is Falconer's (``falconer.rdr.fit``), the
 rule is Falconer's (`rdr_information`): this module only chooses the members and passes the
