@@ -72,6 +72,7 @@ class ExportContext:
         self._sorted_idx, self._sorted_pos = self.samples.idx[order], order
         self._cache: dict = {}
         self.truth_files: list[Path] = []
+        self.phase_stats = {"het": 0, "switch": 0, "flip": 0}
 
     # -- randomness ---------------------------------------------------------------------------
 
@@ -191,6 +192,13 @@ class ExportContext:
             g = x.astype(np.int8)
             g[self.missing_mask(a, b)] = MISSING_DOSAGE
             yield slice(a, b), g
+
+    def phased_blocks(self, sl: slice | None = None, block_size: int | None = None):
+        """Observed haplotypes in blocks: ``(slice, (n, 2, w) int8)`` with the layout's phasing
+        errors and missing calls applied (see `popstatgensim.export.phasing`)."""
+        from .phasing import phased_blocks
+
+        return phased_blocks(self, sl, block_size)
 
     # -- files --------------------------------------------------------------------------------
 
