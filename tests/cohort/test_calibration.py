@@ -72,10 +72,10 @@ def _family(v):
     return profiles.population(f"uk_1900_1970@{v}").family
 
 
-def test_version_3_is_the_default_and_versions_1_2_stay_available():
-    assert profiles.simulation("ukb_like").ref.version == 3
-    assert profiles.population("uk_1900_1970").ref.version == 3
-    assert profiles.ascertainment("ukb_like").ref.version == 3
+def test_version_4_is_the_default_and_versions_1_2_stay_available():
+    assert profiles.simulation("ukb_like").ref.version == 4
+    assert profiles.population("uk_1900_1970").ref.version == 4
+    assert profiles.ascertainment("ukb_like").ref.version == 4
     f1 = _family(1)
     assert f1.partners == "uk_1970" and f1.mpf_scale is None
     assert ukb_sampling_design(1) == SamplingDesign(

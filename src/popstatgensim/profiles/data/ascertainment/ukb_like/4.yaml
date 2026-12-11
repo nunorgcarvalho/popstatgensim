@@ -2,7 +2,7 @@ profile:
   kind: ascertainment
   name: ukb_like
   version: 4
-  status: draft
+  status: released
   description: "UK Biobank's recruitment: invitations by distance to the 22 assessment centers, participation by center, birth year and sex, and referral of relatives and mates"
 family: ukb_centers
 behavior: 1
@@ -79,4 +79,4 @@ targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
 provenance:
   fit: simulation:ukb_like@4
   from: "ascertainment:ukb_like@3, the same parameters, fitted_on population:uk_1900_1970@4: that population has version 3's genealogy for the same seed (only the founders' genotypes differ), so version 3's fit holds; verified in fits/ukb_like/4.json"
-digest: null
+digest: 91cfe546f52d8691d206e422a900fa5042cb7f509d1def4df936c4153431e6d6

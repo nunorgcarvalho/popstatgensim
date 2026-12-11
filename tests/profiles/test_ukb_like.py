@@ -27,16 +27,16 @@ def pop3():
 
 
 def test_versions_are_released_with_their_parts():
-    for v in (1, 2, 3):
+    for v in (1, 2, 3, 4):
         sim = profiles.simulation(f"ukb_like@{v}")
         assert sim.status == "released" and not sim.problems()
         assert str(sim.population_profile.ref) == f"population:uk_1900_1970@{v}"
         assert str(sim.ascertainment_profile.ref) == f"ascertainment:ukb_like@{v}"
         assert sim.ascertainment_profile.fitted_on == sim.population_profile.ref
         assert sim.check().ok
-    assert [profiles.simulation(f"ukb_like@{v}").cohort_yield for v in (1, 2, 3)] == \
-        [0.040, 0.0365, 0.0272]
-    assert profiles.simulation("ukb_like").ref.version == 3
+    assert [profiles.simulation(f"ukb_like@{v}").cohort_yield for v in (1, 2, 3, 4)] == \
+        [0.040, 0.0365, 0.0272, 0.0272]
+    assert profiles.simulation("ukb_like").ref.version == 4
     # a released version is frozen: an override makes a modified profile, recorded as such
     mod = profiles.population("uk_1900_1970@3", mpf_scale=0.25)
     assert mod.label.endswith("+mods") and mod.overrides == {"mpf_scale": 0.25}
@@ -199,9 +199,9 @@ def test_matched_null_of_version_3(pop3):
 
 
 def test_version_4_is_version_3_with_realistic_founders():
-    """D-0134: realistic founders; the genealogy, recruitment and fit are version 3's."""
+    """D-0134, D-0135: realistic founders; the genealogy, recruitment and fit are version 3's."""
     sim4, sim3 = profiles.simulation("ukb_like@4"), profiles.simulation("ukb_like@3")
-    assert sim4.status == "draft" and profiles.simulation("ukb_like").ref.version == 3
+    assert sim4.status == "released" and profiles.simulation("ukb_like").ref.version == 4
     P4, P3 = sim4.population_profile, sim3.population_profile
     assert P4.family.founders == "realistic" and P3.family.founders == "independent"
     assert P4.family.replace(founders="independent") == P3.family

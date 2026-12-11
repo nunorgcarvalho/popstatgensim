@@ -12,7 +12,7 @@ size.
 from popstatgensim import profiles
 from popstatgensim.cohort import family_structure
 
-sim = profiles.simulation("ukb_like")      # the default version (3); "ukb_like@2" for version 2
+sim = profiles.simulation("ukb_like")      # the default version (4); "ukb_like@3" for version 3
 sc = sim.cohort(20_000, seed=1)            # population + recruitment; sc.cohort is the Cohort
 fs = family_structure(sc.cohort)           # pairs, sibling groups, families (KING classes)
 print(fs.compare())                        # beside UK Biobank, per 10,000 and at 487,661
@@ -38,13 +38,11 @@ tens of percent). Version 1 at 20,000: 4.7 minutes and 14.1 GB on the same core.
 birth-year draw, which was about a fifth of a 20,000 run, is now about 4% of it (about 9 s
 against 37 s per run; its output is bit identical).
 
-**Versions.** **Version 4** (`simulation:ukb_like@4`, a draft) is version 3 with realistic
-founders: linkage disequilibrium and the UK Biobank array's allele frequency spectrum (D-0134);
-its genealogy, recruitment and fit are version 3's (see
-[Founders: realistic founders (version 4)](#founders-realistic-founders-version-4)). It stays a
-draft, not the default, until the user settles the founder model's panel size. The default is
-**version 3** (`simulation:ukb_like@3`, the registry's default
-since 2026-12-09): version 2's mating with identical and fraternal twins, a population living
+**Versions.** The default is **version 4** (`simulation:ukb_like@4`, the registry's default
+since 2026-12-11): version 3 with realistic founders, carrying linkage disequilibrium and the UK
+Biobank array's allele frequency spectrum (D-0134, D-0135); its genealogy, recruitment and fit are
+version 3's (see [Founders: realistic founders (version 4)](#founders-realistic-founders-version-4)).
+**Version 3** (`simulation:ukb_like@3`, the default from 2026-12-09 to 2026-12-11) has version 2's mating with identical and fraternal twins, a population living
 on a map of Great Britain's population density where adults settle near their birthplace,
 families move between births and people move once more after their children are born, and
 recruitment by distance to UK Biobank's 22 assessment centers on the stage language for
@@ -1021,12 +1019,23 @@ total LD. Its decay is a single exponential: about twice the array's r^2 at 0.02
 little beyond 0.5 cM. LD shows at array density; on the default genome slot (10,000 sites, about
 3 per cM) neighboring sites are nearly unlinked.
 
-**What the panel costs.** Founder frequencies are the panels': multiples of 1/13. Alleles rarer
-than about 4% are mostly fixed in the founders: about 52% of the array's sites are polymorphic
-in them, and the founders' heterozygosity is 0.155 (`(1 - 1/P)` times the spectrum's 0.168).
-`p0` stays the model's root frequency (D-0099, D-0101), so a fixed site keeps its spectrum `p0`;
-causal sites are drawn among polymorphic ones (D-0102). A larger panel keeps more of the spectrum
-but weakens the LD. This trade-off is with the user, which is why version 4 is still a draft.
+**Rare variants: the overlay** (D-0135). Copied alleles take the panels' frequencies, multiples
+of 1/13, so on its own the panel fixes most alleles rarer than about 4%: only about 52% of the
+array's sites would be polymorphic in the founders. `Copying(overlay_maf=...)` therefore draws
+every site whose root minor allele frequency is below a cut independently, at the frequency of
+the leaf the haplotype is copying at that site, instead of copying it; `REALISTIC` sets
+`overlay_maf="auto"`, a cut of `1/(2P)` = 0.038, which puts about 45% of the array's sites in the
+overlay. Overlay sites carry no LD. `p0` stays the model's root frequency (D-0099, D-0101), and
+causal sites are drawn among polymorphic ones (D-0102). What it achieves
+(`validation/realistic_founders_check.py`, all 716,197 array sites): with 150,000 founders, 89% of
+sites are polymorphic (81% of copied sites, nearly all overlay sites) and the mean heterozygosity
+is 0.156, against the array's 0.168; with 5,000 founders, 86% and 0.156. The price is LD: among
+sites with MAF of at least 1% (5,000 founders, chromosomes 1, 7, 14 and 21), about a third are
+overlay sites without LD, so the mean r^2 is about 0.030 at 0.002-0.005 cM (array 0.078) and 0.025
+at 0.02-0.035 cM (array 0.050), and the mean LD Score is 2.1 (array 4.3); between copied sites the
+LD is the fitted model's above. The overlay is a shortcut: ideally the simulator would support rare variants
+fully, with realistic haplotype structure (for example a coalescent with recombination), rather
+than drawing them without LD.
 
 **The fit carries over.** The founders' genotypes do not enter the genealogy: pedigree, births,
 places and recruitment draw from their own random streams. Three cohorts of about 20,000 (seeds
@@ -1047,9 +1056,10 @@ GB of packed alleles (falconer's bench ran out of memory at 48 GB), which is why
 drawn on demand.
 
 **Drawing on demand.** `Copying` draws its panels up front. Each founder haplotype then copies
-them through a counter-based (SplitMix64) stream of its own, with two uniforms per site: one
+them through a counter-based (SplitMix64) stream of its own, with three uniforms per site: one
 decides a switch (probability `1 - exp(-expected switches in the gap)`, certain at a
-chromosome's first site), the other chooses the new panel row. That is the Poisson copying
+chromosome's first site), one chooses the new panel row, and one draws the allele at an overlay
+site. That is the Poisson copying
 process exactly, since only a gap's last switch matters and its row is a fresh draw. Any
 haplotype and range of sites can be drawn alone, looking back to the last switch before the range,
 so lazy and full draws give the same alleles.

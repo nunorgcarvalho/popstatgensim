@@ -287,14 +287,15 @@ name, so its people are not paired with the design's (they are with another null
 
 **Founders.** All three take `founders`: `independent` (the default: sites in linkage
 equilibrium at frequencies uniform on 0.05-0.95, so theory checks stay exact) or `realistic`
-(`founders.realistic`, D-0134: `Copying` with a panel of 13 haplotypes and 417 switches per
-Morgan over the UK Biobank array's allele frequency spectrum; for `demes`, over the islands'
+(`founders.realistic`, D-0134, D-0135: `Copying` with a panel of 13 haplotypes and 417 switches
+per Morgan over the UK Biobank array's allele frequency spectrum, with sites of minor allele
+frequency below 1/26 drawn without LD by the rare-variant overlay; for `demes`, over the islands'
 Balding-Nichols tree with that spectrum at the root). `profiles.population("random_mating",
 founders="realistic")` is ordinary use; the profile then names the spectrum as a dataset, so its
 digest covers it. Realistic founders need a linked genome, and their LD shows only at a density
-of tens of sites per cM or more (the array has about 200). About half of the array's sites, the
-rare ones, are fixed in the founders (founder frequencies are multiples of 1/13), so ask for
-about twice the polymorphic sites a trait needs. They can be drawn on demand like independent
+of tens of sites per cM or more (the array has about 200). The overlay keeps the rare sites
+polymorphic (89% of the array's sites with 150,000 founders, heterozygosity 0.156), but they
+carry no LD, which halves the mean LD Score among sites with MAF of at least 1%. They can be drawn on demand like independent
 ones (`storage_options: {lazy_founders: true}` on a mosaic population). The model, its
 parameters and their sources are in
 [../architecture/ukb_like_cohort.md](../architecture/ukb_like_cohort.md#founders-realistic-founders-version-4).
@@ -321,16 +322,15 @@ Falconer's "20 / 35 / 60%" are exact independent draws per generation, as `gener
 
 | reference | family (module `profiles/families/ukb_like.py` unless noted) | what |
 |---|---|---|
-| `population:uk_1900_1970@1..4` | `uk_1900_1970` | mating, birth years, generations; `@3` adds twins, the 1975 density map (`density: gb_1975_20km`, a dataset), dispersal, family moves and the later move; `@4` (draft) adds realistic founders |
+| `population:uk_1900_1970@1..4` | `uk_1900_1970` | mating, birth years, generations; `@3` adds twins, the 1975 density map (`density: gb_1975_20km`, a dataset), dispersal, family moves and the later move; `@4` adds realistic founders |
 | `ascertainment:ukb_like@1`, `@2` | `window` (section 10) | birth window, fraction, referral of first-degree relatives and mates (a `SamplingDesign`); `@2` adds birth-year deciles |
 | `ascertainment:ukb_like@3`, `@4` | `ukb_centers` | reach of the 22 assessment centers at `residence`, participation by center, birth year and sex, referral |
 | `simulation:ukb_like@1..4` | (pairs) | the pairs, with the yields 0.040, 0.0365, 0.0272 and 0.0272 |
 | `targets:ukb_family_counts@1`, `ukb_geo@1`, `ukb_facts@1` | statistics `cohort_stats`, `geography_stats`, `population_stats`, `cohort_composition` (`cohort/calibration.py`) | UK Biobank's aggregates |
 
-Versions 1 to 3 are released; the registry's defaults are version 3. **Version 4**
-(`population:uk_1900_1970@4`, `ascertainment:ukb_like@4`, `simulation:ukb_like@4`) is version 3
-with realistic founders (`founders: realistic`, D-0134). It is a draft until the user settles the
-founder model's panel size; the family's field `founders` (default `independent`) is what
+Versions 1 to 4 are released; the registry's defaults are version 4 (since 2026-12-11).
+**Version 4** (`population:uk_1900_1970@4`, `ascertainment:ukb_like@4`, `simulation:ukb_like@4`)
+is version 3 with realistic founders (`founders: realistic`, D-0134, D-0135). The family's field `founders` (default `independent`) is what
 changes, and version 3's genealogy, recruitment and fit carry over unchanged (the founders'
 genotypes do not enter the genealogy). Version 3's population **provides**
 positions `at: [birth, home, residence]` in the frame `bng_km`, and its ascertainment
