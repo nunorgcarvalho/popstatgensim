@@ -40,25 +40,33 @@ def _dense_source(v, leaf, a, cumq, P):
     return leaf * P + min(int(v * P), P - 1)
 
 
-def copy_block_reference(panel, carry, ev_off, ev_col, ev_src, dcol, dprob, du, row_leaf,
-                         row_adm, cumq, P):
-    """Plain numpy version of ``founders.kernels.copy_block``: returns (out, new carry)."""
-    k, w = carry.shape[0], panel.shape[1]
-    out = np.empty((k, w), dtype=np.uint8)
-    carry = carry.copy()
-    for r in range(k):
-        s = carry[r]
-        cols, srcs = ev_col[ev_off[r]:ev_off[r + 1]], ev_src[ev_off[r]:ev_off[r + 1]]
-        for j in range(w):
-            d = np.flatnonzero(dcol == j)
-            if d.size and du[r, d[0]] < dprob[d[0]]:
-                s = _dense_source(du[r, d[0]] / dprob[d[0]], row_leaf[r], row_adm[r], cumq, P)
-            hit = np.flatnonzero(cols == j)
-            if hit.size:
-                s = srcs[hit[-1]]
-            out[r, j] = panel[s, j]
-        carry[r] = s
-    return out, carry
+_U64 = (1 << 64) - 1
+_GOLDEN = 0x9E3779B97F4A7C15
+
+
+def _mix(z):
+    z = ((z ^ (z >> 30)) * 0xBF58476D1CE4E5B9) & _U64
+    z = ((z ^ (z >> 27)) * 0x94D049BB133111EB) & _U64
+    return z ^ (z >> 31)
+
+
+def _bits53(key, ctr):
+    return _mix((key + (ctr + 1) * _GOLDEN) & _U64) >> 11
+
+
+def copy_read_reference(rows, a, b, thr, panel, row_leaf, row_adm, cumq, P, seed):
+    """Plain Python version of ``founders.kernels.copy_read``, walking every site from 0."""
+    out = np.empty((len(rows), b - a), dtype=np.uint8)
+    for k, r in enumerate(rows):
+        key = _mix(seed ^ _mix((int(r) + _GOLDEN) & _U64))
+        src = None
+        for j in range(b):
+            if _bits53(key, 2 * j) < int(thr[j]):
+                src = _dense_source(_bits53(key, 2 * j + 1) / 2.0 ** 53, row_leaf[r],
+                                    row_adm[r], cumq, P)
+            if j >= a:
+                out[k, j - a] = panel[src, j]
+    return out
 
 
 def assemble_reference(rows, n_sites, packed, blocks):

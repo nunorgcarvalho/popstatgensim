@@ -143,7 +143,8 @@ def test_not_eligible():
     genome = GenomeMap.uniform(300, n_chrom=2, morgans=2.0)
     rng = np.random.default_rng(0)
     base = Independent(n=20)
-    assert lazy_founders(Copying(base=base, panel_size=4), genome, rng) is None
+    copying = lazy_founders(Copying(base=base, panel_size=4), genome, rng)
+    assert copying is not None and copying.haplotypes.lazy      # Copying is eligible
     assert lazy_founders(FromArrays(haplotypes=np.zeros((4, 300), dtype=np.uint8)), genome, rng) is None
     mt = np.random.Generator(np.random.MT19937(0))
     assert lazy_founders(base, genome, mt) is None

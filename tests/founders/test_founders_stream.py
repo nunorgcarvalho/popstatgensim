@@ -12,7 +12,6 @@ from helpers.founders_reference import assemble_reference, frequency_model_refer
 
 from popstatgensim.founders import Copying, Independent, Structured
 from popstatgensim.founders import base as base_mod
-from popstatgensim.founders import copying as copying_mod
 from popstatgensim.founders import kernels
 from popstatgensim.genome import GenomeMap
 
@@ -113,17 +112,16 @@ def test_stream_is_consumed_exactly(monkeypatch, bit_generator):
     assert np.array_equal(a.bit_generator.random_raw(5), b.bit_generator.random_raw(5))
 
 
-def test_copying_assembly_matches_numpy(monkeypatch):
+def test_copying_packed_matches_unpacked():
     spec = Copying(base=Structured.islands(2, 30, 0.1, admixture=np.array([[0.5, 0.5]])),
                    panel_size=6, rate_variation=0.5)
     genome = GenomeMap.uniform(1003, n_chrom=2)
-    for packed in (True, False):
-        f = spec.generate(genome, np.random.default_rng(4), packed=packed)
-        monkeypatch.setattr(copying_mod, "_assemble", assemble_reference)
-        g = spec.generate(genome, np.random.default_rng(4), packed=packed)
-        monkeypatch.undo()
-        _assert_same(f, g)
-        assert np.array_equal(f.site_attrs["switch_rate"], g.site_attrs["switch_rate"])
+    f = spec.generate(genome, np.random.default_rng(4), packed=True)
+    g = spec.generate(genome, np.random.default_rng(4), packed=False)
+    assert f.haplotypes.packed and not g.haplotypes.packed
+    assert np.array_equal(f.haplotypes.block(0, 1003), g.haplotypes.block(0, 1003))
+    assert np.array_equal(f.freq, g.freq) and np.array_equal(f.deme, g.deme)
+    assert np.array_equal(f.site_attrs["switch_rate"], g.site_attrs["switch_rate"])
 
 
 @pytest.mark.parametrize("w", [1, 7, 8, 9, 16, 23])

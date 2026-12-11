@@ -24,10 +24,13 @@ user decisions D-0099 and D-0101), known from the layout pass, so nothing is cou
 realized frequencies are counted on demand for the stream blocks holding the sites asked for
 (`LazyFounderHaplotypes.allele_freq`, `Founders.realized_freq`), without storing alleles.
 
-Not eligible (`lazy_founders` returns None, and the caller draws eagerly): specs that are not
-frequency models (`Copying`, `FromArrays`, `Coalescent`), allele streams whose bit generator
-cannot jump (not PCG64 or PCG64DXSM), and admixed founders whose per-row thresholds would exceed
-``max_admixed_bytes``.
+`Copying` founders are drawn on demand their own way (`founders.copying.CopyingHaplotypes`:
+the panels are drawn up front, each haplotype copied from them when read); `lazy_founders`
+returns those for a `Copying` spec.
+
+Not eligible (`lazy_founders` returns None, and the caller draws eagerly): `FromArrays` and
+`Coalescent`, frequency models whose allele stream's bit generator cannot jump (not PCG64 or
+PCG64DXSM), and admixed founders whose per-row thresholds would exceed ``max_admixed_bytes``.
 """
 
 from __future__ import annotations
@@ -498,10 +501,13 @@ class LazyFounderHaplotypes(FounderHaplotypes):
 # ---------------------------------------------------------------------------------------------
 
 def lazy_eligible(spec, rng: np.random.Generator | None = None) -> bool:
-    """Whether ``spec`` can draw its founders on demand: a frequency model (`Independent`,
-    `Structured`) whose allele stream (spawned from ``rng``) can jump."""
+    """Whether ``spec`` can draw its founders on demand: `Copying`, or a frequency model
+    (`Independent`, `Structured`) whose allele stream (spawned from ``rng``) can jump."""
     from .base import _FrequencyModel
+    from .copying import Copying
 
+    if isinstance(spec, Copying):
+        return True
     if not isinstance(spec, _FrequencyModel):
         return False
     if rng is not None and type(rng.bit_generator) not in (np.random.PCG64, np.random.PCG64DXSM):
@@ -522,8 +528,12 @@ def lazy_founders(spec, map: GenomeMap, rng: np.random.Generator, *,
     ``max_admixed_bytes`` are drawn eagerly from the same substreams (``packed`` applies
     then), so the result is always the founders of ``spec.generate(map, rng)``.
     """
+    from .copying import Copying
+
     if not lazy_eligible(spec, rng):
         return None
+    if isinstance(spec, Copying):
+        return spec.generate(map, rng, lazy=True)
     r_layout, r_freq, r_alleles = rng.spawn(3)
     layout = spec._layout(r_layout)
     if layout.n_admixed and 2 * layout.n_admixed * map.n_sites * 5 > max_admixed_bytes:
