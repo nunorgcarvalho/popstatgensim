@@ -31,11 +31,16 @@ def test_copy_read_matches_reference():
     row_adm = np.array([-1] * 6 + [0, 1, 2], dtype=np.int64)
     cumq = np.cumsum(rng.dirichlet(np.ones(n_leaves), size=3), axis=1)
     seed = 12345
-    want = copy_read_reference(np.arange(k), 0, m, thr, panel, row_leaf, row_adm, cumq, P, seed)
+    ov_idx = np.full(m, -1, dtype=np.int64)
+    ov_idx[[3, 4, 26, 40]] = np.arange(4)                # overlay sites
+    ov_thr = np.floor(rng.random((n_leaves, 4)) * 2.0**53).astype(np.uint64)
+    want = copy_read_reference(np.arange(k), 0, m, thr, ov_idx, ov_thr, panel, row_leaf,
+                               row_adm, cumq, P, seed)
     rows = np.array([1, 4, 7, 8], dtype=np.int64)
     for a, b in [(0, 7), (7, 20), (20, 41), (41, 60), (3, 9), (50, 51), (26, 60)]:
         out = np.empty((rows.size, b - a), np.uint8)
-        copy_read(rows, np.int64(a), np.int64(b), thr, panel, row_leaf, row_adm, cumq,
+        copy_read(rows, np.int64(a), np.int64(b), thr, ov_idx, ov_thr, panel, row_leaf,
+                  row_adm, cumq,
                   np.int64(P), np.uint64(seed), out)
         assert np.array_equal(out, want[rows, a:b]), (a, b)
 
@@ -48,7 +53,7 @@ def test_lazy_equals_eager_in_any_order():
     eager = c.generate(m, np.random.default_rng(1)).haplotypes.block(0, m.n_sites)
     lazy = c.generate(m, np.random.default_rng(1), lazy=True).haplotypes
     assert isinstance(lazy, CopyingHaplotypes) and lazy.lazy
-    assert lazy.nbytes < 50_000                    # panels and tables, not the alleles
+    assert lazy.nbytes < 100_000                   # panels and tables, not the alleles
     rows = np.array([5, 3, 3, 77])
     assert np.array_equal(lazy.block(1500, 1700, rows), eager[rows, 1500:1700])
     assert np.array_equal(lazy.block(100, 200, rows), eager[rows, 100:200])
@@ -234,3 +239,32 @@ def test_admixed_founders_copy_from_their_sources():
     mix = 0.5 * (fr[0] + fr[1])
     assert np.corrcoef(fr[2], mix)[0, 1] > 0.9
     assert abs(np.mean(fr[2] - mix)) < 0.01
+
+
+def test_rare_variant_overlay():
+    """Sites with root MAF below the cut are drawn independently at the leaf frequency: the
+    spectrum's frequencies, no LD; the others are copied (D-0135)."""
+    from helpers.founders_reference import r2_at_lag
+
+    base = Independent(n=3000, afs=("uniform", 0.0, 0.2))
+    m = GenomeMap.uniform(4000, n_chrom=1, morgans=0.04)     # 0.001 cM apart
+    c = Copying(base=base, panel_size=8, switches_per_morgan=100.0, overlay_maf="auto")
+    assert c.overlay_cut == 1 / 16
+    f = c.generate(m, np.random.default_rng(2))
+    h = f.haplotypes.block(0, m.n_sites)
+    ov = np.minimum(f.freq, 1 - f.freq) < 1 / 16
+    assert 0.2 < ov.mean() < 0.4
+    p = h.mean(axis=0)
+    # overlay sites: realized = p0 within binomial noise; all polymorphic unless p0 is tiny
+    z = (p[ov] - f.freq[ov]) / np.sqrt(f.freq[ov] * (1 - f.freq[ov]) / 6000 + 1e-12)
+    assert abs(z.mean()) < 0.2 and np.std(z) < 1.3
+    # copied sites keep r^2 ~ 1/(P - 1) between neighbors; overlay pairs have none
+    r2, idx = r2_at_lag(h, 1)
+    both_copied = ~ov[idx] & ~ov[idx + 1]
+    both_ov = ov[idx] & ov[idx + 1]
+    assert abs(r2[both_copied].mean() * 7 - 1) < 0.15
+    assert abs(r2[both_ov].mean()) < 0.003
+    lazy = c.generate(m, np.random.default_rng(2), lazy=True).haplotypes
+    assert np.array_equal(lazy.block(1000, 1500, [5, 9]), h[[5, 9], 1000:1500])
+    with pytest.raises(ValueError):
+        Copying(base=base, overlay_maf="sometimes")

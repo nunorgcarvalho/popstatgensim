@@ -52,33 +52,43 @@ def _bits53(key, ctr):
 
 
 @njit(cache=True, parallel=True)
-def copy_read(rows, a, b, thr, panel, row_leaf, row_adm, cumq, P, seed, out):
+def copy_read(rows, a, b, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P, seed, out):
     """Alleles of haplotypes ``rows`` at sites ``a:b`` into ``out`` (len(rows), b - a).
 
     Each haplotype copies a panel row and re-chooses it, afresh, at site ``j`` when uniform
-    number ``2 j`` of its counter-based stream (`copy_key`, SplitMix64) falls below the switch
+    number ``3 j`` of its counter-based stream (`copy_key`, SplitMix64) falls below the switch
     probability ``thr[j] / 2^53`` (``1 - exp(-expected switches in the gap)``; ``2^53``, a
-    certain switch, at the first site of every chromosome); uniform ``2 j + 1`` then picks the
+    certain switch, at the first site of every chromosome); uniform ``3 j + 1`` then picks the
     new row. That is the Poisson copying process exactly (only a gap's last switch matters, and
-    its row is a fresh draw). As every site has its own uniforms, any haplotype and site range
-    can be drawn alone: the row in force at ``a`` is found by looking back to the last switch.
+    its row is a fresh draw). At an overlay site (``ov_idx[j] = o >= 0``) the allele is not
+    copied but drawn: 1 when uniform ``3 j + 2`` is below ``ov_thr[leaf, o] / 2^53``, the
+    frequency of the leaf of the row being copied (its own leaf, or for an admixed haplotype
+    the leaf of its current ancestry tract). As every site has its own uniforms, any haplotype
+    and site range can be drawn alone: the row in force at ``a`` is found by looking back to
+    the last switch.
     """
+    three = np.uint64(3)
     for k in prange(rows.shape[0]):
         r = rows[k]
         leaf = row_leaf[r]
         adm = row_adm[r]
         key = copy_key(seed, r)
         j = a
-        while _bits53(key, np.uint64(2 * j)) >= thr[j]:
+        while _bits53(key, three * np.uint64(j)) >= thr[j]:
             j -= 1
-        src = _dense_source(np.float64(_bits53(key, np.uint64(2 * j + 1))) * _TWO53, leaf, adm,
-                            cumq, P)
-        out[k, 0] = panel[src, a]
-        for jj in range(a + 1, b):
-            if _bits53(key, np.uint64(2 * jj)) < thr[jj]:
-                src = _dense_source(np.float64(_bits53(key, np.uint64(2 * jj + 1))) * _TWO53,
+        src = _dense_source(np.float64(_bits53(key, three * np.uint64(j) + np.uint64(1)))
+                            * _TWO53, leaf, adm, cumq, P)
+        for jj in range(a, b):
+            c = three * np.uint64(jj)
+            if jj > a and _bits53(key, c) < thr[jj]:
+                src = _dense_source(np.float64(_bits53(key, c + np.uint64(1))) * _TWO53,
                                     leaf, adm, cumq, P)
-            out[k, jj - a] = panel[src, jj]
+            o = ov_idx[jj]
+            if o < 0:
+                out[k, jj - a] = panel[src, jj]
+            else:
+                out[k, jj - a] = np.uint8(_bits53(key, c + np.uint64(2))
+                                          < ov_thr[src // P, o])
 
 
 _MAGIC = np.uint64(0x8040201008040201)   # gathers the low bits of 8 bytes, first byte on top

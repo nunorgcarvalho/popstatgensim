@@ -46,6 +46,7 @@ def test_realistic_is_copying_over_the_spectrum():
     c = realistic(100)
     assert isinstance(c, Copying) and c.panel_size == REALISTIC["panel_size"]
     assert c.switches_per_morgan == REALISTIC["switches_per_morgan"]
+    assert c.overlay_maf == "auto" and c.overlay_cut == 1 / 26
     assert c.base == Independent(n=100, afs=("spectrum", "ukb_array"))
     s = realistic(Structured.islands(2, 10, 0.05))
     assert s.base.afs == ("spectrum", "ukb_array") and isinstance(s.base, Structured)
@@ -56,13 +57,15 @@ def test_realistic_is_copying_over_the_spectrum():
 def test_realistic_parameters_are_pinned():
     # changing these changes every profile with founders: realistic; bump the families'
     # behavior versions (profiles) when doing so
-    assert REALISTIC == {"spectrum": "ukb_array", "panel_size": 13, "switches_per_morgan": 417.0}
+    assert REALISTIC == {"spectrum": "ukb_array", "panel_size": 13, "switches_per_morgan": 417.0,
+                         "overlay_maf": "auto"}
 
 
 @pytest.mark.slow
 def test_realistic_founders_heterozygosity_and_short_range_ld():
-    """Founder heterozygosity about (1 - 1/P) times the spectrum's; r^2 of close sites about
-    1/(P - 1) (the array's 0.082 below 0.002 cM)."""
+    """With the overlay (D-0135): founder heterozygosity about 0.156 (the spectrum's, times
+    (1 - 1/P) at copied sites) and about 89% of sites polymorphic; r^2 of close copied sites
+    about 1/(P - 1) (the array's 0.082 below 0.002 cM)."""
     from helpers.founders_reference import r2_at_lag
 
     m = GenomeMap.uniform(20_000, n_chrom=1, morgans=0.2)     # 0.001 cM apart
@@ -71,6 +74,11 @@ def test_realistic_founders_heterozygosity_and_short_range_ld():
     p = h.mean(axis=0)
     P = REALISTIC["panel_size"]
     het = np.mean(2 * p * (1 - p))
-    assert abs(het / (allele_spectrum("ukb_array").mean_het * (1 - 1 / P)) - 1) < 0.05
-    r2, _ = r2_at_lag(h, 1)
-    assert abs(r2.mean() * (P - 1) - np.exp(-2 * 417.0 * 1e-5)) < 0.1
+    assert abs(het - 0.156) < 0.008
+    copied = np.minimum(f.freq, 1 - f.freq) >= 1 / (2 * P)
+    q, K = f.freq, h.shape[0]
+    want = np.where(copied, 1 - q ** P - (1 - q) ** P, 1 - q ** K - (1 - q) ** K)
+    assert abs(np.mean((p > 0) & (p < 1)) - want.mean()) < 0.02     # ~0.85 at 4,000 haplotypes
+    r2, idx = r2_at_lag(h, 1)
+    sel = copied[idx] & copied[idx + 1]
+    assert abs(r2[sel].mean() * (P - 1) - np.exp(-2 * 417.0 * 1e-5)) < 0.1

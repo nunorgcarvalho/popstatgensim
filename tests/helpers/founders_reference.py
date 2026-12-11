@@ -54,18 +54,21 @@ def _bits53(key, ctr):
     return _mix((key + (ctr + 1) * _GOLDEN) & _U64) >> 11
 
 
-def copy_read_reference(rows, a, b, thr, panel, row_leaf, row_adm, cumq, P, seed):
+def copy_read_reference(rows, a, b, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P,
+                        seed):
     """Plain Python version of ``founders.kernels.copy_read``, walking every site from 0."""
     out = np.empty((len(rows), b - a), dtype=np.uint8)
     for k, r in enumerate(rows):
         key = _mix(seed ^ _mix((int(r) + _GOLDEN) & _U64))
         src = None
         for j in range(b):
-            if _bits53(key, 2 * j) < int(thr[j]):
-                src = _dense_source(_bits53(key, 2 * j + 1) / 2.0 ** 53, row_leaf[r],
+            if _bits53(key, 3 * j) < int(thr[j]):
+                src = _dense_source(_bits53(key, 3 * j + 1) / 2.0 ** 53, row_leaf[r],
                                     row_adm[r], cumq, P)
             if j >= a:
-                out[k, j - a] = panel[src, j]
+                o = ov_idx[j]
+                out[k, j - a] = (panel[src, j] if o < 0
+                                 else int(_bits53(key, 3 * j + 2) < int(ov_thr[src // P, o])))
     return out
 
 
