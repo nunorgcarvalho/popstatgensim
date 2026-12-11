@@ -227,7 +227,7 @@ def test_trait_deme_and_values_terms():
     deme = _design(ELIGIBLE, _drawn(shared=[{"by": "community", "sd": 0.4}]))
     assert _verdicts(deme) == {"uniform": V, "relatedness": R, "ignorable_genotype": V,
                                "no_selection_on_segregation": H, "no_structure.broad": V,
-                               "no_structure.fine": H}
+                               "no_structure.fine": V}   # a deme read, as a place read (D-0131)
     vals = _design({"name": "v", "link": "identity", "terms": [{"values": [0.1, 0.2]}]})
     v = _verdicts(vals)
     assert v["relatedness"] == R and v["ignorable_genotype"] == V and v["uniform"] == V
@@ -257,8 +257,11 @@ def test_relatedness_directions_and_pruning_is_not_sampling():
     u = _verdicts(only_unrelated)
     assert u["relatedness"] == D and u["no_structure.fine"] == H and u["uniform"] == V
     pruned = {"population": {}, "cohorts": {"c": {"ascertain": _design(ELIGIBLE),
-                                                  "unrelated": {"max_kinship": 0.05}}}}
+                                                  "unrelated": {"max_kinship": 0.05},
+                                                  "with_parents": True}}}
     assert {_v(n, pruned) for n in ASCERTAINMENT_STATEMENTS} == {H, R}
+    uniform = {"population": {}, "cohorts": {"c": {"ascertain": 0.1, "with_parents": True}}}
+    assert _v("ascertainment.uniform", uniform) == H
 
 
 def test_place_counts_against_fine_only_when_relatives_stay_close():
@@ -276,6 +279,17 @@ def test_place_counts_against_fine_only_when_relatives_stay_close():
             entry["structure"].update(dispersal=far["structure"]["dispersal"], family_moves=None)
     assert _v("joint.no_structure.fine", _with(near, place)) == V
     assert _v("joint.no_structure.fine", _with(far, place)) == H
+
+
+def test_deme_counts_against_fine_only_when_demes_keep_lineages_together(demes, panmictic):
+    deme = _design(ELIGIBLE, _drawn(terms=[{"on": "deme", "levels": {"0": 0.5}}]))
+    alone = _verdicts(deme)
+    assert alone["no_structure.broad"] == V and alone["no_structure.fine"] == V
+    assert _v("joint.no_structure.fine", _with(demes, deme)) == V          # no migration
+    assert _v("joint.no_structure.fine", _with(panmictic, deme)) == H
+    mixing = copy.deepcopy(demes)
+    mixing["structure"]["migration"] = [[0.5, 0.5], [0.5, 0.5]]            # demes mix at random
+    assert _v("joint.no_structure.fine", _with(mixing, deme)) == H
 
 
 def test_a_cohort_must_be_named_when_there_are_several():
@@ -334,9 +348,10 @@ def test_joint_trait_terms_depend_on_the_trait(assortative):
 
 def test_joint_geography_depends_on_structure(demes, panmictic):
     deme = _design(ELIGIBLE, _drawn(terms=[{"on": "deme", "levels": {"0": 0.5}}]))
+    # demes that do not mix keep lineages together: a deme read counts against fine
     assert _verdicts(deme, JOINT_STATEMENTS, _with(demes, deme)) == dict(
         **{"ignorable_genotype": V, "no_selection_on_segregation": H, "no_structure.broad": V,
-           "no_structure.fine": H, "ignorable_phenotype": NA})
+           "no_structure.fine": V, "ignorable_phenotype": NA})
     assert _verdicts(deme, JOINT_STATEMENTS, _with(panmictic, deme)) == dict(
         **{"ignorable_genotype": H, "no_selection_on_segregation": H, "no_structure.broad": H,
            "no_structure.fine": H, "ignorable_phenotype": NA})

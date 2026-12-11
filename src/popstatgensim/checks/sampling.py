@@ -46,8 +46,11 @@ cohort). Rules, all read from the specification:
   all 0) is inert and ignored;
 * a ``values`` term (a value per person) and an attribute the design does not explain are
   unknown, so they break every statement except ``relatedness``;
-* the cohort's ``unrelated`` subset (`Cohort.unrelated`) is an analysis step, not sampling, and is
-  not read (D-0131). A stage's ``at_risk.unrelated`` is part of the design and is read.
+* the cohort's ``unrelated`` and ``with_parents`` subsets (`Cohort.unrelated`,
+  `Cohort.with_parents`) are analysis steps, not sampling, and are not read (D-0131 and its
+  follow-up of 2026-12-10); in particular ``with_parents`` no longer breaks ``uniform``. A
+  stage's ``at_risk.unrelated`` and ``at_risk.with_parents`` are part of the design and are
+  read.
 
 **Relatives.** The mechanisms that act on relatives: family referral (``relative_of``,
 ``relatives_in``, ``rounds``), a shared effect or a whole-unit draw by couple, sibship or nuclear
@@ -68,10 +71,12 @@ a design with both directions is ``mixed``. A per-person variable on which relat
 place where relatives live close together, a heritable trait) is counted by
 ``no_structure.fine`` and the genotype statements, not here.
 
-**Place and fine structure** (D-0131, option (a)): a place counts against ``no_structure.fine``
-when the population keeps relatives close together (short dispersal, or families that move
-together). The design alone cannot know, so a place read breaks both ``no_structure`` statements
-there; the joint statement checks the population.
+**Place, deme and fine structure** (D-0131, option (a)): a place or a deme counts against
+``no_structure.fine`` when the population keeps relatives close together (short dispersal,
+families that move together, or demes that do not mix: no migration, or migration that does not
+spread lineages). A deme read co-locates lineages just as a place read does. The design alone
+cannot know, so a place or deme read breaks both ``no_structure`` statements there; the joint
+statement checks the population.
 """
 
 from __future__ import annotations
@@ -270,10 +275,9 @@ def _cohort(study: Mapping, cohort: str | None) -> tuple[str, dict | None, list[
     entry = cohorts[cohort] or {}
     base = f"cohorts.{cohort}."
     reads: list[Read] = []
-    # The cohort's `unrelated` subset is an analysis step (pruning for PCs and the like), not
-    # sampling: no sampling statement reads it (D-0131).
-    if entry.get("with_parents"):
-        reads.append(Read(base + "with_parents", "subset", "relatives", "with_parents"))
+    # The cohort's `unrelated` and `with_parents` subsets are analysis steps (pruning for PCs,
+    # keeping members whose parents have genotypes), not sampling: no sampling statement reads
+    # them (D-0131).
     if entry.get("generations") is not None:
         reads.append(Read(base + "generations", "filter", "generation"))
     asc = entry.get("ascertain")
@@ -518,8 +522,8 @@ def _fine_alone(r: Read) -> str | None:
     d = _relatives(r)
     if d is not None and d[0] == "enriched":
         return d[1]
-    if r.what == "place":
-        return ("place carries family lineage when the population keeps relatives close "
+    if r.what in ("place", "deme"):
+        return (f"{r.what} carries family lineage when the population keeps relatives close "
                 "together; the joint statement decides")
     if r.what in ("values", "attribute"):
         return _may_carry(r, "family lineage")
@@ -530,7 +534,7 @@ def _fine_alone(r: Read) -> str | None:
 def _fine(study, cohort=None):
     """Inclusion does not take people of the same family lineage more often than uniform
     sampling would (provisional name, D-0120, D-0131): no relative enrichment (referral, shared
-    effects or units by family, a kinship liability), no place read, nothing unknown. Depleting
+    effects or units by family, a kinship liability), no place or deme read, nothing unknown. Depleting
     relatives does not break it."""
     _, _, reads = _cohort(study, cohort)
     return _items([(r, w) for r in reads if (w := _fine_alone(r)) is not None])
@@ -616,15 +620,15 @@ def _joint_broad(study, cohort=None):
 @named("joint.no_structure.fine")
 def _joint_fine(study, cohort=None):
     """`ascertainment.no_structure.fine` on this population: relative enrichment always counts; a
-    place counts when the population keeps relatives close together (short dispersal, families
-    that move together, demes that do not mix; D-0131 option (a))."""
+    place or deme read counts when the population keeps relatives close together (short
+    dispersal, families that move together, demes that do not mix; D-0131 option (a))."""
     P = _joint(study)
     _, _, reads = _cohort(study, cohort)
     why = []
     for r in reads:
-        if r.what == "place":
+        if r.what in ("place", "deme"):
             if P.relatives_close:
-                why.append((r, "the population keeps relatives close together, so place "
+                why.append((r, f"the population keeps relatives close together, so {r.what} "
                                "carries family lineage"))
         elif (w := _fine_alone(r)) is not None:
             why.append((r, w))
