@@ -392,3 +392,7 @@ the phenotype is h2 times r^2 with the genetic value (0.281 against 0.280). One 
 takes about 20 s on 4 threads.
 
 **Verdict: agrees**; the related-target gain is the expected bias.
+
+See also `docs/validation/ibd_by_relationship.md`: realized relatedness and IBD segment sharing by relationship type
+(designed pedigrees) against Hill & Weir (2011) and published sharing rates, with the effect of the missing crossover
+interference (script `validation/ibd_by_relationship.py`).
