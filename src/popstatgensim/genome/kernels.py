@@ -715,7 +715,7 @@ def _philox_round(x0, x1, x2, x3, k0, k1):
     return hi1 ^ x1 ^ k0, lo1, hi0 ^ x3 ^ k1, lo0
 
 
-@njit(cache=True)
+@njit(cache=True, inline="always")
 def _philox_block(st):
     """Advance the counter and refill the buffer: ``st`` is a (11,) uint64 state
     ``[ctr0..3, key0, key1, buf0..3, pos]`` (numpy's Philox4x64-10: the counter is incremented
@@ -802,7 +802,7 @@ def philox_raw(k0, k1, child, parent, n):
     return out
 
 
-@njit(cache=True)
+@njit(cache=True, inline="always")
 def _keyed_normal(st, fs):
     """A standard normal (Marsaglia's polar method: one of each accepted pair returned, the
     other kept in ``fs`` for the next call)."""
@@ -821,7 +821,7 @@ def _keyed_normal(st, fs):
     return x * f
 
 
-@njit(cache=True)
+@njit(cache=True, inline="always")
 def _keyed_gamma(st, fs, shape, scale):
     """A gamma(``shape``, ``scale``) variate (Marsaglia and Tsang 2000; for shape < 1 a
     gamma(shape + 1) times ``U ** (1 / shape)``)."""
