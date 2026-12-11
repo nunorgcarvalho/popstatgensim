@@ -282,7 +282,10 @@ class Population:
         ``lazy_founders``: True draws the founder alleles on demand, when they are read
         (`founders.lazy`; the same alleles as the full draw). It applies to a mosaic store and a
         frequency-model founder spec (`Independent`, `Structured`) on the default generator;
-        otherwise the founders are drawn in full as usual. Default False.
+        otherwise the founders are drawn in full as usual. Default True (genomes on demand; the
+        genotypes are bit-identical to ``False``, which draws every founder allele up front).
+        ``compose`` (default ``"auto"``) is the store's own option: when a new generation's
+        mosaics are composed.
     keep_genotypes : None, int or "all"
         Generations whose genotypes are kept (see the module docstring): None the store's
         default (mosaic: all; dense: the latest 2), an int the latest that many, ``"all"``
@@ -462,7 +465,7 @@ class Population:
             return (self.streams.get("founders") if founder_draw is None
                     else self.streams.get("founders", founder_draw))
 
-        if self.storage_options.get("lazy_founders", False) and self.storage == "mosaic":
+        if self.storage_options.get("lazy_founders", True) and self.storage == "mosaic":
             from ..founders.lazy import lazy_founders
 
             f = lazy_founders(self.founder_spec, genome, rng())
@@ -950,8 +953,12 @@ class Population:
             rule = f"the dense store keeps the latest {self.genome.keep_last} generations"
         else:
             rule = "every generation is kept"
-        return (f"keep_genotypes={self.keep_genotypes!r}: {rule}; construct the Population with "
-                "keep_genotypes='all' or a larger int to keep more")
+        advice = ("construct the Population with keep_genotypes='all' or a larger int to keep more"
+                  if self.storage != "dense" else
+                  "use the mosaic store (storage='mosaic', the default for a linked map: it keeps "
+                  "every generation's genotypes at far lower memory), or keep_genotypes='all' or a "
+                  "larger int on the dense store")
+        return f"keep_genotypes={self.keep_genotypes!r}: {rule}; {advice}"
 
     def genotypes_available(self) -> list[int]:
         """Generations whose genotypes can still be decoded."""
