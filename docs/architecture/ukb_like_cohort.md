@@ -1028,6 +1028,16 @@ shared effect `by: kinship` 49 s, or 0.8 s with `inbreeding: false`; referral by
 and by `degree_3` 11 s. At UK Biobank-like scale (6-12 million) these grow about linearly: use
 `inbreeding: false` for kinship-shared effects in repeated fits.
 
+### Smallest population
+
+ukb_like needs about 20,000 people per generation (a cohort of about 540) for its match on
+assessment center. At 10,000 per generation (cohort 272, seed 1, versions 4 and 5, with any
+founders) a few centers' bins hold too few people at risk for the recruitment rate (one bin has
+2 people where 10.4 are needed, another none), and sampling stops with "a rate of 0.02869 and
+the match target cannot both be met ... (the largest feasible rate is 0.005515)". At 20,000
+the tightest center bin allows a rate of 0.256, well above 0.0287. Smaller studies can sample
+uniformly from the population instead.
+
 ## Founders: realistic founders (version 4)
 
 Until version 3 the founders are independent: every site in linkage equilibrium, frequencies
