@@ -915,8 +915,12 @@ of the population is within reach.
 * The share of participants with a relative by center now has UK Biobank's London pattern in
   part (Barts 0.21, Croydon 0.23, Wrexham 0.16 lowest; Newcastle 0.40, Bristol 0.42 highest;
   UK Biobank 16% at Barts to 40% at Stoke and Newcastle).
-* Distant relatives (Nait Saada et al.'s curve): 60% of participants have a relative sharing at
-  least 226.5 cM (UK Biobank 23%; version 2 64%). A larger population does not change this; see
+* Distant relatives: no excess, but fewer of them behind the closest relative. Measured like UK
+  Biobank (exact segments of at least 4 cM through IBDkin, against UK Biobank's hap-IBD -> IBDkin
+  run), the closest-relative curve matches within 3% (0.59 against 0.61 at 226.5 cM). v3 has
+  0.71x / 0.67x / 0.49x UK Biobank's fourth- / fifth- / sixth-degree pairs. Nait Saada et al.'s
+  23.4% at 226.5 cM is FastSMC's 10-generation totals, which run about threefold low; it is not UK
+  Biobank's value. See
   [Distant relatives and population size](#distant-relatives-and-population-size).
 * Women 52.7% (54.4%): the mates added are mostly men.
 
@@ -940,7 +944,7 @@ close relatives.) Exact IBD over segments of at least 2 cM, 2,000 sites, populat
 | 2 | 1.47 M (16.2 M) | 40,347 | 0.97 / 0.86 / 0.602 +- 0.002 / 0.40 / 0.33 | 0.97 / 1.00 / 0.96 / 1.02 | 0.39 / 0.23 | 9.3 min, 13.4 GB |
 | 4 | 2.94 M (32.4 M) | 80,299 | 0.97 / 0.85 / 0.596 +- 0.000 / 0.40 / 0.33 | 0.99 / 0.96 / 0.98 / 0.99 | 0.38 / 0.22 | 14.2 min, 26.1 GB |
 | 8 | 5.88 M (64.7 M) | 160,495 | 0.97 / 0.85 / 0.595 / 0.39 / 0.32 | 1.01 / 0.96 / 0.95 / 0.99 | 0.38 / 0.23 | 30.9 min, 52.1 GB |
-| UK Biobank | | 487,661 | 0.646 at 56.6, 0.234 at 226.5 (Nait Saada et al.); 0.302 with a KING relative to third degree (about 630 cM) | 1 | | |
+| UK Biobank | | 487,661 | Nait Saada et al. (FastSMC, about threefold low): 0.646 at 56.6, 0.234 at 226.5; KING: 0.302 to third degree (about 630 cM); hap-IBD -> IBDkin (459,801): 0.968 / 0.880 / 0.606 / 0.396 / 0.299 | 1 | | |
 
 (Times are one core, Xeon Platinum 8468 up to 2x and Xeon E5-2683 v4 at 4x and 8x, so the
 step from 2x to 4x understates the slower core; peak RSS by `/usr/bin/time -v`. Most of the time
@@ -961,22 +965,56 @@ is the population build; family structure and IBD take about a quarter.)
   fraction, which the close-relative targets fix.
 * **The 630 cM point matches** (0.32-0.33 against KING's 0.302), while the 226.5 cM target (0.234)
   is below it. Since a share at a lower threshold cannot be smaller than at a higher one, Nait
-  Saada et al.'s totals run low for close relatives (as noted under Version 1), and the 23% is not
+  Saada et al.'s totals run low (about threefold; see "Like for like" below), and the 23% is not
   a quantity the simulation's exact IBD should reproduce.
 
 **Cost.** Time and memory grow about linearly with size: about 6.5 GB of peak memory per 735,000
 people per generation, so the 9-hour, 128 GB job limit allows at most about 18x (13 million per
-generation, about 360,000 participants) in one job. Since no size reaches 23%, there is no
-extrapolated size to cost.
+generation, about 360,000 participants) in one job. Since no size reaches 23% (and 23% is not UK
+Biobank's value), there is no extrapolated size to cost.
 
 **Recommendation.** Leave version 3 as it is; neither a larger version 4 nor a version 4 fitted to
-Nait Saada et al.'s curve. A larger population costs memory linearly and leaves the curve where it
-is. Fitting the curve would mean recruiting fewer genealogical relatives, which the close-relative
-targets forbid at UK Biobank's fraction, and the 226.5 cM target is itself inconsistent with
-KING's counts. If distant relatives matter to an analysis, the comparison should be made with the
-same detection model on both sides (FastSMC-like segment calling on the simulated genotypes), or
-against counts of fourth- and fifth-degree pairs from a consistent IBD caller; the gap may then be
-mostly in the measurement.
+Nait Saada et al.'s curve (D-0133). A larger population costs memory linearly and leaves the curve
+where it is. The 226.5 cM target is not UK Biobank's truth; the like-for-like comparison below
+shows the curve already matches.
+
+**Nait Saada et al.'s curve is a FastSMC measurement.** Their Fig. 3a has these properties:
+- It covers the 432,968 participants with birth coordinates, all ancestries, relatives kept.
+- It plots each participant's largest total of FastSMC segments dated to the past 10 generations
+  (minimum 1 cM).
+- 226.5 cM is the expected sharing of second cousins.
+Those totals run about threefold low for relatives. The figure has 9.9% at 630 cM against KING's
+30.2% of participants with a relative of third degree or closer, and 1.3% at 3,000 cM, though
+about 10% have a first-degree relative. The paper does not validate per-pair totals. Details:
+thesisMgr `notes/nait_saada_distant_relatives.md` (task-20261210-231118).
+
+**Like for like.** `validation/ukb_ibdkin_compare.py` runs both sides through IBDkin
+(`--cutcm 4 4`, h2est's settings) and the same summary (`validation/ibdkin_summary/`):
+- UK Biobank: h2est's full-EUR hap-IBD (4 cM) -> IBDkin run, 459,801 participants.
+- v3: the exact segments of at least 4 cM written as hap-IBD files (`export/ibd.py`). Fitted
+  size, seeds 101-103, mean ± SD.
+- The total is kinship-equivalent, 4 x kinship x 3562 cM. Classes use KING's bounds
+  2^-(k+1/2). Pairs are per 10,000 participants.
+
+| quantity | UK Biobank | v3 | v3 / UKB |
+|---|---|---|---|
+| closest relative >= 56.6 / 100 / 226.5 cM | 0.968 / 0.880 / 0.606 | 0.970 / 0.854 / 0.591 ± 0.009 | 1.00 / 0.97 / 0.98 |
+| closest relative >= 400 / 630 / 1000 cM | 0.396 / 0.299 / 0.172 | 0.390 / 0.320 / 0.184 | 0.98 / 1.07 / 1.07 |
+| closest relative >= 1700 / 3000 cM | 0.127 / 0.102 | 0.123 / 0.102 | 0.97 / 1.00 |
+| first / second / third-degree pairs | 591 / 231 / 1,217 | 563 / 215 / 1,319 | 0.95 / 0.93 / 1.08 |
+| fourth-degree pairs | 1,902 | 1,350 ± 33 | 0.71 |
+| fifth-degree pairs | 5,977 | 4,014 ± 22 | 0.67 |
+| sixth-degree pairs | 15,710 | 7,671 ± 4 | 0.49 |
+| participants with a fourth / fifth-degree relative | 0.278 / 0.593 | 0.221 / 0.509 | 0.80 / 0.86 |
+
+* **No excess of distant relatives.** The closest-relative curve matches UK Biobank's within 3%
+  from 56.6 to 3,000 cM. With a near-exact caller UK Biobank has 60.6% at 226.5 cM, not 23.4%.
+* **Fewer distant pairs.** v3 has 0.71x / 0.67x / 0.49x UK Biobank's fourth- / fifth- /
+  sixth-degree pairs per participant. The likely sources are genealogy deeper than the founders
+  about 10 generations back, regional structure, and some hap-IBD false sharing near the 4 cM
+  floor; this comparison does not separate them. Benchmarks of methods that use distant relatives
+  will see somewhat fewer in v3 than in UK Biobank.
+* The exact segments summarized without IBDkin give the same values to within 0.005.
 
 ### Cost of the stage engine at this scale
 

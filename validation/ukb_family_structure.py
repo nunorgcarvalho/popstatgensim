@@ -11,13 +11,16 @@ participants (replicates pooled, with the replicate SD) and scaled to UK Biobank
 Distant relatives are checked against Nait Saada et al. 2020 (Nat Commun 11:6130, Fig. 3a):
 the share of participants whose closest relative (largest total IBD, in cM) shares at least
 the expected amount of a second cousin (226.5 cM; UKB 23.4%) or a third cousin (56.6 cM; UKB
-64.6%). These are reported, not fitted: the simulation's IBD comes only from its pedigree (about
-ten generations of unrelated founders), while UK Biobank's also comes from deeper shared
-ancestry and from regional recruitment, and FastSMC's totals for close relatives run low. A
-third threshold, 630 cM (KING's third-degree bound, kinship 0.0442, as total IBD on the 35.6 M
-map), is compared with KING's share of participants with a relative up to third degree (147,428
-of 487,661, 30.2%); Nait Saada et al.'s curve has fewer participants at 226.5 cM (23.4%) than
-KING has at 630 cM, so its totals for close relatives cannot be read as KING's.
+64.6%). These are reported, not fitted, and they are not UK Biobank's values: Nait Saada et al.
+count FastSMC segments dated to the past 10 generations, whose totals run about threefold low
+for relatives (fewer participants at 226.5 cM, 23.4%, than KING has at 630 cM, 30.2%). Measured
+like for like (exact segments of at least 4 cM through IBDkin against UK Biobank's hap-IBD ->
+IBDkin run; `validation/ukb_ibdkin_compare.py`), UK Biobank has 0.606 at 226.5 cM and 0.968 at
+56.6 cM, and version 3 matches the curve within 3%. Version 3 has 0.71x / 0.67x / 0.49x UK
+Biobank's fourth- / fifth- / sixth-degree pairs (docs/architecture/ukb_like_cohort.md,
+"Distant relatives and population size"). A third threshold, 630 cM (KING's third-degree bound,
+kinship 0.0442, as total IBD on the 35.6 M map), is compared with KING's share of participants
+with a relative up to third degree (147,428 of 487,661, 30.2%).
 
 Run: ``PYTHONPATH=src python validation/ukb_family_structure.py --n-cohort 10000 --reps 4``
 (about 4 minutes and 10 GB per replicate at 10,000; ``--n-cohort 2000 --reps 1`` for a quick

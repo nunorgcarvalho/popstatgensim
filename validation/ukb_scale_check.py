@@ -8,9 +8,13 @@ they should not move; what moves with size is the background relatedness of a sm
 
 For each replicate it records (aggregates only): the share of participants whose closest
 relative (largest total exact IBD over segments of at least 2 cM) reaches each threshold of a
-curve (Nait Saada et al. 2020, Fig. 3a: 226.5 cM, UKB 23.4%; 56.6 cM, UKB 64.6%; KING's
-third-degree bound 630 cM, UKB 30.2%), the KING-class pair counts per 10,000 beside UK
-Biobank's, the population's size and mean pairwise background, and the wall time of the steps.
+curve (Nait Saada et al. 2020, Fig. 3a: 226.5 cM, 23.4%; 56.6 cM, 64.6%; KING's third-degree
+bound 630 cM, UKB 30.2%), the KING-class pair counts per 10,000 beside UK Biobank's, the
+population's size and mean pairwise background, and the wall time of the steps. Nait Saada et
+al.'s values are FastSMC's 10-generation totals, about threefold low; like for like (hap-IBD ->
+IBDkin, `validation/ukb_ibdkin_compare.py`) UK Biobank has 0.606 at 226.5 cM and 0.968 at
+56.6 cM, which version 3 matches within 3%, while it has 0.71x / 0.67x / 0.49x UK Biobank's
+fourth- / fifth- / sixth-degree pairs. The ``UKB`` dict keeps the published values.
 
 Run: ``PYTHONPATH=src python validation/ukb_scale_check.py --scale 2 --seed 101 --out DIR``
 (peak memory is taken outside, with ``/usr/bin/time -v``). Writes ``scale<k>_seed<s>.json``.
