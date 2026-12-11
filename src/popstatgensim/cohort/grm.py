@@ -250,7 +250,7 @@ def rdr_grms(view, mother, father, *, block_size: int | None = None, dtype=np.fl
     - ``R_pp = Z_p Z_pᵀ / (2 M)`` (``"p"``),
     - ``R_op = (Z_o Z_pᵀ + Z_p Z_oᵀ) / (2 M)`` (``"op"``, indefinite),
 
-    the alpha's ``get_RDR_SNP_GRMs`` (``alpha_inventory.md`` section 4) with in-sample binomial
+    the alpha's ``get_RDR_SNP_GRMs`` (``docs/archive/alpha_inventory.md`` section 4) with in-sample binomial
     standardization. Each matrix has unit expected diagonal, so in ``y = g_o + g_par + e`` the
     variance components are ``Var(g_o)``, ``Var(g_par)`` and ``2 Cov(g_o, g_par)``.
 
@@ -419,7 +419,7 @@ def dgrm(view, *, method: str = "genome_wide", grm=None, block_size: int | None 
          dtype=np.float64, label: str = "dgrm", n_threads: int | None = None):
     """The assortative-mating disequilibrium relationship matrix (DGRM) of a genotype view.
 
-    The alpha's ``Population.get_DGRM`` (``alpha_inventory.md`` section 4). Under assortative
+    The alpha's ``Population.get_DGRM`` (``docs/archive/alpha_inventory.md`` section 4). Under assortative
     mating, causal variants become correlated across the genome (gametic-phase disequilibrium),
     which adds to ``Var(g)`` a term that no ordinary GRM captures; the DGRM is the relationship
     matrix of that term, used as a second variance component next to the GRM (DGREML). This is

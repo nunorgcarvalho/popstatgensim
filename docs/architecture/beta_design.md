@@ -27,7 +27,7 @@ population structure bias what estimators report. The things it must do well:
 
 Not goals for the beta: non-diploid genomes, overlapping generations, selection as a
 first-class model (fertility may depend on traits through the mating model, which is enough for
-most uses). The alpha's behaviors are listed in `alpha_inventory.md`; anything dropped is named in
+most uses). The alpha's behaviors are listed in `docs/archive/alpha_inventory.md`; anything dropped is named in
 section 12.
 
 ## 2. The central idea: record transmissions, derive everything else
@@ -788,7 +788,7 @@ Offspring counts are drawn per pair from the offspring model and repaired to the
 `Offspring.equal()` under monogamy gives every pair the same count. Sex is assigned at birth,
 exactly half male per deme (random, independent of parents). With a `Structure`, all of this runs
 within each mating deme. The fitted UK presets (`"uk_1970"`: the partner survival curve and the
-offspring pmf derived in `notebooks/alpha/fit_uk_mating.ipynb`) ship with their derivation in the
+offspring pmf derived in `notebooks/archive/alpha/fit_uk_mating.ipynb`) ship with their derivation in the
 docstring.
 
 As implemented (`mating/`): `Mating` also has `forbid_cycles` (default true) and `repair_window`
@@ -1378,7 +1378,7 @@ transmission record is `psg.genome.Transmission`.
 
 ## 12. Differences from the alpha
 
-Deliberate changes (section numbers refer to `alpha_inventory.md`):
+Deliberate changes (section numbers refer to `docs/archive/alpha_inventory.md`):
 
 - **Variance forcing is opt-in.** The alpha rescaled noise, random effects and `var=` fixed effects
   to an exact variance every generation by default (1.6). In the beta every component is
