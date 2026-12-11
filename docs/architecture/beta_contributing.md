@@ -33,4 +33,12 @@
   `None` is `numba.get_num_threads()`, the count the Numba kernels use, so `NUMBA_NUM_THREADS`
   caps both. Pass the caller's `n_threads` on to every Falconer-backed step a convenience
   form builds (matrices, PCs, GWAS), and give each worker of a process pool its share.
+- **Numba cache:** `cache=True` kernels are cached in each checkout's `__pycache__`, one entry
+  per CPU model (`broadwell`, `sapphirerapids`, ...), shared by every job on nodes with that CPU.
+  The first job on a CPU model after a merge compiles what it uses (about 50 s for the common
+  workloads; 20-30 s for a typical job). After merging into a checkout that jobs import, run
+  `scripts/warm_numba_cache.sh <checkout>` once: it submits one short job per node group, each
+  running `scripts/warm_numba_cache.py` (small ukb_like, forward and coalescent runs), so later
+  jobs start warm. Do not set `NUMBA_CACHE_DIR` in jobs: it moves the cache away from the
+  checkout, and every job then compiles cold.
 - **Commits:** small and coherent, plain messages, no task IDs.

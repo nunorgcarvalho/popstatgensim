@@ -82,6 +82,20 @@ on-demand founders' bulk keep does. Mosaic decoders read one tile per window (`d
 Each chromosome's tree sequence is loaded when a tile on it is decoded and dropped again beyond
 a bound (4 GiB of tables), so a whole genome's genealogies need not be in memory at once.
 
+**Tile store** (opt-in): `storage_options={"founder_tiles": True}` (or a directory, or
+`{"dir": ..., "processes": P}`), or `TreeSequenceHaplotypes.use_tile_store(dir, processes=P)`,
+decodes every tile once into one file, `<key>.npy` with shape `(tiles, K, tile/8)`, and reads
+every tile from it (memory-mapped) after that. The key covers the chromosomes' recipe digests
+(file SHA-256 for `TreeSequence`), the site ids, the samples and the tile width, so later passes,
+later populations on the same realization and site selection, and later jobs reuse the file.
+tskit's decode holds the GIL, so the decode runs in `P` worker processes (fresh interpreters,
+`founders._tile_worker`, each on one thread; default every core of the job), writing their
+tiles into a temporary file that is renamed when complete. A lock file makes concurrent jobs
+that need the same file wait for the one decoding it. The default directory is
+`$POPSTATGENSIM_TILE_CACHE`, else `tiles/` in the tree-sequence cache. The file holds the
+decoded tiles byte for byte, so results are unchanged. It takes `K * M / 8` bytes of disk:
+about 18 GB per realization for the whole array at 100,000 founders and 54 GB at 300,000.
+
 Allele 1 is the derived state of the binary mutation model. Counts of allele 1 at every site
 come from the genealogy (`TreeSequence.sample_count_stat`, no decoding) when the store is built;
 `allele_freq` reads them.
