@@ -240,13 +240,16 @@ def _as_sites(genome):
 
 def _build(names: list[str], loaders: list[_Loader], rate_maps: list, samples: np.ndarray,
            deme: np.ndarray, deme_names: list[str], sites, *, cache_bytes: int, ts_bytes: int,
-           keep_loaded: bool, provenance: dict) -> tuple[GenomeMap, Founders]:
-    """Count, select, and wrap: the map and founders of the chromosomes' tree sequences."""
+           keep_loaded: bool, provenance: dict, first=None) -> tuple[GenomeMap, Founders]:
+    """Count, select, and wrap: the map and founders of the chromosomes' tree sequences.
+    ``first`` is the first chromosome's tree sequence when the caller has loaded it already."""
     rule = parse_rule(sites.select)
     counts, positions, lengths, wanted, held = [], [], [], [], []
     budget = 2**62 if keep_loaded else ts_bytes
     for c, (name, load) in enumerate(zip(names, loaders)):
-        ts = load()
+        ts = first if c == 0 and first is not None else load()
+        if c == 0:
+            first = None
         if not np.isin(samples, ts.samples()).all():
             raise ValueError(f"chromosome {name}: the founder nodes are not samples of its tree "
                              "sequence")
@@ -571,7 +574,6 @@ class Coalescent(FounderSpec, kind="coalescent"):
         first = loaders[0]()
         samples = np.asarray(first.samples(), dtype=np.int32)
         deme, found = _deme_of_samples(first, samples)
-        del first
         order = list(self.samples)
         # founders' demes in the order of ``samples``
         remap = np.array([order.index(n) for n in found], dtype=np.int32)
@@ -580,7 +582,7 @@ class Coalescent(FounderSpec, kind="coalescent"):
                 "digests": dict(zip(names, digests)), "simulated": simulated}
         return _build(names, loaders, rate_maps, samples, deme, order, sites,
                       cache_bytes=cache_bytes, ts_bytes=ts_bytes,
-                      keep_loaded=cache is None, provenance=prov)
+                      keep_loaded=cache is None, provenance=prov, first=first)
 
 
 class _FirstThen:
@@ -696,12 +698,11 @@ class TreeSequence(FounderSpec, kind="tree_sequence"):
         samples = (np.asarray(first.samples(), dtype=np.int32) if self.samples is None
                    else np.asarray(self.samples, dtype=np.int32))
         deme, deme_names = _deme_of_samples(first, samples)
-        del first
         prov = {"kind": "tree_sequence", "files": dict(zip(names, map(str, self.paths))),
                 "sha256": dict(zip(names, digests))}
         return _build(names, loaders, rate_maps, samples, deme, deme_names, sites,
                       cache_bytes=cache_bytes, ts_bytes=ts_bytes, keep_loaded=False,
-                      provenance=prov)
+                      provenance=prov, first=first)
 
 
 def copy_tree_sequences(founders: Founders, dest) -> list[str]:
