@@ -60,7 +60,7 @@ CACHE_BYTES = 0
 #: Default bound on the whole drawn founder matrix kept after bulk reads (packed bits).
 BULK_BYTES = 2**30
 #: Drawn pieces, as a multiple of the whole matrix, after which the matrix is kept (see above).
-BULK_TRIGGER = 0.5
+BULK_TRIGGER = 1.0
 #: Bound on the unpacked temporary of one dense sweep (rows x sites, uint8).
 _SWEEP_BYTES = 2**27
 #: Default `LazyFounderHaplotypes.decode_width` (sites). UK Biobank-like cohort (21,194 people,

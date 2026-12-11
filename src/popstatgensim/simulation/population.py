@@ -287,7 +287,7 @@ class Population:
         ``compose`` (default ``"auto"``) is the store's own option: when a new generation's
         mosaics are composed.
         ``founder_cache_bytes`` (default 1 GiB; 0 off) bounds the packed founder matrix that
-        on-demand founders keep once reads have drawn about half of it (a run that reads every
+        on-demand founders keep once reads have drawn pieces worth its size (a run that reads every
         generation at every site), so it is drawn once and not on each read.
     keep_genotypes : None, int or "all"
         Generations whose genotypes are kept (see the module docstring): None the store's
