@@ -26,7 +26,9 @@ def _refs(kinds=("population", "ascertainment", "simulation")):
 
 
 def _v(name, study, **args):
-    return pr.evaluate({"named": name, **({"args": args} if args else {})}, study).verdict.value
+    """The verdict, or the value of a value outcome (``ascertainment.relatedness``)."""
+    o = pr.evaluate({"named": name, **({"args": args} if args else {})}, study)
+    return o.value or o.verdict.value
 
 
 def _alone(design: dict) -> dict:
@@ -62,22 +64,31 @@ def _verdicts(design, names=ASCERTAINMENT_STATEMENTS, study=None, **args):
 # -- the registered profiles ---------------------------------------------------------------------
 
 H, V, NA = "holds", "violated", "not_applicable"
-ALONE = {   # uniform, independent, ignorable_genotype, no_selection_on_segregation, ancestry_neutral
-    "ascertainment:uniform@1": (H, H, H, H, H),
-    "ascertainment:window@1": (H, H, H, H, H),
-    "ascertainment:dense@1": (H, H, H, H, H),
-    "ascertainment:sparse_window@1": (H, H, H, H, H),
-    "ascertainment:sparse_all_ages@1": (H, H, H, H, H),
-    "ascertainment:generations@1": (V, H, H, H, H),
-    "ascertainment:ukb_like@1": (V, V, H, H, H),
-    "ascertainment:ukb_like@2": (V, V, H, H, H),
-    "ascertainment:ukb_like@3": (V, V, V, H, V),
+R, E, D = "at_random", "enriched", "depleted"
+# uniform, relatedness, ignorable_genotype, no_selection_on_segregation, no_structure.broad,
+# no_structure.fine
+ALONE = {
+    "ascertainment:uniform@1": (H, R, H, H, H, H),
+    "ascertainment:window@1": (H, R, H, H, H, H),
+    "ascertainment:dense@1": (H, R, H, H, H, H),
+    "ascertainment:sparse_window@1": (H, R, H, H, H, H),
+    "ascertainment:sparse_all_ages@1": (H, R, H, H, H, H),
+    "ascertainment:generations@1": (V, R, H, H, H, H),
+    "ascertainment:ukb_like@1": (V, E, H, H, H, V),
+    "ascertainment:ukb_like@2": (V, E, H, H, H, V),
+    "ascertainment:ukb_like@3": (V, E, V, H, V, V),
 }
-JOINT = {   # ignorable_genotype, no_selection_on_segregation, ancestry_neutral, ignorable_phenotype
-    "simulation:ukb_like@1": (H, H, H, NA),
-    "simulation:ukb_like@2": (H, H, H, NA),
-    "simulation:ukb_like@3": (V, H, V, NA),
+# ignorable_genotype, no_selection_on_segregation, no_structure.broad, no_structure.fine,
+# ignorable_phenotype
+JOINT = {
+    "simulation:ukb_like@1": (H, H, H, V, NA),
+    "simulation:ukb_like@2": (H, H, H, V, NA),
+    "simulation:ukb_like@3": (V, H, V, V, NA),
 }
+
+
+def _vals(outcomes):
+    return tuple(o.value or o.verdict.value for o in outcomes.values())
 
 
 def test_every_registered_ascertainment_and_simulation_profile_has_expected_verdicts():
@@ -85,22 +96,28 @@ def test_every_registered_ascertainment_and_simulation_profile_has_expected_verd
     assert set(JOINT) == set(_refs(("simulation",)))
     for ref, want in ALONE.items():
         st = profiles.statements(ref)
-        assert tuple(o.verdict.value for o in st["ascertainment"].values()) == want, ref
+        assert _vals(st["ascertainment"]) == want, ref
         assert st["joint"] == {} and st["population"] == {}
     for ref, want in JOINT.items():
         st = profiles.statements(ref)
-        assert tuple(o.verdict.value for o in st["joint"].values()) == want, ref
+        assert _vals(st["joint"]) == want, ref
         A = profiles.get(ref).ascertainment_profile
         assert st["ascertainment"].keys() == profiles.statements(A)["ascertainment"].keys()
 
 
 def test_ukb_like_3_reads_places_and_relatives():
     st = profiles.statements("simulation:ukb_like@3")
-    why = st["joint"]["joint.ancestry_neutral"].because
-    assert {b["path"] for b in why} == {"cohorts.cohort.ascertain.stages[1].at_risk.attribute."
-                                        "center_distance",
-                                        "cohorts.cohort.ascertain.stages[2].terms[0]"}
+    places = {"cohorts.cohort.ascertain.stages[1].at_risk.attribute.center_distance",
+              "cohorts.cohort.ascertain.stages[2].terms[0]"}
+    why = st["joint"]["joint.no_structure.broad"].because
+    assert {b["path"] for b in why} == places
     assert all("structured" in b["reason"] for b in why)
+    fine = st["joint"]["joint.no_structure.fine"].because
+    assert places <= {b["path"] for b in fine}
+    assert any("relatives close together" in b["reason"] for b in fine)
+    assert any("stages[3]" in b["path"] for b in fine)       # family referral
+    rel = st["ascertainment"]["ascertainment.relatedness"]
+    assert rel.value == E and {b["direction"] for b in rel.because} == {E}
     pop = st["population"]
     assert pop["structure.panmictic"].verdict.value == V
     assert pop["mating.no_assortment"].verdict.value == V      # age matching
@@ -132,7 +149,8 @@ def test_card_matches_the_predicates(ref):
             study = {"population": pop, "cohorts": {"x": {"ascertain": design}}}
             want.update({k: _v(k, study) for k in JOINT_STATEMENTS})
     mark = {"holds": "holds", "by_construction": "holds (by construction)",
-            "violated": "violated", "not_applicable": "n/a"}
+            "violated": "violated", "not_applicable": "n/a", "at_random": "at random",
+            "enriched": "enriched", "depleted": "depleted", "mixed": "mixed"}
     assert rows == {k: mark[v] for k, v in want.items()}
     assert text.startswith(f"# `{p.label}`")
     assert "## Statements" in text
@@ -167,50 +185,97 @@ def test_null_card_names_the_use_parameters():
 
 # -- the design alone ------------------------------------------------------------------------------
 
-def test_census_exact_n_and_bernoulli_are_uniform_and_independent():
+def test_census_exact_n_and_bernoulli_are_uniform_and_at_random():
     census = _design(ELIGIBLE)
     exact = _design(ELIGIBLE, {"name": "drawn", "at_risk": {"stage": "eligible"},
                                "draw": {"n": 100}})
     rate = _design(ELIGIBLE, _drawn())
     for d in (census, exact, rate):
-        assert set(_verdicts(d).values()) == {H}
+        assert set(_verdicts(d).values()) == {H, R}
     for asc in (0.3, None):
         study = {"population": {}, "cohorts": {"c": {"ascertain": asc}}}
-        assert all(_v(n, study) == H for n in ASCERTAINMENT_STATEMENTS)
+        assert {_v(n, study) for n in ASCERTAINMENT_STATEMENTS} == {H, R}
 
 
 def test_terms_shared_effects_quotas_and_units():
     by_year = _design(ELIGIBLE, _drawn(terms=[{"on": "birth_year", "slope": 0.1}]))
-    assert _verdicts(by_year) == dict(uniform=V, independent=H, ignorable_genotype=H,
-                                      no_selection_on_segregation=H, ancestry_neutral=H)
+    assert _verdicts(by_year) == {"uniform": V, "relatedness": R, "ignorable_genotype": H,
+                                  "no_selection_on_segregation": H, "no_structure.broad": H,
+                                  "no_structure.fine": H}
     inert = _design(ELIGIBLE, _drawn(terms=[{"on": "birth_year", "slope": 0.0}],
                                      shared=[{"by": "sibship", "sd": 0.0}]))
-    assert set(_verdicts(inert).values()) == {H}
-    fam = _design(ELIGIBLE, _drawn(shared=[{"by": "nuclear_family", "sd": 0.5}]))
-    assert _verdicts(fam)["independent"] == V and _verdicts(fam)["ignorable_genotype"] == H
+    assert set(_verdicts(inert).values()) == {H, R}
+    fam = _verdicts(_design(ELIGIBLE, _drawn(shared=[{"by": "nuclear_family", "sd": 0.5}])))
+    assert fam["relatedness"] == E and fam["no_structure.fine"] == V
+    assert fam["ignorable_genotype"] == H and fam["no_structure.broad"] == H
     kin = _design(ELIGIBLE, _drawn(shared=[{"by": "kinship", "variance": 0.1}]))
-    assert _verdicts(kin) == dict(uniform=V, independent=V, ignorable_genotype=V,
-                                  no_selection_on_segregation=H, ancestry_neutral=H)
+    assert _verdicts(kin) == {"uniform": V, "relatedness": E, "ignorable_genotype": V,
+                              "no_selection_on_segregation": H, "no_structure.broad": H,
+                              "no_structure.fine": V}
     quota = _design(ELIGIBLE, {"name": "drawn", "at_risk": {"stage": "eligible"},
                                "draw": {"by": "sex", "quota": {"female": 10, "male": 5}}})
-    assert _verdicts(quota)["uniform"] == V and _verdicts(quota)["independent"] == H
+    assert _verdicts(quota)["uniform"] == V and _verdicts(quota)["relatedness"] == R
     units = _design(ELIGIBLE, _drawn(base={"rate": 0.1}, draw={"units": "sibship"}))
-    assert _verdicts(units)["independent"] == V
-    unrelated = {"population": {}, "cohorts": {"c": {"ascertain": _design(ELIGIBLE),
-                                                     "unrelated": {"max_kinship": 0.05}}}}
-    assert _v("ascertainment.independent", unrelated) == V
+    assert _verdicts(units)["relatedness"] == E and _verdicts(units)["no_structure.fine"] == V
 
 
 def test_trait_deme_and_values_terms():
     trait = _design(ELIGIBLE, _drawn(terms=[{"on": "trait", "name": "y", "slope": 0.3}]))
-    assert _verdicts(trait) == dict(uniform=V, independent=H, ignorable_genotype=V,
-                                    no_selection_on_segregation=V, ancestry_neutral=V)
+    assert _verdicts(trait) == {"uniform": V, "relatedness": R, "ignorable_genotype": V,
+                                "no_selection_on_segregation": V, "no_structure.broad": V,
+                                "no_structure.fine": H}
     deme = _design(ELIGIBLE, _drawn(shared=[{"by": "community", "sd": 0.4}]))
-    assert _verdicts(deme) == dict(uniform=V, independent=V, ignorable_genotype=V,
-                                   no_selection_on_segregation=H, ancestry_neutral=V)
+    assert _verdicts(deme) == {"uniform": V, "relatedness": R, "ignorable_genotype": V,
+                               "no_selection_on_segregation": H, "no_structure.broad": V,
+                               "no_structure.fine": H}
     vals = _design({"name": "v", "link": "identity", "terms": [{"values": [0.1, 0.2]}]})
     v = _verdicts(vals)
-    assert v["independent"] == H and v["ignorable_genotype"] == V and v["uniform"] == V
+    assert v["relatedness"] == R and v["ignorable_genotype"] == V and v["uniform"] == V
+    assert v["no_structure.broad"] == V and v["no_structure.fine"] == V
+
+
+def test_relatedness_directions_and_pruning_is_not_sampling():
+    """Family referral enriches; a negative relatives_in term or a stage that admits only
+    unrelated people depletes (no registered design does that yet, D-0131); the cohort's own
+    unrelated subset is an analysis step and is not read."""
+    refer = _design(ELIGIBLE, {"name": "kin", "at_risk": {"relative_of": "eligible",
+                                                           "relations": "full_siblings"},
+                               "link": "noisy_or",
+                               "terms": [{"on": "relatives_in", "relation": "full_siblings",
+                                          "prob": 0.3}]})
+    r = _verdicts(refer)
+    assert r["relatedness"] == E and r["no_structure.fine"] == V
+    assert r["no_structure.broad"] == H and r["ignorable_genotype"] == H
+    avoid = _design(ELIGIBLE, {"name": "second", "at_risk": {"stage": "eligible"},
+                               "base": {"rate": 0.1},
+                               "terms": [{"on": "relatives_in", "relation": "full_siblings",
+                                          "of": "second", "log_odds": -2.0}]})
+    a = _verdicts(avoid)
+    assert a["relatedness"] == D and a["no_structure.fine"] == H
+    only_unrelated = _design({"name": "u", "at_risk": {"birth_year": [1940, 1970],
+                                                       "unrelated": {"max_kinship": 0.05}}})
+    u = _verdicts(only_unrelated)
+    assert u["relatedness"] == D and u["no_structure.fine"] == H and u["uniform"] == V
+    pruned = {"population": {}, "cohorts": {"c": {"ascertain": _design(ELIGIBLE),
+                                                  "unrelated": {"max_kinship": 0.05}}}}
+    assert {_v(n, pruned) for n in ASCERTAINMENT_STATEMENTS} == {H, R}
+
+
+def test_place_counts_against_fine_only_when_relatives_stay_close():
+    place = _design(ELIGIBLE, _drawn(terms=[{"on": "center", "levels": {"0": 0.5}}]),
+                    places={"center": {"points": {"a": [0.0, 0.0], "b": [1.0, 1.0]}}})
+    alone = _verdicts(place)
+    assert alone["no_structure.broad"] == V and alone["no_structure.fine"] == V
+    uk3 = profiles.population("uk_1900_1970@3")
+    near = uk3.spec(int(uk3.size.fitted_at[0]), seed=0).to_dict()
+    far = copy.deepcopy(near)
+    far["structure"]["dispersal"] = {"stay": 0.0, "scale": 25.4, "long": 1.0, "balance": True}
+    far["structure"]["family_moves"] = None
+    for entry in far.get("schedule") or ():
+        if isinstance(entry.get("structure"), dict):
+            entry["structure"].update(dispersal=far["structure"]["dispersal"], family_moves=None)
+    assert _v("joint.no_structure.fine", _with(near, place)) == V
+    assert _v("joint.no_structure.fine", _with(far, place)) == H
 
 
 def test_a_cohort_must_be_named_when_there_are_several():
@@ -252,12 +317,12 @@ def test_joint_trait_terms_depend_on_the_trait(assortative):
     on_y = _design(ELIGIBLE, _drawn(terms=[{"on": "trait", "name": "y", "slope": 0.3}]))
     heritable = _with(assortative, on_y)
     assert _verdicts(on_y, JOINT_STATEMENTS, heritable) == dict(
-        ignorable_genotype=V, no_selection_on_segregation=V, ancestry_neutral=H,
-        ignorable_phenotype=V)
+        **{"ignorable_genotype": V, "no_selection_on_segregation": V, "no_structure.broad": H,
+           "no_structure.fine": H, "ignorable_phenotype": V})
     noise_only = _with(assortative, on_y, [{"name": "y", "components": [NOISE]}])
     assert _verdicts(on_y, JOINT_STATEMENTS, noise_only) == dict(
-        ignorable_genotype=H, no_selection_on_segregation=H, ancestry_neutral=H,
-        ignorable_phenotype=V)
+        **{"ignorable_genotype": H, "no_selection_on_segregation": H, "no_structure.broad": H,
+           "no_structure.fine": H, "ignorable_phenotype": V})
     two = _with(assortative, on_y, [{"name": "y", "components": [NOISE]},
                                     {"name": "z", "components": [ADD, NOISE]}])
     assert _v("joint.ignorable_phenotype", two, trait="z") == H
@@ -270,11 +335,11 @@ def test_joint_trait_terms_depend_on_the_trait(assortative):
 def test_joint_geography_depends_on_structure(demes, panmictic):
     deme = _design(ELIGIBLE, _drawn(terms=[{"on": "deme", "levels": {"0": 0.5}}]))
     assert _verdicts(deme, JOINT_STATEMENTS, _with(demes, deme)) == dict(
-        ignorable_genotype=V, no_selection_on_segregation=H, ancestry_neutral=V,
-        ignorable_phenotype=NA)
+        **{"ignorable_genotype": V, "no_selection_on_segregation": H, "no_structure.broad": V,
+           "no_structure.fine": H, "ignorable_phenotype": NA})
     assert _verdicts(deme, JOINT_STATEMENTS, _with(panmictic, deme)) == dict(
-        ignorable_genotype=H, no_selection_on_segregation=H, ancestry_neutral=H,
-        ignorable_phenotype=NA)
+        **{"ignorable_genotype": H, "no_selection_on_segregation": H, "no_structure.broad": H,
+           "no_structure.fine": H, "ignorable_phenotype": NA})
     env = [{"name": "y", "components": [{"kind": "group", "name": "deme_env", "by": "deme",
                                          "var": 0.2}, NOISE]}]
     assert _v("joint.ignorable_phenotype", _with(panmictic, deme, env)) == V
@@ -284,7 +349,7 @@ def test_joint_geography_depends_on_structure(demes, panmictic):
 
 def test_joint_statements_need_a_population():
     with pytest.raises(pr.PredicateError, match="reads the population"):
-        pr.evaluate({"named": "joint.ancestry_neutral"}, _alone(_design(ELIGIBLE)))
+        pr.evaluate({"named": "joint.no_structure.fine"}, _alone(_design(ELIGIBLE)))
 
 
 def test_card_fit_section_reads_the_fit_record():

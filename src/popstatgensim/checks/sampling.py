@@ -9,7 +9,7 @@ coordination layer, section 3.1; profiles design, section 4.4). The statements t
 `study.CohortSpec` keeps), and the population is ``study["population"]``.
 
 **The names are provisional** (D-0120, Q7 (a) of the profiles design): they follow the note's
-proposal and will be renamed when psgw's sampling boxes are agreed (F-0).
+proposal as revised by D-0131 and will be renamed when psgw's sampling boxes are agreed (F-0).
 
 Two families:
 
@@ -24,11 +24,16 @@ Two families:
 | predicate | statement (provisional name) |
 |---|---|
 | ``ascertainment.uniform`` | everyone eligible has the same chance, drawn independently |
-| ``ascertainment.independent`` | given people's own variables, inclusions are independent |
+| ``ascertainment.relatedness`` | relatives are included at random, enriched or depleted, against uniform sampling |
 | ``ascertainment.ignorable_genotype``, ``joint.ignorable_genotype`` | whether a relative is missing does not depend on that relative's genotype |
 | ``ascertainment.no_selection_on_segregation``, ``joint.no_selection_on_segregation`` | given the parents, a child's inclusion does not depend on the alleles it received |
-| ``ascertainment.ancestry_neutral``, ``joint.ancestry_neutral`` | inclusion does not depend on ancestry, directly or through community |
+| ``ascertainment.no_structure.broad``, ``joint.no_structure.broad`` | inclusion does not depend on broad-scale structure (deme, ancestry, region or place, traits that differ between demes) |
+| ``ascertainment.no_structure.fine``, ``joint.no_structure.fine`` | inclusion does not take people of the same family lineage more often than uniform sampling would |
 | ``joint.ignorable_phenotype`` (``trait=``) | inclusion does not depend on the trait, or on anything correlated with it |
+
+Structure has two scales (D-0131): **broad** is what PCs capture (demes, ancestry, regions);
+**fine** is family lineages (dynastic effects are fine-scale stratification). Relatedness is a
+separate axis.
 
 Every predicate takes ``cohort=`` (the cohort's name; may be omitted when the study has one
 cohort). Rules, all read from the specification:
@@ -40,14 +45,33 @@ cohort). Rules, all read from the specification:
 * a term or shared effect of zero strength (slope, levels, probability, log-odds, sd or variance
   all 0) is inert and ignored;
 * a ``values`` term (a value per person) and an attribute the design does not explain are
-  unknown, so they break every statement except ``independent``.
+  unknown, so they break every statement except ``relatedness``;
+* the cohort's ``unrelated`` subset (`Cohort.unrelated`) is an analysis step, not sampling, and is
+  not read (D-0131). A stage's ``at_risk.unrelated`` is part of the design and is read.
 
-Family referral (``relatives_in``) and shared family effects break ``independent`` (and
-``uniform``) but are not counted against the genotype, segregation or ancestry statements: they
-read other people's inclusion, not their values. A kinship-proportional liability to take part
-(``shared: {by: kinship}``) breaks ``ignorable_genotype`` (relatives' inclusions are correlated
-like their genotypes) but not ``no_selection_on_segregation`` (it is simulated down the pedigree,
-independently of the alleles transmitted).
+**Relatives.** The mechanisms that act on relatives: family referral (``relative_of``,
+``relatives_in``, ``rounds``), a shared effect or a whole-unit draw by couple, sibship or nuclear
+family, and a kinship-proportional liability (``shared: {by: kinship}``). Each takes people of the
+same lineage together more often than uniform sampling would, so it breaks ``no_structure.fine``
+and makes ``relatedness`` *enriched*; they are not counted against the genotype, segregation or
+broad statements, which read people's values, except that the kinship liability also breaks
+``ignorable_genotype`` (relatives' inclusions are correlated like their genotypes; it is simulated
+down the pedigree independently of the alleles transmitted, so it does not break
+``no_selection_on_segregation``).
+
+**Relatedness** is a value outcome (`Outcome.value`): ``at_random`` (verdict ``holds``),
+``enriched`` or ``depleted`` (verdict ``violated``), read against uniform sampling of the same size
+from the same eligible population (the matched null, D-0128). It reads only those mechanisms, so
+it says what the design does to relatives by construction: a ``relatives_in`` term with negative
+log-odds and a stage's ``at_risk.unrelated`` (sampling only unrelated people) make it *depleted*;
+a design with both directions is ``mixed``. A per-person variable on which relatives are alike (a
+place where relatives live close together, a heritable trait) is counted by
+``no_structure.fine`` and the genotype statements, not here.
+
+**Place and fine structure** (D-0131, option (a)): a place counts against ``no_structure.fine``
+when the population keeps relatives close together (short dispersal, or families that move
+together). The design alone cannot know, so a place read breaks both ``no_structure`` statements
+there; the joint statement checks the population.
 """
 
 from __future__ import annotations
@@ -57,33 +81,41 @@ from dataclasses import dataclass
 from typing import Any
 
 from .core.records import Verdict
-from .predicates import (_G, Outcome, PredicateError, _bad, _deme_structure, _item, _Traits,
-                         named)
+from .predicates import (_G, Outcome, PredicateError, _bad, _deme_structure, _item, _panmictic,
+                         _Traits, named, phase_views)
 
-__all__ = ["ASCERTAINMENT_STATEMENTS", "JOINT_STATEMENTS", "STATEMENTS", "Read", "design_reads"]
+__all__ = ["ASCERTAINMENT_STATEMENTS", "JOINT_STATEMENTS", "RELATEDNESS", "STATEMENTS", "Read",
+           "design_reads"]
 
 #: Statements read off the design alone (provisional names, D-0120).
-ASCERTAINMENT_STATEMENTS = ("ascertainment.uniform", "ascertainment.independent",
+ASCERTAINMENT_STATEMENTS = ("ascertainment.uniform", "ascertainment.relatedness",
                             "ascertainment.ignorable_genotype",
                             "ascertainment.no_selection_on_segregation",
-                            "ascertainment.ancestry_neutral")
+                            "ascertainment.no_structure.broad", "ascertainment.no_structure.fine")
 #: Statements read off the design and its population together (provisional names, D-0120).
 JOINT_STATEMENTS = ("joint.ignorable_genotype", "joint.no_selection_on_segregation",
-                    "joint.ancestry_neutral", "joint.ignorable_phenotype")
+                    "joint.no_structure.broad", "joint.no_structure.fine",
+                    "joint.ignorable_phenotype")
 #: One line per statement, for cards and catalogs.
 STATEMENTS = {
     "uniform": "everyone eligible has the same chance, drawn independently",
-    "independent": "given people's own variables, inclusions are independent",
+    "relatedness": "relatives are included at random, enriched or depleted, against uniform "
+                   "sampling from the same eligible population",
     "ignorable_genotype": "whether a relative is missing does not depend on its genotype",
     "no_selection_on_segregation": "given the parents, a child's inclusion does not depend on "
                                    "the alleles it received",
-    "ancestry_neutral": "inclusion does not depend on ancestry, directly or through community",
+    "no_structure.broad": "inclusion does not depend on broad-scale structure: deme, ancestry, "
+                          "region or place, or traits that differ between demes",
+    "no_structure.fine": "inclusion does not take people of the same family lineage more often "
+                         "than uniform sampling would",
     "ignorable_phenotype": "inclusion does not depend on the trait or anything correlated with it",
 }
 
 _FAMILY = ("couple", "sibship", "nuclear_family")
 _DEMOGRAPHIC = ("birth_year", "sex", "generation")
 _GEOGRAPHIC = ("deme", "ancestry", "place")
+#: Values of ``ascertainment.relatedness`` (`Outcome.value`).
+RELATEDNESS = ("at_random", "enriched", "depleted", "mixed")
 
 
 @dataclass(frozen=True)
@@ -98,6 +130,7 @@ class Read:
     what: str
     name: str | None = None
     component: str | None = None
+    negative: bool = False            # a relatives_in term with negative log-odds
 
     @property
     def text(self) -> str:
@@ -195,7 +228,9 @@ def design_reads(design: Mapping, prefix: str = "") -> list[Read]:
             tp = f"{p}.terms[{j}]"
             kind = t.get("kind")
             if kind == "relatives_in":
-                add(tp, "referral", ("relatives", None))
+                lo = t.get("log_odds")
+                out.append(Read(prefix + tp, "referral", "relatives", None, None,
+                                lo is not None and float(lo) < 0))
             elif kind == "values":
                 add(tp, "term", ("values", None))
             else:
@@ -235,8 +270,8 @@ def _cohort(study: Mapping, cohort: str | None) -> tuple[str, dict | None, list[
     entry = cohorts[cohort] or {}
     base = f"cohorts.{cohort}."
     reads: list[Read] = []
-    if entry.get("unrelated") is not None:
-        reads.append(Read(base + "unrelated", "subset", "relatives", "unrelated"))
+    # The cohort's `unrelated` subset is an analysis step (pruning for PCs and the like), not
+    # sampling: no sampling statement reads it (D-0131).
     if entry.get("with_parents"):
         reads.append(Read(base + "with_parents", "subset", "relatives", "with_parents"))
     if entry.get("generations") is not None:
@@ -264,6 +299,7 @@ class _Pop:
         pop = study.get("population") or {}
         self.empty = not pop or pop.get("genome") is None and pop.get("founders") is None
         self.structured = (not self.empty) and _deme_structure(study)
+        self.relatives_close = (not self.empty) and _relatives_close(study)
         self._T = None
 
     @property
@@ -308,6 +344,28 @@ class _Pop:
             if {a, b} <= set(_strings(cor)):
                 return True
         return False
+
+
+def _close(d) -> bool:
+    """A dispersal (`population.structure.Dispersal` as a dict) that does not send everyone
+    anywhere at random."""
+    return d is not None and float(d.get("long", 0.0)) < 1.0
+
+
+def _relatives_close(study: Mapping) -> bool:
+    """Does the population keep relatives close together on the map, in some phase? Yes when
+    it has several demes and either families move together (``family_moves``), adults disperse
+    over short distances (``dispersal``), or, with no dispersal, the demes do not mix at random
+    (people stay where their parents were)."""
+    for v in phase_views(study):
+        st = v.get("structure") or {}
+        if len(st.get("sizes") or ()) <= 1:
+            continue
+        if st.get("family_moves") is not None or _close(st.get("dispersal")):
+            return True
+        if st.get("dispersal") is None and not _panmictic(st):
+            return True
+    return False
 
 
 def _strings(x) -> list[str]:
@@ -367,18 +425,45 @@ def _uniform(study, cohort=None):
     return _items(why)
 
 
-@named("ascertainment.independent")
-def _independent(study, cohort=None):
-    """Given people's own variables, inclusions are independent (provisional name, D-0120):
-    no shared effects, whole units, referral of relatives, rounds or unrelated subsets."""
+def _relatives(r: Read) -> tuple[str, str] | None:
+    """(direction, why) for a read that acts on relatives (see the module notes), or None."""
+    if r.what == "relatives" and r.role == "referral":
+        if r.negative:
+            return "depleted", ("a person is less likely to be included when their relatives "
+                                "are")
+        return "enriched", "a person's inclusion rises with their relatives' inclusion"
+    if r.what == "relatives" and r.role == "subset" and r.name == "unrelated":
+        # Sampling only unrelated people: no such registered design yet (D-0131), but the
+        # language allows a stage's at_risk.unrelated, and it depletes relatives.
+        return "depleted", "only people with no relative kept can be included"
+    if r.what == "family" and r.role in ("shared", "units"):
+        return "enriched", ("a family's members are included together"
+                            if r.role == "units" else
+                            "a shared family effect correlates the inclusions of its members")
+    if r.what == "kinship":
+        return "enriched", "a heritable liability to take part: inclusion rises with kinship"
+    return None
+
+
+@named("ascertainment.relatedness")
+def _relatedness(study, cohort=None):
+    """Relatives are included at random, enriched or depleted, against uniform sampling of the
+    same size from the same eligible population (provisional name, D-0120; D-0128, D-0131).
+
+    A value outcome: ``value`` is ``at_random`` (verdict ``holds``), ``enriched``, ``depleted`` or
+    ``mixed`` (both directions; verdict ``violated``). Each reason carries its ``direction``.
+    Read from the mechanisms that act on relatives: referral, shared effects or whole units by
+    family, a kinship liability, and a stage's ``at_risk.unrelated``. The cohort's own
+    ``unrelated`` subset is an analysis step and is not read."""
     _, _, reads = _cohort(study, cohort)
-    msg = {"shared": "a shared effect correlates the inclusions of a group's members",
-           "units": "a group's members are included together",
-           "referral": "a person's inclusion depends on their relatives' inclusion"}
-    why = [(r, msg[r.role]) for r in reads if r.role in msg]
-    why += [(r, "an unrelated subset keeps a person only if no relative is kept")
-            for r in reads if r.role == "subset" and r.name == "unrelated"]
-    return _items(why)
+    items, dirs = [], set()
+    for r in reads:
+        if (d := _relatives(r)) is not None:
+            dirs.add(d[0])
+            items.append(_item(r.path, r.text, d[1], direction=d[0]))
+    if not dirs:
+        return Outcome(Verdict.HOLDS, [], "at_random")
+    return Outcome(Verdict.VIOLATED, items, dirs.pop() if len(dirs) == 1 else "mixed")
 
 
 def _may_carry(r: Read, what: str) -> str | None:
@@ -420,12 +505,35 @@ def _no_segregation(study, cohort=None):
                    and (w := _may_carry(r, "segregation")) is not None])
 
 
-@named("ascertainment.ancestry_neutral")
-def _ancestry_neutral(study, cohort=None):
-    """Inclusion does not depend on ancestry, directly or through community (provisional name,
-    D-0120): nothing read on ancestry, demes, places, traits or unknown variables."""
+@named("ascertainment.no_structure.broad")
+def _broad(study, cohort=None):
+    """Inclusion does not depend on broad-scale structure (provisional name, D-0120, D-0131):
+    nothing read on ancestry, demes, places, traits or unknown variables."""
     _, _, reads = _cohort(study, cohort)
     return _items([(r, w) for r in reads if (w := _may_carry(r, "ancestry")) is not None])
+
+
+def _fine_alone(r: Read) -> str | None:
+    """Why a read may take people of the same lineage together more often, on some population."""
+    d = _relatives(r)
+    if d is not None and d[0] == "enriched":
+        return d[1]
+    if r.what == "place":
+        return ("place carries family lineage when the population keeps relatives close "
+                "together; the joint statement decides")
+    if r.what in ("values", "attribute"):
+        return _may_carry(r, "family lineage")
+    return None
+
+
+@named("ascertainment.no_structure.fine")
+def _fine(study, cohort=None):
+    """Inclusion does not take people of the same family lineage more often than uniform
+    sampling would (provisional name, D-0120, D-0131): no relative enrichment (referral, shared
+    effects or units by family, a kinship liability), no place read, nothing unknown. Depleting
+    relatives does not break it."""
+    _, _, reads = _cohort(study, cohort)
+    return _items([(r, w) for r in reads if (w := _fine_alone(r)) is not None])
 
 
 # --------------------------------------------------------------------------------------------
@@ -484,9 +592,9 @@ def _joint_segregation(study, cohort=None):
     return _items(why)
 
 
-@named("joint.ancestry_neutral")
-def _joint_ancestry(study, cohort=None):
-    """`ascertainment.ancestry_neutral` on this population: demes, ancestry, places, and traits
+@named("joint.no_structure.broad")
+def _joint_broad(study, cohort=None):
+    """`ascertainment.no_structure.broad` on this population: demes, ancestry, places, and traits
     that differ between demes matter only when the population is structured."""
     P = _joint(study)
     _, _, reads = _cohort(study, cohort)
@@ -502,6 +610,24 @@ def _joint_ancestry(study, cohort=None):
                 why.append((r, w))
         elif r.what in _GEOGRAPHIC and P.structured:
             why.append((r, f"the population is structured, so {r.what} carries ancestry"))
+    return _items(why)
+
+
+@named("joint.no_structure.fine")
+def _joint_fine(study, cohort=None):
+    """`ascertainment.no_structure.fine` on this population: relative enrichment always counts; a
+    place counts when the population keeps relatives close together (short dispersal, families
+    that move together, demes that do not mix; D-0131 option (a))."""
+    P = _joint(study)
+    _, _, reads = _cohort(study, cohort)
+    why = []
+    for r in reads:
+        if r.what == "place":
+            if P.relatives_close:
+                why.append((r, "the population keeps relatives close together, so place "
+                               "carries family lineage"))
+        elif (w := _fine_alone(r)) is not None:
+            why.append((r, w))
     return _items(why)
 
 

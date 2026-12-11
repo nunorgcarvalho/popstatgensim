@@ -542,8 +542,10 @@ the predicates on its expanded spec:
   independent_alleles`, `genome.is_unlinked`, the capability-based ones (`No-mutation`, ...).
 - **Ascertainment side**, new read-off predicates (P6), one per statement of
   `ascertainment_design.md` 3.1 that can be read off: `ascertainment.uniform`,
-  `.independent`, `.ignorable_genotype`, `.no_selection_on_segregation`,
-  `.ancestry_neutral`. They take provisional names until F-0 agrees ids with psgw (Q7).
+  `.relatedness` (a value: at random, enriched or depleted), `.ignorable_genotype`,
+  `.no_selection_on_segregation`, `.no_structure.broad`, `.no_structure.fine` (D-0131 replaced
+  `.independent` and `.ancestry_neutral`). They take provisional names until F-0 agrees ids with
+  psgw (Q7).
 - **Joint**: some statements are only decided by the pair. `ignorable_phenotype(trait)` holds
   for `ukb@3` alone (no trait terms), but fails jointly if the trait has a component that reads
   deme or position (a geographic environment) while inclusion reads residence. Joint predicates

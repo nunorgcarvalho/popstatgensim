@@ -338,22 +338,37 @@ What holds in a profile is **computed** from its specification, never typed (des
   `genome.is_unlinked`), on the profile's complete spec at its fitted size (or 1,000 per
   generation) with default slots;
 - **ascertainment** (the design alone, on any population): `ascertainment.uniform`,
-  `.independent`, `.ignorable_genotype`, `.no_selection_on_segregation`, `.ancestry_neutral`;
+  `.relatedness`, `.ignorable_genotype`, `.no_selection_on_segregation`, `.no_structure.broad`,
+  `.no_structure.fine`;
 - **joint** (a simulation profile: the design on its population): `joint.ignorable_genotype`,
-  `.no_selection_on_segregation`, `.ancestry_neutral`, `.ignorable_phenotype` (per trait;
-  `not_applicable` when the population has no traits).
+  `.no_selection_on_segregation`, `.no_structure.broad`, `.no_structure.fine`,
+  `.ignorable_phenotype` (per trait; `not_applicable` when the population has no traits).
+
+Structure has two scales (D-0131). `no_structure.broad` is broken by sampling on deme, ancestry
+label, region or place, or a trait that differs between demes (jointly: only when the population
+is structured). `no_structure.fine` is broken by sampling that takes people of the same family
+lineage more often than uniform sampling would: family referral, shared effects or whole units by
+family, a kinship-proportional liability, and a place when the population keeps relatives close
+together (short dispersal, families that move together). On the design alone a place read breaks
+both. `ascertainment.relatedness` is a **value outcome** (`Outcome.value`): `at_random` (verdict
+`holds`), `enriched` or `depleted` (verdict `violated`; `mixed` if a design does both), against
+uniform sampling of the same size from the same eligible population (the matched null, D-0128).
+Family referral is relatedness *enriched* and fine structure violated. Pruning to unrelated people
+(the cohort's `unrelated`, `Cohort.unrelated`) is an analysis step and no sampling statement reads
+it; a stage that admits only unrelated people would read as *depleted*.
 
 The sampling predicates live in `checks/sampling.py` and are registered named predicates, so they
-also evaluate on a study spec (`{"named": "joint.ancestry_neutral", "args": {"cohort": "ukb"}}`
+also evaluate on a study spec (`{"named": "joint.no_structure.fine", "args": {"cohort": "ukb"}}`
 reads `cohorts.ukb.ascertain` and `population`). **Their names are provisional** (D-0120): they
-follow `ascertainment_design.md` 3.1 and will be renamed when psgw's sampling boxes are agreed.
+follow `ascertainment_design.md` 3.1 as revised by D-0131 and will be renamed when psgw's
+sampling boxes are agreed.
 A design-alone `violated` can turn into a joint `holds`: a deme term is harmless in a panmictic
 population, a trait term in a trait with no genetic part. The module notes list the rules.
 
 `profiles.card(ref)` is the markdown card: header (label, description, status, digest), parts
 or family and parameters, targets, the fit (a hook until fit records exist: "No fit record
-yet."), and one table per side (statement, verdict, why with the spec paths). A target set's card
-lists its entries. Cards hold aggregates only. A free parameter without a default is filled from
+yet."), and one table per side (statement, verdict or value, why with the spec paths). A
+target set's card lists its entries. Cards hold aggregates only. A free parameter without a default is filled from
 the family's `card_use` to read the design (the null reads `fraction=0.01`), and the card says so.
 A test checks that every registered profile's card shows the verdicts the predicates compute.
 
