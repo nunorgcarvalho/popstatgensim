@@ -845,6 +845,56 @@ class _Identity:
 _IDENT = _Identity()
 
 
+#: Rows per block of a trace step (`_trace_step`), and the room each row gets beyond twice
+#: its pieces.
+_TRACE_BLOCK = 256
+_TRACE_ROOM = 64
+
+
+def _trace_step(args, rows: int, exact: bool = False):
+    """One step of `MosaicStore._trace_back`: the new ``(p_off, lo, holder)``.
+
+    One pass into a buffer with room for each block of rows to double its pieces plus 64 per
+    row (`kernels.trace_step`), then a copy to exact size; if a block outgrows its room the
+    step is redone exactly (count, then fill). ``exact`` counts first (for a step that reaches
+    mosaics at hand, where one piece may become many)."""
+    p_off = args[0]
+    if exact:
+        return _trace_exact(args, rows)
+    blocks = np.append(np.arange(0, rows, _TRACE_BLOCK, dtype=np.int64), np.int64(rows))
+    old = np.diff(p_off[blocks])
+    cap = 2 * old + _TRACE_ROOM * np.diff(blocks)
+    cap_off = np.zeros(blocks.shape[0], dtype=np.int64)
+    np.cumsum(cap, out=cap_off[1:])
+    buf_lo = np.empty(int(cap_off[-1]), dtype=np.uint32)
+    buf_holder = np.empty(int(cap_off[-1]), dtype=np.int64)
+    rstart = np.zeros(rows, dtype=np.int64)
+    counts = np.zeros(rows, dtype=np.int64)
+    overflow = np.zeros(blocks.shape[0] - 1, dtype=np.uint8)
+    _k.trace_step(*args, blocks, cap_off, buf_lo, buf_holder, rstart, counts, overflow)
+    if overflow.any():                  # rare: a block outgrew its room
+        del buf_lo, buf_holder
+        return _trace_exact(args, rows)
+    off = np.zeros(rows + 1, dtype=np.int64)
+    np.cumsum(counts, out=off[1:])
+    out_lo = np.empty(int(off[-1]), dtype=np.uint32)
+    out_holder = np.empty(int(off[-1]), dtype=np.int64)
+    _k.trace_gather(rstart, counts, buf_lo, buf_holder, off, out_lo, out_holder)
+    return off, out_lo, out_holder
+
+
+def _trace_exact(args, rows: int):
+    """A trace step in two passes: count each row's pieces, then write them."""
+    cnt = np.empty(rows, dtype=np.int64)
+    _k.trace_count(*args, cnt)
+    off = np.zeros(rows + 1, dtype=np.int64)
+    np.cumsum(cnt, out=off[1:])
+    out_lo = np.empty(int(off[-1]), dtype=np.uint32)
+    out_holder = np.empty(int(off[-1]), dtype=np.int64)
+    _k.trace_fill(*args, off, out_lo, out_holder)
+    return off, out_lo, out_holder
+
+
 class MosaicStore(GenomeStore):
     """Genome store for linked maps: founder haplotypes plus every generation's records.
 
@@ -1301,16 +1351,9 @@ class MosaicStore(GenomeStore):
                     qmap[lh] = np.arange(lh.shape[0], dtype=np.int64)
                     start, t_off, sw = t.start, t.offsets, t.switches
                 del mark
-            counts = np.empty(2 * n, dtype=np.int64)
             args = (p_off, lo, holder, np.int64(h0), np.int64(h1), founders, amap, r_off,
                     r_left, r_founder, qmap, start, t_off, sw, ppar)
-            _k.trace_count(*args, counts)
-            off = np.zeros(2 * n + 1, dtype=np.int64)
-            np.cumsum(counts, out=off[1:])
-            n_lo = np.empty(int(off[-1]), dtype=np.uint32)
-            n_holder = np.empty(int(off[-1]), dtype=np.int64)
-            _k.trace_fill(*args, off, n_lo, n_holder)
-            p_off, lo, holder = off, n_lo, n_holder
+            p_off, lo, holder = _trace_step(args, 2 * n, exact=amap.shape[0] > 0)
             del args
         return Mosaic(p_off, lo, (-(holder + 1)).astype(np.int32))
 

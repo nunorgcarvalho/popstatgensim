@@ -140,10 +140,14 @@ def test_trace_back_composes_nothing_and_keeps_what_was_asked(monkeypatch):
     assert traced == [2]
 
 
-@pytest.mark.parametrize("seed", [1, 2, 3])
-def test_trace_back_equals_forward(seed):
+@pytest.mark.parametrize("seed,block,room", [(1, 256, 64), (2, 256, 64), (3, 256, 64),
+                                             (4, 1, 64), (5, 7, 0)])
+def test_trace_back_equals_forward(seed, block, room, monkeypatch):
     """Tracing back and composing forward give the same mosaics, whatever is at hand (cached
-    generations, kept individuals) and in any sequence of requests."""
+    generations, kept individuals) and in any sequence of requests; also with one row per
+    block and with no room to grow (every step redone exactly)."""
+    monkeypatch.setattr(store_mod, "_TRACE_BLOCK", block)
+    monkeypatch.setattr(store_mod, "_TRACE_ROOM", room)
     rng = np.random.default_rng(seed)
     map = tricky_map()
     fh = FounderHaplotypes(rng.integers(0, 2, size=(120, map.n_sites), dtype=np.uint8))
