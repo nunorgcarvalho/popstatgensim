@@ -768,7 +768,8 @@ def realize(arch: Architecture, map, founders, streams, coords=None,
         else:
             key = draw_keys.get(parse_ref(cset.members[0])[0])
             rng = streams.get(cset.stream) if key is None else streams.get(cset.stream, key)
-            effects.update(sample_set(cset, comps, p0, rng, haplotypes))
+            effects.update(sample_set(cset, comps, p0, rng, haplotypes,
+                                     getattr(founders, "site_attrs", None)))
     effects = {lab: effects[lab] for lab in spec.labels() if lab in effects}  # declaration order
     fields = {}
     for t in spec.traits:

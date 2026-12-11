@@ -15,7 +15,11 @@ set of one) drawn from the stream ``set.stream``:
    normalized component variance for a mixture). ``"equal"``: ``beta = 1``;
    ``"equal_symmetric"``: ``beta = 1`` with floor(m/2) random entries set to -1.
 4. **Frequency dependence**: ``b0_j = beta_j s_j^(alpha/2)`` with ``s_j = 2 p0_j (1 - p0_j)``,
-   so ``Var(b_j)`` is proportional to ``s_j^alpha``.
+   so ``Var(b_j)`` is proportional to ``s_j^alpha``. With a declared **annotation** (a
+   component's ``annotation=``, a ``Founders.site_attrs`` column) the scale is the declared
+   function ``b0_j = beta_j sqrt(f_j)``, ``f_j = V_c s_j^(alpha_c)`` for the class ``c`` of the
+   site (`declared_variance`). With ``dist="rademacher"`` (``beta`` an independent fair sign) the
+   effect is then exactly ``delta_j sqrt(f(annotation_j, p0_j))``.
 5. **Calibration** ``b = c b0`` with, for genic weights ``v_j`` (the variance of the component's
    genotype term at ``p0``; ``2 p0 (1 - p0)`` for ``Additive``):
 
@@ -34,7 +38,8 @@ from .architecture import CorrelatedSet
 from .components.genetic import GeneticComponent
 
 __all__ = ["candidate_sites", "causal_count", "standardized_draws", "effect_distribution_kurtosis",
-           "frequency_scale", "calibration_factor", "sample_set", "explicit_effects", "founder_variance"]
+           "frequency_scale", "calibration_factor", "sample_set", "explicit_effects", "founder_variance",
+           "declared_variance", "annotation_classes"]
 
 #: Bytes of founder dosages decoded at once by `founder_variance`.
 _FOUNDER_BLOCK_BYTES = 2**26
@@ -87,6 +92,8 @@ def standardized_draws(rng: np.random.Generator, m: int, dist, corr: np.ndarray)
         signs = np.ones(m)
         signs[rng.permutation(m)[: m // 2]] = -1.0
         return np.repeat(signs[:, None], k, axis=1)
+    if dist == "rademacher":
+        return np.repeat(rng.choice([-1.0, 1.0], size=m)[:, None], k, axis=1)
     if dist == "normal":
         w = None
     elif dist == "laplace":
@@ -104,10 +111,10 @@ def standardized_draws(rng: np.random.Generator, m: int, dist, corr: np.ndarray)
 def effect_distribution_kurtosis(dist) -> float:
     """The kurtosis ``E[beta^4] / E[beta^2]^2`` of the standardized draws of an effect distribution
     (what `standardized_draws` samples), from the spec alone: 3 for ``"normal"``, 6 for
-    ``"laplace"`` (``E[W^2] = 2`` for the ``Exp(1)`` scale), 1 for ``"equal"`` and
-    ``"equal_symmetric"`` (a constant magnitude), and for a mixture ``("mixture", weights,
+    ``"laplace"`` (``E[W^2] = 2`` for the ``Exp(1)`` scale), 1 for ``"equal"``,
+    ``"equal_symmetric"`` and ``"rademacher"`` (a constant magnitude), and for a mixture ``("mixture", weights,
     variances)`` ``3 sum_c w_c v_c^2 / (sum_c w_c v_c)^2``."""
-    if dist in ("equal", "equal_symmetric"):
+    if dist in ("equal", "equal_symmetric", "rademacher"):
         return 1.0
     if dist == "normal":
         return 3.0
@@ -123,6 +130,39 @@ def effect_distribution_kurtosis(dist) -> float:
 def frequency_scale(p0: np.ndarray, alpha: float) -> np.ndarray:
     """``[2 p0 (1 - p0)]^(alpha / 2)`` at the given sites (all polymorphic)."""
     return (2.0 * p0 * (1.0 - p0)) ** (alpha / 2.0)
+
+
+def annotation_classes(comp: GeneticComponent, sites: np.ndarray, site_attrs: dict | None,
+                       who: str) -> np.ndarray:
+    """The annotation class label (``str``) of each of ``sites`` for a component with ``annotation``."""
+    col = (site_attrs or {}).get(comp.annotation)
+    if col is None:
+        raise ValueError(f"{who}: annotation={comp.annotation!r} is not a column of the founders' "
+                         f"site_attrs (it has {sorted(site_attrs or {})})")
+    return np.asarray(col)[sites].astype(str)
+
+
+def declared_variance(comp: GeneticComponent, sites: np.ndarray, p0: np.ndarray,
+                      site_attrs: dict | None = None, who: str = "") -> np.ndarray:
+    """The declared magnitude law ``f_j = E[b0_j^2]`` at ``sites``: a function of the site's
+    covariates (reference frequency ``p0``, annotation class) and nothing else.
+
+    ``V_c [2 p0 (1 - p0)]^alpha_c`` for the class ``c`` of each site; ``class_variance`` and
+    ``class_alpha`` default to 1 and the component's ``alpha`` (a class not listed, or no
+    annotation at all, gets the defaults). This is the one place a further covariate of the site
+    (the allele's age, say, as another ``site_attrs`` column) would enter the law.
+    """
+    s = 2.0 * p0[sites] * (1.0 - p0[sites])
+    if comp.annotation is None:
+        return s ** comp.alpha
+    cls = annotation_classes(comp, sites, site_attrs, who)
+    var = np.ones(sites.size)
+    alpha = np.full(sites.size, float(comp.alpha))
+    for label in np.unique(cls):
+        hit = cls == label
+        var[hit] = (comp.class_variance or {}).get(label, 1.0)
+        alpha[hit] = (comp.class_alpha or {}).get(label, comp.alpha)
+    return var * s ** alpha
 
 
 def founder_variance(comp: GeneticComponent, sites: np.ndarray, b: np.ndarray, haplotypes,
@@ -148,8 +188,12 @@ def founder_variance(comp: GeneticComponent, sites: np.ndarray, b: np.ndarray, h
 
 
 def calibration_factor(comp: GeneticComponent, who: str, sites: np.ndarray, b0: np.ndarray,
-                       p0: np.ndarray, haplotypes=None, alpha: float | None = None) -> float:
-    """The factor ``c`` with ``b = c b0`` (see the module notes); ``var=None`` gives 1."""
+                       p0: np.ndarray, haplotypes=None, alpha: float | None = None,
+                       expected_sq: np.ndarray | None = None) -> float:
+    """The factor ``c`` with ``b = c b0`` (see the module notes); ``var=None`` gives 1.
+
+    ``expected_sq`` is ``E[b0^2]`` at the sites (`declared_variance`) for ``calibrate="none"``;
+    default ``[2 p0 (1 - p0)]^alpha``."""
     if comp.var is None:
         return 1.0
     if comp.var == 0:
@@ -160,7 +204,8 @@ def calibration_factor(comp: GeneticComponent, who: str, sites: np.ndarray, b0: 
     elif comp.calibrate == "realized":
         denom = founder_variance(comp, sites, b0, haplotypes, p0)
     else:
-        denom = float(comp.genic_weight(p) @ (2.0 * p * (1.0 - p)) ** alpha)
+        denom = float(comp.genic_weight(p) @ (expected_sq if expected_sq is not None
+                                              else (2.0 * p * (1.0 - p)) ** alpha))
     if not denom > 0:
         raise ValueError(f"{who}: cannot calibrate to var={comp.var} with calibrate="
                          f"{comp.calibrate!r}: the uncalibrated variance is {denom}")
@@ -208,8 +253,12 @@ def _draw_polymorphic(haplotypes, cand: np.ndarray, order: np.ndarray, rng, m: i
 
 
 def sample_set(cset: CorrelatedSet, comps: list[GeneticComponent], p0: np.ndarray,
-               rng: np.random.Generator, haplotypes=None) -> dict[str, tuple[np.ndarray, np.ndarray]]:
+               rng: np.random.Generator, haplotypes=None,
+               site_attrs: dict | None = None) -> dict[str, tuple[np.ndarray, np.ndarray]]:
     """Causal sites and per-allele effects of every member of a correlated set.
+
+    ``site_attrs`` (the founders' per-site columns) supplies the annotation of members that
+    declare one.
 
     Returns ``{label: (sites int64, b float64)}``; members share the ``sites`` array.
     """
@@ -234,8 +283,13 @@ def sample_set(cset: CorrelatedSet, comps: list[GeneticComponent], p0: np.ndarra
     beta = standardized_draws(rng, m, cset.dist, cset.corr)
     out = {}
     for col, (label, comp) in enumerate(zip(cset.members, comps)):
-        b0 = beta[:, col] * frequency_scale(p0[sites], comp.alpha)
-        b = calibration_factor(comp, label, sites, b0, p0, haplotypes, comp.alpha) * b0
+        if comp.annotation is None:
+            f = None
+            b0 = beta[:, col] * frequency_scale(p0[sites], comp.alpha)
+        else:
+            f = declared_variance(comp, sites, p0, site_attrs, label)
+            b0 = beta[:, col] * np.sqrt(f)
+        b = calibration_factor(comp, label, sites, b0, p0, haplotypes, comp.alpha, f) * b0
         b.setflags(write=False)
         out[label] = (sites, b)
     return out

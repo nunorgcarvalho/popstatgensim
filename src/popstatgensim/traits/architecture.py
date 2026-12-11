@@ -32,7 +32,7 @@ realized or loaded, not at each call, so a valid matrix can be built pair by pai
   ``ParentalGenetic(var=.05)`` gives both the same 2000 sites;
 - ``dist`` must be the same for all members, and one of ``"normal"``, ``"laplace"`` or a mixture
   (scale mixtures of normals, drawn with a shared scale per site so the correlation is exactly
-  ``r``); ``"equal"`` effects cannot be correlated;
+  ``r``); ``"equal"``, ``"equal_symmetric"`` and ``"rademacher"`` effects cannot be correlated;
 - ``alpha``, ``var`` and ``calibrate`` may differ (they scale each member separately);
 - explicit ``effects`` cannot be correlated.
 
@@ -283,7 +283,7 @@ def correlated_sets(traits, correlations, check_psd: bool = True) -> list[Correl
                 raise ValueError(
                     "correlate: correlated components draw their effects jointly and need the "
                     "same dist; " + ", ".join(f"{m} has {c.dist!r}" for m, c in zip(members, cs)))
-            if cs[0].dist in ("equal", "equal_symmetric"):
+            if cs[0].dist in ("equal", "equal_symmetric", "rademacher"):
                 raise ValueError(f"correlate: dist {cs[0].dist!r} has no spread to correlate; "
                                  "use 'normal', 'laplace' or a mixture")
             low = float(np.linalg.eigvalsh(corr).min())

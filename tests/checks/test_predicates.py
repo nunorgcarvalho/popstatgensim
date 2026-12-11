@@ -262,7 +262,9 @@ def test_component_tags():
 
 def test_effect_distributions_declare_their_properties():
     assert Additive(var=1, dist="normal").effect_tags() == {
-        "symmetric": True, "independent_sites": True, "drawn": True}
+        "symmetric": True, "independent_sites": True, "deterministic_magnitude": False,
+        "drawn": True}
+    assert Additive(var=1, dist="rademacher").effect_tags()["deterministic_magnitude"] is True
     assert Additive(var=1, dist="equal").effect_tags()["symmetric"] is False
     assert Additive(var=1, dist="equal_symmetric").effect_tags()["independent_sites"] is False
     assert Additive(var=1, dist=("mixture", [0.5, 0.5], [1.0, 2.0])).effect_tags()["symmetric"]

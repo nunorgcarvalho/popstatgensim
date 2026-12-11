@@ -792,6 +792,56 @@ def _frequency_form(study, trait=None, alpha=None):
     return _bad(items)
 
 
+@named("effects.function_of_annotation_and_sign")
+def _function_of_annotation_and_sign(study, trait=None):
+    """Each effect is a deterministic function of the site's annotation (and reference frequency)
+    times a sign: ``beta_k = delta_k sqrt(f(B_k))`` (psgw ``eq:effect-size-function``).
+
+    Holds when every genetic component declares an ``annotation`` law, draws its standardized
+    effects from a constant-magnitude distribution (``rademacher``, whose sign is an independent
+    fair coin) and is not rescaled by the signs (``calibrate`` ``genic`` or ``none``: the genic
+    factor reads magnitudes only; ``realized`` reads the signs).
+    """
+    def test(comp):
+        if comp.effects is not None:
+            return "explicit effects are user-supplied, not a declared function of annotation"
+        if comp.annotation is None:
+            return "no annotation is declared (annotation=), so the magnitude is not a function of one"
+        if not comp.effect_tags()["deterministic_magnitude"]:
+            return (f"the distribution {comp.dist!r} draws the magnitude at random; use "
+                    "dist='rademacher' (a random sign, constant magnitude)")
+        if comp.dist != "rademacher":
+            return f"the sign of dist={comp.dist!r} is not an independent fair coin"
+        if comp.var is not None and comp.var != 0 and comp.calibrate == "realized":
+            return "calibrate: realized rescales the effects by a function of the signs"
+    return _effects_rule(study, trait, test,
+                         lambda c: "effects" if c.effects is not None else
+                         ("annotation" if c.annotation is None else "dist"))
+
+
+@named("effects.sign_independent_of_annotation")
+def _sign_independent_of_annotation(study, trait=None):
+    """The sign of each effect is a fair coin independent of the site's annotation and frequency.
+
+    By construction when effects are drawn from a symmetric distribution whose sign is drawn apart
+    from the magnitude law (the annotation law only scales the magnitude), and no rescaling reads
+    the signs. Gives ``E[beta | annotation, p] = 0``, the first-moment-zero item, per annotation
+    class. Violated by explicit effects, a non-symmetric distribution (``equal``) or an
+    ``equal_symmetric`` sign vector (a fixed count of negatives, so negatively correlated across
+    sites), and by ``calibrate: realized``.
+    """
+    def test(comp):
+        if comp.effects is not None:
+            return "explicit effects are user-supplied; no sign law is declared"
+        tags = comp.effect_tags()
+        if not (tags["symmetric"] and tags["independent_sites"]):
+            return f"the sign of dist={comp.dist!r} is not an independent fair coin"
+        if comp.var is not None and comp.var != 0 and comp.calibrate == "realized":
+            return "calibrate: realized rescales the effects by a function of the signs"
+    out = _effects_rule(study, trait, test, _where)
+    return _ok(True) if out.verdict is Verdict.HOLDS else out
+
+
 @named("effects.not_rescaled")
 def _not_rescaled(study, trait=None):
     """Effects are drawn without rescaling by the draw: ``calibrate: none`` (or no target ``var``).
