@@ -19,11 +19,13 @@ enumeration over the meioses of the two descent lines, no simulation):
   meioses starts a segment with probability ``2^-m`` at a chromosome start and at rate ``m 2^-m``
   per Morgan elsewhere, and ends at rate ``m`` per Morgan (or at the chromosome end).
 
-Interference reference (``--nu``): the same pedigrees with the meiosis replaced, inside this
-script only, by a gamma-renewal chiasma process of shape ``nu`` (Sturt / McPeek-Speed model;
-``nu = 1`` is Haldane's, and is checked against the exact theory) thinned by 1/2 per gamete, at
-the same map length. It sizes what the missing crossover interference changes; the library
-itself has no interference.
+Interference (``--nus``): the same pedigrees on the map with crossover interference
+(`GenomeMap.with_interference(nu)`: the library's gamma-renewal chiasma model of shape ``nu``,
+2 chiasmata per Morgan thinned by 1/2 per gamete, at the same map length; D-0145). ``nu = 1`` is
+Haldane's model drawn another way and is checked against the exact theory; ``nu = 4`` (the
+UK-like profiles' value) is checked against the reference rows of the script-local prototype
+that preceded the library's model (``ibd_by_relationship_reference_nu4.json``: SD of R and the
+chance of sharing at any length, 3, 7 and 40 cM); other values size the effect.
 
 Run ``PYTHONPATH=src python validation/ibd_by_relationship.py --size toy`` (seconds) or
 ``--size full`` (10^4 pairs per type, plus the interference sweep; about an hour on 4 cores).
@@ -31,7 +33,9 @@ Run ``PYTHONPATH=src python validation/ibd_by_relationship.py --size toy`` (seco
 
 from __future__ import annotations
 
+import json
 import math
+import os
 import time
 
 import numpy as np
@@ -70,6 +74,9 @@ SIZES = {"toy": dict(copies=300, chunk=300, types=["full siblings", "half siblin
          "full": dict(copies=10000, chunk=2500, types=list(TYPES), nus=(1.0, 2.0, 4.0, 6.0, 8.0, 12.0),
                       nu_copies=10000)}
 N_SITES = 2200   # sites of the human-like map; segments live on the tick axis, not the sites
+#: Aggregates of the prototype interference meiosis at nu = 4 (see the module notes).
+with open(os.path.join(os.path.dirname(__file__), "ibd_by_relationship_reference_nu4.json")) as _f:
+    REFERENCE_NU4 = json.load(_f)
 
 
 def design(u: int, v: int, half: bool, copies: int) -> tuple[dict, str, str]:
@@ -232,82 +239,6 @@ def theory_segments(u: int, v: int, half: bool, chrom_cm, t: float) -> dict:
     return {"count": A * cnt, "length_cm": A * tot}
 
 
-# -- interference reference meiosis (script-local) ---------------------------------------------
-_KERNEL = None
-
-
-def _interference_kernel():
-    global _KERNEL
-    if _KERNEL is not None:
-        return _KERNEL
-    import numba as nb
-
-    @nb.njit(cache=True)
-    def draw(chrom_ticks, tpm, nu, n_gametes, seed, start, counts, buf):
-        np.random.seed(seed)
-        n_c = chrom_ticks.size - 1
-        lam = 2.0 * nu                      # gamma rate: chiasma density 2 per Morgan
-        k = 0
-        for g in range(n_gametes):
-            start[g] = np.random.randint(0, 2)
-            n0 = k
-            for c in range(n_c):
-                if c > 0 and np.random.randint(0, 2) == 1:
-                    buf[k] = chrom_ticks[c]
-                    k += 1
-                l = (chrom_ticks[c + 1] - chrom_ticks[c]) / tpm
-                # equilibrium start: Erlang(j) with j uniform on 1..nu (integer nu)
-                j = np.random.randint(1, int(nu) + 1)
-                pos = np.random.gamma(j, 1.0 / lam)
-                while pos < l:
-                    if np.random.random() < 0.5:     # chiasma is in this gamete's chromatid
-                        t = chrom_ticks[c] + max(1, int(pos * tpm))
-                        t = min(t, chrom_ticks[c + 1] - 1)
-                        buf[k] = t
-                        k += 1
-                    pos += np.random.gamma(nu, 1.0 / lam)
-            # sort this gamete's switches (boundaries precede crossovers within a chromosome)
-            seg = buf[n0:k]
-            seg.sort()
-            # cancel coincident pairs
-            w = n0
-            i = n0
-            while i < k:
-                if i + 1 < k and buf[i] == buf[i + 1]:
-                    i += 2
-                else:
-                    buf[w] = buf[i]
-                    w += 1
-                    i += 1
-            k = w
-            counts[g] = k - n0
-        return k
-
-    _KERNEL = draw
-    return draw
-
-
-def make_interference_draw(nu: float, seed0: int):
-    from popstatgensim.genome.transmission import Transmission
-
-    kern = _interference_kernel()
-    state = {"n": 0}
-
-    def draw_transmission(map, n_gametes, rng, parent_sex=None):
-        seed = int(rng.integers(0, 2 ** 31 - 1))
-        start = np.zeros(n_gametes, np.uint8)
-        counts = np.zeros(n_gametes, np.int64)
-        cap = int(n_gametes * (map.n_chrom + 4 * map.morgans * 2 + 60))
-        buf = np.zeros(cap, np.uint32)
-        k = kern(np.asarray(map.chrom_ticks, np.int64), float(map.ticks_per_morgan), float(nu),
-                 n_gametes, seed, start, counts, buf)
-        off = np.zeros(n_gametes + 1, np.int64)
-        np.cumsum(counts, out=off[1:])
-        return Transmission(start, off, buf[:k].copy())
-
-    return draw_transmission
-
-
 # -- simulation --------------------------------------------------------------------------------
 def simulate_type(name, copies, chunk, seed, nu=None, thresholds=THRESHOLDS):
     """Per-pair measurements over ``copies`` families (chunks of ``chunk`` families)."""
@@ -315,7 +246,7 @@ def simulate_type(name, copies, chunk, seed, nu=None, thresholds=THRESHOLDS):
     from popstatgensim.cohort import relatedness as R
 
     u, v, half = TYPES[name]
-    genome = psg.GenomeMap.human_like(N_SITES, 22)
+    genome = psg.GenomeMap.human_like(N_SITES, 22).with_interference(nu)
     L_cm = float(np.asarray(genome.chrom_cm).sum())
     out = {"R": [], "n_any": []}
     for t in thresholds:
@@ -323,49 +254,37 @@ def simulate_type(name, copies, chunk, seed, nu=None, thresholds=THRESHOLDS):
         out[f"len{t:g}"] = []
     seg_len = {t: [] for t in thresholds}
     done, ci = 0, 0
-    patch = None
-    if nu is not None:
-        import popstatgensim.genome.store as store
-
-        patch = store.draw_transmission
-        store.draw_transmission = make_interference_draw(nu, seed)
-    try:
-        while done < copies:
-            n = min(chunk, copies - done)
-            spec, a_end, b_end = design(u, v, half, n)
-            nf = n * n_founders(u, v, half)
-            pop = psg.Population.from_pedigree(
-                spec, genome, psg.founders.Independent(n=nf, afs=np.full(N_SITES, 0.5)),
-                seed=seed * 1000 + ci)
-            from popstatgensim.simulation.designed import read_pedigree
-            ped_ids = read_pedigree(spec)
-            role = np.asarray(ped_ids.role)
-            ra, rb = ped_ids.role_ids.index(a_end), ped_ids.role_ids.index(b_end)
-            fam = np.asarray(ped_ids.family)
-            ia = np.flatnonzero(role == ra)
-            ib = np.flatnonzero(role == rb)
-            ia, ib = ia[np.argsort(fam[ia])], ib[np.argsort(fam[ib])]
-            idx = np.concatenate([ia, ib])
-            seg = R.ibd_segments_among(pop, idx, min_cm=0.0)
-            fam_of = {int(g): k for k, g in enumerate(ia)}
-            fam_of.update({int(g): k for k, g in enumerate(ib)})
-            # rows are all same-family pairs (a, b): families are independent
-            f = np.array([fam_of[int(x)] for x in seg.i]) if seg.n else np.zeros(0, int)
-            ln = seg.length_cm
-            out["R"].append(np.bincount(f, weights=ln, minlength=n) / (2 * L_cm))
-            out["n_any"].append(np.bincount(f, minlength=n))
-            for t in thresholds:
-                k = ln >= t
-                out[f"n{t:g}"].append(np.bincount(f[k], minlength=n))
-                out[f"len{t:g}"].append(np.bincount(f[k], weights=ln[k], minlength=n))
-                seg_len[t].append(ln[k])
-            done += n
-            ci += 1
-    finally:
-        if patch is not None:
-            import popstatgensim.genome.store as store
-
-            store.draw_transmission = patch
+    while done < copies:
+        n = min(chunk, copies - done)
+        spec, a_end, b_end = design(u, v, half, n)
+        nf = n * n_founders(u, v, half)
+        pop = psg.Population.from_pedigree(
+            spec, genome, psg.founders.Independent(n=nf, afs=np.full(N_SITES, 0.5)),
+            seed=seed * 1000 + ci)
+        from popstatgensim.simulation.designed import read_pedigree
+        ped_ids = read_pedigree(spec)
+        role = np.asarray(ped_ids.role)
+        ra, rb = ped_ids.role_ids.index(a_end), ped_ids.role_ids.index(b_end)
+        fam = np.asarray(ped_ids.family)
+        ia = np.flatnonzero(role == ra)
+        ib = np.flatnonzero(role == rb)
+        ia, ib = ia[np.argsort(fam[ia])], ib[np.argsort(fam[ib])]
+        idx = np.concatenate([ia, ib])
+        seg = R.ibd_segments_among(pop, idx, min_cm=0.0)
+        fam_of = {int(g): k for k, g in enumerate(ia)}
+        fam_of.update({int(g): k for k, g in enumerate(ib)})
+        # rows are all same-family pairs (a, b): families are independent
+        f = np.array([fam_of[int(x)] for x in seg.i]) if seg.n else np.zeros(0, int)
+        ln = seg.length_cm
+        out["R"].append(np.bincount(f, weights=ln, minlength=n) / (2 * L_cm))
+        out["n_any"].append(np.bincount(f, minlength=n))
+        for t in thresholds:
+            k = ln >= t
+            out[f"n{t:g}"].append(np.bincount(f[k], minlength=n))
+            out[f"len{t:g}"].append(np.bincount(f[k], weights=ln[k], minlength=n))
+            seg_len[t].append(ln[k])
+        done += n
+        ci += 1
     res = {k: np.concatenate(x) for k, x in out.items()}
     res["seg_len"] = {t: np.concatenate(x) for t, x in seg_len.items()}
     res["L_cm"] = L_cm
@@ -493,8 +412,11 @@ def main():
             ratio = sd / sd0
             r_se = ratio * math.hypot(sdse / sd, sd0se / sd0)
             if nu == 1.0:
-                checks.append(Check("Reference meiosis at nu = 1 (Haldane) against exact theory",
-                                    f"{name} SD", th["sd"], sd, sdse))
+                checks.append(Check("Gamma meiosis at nu = 1 (Haldane's model) against exact "
+                                    "theory", f"{name} SD", th["sd"], sd, sdse))
+                checks.append(Check("Gamma meiosis at nu = 1 (Haldane's model) against exact "
+                                    "theory", f"{name} mean", th["mean"], float(s["R"].mean()),
+                                    sd / math.sqrt(s["R"].size)))
             else:
                 checks.append(Check(f"Interference nu = {nu:g}: SD of R relative to the "
                                     "simulator (no interference)", name, 1.0, ratio, r_se,
@@ -505,9 +427,24 @@ def main():
                 key = "n_any" if t == 0.0 else f"n{t:g}"
                 e[f"p{t:g}"] = float((s[key] > 0).mean())
             extra["interference"].setdefault(str(nu), {})[name] = e
+            r4 = REFERENCE_NU4["types"].get(name) if nu == 4.0 else None
+            if r4 is not None:
+                title = ("Interference nu = 4: the library's meiosis against the reference "
+                         "(script-local prototype, independent draws)")
+                checks.append(Check(title, f"{name} SD", r4["sd"], sd,
+                                    math.hypot(sdse, r4["sd_se"]), note=f"{s['R'].size} pairs"))
+                for t in (0.0, 3.0, 7.0, 40.0):
+                    q, q0 = e[f"p{t:g}"], r4[f"p{t:g}"]
+                    n1, n0 = s["R"].size, r4["n_pairs"]
+                    se = math.sqrt(max(q * (1 - q) / n1 + q0 * (1 - q0) / n0, 1e-12))
+                    if q in (0.0, 1.0) and q0 in (0.0, 1.0):
+                        se = 1.0 / min(n1, n0)
+                    checks.append(Check(title, f"{name}, P(share >= {t:g} cM)" if t else
+                                        f"{name}, P(share any)", 100 * q0, 100 * q, 100 * se))
     header = (f"Human-like map ({N_SITES} sites, 22 autosomes, 35.6 Morgans, sex-averaged, "
               f"Haldane meiosis); {size['copies']} families per type; interference sweep "
-              f"nu in {list(size['nus'])}, {size['nu_copies']} families per type.")
+              f"(GenomeMap.with_interference) nu in {list(size['nus'])}, {size['nu_copies']} "
+              "families per type.")
     finish("ibd_by_relationship", args, checks, header=header, extra=extra, t0=t0)
 
 
