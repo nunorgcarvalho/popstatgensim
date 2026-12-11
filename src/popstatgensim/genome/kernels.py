@@ -323,7 +323,7 @@ def trace_mark(holder, h0, h1, mark):
 
 @njit(cache=True)
 def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder,
-               qmap, start, t_off, sw, ppar, out_lo, out_holder, w0, write, limit):
+               tab, sw, out_lo, out_holder, w0, write, limit):
     n = 0
     last = np.int64(0)
     for i in range(p0, p1):
@@ -374,11 +374,10 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
                 s += 1
             continue
         # the strands of the parent that the holder's gamete copied on [a, b)
-        q = qmap[lh]
-        base = 2 * ppar[q]
-        k0, k1 = t_off[q], t_off[q + 1]
+        base = tab[lh, 0]
+        k0, k1 = tab[lh, 2], tab[lh, 3]
         j = _upper_bound(sw, k0, k1, a)
-        strand = (np.int64(start[q]) + (j - k0)) & 1
+        strand = (tab[lh, 1] + (j - k0)) & 1
         v = base + strand
         if n == 0 or v != last:
             if write and w0 + n < limit:
@@ -400,37 +399,36 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
 
 
 @njit(cache=True, parallel=True)
-def trace_count(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, qmap,
-                start, t_off, sw, ppar, counts):
+def trace_count(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, tab, sw,
+                counts):
     """Pass 1 of a trace step: the number of pieces of every traced haplotype after it."""
     d_lo = np.empty(0, dtype=np.uint32)
     d_h = np.empty(0, dtype=np.int64)
     for k in prange(p_off.shape[0] - 1):
         counts[k] = _trace_row(p_off[k], p_off[k + 1], lo, holder, h0, h1, founders, amap,
-                               r_off, r_left, r_founder, qmap, start, t_off, sw, ppar,
-                               d_lo, d_h, 0, False, 0)
+                               r_off, r_left, r_founder, tab, sw, d_lo, d_h, 0, False, 0)
 
 
 @njit(cache=True, parallel=True)
-def trace_fill(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, qmap,
-               start, t_off, sw, ppar, out_off, out_lo, out_holder):
+def trace_fill(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, tab, sw,
+               out_off, out_lo, out_holder):
     """Pass 2 of a trace step: write the pieces at the offsets from pass 1.
 
     Pieces held by haplotypes ``[h0, h1)`` (generation ``g``) move: with ``founders`` (``g`` is
     0) to founder ``h``; when ``amap[local individual] >= 0`` to the founders of that row of the
-    mosaic ``(r_off, r_left, r_founder)``; else to the parent's strands, from the record row
-    ``qmap[local haplotype]`` (``start``, ``t_off``, ``sw``) and its parent ``ppar``.
+    mosaic ``(r_off, r_left, r_founder)``; else to the parent's strands: row ``tab[local
+    haplotype]`` holds the parent's first haplotype id, the strand the gamete starts on and the
+    range of its switches in ``sw`` (one row per holder, so a piece costs one random read
+    before its switches).
     """
     for k in prange(p_off.shape[0] - 1):
         _trace_row(p_off[k], p_off[k + 1], lo, holder, h0, h1, founders, amap, r_off, r_left,
-                   r_founder, qmap, start, t_off, sw, ppar, out_lo, out_holder, out_off[k], True,
-                   out_lo.shape[0])
+                   r_founder, tab, sw, out_lo, out_holder, out_off[k], True, out_lo.shape[0])
 
 
 @njit(cache=True, parallel=True)
-def trace_step(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, qmap,
-               start, t_off, sw, ppar, blocks, cap_off, buf_lo, buf_holder, rstart, counts,
-               overflow):
+def trace_step(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, tab, sw,
+               blocks, cap_off, buf_lo, buf_holder, rstart, counts, overflow):
     """A trace step in one pass (`trace_fill` without the counting pass): rows
     ``blocks[b]:blocks[b+1]`` write their pieces, one row after another, into
     ``buf[cap_off[b]:cap_off[b+1]]``; ``rstart`` and ``counts`` give each row's place and
@@ -441,8 +439,7 @@ def trace_step(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_found
         end = cap_off[b + 1]
         for k in range(blocks[b], blocks[b + 1]):
             c = _trace_row(p_off[k], p_off[k + 1], lo, holder, h0, h1, founders, amap, r_off,
-                           r_left, r_founder, qmap, start, t_off, sw, ppar, buf_lo, buf_holder,
-                           w, True, end)
+                           r_left, r_founder, tab, sw, buf_lo, buf_holder, w, True, end)
             if w + c > end:
                 overflow[b] = 1
                 break
