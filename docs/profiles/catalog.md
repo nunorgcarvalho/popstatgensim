@@ -1132,6 +1132,7 @@ Record `fits/ukb_like/5.json` (entered, 2026-12-11).
 
 | result | targeted | within 10% | within 25% |
 |---|---|---|---|
+| `v5_equals_v4`: three cohorts of about 20,000 (seeds 101-103, 2,000 sites) from simulation:ukb_like@4 and @5: identical population (pedigree, sex, birth years, twins) and cohort members for every seed; KING classes read realized relatedness, so with interference (nu = 4) second-degree pairs fall by 4% and third-degree pairs rise by about as many (fewer pairs cross the second-degree bound than under Haldane's wider spread; mostly first cousins, which outnumber the second-degree pairs); per 10,000 participants (replicate SD); 'previous' is version 4 | 7 | 6 | 6 |
 | `v4_equals_v3`: three cohorts of about 20,000 (seeds 101-103, 2,000 sites, current code) from simulation:ukb_like@3 and @4: identical members, pairs and every row of the family-structure table (only the founders' genotypes differ); KING classes; per 10,000 participants (replicate SD) | 16 | 11 | 14 |
 | `fitted`: three verification cohorts of about 21,800 on the fitted population (sampling seeds 5000-5002, not used in the fit); KING classes | 68 | 50 | 60 |
 | `new_3x20k`: three cohorts of 20,000 on new populations (seeds 101-103, 2,000 sites), none used in the fit; KING classes; per 10,000 participants (replicate SD) | 83 | 60 | 72 |
