@@ -416,6 +416,18 @@ dependency-structure check, not algebra. Not read as premises: `Env-indep` (inde
 `Biallelic-architecture` ($f_g$ of a set). The exact forms of the three approximate mean claims
 verify from their `dependson`.
 
+### 7.5 Unmapped symbols and the macros file
+
+A symbol the symbol table lacks makes its equation unreadable (`not_checkable` or `unread`), so
+the report ends with **Unmapped symbols**: each one with the ids of the items that use it
+(`DocumentReport.unmapped_symbols()`, also under `unmapped_symbols` in the JSON). A symbol
+written with a macro of `tex/macros.sty` shows in its expanded form (`\dlin_{ij}` as
+`d_{ij}^{(\mathcal{L})}`). If `macros.sty` is not found (the JSON sits outside the psgw tree
+and `--macros` is not given), `load_document` emits a `MacrosNotFound` warning, the report says
+so, and every symbol written with a macro (`\Ginfo_i`, `\Binfo_k`) is unmapped. Test:
+`tests/checks/test_symbolic_unmapped.py` (fixtures `psgw_items_v3.json`, `psgw_macros_v3.sty`);
+with `PSGW_ROOT` set it also checks the live document against its list of known gaps.
+
 ## 8. Restated assumptions
 
 An item marked `restates = {...}` (a starred box) is checked like an identity: its statement must

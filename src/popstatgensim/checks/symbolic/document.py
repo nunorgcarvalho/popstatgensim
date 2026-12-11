@@ -12,6 +12,7 @@ The command line entry is ``python -m popstatgensim.checks.symbolic <items.json>
 from __future__ import annotations
 
 import dataclasses
+import re
 from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, Iterable, Mapping
@@ -23,12 +24,19 @@ from .steps import Checker, Display, DisplayResult, Step, StepResult
 from .vocabulary import Vocabulary
 
 __all__ = ["ItemReport", "DocumentReport", "find_macros", "load_document", "check_document",
-           "RESULTS_SCHEMA", "results_file"]
+           "RESULTS_SCHEMA", "results_file", "MacrosNotFound"]
 
 #: The schema of the results file a reader joins on (``id``, and ``line`` for displays).
 RESULTS_SCHEMA = "psgs.symbolic_results/1"
 
 Result = StepResult | DisplayResult
+
+_UNDECLARED = re.compile(r"undeclared-symbol: (.+?) is not in the symbol table")
+
+
+class MacrosNotFound(UserWarning):
+    """The document's ``tex/macros.sty`` was not found, so no macro (``\\Ginfo``, ``\\dlin``,
+    ``\\bbeta``, ...) is expanded and every symbol written with one reads as undeclared."""
 
 
 @dataclass
@@ -113,6 +121,7 @@ class DocumentReport:
     untyped: dict[str, Any]
     extractor_warnings: list[str] = field(default_factory=list)
     vocab: Vocabulary | None = None
+    macros_loaded: bool = True
 
     def counts(self) -> dict[str, int]:
         out: dict[str, int] = {}
@@ -123,6 +132,32 @@ class DocumentReport:
     @property
     def failed(self) -> bool:
         return any(r.status() == "failed" for r in self.items)
+
+    def unmapped_symbols(self) -> dict[str, list[str]]:
+        """Every symbol the symbol table lacks, with the ids of the items that use it.
+
+        A symbol written with a macro of the document's ``macros.sty`` appears here in its
+        expanded form (``\\dlin_{ij}`` as ``d_{ij}^{(\\mathcal{L})}``); one written with a macro
+        the file does not define appears as the bare control sequence. Typed and untyped items
+        and the definitions are all scanned, so a symbol that only an untyped item uses shows
+        too (the item id says which).
+        """
+        found: dict[str, list[str]] = {}
+
+        def add(iid: str, text: str) -> None:
+            for sym in _UNDECLARED.findall(text):
+                ids = found.setdefault(sym, [])
+                if iid not in ids:
+                    ids.append(iid)
+
+        for r in self.items:
+            add(r.id, r.text())
+        for d in self.definitions:
+            add(d["id"], d.get("warning") or "")
+        for w in self.untyped.get("unreadable", []):
+            iid, _, message = w.partition(": ")
+            add(iid, message)
+        return dict(sorted(found.items()))
 
     def text(self, untyped_warnings: bool = False) -> str:
         n_checked = sum(r.checked for r in self.items)
@@ -146,11 +181,18 @@ class DocumentReport:
             out += [f"  {w}" for w in u["unreadable"]]
         if self.extractor_warnings:
             out += ["", "Extractor warnings:"] + [f"  {w}" for w in self.extractor_warnings]
+        unmapped = self.unmapped_symbols()
+        out += ["", f"Unmapped symbols (not in the symbol table): {len(unmapped)}" +
+                (":" if unmapped else ".")]
+        out += [f"  {sym}  used by {', '.join(ids)}" for sym, ids in unmapped.items()]
+        if not self.macros_loaded:
+            out += ["", "WARNING: no macros.sty was found, so no macro is expanded (pass --macros)."]
         return "\n".join(out)
 
     def to_dict(self) -> dict[str, Any]:
         return {"source": self.source, "schema_version": self.schema_version,
-                "counts": self.counts(),
+                "counts": self.counts(), "macros_loaded": self.macros_loaded,
+                "unmapped_symbols": self.unmapped_symbols(),
                 "items": [r.to_dict(self.vocab) for r in self.items],
                 "definitions": self.definitions, "untyped": self.untyped,
                 "extractor_warnings": self.extractor_warnings}
@@ -190,6 +232,11 @@ def load_document(json_path: str | Path, macros: str | Path | None = None,
         vocab = vocabulary()
     path = Path(macros) if macros else find_macros(json_path, doc.source)
     table_macros = MacroTable.from_sty(path.read_text()) if path else None
+    if path is None:
+        import warnings
+        warnings.warn("no tex/macros.sty found upward from the .tex or the JSON, so no macro is "
+                      "expanded and every symbol written with one is undeclared; pass macros=",
+                      MacrosNotFound, stacklevel=2)
     extra: list[Mapping] = []
     if symbols:
         import yaml
@@ -255,7 +302,8 @@ def check_document(doc: Extracted | Mapping | str | Path, reader: LatexReader,
                        for w in by_item.get(i["id"], [])],
     }
     return DocumentReport(doc.source, doc.schema_version, reports, definitions, untyped,
-                          list(doc.warnings), vocab)
+                          list(doc.warnings), vocab,
+                          getattr(reader.table, "macros", None) is not None)
 
 
 def _line_record(iid: str, line: int | None, results: list[StepResult],

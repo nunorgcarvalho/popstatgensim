@@ -1,0 +1,136 @@
+%\ProvidesPackage{macros}
+
+% Packages macros explicitly depend on
+\RequirePackage{amsmath, amssymb}
+\RequirePackage{bm}
+
+% Text shortcuts
+\newcommand{\sps}[1]{\textsuperscript{#1}} % superscripts in text (or math) mode
+
+% Math operators
+\DeclareMathOperator*{\argmin}{arg\,min}
+
+% Shorthand symbols
+\newcommand{\T}{^\intercal}
+\newcommand{\N}{\mathcal{N}}
+\newcommand{\R}{\mathbb{R}}
+\newcommand{\Rsq}{\mathrm{R}^2}
+\newcommand{\LL}{\mathrm{L}} % log-likelihood, just a single L
+
+\newcommand{\E}{\mathrm{E}} % expected value
+\newcommand{\Var}{\mathrm{Var}} % variance
+\newcommand{\Cov}{\mathrm{Cov}} % covariance
+\newcommand{\Corr}{\mathrm{Corr}} % correlation
+\newcommand{\diag}{\mathrm{diag}} % diagonal (of a matrix)
+\newcommand{\IBD}{\mathrm{IBD}} % identical-by-descent
+\newcommand{\IBS}{\mathrm{IBS}} % identical-by-state
+% Distances: d with a parenthesized superscript naming the type, indexed by subscripts (\dmu_{ij}).
+\newcommand{\dmu}{d^{(\mathcal{M})}}  % mating distance
+\newcommand{\dlin}{d^{(\mathcal{L})}} % lineal distance
+\newcommand{\ddeg}{d^{(\Theta)}}      % genetic degree
+
+% Information categories: a calligraphic letter is the FULL information of one kind.
+\newcommand{\Yinfo}{\mathcal{Y}} % phenotypic information
+\newcommand{\Ginfo}{\mathcal{G}} % genetic information
+\newcommand{\Einfo}{\mathcal{E}} % environmental (non-genetic) information
+\newcommand{\Pinfo}{\mathcal{P}} % pedigree
+\newcommand{\Tinfo}{\mathcal{T}} % transmission
+\newcommand{\Binfo}{\mathcal{B}} % functional (biological) information of variants, \Binfo_k per variant
+\newcommand{\fbeta}{f_\beta^{(y)}} % trait-specific map from functional information to a squared effect size
+\newcommand{\Iinfo}{\mathcal{I}} % any information about a pair, \Iinfo_{ij}
+
+% Pedigree notation: set-valued operators, so calligraphic rather than upright. Capital mu has no
+% glyph of its own in TeX, so calligraphic M stands in for it -- which also keeps the mating
+% operator \Mu visibly distinct from the scalar co-path coefficient \mu.
+% Two traps, both of which have already cost a round:
+%   - the indicator MUST be \mathbf{1}, never \mathbb{1}. amssymb's msbm font has no digit
+%     glyphs, so \mathbb{1} renders as an unrelated symbol with no warning from TeX at all.
+%   - if one of these ever needs an accent, use \overline/\widehat; \bar/\hat sit visibly
+%     off-centre over a calligraphic letter.
+\newcommand{\Anc}{\mathcal{A}}                % ancestors of an individual
+\newcommand{\Mu}{\overleftrightarrow{\mathcal{M}}} % mating chain: \Mu(X,Y) between two individuals joined by matings; double-headed because its two ends are symmetric
+\newcommand{\Muhat}{\widehat{\mathcal{M}}}      % the single most recent mating chain of a pair
+\newcommand{\Nmu}{N_{\mathcal{M}}}              % mating distance; \widehat{\Nmu} averages a couple's four
+\newcommand{\Lin}{\overrightarrow{\mathcal{L}}}   % lineal chain: \Lin(X,Y) from ancestor X down to descendant Y
+\newcommand{\Nlin}{N_{\mathcal{L}}}             % lineal distance, in meioses
+\newcommand{\Nd}{N_{\mathcal{D}}}               % descent distance, in meioses
+\newcommand{\IMu}{\mathbf{1}_{\mathcal{M}}}   % indicator that two individuals have mated
+% Chains and paths carry an arrow: double-headed for an object whose two ends play symmetric roles,
+% single-headed for one that runs from a source to a sink. A plain T is one realized object; a
+% blackboard T is the set of possible ones that the pedigree allows.
+\newcommand{\PedPath}{\overleftrightarrow{\mathbf{P}}}  % pedigree path \PedPath(A,B) between two individuals
+\newcommand{\Tchain}{\overrightarrow{T}}                 % transmission chain, ancestral allele -> focal allele
+\newcommand{\Tset}{\overrightarrow{\mathbb{T}}}          % the set of possible transmission chains
+\newcommand{\Cpath}{\overleftrightarrow{T}}              % coalescence path: two transmission chains from one source
+\newcommand{\Cset}{\overleftrightarrow{\mathbb{T}}}      % the set of possible coalescence paths
+
+% Generation-indexed variance components. Under assortative mating the additive variance is
+% no longer constant across generations, so the scale has to be pinned to a named generation:
+% (0) = the randomly mating base population, (eq) = the assortative-mating equilibrium.
+\newcommand{\VAo}{V_A^{(0)}}            % additive variance in the base population
+\newcommand{\VAeq}{V_A^{(\mathrm{eq})}} % additive variance at equilibrium
+\newcommand{\VYo}{V_Y^{(0)}}            % phenotypic variance in the base population
+\newcommand{\VYeq}{V_Y^{(\mathrm{eq})}} % phenotypic variance at equilibrium
+\newcommand{\hsqo}{h^2_{(0)}}           % heritability in the base population
+\newcommand{\hsqeq}{h^2_{(\mathrm{eq})}}% heritability at equilibrium
+% The same quantities in an unspecified generation t, for stating the convention and the
+% recursions. rho_y and V_E are the only generation-invariant quantities and get no superscript.
+\newcommand{\VAt}{V_A^{(t)}}            % additive variance in generation t
+\newcommand{\VYt}{V_Y^{(t)}}            % phenotypic variance in generation t
+\newcommand{\hsqt}{h^2_{(t)}}           % heritability in generation t
+\newcommand{\mut}{\mu^{(t)}}            % co-path coefficient in generation t
+\newcommand{\muo}{\mu^{(0)}}            % co-path coefficient in the base population
+\newcommand{\mueq}{\mu^{(\mathrm{eq})}} % co-path coefficient at equilibrium
+\newcommand{\rhogt}{\rho_g^{(t)}}       % mates' genetic correlation in generation t
+\newcommand{\rhogo}{\rho_g^{(0)}}       % mates' genetic correlation in the base population
+\newcommand{\rhogeq}{\rho_g^{(\mathrm{eq})}} % mates' genetic correlation at equilibrium
+
+\newcommand{\varg}{\sigma_g^2} % genetic variance
+\newcommand{\vareps}{\sigma_{\epsilon}^2} % genetic variance
+\newcommand{\varbeta}{\sigma_{\beta}^2} % genetic variance
+
+
+% Bold symbols (math mode) %%%%
+\newcommand{\B}[1]{\mathbf{#1}} % bolds anything, math mode
+
+\newcommand{\bA}{\mathbf{A}} % estimated genetic relatedness matrix
+\newcommand{\bAI}{\mathbf{AI}} % average information matrix
+\newcommand{\bb}{\mathbf{b}} % tested effect size vector
+\newcommand{\bB}{\mathbf{B}} % misc
+\newcommand{\bc}{\mathbf{c}} % misc
+\newcommand{\bg}{\mathbf{g}} % genetic effect
+\newcommand{\bG}{\mathbf{G}} % true genetic relatedness matrix
+\newcommand{\bH}{\mathbf{H}} % hessian
+\newcommand{\bI}{\mathbf{I}} % identity matrix
+\newcommand{\bK}{\mathbf{K}} % covariate matrix
+\newcommand{\bp}{\mathbf{p}} % allele frequencies vector
+\newcommand{\bP}{\mathbf{P}} % misc
+\newcommand{\bq}{\mathbf{q}} % misc
+\newcommand{\bQ}{\mathbf{Q}} % misc
+\newcommand{\bR}{\mathbf{R}} % misc
+\newcommand{\bS}{\mathbf{S}} % misc
+\newcommand{\bu}{\mathbf{u}} % random effect
+\newcommand{\bv}{\mathbf{v}} % vector
+\newcommand{\bV}{\mathbf{V}} % covariance matrix in statgen
+\newcommand{\bw}{\mathbf{w}} % centered genotype vector
+\newcommand{\bx}{\mathbf{x}} % many
+\newcommand{\bX}{\mathbf{X}} % normalized genotype matrix, design matrix
+\newcommand{\by}{\mathbf{y}} % outcome vector
+\newcommand{\bY}{\mathbf{Y}} % outcome vector
+\newcommand{\bz}{\mathbf{z}} % misc,
+\newcommand{\bZ}{\mathbf{Z}} % misc
+
+\newcommand{\bzero}{\textbf{0}} % zero vector
+\newcommand{\bone}{\textbf{1}} % one vector
+
+\newcommand{\bbeta}{\pmb{\beta}} % effect size vector
+\newcommand{\bepsilon}{\pmb{\epsilon}} % residual vector
+\newcommand{\bzeta}{\pmb{\zeta}} % residual vector
+\newcommand{\bTheta}{\pmb{\Theta}} % parameter vector
+\newcommand{\bmu}{\pmb{\mu}} % mean vector
+\newcommand{\bsigma}{\pmb{\sigma}} % covariance matrix
+\newcommand{\bSigma}{\pmb{\Sigma}} % covariance matrix
+\newcommand{\bOmega}{\pmb{\Omega}} % covariance matrix in GLS
+
+% shortcuts to common things
+\newcommand{\ith}{i\textsuperscript{th}} % i^th
