@@ -31,7 +31,7 @@ from typing import Any, Literal, Mapping
 from ...core.spec import Spec
 from ..base import PopulationFamily
 from ..refs import ProfileError
-from ._founders import founder_refs, founder_spec
+from ._founders import check_genome_slot, founder_refs, founder_spec
 
 __all__ = ["RandomMating", "Demes", "Assortative", "DEFAULT_GENOME", "DEFAULT_TRAIT"]
 
@@ -72,14 +72,17 @@ class _Generic(PopulationFamily, abstract=True):
     ``founders``: ``"independent"`` (default: sites in linkage equilibrium, frequencies uniform
     on 0.05-0.95, so theory checks stay exact) or ``"realistic"`` (`founders.realistic`:
     linkage disequilibrium by copying a small panel, frequencies from the UK Biobank array's
-    spectrum; needs a linked genome; D-0134).
+    spectrum; needs a linked genome; D-0134) or ``"coalescent"`` (`founders.Coalescent`, with
+    the ``coalescent`` parameter; the genome slot is then a site selection, ``{kind: sites}``;
+    ``random_mating`` and ``assortative`` only).
     """
 
     generations: int = 5
     offspring_pmf: tuple[float, ...] | None = None
     keep_genotypes: int | Literal["all"] | None = None
     track_origin: bool = False
-    founders: Literal["independent", "realistic"] = "independent"
+    founders: Literal["independent", "realistic", "coalescent"] = "independent"
+    coalescent: dict[str, Any] | None = None
 
     @classmethod
     def dataset_refs(cls, values):
@@ -103,8 +106,10 @@ class _Generic(PopulationFamily, abstract=True):
 
     def _spec(self, n: int, slots, founders: dict, mating: dict, structure=None) -> dict:
         traits = slots.get("traits")
+        genome = _genome(slots.get("genome"))
+        check_genome_slot(self.founders, genome)
         spec = {
-            "genome": _genome(slots.get("genome")),
+            "genome": genome,
             "founders": founders,
             "traits": _plain(traits) if traits is not None else {"traits": [],
                                                                  "correlations": []},
@@ -128,7 +133,8 @@ class RandomMating(_Generic, kind="random_mating"):
 
     def build(self, n_per_generation, slots, data):
         return self._spec(n_per_generation, slots,
-                          founder_spec(self.founders, int(n_per_generation)), self._mating())
+                          founder_spec(self.founders, int(n_per_generation), self.coalescent),
+                          self._mating())
 
 
 class Demes(_Generic, kind="demes"):
@@ -187,5 +193,6 @@ class Assortative(_Generic, kind="assortative"):
                              f"not have (it has {_trait_names(traits)})")
         slots = {**slots, "traits": traits}
         return self._spec(
-            n_per_generation, slots, founder_spec(self.founders, int(n_per_generation)),
+            n_per_generation, slots,
+            founder_spec(self.founders, int(n_per_generation), self.coalescent),
             self._mating(assortment=Assortment(on=self.trait, r=self.r)))

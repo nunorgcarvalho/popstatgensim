@@ -114,3 +114,49 @@ class Arrays(GenomeSpec, kind="arrays"):
                          pos_cm_female=self.pos_cm_female, pos_cm_male=self.pos_cm_male,
                          chrom_cm_female=self.chrom_cm_female, chrom_cm_male=self.chrom_cm_male,
                          interference_nu=self.interference_nu)
+
+
+class Sites(GenomeSpec, kind="sites"):
+    """The genome slot of founders that supply their own map (`founders.Coalescent`,
+    `founders.TreeSequence`; design note ``deep_time_design.md`` 5.1): which of their sites to
+    keep (`founders.sites`).
+
+    ``select``: ``"sequence"`` (every site polymorphic among the founders), ``"maf>=x"``,
+    ``"array"`` (the versioned array-like ascertainment rule; ``"array/<v>"`` pins a version)
+    or ``"positions"`` (the sites at ``chrom`` (chromosome index, in the founder spec's
+    order) and ``pos_bp``; positions where no site segregates are dropped and counted in the
+    selection report). The default ``"array"`` is provisional (the user's call). ``sex_ratio_fm``
+    and ``interference_nu`` are set on the map built from the founders.
+    """
+
+    select: str = "array"
+    chrom: NDArray[np.int64] | None = None
+    pos_bp: NDArray[np.int64] | None = None
+    sex_ratio_fm: float | None = None
+    interference_nu: float | None = None
+
+    def validate(self):
+        from ..founders.sites import parse_rule
+
+        rule = parse_rule(self.select)
+        given = self.chrom is not None or self.pos_bp is not None
+        if rule.kind == "positions":
+            if self.chrom is None or self.pos_bp is None or self.chrom.shape != self.pos_bp.shape \
+                    or self.chrom.ndim != 1:
+                raise ValueError("select 'positions' needs chrom and pos_bp arrays of one length")
+        elif given:
+            raise ValueError("chrom and pos_bp are for select 'positions'")
+
+    def build(self) -> GenomeMap:
+        from ..core.errors import SpecError
+
+        raise SpecError("a 'sites' genome is a site selection: its map is made by founders that "
+                        "supply one (founders.Coalescent, founders.TreeSequence)")
+
+    def positions_on(self, c: int) -> np.ndarray:
+        """Base-pair positions wanted on chromosome index ``c`` (sorted)."""
+        return np.sort(np.asarray(self.pos_bp)[np.asarray(self.chrom) == c])
+
+    def decorate(self, mp: GenomeMap) -> GenomeMap:
+        """The map with this slot's sex ratio and interference."""
+        return self._sexed(mp)

@@ -69,8 +69,10 @@ class Founders:
         for `Independent` the frequency every allele is drawn from; for `Structured` (admixed
         founders included) the frequency at the root of the tree, from which the demes drift;
         for `Copying` that of its base model, from which the panels are drawn. `FromArrays`
-        (given genotypes) has no model, so ``freq`` is the realized frequency there. The
-        realized frequency is `realized_freq`.
+        (given genotypes) has no model, so ``freq`` is the realized frequency there. For
+        founders from the long time scale (`Coalescent`, `TreeSequence`) it is the frequency
+        realized in the founders, who are the whole population at the hand-off (D-0144,
+        D-0148). The realized frequency is `realized_freq`.
     attrs : dict of str -> (n,) array
         Optional per-founder columns, e.g. ``"x"``, ``"y"`` (grid coordinates) or
         ``"ancestry_<deme name>"`` (admixture proportions).
@@ -193,6 +195,34 @@ class FounderSpec(Spec, abstract=True):
             Store the haplotypes bit-packed; None packs when ``2*n*M > 2**28``.
         """
         raise NotImplementedError
+
+    #: Whether the spec makes the genetic map itself (founders from a tree sequence, whose sites
+    #: come out of the history) instead of filling a map it is given.
+    supplies_map = False
+
+    def make(self, genome, rng: np.random.Generator, *, lazy: bool = True,
+             cache_bytes: int | None = None, **_) -> tuple[GenomeMap, Founders]:
+        """The founders' map and the founders: the entry point a `Population` uses (design note
+        ``deep_time_design.md`` 5.1).
+
+        A spec that fills a given map (every frequency model, `Copying`, `FromArrays`) takes
+        ``genome`` as that `GenomeMap` and returns it with ``generate``'s founders, drawn on
+        demand (`founders.lazy`) when ``lazy`` and eligible; ``cache_bytes`` bounds the matrix
+        on-demand founders keep (`founders.lazy.BULK_BYTES` when None). A spec that supplies
+        its map (`supplies_map`: `Coalescent`, `TreeSequence`) takes ``genome`` as the genome
+        slot, a site selection (`study.genome.Sites`), and builds the map from its sites.
+        """
+        if not isinstance(genome, GenomeMap):
+            raise TypeError(f"{type(self).__name__} fills a given map: genome must be a GenomeMap, "
+                            f"got {type(genome).__name__}")
+        if lazy:
+            from .lazy import BULK_BYTES, lazy_founders
+
+            f = lazy_founders(self, genome, rng,
+                              bulk_bytes=BULK_BYTES if cache_bytes is None else int(cache_bytes))
+            if f is not None:
+                return genome, f
+        return genome, self.generate(genome, rng)
 
 
 @dataclass

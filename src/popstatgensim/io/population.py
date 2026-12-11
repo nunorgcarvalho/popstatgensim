@@ -69,6 +69,10 @@ FORMAT_VERSION = 3
 RECIPE_FORMAT = 1
 #: Founder-spec kinds whose alleles are a pure function of (spec, map, seed, stream key).
 _RECIPE_KINDS = ("independent", "structured", "copying")
+#: Founder-spec kinds that supply their map from tree sequences: saved as a recipe with the tree
+#: sequences next to it (``founders_ts/``).
+_TS_KINDS = ("coalescent", "tree_sequence")
+_TS_DIR = "founders_ts"
 _FINGERPRINT_ROWS, _FINGERPRINT_SITES = 512, 4096
 
 
@@ -203,13 +207,28 @@ def _fingerprint(fh) -> str:
 
 def _recipe_ok(pop) -> bool:
     spec = pop.founder_spec
-    return spec is not None and getattr(spec, "kind", None) in _RECIPE_KINDS
+    return spec is not None and getattr(spec, "kind", None) in _RECIPE_KINDS + _TS_KINDS
+
+
+def _ts_founders(pop) -> bool:
+    spec = pop.founder_spec
+    return spec is not None and getattr(spec, "kind", None) in _TS_KINDS
 
 
 def _founder_recipe(pop) -> dict:
     from ..founders.base import FOUNDER_STREAM_VERSION
 
     rng = pop.streams.get("founders")
+    if _ts_founders(pop):
+        prov = getattr(pop.founders.haplotypes, "provenance", None) or {}
+        return {"recipe_format": RECIPE_FORMAT, "tree_sequence": True,
+                "seed": int(pop.seed), "founder_draw": pop._initial.get("founder_draw"),
+                "n_haplotypes": int(pop.founders.haplotypes.n_haplotypes),
+                "spec": pop.founder_spec.to_dict(),
+                "genome_slot": pop._genome_slot.to_dict(),
+                "provenance": json.loads(json.dumps(prov, default=_json_default)),
+                "popstatgensim": _version(), "numpy": np.__version__,
+                "fingerprint": _fingerprint(pop.founders.haplotypes)}
     return {"recipe_format": RECIPE_FORMAT, "founder_stream": FOUNDER_STREAM_VERSION,
             "seed": int(pop.seed), "founder_draw": pop._initial.get("founder_draw"),
             "bit_generator": type(rng.bit_generator).__name__,
@@ -219,11 +238,53 @@ def _founder_recipe(pop) -> dict:
             "fingerprint": _fingerprint(pop.founders.haplotypes)}
 
 
+def _json_default(x):
+    if isinstance(x, np.integer):
+        return int(x)
+    if isinstance(x, np.floating):
+        return float(x)
+    if isinstance(x, np.ndarray):
+        return x.tolist()
+    raise TypeError(f"not JSON: {type(x).__name__}")
+
+
+def _regenerate_ts_founders(recipe: dict, mp, storage_options: dict, path):
+    """Founders from tree sequences: the saved ones (``founders_ts/``), else the cache, else a
+    re-simulation with the recorded versions (refused with others)."""
+    from ..core.rng import Streams
+    from ..founders.base import FounderSpec
+    from ..founders.lazy import BULK_BYTES
+
+    spec = FounderSpec.from_dict(recipe["spec"])
+    prov = recipe.get("provenance") or {}
+    streams = Streams(recipe["seed"])
+    draw = recipe["founder_draw"]
+    rng = streams.get("founders") if draw is None else streams.get("founders", draw)
+    kw = {"search": (Path(path) / _TS_DIR,),
+          "cache_bytes": int(storage_options.get("founder_cache_bytes", BULK_BYTES))}
+    if recipe["spec"].get("kind") == "coalescent":
+        kw.update(realization=prov.get("realization"), versions=prov.get("versions"))
+    mp2, f = spec.make(recipe["genome_slot"], rng, **kw)
+    same = (mp2.n_sites == mp.n_sites
+            and all(np.array_equal(getattr(mp2, k), getattr(mp, k))
+                    for k in ("chrom", "pos_bp", "pos_cm", "chrom_cm")))
+    if not same:
+        raise FounderRecipeError(f"{path}: the founders' map rebuilt from the saved tree sequences "
+                                 "differs from the saved map; refusing to continue")
+    return f
+
+
 def _regenerate_founders(recipe: dict, fs: dict, mp, storage: str, storage_options: dict,
                          lazy: bool | None, path):
     """The founders of a saved recipe: the spec's draw from the saved seed and stream key."""
     from ..core.rng import Streams
     from ..founders.base import FOUNDER_STREAM_VERSION, FounderSpec
+
+    if recipe.get("tree_sequence"):
+        if int(recipe.get("recipe_format", 0)) != RECIPE_FORMAT:
+            raise FounderRecipeError(f"{path}: founder recipe format {recipe.get('recipe_format')}; "
+                                     f"this package reads {RECIPE_FORMAT}")
+        return _regenerate_ts_founders(recipe, mp, storage_options, path)
 
     if int(recipe.get("recipe_format", 0)) != RECIPE_FORMAT:
         raise FounderRecipeError(
@@ -373,12 +434,19 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             w.add("founders.npz", f"attr{i}", a)
         for i, (name, a) in enumerate(f.site_attrs.items()):
             w.add("founders.npz", f"site_attr{i}", a)
+        if as_recipe and _ts_founders(pop):
+            from ..founders.coalescent import copy_tree_sequences
+
+            copy_tree_sequences(f, tmp / _TS_DIR)
         state["founders"] = {"n_sites": f.n_sites, "packed": bool(f.haplotypes.packed),
                              "form": "recipe" if as_recipe else "alleles",
                              "recipe": _founder_recipe(pop) if as_recipe else None,
                              "deme_names": list(f.deme_names), "attrs": list(f.attrs),
                              "site_attrs": list(f.site_attrs),
                              "spec": None if pop.founder_spec is None else pop.founder_spec.to_dict()}
+        slot = getattr(pop, "_genome_slot", None)
+        if slot is not None:                   # written only for founders that supply the map
+            state["founders"]["genome_slot"] = slot.to_dict()
 
         # tables
         w.add("tables.npz", "generation_sizes", ind.generation_sizes)
@@ -420,6 +488,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             g_state["options"] = {"mosaic_cache": store.mosaic_cache,
                                   "founder_block_bytes": store.founder_block_bytes,
                                   "resolution": store.resolution, "compose": store.compose}
+            if store.crossover_draw != "stream":   # written only when keyed (D-0096)
+                g_state["options"]["crossover_draw"] = store.crossover_draw
         elif isinstance(store, DenseStore):
             g_state["kind"] = "dense"
             g_state["options"] = {"keep_last": store.keep_last, "track_origin": store.track_origin}
@@ -591,6 +661,11 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
                 haplotypes=fh, deme=r.get("founders.npz", "deme"), deme_names=fs["deme_names"],
                 freq=r.get("founders.npz", "freq"), attrs=attrs, site_attrs=site_attrs)
         founder_spec = None if fs["spec"] is None else FounderSpec.from_dict(fs["spec"])
+        genome_slot = None
+        if fs.get("genome_slot") is not None:
+            from ..study.genome import GenomeSpec
+
+            genome_slot = GenomeSpec.from_dict(fs["genome_slot"])
 
         # tables: one append per generation, every attribute given explicitly
         ts = state["tables"]
@@ -682,6 +757,7 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
 
     return {
         "map": mp, "founders": founders, "founder_spec": founder_spec, "genome": store,
+        "genome_slot": genome_slot,
         "individuals": ind, "unions": un, "values": values, "architecture": arch, "log": log,
         "seed": ps["seed"], "storage": ps["storage"], "storage_options": ps["storage_options"],
         "keep_genotypes": ps["keep_genotypes"],

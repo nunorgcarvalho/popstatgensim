@@ -1,16 +1,16 @@
-"""Founders from outside the package: given arrays, and (later) a coalescent simulation."""
+"""Founders given as arrays (`FromArrays`). Founders from a coalescent history or a tree
+sequence are in `founders.coalescent`."""
 
 from __future__ import annotations
 
 import numpy as np
 from numpy.typing import NDArray
 
-from ..core.errors import require
 from ..genome.founders import PACK_THRESHOLD, FounderHaplotypes
 from ..genome.map import GenomeMap
 from .base import Founders, FounderSpec
 
-__all__ = ["FromArrays", "Coalescent"]
+__all__ = ["FromArrays"]
 
 
 class FromArrays(FounderSpec, kind="from_arrays"):
@@ -63,26 +63,3 @@ class FromArrays(FounderSpec, kind="from_arrays"):
         haps = FounderHaplotypes(h, packed=packed)
         return Founders(haps, deme, names, haps.allele_freq())
 
-
-class Coalescent(FounderSpec, kind="coalescent"):
-    """Founders from a coalescent simulation with msprime (optional dependency).
-
-    Declared so that manifests can name it; not implemented yet. `generate` raises
-    `OptionalDependencyError` when msprime is missing (``pip install
-    'popstatgensim[coalescent]'``), and NotImplementedError otherwise.
-    """
-
-    n: int
-    ne: float = 10_000.0
-
-    def validate(self):
-        if self.n < 1:
-            raise ValueError(f"n must be >= 1, got {self.n}")
-        if not self.ne > 0:
-            raise ValueError(f"ne must be > 0, got {self.ne}")
-
-    def generate(self, map: GenomeMap, rng: np.random.Generator, *,
-                 packed: bool | None = None) -> Founders:
-        require("msprime", "coalescent")
-        raise NotImplementedError("founders.Coalescent is declared but not implemented yet; use "
-                                  "founders.Copying for founders with linkage disequilibrium")

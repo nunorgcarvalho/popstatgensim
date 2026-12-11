@@ -1,6 +1,8 @@
 # Deep-time genotypes under the pedigree simulator: a feasibility study
 
-**Status:** study, not implemented (task-20261211-004940, 2026-12-11). Nothing in the package
+**Status:** study (task-20261211-004940, 2026-12-11). Stage 1a (coalescent founders, the
+tree-sequence founder store, site selection, recipe and cache) is built: see
+[coalescent_founders.md](coalescent_founders.md). Otherwise nothing in the package
 changes. Choices that belong to the user (science, defaults, costs) are marked **[user]**;
 the rest are engineering calls this note proposes.
 
