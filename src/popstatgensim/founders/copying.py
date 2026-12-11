@@ -328,7 +328,11 @@ class CopyingHaplotypes(FounderHaplotypes):
     alleles do not depend on what is read or in which order, and a read costs the sites read
     plus a look back to the last switch before its first site. Use
     `Copying.generate(..., lazy=True)` (or ``storage_options: {lazy_founders: true}`` on a
-    population) to get one; `materialize` stores every allele.
+    population) to get one; `materialize` stores every allele. Once reads have copied as many
+    alleles as the whole matrix holds (a run that reads every generation at every site), every
+    allele is copied once and kept packed, if that fits ``bulk_bytes`` (default
+    `lazy.BULK_BYTES`; a population's ``founder_cache_bytes``), and later reads are served
+    from it: the same alleles, copied once instead of on every read.
     """
 
     #: Sites per window that mosaic decoders read at a time (`genome.store`).
@@ -353,6 +357,12 @@ class CopyingHaplotypes(FounderHaplotypes):
         self._n_sites = int(self._thr.shape[0])
         self._bits = None
         self._alleles = None
+        from .lazy import BULK_BYTES
+
+        self.bulk_bytes = BULK_BYTES
+        self._bulk: FounderHaplotypes | None = None   # every allele, once kept
+        self._copied = 0                               # alleles copied by reads so far
+        self._bulk_building = False
 
     @property
     def packed(self) -> bool:
@@ -367,12 +377,45 @@ class CopyingHaplotypes(FounderHaplotypes):
         """Bytes held: panels, switch probabilities and row tables."""
         return int(self._panel.nbytes + self._thr.nbytes + self._row_leaf.nbytes
                    + self._row_adm.nbytes + self._cumq.nbytes + self._ov_idx.nbytes
-                   + self._ov_thr.nbytes)
+                   + self._ov_thr.nbytes + (self._bulk.nbytes if self._bulk is not None else 0))
+
+    @property
+    def bulk(self) -> bool:
+        """Whether every allele is kept (after reads that copied the whole matrix)."""
+        return self._bulk is not None
+
+    def clear_cache(self) -> None:
+        """Drop the kept matrix."""
+        self._bulk = None
+
+    def _maybe_bulk(self) -> bool:
+        """Keep every allele, packed, once reads have copied as many alleles as the whole
+        matrix holds (`lazy.BULK_TRIGGER` times) and it fits ``bulk_bytes``; True if kept.
+        Reads are then served from it (the same alleles)."""
+        if self._bulk is not None:
+            return True
+        if self._bulk_building or not self.bulk_bytes:
+            return False
+        from .lazy import BULK_TRIGGER
+
+        k, m = self._n_haps, self._n_sites
+        if self._copied < BULK_TRIGGER * k * m:
+            return False
+        if k * ((m + 7) // 8) > self.bulk_bytes:
+            self.bulk_bytes = 0                  # does not fit: stop asking
+            return False
+        self._bulk_building = True
+        try:
+            self._bulk = self.materialize(packed=True)
+        finally:
+            self._bulk_building = False
+        return True
 
     def _copy(self, urows: np.ndarray, a: int, b: int) -> np.ndarray:
         from . import kernels
 
         out = np.empty((urows.shape[0], b - a), dtype=np.uint8)
+        self._copied += out.size
         if out.size:
             kernels.copy_read(urows, np.int64(a), np.int64(b), self._thr, self._ov_idx,
                               self._ov_thr, self._panel,
@@ -385,6 +428,8 @@ class CopyingHaplotypes(FounderHaplotypes):
         start, stop = int(start), int(stop)
         if not 0 <= start <= stop <= self._n_sites:
             raise IndexError(f"block [{start}, {stop}) out of range [0, {self._n_sites}]")
+        if self._maybe_bulk():
+            return self._bulk.block(start, stop, rows)
         if rows is None:
             return self._copy(np.arange(self._n_haps, dtype=np.int64), start, stop)
         rows = _as_index(rows, self._n_haps, "rows")
@@ -397,6 +442,8 @@ class CopyingHaplotypes(FounderHaplotypes):
         """Alleles at the given sites as (K, len(sites)) uint8 (rows ``rows`` if given)."""
         from . import kernels
 
+        if self._maybe_bulk():
+            return self._bulk.take(sites, rows)
         sites = _as_index(sites, self._n_sites, "sites")
         if rows is None:
             urows, inv = np.arange(self._n_haps, dtype=np.int64), None
@@ -412,6 +459,7 @@ class CopyingHaplotypes(FounderHaplotypes):
         order = None if ordered else np.argsort(sites, kind="stable")
         ss = np.ascontiguousarray(sites if ordered else sites[order])
         out = np.empty((urows.shape[0], ss.shape[0]), dtype=np.uint8)
+        self._copied += out.size
         kernels.copy_take(np.ascontiguousarray(urows, dtype=np.int64), ss, self._thr,
                           self._ov_idx, self._ov_thr, self._panel, self._row_leaf, self._row_adm,
                           self._cumq, np.int64(self._P), np.uint64(self._seed), out)

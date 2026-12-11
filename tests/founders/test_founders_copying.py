@@ -85,6 +85,24 @@ def test_take_matches_eager_on_scattered_sites():
             assert np.array_equal(lazy.take(ss, rows), want)
 
 
+def test_bulk_keep_after_whole_matrix_read():
+    """After reads worth the whole matrix the alleles are kept packed (within the bound) and
+    served from there; without room (bound 0 or too small) reads keep copying."""
+    m = GenomeMap.uniform(3000, n_chrom=3, morgans=3.0)
+    c = Copying(base=Independent(n=60), panel_size=6, switches_per_morgan=50.0)
+    eager = c.generate(m, np.random.default_rng(4)).haplotypes.block(0, m.n_sites)
+    sites = np.arange(0, 3000, 3)
+    for bound, kept in ((2**20, True), (0, False), (100, False)):
+        lazy = c.generate(m, np.random.default_rng(4), lazy=True).haplotypes
+        lazy.bulk_bytes = bound
+        for _ in range(4):
+            assert np.array_equal(lazy.block(0, 3000), eager)
+            assert np.array_equal(lazy.take(sites, np.array([7, 2, 2])), eager[[7, 2, 2]][:, sites])
+            assert np.array_equal(lazy.block(10, 900, np.arange(5, 40)), eager[5:40, 10:900])
+        assert lazy.bulk == kept
+    assert lazy.nbytes < 100_000
+
+
 def test_r2_decays_as_expected():
     """E[r^2](d) = exp(-2 rho d) / (P - 1) within a deme."""
     m = GenomeMap.uniform(10_000, n_chrom=1, morgans=1.0)
