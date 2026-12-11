@@ -39,7 +39,7 @@ from .components.genetic import GeneticComponent
 
 __all__ = ["candidate_sites", "causal_count", "standardized_draws", "effect_distribution_kurtosis",
            "frequency_scale", "calibration_factor", "sample_set", "explicit_effects", "founder_variance",
-           "declared_variance", "annotation_classes"]
+           "declared_variance", "annotation_classes", "site_covariates"]
 
 #: Bytes of founder dosages decoded at once by `founder_variance`.
 _FOUNDER_BLOCK_BYTES = 2**26
@@ -142,17 +142,30 @@ def annotation_classes(comp: GeneticComponent, sites: np.ndarray, site_attrs: di
     return np.asarray(col)[sites].astype(str)
 
 
+def site_covariates(sites: np.ndarray, p0: np.ndarray, site_attrs: dict | None = None) -> dict:
+    """The per-site inputs of the declared effect law at ``sites``: ``"p0"`` (reference frequency)
+    and ``"het"`` (``2 p0 (1 - p0)``), plus every ``site_attrs`` column under its own name (the
+    annotation, and later the allele's age, say ``"age"``, once the long time scale supplies it)."""
+    cov = {name: np.asarray(col)[sites] for name, col in (site_attrs or {}).items()}
+    cov["p0"] = p0[sites]
+    cov["het"] = 2.0 * p0[sites] * (1.0 - p0[sites])
+    return cov
+
+
 def declared_variance(comp: GeneticComponent, sites: np.ndarray, p0: np.ndarray,
                       site_attrs: dict | None = None, who: str = "") -> np.ndarray:
     """The declared magnitude law ``f_j = E[b0_j^2]`` at ``sites``: a function of the site's
-    covariates (reference frequency ``p0``, annotation class) and nothing else.
+    covariates (`site_covariates`: reference frequency, annotation class, and later allele age)
+    and nothing else.
 
     ``V_c [2 p0 (1 - p0)]^alpha_c`` for the class ``c`` of each site; ``class_variance`` and
     ``class_alpha`` default to 1 and the component's ``alpha`` (a class not listed, or no
-    annotation at all, gets the defaults). This is the one place a further covariate of the site
-    (the allele's age, say, as another ``site_attrs`` column) would enter the law.
+    annotation at all, gets the defaults). An age-dependent form is added here: read
+    ``cov["age"]`` and multiply a further factor into the returned variance; nothing else in the
+    draw, calibration or predicates depends on how ``f`` is built.
     """
-    s = 2.0 * p0[sites] * (1.0 - p0[sites])
+    cov = site_covariates(sites, p0, site_attrs)
+    s = cov["het"]
     if comp.annotation is None:
         return s ** comp.alpha
     cls = annotation_classes(comp, sites, site_attrs, who)
