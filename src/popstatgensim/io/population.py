@@ -8,8 +8,8 @@ A saved population is a directory::
       log.json            pop.log (per-generation diagnostics, recorder outputs, timing)
       map.npz             chrom, pos_bp, pos_cm, chrom_cm (and, for sex-specific maps given
                           as arrays, pos_cm_female, pos_cm_male, chrom_cm_female, chrom_cm_male)
-      founders.npz        haplotypes (bit-packed along sites), deme, freq, founder and site
-                          attribute columns
+      founders.npz        haplotypes (bit-packed along sites; absent in recipe form), deme,
+                          freq, founder and site attribute columns
       tables.npz          the individual table (one row per individual, all generations) and
                           the union table
       genome.npz          every generation's transmission record and, at mutation rate > 0,
@@ -28,6 +28,18 @@ as they were. The spec (`Population.spec`) is kept in the manifest for provenanc
 from the saved one: same tables, values, genotypes, log and spec, and `run` continues with the
 same draws, because every random stream is a pure function of the seed and the stream's name
 and key (`core.Streams`), so no generator state needs saving.
+
+**Founders: recipe or alleles.** By default (``founders="auto"``) a population whose founders
+came from a frequency-model or copying spec (`Independent`, `Structured`, `Copying`) is saved in
+*recipe form*: the founder alleles are not written. The manifest holds the spec, the seed, the
+founder stream key, the recipe-format and founder-stream versions and a fingerprint of a fixed
+sample of the alleles; loading regenerates the alleles from the same stream (on demand, with
+``storage_options["lazy_founders"]``) and checks the fingerprint, the founders' demes, reference
+frequencies and attributes against the saved ones. The result is the same bits as the saved
+population's alleles. A file whose recipe format or founder-stream version this package does not
+have, or whose regenerated alleles do not match, fails loudly (`FounderRecipeError`); alleles are
+never silently regenerated differently. ``founders="alleles"`` writes the alleles in full (for
+archives and other tools; needed for populations whose founders were given as arrays).
 
 Arrays are written with `numpy.savez` and read with ``allow_pickle=False``; nothing is pickled.
 Keys inside the ``.npz`` files are positional (``v0``, ``v1``, ...) where names are user-given
@@ -48,11 +60,21 @@ import numpy as np
 
 from . import _json
 
-__all__ = ["FORMAT", "FORMAT_VERSION", "save_population", "load_population", "write_population",
+__all__ = ["FORMAT", "FORMAT_VERSION", "RECIPE_FORMAT", "FounderRecipeError", "save_population", "load_population", "write_population",
            "read_population", "read_manifest"]
 
 FORMAT = "popstatgensim.population"
-FORMAT_VERSION = 2
+FORMAT_VERSION = 3
+#: Version of the founder recipe layout written to (and read from) the manifest.
+RECIPE_FORMAT = 1
+#: Founder-spec kinds whose alleles are a pure function of (spec, map, seed, stream key).
+_RECIPE_KINDS = ("independent", "structured", "copying")
+_FINGERPRINT_ROWS, _FINGERPRINT_SITES = 512, 4096
+
+
+class FounderRecipeError(ValueError):
+    """A saved founder recipe cannot be used here (incompatible version, or the regenerated
+    alleles differ from the saved population's)."""
 
 #: Rows of founder haplotypes packed per chunk (bounds the unpacked temporary).
 _PACK_BYTES = 2**26
@@ -63,16 +85,17 @@ _SEX_MAP_ARRAYS = ("pos_cm_female", "pos_cm_male", "chrom_cm_female", "chrom_cm_
 # public entry points (thin wrappers of the Population methods)
 # ---------------------------------------------------------------------------------------------
 
-def save_population(pop, path, *, overwrite: bool = False, compress: bool = False) -> Path:
+def save_population(pop, path, *, overwrite: bool = False, compress: bool = False,
+                    founders: str = "auto") -> Path:
     """Save ``pop`` to the directory ``path``; same as ``pop.save(path)``."""
-    return pop.save(path, overwrite=overwrite, compress=compress)
+    return pop.save(path, overwrite=overwrite, compress=compress, founders=founders)
 
 
-def load_population(path, *, verify: bool = True):
+def load_population(path, *, verify: bool = True, lazy_founders: bool | None = None):
     """Load a population saved by `save_population`; same as ``Population.load(path)``."""
     from ..simulation.population import Population
 
-    return Population.load(path, verify=verify)
+    return Population.load(path, verify=verify, lazy_founders=lazy_founders)
 
 
 def read_manifest(path) -> dict:
@@ -168,6 +191,93 @@ def _pack_founders(fh) -> np.ndarray:
     return out
 
 
+def _fingerprint(fh) -> str:
+    """SHA-256 of the alleles at a fixed sample of founder haplotypes and sites (evenly spaced,
+    at most 512 x 4096; the whole store when smaller)."""
+    k, m = fh.n_haplotypes, fh.n_sites
+    rows = np.unique(np.linspace(0, k - 1, min(k, _FINGERPRINT_ROWS)).astype(np.int64))
+    sites = np.unique(np.linspace(0, m - 1, min(m, _FINGERPRINT_SITES)).astype(np.int64))
+    a = np.ascontiguousarray(fh.take(sites, rows), dtype=np.uint8)
+    return hashlib.sha256(a.tobytes()).hexdigest()
+
+
+def _recipe_ok(pop) -> bool:
+    spec = pop.founder_spec
+    return spec is not None and getattr(spec, "kind", None) in _RECIPE_KINDS
+
+
+def _founder_recipe(pop) -> dict:
+    from ..founders.base import FOUNDER_STREAM_VERSION
+
+    rng = pop.streams.get("founders")
+    return {"recipe_format": RECIPE_FORMAT, "founder_stream": FOUNDER_STREAM_VERSION,
+            "seed": int(pop.seed), "founder_draw": pop._initial.get("founder_draw"),
+            "bit_generator": type(rng.bit_generator).__name__,
+            "n_haplotypes": int(pop.founders.haplotypes.n_haplotypes),
+            "spec": pop.founder_spec.to_dict(),
+            "popstatgensim": _version(), "numpy": np.__version__,
+            "fingerprint": _fingerprint(pop.founders.haplotypes)}
+
+
+def _regenerate_founders(recipe: dict, fs: dict, mp, storage: str, storage_options: dict,
+                         lazy: bool | None, path):
+    """The founders of a saved recipe: the spec's draw from the saved seed and stream key."""
+    from ..core.rng import Streams
+    from ..founders.base import FOUNDER_STREAM_VERSION, FounderSpec
+
+    if int(recipe.get("recipe_format", 0)) != RECIPE_FORMAT:
+        raise FounderRecipeError(
+            f"{path}: founders saved as a recipe of format {recipe.get('recipe_format')} "
+            f"(popstatgensim {recipe.get('popstatgensim')}); this package reads recipe format "
+            f"{RECIPE_FORMAT}. Not regenerating founders that might differ; load it with the "
+            "popstatgensim that wrote it and save with founders='alleles'")
+    if int(recipe.get("founder_stream", -1)) != FOUNDER_STREAM_VERSION:
+        raise FounderRecipeError(
+            f"{path}: the founder recipe needs founder-stream version {recipe.get('founder_stream')} "
+            f"(popstatgensim {recipe.get('popstatgensim')}); this package draws founders with "
+            f"version {FOUNDER_STREAM_VERSION}, so the alleles would differ. Load it with the "
+            "popstatgensim that wrote it and save with founders='alleles'")
+    spec = FounderSpec.from_dict(recipe["spec"])
+    draw = recipe["founder_draw"]
+    streams = Streams(recipe["seed"])
+
+    def rng():
+        return streams.get("founders") if draw is None else streams.get("founders", draw)
+
+    if type(rng().bit_generator).__name__ != recipe["bit_generator"]:
+        raise FounderRecipeError(f"{path}: the founder stream's bit generator is "
+                                 f"{type(rng().bit_generator).__name__} here, "
+                                 f"{recipe['bit_generator']} in the file")
+    use_lazy = (storage_options.get("lazy_founders", False) and storage == "mosaic"
+                if lazy is None else bool(lazy) and storage == "mosaic")
+    f = None
+    if use_lazy:
+        from ..founders.lazy import lazy_founders
+
+        f = lazy_founders(spec, mp, rng())
+    if f is None:
+        f = spec.generate(mp, rng(), packed=fs["packed"])
+    return f
+
+
+def _check_regenerated(f, recipe: dict, deme_names, deme, freq, attrs: dict, site_attrs: dict,
+                       path) -> None:
+    ok = (f.haplotypes.n_haplotypes == recipe["n_haplotypes"]
+          and list(f.deme_names) == list(deme_names)
+          and np.array_equal(f.deme, deme)
+          and np.array_equal(np.asarray(f.freq), freq)
+          and set(f.attrs) == set(attrs) and set(f.site_attrs) == set(site_attrs)
+          and all(np.array_equal(f.attrs[k], a) for k, a in attrs.items())
+          and all(np.array_equal(f.site_attrs[k], a) for k, a in site_attrs.items())
+          and _fingerprint(f.haplotypes) == recipe["fingerprint"])
+    if not ok:
+        raise FounderRecipeError(
+            f"{path}: the founders regenerated from the saved recipe (written by popstatgensim "
+            f"{recipe.get('popstatgensim')}, numpy {recipe.get('numpy')}) differ from the saved "
+            "population's founders; refusing to continue with different alleles. Load it with "
+            "the versions that wrote it and save with founders='alleles'")
+
+
 def _spec_or_none(pop):
     from ..core.errors import SpecError
 
@@ -202,15 +312,26 @@ def _replace_dir(tmp: Path, path: Path, overwrite: bool) -> None:
 # ---------------------------------------------------------------------------------------------
 
 def write_population(pop, path, private: dict, *, overwrite: bool = False,
-                     compress: bool = False) -> Path:
+                     compress: bool = False, founders: str = "auto") -> Path:
     """Write ``pop`` to the directory ``path`` (called by `Population.save`).
 
     ``private`` carries the orchestrator's own bookkeeping that has no public accessor
     (``numbering``, ``pending_map``, ``deme_names``, ``coords``, ``initial``).
+
+    ``founders``: ``"recipe"`` stores the founder alleles as a recipe (spec, seed, stream key,
+    versions, fingerprint), ``"alleles"`` writes them out, ``"auto"`` (default) is a recipe
+    where the founder spec is reproducible and alleles otherwise.
     """
     from ..genome.store import DenseStore, MosaicStore, genome_resolution
     from ..genome.transmission import Transmission
 
+    if founders not in ("auto", "recipe", "alleles"):
+        raise ValueError("founders must be 'auto', 'recipe' or 'alleles'")
+    if founders == "recipe" and not _recipe_ok(pop):
+        raise ValueError("this population's founders cannot be saved as a recipe (they were given "
+                         "as arrays or by a spec without a reproducible draw); use "
+                         "founders='alleles'")
+    as_recipe = founders == "recipe" or (founders == "auto" and _recipe_ok(pop))
     path = Path(path)
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
@@ -241,7 +362,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
 
         # founders
         f = pop.founders
-        w.add("founders.npz", "haplotypes", _pack_founders(f.haplotypes))
+        if not as_recipe:
+            w.add("founders.npz", "haplotypes", _pack_founders(f.haplotypes))
         w.add("founders.npz", "deme", f.deme)
         w.add("founders.npz", "freq", f.freq)
         for i, (name, a) in enumerate(f.attrs.items()):
@@ -249,6 +371,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
         for i, (name, a) in enumerate(f.site_attrs.items()):
             w.add("founders.npz", f"site_attr{i}", a)
         state["founders"] = {"n_sites": f.n_sites, "packed": bool(f.haplotypes.packed),
+                             "form": "recipe" if as_recipe else "alleles",
+                             "recipe": _founder_recipe(pop) if as_recipe else None,
                              "deme_names": list(f.deme_names), "attrs": list(f.attrs),
                              "site_attrs": list(f.site_attrs),
                              "spec": None if pop.founder_spec is None else pop.founder_spec.to_dict()}
@@ -393,7 +517,7 @@ def _version() -> str:
 # reading
 # ---------------------------------------------------------------------------------------------
 
-def read_population(path, *, verify: bool = True) -> dict:
+def read_population(path, *, verify: bool = True, lazy_founders: bool | None = None) -> dict:
     """Rebuild every component of a saved population (called by `Population.load`).
 
     Returns a dict with ``map``, ``founders``, ``founder_spec``, ``genome``, ``individuals``,
@@ -401,6 +525,10 @@ def read_population(path, *, verify: bool = True) -> dict:
     ``storage_options``, ``keep_genotypes``, ``mating``, ``structure``, ``schedule``, ``added_traits`` and
     ``private`` (the orchestrator's own bookkeeping: ``numbering``, ``pending_map`` (JSON),
     ``deme_names``, ``coords``, ``initial``).
+
+    Founders saved as a recipe are regenerated (`FounderRecipeError` on an incompatible version
+    or a mismatch); ``lazy_founders`` None follows the saved ``storage_options``, True/False
+    forces on-demand or full drawing (same alleles either way).
     """
     from ..founders.base import Founders, FounderSpec
     from ..genome.founders import FounderHaplotypes
@@ -436,17 +564,28 @@ def read_population(path, *, verify: bool = True) -> dict:
 
         # founders
         fs = state["founders"]
-        bits = r.get("founders.npz", "haplotypes")
-        if fs["packed"]:
-            fh = FounderHaplotypes.from_packed(np.ascontiguousarray(bits), fs["n_sites"], copy=False)
+        attrs = {name: r.get("founders.npz", f"attr{i}") for i, name in enumerate(fs["attrs"])}
+        site_attrs = {name: r.get("founders.npz", f"site_attr{i}")
+                      for i, name in enumerate(fs["site_attrs"])}
+        if fs.get("form", "alleles") == "recipe":
+            recipe = fs["recipe"]
+            founders = _regenerate_founders(recipe, fs, mp, state["population"]["storage"],
+                                            state["population"]["storage_options"],
+                                            lazy_founders, path)
+            _check_regenerated(founders, recipe, fs["deme_names"], r.get("founders.npz", "deme"),
+                               r.get("founders.npz", "freq"), attrs, site_attrs, path)
+            fh = founders.haplotypes
         else:
-            fh = FounderHaplotypes(np.unpackbits(bits, axis=1, count=fs["n_sites"]), packed=False)
-        founders = Founders(
-            haplotypes=fh, deme=r.get("founders.npz", "deme"), deme_names=fs["deme_names"],
-            freq=r.get("founders.npz", "freq"),
-            attrs={name: r.get("founders.npz", f"attr{i}") for i, name in enumerate(fs["attrs"])},
-            site_attrs={name: r.get("founders.npz", f"site_attr{i}")
-                        for i, name in enumerate(fs["site_attrs"])})
+            bits = r.get("founders.npz", "haplotypes")
+            if fs["packed"]:
+                fh = FounderHaplotypes.from_packed(np.ascontiguousarray(bits), fs["n_sites"],
+                                                   copy=False)
+            else:
+                fh = FounderHaplotypes(np.unpackbits(bits, axis=1, count=fs["n_sites"]),
+                                       packed=False)
+            founders = Founders(
+                haplotypes=fh, deme=r.get("founders.npz", "deme"), deme_names=fs["deme_names"],
+                freq=r.get("founders.npz", "freq"), attrs=attrs, site_attrs=site_attrs)
         founder_spec = None if fs["spec"] is None else FounderSpec.from_dict(fs["spec"])
 
         # tables: one append per generation, every attribute given explicitly
