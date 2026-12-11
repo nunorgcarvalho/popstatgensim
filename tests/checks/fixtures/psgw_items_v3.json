@@ -1,0 +1,3378 @@
+{
+ "schema_version": 2,
+ "source": "relative_covariance.tex",
+ "labels": [
+  "eq:additive-pheno-e",
+  "eq:additive-pheno-g",
+  "eq:additive-pheno-y",
+  "eq:additive-variance",
+  "eq:allele-freq",
+  "eq:centered-allele",
+  "eq:centered-genotype",
+  "eq:effect-size-function",
+  "eq:environmental-variance",
+  "eq:genetic-value",
+  "eq:genotype",
+  "eq:heritability",
+  "eq:lineal-dist",
+  "eq:pheno-function",
+  "eq:phenotypic-variance",
+  "eq:standardized",
+  "eq:standardized-effect",
+  "eq:variance-decomposition"
+ ],
+ "categories": {
+  "S-eq": {
+   "family": "structural",
+   "label": "structural equation"
+  },
+  "S-dom": {
+   "family": "structural",
+   "label": "domain restriction"
+  },
+  "S-law": {
+   "family": "structural",
+   "label": "generating law"
+  },
+  "P-in": {
+   "family": "parameter",
+   "label": "input parameter fixed to a value"
+  },
+  "P-meas": {
+   "family": "parameter",
+   "label": "realized quantity equals (or approximates) a value"
+  },
+  "P-reg": {
+   "family": "parameter",
+   "label": "regime"
+  },
+  "R-mom": {
+   "family": "result",
+   "label": "moment result"
+  },
+  "R-cond": {
+   "family": "result",
+   "label": "conditional result"
+  },
+  "R-ped": {
+   "family": "result",
+   "label": "pedigree result"
+  },
+  "R-alg": {
+   "family": "result",
+   "label": "property of the equations"
+  },
+  "R-err": {
+   "family": "result",
+   "label": "error size"
+  },
+  "Q": {
+   "family": "other",
+   "label": "qualitative"
+  },
+  "C": {
+   "family": "other",
+   "label": "convention or scope"
+  }
+ },
+ "items": [
+  {
+   "id": "eq:pheno-function",
+   "type": "display",
+   "tex": "y_i \\;:=\\; f_y(\\Ginfo_i, \\Einfo_i) - \\E\\big[f_y(\\Ginfo_i, \\Einfo_i)\\big]",
+   "lines": [
+    {
+     "tex": "y_i \\;:=\\; f_y(\\Ginfo_i, \\Einfo_i) - \\E\\big[f_y(\\Ginfo_i, \\Einfo_i)\\big]",
+     "via": []
+    }
+   ],
+   "category": "S-eq",
+   "note": "Cannot be violated: $\\Einfo$ is everything non-genetic, including other individuals' genotypes (where indirect genetic effects sit). Written and checked anyway; the root that eq:additive-pheno-y refines.",
+   "line": 258,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "Additive-phenotype",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-eq",
+   "name": "Additive phenotype",
+   "aliases": [
+    "eq:additive-pheno-y"
+   ],
+   "dependson": [
+    "eq:pheno-function"
+   ],
+   "note": "The box's statement is eq:additive-pheno-y.",
+   "lines": [
+    {
+     "tex": "y_i \\;:=\\; g_i + e_i",
+     "via": []
+    }
+   ],
+   "tex": "y_i \\;:=\\; g_i + e_i",
+   "contains": [
+    "eq:additive-pheno-g",
+    "eq:additive-pheno-e"
+   ],
+   "line": 275,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "anchor": "assumption.Additive-phenotype"
+  },
+  {
+   "id": "eq:additive-pheno-y",
+   "type": "display",
+   "tex": "y_i \\;:=\\; g_i + e_i",
+   "lines": [
+    {
+     "tex": "y_i \\;:=\\; g_i + e_i",
+     "via": []
+    }
+   ],
+   "box": "Additive-phenotype",
+   "statement_of": "Additive-phenotype",
+   "line": 278,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "eq:additive-pheno-g",
+   "type": "display",
+   "tex": "g_i \\;:=\\; f_g(\\Ginfo_i) - \\E\\big[f_g(\\Ginfo_i)\\big]",
+   "lines": [
+    {
+     "tex": "g_i \\;:=\\; f_g(\\Ginfo_i) - \\E\\big[f_g(\\Ginfo_i)\\big]",
+     "via": []
+    }
+   ],
+   "box": "Additive-phenotype",
+   "category": "S-dom",
+   "dependson": [
+    "Additive-phenotype"
+   ],
+   "line": 286,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "eq:additive-pheno-e",
+   "type": "display",
+   "tex": "e_i \\;:=\\; f_e(\\Einfo_i) - \\E\\big[f_e(\\Einfo_i)\\big]",
+   "lines": [
+    {
+     "tex": "e_i \\;:=\\; f_e(\\Einfo_i) - \\E\\big[f_e(\\Einfo_i)\\big]",
+     "via": []
+    }
+   ],
+   "box": "Additive-phenotype",
+   "category": "S-dom",
+   "dependson": [
+    "Additive-phenotype"
+   ],
+   "line": 302,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "GE-indep-within",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "P-meas",
+   "name": "Gene--environment independence within individuals",
+   "over": "individuals",
+   "independent": [
+    [
+     "g_i",
+     "e_i"
+    ]
+   ],
+   "dependson": [
+    "Additive-phenotype"
+   ],
+   "note": "Strong form (independence) stated and used; the weak form checked is a zero covariance. May be decided structurally: the index set (everyone conceived) is not selected on g or e.",
+   "lines": [
+    {
+     "tex": "g_i \\perp e_i",
+     "via": []
+    }
+   ],
+   "tex": "g_i \\perp e_i",
+   "line": 340,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "anchor": "assumption.GE-indep-within"
+  },
+  {
+   "id": "Diploid",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-dom",
+   "name": "Diploid genotypes",
+   "note": "psgs checks ploidy 2.",
+   "line": 402,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "anchor": "assumption.Diploid"
+  },
+  {
+   "id": "Biallelic",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-dom",
+   "name": "Biallelic variants",
+   "domain": "G^{(u)}_{ik} \\in \\{0,1\\}",
+   "dependson": [
+    "Diploid"
+   ],
+   "note": "Scoped to the variants the document indexes; multiallelic variants elsewhere in the genome violate nothing.",
+   "line": 410,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "anchor": "assumption.Biallelic"
+  },
+  {
+   "id": "Biallelic-architecture",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-dom",
+   "name": "Biallelic genetic architecture",
+   "dependson": [
+    "eq:additive-pheno-g",
+    "Biallelic"
+   ],
+   "lines": [
+    {
+     "tex": "f_g(\\Ginfo_i) \\;=\\; f_g\\Big(\\big\\{G_{ik}^{(m)}, G_{ik}^{(p)}\\big\\}_{k=1}^{M}\\Big) .",
+     "via": []
+    }
+   ],
+   "tex": "f_g(\\Ginfo_i) \\;=\\; f_g\\Big(\\big\\{G_{ik}^{(m)}, G_{ik}^{(p)}\\big\\}_{k=1}^{M}\\Big) .",
+   "line": 428,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "anchor": "assumption.Biallelic-architecture"
+  },
+  {
+   "id": "Additivity",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-eq",
+   "name": "Additive genetic value",
+   "aliases": [
+    "eq:additivity"
+   ],
+   "dependson": [
+    "Biallelic-architecture"
+   ],
+   "lines": [
+    {
+     "tex": "f_g(\\Ginfo_i) \\;=\\; \\sum_{k=1}^{M} f_g^{(k)}(G_{ik}^{(m)},G_{ik}^{(p)})",
+     "via": []
+    }
+   ],
+   "tex": "f_g(\\Ginfo_i) \\;=\\; \\sum_{k=1}^{M} f_g^{(k)}(G_{ik}^{(m)},G_{ik}^{(p)})",
+   "line": 452,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "anchor": "assumption.Additivity"
+  },
+  {
+   "id": "eq:genotype",
+   "type": "display",
+   "tex": "G_{ik} \\;:=\\; G_{ik}^{(m)} + G_{ik}^{(p)}",
+   "lines": [
+    {
+     "tex": "G_{ik} \\;:=\\; G_{ik}^{(m)} + G_{ik}^{(p)}",
+     "via": []
+    }
+   ],
+   "line": 471,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "Linearity",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-eq",
+   "name": "Linear variant effects",
+   "aliases": [
+    "eq:linearity"
+   ],
+   "dependson": [
+    "Additivity",
+    "eq:genotype"
+   ],
+   "lines": [
+    {
+     "tex": "f_g^{(k)}\\big(G_{ik}^{(m)}, G_{ik}^{(p)}\\big) \\;=\\; \\beta_k\\, G_{ik} .",
+     "via": []
+    }
+   ],
+   "tex": "f_g^{(k)}\\big(G_{ik}^{(m)}, G_{ik}^{(p)}\\big) \\;=\\; \\beta_k\\, G_{ik} .",
+   "line": 485,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "anchor": "assumption.Linearity"
+  },
+  {
+   "id": "eq:allele-freq",
+   "type": "display",
+   "tex": "\\E[G_{ik}^{(u)}] \\;=\\; p_k \\qquad \\text{for } u \\in \\{m, p\\}",
+   "lines": [
+    {
+     "tex": "\\E[G_{ik}^{(u)}] \\;=\\; p_k \\qquad \\text{for } u \\in \\{m, p\\}",
+     "via": []
+    }
+   ],
+   "category": "S-law",
+   "dependson": [
+    "allele-count"
+   ],
+   "note": "Constrains the distribution of the alleles of one population, with no generations in view; $p_k$ is an input. It holds for every individual's alleles; that realized frequencies stay near p_k in every generation is the Constant-freq approximation (Section 1.6.1).",
+   "line": 522,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "genotype-mean",
+   "type": "inline",
+   "tex": "\\E[G_{ik}] = 2 p_k",
+   "category": "R-mom",
+   "follows": "identity",
+   "dependson": [
+    "eq:genotype",
+    "eq:allele-freq"
+   ],
+   "line": 547,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:centered-allele",
+   "type": "display",
+   "tex": "x_{ik}^{(u)} \\;:=\\; G_{ik}^{(u)} - p_k",
+   "lines": [
+    {
+     "tex": "x_{ik}^{(u)} \\;:=\\; G_{ik}^{(u)} - p_k",
+     "via": []
+    }
+   ],
+   "line": 571,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:centered-genotype",
+   "type": "display",
+   "tex": "x_{ik} \\;:=\\; x_{ik}^{(m)} + x_{ik}^{(p)} \\;=\\; G_{ik} - 2 p_k",
+   "lines": [
+    {
+     "tex": "x_{ik} \\;:=\\; x_{ik}^{(m)} + x_{ik}^{(p)} \\;=\\; G_{ik} - 2 p_k",
+     "via": []
+    }
+   ],
+   "follows": "identity",
+   "dependson": [
+    "eq:centered-allele",
+    "eq:genotype"
+   ],
+   "note": "The second equality is an identity from the definitions alone; centering is on the input $p_k$, a fixed reference, so centered alleles and genotypes share one scale across generations.",
+   "line": 571,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:standardized",
+   "type": "display",
+   "tex": "\\tilde{x}_{ik}^{(u)} \\;:=\\; \\frac{x_{ik}^{(u)}}{\\sqrt{2 p_k q_k}} , \\qquad \\tilde{x}_{ik} \\;:=\\; \\frac{x_{ik}}{\\sqrt{2 p_k q_k}}",
+   "lines": [
+    {
+     "tex": "\\tilde{x}_{ik}^{(u)} \\;:=\\; \\frac{x_{ik}^{(u)}}{\\sqrt{2 p_k q_k}} , \\qquad \\tilde{x}_{ik} \\;:=\\; \\frac{x_{ik}}{\\sqrt{2 p_k q_k}}",
+     "via": []
+    }
+   ],
+   "line": 614,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:standardized-effect",
+   "type": "display",
+   "tex": "\\tilde{\\beta}_k \\;:=\\; \\beta_k \\sqrt{2 p_k q_k}",
+   "lines": [
+    {
+     "tex": "\\tilde{\\beta}_k \\;:=\\; \\beta_k \\sqrt{2 p_k q_k}",
+     "via": []
+    }
+   ],
+   "line": 646,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:genetic-value",
+   "type": "display",
+   "tex": [
+    "g_i \\;=\\; f_g(\\Ginfo_i) - \\E\\big[f_g(\\Ginfo_i)\\big] \\;=\\; \\sum_{k=1}^{M} \\beta_k \\big(G_{ik} - 2p_k\\big)",
+    "\\;=\\; \\sum_{k=1}^{M} \\beta_k\\, x_{ik}",
+    "\\;=\\; \\sum_{k=1}^{M} \\tilde{\\beta}_k\\, \\tilde{x}_{ik}"
+   ],
+   "lines": [
+    {
+     "tex": "g_i \\;=\\; f_g(\\Ginfo_i) - \\E\\big[f_g(\\Ginfo_i)\\big] \\;=\\; \\sum_{k=1}^{M} \\beta_k \\big(G_{ik} - 2p_k\\big)",
+     "via": [
+      "eq:additive-pheno-g",
+      "Additivity",
+      "Linearity",
+      "genotype-mean"
+     ]
+    },
+    {
+     "tex": "\\;=\\; \\sum_{k=1}^{M} \\beta_k\\, x_{ik}",
+     "via": [
+      "eq:centered-genotype"
+     ]
+    },
+    {
+     "tex": "\\;=\\; \\sum_{k=1}^{M} \\tilde{\\beta}_k\\, \\tilde{x}_{ik}",
+     "via": [
+      "eq:standardized",
+      "eq:standardized-effect"
+     ]
+    }
+   ],
+   "category": "R-mom",
+   "follows": "identity",
+   "line": 660,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "Effects-env-constant",
+   "type": "box",
+   "kind": "assumption",
+   "restated": true,
+   "category": "S-dom",
+   "name": "Effect sizes are constant across environment",
+   "follows": "identity",
+   "restates": [
+    "eq:additive-pheno-g",
+    "Linearity"
+   ],
+   "note": "Follows from eq:additive-pheno-g (the genetic value reads genetic information only) and Linearity: an effect cannot vary with $e_i$. No check of its own. The second sentence is a scope note.",
+   "line": 691,
+   "section": {
+    "title": "Effect sizes and functional information",
+    "label": "sec:effect-sizes",
+    "level": "subsubsection"
+   },
+   "anchor": "assumption.Effects-env-constant"
+  },
+  {
+   "id": "eq:effect-size-function",
+   "type": "display",
+   "tex": "\\beta_k \\;:=\\; \\delta_k \\sqrt{\\fbeta(\\Binfo_k)}",
+   "lines": [
+    {
+     "tex": "\\beta_k \\;:=\\; \\delta_k \\sqrt{\\fbeta(\\Binfo_k)}",
+     "via": []
+    }
+   ],
+   "category": "S-eq",
+   "dependson": [
+    "Linearity"
+   ],
+   "note": "Cannot be violated as stated (any $\\beta_k$ can be written this way); its content is the split into a sign and a magnitude. Structural check once psgs models functional information (task-20261207-142656).",
+   "line": 732,
+   "section": {
+    "title": "Effect sizes and functional information",
+    "label": "sec:effect-sizes",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "effect-size-square",
+   "type": "hidden",
+   "category": "R-mom",
+   "follows": "identity",
+   "tex": "\\beta^2_k = \\fbeta(\\Binfo_k)",
+   "dependson": [
+    "eq:effect-size-function",
+    "sign-indicator"
+   ],
+   "note": "Uses $\\delta_k^2 = 1$ (the domain of the sign indicator).",
+   "line": 772,
+   "section": {
+    "title": "Effect sizes and functional information",
+    "label": "sec:effect-sizes",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:additive-variance",
+   "type": "display",
+   "tex": "V_A \\;:=\\; \\Var\\big[g_i \\mid \\Ginfo, \\bbeta\\big]",
+   "lines": [
+    {
+     "tex": "V_A \\;:=\\; \\Var\\big[g_i \\mid \\Ginfo, \\bbeta\\big]",
+     "via": []
+    }
+   ],
+   "line": 788,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:environmental-variance",
+   "type": "display",
+   "tex": "V_E \\;:=\\; \\Var[e_i \\mid \\Einfo]",
+   "lines": [
+    {
+     "tex": "V_E \\;:=\\; \\Var[e_i \\mid \\Einfo]",
+     "via": []
+    }
+   ],
+   "line": 804,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:phenotypic-variance",
+   "type": "display",
+   "tex": "V_Y \\;:=\\; \\Var[y_i \\mid \\Ginfo, \\bbeta, \\Einfo]",
+   "lines": [
+    {
+     "tex": "V_Y \\;:=\\; \\Var[y_i \\mid \\Ginfo, \\bbeta, \\Einfo]",
+     "via": []
+    }
+   ],
+   "line": 817,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:variance-decomposition",
+   "type": "display",
+   "tex": [
+    "V_Y \\;=\\; \\Var\\big[g_i + e_i \\mid \\Ginfo, \\bbeta, \\Einfo\\big]",
+    "\\;=\\; \\Var\\big[g_i \\mid \\Ginfo, \\bbeta\\big] + \\Var\\big[e_i \\mid \\Einfo\\big] + 2\\Cov\\big[g_i, e_i \\mid \\Ginfo, \\bbeta, \\Einfo\\big]",
+    "\\;=\\; V_A + V_E"
+   ],
+   "lines": [
+    {
+     "tex": "V_Y \\;=\\; \\Var\\big[g_i + e_i \\mid \\Ginfo, \\bbeta, \\Einfo\\big]",
+     "via": [
+      "eq:phenotypic-variance",
+      "eq:additive-pheno-y"
+     ]
+    },
+    {
+     "tex": "\\;=\\; \\Var\\big[g_i \\mid \\Ginfo, \\bbeta\\big] + \\Var\\big[e_i \\mid \\Einfo\\big] + 2\\Cov\\big[g_i, e_i \\mid \\Ginfo, \\bbeta, \\Einfo\\big]",
+     "via": []
+    },
+    {
+     "tex": "\\;=\\; V_A + V_E",
+     "via": [
+      "eq:additive-variance",
+      "eq:environmental-variance",
+      "GE-indep-within"
+     ]
+    }
+   ],
+   "category": "R-mom",
+   "follows": "identity",
+   "note": "The cross term vanishes by GE-indep-within, checked in its weak form (zero covariance within individuals).",
+   "line": 831,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "variance-scope",
+   "type": "hidden",
+   "category": "C",
+   "tex": "V_A,\\ V_E,\\ V_Y,\\ h^2 \\text{ are realized variances over the individuals of one generation}",
+   "note": "Back-end reading of eq:additive-variance, eq:environmental-variance, eq:phenotypic-variance and eq:heritability, which the PDF leaves unspecified until generations are introduced (Discrete-generations). Each variance is taken over the individuals of a single generation, with everything conditioned on held fixed: given G and beta, g_i is fixed for each individual, so conditioning V_A on E as well does not change it, and the three conditioning sets are consistent. A simulation computes them per generation; later sections write the generation explicitly, V_A^{(t)}.",
+   "line": 843,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "eq:heritability",
+   "type": "display",
+   "tex": "h^2 \\;:=\\; \\frac{V_A}{V_Y}",
+   "lines": [
+    {
+     "tex": "h^2 \\;:=\\; \\frac{V_A}{V_Y}",
+     "via": []
+    }
+   ],
+   "line": 849,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "heritability-range",
+   "type": "inline",
+   "tex": "h^2 \\in [0,1]",
+   "category": "R-mom",
+   "follows": "identity",
+   "dependson": [
+    "eq:heritability",
+    "eq:variance-decomposition"
+   ],
+   "note": "The upper bound needs V_A <= V_Y, which holds under GE-indep-within (eq:variance-decomposition); without it a negative gene-environment covariance could push h^2 above 1. Kept out of the heritability definition, whose domain is only nonnegative.",
+   "line": 865,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "Discrete-generations",
+   "type": "box",
+   "kind": "assumption",
+   "restated": false,
+   "category": "S-law",
+   "name": "Discrete, non-overlapping generations",
+   "note": "A constraint on the mating and reproduction process: who can mate with whom, and the generation of offspring. psgs decides it from the scenario's specification (a generational simulator satisfies it by construction).",
+   "line": 941,
+   "section": {
+    "title": "Types of edges in a pedigree",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "anchor": "assumption.Discrete-generations"
+  },
+  {
+   "id": "eq:lineal-dist",
+   "type": "display",
+   "tex": [
+    "\\dlin_{ij} \\;:=\\; \\big|\\Lin(j,i)\\big| - 1",
+    "\\;=\\; \\big|\\, t_i - t_j \\,\\big|"
+   ],
+   "lines": [
+    {
+     "tex": "\\dlin_{ij} \\;:=\\; \\big|\\Lin(j,i)\\big| - 1",
+     "via": []
+    },
+    {
+     "tex": "\\;=\\; \\big|\\, t_i - t_j \\,\\big|",
+     "via": [
+      "Discrete-generations"
+     ]
+    }
+   ],
+   "category": "R-ped",
+   "follows": "identity",
+   "note": "The second equality: under Discrete-generations every meiosis steps one generation. The definition also needs Discrete-generations to be well defined: without it, two lineal chains from j to i can differ in length.",
+   "line": 1133,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   }
+  }
+ ],
+ "definitions": [
+  {
+   "id": "population",
+   "kind": "term",
+   "def": "The individuals we study: everyone conceived in the generations considered, alive or not.",
+   "draft": true,
+   "review": "Reading agreed on the laptop (2026-12-02): no individual is selected out of the population, so within-individual statements need no fitness assumption.",
+   "box": null,
+   "line": 207,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "population"
+  },
+  {
+   "id": "phenotypic-information",
+   "term": "phenotypic information",
+   "symbol": "\\Yinfo",
+   "kind": "information",
+   "def": "All phenotypic information regarding the population, e.g., measured phenotypes.",
+   "related": [
+    "phenotype",
+    "information-pair"
+   ],
+   "symbols_yaml": [
+    "Y_info"
+   ],
+   "box": null,
+   "line": 214,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "phenotype",
+   "symbol": "y_i",
+   "forms": [
+    "y"
+   ],
+   "kind": "model-variable",
+   "def": "A specific phenotype we are studying, centered such that $\\E[y] = 0$; $y_i$ is the phenotypic value of individual $i$, a function $f_y$ of their genetic and environmental information.",
+   "aliases": [
+    "phenotypic value"
+   ],
+   "related": [
+    "genetic-value",
+    "environmental-value",
+    "phenotypic-variance"
+   ],
+   "symbols_yaml": [
+    "y"
+   ],
+   "box": null,
+   "line": 222,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "phenotype"
+  },
+  {
+   "id": "phenotype-function",
+   "symbol": "f_y",
+   "kind": "function",
+   "def": "The function of an individual's genetic information $\\Ginfo_i$ and environmental information $\\Einfo_i$ that gives their phenotype before centering.",
+   "related": [
+    "phenotype",
+    "genetic-function",
+    "environmental-function"
+   ],
+   "symbols_yaml": [
+    "f_y"
+   ],
+   "box": null,
+   "line": 233,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "genetic-information",
+   "term": "genetic information",
+   "symbol": "\\Ginfo",
+   "forms": [
+    "\\Ginfo_i"
+   ],
+   "kind": "information",
+   "def": "All genetic information of the population, e.g., genotyped biallelic variants and allele frequencies; $\\Ginfo_i$ is that of individual $i$.",
+   "related": [
+    "genetic-value",
+    "genotype-matrix"
+   ],
+   "symbols_yaml": [
+    "G_info"
+   ],
+   "box": null,
+   "line": 240,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "environmental-information",
+   "term": "environmental information",
+   "symbol": "\\Einfo",
+   "forms": [
+    "\\Einfo_i"
+   ],
+   "kind": "information",
+   "def": "All non-genetic (i.e., environmental) information of the population, e.g., shared and unique environment and ``random'' noise.",
+   "related": [
+    "environmental-value"
+   ],
+   "symbols_yaml": [
+    "E_info"
+   ],
+   "box": null,
+   "line": 249,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "genetic-value",
+   "symbol": "g_i",
+   "forms": [
+    "g"
+   ],
+   "kind": "model-variable",
+   "def": "The part of the phenotype that is a centered function of genetic information only, $g_i := f_g(\\Ginfo_i) - \\E[f_g(\\Ginfo_i)]$. Under the linear additive model, $g_i = \\sum_k \\beta_k x_{ik}$, and it can also be called a breeding value.",
+   "label": "eq:additive-pheno-g",
+   "aliases": [
+    "breeding value"
+   ],
+   "related": [
+    "phenotype",
+    "environmental-value",
+    "additive-variance",
+    "genetic-value-residual"
+   ],
+   "symbols_yaml": [
+    "g"
+   ],
+   "box": "Additive-phenotype",
+   "line": 318,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "genetic value"
+  },
+  {
+   "id": "environmental-value",
+   "symbol": "e_i",
+   "forms": [
+    "e"
+   ],
+   "kind": "model-variable",
+   "def": "The part of the phenotype that is a centered function of environmental information only, $e_i := f_e(\\Einfo_i) - \\E[f_e(\\Einfo_i)]$, so that $y_i = g_i + e_i$.",
+   "label": "eq:additive-pheno-e",
+   "related": [
+    "phenotype",
+    "genetic-value",
+    "environmental-variance"
+   ],
+   "symbols_yaml": [
+    "e"
+   ],
+   "box": "Additive-phenotype",
+   "line": 328,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "environmental value"
+  },
+  {
+   "id": "variant",
+   "term": "variant",
+   "kind": "term",
+   "def": "A biallelic genetic variant; from all possible genetic information about an individual, the document focuses solely on these.",
+   "aliases": [
+    "biallelic variant"
+   ],
+   "related": [
+    "number-of-variants",
+    "reference-allele",
+    "alternate-allele",
+    "causal-variant",
+    "polymorphic"
+   ],
+   "box": null,
+   "line": 379,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "allele",
+   "term": "allele",
+   "kind": "term",
+   "def": "One of the two copies of a variant that an individual carries, inherited from parent $u \\in \\{m,p\\}$.",
+   "draft": true,
+   "related": [
+    "allele-count",
+    "reference-allele",
+    "alternate-allele"
+   ],
+   "box": null,
+   "line": 387,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "phased-genotype",
+   "term": "phased genotype",
+   "kind": "term",
+   "def": "The pair of alleles an individual carries at a variant, each labeled by the parent it came from.",
+   "draft": true,
+   "review": "Decided on the laptop (2026-12-02) as a definition; the prose does not name it yet.",
+   "related": [
+    "allele",
+    "genotype"
+   ],
+   "box": null,
+   "line": 394,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "allele-count",
+   "term": "haploid alternate allele count",
+   "symbol": "G^{(u)}_{ik}",
+   "kind": "model-variable",
+   "def": "Individual $i$'s allele at variant $k$ inherited from parent $u \\in \\{m,p\\}$, coded $0$ for the reference allele and $1$ for the alternate allele.",
+   "dependson": [
+    "Biallelic"
+   ],
+   "related": [
+    "genotype",
+    "centered-allele",
+    "reference-allele",
+    "alternate-allele"
+   ],
+   "symbols_yaml": [
+    "G_allele"
+   ],
+   "box": null,
+   "line": 419,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "number-of-variants",
+   "term": "number of variants",
+   "symbol": "M",
+   "kind": "input-parameter",
+   "domain": "\\mathbb{Z}_{>0}",
+   "def": "The number of biallelic variants through whose alleles an individual's genetic information determines their genetic value.",
+   "related": [
+    "variant",
+    "effective-number-of-variants"
+   ],
+   "symbols_yaml": [
+    "M"
+   ],
+   "box": "Biallelic-architecture",
+   "line": 434,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "variant-effect-function",
+   "symbol": "f_g^{(k)}",
+   "kind": "function",
+   "def": "Variant $k$'s effect on the genetic value, a function of the individual's two alleles at the variant; linear in the genotype, $f_g^{(k)} = \\beta_k G_{ik}$.",
+   "related": [
+    "genetic-function",
+    "effect-size"
+   ],
+   "symbols_yaml": [
+    "f_g_site"
+   ],
+   "box": "Additivity",
+   "line": 460,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "genotype",
+   "symbol": "G_{ik}",
+   "kind": "model-variable",
+   "domain": "\\{0,1,2\\}",
+   "def": "The sum of an individual's two haploid alternate allele counts at a variant, $G_{ik} := G^{(m)}_{ik} + G^{(p)}_{ik}$.",
+   "label": "eq:genotype",
+   "related": [
+    "allele-count",
+    "centered-genotype",
+    "genotype-matrix"
+   ],
+   "symbols_yaml": [
+    "G"
+   ],
+   "box": null,
+   "line": 474,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "genotype"
+  },
+  {
+   "id": "effect-size",
+   "symbol": "\\beta_k",
+   "forms": [
+    "\\bbeta"
+   ],
+   "kind": "model-variable",
+   "domain": "\\R",
+   "def": "The slope of the linear function that describes a variant's effect on the genetic value, $f_g^{(k)} = \\beta_k G_{ik}$; $\\bbeta$ collects them over variants. A variant is causal if and only if $\\beta_k \\neq 0$. Effect sizes are fixed, determined by the variant's functional information, but are often treated as random variables.",
+   "label": "eq:linearity",
+   "dependson": [
+    "Linearity"
+   ],
+   "aliases": [
+    "causal effect size"
+   ],
+   "related": [
+    "standardized-effect-size",
+    "functional-information",
+    "marginal-effect-size",
+    "causal-variant"
+   ],
+   "symbols_yaml": [
+    "beta",
+    "beta_vector"
+   ],
+   "box": null,
+   "line": 495,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "effect size"
+  },
+  {
+   "id": "causal-variant",
+   "term": "causal variant",
+   "kind": "term",
+   "def": "A variant with a non-zero effect size, $\\beta_k \\neq 0$.",
+   "dependson": [
+    "Linearity"
+   ],
+   "related": [
+    "effect-size",
+    "variant"
+   ],
+   "box": null,
+   "line": 509,
+   "section": {
+    "title": "Causal form of phenotypes",
+    "label": "sec:pheno-form",
+    "level": "subsection"
+   }
+  },
+  {
+   "id": "allele-frequency",
+   "symbol": "p_k",
+   "kind": "input-parameter",
+   "domain": "(0,1)",
+   "def": "A property of variant $k$ that the model takes as given: the expected allele of an individual, $\\E[G^{(u)}_{ik}] = p_k$. The expected genotype is twice the allele frequency, $\\E[G_{ik}] = 2 p_k$.",
+   "draft": true,
+   "review": "Rewritten for the flip decided on the laptop (2026-12-02): $p_k$ is an input, and (1.6) constrains the alleles' distribution; that it holds in every generation is stated in Section 1.4. The old definition said ``the same in every generation''.",
+   "related": [
+    "allele-frequency-shorthand",
+    "polymorphic"
+   ],
+   "symbols_yaml": [
+    "p"
+   ],
+   "box": null,
+   "line": 525,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "allele frequency"
+  },
+  {
+   "id": "polymorphic",
+   "term": "polymorphic",
+   "kind": "term",
+   "def": "A variant with variation in allelic state; every variant here is polymorphic, since $p_k \\in (0,1)$.",
+   "label": "eq:allele-freq",
+   "related": [
+    "allele-frequency",
+    "variant"
+   ],
+   "box": null,
+   "line": 535,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "allele-frequency-shorthand",
+   "symbol": "q_k",
+   "kind": "derived-parameter",
+   "def": "Shorthand for $1 - p_k$, so that the variance of an allele is written $\\Var[G^{(u)}_{ik}] = p_k q_k$.",
+   "label": "sec:standardization",
+   "dependson": [
+    "q-shorthand"
+   ],
+   "related": [
+    "allele-frequency"
+   ],
+   "symbols_yaml": [
+    "q"
+   ],
+   "box": null,
+   "line": 560,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "centered-allele",
+   "term": "centered allele",
+   "symbol": "x^{(u)}_{ik}",
+   "kind": "model-variable",
+   "domain": "(-1,1)",
+   "def": "An allele minus its allele frequency, $x^{(u)}_{ik} := G^{(u)}_{ik} - p_k$, with mean zero and variance $p_k q_k$.",
+   "label": "eq:centered-allele",
+   "related": [
+    "allele-count",
+    "centered-genotype",
+    "standardized-allele",
+    "founder-allele"
+   ],
+   "symbols_yaml": [
+    "x_allele"
+   ],
+   "box": null,
+   "line": 576,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "centered-genotype",
+   "term": "centered genotype",
+   "symbol": "x_{ik}",
+   "kind": "model-variable",
+   "domain": "(-2,2)",
+   "def": "The sum of an individual's two centered alleles, $x_{ik} := x^{(m)}_{ik} + x^{(p)}_{ik} = G_{ik} - 2 p_k$, with mean zero.",
+   "label": "eq:centered-genotype",
+   "related": [
+    "genotype",
+    "centered-allele",
+    "standardized-genotype",
+    "genotype-matrix"
+   ],
+   "symbols_yaml": [
+    "x"
+   ],
+   "box": null,
+   "line": 586,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "standardized-allele",
+   "term": "standardized allele",
+   "symbol": "\\tilde{x}^{(u)}_{ik}",
+   "kind": "model-variable",
+   "domain": "\\R",
+   "def": "A centered allele divided by $\\sqrt{2 p_k q_k}$; its variance is always $\\tfrac12$.",
+   "label": "eq:standardized",
+   "related": [
+    "centered-allele",
+    "standardized-genotype"
+   ],
+   "symbols_yaml": [
+    "x_allele_std"
+   ],
+   "box": null,
+   "line": 618,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "standardized-genotype",
+   "term": "standardized genotype",
+   "symbol": "\\tilde{x}_{ik}",
+   "kind": "model-variable",
+   "domain": "\\R",
+   "def": "A centered genotype divided by $\\sqrt{2 p_k q_k}$; under random mating its variance is approximately one.",
+   "label": "eq:standardized",
+   "related": [
+    "centered-genotype",
+    "standardized-allele",
+    "genotypic-similarity"
+   ],
+   "symbols_yaml": [
+    "x_std"
+   ],
+   "box": null,
+   "line": 628,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "standardized-effect-size",
+   "term": "standardized effect size",
+   "symbol": "\\tilde{\\beta}_k",
+   "kind": "derived-parameter",
+   "def": "An effect size scaled by the allele-frequency term, $\\tilde{\\beta}_k := \\beta_k \\sqrt{2 p_k q_k}$, so that $g_i = \\sum_k \\tilde{\\beta}_k \\tilde{x}_{ik}$.",
+   "label": "eq:standardized-effect",
+   "related": [
+    "effect-size",
+    "standardized-genotype"
+   ],
+   "symbols_yaml": [
+    "beta_std"
+   ],
+   "box": null,
+   "line": 649,
+   "section": {
+    "title": "Centering and standardization",
+    "label": "sec:standardization",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "environment",
+   "symbol": "\\mathbf{e}",
+   "kind": "information",
+   "def": "The environment that the population exists in, which grounds any discussion of the ``biological'' effects of variants.",
+   "related": [
+    "effect-size"
+   ],
+   "symbols_yaml": [
+    "environment"
+   ],
+   "box": null,
+   "line": 682,
+   "section": {
+    "title": "Effect sizes and functional information",
+    "label": "sec:effect-sizes",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "functional-information",
+   "symbol": "\\Binfo_k",
+   "forms": [
+    "\\Binfo"
+   ],
+   "kind": "information",
+   "def": "The biological and trait-relevant properties of a variant $k$ that inform its effect size, e.g., functional annotations or local recombination rate.",
+   "aliases": [
+    "biological information"
+   ],
+   "related": [
+    "effect-size",
+    "effect-size-function"
+   ],
+   "symbols_yaml": [
+    "B_info"
+   ],
+   "box": null,
+   "line": 703,
+   "section": {
+    "title": "Effect sizes and functional information",
+    "label": "sec:effect-sizes",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "functional information"
+  },
+  {
+   "id": "effect-size-function",
+   "symbol": "\\fbeta",
+   "kind": "function",
+   "def": "The deterministic and trait-specific function that maps a variant's functional information to its squared effect size, $\\beta_k^2 = \\fbeta(\\Binfo_k)$; the superscript $(y)$ names the trait.",
+   "related": [
+    "functional-information",
+    "effect-size",
+    "sign-indicator"
+   ],
+   "symbols_yaml": [
+    "f_beta"
+   ],
+   "box": null,
+   "line": 715,
+   "section": {
+    "title": "Effect sizes and functional information",
+    "label": "sec:effect-sizes",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "sign-indicator",
+   "term": "sign indicator",
+   "symbol": "\\delta_k",
+   "kind": "input-parameter",
+   "domain": "\\{-1, 1\\}",
+   "def": "The sign of a variant's effect size, which depends on how its alleles are encoded: $\\beta_k := \\delta_k \\sqrt{\\fbeta(\\Binfo_k)}$.",
+   "related": [
+    "effect-size",
+    "effect-size-function"
+   ],
+   "symbols_yaml": [
+    "delta"
+   ],
+   "box": null,
+   "line": 722,
+   "section": {
+    "title": "Effect sizes and functional information",
+    "label": "sec:effect-sizes",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "additive-variance",
+   "term": "additive genetic variance",
+   "symbol": "V_A",
+   "forms": [
+    "\\VAt",
+    "\\VAo",
+    "\\VAeq"
+   ],
+   "kind": "measured-quantity",
+   "domain": "\\R_{\\geq 0}",
+   "def": "The variance of the genetic value of a random individual from the population, conditioned on the population's genetic information and known effect sizes, $V_A := \\Var[g_i \\mid \\Ginfo, \\bbeta]$; can be generation-specific, $\\VAt$.",
+   "label": "eq:additive-variance",
+   "aliases": [
+    "additive variance"
+   ],
+   "related": [
+    "genetic-value",
+    "phenotypic-variance",
+    "heritability"
+   ],
+   "symbols_yaml": [
+    "V_A",
+    "V_A_t",
+    "V_A0",
+    "V_A_eq"
+   ],
+   "box": null,
+   "line": 791,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "environmental-variance",
+   "symbol": "V_E",
+   "kind": "measured-quantity",
+   "domain": "\\R_{\\geq 0}",
+   "def": "The variance of the environmental value, $V_E := \\Var[e_i \\mid \\Einfo]$.",
+   "label": "eq:environmental-variance",
+   "related": [
+    "environmental-value",
+    "phenotypic-variance"
+   ],
+   "symbols_yaml": [
+    "V_E"
+   ],
+   "box": null,
+   "line": 807,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "environmental variance"
+  },
+  {
+   "id": "phenotypic-variance",
+   "symbol": "V_Y",
+   "forms": [
+    "\\VYt",
+    "\\VYo",
+    "\\VYeq"
+   ],
+   "kind": "measured-quantity",
+   "domain": "\\R_{\\geq 0}",
+   "def": "The variance of the phenotypic value, $V_Y := \\Var[y_i \\mid \\Ginfo, \\bbeta, \\Einfo]$; can be generation-specific, $\\VYt$.",
+   "label": "eq:phenotypic-variance",
+   "related": [
+    "phenotype",
+    "additive-variance",
+    "environmental-variance",
+    "heritability"
+   ],
+   "symbols_yaml": [
+    "V_Y",
+    "V_Y_t",
+    "V_Y0",
+    "V_Y_eq"
+   ],
+   "box": null,
+   "line": 820,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "phenotypic variance"
+  },
+  {
+   "id": "heritability",
+   "symbol": "h^2",
+   "forms": [
+    "\\hsqt",
+    "\\hsqo",
+    "\\hsqeq"
+   ],
+   "kind": "measured-quantity",
+   "domain": "\\R_{\\geq 0}",
+   "def": "$h^2 := V_A / V_Y$. Given the document's trait architecture, this best reflects narrow-sense heritability, the proportion of trait variance attributable to additive genetic effects; can be generation-specific, $\\hsqt$.",
+   "label": "eq:heritability",
+   "aliases": [
+    "narrow-sense heritability"
+   ],
+   "related": [
+    "additive-variance",
+    "phenotypic-variance"
+   ],
+   "symbols_yaml": [
+    "h2",
+    "h2_t",
+    "h2_0",
+    "h2_eq"
+   ],
+   "box": null,
+   "line": 852,
+   "section": {
+    "title": "Variance components",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "heritability"
+  },
+  {
+   "id": "pedigree",
+   "symbol": "\\Pinfo",
+   "kind": "information",
+   "def": "The familial relations between individuals in a population: a graph whose nodes are individuals and whose edges are matings and meioses.",
+   "label": "sec:pedpath",
+   "related": [
+    "mating-graph",
+    "meiosis-graph",
+    "pedigree-path"
+   ],
+   "symbols_yaml": [
+    "P_info"
+   ],
+   "box": null,
+   "line": 882,
+   "section": {
+    "title": "Pedigrees and paths",
+    "label": "sec:pedpath",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "pedigree"
+  },
+  {
+   "id": "mate",
+   "kind": "term",
+   "def": "One of a pair that individuals in a population may form, such as to produce offspring; an individual can be part of multiple mate pairs. A mating is an undirected edge of the pedigree.",
+   "label": "sec:pedpath",
+   "aliases": [
+    "mate pair",
+    "mating"
+   ],
+   "related": [
+    "mating-graph",
+    "meiosis"
+   ],
+   "box": null,
+   "line": 901,
+   "section": {
+    "title": "Types of edges in a pedigree",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "mate"
+  },
+  {
+   "id": "mating-graph",
+   "kind": "graph-object",
+   "def": "The pedigree constrained to just nodes and mating edges (undirected).",
+   "label": "sec:pedpath",
+   "related": [
+    "pedigree",
+    "mate",
+    "mating-chain",
+    "forest"
+   ],
+   "box": null,
+   "line": 908,
+   "section": {
+    "title": "Types of edges in a pedigree",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "mating graph"
+  },
+  {
+   "id": "meiosis",
+   "kind": "term",
+   "def": "In this document, the transmission of alleles from parent to offspring (rather than only the biological process of gamete formation), drawn as a directed edge from parent to offspring.",
+   "label": "sec:pedpath",
+   "aliases": [
+    "meioses"
+   ],
+   "related": [
+    "meiosis-graph",
+    "mate",
+    "transmission-indicator"
+   ],
+   "box": null,
+   "line": 920,
+   "section": {
+    "title": "Types of edges in a pedigree",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "meiosis"
+  },
+  {
+   "id": "meiosis-graph",
+   "kind": "graph-object",
+   "def": "The pedigree constrained to just nodes and meiotic edges, directed from parent to offspring.",
+   "label": "sec:pedpath",
+   "related": [
+    "pedigree",
+    "meiosis",
+    "lineal-chain",
+    "coalescence-graph"
+   ],
+   "box": null,
+   "line": 927,
+   "section": {
+    "title": "Types of edges in a pedigree",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "meiosis graph"
+  },
+  {
+   "id": "generation",
+   "term": "generation",
+   "symbol": "t",
+   "kind": "index",
+   "domain": "\\mathbb{Z}",
+   "def": "The index of the discrete, non-overlapping generations that partition the population; every individual mates within their own generation, and their offspring are of generation $t+1$.",
+   "label": "assumption.Discrete-generations",
+   "dependson": [
+    "Discrete-generations"
+   ],
+   "related": [
+    "generation-of-individual",
+    "founding-generation",
+    "generation-superscript"
+   ],
+   "symbols_yaml": [
+    "t"
+   ],
+   "box": "Discrete-generations",
+   "line": 947,
+   "section": {
+    "title": "Types of edges in a pedigree",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "run",
+   "kind": "graph-object",
+   "def": "A sequence of alternating nodes and edges, in which each edge begins at the node before it and ends at the node after it.",
+   "label": "sec:pedpath",
+   "related": [
+    "directed-run",
+    "mating-chain"
+   ],
+   "box": null,
+   "line": 963,
+   "section": {
+    "title": "Mating chains",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "run"
+  },
+  {
+   "id": "cycle",
+   "kind": "graph-object",
+   "def": "A run of edges in the mating graph that returns to its starting node without visiting any other node twice.",
+   "label": "assumption.No-mating-loops",
+   "related": [
+    "forest",
+    "run"
+   ],
+   "box": "No-mating-loops",
+   "line": 974,
+   "section": {
+    "title": "Mating chains",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "cycle"
+  },
+  {
+   "id": "forest",
+   "kind": "graph-object",
+   "def": "A graph with no cycles; each of its connected components is a tree. In a forest, two nodes in the same tree are joined by exactly one run of edges that visits no node twice.",
+   "label": "assumption.No-mating-loops",
+   "related": [
+    "tree",
+    "cycle",
+    "mating-graph"
+   ],
+   "box": "No-mating-loops",
+   "line": 980,
+   "section": {
+    "title": "Mating chains",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "forest"
+  },
+  {
+   "id": "tree",
+   "kind": "graph-object",
+   "def": "A connected component of a forest.",
+   "label": "assumption.No-mating-loops",
+   "related": [
+    "forest"
+   ],
+   "box": "No-mating-loops",
+   "line": 986,
+   "section": {
+    "title": "Mating chains",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "tree"
+  },
+  {
+   "id": "mating-chain",
+   "symbol": "\\Mu(i,j)",
+   "forms": [
+    "\\Mu"
+   ],
+   "kind": "graph-object",
+   "def": "For $i \\neq j$ in the same tree of the mating graph, the unique run of edges connecting them, read as the ordered list of individuals it passes through, from $i$ to $j$.",
+   "label": "eq:mating-dist",
+   "dependson": [
+    "mating-unique-run"
+   ],
+   "related": [
+    "mating-distance",
+    "mating-graph",
+    "pedigree-path"
+   ],
+   "symbols_yaml": [
+    "mating_chain"
+   ],
+   "box": null,
+   "line": 1008,
+   "section": {
+    "title": "Mating chains",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "mating chain"
+  },
+  {
+   "id": "mating-distance",
+   "symbol": "\\dmu_{ij}",
+   "kind": "graph-object",
+   "domain": "\\mathbb{Z}_{\\geq 0} \\cup \\{\\infty\\}",
+   "def": "The number of edges on the mating chain, i.e., the number of matings crossed in getting from $i$ to $j$; $\\dmu_{ii} = 0$, and $\\dmu_{ij} = \\infty$ when no sequence of matings connects them.",
+   "label": "eq:mating-dist",
+   "related": [
+    "mating-chain",
+    "lineal-distance",
+    "genetic-degree"
+   ],
+   "symbols_yaml": [
+    "d_mu"
+   ],
+   "box": null,
+   "line": 1023,
+   "section": {
+    "title": "Mating chains",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "mating distance"
+  },
+  {
+   "id": "directed-run",
+   "kind": "graph-object",
+   "def": "A run that always follows the direction of the edges; it can be traced from a node onto itself (zero length).",
+   "label": "sec:lineal-chains",
+   "related": [
+    "run",
+    "lineal-chain",
+    "transmission-chain"
+   ],
+   "box": null,
+   "line": 1055,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "directed run"
+  },
+  {
+   "id": "directed-acyclic-graph",
+   "kind": "graph-object",
+   "def": "A directed graph in which no directed run returns to its starting node.",
+   "label": "sec:lineal-chains",
+   "related": [
+    "meiosis-graph",
+    "coalescence-graph"
+   ],
+   "draft": true,
+   "review": "The text names the property without defining it; the first sentence is mine.",
+   "box": null,
+   "line": 1063,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "directed acyclic graph"
+  },
+  {
+   "id": "generation-of-individual",
+   "symbol": "t_i",
+   "forms": [
+    "t_a"
+   ],
+   "kind": "model-variable",
+   "domain": "\\mathbb{Z}",
+   "def": "The generation that individual $i$ belongs to; $t_a$ is the generation of the individual carrying allele $a$.",
+   "label": "sec:lineal-chains",
+   "dependson": [
+    "Discrete-generations"
+   ],
+   "related": [
+    "generation",
+    "lineal-distance"
+   ],
+   "symbols_yaml": [
+    "t_birth",
+    "t_allele"
+   ],
+   "review": "t_a is used (for the transmission chain) but not defined in the text; the second clause is my reading of it.",
+   "box": null,
+   "line": 1079,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "parents",
+   "symbol": "m(i), p(i)",
+   "forms": [
+    "u(i)"
+   ],
+   "kind": "index",
+   "def": "The two parents, mother and father, of individual $i$, i.e., the two nodes with an edge into $i$. The notation nests, e.g., $m(p(i))$ is $i$'s paternal grandmother.",
+   "label": "sec:lineal-chains",
+   "related": [
+    "origin-indices",
+    "meiosis-graph"
+   ],
+   "review": "In symbols.yaml these are literals (individual m, p, o), not a symbol id.",
+   "box": null,
+   "line": 1092,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "ancestor",
+   "kind": "term",
+   "def": "$j$ is an ancestor of $i$ if a directed run in the meiosis graph leads from $j$ to $i$.",
+   "label": "sec:lineal-chains",
+   "related": [
+    "descendant",
+    "lineal-relatives",
+    "lineal-chain"
+   ],
+   "box": null,
+   "line": 1102,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "ancestor"
+  },
+  {
+   "id": "descendant",
+   "kind": "term",
+   "def": "$i$ is a descendant of $j$ if a directed run in the meiosis graph leads from $j$ to $i$.",
+   "label": "sec:lineal-chains",
+   "related": [
+    "ancestor",
+    "lineal-relatives"
+   ],
+   "box": null,
+   "line": 1108,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "descendant"
+  },
+  {
+   "id": "lineal-relatives",
+   "kind": "term",
+   "def": "Two individuals one of whom is an ancestor of the other.",
+   "label": "sec:lineal-chains",
+   "related": [
+    "ancestor",
+    "descendant",
+    "lineal-chain",
+    "lineal-distance"
+   ],
+   "box": null,
+   "line": 1114,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "lineal relatives"
+  },
+  {
+   "id": "lineal-chain",
+   "symbol": "\\Lin(j,i)",
+   "forms": [
+    "\\Lin"
+   ],
+   "kind": "graph-object",
+   "def": "For an ancestor $j$ of $i$, a directed run in the meiosis graph from $j$ (the source) to $i$ (the sink), read as the ordered list of individuals it passes through.",
+   "label": "sec:lineal-chains",
+   "related": [
+    "lineal-distance",
+    "ancestor",
+    "transmission-chain",
+    "pedigree-path"
+   ],
+   "symbols_yaml": [
+    "lineal_chain"
+   ],
+   "box": null,
+   "line": 1122,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "lineal chain"
+  },
+  {
+   "id": "lineal-distance",
+   "symbol": "\\dlin_{ij}",
+   "kind": "graph-object",
+   "domain": "\\mathbb{Z}_{\\geq 0} \\cup \\{\\infty\\}",
+   "def": "The number of edges on a lineal chain, i.e., the number of meioses separating $i$ and $j$; symmetric, $0$ for $i = j$, and $\\infty$ if they are not lineal relatives.",
+   "label": "eq:lineal-dist",
+   "dependson": [
+    "Discrete-generations"
+   ],
+   "related": [
+    "lineal-chain",
+    "mating-distance",
+    "lineal-relatives"
+   ],
+   "symbols_yaml": [
+    "d_lin"
+   ],
+   "box": null,
+   "line": 1140,
+   "section": {
+    "title": "Lineal chains",
+    "label": "sec:lineal-chains",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "lineal distance"
+  },
+  {
+   "id": "pedigree-path",
+   "symbol": "\\PedPath(i,j)",
+   "forms": [
+    "\\PedPath"
+   ],
+   "kind": "graph-object",
+   "def": "A sequence of chains between probands $i$ and $j$, alternating between lineal and mating, in which each chain shares an end individual with the next and no individual is visited twice. Lineal chains in it can be traversed in either direction.",
+   "label": "sec:pedigree-paths",
+   "related": [
+    "lineal-chain",
+    "mating-chain",
+    "chain-digraph",
+    "proband"
+   ],
+   "symbols_yaml": [
+    "pedigree_path"
+   ],
+   "box": null,
+   "line": 1160,
+   "section": {
+    "title": "Pedigree paths",
+    "label": "sec:pedigree-paths",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "pedigree path"
+  },
+  {
+   "id": "proband",
+   "term": "proband",
+   "kind": "term",
+   "def": "Each of the two individuals whose relationship is being studied, such as the two ends of a pedigree path.",
+   "label": "sec:pedigree-paths",
+   "aliases": [
+    "probands"
+   ],
+   "related": [
+    "pedigree-path"
+   ],
+   "draft": true,
+   "review": "The text uses the term without defining it.",
+   "box": null,
+   "line": 1169,
+   "section": {
+    "title": "Pedigree paths",
+    "label": "sec:pedigree-paths",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "chain-digraph",
+   "kind": "graph-object",
+   "def": "A pedigree path seen as a directed graph whose nodes are its chains, with edges connecting lineal chains to mating chains (or vice versa), directed from the older chain to the younger.",
+   "label": "sec:pedigree-paths",
+   "related": [
+    "pedigree-path",
+    "out-degree"
+   ],
+   "box": null,
+   "line": 1185,
+   "section": {
+    "title": "Pedigree paths",
+    "label": "sec:pedigree-paths",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "chain digraph"
+  },
+  {
+   "id": "out-degree",
+   "term": "out-degree",
+   "symbol": "N_o",
+   "kind": "graph-object",
+   "domain": "\\{0,1,2\\}",
+   "def": "The number of edges leaving a chain node of a chain digraph. Non-terminal lineal chains have an out-degree of $1$.",
+   "label": "sec:pedigree-paths",
+   "related": [
+    "chain-digraph",
+    "in-degree"
+   ],
+   "symbols_yaml": [
+    "N_o"
+   ],
+   "box": null,
+   "line": 1191,
+   "section": {
+    "title": "Pedigree paths",
+    "label": "sec:pedigree-paths",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "in-degree",
+   "term": "in-degree",
+   "kind": "graph-object",
+   "domain": "\\{0,1,2\\}",
+   "def": "The number of edges entering a chain node of a chain digraph. Non-terminal lineal chains have an in-degree of $1$.",
+   "label": "sec:pedigree-paths",
+   "related": [
+    "chain-digraph",
+    "out-degree"
+   ],
+   "box": null,
+   "line": 1201,
+   "section": {
+    "title": "Pedigree paths",
+    "label": "sec:pedigree-paths",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "transmission-information",
+   "term": "transmission information",
+   "symbol": "\\Tinfo",
+   "kind": "information",
+   "def": "Which parental alleles were inherited by each individual in the population, e.g., phasing, allelic parent-of-origin, IBD segments and recombination. Conditioning on $\\Tinfo$ implicitly conditions on the pedigree $\\Pinfo$.",
+   "label": "sec:transmission",
+   "related": [
+    "transmission-indicator",
+    "ibd"
+   ],
+   "symbols_yaml": [
+    "T_info"
+   ],
+   "box": null,
+   "line": 1349,
+   "section": {
+    "title": "Transmission",
+    "label": "sec:transmission",
+    "level": "subsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "gamete-allele",
+   "term": "gamete copy",
+   "symbol": "\\breve{x}^{(h)}_{u(i),k}",
+   "forms": [
+    "\\breve{G}^{(h)}_{u(i),k}"
+   ],
+   "kind": "model-variable",
+   "def": "The copy of parent $u(i)$'s allele $h$ placed in the gamete that produces $i$, centered at $p_k$; it differs from the parent's allele when a de novo mutation occurs.",
+   "dependson": [
+    "Gamete-formation"
+   ],
+   "related": [
+    "mutation-rate",
+    "transmission-indicator"
+   ],
+   "draft": true,
+   "review": "New in the transmission rewrite (2026-12-09); the breve accent is provisional (the tilde is taken by standardized alleles).",
+   "box": "Gamete-formation",
+   "line": 1381,
+   "section": {
+    "title": "Alleles",
+    "label": "sec:transmission-alleles",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "mutation-indicator",
+   "symbol": "\\Delta^{(h)}_{u(i),k}",
+   "kind": "model-variable",
+   "domain": "\\{0,1\\}",
+   "def": "An indicator for a de novo mutation in the gamete copy of parent $u(i)$'s allele $h$ at variant $k$.",
+   "related": [
+    "gamete-allele",
+    "mutation-rate"
+   ],
+   "draft": true,
+   "box": "Gamete-formation",
+   "line": 1392,
+   "section": {
+    "title": "Alleles",
+    "label": "sec:transmission-alleles",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "mutation-rate",
+   "symbol": "\\nu",
+   "kind": "input-parameter",
+   "domain": "[0,1]",
+   "def": "The probability that a gamete copy of an allele carries a de novo mutation.",
+   "related": [
+    "gamete-allele",
+    "mutation-indicator"
+   ],
+   "draft": true,
+   "box": "Gamete-formation",
+   "line": 1400,
+   "section": {
+    "title": "Alleles",
+    "label": "sec:transmission-alleles",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "mutation rate"
+  },
+  {
+   "id": "transmission-indicator",
+   "term": "transmission indicator",
+   "symbol": "T^{(u)}_{ik}",
+   "kind": "model-variable",
+   "domain": "\\{0,1\\}",
+   "def": "An indicator for whether the maternally-inherited ($1$) or paternally-inherited ($0$) allele of parent $u(i)$ was transmitted to $i$ at variant $k$.",
+   "label": "eq:segregation",
+   "aliases": [
+    "transmission state"
+   ],
+   "related": [
+    "segregation-residual",
+    "transmission-information",
+    "transmission-state-vector"
+   ],
+   "symbols_yaml": [
+    "T"
+   ],
+   "box": "Segregation",
+   "line": 1433,
+   "section": {
+    "title": "Alleles",
+    "label": "sec:transmission-alleles",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "segregation-residual",
+   "term": "segregation residual",
+   "symbol": "x^{\\perp(u)}_{ik}",
+   "forms": [
+    "x^{\\perp(u)\\;(t+1)}_{ik}"
+   ],
+   "kind": "model-variable",
+   "def": "The part of an offspring's allele not given by the mean of the transmitting parent's two alleles, $x^{(u)}_{ik} = \\tfrac12 x_{u(i),k} + x^{\\perp(u)}_{ik}$.",
+   "label": "eq:allele-transmit-resid",
+   "related": [
+    "segregation-variance",
+    "genotype-segregation-residual",
+    "transmission-indicator"
+   ],
+   "symbols_yaml": [
+    "x_perp_allele"
+   ],
+   "box": null,
+   "line": 1477,
+   "section": {
+    "title": "Alleles",
+    "label": "sec:transmission-alleles",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "genotype-segregation-residual",
+   "term": "genotype residual",
+   "symbol": "x^{\\perp}_{ik}",
+   "forms": [
+    "x^{\\perp\\;(t+1)}_{ik}"
+   ],
+   "kind": "model-variable",
+   "def": "The sum of an offspring's two allele segregation residuals, $x^{\\perp}_{ik} := x^{\\perp(m)}_{ik} + x^{\\perp(p)}_{ik}$.",
+   "label": "eq:genotype-transmit",
+   "related": [
+    "segregation-residual",
+    "genetic-value-residual"
+   ],
+   "symbols_yaml": [
+    "x_perp"
+   ],
+   "box": null,
+   "line": 1518,
+   "section": {
+    "title": "Genotypes",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "genetic-value-residual",
+   "term": "genetic value residual",
+   "symbol": "g^{\\perp}_i",
+   "kind": "model-variable",
+   "def": "$g^{\\perp}_i := \\sum_k \\beta_k x^{\\perp}_{ik}$, so that $g_i = \\tfrac12 g_{m(i)} + \\tfrac12 g_{p(i)} + g^{\\perp}_i$.",
+   "label": "eq:g-transmit",
+   "related": [
+    "genetic-value",
+    "genotype-segregation-residual"
+   ],
+   "symbols_yaml": [
+    "g_perp"
+   ],
+   "draft": true,
+   "review": "The text calls it \"the residual\"; \"genetic value residual\" is my name for it.",
+   "box": null,
+   "line": 1551,
+   "section": {
+    "title": "Genetic values",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "ibs",
+   "symbol": "\\IBS\\big(G^{(u)}_{ik}, G^{(v)}_{jk}\\big)",
+   "kind": "function",
+   "domain": "\\{0,1\\}",
+   "def": "An indicator that two alleles of the same variant have the same allelic state.",
+   "label": "eq:ibs",
+   "aliases": [
+    "IBS",
+    "identity-by-state"
+   ],
+   "related": [
+    "ibd"
+   ],
+   "symbols_yaml": [
+    "IBS"
+   ],
+   "box": null,
+   "line": 1584,
+   "section": {
+    "title": "Identity-by-state (IBS)",
+    "label": "sec:ibs",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "identical-by-state (IBS)"
+  },
+  {
+   "id": "genotypic-similarity",
+   "symbol": "A_{ij}",
+   "kind": "measured-quantity",
+   "domain": "\\R",
+   "def": "An IBS-based measure of relatedness: the average standardized genotype cross-product of two individuals over all variants.",
+   "label": "eq:grm",
+   "related": [
+    "grm",
+    "coefficient-of-relatedness"
+   ],
+   "symbols_yaml": [
+    "A"
+   ],
+   "box": null,
+   "line": 1606,
+   "section": {
+    "title": "Identity-by-state (IBS)",
+    "label": "sec:ibs",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "genotypic similarity"
+  },
+  {
+   "id": "grm",
+   "symbol": "\\bA",
+   "kind": "measured-quantity",
+   "def": "The matrix of genotypic similarities $A_{ij}$ over all pairs of individuals.",
+   "label": "sec:ibs",
+   "aliases": [
+    "GRM"
+   ],
+   "related": [
+    "genotypic-similarity"
+   ],
+   "symbols_yaml": [
+    "GRM"
+   ],
+   "box": null,
+   "line": 1635,
+   "section": {
+    "title": "Identity-by-state (IBS)",
+    "label": "sec:ibs",
+    "level": "subsection"
+   },
+   "introduced_as": "bold",
+   "term": "genetic relationship matrix (GRM)"
+  },
+  {
+   "id": "coalescence-graph",
+   "kind": "graph-object",
+   "def": "For one variant, the graph with a node for each allele and a directed edge from each parental allele to the offspring allele it was transmitted to.",
+   "dependson": [
+    "Segregation"
+   ],
+   "related": [
+    "meiosis-graph",
+    "transmission-chain",
+    "recent-coalescence-graph"
+   ],
+   "box": null,
+   "line": 1688,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "coalescence graph"
+  },
+  {
+   "id": "transmission-chain",
+   "symbol": "\\Tchain^{(t)}(a)",
+   "forms": [
+    "\\Tchain"
+   ],
+   "kind": "graph-object",
+   "def": "A directed run in the coalescence graph from an ancestral allele (the source) to a descendant allele (the sink); $\\Tchain^{(t)}(a)$ is the one whose sink is $a$ and whose source is in generation $t \\leq t_a$, of length zero when $t = t_a$.",
+   "related": [
+    "coalescence-graph",
+    "lineal-chain",
+    "coalescence-path",
+    "possible-transmission-chains",
+    "focal-allele"
+   ],
+   "symbols_yaml": [
+    "transmission_chain"
+   ],
+   "box": null,
+   "line": 1705,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "transmission chain"
+  },
+  {
+   "id": "coalescence-generation",
+   "symbol": "t_c(a,b)",
+   "kind": "index",
+   "domain": "\\mathbb{Z}",
+   "def": "The generation of the coalescence point of alleles $a$ and $b$.",
+   "related": [
+    "coalescence-point",
+    "effective-population-size"
+   ],
+   "box": null,
+   "line": 1720,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "coalescence-path",
+   "symbol": "\\Cpath(a,b)",
+   "forms": [
+    "\\Cpath",
+    "|\\Cpath(a",
+    "b)|",
+    "|\\Cpath(i",
+    "j)|"
+   ],
+   "kind": "graph-object",
+   "def": "A pair of transmission chains with sinks $a$ and $b$ that share their source and no other allele; its length $|\\Cpath(a,b)|$ is the number of meioses on the two chains.",
+   "related": [
+    "transmission-chain",
+    "coalescence-point",
+    "recent-coalescence-path",
+    "possible-coalescence-paths"
+   ],
+   "symbols_yaml": [
+    "coalescence_path",
+    "cpath_length"
+   ],
+   "box": null,
+   "line": 1727,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "coalescence path"
+  },
+  {
+   "id": "coalescence-point",
+   "kind": "graph-object",
+   "def": "The common source of the two chains of a coalescence path: the most recent allele that is an ancestor of (or equal to) both alleles.",
+   "related": [
+    "coalescence-path"
+   ],
+   "box": null,
+   "line": 1735,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "coalescence point"
+  },
+  {
+   "id": "founder",
+   "term": "founders",
+   "kind": "term",
+   "def": "The individuals of the founding generation; no pedigree information is known about their ancestors.",
+   "related": [
+    "founding-generation",
+    "founder-allele"
+   ],
+   "box": null,
+   "line": 1750,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "founding-generation",
+   "symbol": "t_F",
+   "kind": "index",
+   "domain": "\\mathbb{Z}",
+   "def": "The generation of the founders, before which no pedigree information is known; it bounds the recent coalescence graph.",
+   "related": [
+    "founder",
+    "recent-coalescence-graph",
+    "founder-allele"
+   ],
+   "symbols_yaml": [
+    "t_F"
+   ],
+   "box": null,
+   "line": 1756,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "founding generation"
+  },
+  {
+   "id": "recent-coalescence-graph",
+   "kind": "graph-object",
+   "def": "The coalescence graph restricted to alleles of generations $t \\geq t_F$.",
+   "related": [
+    "coalescence-graph",
+    "founding-generation",
+    "recent-coalescence-path"
+   ],
+   "box": null,
+   "line": 1772,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "recent coalescence graph"
+  },
+  {
+   "id": "recent-coalescence-path",
+   "kind": "graph-object",
+   "def": "A coalescence path that lies in the recent coalescence graph, i.e., whose coalescence point is in a generation $t \\geq t_F$.",
+   "related": [
+    "recent-coalescence-graph",
+    "coalescence-path",
+    "ibd"
+   ],
+   "box": null,
+   "line": 1777,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "recent coalescence path"
+  },
+  {
+   "id": "ibd",
+   "symbol": "\\IBD\\big(G^{(u)}_{ik}, G^{(v)}_{jk}\\big)",
+   "kind": "function",
+   "domain": "\\{0,1\\}",
+   "def": "An indicator that two alleles of the same variant have a recent coalescence path, i.e., coalesce in a generation $t \\geq t_F$.",
+   "aliases": [
+    "IBD",
+    "identity-by-descent"
+   ],
+   "related": [
+    "ibs",
+    "recent-coalescence-path",
+    "ibd-state"
+   ],
+   "symbols_yaml": [
+    "IBD"
+   ],
+   "box": null,
+   "line": 1784,
+   "section": {
+    "title": "Coalescence",
+    "label": "sec:coalescence",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "identical-by-descent (IBD)"
+  },
+  {
+   "id": "hardy-weinberg-equilibrium",
+   "term": "Hardy--Weinberg equilibrium",
+   "kind": "term",
+   "def": "A variant is in Hardy--Weinberg equilibrium when its genotype takes the values $0$, $1$ and $2$ with probabilities $q_k^2$, $2 p_k q_k$ and $p_k^2$.",
+   "label": "eq:hwe",
+   "aliases": [
+    "HWE"
+   ],
+   "related": [
+    "hwd-coefficient",
+    "allele-frequency",
+    "linkage-equilibrium"
+   ],
+   "box": null,
+   "line": 1838,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "gametic-linkage-equilibrium",
+   "term": "gametic linkage equilibrium",
+   "kind": "term",
+   "def": "Two variants are in gametic linkage equilibrium when, in an individual, their alleles inherited from the same parent are independent.",
+   "label": "eq:gametic-le",
+   "related": [
+    "nongametic-linkage-equilibrium",
+    "allelic-linkage-equilibrium",
+    "gametic-disequilibrium"
+   ],
+   "box": null,
+   "line": 1880,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "nongametic-linkage-equilibrium",
+   "term": "non-gametic linkage equilibrium",
+   "kind": "term",
+   "def": "Two variants are in non-gametic linkage equilibrium when, in an individual, their alleles inherited from different parents are independent.",
+   "label": "eq:nongametic-le",
+   "related": [
+    "gametic-linkage-equilibrium",
+    "allelic-linkage-equilibrium",
+    "nongametic-disequilibrium"
+   ],
+   "box": null,
+   "line": 1891,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "allelic-linkage-equilibrium",
+   "term": "allelic linkage equilibrium",
+   "kind": "term",
+   "def": "Two variants are in allelic linkage equilibrium when, in an individual, the pair of alleles at one variant is independent of the pair at the other; its weak form is that every allele at one is uncorrelated with every allele at the other.",
+   "label": "eq:allelic-le",
+   "related": [
+    "gametic-linkage-equilibrium",
+    "nongametic-linkage-equilibrium",
+    "hardy-weinberg-equilibrium",
+    "genotypic-linkage-equilibrium",
+    "linkage-equilibrium"
+   ],
+   "box": null,
+   "line": 1917,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "genotypic-linkage-equilibrium",
+   "term": "genotypic linkage equilibrium",
+   "kind": "term",
+   "def": "Two variants are in genotypic linkage equilibrium when, in an individual, their genotypes are independent; its weak form is that the genotypes are uncorrelated.",
+   "label": "eq:genotypic-le",
+   "related": [
+    "allelic-linkage-equilibrium",
+    "linkage-equilibrium"
+   ],
+   "box": null,
+   "line": 1940,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "linkage-equilibrium",
+   "term": "linkage equilibrium",
+   "kind": "term",
+   "def": "Allelic linkage equilibrium; in the literature, usually the weak form of genotypic linkage equilibrium.",
+   "related": [
+    "allelic-linkage-equilibrium",
+    "linkage-disequilibrium"
+   ],
+   "box": null,
+   "line": 1955,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "linkage-disequilibrium",
+   "term": "linkage disequilibrium",
+   "kind": "term",
+   "def": "The violation of allelic linkage equilibrium.",
+   "aliases": [
+    "LD"
+   ],
+   "related": [
+    "linkage-equilibrium",
+    "gametic-disequilibrium",
+    "nongametic-disequilibrium"
+   ],
+   "box": null,
+   "line": 1961,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "effective-population-size",
+   "symbol": "N_e",
+   "kind": "derived-parameter",
+   "domain": "\\R_{>0}",
+   "def": "Half the inverse of the probability that two alleles chosen at random from different individuals of the same generation coalesce in the immediately preceding generation; can be generation-specific.",
+   "label": "eq:ne",
+   "related": [
+    "ibd",
+    "random-mating",
+    "coalescence-generation"
+   ],
+   "symbols_yaml": [
+    "N_e"
+   ],
+   "box": null,
+   "line": 1983,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "effective population size"
+  },
+  {
+   "id": "genetic-drift",
+   "term": "genetic drift",
+   "kind": "term",
+   "def": "The change in realized allele frequency across generations caused by random reproduction (which individuals become parents) and random transmission (which allele each parent passes on).",
+   "related": [
+    "effective-population-size",
+    "transmission-indicator"
+   ],
+   "box": null,
+   "line": 2013,
+   "section": {
+    "title": "Properties of founders and model definitions",
+    "label": null,
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "ibd-state",
+   "term": "IBD state",
+   "symbol": "\\Theta^{(uv)}_{ijk}",
+   "kind": "measured-quantity",
+   "domain": "\\{0,1\\}",
+   "def": "The IBD indicator of allele $u$ of $i$ and allele $v$ of $j$ at variant $k$; the allele-specific coefficient of kinship.",
+   "label": "eq:allele-kinship-def",
+   "aliases": [
+    "allele-specific coefficient of kinship"
+   ],
+   "related": [
+    "ibd",
+    "coefficient-of-kinship",
+    "expected-ibd-state"
+   ],
+   "symbols_yaml": [
+    "Theta_uv"
+   ],
+   "box": null,
+   "line": 2054,
+   "section": {
+    "title": "Measures of relatedness",
+    "label": "sec:measures-relatedness",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "coefficient-of-kinship",
+   "symbol": "\\Theta_{ij}",
+   "kind": "measured-quantity",
+   "domain": "[0,1]",
+   "def": "The proportion of the same-variant allele pairs of $i$ and $j$ that are IBD, over all variants.",
+   "label": "eq:kinship",
+   "aliases": [
+    "kinship",
+    "kinship coefficient"
+   ],
+   "related": [
+    "ibd-state",
+    "coefficient-of-relatedness",
+    "coefficient-of-inbreeding",
+    "expected-kinship"
+   ],
+   "symbols_yaml": [
+    "Theta"
+   ],
+   "box": null,
+   "line": 2065,
+   "section": {
+    "title": "Measures of relatedness",
+    "label": "sec:measures-relatedness",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "coefficient of kinship"
+  },
+  {
+   "id": "coefficient-of-relatedness",
+   "symbol": "\\pi_{ij}",
+   "kind": "measured-quantity",
+   "domain": "[0,2]",
+   "def": "Twice the coefficient of kinship.",
+   "label": "eq:relatedness",
+   "aliases": [
+    "relatedness"
+   ],
+   "related": [
+    "coefficient-of-kinship",
+    "expected-relatedness",
+    "genotypic-similarity"
+   ],
+   "symbols_yaml": [
+    "pi"
+   ],
+   "box": null,
+   "line": 2084,
+   "section": {
+    "title": "Measures of relatedness",
+    "label": "sec:measures-relatedness",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "coefficient of relatedness"
+  },
+  {
+   "id": "inbreeding",
+   "kind": "term",
+   "def": "A genotype is inbred when its two alleles are IBD (recently coalesce).",
+   "related": [
+    "recent-common-ancestor",
+    "coefficient-of-inbreeding",
+    "outbred"
+   ],
+   "box": null,
+   "line": 2096,
+   "section": {
+    "title": "Measures of relatedness",
+    "label": "sec:measures-relatedness",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "Inbreeding"
+  },
+  {
+   "id": "recent-common-ancestor",
+   "kind": "term",
+   "def": "A common ancestor in a generation $t \\geq t_F$.",
+   "related": [
+    "mrca",
+    "inbreeding",
+    "founding-generation"
+   ],
+   "box": null,
+   "line": 2101,
+   "section": {
+    "title": "Measures of relatedness",
+    "label": "sec:measures-relatedness",
+    "level": "subsubsection"
+   },
+   "introduced_as": "emphasis",
+   "term": "recent common ancestor"
+  },
+  {
+   "id": "coefficient-of-inbreeding",
+   "symbol": "f_i",
+   "kind": "measured-quantity",
+   "domain": "[0,1]",
+   "def": "The excess coefficient of relatedness of an individual with themselves, $\\pi_{ii} - 1$.",
+   "label": "eq:inbreeding",
+   "aliases": [
+    "inbreeding coefficient"
+   ],
+   "related": [
+    "coefficient-of-relatedness",
+    "variant-inbreeding-coefficient",
+    "inbreeding",
+    "expected-inbreeding"
+   ],
+   "symbols_yaml": [
+    "f"
+   ],
+   "box": null,
+   "line": 2122,
+   "section": {
+    "title": "Measures of relatedness",
+    "label": "sec:measures-relatedness",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "coefficient of inbreeding"
+  },
+  {
+   "id": "variant-inbreeding-coefficient",
+   "term": "variant-specific inbreeding coefficient",
+   "symbol": "f_{ik}",
+   "kind": "measured-quantity",
+   "domain": "\\{0,1\\}",
+   "def": "The IBD state of individual $i$'s two alleles at variant $k$, $f_{ik} := \\Theta^{(mp)}_{iik}$.",
+   "related": [
+    "coefficient-of-inbreeding",
+    "ibd-state"
+   ],
+   "symbols_yaml": [
+    "f_site"
+   ],
+   "box": null,
+   "line": 2138,
+   "section": {
+    "title": "Measures of relatedness",
+    "label": "sec:measures-relatedness",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "outbred",
+   "kind": "term",
+   "def": "Not inbred: a genotype whose two alleles are not IBD; an individual all of whose genotypes are outbred; a pedigree all of whose individuals are outbred.",
+   "related": [
+    "inbreeding",
+    "coefficient-of-inbreeding"
+   ],
+   "box": null,
+   "line": 2156,
+   "section": {
+    "title": "Measures of relatedness",
+    "label": "sec:measures-relatedness",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold",
+   "term": "outbred"
+  },
+  {
+   "id": "path-analysis",
+   "term": "path analysis",
+   "kind": "path-analysis",
+   "def": "A method for computing the covariances between variables of a causal model from its path diagram.",
+   "related": [
+    "path-diagram",
+    "wrights-tracing-rules"
+   ],
+   "box": null,
+   "line": 2168,
+   "section": {
+    "title": "Transmission of IBD states",
+    "label": "sec:ibd-transmission",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "path-diagram",
+   "term": "path diagram",
+   "kind": "path-analysis",
+   "def": "The directed graph of a causal model's variables used by path analysis.",
+   "related": [
+    "path-analysis",
+    "directed-edge",
+    "bidirected-edge"
+   ],
+   "box": null,
+   "line": 2174,
+   "section": {
+    "title": "Transmission of IBD states",
+    "label": "sec:ibd-transmission",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "founder-allele",
+   "term": "founder alleles",
+   "symbol": "\\mathring{x}",
+   "forms": [
+    "\\mathring{x}^{(u)}_{ik}"
+   ],
+   "kind": "model-variable",
+   "def": "The alleles of the founders; $\\mathring{x}^{(u)}_{ik}$ is the founder allele that individual $i$'s allele $u$ at variant $k$ is inherited from.",
+   "related": [
+    "founder",
+    "ring",
+    "founder-segregation-residual"
+   ],
+   "symbols_yaml": [
+    "x_founder",
+    "x_founder_any"
+   ],
+   "box": null,
+   "line": 2183,
+   "section": {
+    "title": "Transmission of IBD states",
+    "label": "sec:ibd-transmission",
+    "level": "subsubsection"
+   },
+   "introduced_as": "bold"
+  },
+  {
+   "id": "founder-segregation-residual",
+   "term": "founder-allele segregation residual",
+   "symbol": "\\mathring{x}^{\\perp(u)}_{ik}",
+   "kind": "model-variable",
+   "def": "The segregation residual written with founder alleles, $\\mathring{x}^{\\perp(u)}_{ik} := \\big(T^{(u)}_{ik} - \\tfrac12\\big)\\big(\\mathring{x}^{(m)}_{u(i),k} - \\mathring{x}^{(p)}_{u(i),k}\\big)$.",
+   "related": [
+    "segregation-residual",
+    "founder-allele"
+   ],
+   "box": null,
+   "line": 2221,
+   "section": {
+    "title": "Transmission of IBD states",
+    "label": "sec:ibd-transmission",
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "expected-ibd-state",
+   "term": "expected IBD state",
+   "symbol": "\\widehat\\Theta^{(uv)}_{ij}",
+   "kind": "derived-parameter",
+   "domain": "[0,1]",
+   "def": "The expected IBD state of allele $u$ of $i$ and allele $v$ of $j$ given the pedigree, $\\E[\\Theta^{(uv)}_{ijk} \\mid \\Pinfo]$.",
+   "label": "eq:allele-kinship",
+   "related": [
+    "ibd-state",
+    "expected-kinship",
+    "expected-inbreeding"
+   ],
+   "symbols_yaml": [
+    "Theta_uv_hat"
+   ],
+   "box": null,
+   "line": 2279,
+   "section": {
+    "title": "Expected IBD within a nuclear family",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "expected-kinship",
+   "term": "expected kinship",
+   "symbol": "\\widehat\\Theta_{ij}",
+   "kind": "derived-parameter",
+   "domain": "[0,1]",
+   "def": "The expected coefficient of kinship of $i$ and $j$ given the pedigree, $\\E[\\Theta_{ij} \\mid \\Pinfo]$.",
+   "label": "eq:kinship-hat",
+   "related": [
+    "coefficient-of-kinship",
+    "expected-ibd-state"
+   ],
+   "symbols_yaml": [
+    "Theta_hat"
+   ],
+   "box": null,
+   "line": 2305,
+   "section": {
+    "title": "Expected IBD within a nuclear family",
+    "label": null,
+    "level": "subsubsection"
+   }
+  },
+  {
+   "id": "expected-inbreeding",
+   "term": "expected inbreeding coefficient",
+   "symbol": "\\widehat{f}_i",
+   "kind": "derived-parameter",
+   "domain": "[0,1]",
+   "def": "The expected coefficient of inbreeding of $i$ given the pedigree, $\\E[f_i \\mid \\Pinfo]$.",
+   "label": "eq:inbreeding-hat",
+   "related": [
+    "coefficient-of-inbreeding",
+    "expected-kinship"
+   ],
+   "symbols_yaml": [
+    "f_hat"
+   ],
+   "box": null,
+   "line": 2315,
+   "section": {
+    "title": "Expected IBD within a nuclear family",
+    "label": null,
+    "level": "subsubsection"
+   }
+  }
+ ],
+ "terms": [],
+ "revokes": [],
+ "edges": [
+  {
+   "from": "Additive-phenotype",
+   "to": "eq:pheno-function",
+   "kind": "dependson"
+  },
+  {
+   "from": "GE-indep-within",
+   "to": "Additive-phenotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "Biallelic",
+   "to": "Diploid",
+   "kind": "dependson"
+  },
+  {
+   "from": "Biallelic-architecture",
+   "to": "eq:additive-pheno-g",
+   "kind": "dependson"
+  },
+  {
+   "from": "Biallelic-architecture",
+   "to": "Biallelic",
+   "kind": "dependson"
+  },
+  {
+   "from": "Additivity",
+   "to": "Biallelic-architecture",
+   "kind": "dependson"
+  },
+  {
+   "from": "Linearity",
+   "to": "Additivity",
+   "kind": "dependson"
+  },
+  {
+   "from": "Linearity",
+   "to": "eq:genotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "Effects-env-constant",
+   "to": "eq:additive-pheno-g",
+   "kind": "restates"
+  },
+  {
+   "from": "Effects-env-constant",
+   "to": "Linearity",
+   "kind": "restates"
+  },
+  {
+   "from": "eq:additive-pheno-g",
+   "to": "Additive-phenotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:additive-pheno-e",
+   "to": "Additive-phenotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:allele-freq",
+   "to": "allele-count",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:centered-genotype",
+   "to": "eq:centered-allele",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:centered-genotype",
+   "to": "eq:genotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "eq:additive-pheno-g",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "Additivity",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "Linearity",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "genotype-mean",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "eq:centered-genotype",
+   "kind": "via",
+   "line": 1
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "eq:standardized",
+   "kind": "via",
+   "line": 2
+  },
+  {
+   "from": "eq:genetic-value",
+   "to": "eq:standardized-effect",
+   "kind": "via",
+   "line": 2
+  },
+  {
+   "from": "eq:effect-size-function",
+   "to": "Linearity",
+   "kind": "dependson"
+  },
+  {
+   "from": "eq:variance-decomposition",
+   "to": "eq:phenotypic-variance",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:variance-decomposition",
+   "to": "eq:additive-pheno-y",
+   "kind": "via",
+   "line": 0
+  },
+  {
+   "from": "eq:variance-decomposition",
+   "to": "eq:additive-variance",
+   "kind": "via",
+   "line": 2
+  },
+  {
+   "from": "eq:variance-decomposition",
+   "to": "eq:environmental-variance",
+   "kind": "via",
+   "line": 2
+  },
+  {
+   "from": "eq:variance-decomposition",
+   "to": "GE-indep-within",
+   "kind": "via",
+   "line": 2
+  },
+  {
+   "from": "eq:lineal-dist",
+   "to": "Discrete-generations",
+   "kind": "via",
+   "line": 1
+  },
+  {
+   "from": "genotype-mean",
+   "to": "eq:genotype",
+   "kind": "dependson"
+  },
+  {
+   "from": "genotype-mean",
+   "to": "eq:allele-freq",
+   "kind": "dependson"
+  },
+  {
+   "from": "heritability-range",
+   "to": "eq:heritability",
+   "kind": "dependson"
+  },
+  {
+   "from": "heritability-range",
+   "to": "eq:variance-decomposition",
+   "kind": "dependson"
+  },
+  {
+   "from": "effect-size-square",
+   "to": "eq:effect-size-function",
+   "kind": "dependson"
+  },
+  {
+   "from": "effect-size-square",
+   "to": "sign-indicator",
+   "kind": "dependson"
+  }
+ ],
+ "warnings": []
+}

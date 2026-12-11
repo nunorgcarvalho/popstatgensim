@@ -126,6 +126,29 @@ def vocabulary() -> Vocabulary:
         Family("f_g_site", (K,), function=True, latex=r"f^{(%(0)s)}_g(%(1)s, %(2)s)",
                heads=("f_g^{(k)}",)),
         Family("f_beta", function=True, latex=r"f^{(y)}_{\beta}(%(0)s)", heads=(r"\fbeta",)),
+        # Sections 1.3 to 1.7, symbols the macros file (psgw tex/macros.sty) spells with a macro or
+        # that appear in more than one item. The variances are those of glossary ids
+        # additive-variance, environmental-variance and phenotypic-variance (each defined as a
+        # conditional variance; here they are named scalars), heritability is
+        # heritability; \bbeta, the effect size vector, is what those variances condition on, with
+        # the unsubscripted \Ginfo and \Einfo (the bare forms of G_info and E_info).
+        Family("V_A", (), frozenset(), latex="V_{A}"),
+        Family("V_E", (), frozenset(), latex="V_{E}"),
+        Family("V_Y", (), frozenset(), latex="V_{Y}"),
+        Family("h2", (), frozenset(), latex="h^{2}"),
+        # The generation-specific forms \VAt, \VAo, \VAeq (and \VY.., \hsq..) the definitions list:
+        # base population (0), generation t, equilibrium (eq).
+        *[Family(f"{name}_{tag}", (), frozenset(), latex=tex % sup)
+          for name, tex in (("V_A", "V_{A}^{%s}"), ("V_Y", "V_{Y}^{%s}"), ("h2", "h^{2}_{%s}"))
+          for tag, sup in (("0", "(0)"), ("t", "(t)"), ("eq", r"(\mathrm{eq})"))],
+        Family("beta_vec", (), frozenset(), latex=r"\pmb{\beta}"),
+        # Pedigree structure (glossary ids out-degree, coalescence-generation, generation,
+        # lineal-distance): N_o is a count, t_i the generation of i (\dlin_{ij} = |t_i - t_j|).
+        Family("N_o", (), frozenset(), latex="N_{o}"),
+        Family("t_gen", (I,), IND, latex="t_{%(i)s}"),
+        Family("t_c", function=True, symmetric=True, latex=r"t_c(%(0)s, %(1)s)", heads=("t_c",)),
+        Family("d_lin", (I, J), IND, latex=r"d^{(\mathcal{L})}_{%(i)s%(j)s}"),
+        Family("d_mu", (I, J), IND, latex=r"d^{(\mathcal{M})}_{%(i)s%(j)s}"),
     ]
     # Conditioning on the transmissions conditions on the pedigree (definition
     # transmission-information; claim tinfo-contains-pinfo).
