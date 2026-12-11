@@ -22,7 +22,8 @@ def read_only(a: np.ndarray) -> np.ndarray:
 
 
 class Table:
-    """Named 1-d columns of equal length ``n`` inside buffers that grow by doubling.
+    """Named 1-d columns of equal length ``n`` inside buffers that grow by a quarter (so at most
+    a fifth of a buffer is unused, and a reallocation holds 2.25 buffers, not 3).
 
     Views handed out by :meth:`column` cover the filled rows only and are read-only. After a
     later append reallocates a buffer, an earlier view still shows correct values for its rows.
@@ -46,7 +47,7 @@ class Table:
     def _reserve(self, n: int) -> None:
         for name, buf in self._buf.items():
             if buf.shape[0] < n:
-                new = np.empty(max(n, 2 * buf.shape[0], 16), buf.dtype)
+                new = np.empty(max(n, buf.shape[0] + buf.shape[0] // 4, 16), buf.dtype)
                 new[: self.n] = buf[: self.n]
                 self._buf[name] = new
 
