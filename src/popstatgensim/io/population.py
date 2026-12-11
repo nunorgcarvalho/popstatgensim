@@ -252,9 +252,10 @@ def _regenerate_founders(recipe: dict, fs: dict, mp, storage: str, storage_optio
                 if lazy is None else bool(lazy) and storage == "mosaic")
     f = None
     if use_lazy:
-        from ..founders.lazy import lazy_founders
+        from ..founders.lazy import BULK_BYTES, lazy_founders
 
-        f = lazy_founders(spec, mp, rng())
+        f = lazy_founders(spec, mp, rng(),
+                           bulk_bytes=int(storage_options.get("founder_cache_bytes", BULK_BYTES)))
     if f is None:
         f = spec.generate(mp, rng(), packed=fs["packed"])
     return f

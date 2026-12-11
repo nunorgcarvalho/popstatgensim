@@ -29,6 +29,7 @@ SPECS = {
 
 
 def _pair(spec, sites, seed, cls=np.random.PCG64, **kw):
+    kw.setdefault("bulk_bytes", 0)          # these tests are about the on-demand draws
     genome = GenomeMap.unlinked_sites(sites)
     eager = spec.generate(genome, np.random.Generator(cls(seed)), packed=True)
     lazy = lazy_founders(spec, genome, np.random.Generator(cls(seed)), **kw)
@@ -232,3 +233,61 @@ def test_sparse_rows_beyond_one_jump_table(monkeypatch):
     rows = np.random.default_rng(1).choice(3000, 200, replace=False)
     assert np.array_equal(lazy.haplotypes.block(0, 61, rows), A[rows])
     assert np.array_equal(lazy.haplotypes.take([60, 3, 17], rows), A[np.ix_(rows, [60, 3, 17])])
+
+
+# ---------------------------------------------------------------------------------------------
+# Bulk reads keep the whole matrix
+# ---------------------------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["uniform", "admixed", "islands"])
+def test_bulk_reads_keep_the_matrix_and_equal_the_full_draw(monkeypatch, name):
+    monkeypatch.setattr(base_mod, "_BLOCK_BYTES", 8 * 8 * 64)
+    sites = 411
+    eager, lazy = _pair(SPECS[name], sites, 3, bulk_bytes=2**20)
+    L = lazy.haplotypes
+    A = eager.haplotypes.block(0, sites)
+    pick = np.random.default_rng(5)
+    assert not L.bulk
+    rows = np.sort(pick.choice(L.n_haplotypes, L.n_haplotypes // 4, replace=False))
+    assert np.array_equal(L.block(10, 60, rows), A[rows, 10:60])          # sparse: on demand
+    assert not L.bulk
+    while not L.bulk:                                                      # until the trigger
+        a = int(pick.integers(0, sites - 40))
+        assert np.array_equal(L.block(a, a + 40), A[:, a:a + 40])
+    drawn = L.pieces_drawn
+    assert np.array_equal(L.block(0, sites), A)
+    sel = pick.integers(0, sites, 77)
+    r = pick.integers(0, L.n_haplotypes, 30)
+    assert np.array_equal(L.take(sel, r), A[np.ix_(r, sel)])
+    assert np.array_equal(L.take(sel), A[:, sel])
+    assert L.pieces_drawn == drawn                                         # nothing redrawn
+    assert L.nbytes >= L.n_haplotypes * ((sites + 7) // 8)
+    assert np.array_equal(L.allele_freq(), eager.haplotypes.allele_freq())
+    L.clear_cache()
+    assert not L.bulk and np.array_equal(L.block(3, 99), A[:, 3:99])
+
+
+def test_bulk_matrix_over_the_bound_is_never_kept():
+    eager, lazy = _pair(SPECS["uniform"], 300, 1, bulk_bytes=10)
+    L = lazy.haplotypes
+    A = eager.haplotypes.block(0, 300)
+    for _ in range(4):
+        assert np.array_equal(L.block(0, 300), A)
+    assert not L.bulk and L.bulk_bytes == 0
+
+
+def test_population_equal_with_and_without_bulk_cache():
+    f = psg.founders.Independent(n=300, afs=("beta", 0.5, 0.5))
+    pops = []
+    for opts in ({"founder_cache_bytes": 0}, {}):
+        pop = psg.Population(genome=psg.GenomeMap.uniform(800, n_chrom=3, morgans=3.0),
+                             founders=f, seed=4, storage_options=opts)
+        digests = []
+        for g in range(4):
+            pop.run(1)
+            sl = pop.individuals.generation_slice(-1)
+            digests.append(pop.genome.genotypes(np.arange(sl.start, sl.stop)).copy())
+        pops.append((pop, digests))
+    assert not pops[0][0].founders.haplotypes.bulk and pops[1][0].founders.haplotypes.bulk
+    for a, b in zip(pops[0][1], pops[1][1]):
+        np.testing.assert_array_equal(a, b)
