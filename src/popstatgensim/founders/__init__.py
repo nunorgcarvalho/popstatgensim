@@ -11,7 +11,9 @@ A generator is a spec (`FounderSpec`) whose ``generate(map, rng)`` returns `Foun
 - `FromArrays`: given haplotypes;
 - `Coalescent`: a neutral coalescent history (msprime) as the long time scale, and
   `TreeSequence`: tree sequences made elsewhere; both supply their own map (`FounderSpec.make`)
-  and are read from the tree sequences on demand (`founders.treeseq`, `founders.sites`);
+  and are read from the tree sequences on demand (`founders.treeseq`, `founders.sites`); the
+  package's named histories (``uk_fitted@1``), the run-in time offset and the DTWF window rule
+  are in `founders.histories`;
 - `realistic`: `Copying` over a frequency model with a real array's spectrum
   (``afs=("spectrum", name)``, `spectra`) and the panel and switch rate of `REALISTIC` (D-0134).
 

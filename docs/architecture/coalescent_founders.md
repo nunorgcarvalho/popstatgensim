@@ -1,6 +1,8 @@
 # Coalescent founders: stage 1a of the long time scale
 
-**Status:** built (task-20261211-054723, 2026-12-11), not fitted. The design is
+**Status:** built (task-20261211-054723, 2026-12-11); stage 1b's rulings wired in (stage 1c,
+D-0152, section 7): a provisional fitted history, `uk_fitted@1`, is the default for ukb_like. The
+design is
 [deep_time_design.md](deep_time_design.md) (sections 5 and 8, stage 1) and its review
 (thesisMgr `notes/deep_time_design_review.md`, sections 3, 4, 6, 8 and 9); rulings D-0141 to
 D-0151. Choosing the history by fit (D-0143) is stage 1b.
@@ -23,7 +25,8 @@ spec = Coalescent(
     handoff_size=None,                   # size just above the hand-off (D-0142); None: the founders' number
     chromosomes=("21", "22"),
     genetic_map="HapMapII_GRCh37",       # the map of GenomeMap.human_like and the ukb_like fit
-    recent_model=("dtwf", 100.0),        # DTWF for the last 100 generations, then Hudson
+    recent_model=("dtwf", "auto"),       # DTWF past the last steep size change, then Hudson
+    runin=None,                          # None: the history's time 0 is the hand-off
 )
 pop = psg.Population(genome=Sites(select="array"), founders=spec, traits=arch, seed=1)
 ```
@@ -35,7 +38,16 @@ with 0/1 allele states.
 In a profile: `founders: coalescent` with a `coalescent` parameter (the keywords above, plus
 `deme` and `handoff_ratio`, the hand-off size as a multiple of the founders' number) in
 `random_mating`, `assortative` and `uk_1900_1970`; the genome slot is then a site selection,
-`genome={"kind": "sites", "select": "array"}`.
+`genome={"kind": "sites", "select": "array"}`. For `uk_1900_1970` (ukb_like) the build fills
+what the parameter leaves out (section 7):
+
+```python
+sim = profiles.simulation("ukb_like").modify(population={"founders": "coalescent",
+                                                         "generations": 50})
+pop = sim.population(20_000, seed=1, genome={"kind": "sites", "select": "array"})
+# founders: Coalescent(samples={"UK": n}, model="uk_fitted@1", runin=50,
+#                      handoff_size=0.82 * n, recent_model=("dtwf", "auto"))  -> window 200
+```
 
 ## 2. The founder spec supplies the map
 
@@ -146,3 +158,85 @@ kept by site).
 ## 6. Cost
 
 See [validation/deep_time/coalescent_cost.md](../../validation/deep_time/coalescent_cost.md).
+
+## 7. Stage 1c: the stage-1b rulings (D-0152)
+
+**Named histories** (`founders.histories`). The package ships histories written in **time before
+today**, each with its sampled deme, mutation rate, status and the run-in it was fitted with.
+`Coalescent(model="uk_fitted@1", runin=R)` uses one; names carry a version and a released name
+never changes, so a recipe that names it stays reproducible.
+
+`uk_fitted@1` (**provisional**) is stage 1b's fit (`validation/deep_time/stage1b_fit.md`,
+section 6; `histories.uk_graph(n1=115_000, bridge=10)`): Tennessen et al.'s European line, one
+deme `UK`, mutation rate 2.36e-8.
+
+| generations before today | size |
+|---|---|
+| hand-off to 60 | the hand-off size (`handoff_size`); with a 50-generation run-in, a 10-generation bridge |
+| 60 | 115,000, declining backward exponentially to |
+| 204.6 | 9,279, declining to 1,032 at 920 |
+| 920-2,040 | 1,861 |
+| 2,040-5,920 | 14,474 |
+| above 5,920 | 7,310 |
+
+It is valid for cohorts near 20,000 with a 50-generation run-in: its shape just above the
+hand-off is what a run-in held at one size forces, and it was fitted at one cohort size. It is
+the default until the short time scale gets a size trajectory (the user's decision, M52-design
+option B). A run-in of 60 generations or more is refused (it would cut into the fitted epoch).
+
+**Run-in time offset.** `Coalescent.runin = R` reads the history (a named history, a stdpopsim
+model or a demes graph) in time before today and shifts it by `R` (`histories.shift_graph`):
+every time less `R`; demes, epochs, migrations and pulses wholly below the hand-off are dropped;
+an epoch spanning it is cut, with its size at the cut from its size function. The history then
+stays fixed in time before today whatever the run-in's length. `runin=None` (the default) keeps
+stage 1a's convention (the history's time 0 is the hand-off) and the recipes written before:
+the digest leaves out an unset `runin`. A stdpopsim model with `runin=50` is stage 1b's "capped"
+candidate (published times, the sampled deme held at the hand-off size up to its next event).
+
+**DTWF window.** `recent_model=("dtwf", "auto")`, the new default, ends the window after the last
+steep size change of the sampled demes above the hand-off (`histories.dtwf_window`), rounded up
+to the next multiple of 50 generations. A change is steep when its log-ratio is at least 1% of
+its age: an exponential epoch at a rate of 1% per generation or more, or a step by a factor `f`
+at `t` generations above the hand-off with `ln f >= 0.01 t`. Stage 1b found the cost is driven by
+Hudson's coalescent with many lineages inside a steep recent epoch, and the spectrum the same for
+any window from 10 generations; for `uk_fitted@1` with a 50-generation run-in the last steep change
+is the end of the fitted epoch (154.6 above the hand-off), so the window is 200 (the cheapest
+measured). The slow out-of-Africa changes (0.3% per generation, steps far above the hand-off) do
+not count. The window used is in the founders' provenance (`dtwf_window`). A number, as
+before, fixes it.
+
+**Hand-off ratio per profile version** (`profiles.measure`). The hand-off size is
+`handoff_ratio x N`, with `handoff_ratio` the short time scale's `Ne / N`. It depends on the
+mating model, so it is measured per version and recorded in the population version's `measured`
+block (metadata outside the digest: released digests do not change):
+`population:uk_1900_1970@5` (and so `simulation:ukb_like@5`) records 0.82 (stage 1b, section 1).
+`profiles.measure.handoff_ratio(profile, n_cohort=..., generations=...)` re-measures it for a new
+version: the population is run with a token genome and, per generation, the chance that two
+distinct genes copy the same parental gene is counted exactly from every parent's number of
+children (monozygotic co-twins copy one gene); the value is the median `Ne / N` over generations.
+Stage 1c re-measured version 5 with it at a 5,000 cohort over 50 generations (section 8).
+
+**Profile defaults.** With `founders: coalescent`, a population version's build fills what its
+`coalescent` parameter leaves out: the family's default history (`coalescent_history`;
+`uk_fitted@1` for `uk_1900_1970`) and its deme, the run-in (the version's `generations`) for a
+history written in time before today, and the measured `handoff_ratio`. The build record's notes
+say what was filled, that the history is provisional, and when the run-in differs from the one it
+was fitted with. A version modified in a parameter that shapes the mating law (anything except
+the founders, the meioses, the later move and the number of generations) does not lend its
+measured ratio: the hand-off size is then the founders' number, and the notes say so. The
+released versions keep `founders: realistic`; coalescent founders stay opt-in.
+
+## 8. Stage 1c checks
+
+- **Hand-off ratio.** `profiles.measure.handoff_ratio("simulation:ukb_like@5", n_cohort=5000,
+  generations=50)` gives a median `Ne / N` of 0.806 (range 0.794-0.817 over the 50
+  generations; 183,824 per generation, 2 min 49 s, 7.1 GB), stage 1b's 0.807 at that size. The
+  recorded 0.82 is stage 1b's value across the three cohort sizes it measured (0.807, 0.818,
+  0.823; traced lineages 0.815-0.828).
+- **Short-range LD against sequence data** ([validation/deep_time/stage1c_ld_check.md](../../validation/deep_time/stage1c_ld_check.md)):
+  GoNL's phased panel at the UK Biobank array's positions reproduces the array's LD (LD Score
+  4.29 against 4.32), and under rule `array/1` reads 7.45, the simulation's level (7.2-7.4): the
+  excess is the array's choice of tag sites, as stage 1b assumed. Checks on `array/1` sites should
+  take LD Score targets from sequence data under the same rule. Beyond 0.5 cM the simulation has
+  too little LD, which a sequenced Dutch sample shows as well as UK Biobank.
+
