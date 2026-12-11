@@ -602,25 +602,30 @@ def _run_generation(ind, model: BirthYearModel, g: int, streams: Streams) -> dic
     bo = base + off
     fresh = {}
 
-    def adjust(yr):
-        """Pin the sexes' mean difference and the mean gap (see the docstring), in place."""
-        if both:
-            hg = 0.5 * (yr[fi].mean() - yr[mi].mean() - 2.0 * half)
-            yr[fi] -= hg
-            yr[mi] += hg
-        if yr.size:
-            yr += mid_gap - float(np.mean(yr - pmid))
-        return yr
+    # one redraw round is three compiled passes (`_ages_kernels`); the means between them are
+    # numpy's over the gathered daughters' and sons' years, so the years are the same bits as
+    # the vectorized round (pin the sexes' mean difference and the mean gap, then the limits)
+    from . import _ages_kernels as AK
 
-    def bad_of(yr):
-        gm = yr - ym
-        if model.min_parent_age is not None:
-            b = (gm < model.min_parent_age) | ((yr - yp) < model.min_parent_age)
+    n_ch = ch.size
+    sign = np.where(fem, 1.0, -1.0)
+    min_age = -np.inf if model.min_parent_age is None else float(model.min_parent_age)
+    max_mother = np.inf if model.max_mother_age is None else float(model.max_mother_age)
+    buf_f, buf_m = np.empty(fi.size), np.empty(mi.size)
+    gap = np.empty(n_ch)
+    no_fresh = np.empty(0)
+
+    def one_round(bol, e, fr, bad, sd_n, yr, redrawn):
+        """Years of one round into ``yr`` (fresh noise ``fr`` where ``bad``); updates ``bad``
+        and ``redrawn`` and returns whether any child is outside the limits."""
+        AK.round_years(bol, e, fr, bad, sd_n, fi, mi, yr, buf_f, buf_m)
+        if both:
+            hg = 0.5 * (buf_f.mean() - buf_m.mean() - 2.0 * half)
+            AK.shift_sexes(yr, sign, hg, pmid, gap)
         else:
-            b = np.zeros(ch.size, dtype=bool)
-        if model.max_mother_age is not None:
-            b |= gm > model.max_mother_age
-        return b
+            np.subtract(yr, pmid, out=gap)
+        c = mid_gap - float(np.mean(gap)) if n_ch else 0.0
+        return AK.shift_and_limits(yr, c, ym, yp, min_age, max_mother, bad, redrawn)
 
     def draw(sd_i, sd_n):
         """The generation's years with interval and noise spreads ``sd_i``, ``sd_n`` (the same
@@ -628,18 +633,16 @@ def _run_generation(ind, model: BirthYearModel, g: int, streams: Streams) -> dic
         s_, V_ = _lineage(model, sd_i, sd_n, r_used)
         bol = bo + (s_ * dsum + w)
         e = sd_n * z0
-        yr = adjust(bol + e)
-        bad = bad_of(yr)
-        redrawn = bad.copy()
+        yr = np.empty(n_ch)
+        bad = np.zeros(n_ch, dtype=bool)
+        redrawn = np.zeros(n_ch, dtype=bool)
+        any_bad = one_round(bol, e, no_fresh, bad, sd_n, yr, redrawn)
         rounds = 0
-        while bad.any() and rounds < model.max_redraws:
+        while any_bad and rounds < model.max_redraws:
             rounds += 1
             if rounds not in fresh:
-                fresh[rounds] = _noise(model, streams.get(_RUN_STREAM, g, rounds), ch.size)
-            e[bad] = sd_n * fresh[rounds][bad]
-            yr = adjust(bol + e)
-            bad = bad_of(yr)
-            redrawn |= bad
+                fresh[rounds] = _noise(model, streams.get(_RUN_STREAM, g, rounds), n_ch)
+            any_bad = one_round(bol, e, fresh[rounds], bad, sd_n, yr, redrawn)
         return yr, bad, redrawn, rounds, s_, V_
 
     def realized(yr):
