@@ -1053,3 +1053,8 @@ chromosome's first site), the other chooses the new panel row. That is the Poiss
 process exactly, since only a gap's last switch matters and its row is a fresh draw. Any
 haplotype and range of sites can be drawn alone, looking back to the last switch before the range,
 so lazy and full draws give the same alleles.
+
+**Beyond the shortcut.** Founders from a model of population history (a coalescent or forward
+simulation as a deep-time layer under the pedigree, with the full spectrum, rare variants on
+real haplotype backgrounds and selection by annotation) are studied in
+[deep_time_design.md](deep_time_design.md) (not implemented).
