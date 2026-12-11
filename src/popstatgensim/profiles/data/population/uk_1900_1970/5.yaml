@@ -42,7 +42,7 @@ provenance:
   from: "population:uk_1900_1970@4: the same parameters plus interference_nu; meioses draw from their own random stream, so the genealogy and the fit carry over exactly"
 measured:                         # metadata, not in the digest (profiles.measure)
   handoff_ratio:                  # Ne / N of the genealogy: the hand-off size of coalescent founders is this times N (D-0142, D-0152)
-    value: 0.82
+    value: 0.82                   # across the three sizes (one-generation medians 0.807, 0.818, 0.823)
     method: one_generation_exact  # profiles.measure.handoff_ratio; traced lineages agree (0.815-0.828)
     measured_at: {n_per_generation: [183824, 735296, 1838236], generations: [50, 50, 20], seed: 1}
     range: [0.793, 0.825]         # per-generation Ne / N over the three sizes

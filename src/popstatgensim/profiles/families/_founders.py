@@ -13,6 +13,8 @@ sampled deme of the history; default ``"pop"``, the one deme of a history withou
 effective size; default: the ``handoff_size`` given, else the founders' number). The founders
 are the whole population at the hand-off: one generation's size. The genome slot is then a
 site selection (``{kind: sites, select: ...}``): the founders supply the map.
+What the parameter leaves out is filled by the profile version at build (`profiles.base`,
+D-0152): the family's default history, the run-in and the version's measured ``handoff_ratio``.
 """
 
 from __future__ import annotations
