@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from numba import njit, prange
 
-__all__ = ["copy_block", "draw_bits", "pack_bits"]
+__all__ = ["copy_read", "copy_key", "draw_bits", "pack_bits"]
 
 
 @njit(cache=True)
@@ -26,59 +26,59 @@ def _dense_source(v, leaf, a, cumq, P):
     return leaf * P + h
 
 
+_GOLDEN = np.uint64(0x9E3779B97F4A7C15)
+_M1 = np.uint64(0xBF58476D1CE4E5B9)
+_M2 = np.uint64(0x94D049BB133111EB)
+_TWO53 = 1.0 / 9007199254740992.0
+
+
+@njit(cache=True, inline="always")
+def _mix(z):
+    """SplitMix64's finalizer: a bijective mixing of a 64-bit integer."""
+    z = (z ^ (z >> np.uint64(30))) * _M1
+    z = (z ^ (z >> np.uint64(27))) * _M2
+    return z ^ (z >> np.uint64(31))
+
+
+@njit(cache=True, inline="always")
+def copy_key(seed, row):
+    """Key of the switch stream of haplotype ``row``."""
+    return _mix(np.uint64(seed) ^ _mix(np.uint64(row) + _GOLDEN))
+
+
+@njit(cache=True, inline="always")
+def _bits53(key, ctr):
+    return _mix(key + (ctr + np.uint64(1)) * _GOLDEN) >> np.uint64(11)
+
+
 @njit(cache=True, parallel=True)
-def copy_block(panel, carry, ev_off, ev_col, ev_src, dcol, dprob, du, row_leaf, row_adm, cumq,
-               P, out):
-    """Copy panel alleles along each haplotype for one block of sites.
+def copy_read(rows, a, b, thr, panel, row_leaf, row_adm, cumq, P, seed, out):
+    """Alleles of haplotypes ``rows`` at sites ``a:b`` into ``out`` (len(rows), b - a).
 
-    Two kinds of switch: sparse events given as lists, and dense columns decided here from one
-    uniform per haplotype and column.
-
-    Parameters
-    ----------
-    panel : (n_leaves * P, w) uint8
-        Panel alleles at the block's sites; rows ``leaf * P .. leaf * P + P - 1`` are a leaf's.
-    carry : (K,) int32, updated in place
-        Panel row each haplotype copies on entering the block; on return, on leaving it.
-    ev_off : (K+1,) int64
-        Haplotype ``r``'s sparse events are ``ev_off[r]:ev_off[r+1]``, sorted by column.
-    ev_col, ev_src : (E,) int64
-        Column at which an event takes effect and the panel row copied from it on.
-    dcol : (D,) int64, increasing
-        Dense columns: a switch happens at ``dcol[d]`` with probability ``dprob[d]``.
-    dprob : (D,) float64
-    du : (K, D) float64
-        Uniforms on [0, 1). Haplotype ``r`` switches at ``dcol[d]`` when ``u = du[r, d] <
-        dprob[d]``, and ``u / dprob[d]`` (uniform given the switch) picks the new row.
-    row_leaf : (K,) int64
-        Leaf of each haplotype (ignored for admixed ones).
-    row_adm : (K,) int64
-        Row of ``cumq`` for admixed haplotypes, -1 otherwise.
-    cumq : (n_admixed_haps, n_leaves) float64
-        Cumulative ancestry proportions of admixed haplotypes.
-    P : int
-        Panel size per leaf.
-    out : (K, w) uint8
-        Filled with ``out[r, j] = panel[state of r at column j, j]``.
+    Each haplotype copies a panel row and re-chooses it, afresh, at site ``j`` when uniform
+    number ``2 j`` of its counter-based stream (`copy_key`, SplitMix64) falls below the switch
+    probability ``thr[j] / 2^53`` (``1 - exp(-expected switches in the gap)``; ``2^53``, a
+    certain switch, at the first site of every chromosome); uniform ``2 j + 1`` then picks the
+    new row. That is the Poisson copying process exactly (only a gap's last switch matters, and
+    its row is a fresh draw). As every site has its own uniforms, any haplotype and site range
+    can be drawn alone: the row in force at ``a`` is found by looking back to the last switch.
     """
-    k, w = out.shape
-    nd = dcol.shape[0]
-    for r in prange(k):
-        s = carry[r]
-        e = ev_off[r]
-        end = ev_off[r + 1]
-        d = 0
-        for j in range(w):
-            if d < nd and dcol[d] == j:
-                u = du[r, d]
-                if u < dprob[d]:
-                    s = _dense_source(u / dprob[d], row_leaf[r], row_adm[r], cumq, P)
-                d += 1
-            while e < end and ev_col[e] == j:
-                s = ev_src[e]
-                e += 1
-            out[r, j] = panel[s, j]
-        carry[r] = s
+    for k in prange(rows.shape[0]):
+        r = rows[k]
+        leaf = row_leaf[r]
+        adm = row_adm[r]
+        key = copy_key(seed, r)
+        j = a
+        while _bits53(key, np.uint64(2 * j)) >= thr[j]:
+            j -= 1
+        src = _dense_source(np.float64(_bits53(key, np.uint64(2 * j + 1))) * _TWO53, leaf, adm,
+                            cumq, P)
+        out[k, 0] = panel[src, a]
+        for jj in range(a + 1, b):
+            if _bits53(key, np.uint64(2 * jj)) < thr[jj]:
+                src = _dense_source(np.float64(_bits53(key, np.uint64(2 * jj + 1))) * _TWO53,
+                                    leaf, adm, cumq, P)
+            out[k, jj - a] = panel[src, jj]
 
 
 _MAGIC = np.uint64(0x8040201008040201)   # gathers the low bits of 8 bytes, first byte on top

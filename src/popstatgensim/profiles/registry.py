@@ -30,7 +30,7 @@ from typing import Any, Iterable
 from ..core.yamlio import yaml_loader
 from .base import (AscertainmentProfile, PopulationProfile, Profile, SimulationProfile,
                    read_header)
-from .data import Dataset, population_grids, read_arrays_dir
+from .data import Dataset, allele_spectra, population_grids, read_arrays_dir
 from .refs import KINDS, ProfileError, Ref
 from .targets import TargetSet
 
@@ -61,7 +61,7 @@ class Registry:
         self._defaults: dict[tuple[str, str], int] = {}
         self._cache: dict[Ref, Any] = {}
         self._loading: set[Ref] = set()
-        self.datasets: dict[str, Dataset] = population_grids()
+        self.datasets: dict[str, Dataset] = {**population_grids(), **allele_spectra()}
         for root in self.roots:
             self._scan(root)
 

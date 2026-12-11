@@ -196,3 +196,35 @@ def test_matched_null_of_version_3(pop3):
     yb = np.floor(nc.cohort.attr("birth_year"))
     assert yb.min() >= 1937 and yb.max() <= 1970
     assert profiles.build_record(nc)["cohort"]["mode"] == "unfitted"
+
+
+def test_version_4_is_version_3_with_realistic_founders():
+    """D-0134: realistic founders; the genealogy, recruitment and fit are version 3's."""
+    sim4, sim3 = profiles.simulation("ukb_like@4"), profiles.simulation("ukb_like@3")
+    assert sim4.status == "draft" and profiles.simulation("ukb_like").ref.version == 3
+    P4, P3 = sim4.population_profile, sim3.population_profile
+    assert P4.family.founders == "realistic" and P3.family.founders == "independent"
+    assert P4.family.replace(founders="independent") == P3.family
+    assert P4.data["founders"].name == "ukb_array"
+    assert sim4.ascertainment_profile.family == sim3.ascertainment_profile.family
+    assert sim4.ascertainment_profile.fitted_on == P4.ref
+    assert sim4.cohort_yield == sim3.cohort_yield
+    rec = sim4.fit_record()
+    assert rec.profile == sim4.ref and rec.doc["results"][0]["name"] == "v4_equals_v3"
+    spec = P4.spec(200_000, seed=1, run=False).to_dict()
+    assert spec["founders"]["kind"] == "copying"
+    assert list(spec["founders"]["base"]["afs"]) == ["spectrum", "ukb_array"]
+    st = profiles.statements(P4)["population"]["founders.independent_alleles"]
+    assert st.verdict == "violated"
+
+
+@pytest.mark.slow
+def test_version_4_draws_version_3s_cohort():
+    a = profiles.simulation("ukb_like@3").cohort(3000, seed=5,
+                                                 genome=psg.GenomeMap.human_like(200))
+    b = profiles.simulation("ukb_like@4").cohort(3000, seed=5,
+                                                 genome=psg.GenomeMap.human_like(200))
+    assert np.array_equal(a.cohort.idx, b.cohort.idx)
+    for k in ("mother", "father", "sex"):
+        assert np.array_equal(np.asarray(getattr(a.cohort.pop.individuals, k)),
+                              np.asarray(getattr(b.cohort.pop.individuals, k)))

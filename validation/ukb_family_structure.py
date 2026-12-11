@@ -94,7 +94,7 @@ def main():
         rec["population"] = population_stats(sc.cohort.pop)
         yb = np.floor(sc.cohort.attr("birth_year"))
         rec["birth_year_deciles"] = np.percentile(yb, np.arange(10, 100, 10)).tolist()
-        if a.version == 3:
+        if a.version >= 3:
             rec["geography"] = geography_stats(sc.cohort, fs,
                                                sim.ascertainment_profile.family.places)
             co = np.asarray(sc.cohort.pop.individuals.attrs["co_twin"])
@@ -130,7 +130,7 @@ def main():
               f"{np.mean([p['parents_mpf'] for p in ps]):.3f} |",
               f"| cohort birth-year deciles | {FACTS['birth_year_deciles'][1:-1]} | "
               f"{tuple(int(round(x)) for x in dec)} |"]
-    if a.version == 3:
+    if a.version >= 3:
         geo = [rec["geography"] for rec in reps]
         names = [k for k in GEO if not k.startswith("center_share")]
         lines += ["", "Geography (shares; per replicate mean +- SD):", "",

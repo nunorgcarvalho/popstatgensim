@@ -1,0 +1,1935 @@
+{
+ "schema": "psgs.profile_fit/1",
+ "profile": "simulation:ukb_like@4",
+ "how": "entered",
+ "date": "2026-12-11",
+ "digests": {
+  "simulation": "e0751c3676b5b20acebca916de83f13ecc7addab4a6606e747773f209b4ee5d6",
+  "population": {
+   "ref": "population:uk_1900_1970@4",
+   "digest": "80d0c5e927706e806685df0f5ef6223a87fafa123455c5072dd3b43c43ade97c"
+  },
+  "ascertainment": {
+   "ref": "ascertainment:ukb_like@4",
+   "digest": "91cfe546f52d8691d206e422a900fa5042cb7f509d1def4df936c4153431e6d6"
+  }
+ },
+ "scale": {
+  "n_per_generation": 800000,
+  "generations": 10,
+  "sites": 500,
+  "seed": 11,
+  "verification": "3 cohorts of about 21,800 on the fitted population (sampling seeds 5000-5002); 3 x 20,000 on new populations (seeds 101-103, 2,000 sites)"
+ },
+ "knobs": [
+  {
+   "name": "map",
+   "owner": "population",
+   "level": "input",
+   "param": false,
+   "value": "gb_1975_20km",
+   "previous": "uniform rectangle",
+   "fitted_to": "input: GHS-POP 1975"
+  },
+  {
+   "name": "dispersal",
+   "owner": "population",
+   "level": "outer",
+   "value": "0.85 / 0.08",
+   "previous": "0.90 / 0.03",
+   "param": false,
+   "fitted_to": "PO birthplace distances (cohort-observed, with the family moves)",
+   "note": "stay / long; local moves at 25.4 km, balanced"
+  },
+  {
+   "name": "family_moves",
+   "owner": "population",
+   "level": "outer",
+   "value": "0.90 / 0.06",
+   "previous": "0.826 / 0.122",
+   "param": false,
+   "fitted_to": "FS birthplace distances (cohort-observed)",
+   "note": "stay / long; local moves at 25.4 km, balanced"
+  },
+  {
+   "name": "mpf_scale",
+   "owner": "population",
+   "level": "outer",
+   "target": "deg2",
+   "value": 0.1,
+   "previous": 0.1,
+   "fitted_to": "KING second-degree pairs (two points on the uniform map: 0.25 gave 1.26x, 0.1 gave 1.08x)"
+  },
+  {
+   "name": "fraction",
+   "owner": "ascertainment",
+   "level": "inner",
+   "target": "deg2+3",
+   "value": 0.02869,
+   "previous": 0.04703,
+   "start": 0.0198,
+   "fitted_to": "deg2+3 per participant (cohort, KING/pedigree ratio applied)"
+  },
+  {
+   "name": "enrich_siblings",
+   "owner": "ascertainment",
+   "level": "inner",
+   "target": "FS",
+   "value": 0.0008183,
+   "previous": 0,
+   "fitted_to": "FS per participant"
+  },
+  {
+   "name": "enrich_parent_offspring",
+   "owner": "ascertainment",
+   "level": "inner",
+   "target": "PO",
+   "value": 0.01249,
+   "previous": 0.007482,
+   "fitted_to": "PO per participant"
+  },
+  {
+   "name": "enrich_mates",
+   "owner": "ascertainment",
+   "level": "inner",
+   "target": "two_parent_ratio",
+   "value": 0.2897,
+   "previous": 0.2803,
+   "fitted_to": "two-parent ratio"
+  },
+  {
+   "name": "later_move",
+   "owner": "population",
+   "level": "secant",
+   "target": "same_center_PO",
+   "value": 0.04946,
+   "previous": 0.149,
+   "param": false,
+   "fitted_to": "PO recruited at the same center",
+   "note": "the probability of the later move (mean 80 km); fitted on the built population (it changes no genealogy), so a population knob in the secant step"
+  },
+  {
+   "name": "enrich_twins",
+   "owner": "ascertainment",
+   "level": "secant",
+   "target": "MZ",
+   "value": 0.02946,
+   "previous": 0.03261,
+   "fitted_to": "MZ pairs per participant"
+  },
+  {
+   "name": "family_sd",
+   "owner": "ascertainment",
+   "level": "fixed",
+   "param": false,
+   "value": 0.0,
+   "fitted_to": "in the design, not fitted"
+  },
+  {
+   "name": "twins",
+   "owner": "population",
+   "level": "input",
+   "param": false,
+   "value": "mz 0.0063, dz 0.0127",
+   "fitted_to": "input: 2.27% of participants report a multiple birth"
+  },
+  {
+   "name": "cohort_yield",
+   "owner": "simulation",
+   "level": "measured",
+   "param": false,
+   "value": 0.0272,
+   "previous": 0.0189,
+   "fitted_to": "cohort members per person of a generation"
+  }
+ ],
+ "targets": [
+  {
+   "name": "deg2+3",
+   "set": "targets:ukb_family_counts@1",
+   "value": 1596.990532357519,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "FS",
+   "set": "targets:ukb_family_counts@1",
+   "value": 463.7647874240508,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "PO",
+   "set": "targets:ukb_family_counts@1",
+   "value": 128.1422955700784,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "two_parent_ratio",
+   "set": "targets:ukb_family_counts@1",
+   "value": 0.25728155339805825,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "MZ",
+   "set": "targets:ukb_family_counts@1",
+   "value": 3.6705826383491815,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "deg2",
+   "set": "targets:ukb_family_counts@1",
+   "value": 227.22752075724736,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "same_center_PO",
+   "set": "targets:ukb_geo@1",
+   "value": 0.836,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "birth_dist_PO_le20",
+   "set": "targets:ukb_geo@1",
+   "value": 0.6990000000000001,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "birth_dist_PO_le50",
+   "set": "targets:ukb_geo@1",
+   "value": 0.075,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "birth_dist_PO_le100",
+   "set": "targets:ukb_geo@1",
+   "value": 0.06,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "birth_dist_PO_gt100",
+   "set": "targets:ukb_geo@1",
+   "value": 0.166,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "birth_dist_FS_le20",
+   "set": "targets:ukb_geo@1",
+   "value": 0.863,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "birth_dist_FS_le50",
+   "set": "targets:ukb_geo@1",
+   "value": 0.042,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "birth_dist_FS_le100",
+   "set": "targets:ukb_geo@1",
+   "value": 0.027999999999999997,
+   "level": "cohort",
+   "use": "fit"
+  },
+  {
+   "name": "birth_dist_FS_gt100",
+   "set": "targets:ukb_geo@1",
+   "value": 0.067,
+   "level": "cohort",
+   "use": "fit"
+  }
+ ],
+ "method": {
+  "inner": {
+   "function": "cohort.calibration.calibrate_design",
+   "iters": 8,
+   "seeds": 4,
+   "rounds": 2,
+   "classify": "pedigree",
+   "corrections": {
+    "deg2+3": 0.99433
+   },
+   "jacobian": "estimated once per round",
+   "estimate": "median of the last half of the iterates, 4 significant digits",
+   "history": [
+    {
+     "round": 0,
+     "x": {
+      "fraction": 0.03027,
+      "enrich_siblings": 0.0009215,
+      "enrich_parent_offspring": 0.01422,
+      "enrich_mates": 0.3115
+     },
+     "later_move": 0.05233,
+     "enrich_twins": 0.03332
+    },
+    {
+     "round": 1,
+     "x": {
+      "fraction": 0.02869,
+      "enrich_siblings": 0.0008183,
+      "enrich_parent_offspring": 0.01249,
+      "enrich_mates": 0.2897
+     },
+     "later_move": 0.04946,
+     "enrich_twins": 0.02946
+    }
+   ]
+  },
+  "secant": [
+   {
+    "knob": "later_move.prob",
+    "target": "same_center_PO",
+    "seeds": 4,
+    "steps": 2
+   },
+   {
+    "knob": "enrich_twins",
+    "target": "MZ",
+    "seeds": 12,
+    "steps": 2
+   }
+  ],
+  "outer": [
+   {
+    "name": "kernels",
+    "params": [
+     "dispersal",
+     "family_moves"
+    ],
+    "design": "populations of 800,000 per generation (seed 11) on the density map, the design held fixed, three KING cohorts each (about 100 PO pairs per cohort, so the PO bins move by about 0.02)",
+    "rule": "the closest to UK Biobank's PO and FS birthplace bins and FS / (deg2+3)",
+    "points": [
+     {
+      "label": "uniform fit",
+      "adults_stay": 0.9,
+      "adults_long": 0.03,
+      "moves_stay": 0.826,
+      "moves_long": 0.122,
+      "fs_over_deg23": 0.93,
+      "po_le20": 0.7,
+      "po_gt100": 0.17,
+      "fs_le20": 0.78,
+      "fs_gt100": 0.11,
+      "deg3_le20": 0.48,
+      "chosen": false
+     },
+     {
+      "label": "g1",
+      "adults_stay": 0.85,
+      "adults_long": 0.08,
+      "moves_stay": 0.9,
+      "moves_long": 0.06,
+      "fs_over_deg23": 0.98,
+      "po_le20": 0.72,
+      "po_gt100": 0.13,
+      "fs_le20": 0.88,
+      "fs_gt100": 0.06,
+      "deg3_le20": 0.57,
+      "chosen": true
+     },
+     {
+      "label": "g2",
+      "adults_stay": 0.88,
+      "adults_long": 0.06,
+      "moves_stay": 0.9,
+      "moves_long": 0.06,
+      "fs_over_deg23": 0.93,
+      "po_le20": 0.82,
+      "po_gt100": 0.09,
+      "fs_le20": 0.88,
+      "fs_gt100": 0.05,
+      "deg3_le20": 0.61,
+      "chosen": false
+     },
+     {
+      "label": "g3",
+      "adults_stay": 0.85,
+      "adults_long": 0.08,
+      "moves_stay": 0.93,
+      "moves_long": 0.04,
+      "fs_over_deg23": 0.94,
+      "po_le20": 0.82,
+      "po_gt100": 0.09,
+      "fs_le20": 0.91,
+      "fs_gt100": 0.04,
+      "deg3_le20": 0.62,
+      "chosen": false
+     },
+     {
+      "label": "g4",
+      "adults_stay": 0.8,
+      "adults_long": 0.1,
+      "moves_stay": 0.88,
+      "moves_long": 0.07,
+      "fs_over_deg23": 0.99,
+      "po_le20": 0.68,
+      "po_gt100": 0.13,
+      "fs_le20": 0.85,
+      "fs_gt100": 0.07,
+      "deg3_le20": 0.46,
+      "chosen": false
+     },
+     {
+      "label": "g5",
+      "adults_stay": 0.83,
+      "adults_long": 0.1,
+      "moves_stay": 0.9,
+      "moves_long": 0.06,
+      "fs_over_deg23": 1.01,
+      "po_le20": 0.72,
+      "po_gt100": 0.17,
+      "fs_le20": 0.88,
+      "fs_gt100": 0.06,
+      "deg3_le20": 0.54,
+      "chosen": false
+     },
+     {
+      "label": "g6",
+      "adults_stay": 0.85,
+      "adults_long": 0.1,
+      "moves_stay": 0.91,
+      "moves_long": 0.055,
+      "fs_over_deg23": 0.97,
+      "po_le20": 0.79,
+      "po_gt100": 0.13,
+      "fs_le20": 0.89,
+      "fs_gt100": 0.05,
+      "deg3_le20": 0.57,
+      "chosen": false
+     },
+     {
+      "label": "UK Biobank",
+      "reference": true,
+      "fs_over_deg23": 1,
+      "po_le20": 0.7,
+      "po_gt100": 0.17,
+      "fs_le20": 0.86,
+      "fs_gt100": 0.07,
+      "deg3_le20": 0.65
+     }
+    ]
+   },
+   {
+    "name": "mpf_scale",
+    "params": [
+     "mpf_scale"
+    ],
+    "design": "two populations on the uniform map (20 km cells), design refitted, three verification cohorts each",
+    "rule": "the point nearer deg2 1.00x",
+    "points": [
+     {
+      "label": "0.25",
+      "mpf_scale": 0.25,
+      "deg2_ratio": 1.26
+     },
+     {
+      "label": "0.1",
+      "mpf_scale": 0.1,
+      "deg2_ratio": 1.08,
+      "chosen": true
+     }
+    ]
+   }
+  ]
+ },
+ "results": [
+  {
+   "name": "v4_equals_v3",
+   "description": "three cohorts of about 20,000 (seeds 101-103, 2,000 sites, current code) from simulation:ukb_like@3 and @4: identical members, pairs and every row of the family-structure table (only the founders' genotypes differ); KING classes; per 10,000 participants (replicate SD)",
+   "population": "new",
+   "cohorts": 3,
+   "cohort_size": 20000,
+   "population_seeds": [
+    101,
+    102,
+    103
+   ],
+   "classify": "king",
+   "rows": [
+    {
+     "quantity": "MZ",
+     "label": "pairs MZ",
+     "target": 3.67,
+     "achieved": 2.52,
+     "sd": 0.0
+    },
+    {
+     "quantity": "PO",
+     "label": "pairs PO",
+     "target": 128.14,
+     "achieved": 120.46,
+     "sd": 9.0
+    },
+    {
+     "quantity": "FS",
+     "label": "pairs FS",
+     "target": 463.76,
+     "achieved": 442.37,
+     "sd": 19.1
+    },
+    {
+     "quantity": "deg2",
+     "label": "pairs deg2",
+     "target": 227.23,
+     "achieved": 215.22,
+     "sd": 5.2
+    },
+    {
+     "quantity": "deg3",
+     "label": "pairs deg3",
+     "target": 1369.76,
+     "achieved": 1333.0,
+     "sd": 61.0
+    },
+    {
+     "quantity": "deg2+3",
+     "label": "pairs deg2+3",
+     "target": 1596.99,
+     "achieved": 1548.22,
+     "sd": 58.0
+    },
+    {
+     "quantity": "related_individuals_(deg_<=_3)",
+     "label": "related individuals (deg <= 3)",
+     "target": 3023.17,
+     "achieved": 3220.09,
+     "sd": 93.6
+    },
+    {
+     "quantity": "FS_groups",
+     "label": "FS groups",
+     "target": 412.21,
+     "achieved": 401.21,
+     "sd": 16.6
+    },
+    {
+     "quantity": "FS_groups_of_2",
+     "label": "FS groups of 2",
+     "target": 389.82,
+     "achieved": 383.06,
+     "sd": 16.2
+    },
+    {
+     "quantity": "FS_groups_of_3",
+     "label": "FS groups of 3",
+     "target": 20.83,
+     "achieved": 16.63,
+     "sd": 1.1
+    },
+    {
+     "quantity": "FS_groups_of_4",
+     "label": "FS groups of 4",
+     "target": 1.31,
+     "achieved": 1.34,
+     "sd": 0.6
+    },
+    {
+     "quantity": "FS_groups_of_5",
+     "label": "FS groups of 5",
+     "target": 0.21,
+     "achieved": 0.17,
+     "sd": 0.3
+    },
+    {
+     "quantity": "FS_groups_of_6",
+     "label": "FS groups of 6",
+     "target": 0.04,
+     "achieved": 0.0,
+     "sd": 0.0
+    },
+    {
+     "quantity": "families,_0_parents",
+     "label": "families, 0 parents",
+     "target": 407.84,
+     "achieved": 397.68,
+     "sd": 17.5
+    },
+    {
+     "quantity": "families,_1_parents",
+     "label": "families, 1 parents",
+     "target": 80.67,
+     "achieved": 80.81,
+     "sd": 3.9
+    },
+    {
+     "quantity": "families,_2_parents",
+     "label": "families, 2 parents",
+     "target": 21.0,
+     "achieved": 17.64,
+     "sd": 2.1
+    }
+   ]
+  },
+  {
+   "name": "fitted",
+   "description": "three verification cohorts of about 21,800 on the fitted population (sampling seeds 5000-5002, not used in the fit); KING classes",
+   "population": "fitted",
+   "cohorts": 3,
+   "sampling_seeds": [
+    5000,
+    5001,
+    5002
+   ],
+   "classify": "king",
+   "rows": [
+    {
+     "quantity": "PO",
+     "label": "PO pairs",
+     "target": 128.1422955700784,
+     "achieved": 124.408,
+     "sd": 5.65906
+    },
+    {
+     "quantity": "FS",
+     "label": "FS pairs",
+     "target": 463.7647874240508,
+     "achieved": 462.688,
+     "sd": 9.42547
+    },
+    {
+     "quantity": "deg2",
+     "label": "deg2 pairs",
+     "target": 227.22752075724736,
+     "achieved": 223.862,
+     "sd": 4.16965
+    },
+    {
+     "quantity": "deg3",
+     "label": "deg3 pairs",
+     "target": 1369.7630116002715,
+     "achieved": 1368.93,
+     "sd": 33.1204
+    },
+    {
+     "quantity": "deg2+3",
+     "label": "deg2 + deg3",
+     "target": 1596.990532357519,
+     "achieved": 1592.79,
+     "sd": 29.9303
+    },
+    {
+     "quantity": "MZ",
+     "label": "MZ pairs",
+     "target": 3.6705826383491815,
+     "achieved": 3.84524,
+     "sd": 1.66863
+    },
+    {
+     "quantity": "two_parent_ratio",
+     "label": "two-parent ratio",
+     "target": 0.25728155339805825,
+     "achieved": 0.229381,
+     "sd": 0.0479743
+    },
+    {
+     "quantity": "fs_groups",
+     "label": "FS groups",
+     "target": 412.21258210109073,
+     "achieved": 422.642,
+     "sd": 6.09075
+    },
+    {
+     "quantity": "fs_groups_3plus",
+     "label": "fs_groups_3plus",
+     "target": 22.3926046987559,
+     "achieved": 18.7212,
+     "sd": 3.97015
+    },
+    {
+     "quantity": "fs_groups_5plus",
+     "label": "fs_groups_5plus",
+     "target": 0.2460725791072077,
+     "achieved": 0.0,
+     "sd": 0.0
+    },
+    {
+     "quantity": "related",
+     "label": "related individuals (deg <= 3)",
+     "target": 3023.1656827181178,
+     "achieved": 3284.93,
+     "sd": 60.3129
+    },
+    {
+     "quantity": "rdr_offspring",
+     "label": "RDR offspring",
+     "target": 945.9645122328832,
+     "achieved": 963.294,
+     "sd": 15.8164
+    },
+    {
+     "quantity": "same_center_MZ",
+     "label": "same_center_MZ",
+     "target": 0.788,
+     "achieved": 0.561111,
+     "sd": 0.0535758
+    },
+    {
+     "quantity": "same_center_PO",
+     "label": "same_center_PO",
+     "target": 0.836,
+     "achieved": 0.830617,
+     "sd": 0.00865497
+    },
+    {
+     "quantity": "same_center_FS",
+     "label": "same_center_FS",
+     "target": 0.69,
+     "achieved": 0.694981,
+     "sd": 0.0157664
+    },
+    {
+     "quantity": "same_center_deg2",
+     "label": "same_center_deg2",
+     "target": 0.636,
+     "achieved": 0.628561,
+     "sd": 0.00273618
+    },
+    {
+     "quantity": "same_center_deg3",
+     "label": "same_center_deg3",
+     "target": 0.497,
+     "achieved": 0.496769,
+     "sd": 0.00751747
+    },
+    {
+     "quantity": "same_center_related",
+     "label": "same_center_related",
+     "target": 0.572,
+     "achieved": 0.571415,
+     "sd": 0.00701936
+    },
+    {
+     "quantity": "same_center_random",
+     "label": "same_center_random",
+     "target": 0.059,
+     "achieved": 0.0576367,
+     "sd": 0.000367057
+    },
+    {
+     "quantity": "related_per_pair",
+     "label": "related individuals per related pair",
+     "target": 1.37880658436214,
+     "achieved": 1.50427,
+     "sd": 0.0105252
+    },
+    {
+     "quantity": "relatives_0",
+     "label": "relatives_0",
+     "target": 0.6977,
+     "achieved": 0.671507,
+     "sd": 0.00603129
+    },
+    {
+     "quantity": "relatives_1",
+     "label": "relatives_1",
+     "target": 0.2177,
+     "achieved": 0.243942,
+     "sd": 0.00566911
+    },
+    {
+     "quantity": "relatives_2+",
+     "label": "relatives_2+",
+     "target": 0.0846,
+     "achieved": 0.0845514,
+     "sd": 0.00221702
+    },
+    {
+     "quantity": "center_share_Stockport",
+     "label": "center_share_Stockport",
+     "target": 0.007542749218530539,
+     "achieved": 0.00735489,
+     "sd": 0.000728217
+    },
+    {
+     "quantity": "center_share_Manchester",
+     "label": "center_share_Manchester",
+     "target": 0.02774639946288294,
+     "achieved": 0.0282064,
+     "sd": 0.000883008
+    },
+    {
+     "quantity": "center_share_Oxford",
+     "label": "center_share_Oxford",
+     "target": 0.027975510968464297,
+     "achieved": 0.0271431,
+     "sd": 0.00124739
+    },
+    {
+     "quantity": "center_share_Cardiff",
+     "label": "center_share_Cardiff",
+     "target": 0.03561189706318895,
+     "achieved": 0.0345468,
+     "sd": 0.000712989
+    },
+    {
+     "quantity": "center_share_Glasgow",
+     "label": "center_share_Glasgow",
+     "target": 0.03711606390417959,
+     "achieved": 0.0379826,
+     "sd": 0.00205854
+    },
+    {
+     "quantity": "center_share_Edinburgh",
+     "label": "center_share_Edinburgh",
+     "target": 0.034235235755739245,
+     "achieved": 0.0349204,
+     "sd": 0.00143074
+    },
+    {
+     "quantity": "center_share_Stoke",
+     "label": "center_share_Stoke",
+     "target": 0.038668045320248076,
+     "achieved": 0.0393673,
+     "sd": 0.00183947
+    },
+    {
+     "quantity": "center_share_Reading",
+     "label": "center_share_Reading",
+     "target": 0.05848917896397769,
+     "achieved": 0.0584322,
+     "sd": 0.00219631
+    },
+    {
+     "quantity": "center_share_Bury",
+     "label": "center_share_Bury",
+     "target": 0.05634549218132084,
+     "achieved": 0.0560532,
+     "sd": 0.000299665
+    },
+    {
+     "quantity": "center_share_Newcastle",
+     "label": "center_share_Newcastle",
+     "target": 0.07365038381157869,
+     "achieved": 0.074452,
+     "sd": 0.00262704
+    },
+    {
+     "quantity": "center_share_Leeds",
+     "label": "center_share_Leeds",
+     "target": 0.08795491085570159,
+     "achieved": 0.0867394,
+     "sd": 0.00140419
+    },
+    {
+     "quantity": "center_share_Bristol",
+     "label": "center_share_Bristol",
+     "target": 0.08557215119765549,
+     "achieved": 0.0865029,
+     "sd": 0.00156369
+    },
+    {
+     "quantity": "center_share_Barts",
+     "label": "center_share_Barts",
+     "target": 0.02501100731363771,
+     "achieved": 0.0267347,
+     "sd": 0.00111837
+    },
+    {
+     "quantity": "center_share_Nottingham",
+     "label": "center_share_Nottingham",
+     "target": 0.06741855085976582,
+     "achieved": 0.0662289,
+     "sd": 0.00165513
+    },
+    {
+     "quantity": "center_share_Sheffield",
+     "label": "center_share_Sheffield",
+     "target": 0.06048942202140101,
+     "achieved": 0.0600674,
+     "sd": 0.00152091
+    },
+    {
+     "quantity": "center_share_Liverpool",
+     "label": "center_share_Liverpool",
+     "target": 0.06530076363860947,
+     "achieved": 0.0653433,
+     "sd": 0.00168217
+    },
+    {
+     "quantity": "center_share_Middlesbrough",
+     "label": "center_share_Middlesbrough",
+     "target": 0.04237566716274288,
+     "achieved": 0.0417713,
+     "sd": 0.00336838
+    },
+    {
+     "quantity": "center_share_Hounslow",
+     "label": "center_share_Hounslow",
+     "target": 0.057455188777919226,
+     "achieved": 0.0578156,
+     "sd": 0.000453379
+    },
+    {
+     "quantity": "center_share_Croydon",
+     "label": "center_share_Croydon",
+     "target": 0.05446080101366899,
+     "achieved": 0.0534753,
+     "sd": 0.00115687
+    },
+    {
+     "quantity": "center_share_Birmingham",
+     "label": "center_share_Birmingham",
+     "target": 0.05074521007532788,
+     "achieved": 0.0509859,
+     "sd": 0.000308515
+    },
+    {
+     "quantity": "center_share_Swansea",
+     "label": "center_share_Swansea",
+     "target": 0.00454238463239557,
+     "achieved": 0.00451523,
+     "sd": 0.000578461
+    },
+    {
+     "quantity": "center_share_Wrexham",
+     "label": "center_share_Wrexham",
+     "target": 0.001292985801063476,
+     "achieved": 0.0013611,
+     "sd": 0.000254
+    },
+    {
+     "quantity": "birth_dist_PO_le20",
+     "label": "birth_dist_PO_le20",
+     "target": 0.6990000000000001,
+     "achieved": 0.742254,
+     "sd": 0.0176893
+    },
+    {
+     "quantity": "birth_dist_PO_le50",
+     "label": "birth_dist_PO_le50",
+     "target": 0.075,
+     "achieved": 0.0769691,
+     "sd": 0.019584
+    },
+    {
+     "quantity": "birth_dist_PO_le100",
+     "label": "birth_dist_PO_le100",
+     "target": 0.06,
+     "achieved": 0.044351,
+     "sd": 0.0039795
+    },
+    {
+     "quantity": "birth_dist_PO_gt100",
+     "label": "birth_dist_PO_gt100",
+     "target": 0.166,
+     "achieved": 0.136426,
+     "sd": 0.00748138
+    },
+    {
+     "quantity": "birth_dist_FS_le20",
+     "label": "birth_dist_FS_le20",
+     "target": 0.863,
+     "achieved": 0.881726,
+     "sd": 0.0138129
+    },
+    {
+     "quantity": "birth_dist_FS_le50",
+     "label": "birth_dist_FS_le50",
+     "target": 0.042,
+     "achieved": 0.0397987,
+     "sd": 0.00727053
+    },
+    {
+     "quantity": "birth_dist_FS_le100",
+     "label": "birth_dist_FS_le100",
+     "target": 0.027999999999999997,
+     "achieved": 0.0207893,
+     "sd": 0.00415811
+    },
+    {
+     "quantity": "birth_dist_FS_gt100",
+     "label": "birth_dist_FS_gt100",
+     "target": 0.067,
+     "achieved": 0.0576858,
+     "sd": 0.0149835
+    },
+    {
+     "quantity": "birth_dist_deg2_le20",
+     "label": "birth_dist_deg2_le20",
+     "target": 0.7509999999999999,
+     "achieved": 0.725926,
+     "sd": 0.0189523
+    },
+    {
+     "quantity": "birth_dist_deg2_le50",
+     "label": "birth_dist_deg2_le50",
+     "target": 0.068,
+     "achieved": 0.104576,
+     "sd": 0.00792947
+    },
+    {
+     "quantity": "birth_dist_deg2_le100",
+     "label": "birth_dist_deg2_le100",
+     "target": 0.05,
+     "achieved": 0.0389055,
+     "sd": 0.0110109
+    },
+    {
+     "quantity": "birth_dist_deg2_gt100",
+     "label": "birth_dist_deg2_gt100",
+     "target": 0.131,
+     "achieved": 0.130593,
+     "sd": 0.0161983
+    },
+    {
+     "quantity": "birth_dist_deg3_le20",
+     "label": "birth_dist_deg3_le20",
+     "target": 0.649,
+     "achieved": 0.560612,
+     "sd": 0.00805585
+    },
+    {
+     "quantity": "birth_dist_deg3_le50",
+     "label": "birth_dist_deg3_le50",
+     "target": 0.07400000000000001,
+     "achieved": 0.155615,
+     "sd": 0.00313789
+    },
+    {
+     "quantity": "birth_dist_deg3_le100",
+     "label": "birth_dist_deg3_le100",
+     "target": 0.062,
+     "achieved": 0.0672534,
+     "sd": 0.00383655
+    },
+    {
+     "quantity": "birth_dist_deg3_gt100",
+     "label": "birth_dist_deg3_gt100",
+     "target": 0.21600000000000003,
+     "achieved": 0.216519,
+     "sd": 0.0149454
+    },
+    {
+     "quantity": "birth_dist_random_le20",
+     "label": "birth_dist_random_le20",
+     "target": 0.039299999999999995,
+     "achieved": 0.0125206,
+     "sd": 9.11309e-05
+    },
+    {
+     "quantity": "birth_dist_random_le50",
+     "label": "birth_dist_random_le50",
+     "target": 0.0588,
+     "achieved": 0.0975515,
+     "sd": 0.000593086
+    },
+    {
+     "quantity": "birth_dist_random_le100",
+     "label": "birth_dist_random_le100",
+     "target": 0.12359999999999999,
+     "achieved": 0.107439,
+     "sd": 0.00107108
+    },
+    {
+     "quantity": "birth_dist_random_gt100",
+     "label": "birth_dist_random_gt100",
+     "target": 0.7781999999999999,
+     "achieved": 0.782489,
+     "sd": 0.000507249
+    },
+    {
+     "quantity": "fs_born_over_20km",
+     "label": "FS born over 20 km apart",
+     "target": 0.137,
+     "achieved": 0.118274,
+     "sd": 0.0138129
+    },
+    {
+     "quantity": "fs_born_over_100km",
+     "label": "FS born over 100 km apart",
+     "target": 0.067,
+     "achieved": 0.0576858,
+     "sd": 0.0149835
+    },
+    {
+     "quantity": "female_share",
+     "label": "women",
+     "target": 0.544,
+     "achieved": 0.528201,
+     "sd": 0.00285739
+    },
+    {
+     "quantity": "cohort_yield",
+     "label": "yield",
+     "achieved": 0.0272154,
+     "sd": 0.000503986
+    },
+    {
+     "quantity": "participants_per_center",
+     "label": "participants per center",
+     "text": "within 7%",
+     "note": "every center's share of participants within 7% of UK Biobank's"
+    }
+   ]
+  },
+  {
+   "name": "new_3x20k",
+   "description": "three cohorts of 20,000 on new populations (seeds 101-103, 2,000 sites), none used in the fit; KING classes; per 10,000 participants (replicate SD)",
+   "population": "new",
+   "cohorts": 3,
+   "cohort_size": 20000,
+   "population_seeds": [
+    101,
+    102,
+    103
+   ],
+   "classify": "king",
+   "rows": [
+    {
+     "quantity": "MZ",
+     "label": "MZ pairs",
+     "target": 3.6705826383491815,
+     "achieved": 2.6558,
+     "sd": 0.291914
+    },
+    {
+     "quantity": "PO",
+     "label": "PO pairs",
+     "target": 128.1422955700784,
+     "achieved": 126.476,
+     "sd": 3.50402
+    },
+    {
+     "quantity": "FS",
+     "label": "FS pairs",
+     "target": 463.7647874240508,
+     "achieved": 462.144,
+     "sd": 18.1888
+    },
+    {
+     "quantity": "deg2",
+     "label": "deg2 pairs",
+     "target": 227.22752075724736,
+     "achieved": 231.39,
+     "sd": 23.4842
+    },
+    {
+     "quantity": "deg3",
+     "label": "deg3 pairs",
+     "target": 1369.7630116002715,
+     "achieved": 1370.19,
+     "sd": 32.4678
+    },
+    {
+     "quantity": "deg2+3",
+     "label": "deg2 + deg3",
+     "target": 1596.990532357519,
+     "achieved": 1601.58,
+     "sd": 34.7132
+    },
+    {
+     "quantity": "related",
+     "label": "related individuals (deg <= 3)",
+     "target": 3023.1656827181178,
+     "achieved": 3287.69,
+     "sd": 59.6359
+    },
+    {
+     "quantity": "fs_groups",
+     "label": "FS groups",
+     "target": 412.21258210109073,
+     "achieved": 419.206,
+     "sd": 12.4599
+    },
+    {
+     "quantity": "fs_groups_2",
+     "label": "FS groups of 2",
+     "target": 389.81997740233487,
+     "achieved": 400.8,
+     "sd": 11.6146
+    },
+    {
+     "quantity": "fs_groups_3",
+     "label": "FS groups of 3",
+     "target": 20.83414503107692,
+     "achieved": 16.7504,
+     "sd": 2.20949
+    },
+    {
+     "quantity": "fs_groups_4",
+     "label": "FS groups of 4",
+     "target": 1.3123870885717743,
+     "achieved": 1.32388,
+     "sd": 0.751188
+    },
+    {
+     "quantity": "fs_groups_5",
+     "label": "FS groups of 5",
+     "target": 0.20506048258933973,
+     "achieved": 0.331688,
+     "sd": 0.287279
+    },
+    {
+     "quantity": "fs_groups_6",
+     "label": "FS groups of 6",
+     "target": 0.04101209651786795,
+     "achieved": 0.0,
+     "sd": 0.0
+    },
+    {
+     "quantity": "families_0",
+     "label": "families, 0 parents",
+     "target": 407.8447938219378,
+     "achieved": 415.718,
+     "sd": 11.6877
+    },
+    {
+     "quantity": "families_0_offspring",
+     "label": "offspring in families with 0 parents",
+     "target": 839.7431822516052,
+     "achieved": 851.332,
+     "sd": 25.4476
+    },
+    {
+     "quantity": "families_1",
+     "label": "families, 1 parents",
+     "target": 80.67079385064625,
+     "achieved": 80.8278,
+     "sd": 1.98487
+    },
+    {
+     "quantity": "families_1_offspring",
+     "label": "offspring in families with 1 parents",
+     "target": 84.48491882680797,
+     "achieved": 83.1521,
+     "sd": 2.74794
+    },
+    {
+     "quantity": "families_2",
+     "label": "families, 2 parents",
+     "target": 20.99819341714839,
+     "achieved": 19.7521,
+     "sd": 0.441261
+    },
+    {
+     "quantity": "families_2_offspring",
+     "label": "offspring in families with 2 parents",
+     "target": 21.736411154470012,
+     "achieved": 21.413,
+     "sd": 0.670998
+    },
+    {
+     "quantity": "two_parent_ratio",
+     "label": "two-parent ratio",
+     "target": 0.2602948652770717,
+     "achieved": 0.244465,
+     "sd": 0.00788049,
+     "note": "families with two genotyped parents per family with one (UK Biobank 1,024 / 3,934)"
+    },
+    {
+     "quantity": "rdr_offspring",
+     "label": "RDR offspring",
+     "target": 945.9645122328832,
+     "achieved": 955.897,
+     "sd": 27.3443
+    },
+    {
+     "quantity": "family_members",
+     "label": "offspring + parents",
+     "target": 1058.0300659679574,
+     "achieved": 1065.1,
+     "sd": 28.9086
+    },
+    {
+     "quantity": "same_center_MZ",
+     "label": "same_center_MZ",
+     "target": 0.788,
+     "achieved": 0.744444,
+     "sd": 0.126198
+    },
+    {
+     "quantity": "same_center_PO",
+     "label": "same_center_PO",
+     "target": 0.836,
+     "achieved": 0.840232,
+     "sd": 0.039037
+    },
+    {
+     "quantity": "same_center_FS",
+     "label": "same_center_FS",
+     "target": 0.69,
+     "achieved": 0.674465,
+     "sd": 0.00708548
+    },
+    {
+     "quantity": "same_center_deg2",
+     "label": "same_center_deg2",
+     "target": 0.636,
+     "achieved": 0.609386,
+     "sd": 0.02248
+    },
+    {
+     "quantity": "same_center_deg3",
+     "label": "same_center_deg3",
+     "target": 0.497,
+     "achieved": 0.502451,
+     "sd": 0.0116945
+    },
+    {
+     "quantity": "same_center_related",
+     "label": "same_center_related",
+     "target": 0.572,
+     "achieved": 0.569782,
+     "sd": 0.00831095
+    },
+    {
+     "quantity": "same_center_random",
+     "label": "same_center_random",
+     "target": 0.059,
+     "achieved": 0.0578399,
+     "sd": 0.000110941
+    },
+    {
+     "quantity": "related_per_pair",
+     "label": "related individuals per related pair",
+     "target": 1.37880658436214,
+     "achieved": 1.49942,
+     "sd": 0.00913975
+    },
+    {
+     "quantity": "relatives_0",
+     "label": "relatives_0",
+     "target": 0.6977,
+     "achieved": 0.671231,
+     "sd": 0.00596359
+    },
+    {
+     "quantity": "relatives_1",
+     "label": "relatives_1",
+     "target": 0.2177,
+     "achieved": 0.242992,
+     "sd": 0.00288036
+    },
+    {
+     "quantity": "relatives_2+",
+     "label": "relatives_2+",
+     "target": 0.0846,
+     "achieved": 0.0857774,
+     "sd": 0.0031985
+    },
+    {
+     "quantity": "center_share_Stockport",
+     "label": "center_share_Stockport",
+     "target": 0.007542749218530539,
+     "achieved": 0.00751677,
+     "sd": 0.000443801
+    },
+    {
+     "quantity": "center_share_Manchester",
+     "label": "center_share_Manchester",
+     "target": 0.02774639946288294,
+     "achieved": 0.0274677,
+     "sd": 0.000399591
+    },
+    {
+     "quantity": "center_share_Oxford",
+     "label": "center_share_Oxford",
+     "target": 0.027975510968464297,
+     "achieved": 0.0281799,
+     "sd": 0.000483871
+    },
+    {
+     "quantity": "center_share_Cardiff",
+     "label": "center_share_Cardiff",
+     "target": 0.03561189706318895,
+     "achieved": 0.03633,
+     "sd": 0.000962232
+    },
+    {
+     "quantity": "center_share_Glasgow",
+     "label": "center_share_Glasgow",
+     "target": 0.03711606390417959,
+     "achieved": 0.0350727,
+     "sd": 0.000830963
+    },
+    {
+     "quantity": "center_share_Edinburgh",
+     "label": "center_share_Edinburgh",
+     "target": 0.034235235755739245,
+     "achieved": 0.0327165,
+     "sd": 0.000919431
+    },
+    {
+     "quantity": "center_share_Stoke",
+     "label": "center_share_Stoke",
+     "target": 0.038668045320248076,
+     "achieved": 0.0387867,
+     "sd": 0.00091607
+    },
+    {
+     "quantity": "center_share_Reading",
+     "label": "center_share_Reading",
+     "target": 0.05848917896397769,
+     "achieved": 0.0579863,
+     "sd": 0.000992348
+    },
+    {
+     "quantity": "center_share_Bury",
+     "label": "center_share_Bury",
+     "target": 0.05634549218132084,
+     "achieved": 0.0575198,
+     "sd": 0.00374757
+    },
+    {
+     "quantity": "center_share_Newcastle",
+     "label": "center_share_Newcastle",
+     "target": 0.07365038381157869,
+     "achieved": 0.0773265,
+     "sd": 0.00443928
+    },
+    {
+     "quantity": "center_share_Leeds",
+     "label": "center_share_Leeds",
+     "target": 0.08795491085570159,
+     "achieved": 0.0876493,
+     "sd": 0.00136969
+    },
+    {
+     "quantity": "center_share_Bristol",
+     "label": "center_share_Bristol",
+     "target": 0.08557215119765549,
+     "achieved": 0.084075,
+     "sd": 0.00245994
+    },
+    {
+     "quantity": "center_share_Barts",
+     "label": "center_share_Barts",
+     "target": 0.02501100731363771,
+     "achieved": 0.0257368,
+     "sd": 0.00141426
+    },
+    {
+     "quantity": "center_share_Nottingham",
+     "label": "center_share_Nottingham",
+     "target": 0.06741855085976582,
+     "achieved": 0.0667344,
+     "sd": 0.00307525
+    },
+    {
+     "quantity": "center_share_Sheffield",
+     "label": "center_share_Sheffield",
+     "target": 0.06048942202140101,
+     "achieved": 0.0598004,
+     "sd": 0.00122243
+    },
+    {
+     "quantity": "center_share_Liverpool",
+     "label": "center_share_Liverpool",
+     "target": 0.06530076363860947,
+     "achieved": 0.0665919,
+     "sd": 0.00138802
+    },
+    {
+     "quantity": "center_share_Middlesbrough",
+     "label": "center_share_Middlesbrough",
+     "target": 0.04237566716274288,
+     "achieved": 0.0420902,
+     "sd": 0.00116986
+    },
+    {
+     "quantity": "center_share_Hounslow",
+     "label": "center_share_Hounslow",
+     "target": 0.057455188777919226,
+     "achieved": 0.0574333,
+     "sd": 0.00133526
+    },
+    {
+     "quantity": "center_share_Croydon",
+     "label": "center_share_Croydon",
+     "target": 0.05446080101366899,
+     "achieved": 0.0546371,
+     "sd": 0.000414609
+    },
+    {
+     "quantity": "center_share_Birmingham",
+     "label": "center_share_Birmingham",
+     "target": 0.05074521007532788,
+     "achieved": 0.0500271,
+     "sd": 0.00173144
+    },
+    {
+     "quantity": "center_share_Swansea",
+     "label": "center_share_Swansea",
+     "target": 0.00454238463239557,
+     "achieved": 0.0048305,
+     "sd": 0.000531098
+    },
+    {
+     "quantity": "center_share_Wrexham",
+     "label": "center_share_Wrexham",
+     "target": 0.001292985801063476,
+     "achieved": 0.0014911,
+     "sd": 0.000503729
+    },
+    {
+     "quantity": "birth_dist_PO_le20",
+     "label": "birth_dist_PO_le20",
+     "target": 0.6990000000000001,
+     "achieved": 0.782164,
+     "sd": 0.00135013
+    },
+    {
+     "quantity": "birth_dist_PO_le50",
+     "label": "birth_dist_PO_le50",
+     "target": 0.075,
+     "achieved": 0.0563889,
+     "sd": 0.00350463
+    },
+    {
+     "quantity": "birth_dist_PO_le100",
+     "label": "birth_dist_PO_le100",
+     "target": 0.06,
+     "achieved": 0.0462292,
+     "sd": 0.0198016
+    },
+    {
+     "quantity": "birth_dist_PO_gt100",
+     "label": "birth_dist_PO_gt100",
+     "target": 0.166,
+     "achieved": 0.115218,
+     "sd": 0.0171811
+    },
+    {
+     "quantity": "birth_dist_FS_le20",
+     "label": "birth_dist_FS_le20",
+     "target": 0.863,
+     "achieved": 0.876976,
+     "sd": 0.010241
+    },
+    {
+     "quantity": "birth_dist_FS_le50",
+     "label": "birth_dist_FS_le50",
+     "target": 0.042,
+     "achieved": 0.0471874,
+     "sd": 0.00667489
+    },
+    {
+     "quantity": "birth_dist_FS_le100",
+     "label": "birth_dist_FS_le100",
+     "target": 0.027999999999999997,
+     "achieved": 0.0164064,
+     "sd": 0.00367994
+    },
+    {
+     "quantity": "birth_dist_FS_gt100",
+     "label": "birth_dist_FS_gt100",
+     "target": 0.067,
+     "achieved": 0.0594302,
+     "sd": 0.00773304
+    },
+    {
+     "quantity": "birth_dist_deg2_le20",
+     "label": "birth_dist_deg2_le20",
+     "target": 0.7509999999999999,
+     "achieved": 0.708035,
+     "sd": 0.0110032
+    },
+    {
+     "quantity": "birth_dist_deg2_le50",
+     "label": "birth_dist_deg2_le50",
+     "target": 0.068,
+     "achieved": 0.117437,
+     "sd": 0.0181822
+    },
+    {
+     "quantity": "birth_dist_deg2_le100",
+     "label": "birth_dist_deg2_le100",
+     "target": 0.05,
+     "achieved": 0.0461287,
+     "sd": 0.0127442
+    },
+    {
+     "quantity": "birth_dist_deg2_gt100",
+     "label": "birth_dist_deg2_gt100",
+     "target": 0.131,
+     "achieved": 0.1284,
+     "sd": 0.0135924
+    },
+    {
+     "quantity": "birth_dist_deg3_le20",
+     "label": "birth_dist_deg3_le20",
+     "target": 0.649,
+     "achieved": 0.564301,
+     "sd": 0.00721441
+    },
+    {
+     "quantity": "birth_dist_deg3_le50",
+     "label": "birth_dist_deg3_le50",
+     "target": 0.07400000000000001,
+     "achieved": 0.153285,
+     "sd": 0.00426946
+    },
+    {
+     "quantity": "birth_dist_deg3_le100",
+     "label": "birth_dist_deg3_le100",
+     "target": 0.062,
+     "achieved": 0.0660587,
+     "sd": 0.00262283
+    },
+    {
+     "quantity": "birth_dist_deg3_gt100",
+     "label": "birth_dist_deg3_gt100",
+     "target": 0.21600000000000003,
+     "achieved": 0.216355,
+     "sd": 0.00997146
+    },
+    {
+     "quantity": "birth_dist_random_le20",
+     "label": "birth_dist_random_le20",
+     "target": 0.039299999999999995,
+     "achieved": 0.0126775,
+     "sd": 0.000170211
+    },
+    {
+     "quantity": "birth_dist_random_le50",
+     "label": "birth_dist_random_le50",
+     "target": 0.0588,
+     "achieved": 0.0981147,
+     "sd": 0.00137807
+    },
+    {
+     "quantity": "birth_dist_random_le100",
+     "label": "birth_dist_random_le100",
+     "target": 0.12359999999999999,
+     "achieved": 0.109294,
+     "sd": 0.00123953
+    },
+    {
+     "quantity": "birth_dist_random_gt100",
+     "label": "birth_dist_random_gt100",
+     "target": 0.7781999999999999,
+     "achieved": 0.779914,
+     "sd": 0.00172837
+    },
+    {
+     "quantity": "fs_born_over_20km",
+     "label": "FS born over 20 km apart",
+     "target": 0.137,
+     "achieved": 0.123024,
+     "sd": 0.010241
+    },
+    {
+     "quantity": "fs_born_over_100km",
+     "label": "FS born over 100 km apart",
+     "target": 0.067,
+     "achieved": 0.0594302,
+     "sd": 0.00773304
+    },
+    {
+     "quantity": "closest_630",
+     "label": "closest relative >= 630 cM",
+     "target": 30.2,
+     "achieved": 32.799,
+     "sd": 0.584,
+     "unit": "%"
+    },
+    {
+     "quantity": "closest_226",
+     "label": "closest relative >= 226.5 cM",
+     "target": 23.4,
+     "achieved": 60.4635,
+     "sd": 0.421916,
+     "unit": "%"
+    },
+    {
+     "quantity": "closest_57",
+     "label": "closest relative >= 56.6 cM",
+     "target": 64.6,
+     "achieved": 97.2761,
+     "sd": 0.0859036,
+     "unit": "%"
+    },
+    {
+     "quantity": "twin_share",
+     "label": "participants who are twins",
+     "target": 0.02272091977491766,
+     "achieved": 0.023364,
+     "sd": 0.000713422
+    },
+    {
+     "quantity": "female_share",
+     "label": "women",
+     "target": 0.544,
+     "achieved": 0.527166,
+     "sd": 0.000344774
+    },
+    {
+     "quantity": "full_sibs_population",
+     "label": "full siblings per person born 1937-1970",
+     "target": 2.23434,
+     "achieved": 2.36297,
+     "note": "UK Biobank: reported by participants"
+    },
+    {
+     "quantity": "participants_per_center",
+     "label": "participants per center",
+     "text": "within 6% but Wrexham (1.15x)"
+    }
+   ]
+  },
+  {
+   "name": "uniform_new",
+   "fit": "superseded: the uniform-map fit of 2026-12-09",
+   "description": "the earlier fit on a uniformly populated rectangle (fraction 0.04703, later move 0.149, yield 0.0189), three cohorts of 20,000 on new populations (seeds 101-103); kept for comparison",
+   "population": "new",
+   "cohorts": 3,
+   "cohort_size": 20000,
+   "population_seeds": [
+    101,
+    102,
+    103
+   ],
+   "classify": "king",
+   "rows": [
+    {
+     "quantity": "MZ",
+     "label": "MZ pairs",
+     "target": 3.67,
+     "achieved": 2.8,
+     "sd": 1.3
+    },
+    {
+     "quantity": "PO",
+     "label": "PO pairs",
+     "target": 128.1,
+     "achieved": 128.8,
+     "sd": 10.6
+    },
+    {
+     "quantity": "FS",
+     "label": "FS pairs",
+     "target": 463.8,
+     "achieved": 511.9,
+     "sd": 14.7
+    },
+    {
+     "quantity": "deg2",
+     "label": "deg2 pairs",
+     "target": 227.2,
+     "achieved": 245.2,
+     "sd": 8.7
+    },
+    {
+     "quantity": "deg3",
+     "label": "deg3 pairs",
+     "target": 1369.8,
+     "achieved": 1383.9,
+     "sd": 34.6
+    },
+    {
+     "quantity": "related",
+     "label": "related individuals (deg <= 3)",
+     "target": 3023,
+     "achieved": 3267,
+     "sd": 37
+    },
+    {
+     "quantity": "fs_groups",
+     "label": "FS groups",
+     "target": 412.2,
+     "achieved": 453.7
+    },
+    {
+     "quantity": "fs_groups_3",
+     "label": "FS groups of 3",
+     "target": 20.8,
+     "achieved": 25.4
+    },
+    {
+     "quantity": "fs_groups_4",
+     "label": "FS groups of 4",
+     "target": 1.31,
+     "achieved": 1.32
+    },
+    {
+     "quantity": "families_0",
+     "label": "families, 0 parents",
+     "target": 407.8,
+     "achieved": 448.9
+    },
+    {
+     "quantity": "families_1",
+     "label": "families, 1 parents",
+     "target": 80.7,
+     "achieved": 83.3
+    },
+    {
+     "quantity": "families_2",
+     "label": "families, 2 parents",
+     "target": 21.0,
+     "achieved": 19.3
+    },
+    {
+     "quantity": "two_parent_ratio",
+     "label": "two-parent ratio",
+     "ratio": 0.89
+    },
+    {
+     "quantity": "rdr_offspring",
+     "label": "RDR offspring",
+     "target": 946.0,
+     "achieved": 1033.7,
+     "sd": 17.8
+    },
+    {
+     "quantity": "closest_630",
+     "label": "closest relative >= 630 cM",
+     "target": 30.2,
+     "achieved": 32.6,
+     "unit": "%"
+    },
+    {
+     "quantity": "closest_226",
+     "label": "closest relative >= 226.5 cM",
+     "target": 23.4,
+     "achieved": 56.2,
+     "unit": "%"
+    },
+    {
+     "quantity": "closest_57",
+     "label": "closest relative >= 56.6 cM",
+     "target": 64.6,
+     "achieved": 93.8,
+     "unit": "%"
+    },
+    {
+     "quantity": "same_center_MZ",
+     "label": "same_center_MZ",
+     "target": 0.79,
+     "achieved": 0.64
+    },
+    {
+     "quantity": "same_center_PO",
+     "label": "same_center_PO",
+     "target": 0.84,
+     "achieved": 0.85
+    },
+    {
+     "quantity": "same_center_FS",
+     "label": "same_center_FS",
+     "target": 0.69,
+     "achieved": 0.68
+    },
+    {
+     "quantity": "same_center_deg2",
+     "label": "same_center_deg2",
+     "target": 0.64,
+     "achieved": 0.61
+    },
+    {
+     "quantity": "same_center_deg3",
+     "label": "same_center_deg3",
+     "target": 0.5,
+     "achieved": 0.53
+    },
+    {
+     "quantity": "fs_born_over_20km",
+     "label": "FS born over 20 km apart",
+     "target": 0.137,
+     "achieved": 0.15
+    },
+    {
+     "quantity": "fs_born_over_100km",
+     "label": "FS born over 100 km apart",
+     "target": 0.067,
+     "achieved": 0.08
+    },
+    {
+     "quantity": "relatives_0",
+     "label": "relatives_0",
+     "target": 0.7,
+     "achieved": 0.67
+    },
+    {
+     "quantity": "relatives_1",
+     "label": "relatives_1",
+     "target": 0.22,
+     "achieved": 0.23
+    },
+    {
+     "quantity": "relatives_2+",
+     "label": "relatives_2+",
+     "target": 0.08,
+     "achieved": 0.09
+    },
+    {
+     "quantity": "related_per_pair",
+     "label": "related individuals per related pair",
+     "target": 1.379,
+     "achieved": 1.44
+    },
+    {
+     "quantity": "twin_share",
+     "label": "participants who are twins",
+     "target": 2.27,
+     "achieved": 2.24,
+     "unit": "%",
+     "note": "UK Biobank: any multiple birth"
+    },
+    {
+     "quantity": "female_share",
+     "label": "women",
+     "target": 54.4,
+     "achieved": 53.4,
+     "unit": "%"
+    },
+    {
+     "quantity": "participants_per_center",
+     "label": "participants per center",
+     "text": "within 10% but Wrexham (1.9x)"
+    }
+   ]
+  }
+ ],
+ "cost": [
+  {
+   "step": "fit: population, two rounds, verification",
+   "wall": "1 h 8 min",
+   "peak_gb": 7.4,
+   "where": "one core, /usr/bin/time -v (job 62407404)"
+  },
+  {
+   "step": "new-population validation, three cohorts of 20,000",
+   "wall": "5.5 min",
+   "peak_gb": 11.1,
+   "where": "/usr/bin/time -v (job 62412929)"
+  },
+  {
+   "step": "verification, version 3 and version 4, three cohorts of 20,000 each",
+   "wall": "5.4 min each",
+   "peak_gb": 11.2,
+   "where": "2 cores, /usr/bin/time -v (jobs 62553633_3, _4)"
+  }
+ ],
+ "code": {
+  "commit": "b9125ba",
+  "behavior": {
+   "uk_1900_1970": 1,
+   "ukb_centers": 1
+  },
+  "note": "verification run on the worktree of task-20261210-232945"
+ },
+ "provenance": {
+  "entered_from": [
+   "fits/ukb_like/3.json (the fit: same parameters, transported to version 4)",
+   "verification jobs 62553633 (validation/ukb_family_structure.py --version 3 and 4, aggregates)"
+  ],
+  "task": "task-20261210-232945",
+  "decision": "D-0134"
+ },
+ "notes": [
+  "Version 4 is version 3 with founders: realistic (D-0134). The founders' genotypes do not enter the genealogy (pedigree, births, places and recruitment draw from their own streams), so version 3's fit holds unchanged; the results after v4_equals_v3 are version 3's, kept as its fit's evidence."
+ ]
+}

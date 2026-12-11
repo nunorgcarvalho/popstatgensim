@@ -6,25 +6,21 @@ import math
 
 import numpy as np
 
+from ..genome.founders import FounderHaplotypes, _as_index
 from ..genome.map import GenomeMap
 from .base import (
     FounderSpec,
     Founders,
-    _assemble,
     _block_width,
     _draw_block,
+    _finish_store,
     _freq_blocks,
     _FrequencyModel,
+    _new_store,
     _root,
 )
 
-__all__ = ["Copying", "expected_r2", "expected_ld_score"]
-
-#: Gaps with more expected switches than this are decided in the kernel from one uniform per
-#: haplotype (exact; ~5 ns per haplotype and gap), shorter ones as sparse Poisson events (~100 ns
-#: per event). The cut-off is near the break-even point, so the cost per allele stays bounded
-#: whatever the switch rate.
-_DENSE_GAP = 0.05
+__all__ = ["Copying", "CopyingHaplotypes", "expected_r2", "expected_ld_score"]
 
 
 class Copying(FounderSpec, kind="copying"):
@@ -86,8 +82,19 @@ class Copying(FounderSpec, kind="copying"):
     ``region_cm`` sets the scale of the variation; keep it several times the LD Score window
     (default 5 cM against a 1 cM window), or the window averages the variation away.
 
+    Drawing. The panels (``panel_size`` rows per leaf over every site) are drawn up front;
+    each founder haplotype is then copied from them by a counter-based switch stream of its own
+    (`CopyingHaplotypes`), so its alleles can be drawn alone, on demand (``generate(...,
+    lazy=True)``, and ``storage_options: {lazy_founders: true}`` on a mosaic population), and
+    the eager draw is the same as the lazy one. In a gap between sites only the last switch
+    matters, and its row is a fresh draw: each site has two uniforms, one deciding a switch
+    (probability ``1 - exp(-expected switches in the gap)``, certain at a chromosome's first
+    site) and one choosing the new row. That is the Poisson process exactly, at a bounded cost
+    per site whatever the switch rate.
+
     Random substreams: ``rng.spawn(5)`` gives the layout, frequency, panel, region-multiplier
-    and switch streams; the first two are the ones ``base.generate`` would use.
+    and switch streams; the first two are the ones ``base.generate`` would use. The switch
+    stream gives one 63-bit seed of the per-haplotype streams (`kernels.copy_key`).
     """
 
     base: FounderSpec
@@ -224,10 +231,21 @@ class Copying(FounderSpec, kind="copying"):
         return rho * mult[g], lam
 
     def generate(self, map: GenomeMap, rng: np.random.Generator, *,
-                 packed: bool | None = None) -> Founders:
-        """Draw the founders (see the class docstring); ``map`` must be linked."""
-        from . import kernels
+                 packed: bool | None = None, lazy: bool = False) -> Founders:
+        """Draw the founders (see the class docstring); ``map`` must be linked.
 
+        ``lazy=True`` returns founders whose haplotypes (`CopyingHaplotypes`) copy their panel
+        rows when read: the panels, switch intensities and layout are drawn now (memory of the
+        panels, ``panel_size`` rows per leaf, plus a cursor per haplotype), the alleles never
+        stored. Lazy and eager founders are the same for the same ``rng``.
+        """
+        hap, layout, root, rate = self._setup(map, rng)
+        if not lazy:
+            hap = hap.materialize(packed)
+        return layout.founders(hap, root, {"switch_rate": rate})
+
+    def _setup(self, map: GenomeMap, rng: np.random.Generator):
+        """The layout pass: (lazy haplotypes, layout, root frequency, switch rate)."""
         if map.unlinked:
             raise ValueError("Copying needs a linked map (LD along a genetic map)")
         base = self.base
@@ -236,65 +254,145 @@ class Copying(FounderSpec, kind="copying"):
         n_leaves, P = layout.n_leaves, self.panel_size
         k, m = 2 * layout.n, map.n_sites
         rate, lam = self.switch_process(map, r_regions)
-        dense = ~(lam <= _DENSE_GAP)                    # chromosome starts and long gaps
-        g = np.cumsum(np.where(dense, 0.0, lam))        # cumulative intensity of short gaps
-        p_dense = -np.expm1(-lam)                       # P(at least one switch); 1 at starts
+        # switch probability per gap as a 53-bit threshold (certain at chromosome starts)
+        p_switch = -np.expm1(-lam)                      # 1 where lam is inf
+        thr = np.minimum(np.floor(p_switch * 2.0**53), 2.0**53).astype(np.uint64)
+        # panels: P haplotypes per leaf, independent sites at the leaf's frequencies
+        rows = P * n_leaves
+        panel = np.empty((rows, m), dtype=np.uint8)
+        groups = [(leaf * P, (leaf + 1) * P, leaf) for leaf in range(n_leaves)]
+        roots: list[np.ndarray] = []
+        for a, p in _freq_blocks(base._leaf_freq(m, r_freq, roots), _block_width(rows)):
+            panel[:, a:a + p.shape[1]] = _draw_block(r_panel, p, rows, groups)
         row_leaf = np.repeat(layout.deme().astype(np.int64), 2)
         row_adm = np.full(k, -1, dtype=np.int64)
         row_leaf[row_leaf >= n_leaves] = -1
         adm = layout.hap_ancestry()
         if adm is None:
-            cumq, adm_r0 = np.ones((1, n_leaves)), 0
+            cumq = np.ones((1, n_leaves))
         else:
-            adm_r0 = adm[0]
             cumq = np.ascontiguousarray(np.cumsum(adm[1], axis=1))
-            row_adm[adm_r0:] = np.arange(k - adm_r0)
-        panel_groups = [(leaf * P, (leaf + 1) * P, leaf) for leaf in range(n_leaves)]
-        w = _block_width(max(k, P * n_leaves))
-        carry = np.full(k, -1, dtype=np.int32)
-
-        def sparse_events(a: int, b: int):
-            # Switches in short gaps: a Poisson process on the cumulative intensity g. Event keys
-            # are row * wb + column, so one integer sort orders them by row then column; the
-            # new panel row of each event is i.i.d. given its row, so it is drawn after sorting.
-            wb = b - a
-            g0 = g[a - 1] if a > 0 else 0.0
-            span = g[b - 1] - g0
-            counts = r_switch.poisson(span, size=k) if span > 0 else np.zeros(k, np.int64)
-            key = np.repeat(np.arange(k, dtype=np.int64) * wb, counts)
-            x = g0 + r_switch.random(key.size) * span
-            key += np.minimum(np.searchsorted(g[a:b], x, side="left"), wb - 1)
-            key.sort()
-            rows = key // wb
-            cols = key - rows * wb
-            leaf = row_leaf[rows]
-            mixed = np.flatnonzero(leaf < 0)
-            if mixed.size:
-                u = r_switch.random(mixed.size)
-                q = cumq[rows[mixed] - adm_r0]
-                leaf[mixed] = np.minimum((u[:, None] >= q).sum(axis=1), n_leaves - 1)
-            src = leaf * P + r_switch.integers(0, P, size=key.size)
-            off = np.searchsorted(key, np.arange(k + 1, dtype=np.int64) * wb)
-            return off, cols, src
-
-        roots: list[np.ndarray] = []
-
-        def blocks():
-            for a, p in _freq_blocks(base._leaf_freq(m, r_freq, roots), w):
-                b = a + p.shape[1]
-                panel = _draw_block(r_panel, p, P * n_leaves, panel_groups)
-                off, cols, src = sparse_events(a, b)
-                # long gaps and chromosome starts: one uniform per haplotype, used in the kernel
-                dcol = np.flatnonzero(dense[a:b])
-                du = r_switch.random((k, dcol.size))
-                out = np.empty((k, b - a), dtype=np.uint8)
-                kernels.copy_block(panel, carry, off, cols, src, dcol, p_dense[a + dcol], du,
-                                   row_leaf, row_adm, cumq, P, out)
-                yield a, out
-
-        haps, _ = _assemble(k, m, packed, blocks())
+            row_adm[adm[0]:] = np.arange(k - adm[0])
+        seed = int(r_switch.integers(0, 2**63, dtype=np.int64))
+        hap = CopyingHaplotypes(panel, thr, row_leaf, row_adm, cumq, P, seed)
         # p0: the root frequency of the base model the panels are drawn from (D-0101)
-        return layout.founders(haps, _root(roots), {"switch_rate": rate})
+        return hap, layout, _root(roots), rate
+
+
+class CopyingHaplotypes(FounderHaplotypes):
+    """Founder haplotypes of `Copying`, copied from the panels when read (always "lazy").
+
+    Holds the panels ``(P * leaves, M)``, each gap's switch probability and each haplotype's
+    leaf (or ancestry); each read copies the rows and sites asked for (`kernels.copy_read`).
+    Every haplotype has a counter-based stream with its own uniforms at every site, so the
+    alleles do not depend on what is read or in which order, and a read costs the sites read
+    plus a look back to the last switch before its first site. Use
+    `Copying.generate(..., lazy=True)` (or ``storage_options: {lazy_founders: true}`` on a
+    population) to get one; `materialize` stores every allele.
+    """
+
+    #: Sites per window that mosaic decoders read at a time (`genome.store`).
+    decode_width = 4096
+    #: Rows per slab when reading many rows over many sites (bounds the temporary).
+    _SLAB_BYTES = 2**27
+
+    def __init__(self, panel, thr, row_leaf, row_adm, cumq, P, seed):
+        self._panel = np.ascontiguousarray(panel, dtype=np.uint8)
+        self._thr = np.ascontiguousarray(thr, dtype=np.uint64)
+        self._row_leaf = np.ascontiguousarray(row_leaf, dtype=np.int64)
+        self._row_adm = np.ascontiguousarray(row_adm, dtype=np.int64)
+        self._cumq = np.ascontiguousarray(cumq, dtype=np.float64)
+        self._P = int(P)
+        self._seed = int(seed)
+        self._n_haps = int(row_leaf.shape[0])
+        self._n_sites = int(self._thr.shape[0])
+        self._bits = None
+        self._alleles = None
+
+    @property
+    def packed(self) -> bool:
+        return True
+
+    @property
+    def lazy(self) -> bool:
+        return True
+
+    @property
+    def nbytes(self) -> int:
+        """Bytes held: panels, switch probabilities and row tables."""
+        return int(self._panel.nbytes + self._thr.nbytes + self._row_leaf.nbytes
+                   + self._row_adm.nbytes + self._cumq.nbytes)
+
+    def _copy(self, urows: np.ndarray, a: int, b: int) -> np.ndarray:
+        from . import kernels
+
+        out = np.empty((urows.shape[0], b - a), dtype=np.uint8)
+        if out.size:
+            kernels.copy_read(urows, np.int64(a), np.int64(b), self._thr, self._panel,
+                              self._row_leaf, self._row_adm, self._cumq, np.int64(self._P),
+                              np.uint64(self._seed), out)
+        return out
+
+    def block(self, start: int, stop: int, rows=None) -> np.ndarray:
+        """Alleles at sites ``start:stop`` as (K, stop-start) uint8 (rows ``rows`` if given)."""
+        start, stop = int(start), int(stop)
+        if not 0 <= start <= stop <= self._n_sites:
+            raise IndexError(f"block [{start}, {stop}) out of range [0, {self._n_sites}]")
+        if rows is None:
+            return self._copy(np.arange(self._n_haps, dtype=np.int64), start, stop)
+        rows = _as_index(rows, self._n_haps, "rows")
+        urows, inv = np.unique(rows, return_inverse=True)
+        out = self._copy(urows.astype(np.int64), start, stop)
+        return out if urows.shape[0] == rows.shape[0] and np.array_equal(urows, rows) \
+            else out[inv.reshape(-1)]
+
+    def take(self, sites, rows=None) -> np.ndarray:
+        """Alleles at the given sites as (K, len(sites)) uint8 (rows ``rows`` if given)."""
+        sites = _as_index(sites, self._n_sites, "sites")
+        k = self._n_haps if rows is None else len(_as_index(rows, self._n_haps, "rows"))
+        out = np.empty((k, sites.shape[0]), dtype=np.uint8)
+        if sites.shape[0] == 0 or k == 0:
+            return out
+        order = np.argsort(sites, kind="stable")
+        ss = sites[order]
+        # runs of sites close enough to copy in one span (gaps up to 64 sites)
+        cut = np.flatnonzero(np.diff(ss) > 64) + 1
+        for g in np.split(np.arange(ss.shape[0]), cut):
+            lo, hi = int(ss[g[0]]), int(ss[g[-1]]) + 1
+            out[:, order[g]] = self.block(lo, hi, rows)[:, ss[g] - lo]
+        return out
+
+    def _slab_rows(self, width: int) -> int:
+        return max(1, self._SLAB_BYTES // max(1, width))
+
+    def allele_freq(self, sites=None) -> np.ndarray:
+        """Realized frequency of allele 1 over all haplotypes (copies every row read)."""
+        if sites is not None:
+            return super().allele_freq(sites)
+        total = np.zeros(self._n_sites, dtype=np.int64)
+        step = self._slab_rows(self._n_sites)
+        for r0 in range(0, self._n_haps, step):
+            r1 = min(self._n_haps, r0 + step)
+            total += self.block(0, self._n_sites, np.arange(r0, r1)).sum(axis=0, dtype=np.int64)
+        return total / max(self._n_haps, 1)
+
+    def materialize(self, packed: bool | None = None) -> FounderHaplotypes:
+        """Every allele in an eager `FounderHaplotypes` (packed when ``2*n*M`` is large)."""
+        k, m = self._n_haps, self._n_sites
+        packed, buf = _new_store(k, m, packed)
+        step = self._slab_rows(m)
+        for r0 in range(0, k, step):
+            r1 = min(k, r0 + step)
+            blk = self.block(0, m, np.arange(r0, r1))
+            if packed:
+                buf[r0:r1] = np.packbits(blk, axis=1)
+            else:
+                buf[r0:r1] = blk
+        return _finish_store(buf, m, packed)
+
+    def __repr__(self) -> str:
+        return (f"CopyingHaplotypes(n_haplotypes={self._n_haps}, n_sites={self._n_sites}, "
+                f"panel={self._panel.shape[0]} rows)")
 
 
 # ---------------------------------------------------------------------------------------------

@@ -2,7 +2,7 @@
 
 import numpy as np
 import pytest
-from helpers.founders_reference import copy_block_reference, r2_at_lag
+from helpers.founders_reference import copy_read_reference, r2_at_lag
 
 from popstatgensim.founders import (
     Copying,
@@ -16,31 +16,48 @@ from popstatgensim.genome import GenomeMap
 BASE = Independent(n=1000, afs=("uniform", 0.2, 0.8))
 
 
-def test_copy_block_matches_reference():
-    from popstatgensim.founders.kernels import copy_block
+def test_copy_read_matches_reference():
+    """The kernel, on any window, against a plain Python walk of the same streams."""
+    from popstatgensim.founders.kernels import copy_read
 
     rng = np.random.default_rng(0)
-    k, w, P, n_leaves = 9, 23, 5, 3
-    panel = rng.integers(0, 2, (P * n_leaves, w), dtype=np.uint8)
-    carry = rng.integers(0, P * n_leaves, k).astype(np.int32)
-    counts = rng.integers(0, 6, k)
-    rows = np.repeat(np.arange(k), counts)
-    cols = rng.integers(0, w, rows.size)
-    order = np.lexsort((cols, rows))
-    cols = cols[order].astype(np.int64)
-    src = rng.integers(0, P * n_leaves, rows.size).astype(np.int64)
-    off = np.r_[0, np.cumsum(counts)].astype(np.int64)
-    dcol = np.array([0, 4, 5, 17, 22], dtype=np.int64)
-    dprob = np.array([1.0, 0.5, 0.2, 0.9, 1.0])
-    du = rng.random((k, dcol.size))
+    m, P, n_leaves, k = 60, 5, 3, 9
+    p = -np.expm1(-rng.exponential(0.3, m))
+    p[[0, 25]] = 1.0                                     # chromosome starts
+    p[[1, 30]] = [0.0, 1e-6]                             # no and almost no switches
+    thr = np.minimum(np.floor(p * 2.0**53), 2.0**53).astype(np.uint64)
+    panel = rng.integers(0, 2, (P * n_leaves, m), dtype=np.uint8)
     row_leaf = np.array([0, 0, 1, 1, 2, 2, -1, -1, -1], dtype=np.int64)
     row_adm = np.array([-1] * 6 + [0, 1, 2], dtype=np.int64)
     cumq = np.cumsum(rng.dirichlet(np.ones(n_leaves), size=3), axis=1)
-    args = (panel, carry, off, cols, src, dcol, dprob, du, row_leaf, row_adm, cumq, P)
-    want, want_carry = copy_block_reference(*args)
-    out = np.empty((k, w), np.uint8)
-    copy_block(*args, out)
-    assert np.array_equal(out, want) and np.array_equal(carry, want_carry)
+    seed = 12345
+    want = copy_read_reference(np.arange(k), 0, m, thr, panel, row_leaf, row_adm, cumq, P, seed)
+    rows = np.array([1, 4, 7, 8], dtype=np.int64)
+    for a, b in [(0, 7), (7, 20), (20, 41), (41, 60), (3, 9), (50, 51), (26, 60)]:
+        out = np.empty((rows.size, b - a), np.uint8)
+        copy_read(rows, np.int64(a), np.int64(b), thr, panel, row_leaf, row_adm, cumq,
+                  np.int64(P), np.uint64(seed), out)
+        assert np.array_equal(out, want[rows, a:b]), (a, b)
+
+
+def test_lazy_equals_eager_in_any_order():
+    from popstatgensim.founders.copying import CopyingHaplotypes
+
+    m = GenomeMap.uniform(3000, n_chrom=3, morgans=3.0)
+    c = Copying(base=Independent(n=50), panel_size=6, switches_per_morgan=50.0)
+    eager = c.generate(m, np.random.default_rng(1)).haplotypes.block(0, m.n_sites)
+    lazy = c.generate(m, np.random.default_rng(1), lazy=True).haplotypes
+    assert isinstance(lazy, CopyingHaplotypes) and lazy.lazy
+    assert lazy.nbytes < 50_000                    # panels and tables, not the alleles
+    rows = np.array([5, 3, 3, 77])
+    assert np.array_equal(lazy.block(1500, 1700, rows), eager[rows, 1500:1700])
+    assert np.array_equal(lazy.block(100, 200, rows), eager[rows, 100:200])
+    sites = np.array([2999, 5, 1000, 1001, 1999])
+    assert np.array_equal(lazy.take(sites, rows), eager[rows][:, sites])
+    win = [lazy.block(a, min(a + 128, 3000), rows) for a in range(0, 3000, 128)]
+    assert np.array_equal(np.concatenate(win, axis=1), eager[rows])
+    assert np.allclose(lazy.allele_freq(), eager.mean(axis=0))
+    assert np.array_equal(lazy.materialize(packed=False).block(0, 3000), eager)
 
 
 def test_r2_decays_as_expected():
