@@ -72,6 +72,7 @@ def _roundtrip(pop, tmp_path, name="pop"):
     {"storage": "dense"},                                 # dense, linked, keeps 2 generations
     {"storage": "dense", "storage_options": {"keep_last": None, "track_origin": True}},
     {"storage_options": {"mosaic_cache": 1}},
+    {"storage_options": {"records": "replay"}},          # saved as records, continues replaying
 ])
 def test_loaded_population_is_indistinguishable_and_continues(tmp_path, kw):
     pop = small_population(n=100, traits=rich_arch(), generations=3, **kw)

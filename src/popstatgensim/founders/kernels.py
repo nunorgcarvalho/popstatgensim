@@ -5,7 +5,8 @@ from __future__ import annotations
 import numpy as np
 from numba import njit, prange
 
-__all__ = ["copy_read", "copy_take", "copy_key", "draw_bits", "pack_bits"]
+__all__ = ["copy_read", "copy_take", "copy_key", "draw_bits", "pack_bits", "pack_site",
+           "transpose_tile"]
 
 
 @njit(cache=True, inline="always")
@@ -295,3 +296,58 @@ def pack_bits(blk, a, out, counts, packed):
                 out[r, a + j] = blk[r, j]
     for j in range(w):
         counts[a + j] += local[j]
+
+
+# ---------------------------------------------------------------------------------------------
+# Tree-sequence founders (`treeseq.TreeSequenceHaplotypes`): a tile is decoded one site at a
+# time (every haplotype at once), so it is packed per site and then bit-transposed to rows.
+# ---------------------------------------------------------------------------------------------
+
+_T1 = np.uint64(0x00AA00AA00AA00AA)
+_T2 = np.uint64(0x0000CCCC0000CCCC)
+_T3 = np.uint64(0x00000000F0F0F0F0)
+
+
+@njit(cache=True)
+def pack_site(g, row):
+    """Pack site alleles ``g`` (one 0/1 per haplotype) into ``row``: haplotype ``r`` at bit
+    ``7 - r % 8`` of byte ``r // 8`` (``np.packbits`` order; the padding bits stay 0)."""
+    k = g.shape[0]
+    full = k >> 3
+    for b in range(full):
+        r = b << 3
+        x = 0
+        for i in range(8):
+            x = (x << 1) | (g[r + i] & 1)
+        row[b] = np.uint8(x)
+    if k & 7:
+        x = 0
+        for i in range(k & 7):
+            x |= (g[(full << 3) + i] & 1) << (7 - i)
+        row[full] = np.uint8(x)
+
+
+@njit(cache=True, parallel=True)
+def transpose_tile(P, n_rows, out):
+    """Bit-transpose ``P`` (sites, ceil(K/8)), site ``j`` packed by `pack_site`, into ``out``
+    (K, sites/8): row ``r`` holds haplotype ``r``'s alleles at sites ``j`` as bit ``7 - j % 8``
+    of byte ``j // 8``, as ``np.packbits(axis=1)``. ``P`` has a multiple of 8 rows (padding
+    sites zero); only the first ``n_rows`` rows of ``out`` are written."""
+    n_c = P.shape[0] >> 3
+    n_h = P.shape[1]
+    for h in prange(n_h):
+        r0 = h << 3
+        nr = min(8, n_rows - r0)
+        for c in range(n_c):
+            j0 = c << 3
+            x = np.uint64(0)
+            for i in range(8):                      # site j0 + i: byte i from the top
+                x = (x << np.uint64(8)) | np.uint64(P[j0 + i, h])
+            t = (x ^ (x >> np.uint64(7))) & _T1
+            x = x ^ t ^ (t << np.uint64(7))
+            t = (x ^ (x >> np.uint64(14))) & _T2
+            x = x ^ t ^ (t << np.uint64(14))
+            t = (x ^ (x >> np.uint64(28))) & _T3
+            x = x ^ t ^ (t << np.uint64(28))
+            for k in range(nr):                     # haplotype r0 + k: byte k from the top
+                out[r0 + k, c] = np.uint8((x >> np.uint64(56 - 8 * k)) & np.uint64(0xFF))

@@ -209,3 +209,17 @@ def test_unlinked_draw():
     assert np.all(np.abs(rec - 0.5) < Z * np.sqrt(0.25 / 20_000))
     s = t.take(np.array([3, 1]))
     assert np.array_equal(s.strand_bits, t.strand_bits[[3, 1]])
+
+
+@pytest.mark.parametrize("nu", [None, 3.0])
+def test_draw_rows_is_the_full_draw_of_those_rows(nu):
+    """`draw_transmission_rows` gives the full draw's records of the rows asked for, in any
+    order, with repeats, across chunks, with and without crossover interference."""
+    m = GenomeMap.human_like(3000).with_interference(nu)
+    n = 3 * tmod.DRAW_CHUNK // 2 if nu is None else 5000
+    full = draw_transmission(m, n, np.random.default_rng(4))
+    rng = np.random.default_rng(0)
+    for rows in (np.arange(n), rng.choice(n, 700), np.array([n - 1, 0, 5, 5]),
+                 np.zeros(0, dtype=np.int64)):
+        got = tmod.draw_transmission_rows(m, n, np.random.default_rng(4), rows)
+        assert got == full.take(rows)

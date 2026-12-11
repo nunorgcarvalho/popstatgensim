@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import copy
 import numbers
 import warnings
 from abc import ABC, abstractmethod
@@ -20,6 +21,7 @@ from .transmission import (
     UnlinkedTransmission,
     draw_site_strands,
     draw_transmission,
+    draw_transmission_rows,
     draw_unlinked_transmission,
     site_bounds,
     site_transmission,
@@ -47,6 +49,60 @@ COMPOSE_MODES = ("auto", "eager", "on_demand")
 
 #: How a `MosaicStore` draws a generation's crossovers (its ``crossover_draw`` option).
 CROSSOVER_DRAWS = ("stream", "keyed")
+
+#: What a `MosaicStore` keeps of a generation's stream-drawn crossovers (its ``records`` option).
+RECORD_MODES = ("stored", "replay")
+
+
+class _ReplayRecord:
+    """A generation's stream-drawn records, kept as the state of its random stream before the
+    draw (``MosaicStore(records="replay")``): `full` draws them again from that state, the same
+    records bit for bit. ``source`` maps gamete ``q`` to the drawn gamete it copies (identical
+    twins); ``held`` is the drawn record while `add_generation` still needs it."""
+
+    def __init__(self, map: GenomeMap, site: bool, bit_generator: type, state: dict,
+                 n_drawn: int, source: np.ndarray | None = None, held=None) -> None:
+        self.map, self.site = map, site
+        self.bit_generator, self.state = bit_generator, state
+        self.n_drawn = int(n_drawn)
+        self.source = source
+        self.n_gametes = self.n_drawn if source is None else int(source.shape[0])
+        self.held = held
+
+    def _rng(self) -> np.random.Generator:
+        bg = self.bit_generator()
+        bg.state = self.state
+        return np.random.Generator(bg)
+
+    def drawn(self):
+        """The records as drawn (before ``source``)."""
+        if self.held is not None:
+            return self.held
+        if self.site:
+            return draw_site_strands(self.map, self.n_drawn, self._rng())
+        return draw_transmission(self.map, self.n_drawn, self._rng())
+
+    def full(self):
+        t = self.drawn()
+        return t if self.source is None else t.take(self.source)
+
+    def take(self, gametes):
+        """The records of ``gametes``: at tick resolution only their crossovers are placed
+        (all the generation's random numbers are still drawn)."""
+        rows = np.asarray(gametes, dtype=np.int64)
+        rows = rows if self.source is None else self.source[rows]
+        if self.held is not None or self.site:
+            return self.drawn().take(rows)
+        return draw_transmission_rows(self.map, self.n_drawn, self._rng(), rows)
+
+    def select(self, gametes) -> "_ReplayRecord":
+        rows = np.asarray(gametes, dtype=np.int64)
+        src = rows if self.source is None else self.source[rows]
+        return _ReplayRecord(self.map, self.site, self.bit_generator, self.state, self.n_drawn,
+                             src, self.held)
+
+    def release(self) -> None:
+        self.held = None
 
 
 def genome_resolution(store: "GenomeStore") -> str:
@@ -414,7 +470,8 @@ class GenomeStore(ABC):
             self._check_mutations(mutations, 2 * n)
         if clone is not None:
             rows = _clone_gametes(clone, mother, father)
-            transmission = (transmission.select(rows) if isinstance(transmission, KeyedTransmission)
+            transmission = (transmission.select(rows)
+                            if isinstance(transmission, (KeyedTransmission, _ReplayRecord))
                             else transmission.take(rows))
             if mutations is not None:
                 mutations = mutations.take(rows)
@@ -423,8 +480,9 @@ class GenomeStore(ABC):
         start = self.n_individuals
         self.generation_slices.append(slice(start, start + n))
         self._starts = np.append(self._starts, start)
+        compact = start + n <= np.iinfo(np.int32).max   # parent ids fit in int32
         for arr, lst in ((mother, self._mother), (father, self._father)):
-            a = arr.copy()
+            a = arr.astype(np.int32) if compact else arr.copy()
             a.setflags(write=False)
             lst.append(a)
         self._records.append(transmission)
@@ -952,6 +1010,16 @@ class MosaicStore(GenomeStore):
         drawn in full there, with the same records, and not kept; the store then warns once
         (`KeyedFullDraw`) and lists the generation in ``keyed_full_draws``. The value used is
         the attribute ``crossover_draw``.
+    records : {"stored", "replay"}
+        What is kept of a generation's crossovers drawn from its stream (``crossover_draw=
+        "stream"`` and records drawn by `add_generation`). ``"stored"`` (default): the records.
+        ``"replay"``: the state of the generation's random stream before the draw; a request
+        that needs records of the generation draws all its random numbers again from that
+        state and, at tick resolution, places only the crossovers of the gametes it needs: the
+        same records bit for bit. Saves the records' memory (most of a deep run's) for a
+        second pass over the random numbers of each generation a request reaches.
+        Results are identical. Records given to `add_generation` and keyed records are kept as
+        they are. The value used is the attribute ``records``.
 
     Notes
     -----
@@ -978,7 +1046,7 @@ class MosaicStore(GenomeStore):
     def __init__(self, map: GenomeMap, founders: FounderHaplotypes, mosaic_cache: int = 3,
                  founder_block_bytes: int = 2**28, resolution: str = "auto",
                  site_cache: bool = True, compose: str = "auto",
-                 crossover_draw: str = "stream") -> None:
+                 crossover_draw: str = "stream", records: str = "stored") -> None:
         if map.unlinked:
             raise ValueError("MosaicStore needs a linked map; use DenseStore for unlinked maps")
         super().__init__(map, founders)
@@ -1005,6 +1073,10 @@ class MosaicStore(GenomeStore):
             raise ValueError(f"crossover_draw must be one of {CROSSOVER_DRAWS}")
         self.crossover_draw = crossover_draw
         self._keyed = crossover_draw == "keyed"
+        if records not in RECORD_MODES:
+            raise ValueError(f"records must be one of {RECORD_MODES}")
+        self.records = records
+        self._replay = records == "replay" and not self._keyed
         #: generations whose keyed records were drawn in full in `add_generation`
         self.keyed_full_draws: list[int] = []
         # generation -> composed mosaics of the whole generation
@@ -1028,6 +1100,12 @@ class MosaicStore(GenomeStore):
         if self._keyed:
             key = rng.integers(0, 2**64, size=2, dtype=np.uint64)
             return KeyedTransmission(self.map, key, n_gametes, site=self._site)
+        if self._replay:
+            bg = rng.bit_generator
+            state = copy.deepcopy(bg.state)
+            held = (draw_site_strands(self.map, n_gametes, rng) if self._site
+                    else draw_transmission(self.map, n_gametes, rng))
+            return _ReplayRecord(self.map, self._site, type(bg), state, n_gametes, held=held)
         if self._site:
             return draw_site_strands(self.map, n_gametes, rng)
         return super()._draw_record(n_gametes, rng)
@@ -1070,7 +1148,7 @@ class MosaicStore(GenomeStore):
     def _full_record(self, g: int):
         """Generation ``g``'s record in the form the store keeps; keyed records drawn now."""
         t = GenomeStore.transmission(self, g)
-        return t.full() if isinstance(t, KeyedTransmission) else t
+        return t.full() if isinstance(t, (KeyedTransmission, _ReplayRecord)) else t
 
     # -- representation: Mosaic (tick resolution) or founder labels (site resolution) --------
 
@@ -1405,6 +1483,8 @@ class MosaicStore(GenomeStore):
     def _add(self, g: int, pog: np.ndarray, t, mut: Mutations | None = None) -> None:
         eager = self.compose == "eager" or (self.compose == "auto" and self._hot)
         self._hot = False
+        if isinstance(t, _ReplayRecord):
+            t = t.full()                      # the records just drawn (held until stored)
         if isinstance(t, KeyedTransmission) and (eager or self._tracked is not None):
             t = self._keyed_full_draw(g, t, "composed eagerly" if eager else "tracked sites")
         if eager:
@@ -1436,6 +1516,9 @@ class MosaicStore(GenomeStore):
         return t.full()
 
     def _after_add(self, g: int) -> None:
+        t = self._records[g]
+        if isinstance(t, _ReplayRecord):
+            t.release()
         for d in (self._cache, self._kept):
             for old in [h for h in d if h <= g - self.mosaic_cache]:
                 del d[old]

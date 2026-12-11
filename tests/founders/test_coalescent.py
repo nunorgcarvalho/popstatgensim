@@ -98,6 +98,23 @@ def test_tiles_cache_and_chromosome_bounds_do_not_change_reads():
         TreeSequenceHaplotypes(h.chromosomes, h.samples, h.allele_freq() * 80, tile=12)
 
 
+@pytest.mark.parametrize("n,tile", [(61, 8), (61, 24), (37, 4096)])
+def test_tile_decode_is_numpy_packbits(n, tile):
+    """The compiled tile decode (per-site packing, then a bit transpose) gives the bits of
+    ``np.packbits`` over the haplotype rows, also when the haplotypes are not a multiple of 8
+    and a tile ends mid-byte."""
+    mp, f = small(n=n, chromosomes=("a", "b")).make(Sites(select="sequence"),
+                                                     np.random.default_rng(3))
+    h = f.haplotypes
+    G = truth(h)
+    g = TreeSequenceHaplotypes(h.chromosomes, h.samples, h.allele_freq() * h.n_haplotypes,
+                               cache_bytes=0, tile=tile)
+    m = mp.n_sites
+    for a in range(0, m, tile):
+        b = min(m, a + tile)
+        assert np.array_equal(g._decode(a, b), np.packbits(G[:, a:b], axis=1))
+
+
 def test_tile_width_bounds():
     assert tile_width(2) == 4096 and tile_width(65_536) == 4096
     assert tile_width(600_000) == 256 and tile_width(10**8) == 64

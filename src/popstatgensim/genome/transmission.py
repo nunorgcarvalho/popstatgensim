@@ -350,6 +350,74 @@ class _SwitchSink:
         self.pieces.append(sw)
 
 
+class _RowsSwitchSink:
+    """`_SwitchSink` for the gametes ``rows`` (sorted, unique) only: their switch lists are
+    those of a full draw, and the other gametes' crossovers are drawn but not placed."""
+
+    def __init__(self, map: GenomeMap, rows: np.ndarray) -> None:
+        self.chrom_ticks = map.chrom_ticks
+        self.lead = map.n_chrom - 1
+        self.rows = rows
+        self.n_out = np.empty(rows.shape[0], dtype=np.int64)
+        self.pieces: list[np.ndarray] = []
+        self.start_rows = np.zeros(rows.shape[0], dtype=np.uint8)
+
+    @property
+    def start(self):
+        return self.start_rows
+
+    @start.setter
+    def start(self, start) -> None:          # every gamete's start, drawn first
+        self.start_rows = start[self.rows].copy()
+
+    def chunk(self, g0, g1, counts, per) -> None:
+        self.r0, self.r1 = (int(x) for x in np.searchsorted(self.rows, [g0, g1]))
+        self.loc = self.rows[self.r0:self.r1] - g0
+        self.counts = np.ascontiguousarray(counts[self.loc])
+        ub = per[self.loc] + self.lead
+        self.ub_off = np.zeros(self.loc.shape[0], dtype=np.int64)
+        np.cumsum(ub[:-1], out=self.ub_off[1:])
+        self.buf = np.empty(int(ub.sum()), dtype=np.uint32)
+
+    def uniforms(self, a, b, u, u_off) -> None:
+        i0, i1 = (int(x) for x in np.searchsorted(self.loc, [a, b]))
+        if i1 > i0:
+            off = np.ascontiguousarray(u_off[self.loc[i0:i1] - a])
+            _k.place_crossovers(self.counts[i0:i1], u, off, self.chrom_ticks,
+                                self.ub_off[i0:i1], self.lead, self.buf)
+
+    def boundaries(self, bnd) -> None:
+        n_out = self.n_out[self.r0:self.r1]
+        _k.merge_boundaries(self.counts, np.ascontiguousarray(bnd[self.loc]), self.chrom_ticks,
+                            self.start_rows[self.r0:self.r1], self.ub_off, self.lead, self.buf,
+                            n_out)
+        off = np.zeros(self.loc.shape[0] + 1, dtype=np.int64)
+        np.cumsum(n_out, out=off[1:])
+        sw = np.empty(int(off[-1]), dtype=np.uint32)
+        _k.compact_rows(self.buf, self.ub_off, off, sw)
+        self.buf = None
+        self.pieces.append(sw)
+
+
+def draw_transmission_rows(map: GenomeMap, n_gametes: int, rng: np.random.Generator,
+                           rows) -> Transmission:
+    """The records of gametes ``rows`` of ``draw_transmission(map, n_gametes, rng)``, in that
+    order: the same random numbers are drawn (all of them), but only these gametes'
+    crossovers are placed."""
+    n_gametes = _check_draw(map, n_gametes)
+    rows = _as_rows(rows, n_gametes)
+    uniq, inv = np.unique(rows, return_inverse=True)
+    sink = _RowsSwitchSink(map, uniq)
+    _draw(map, n_gametes, rng, sink)
+    offsets = np.zeros(uniq.shape[0] + 1, dtype=np.int64)
+    np.cumsum(sink.n_out, out=offsets[1:])
+    switches = (np.concatenate(sink.pieces) if sink.pieces else np.zeros(0, dtype=np.uint32))
+    t = Transmission(sink.start_rows, offsets, switches)
+    if uniq.shape[0] == rows.shape[0] and np.array_equal(uniq, rows):
+        return t
+    return t.take(inv.reshape(-1))
+
+
 class _StrandSink:
     """Builds per-site strand bits from the draws of `draw_transmission` (site resolution)."""
 
