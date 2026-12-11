@@ -10,6 +10,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
+from scipy.sparse import coo_matrix
+from scipy.sparse.csgraph import connected_components
 
 from .coding import UNKNOWN_SEX
 from .layout import IdScheme
@@ -62,24 +64,24 @@ def pedigree_components(pop, idx) -> np.ndarray:
     links among ``idx`` (a parent outside ``idx`` does not connect its children)."""
     idx = np.asarray(idx, dtype=np.int64)
     n = idx.size
-    parent = np.arange(n)
-
-    def find(a: int) -> int:
-        while parent[a] != a:
-            parent[a] = parent[parent[a]]
-            a = parent[a]
-        return a
-
-    pos = {g: k for k, g in enumerate(idx.tolist())}
-    par = pop.individuals.parents_of(idx)
-    for k, (m, f) in enumerate(par.tolist()):
-        for p in (m, f):
-            j = pos.get(p)
-            if j is not None:
-                ra, rb = find(k), find(j)
-                if ra != rb:
-                    parent[max(ra, rb)] = min(ra, rb)
-    return np.array([find(k) for k in range(n)], dtype=np.int64)
+    if n == 0:
+        return np.zeros(0, dtype=np.int64)
+    par = np.asarray(pop.individuals.parents_of(idx), dtype=np.int64).reshape(n, 2)
+    order = np.argsort(idx, kind="stable")
+    sorted_idx = idx[order]
+    rows, cols = [], []
+    for p in (par[:, 0], par[:, 1]):
+        at = np.minimum(np.searchsorted(sorted_idx, p), n - 1)
+        hit = sorted_idx[at] == p
+        rows.append(np.flatnonzero(hit))
+        cols.append(order[at[hit]])
+    rows, cols = np.concatenate(rows), np.concatenate(cols)
+    graph = coo_matrix((np.ones(rows.size, dtype=np.int8), (rows, cols)), shape=(n, n))
+    _, label = connected_components(graph, directed=False)
+    # label each component by its first member, as the union-find this replaced did
+    first = np.full(label.max() + 1, n, dtype=np.int64)
+    np.minimum.at(first, label, np.arange(n))
+    return first[label]
 
 
 def make_sample_ids(cohort, scheme: IdScheme, streams, sex_unknown: float = 0.0) -> SampleIds:

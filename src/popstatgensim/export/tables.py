@@ -17,7 +17,10 @@ from pathlib import Path
 
 import numpy as np
 
-__all__ = ["write_delimited", "format_column", "pair_order", "pair_columns", "segment_columns"]
+#: Rows formatted and written at a time; bounds the memory of a table write.
+CHUNK_ROWS = 200_000
+
+__all__ = ["write_delimited", "format_column", "write_rows", "pair_order", "pair_columns", "segment_columns"]
 
 
 def format_column(col, missing: str, float_format: str | Callable | None = None) -> list[str]:
@@ -34,6 +37,29 @@ def format_column(col, missing: str, float_format: str | Callable | None = None)
                (lambda v: format(v, float_format)) if float_format else repr)
         return [fmt(v) if np.isfinite(v) else missing for v in a.astype(np.float64).tolist()]
     return [missing if v is None else str(v) for v in a.tolist()]
+
+
+def write_rows(fh, names, columns, *, sep: str = "\t", missing: str = "NA",
+               float_format: str | Callable | None | Mapping = None,
+               chunk_rows: int | None = None) -> None:
+    """Write the rows of ``columns`` (one array per name) to the open text file ``fh``, in
+    chunks of ``chunk_rows`` rows, so only a chunk is held as Python strings at a time.
+
+    ``float_format`` is one format for all columns or a mapping name -> format (see
+    `format_column`). A value containing ``sep`` or a newline raises ``ValueError``.
+    """
+    chunk = chunk_rows or CHUNK_ROWS
+    arrays = [np.asarray(c) for c in columns]
+    n = len(arrays[0]) if arrays else 0
+    for lo in range(0, n, chunk):
+        cols = []
+        for name, a in zip(names, arrays):
+            ff = float_format.get(name) if isinstance(float_format, Mapping) else float_format
+            c = format_column(a[lo:lo + chunk], missing, ff)
+            if any(sep in v or "\n" in v for v in c):
+                raise ValueError(f"column {name!r} has a value containing the delimiter")
+            cols.append(c)
+        fh.write("".join([sep.join(row) + "\n" for row in zip(*cols)]))
 
 
 def write_delimited(path, columns: Mapping[str, np.ndarray], *, sep: str = "\t",
@@ -72,15 +98,17 @@ def write_delimited(path, columns: Mapping[str, np.ndarray], *, sep: str = "\t",
             raise ValueError(f"column {name!r} has {len(col)} rows, expected {n}")
         if sep in str(name) or (sep != "," and any(ch.isspace() for ch in str(name))):
             raise ValueError(f"column name {name!r} contains the delimiter or whitespace")
-    cols = [format_column(c, missing, float_format) for c in columns.values()]
-    for name, c in zip(names, cols):
-        if any(sep in v or "\n" in v for v in c):
-            raise ValueError(f"column {name!r} has a value containing the delimiter")
-    with open(path, "w", encoding="utf-8", newline="") as fh:
-        if header:
-            fh.write(header_prefix + sep.join(names) + "\n")
-        for row in zip(*cols):
-            fh.write(sep.join(row) + "\n")
+    tmp = path.with_name(path.name + ".tmp")  # a failed write leaves no partial table
+    try:
+        with open(tmp, "w", encoding="utf-8", newline="") as fh:
+            if header:
+                fh.write(header_prefix + sep.join(names) + "\n")
+            write_rows(fh, names, list(columns.values()), sep=sep, missing=missing,
+                       float_format=float_format)
+        os.replace(tmp, path)
+    finally:
+        if tmp.exists():
+            tmp.unlink()
     return path
 
 
