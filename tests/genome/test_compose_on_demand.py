@@ -90,6 +90,7 @@ def test_on_demand_composes_only_lineages_and_keeps_what_was_asked(monkeypatch):
     map = GenomeMap.uniform(100, n_chrom=2, morgans=2.0)
     fh = FounderHaplotypes(rng.integers(0, 2, size=(400, map.n_sites), dtype=np.uint8))
     ms = MosaicStore(map, fh, compose="on_demand")
+    ms.trace_back = False                       # forward composition (traced: see below)
     composed = []
     real = store_mod.compose
 
@@ -113,12 +114,64 @@ def test_on_demand_composes_only_lineages_and_keeps_what_was_asked(monkeypatch):
     assert composed == []
 
 
+def test_trace_back_composes_nothing_and_keeps_what_was_asked(monkeypatch):
+    """Traced back (the default): no ancestor is composed, the requested individuals are kept
+    and served from there."""
+    rng = np.random.default_rng(6)
+    map = GenomeMap.uniform(100, n_chrom=2, morgans=2.0)
+    fh = FounderHaplotypes(rng.integers(0, 2, size=(400, map.n_sites), dtype=np.uint8))
+    ms = MosaicStore(map, fh, compose="on_demand")
+    traced = []
+    real = MosaicStore._trace_back
+
+    def spy(self, ids):
+        traced.append(ids.shape[0])
+        return real(self, ids)
+
+    monkeypatch.setattr(MosaicStore, "_trace_back", spy)
+    monkeypatch.setattr(store_mod, "compose", None)          # composing would fail
+    random_pedigree_run([ms], map, rng, n_gen=3, sizes=(200,), old=0.0)
+    two = np.array([ms.generation_slices[3].start + 3, ms.generation_slices[3].start + 150])
+    x = ms.genotypes(two)
+    assert traced == [2] and sorted(ms._kept) == [3] and np.array_equal(ms._kept[3][0], two)
+    assert np.array_equal(ms.genotypes(two[::-1]), x[::-1])
+    ms.haplotypes(two)
+    ms.ibd_sharing(two[0], two[1])
+    assert traced == [2]
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_trace_back_equals_forward(seed):
+    """Tracing back and composing forward give the same mosaics, whatever is at hand (cached
+    generations, kept individuals) and in any sequence of requests."""
+    rng = np.random.default_rng(seed)
+    map = tricky_map()
+    fh = FounderHaplotypes(rng.integers(0, 2, size=(120, map.n_sites), dtype=np.uint8))
+    a = MosaicStore(map, fh, compose="auto", mosaic_cache=2)
+    b = MosaicStore(map, fh, compose="auto", mosaic_cache=2)
+    a.trace_back = False
+    random_pedigree_run([a, b], map, rng, n_gen=7, sizes=(60, 90, 70), old=0.3)
+    n = a.generation_slices[-1].stop
+    for k in range(6):
+        if k == 3:                                           # a bulk read caches a generation
+            last = a.generation_slices[-1]
+            ids = np.arange(last.start, last.stop)
+        else:
+            ids = np.sort(rng.choice(n, int(rng.integers(1, 40)), replace=False))
+        ma, mb = a.mosaics(ids), b.mosaics(ids)
+        assert np.array_equal(ma.offsets, mb.offsets)
+        assert np.array_equal(ma.left, mb.left)
+        assert np.array_equal(ma.founder, mb.founder)
+        assert np.array_equal(a.genotypes(ids), b.genotypes(ids))
+
+
 def test_ancestors_are_freed_once_used(monkeypatch):
     """Free as you go: at most the generation being composed and its parents' are held."""
     rng = np.random.default_rng(8)
     map = GenomeMap.uniform(100, n_chrom=2, morgans=2.0)
     fh = FounderHaplotypes(rng.integers(0, 2, size=(200, map.n_sites), dtype=np.uint8))
     ms = MosaicStore(map, fh, compose="on_demand")
+    ms.trace_back = False
     random_pedigree_run([ms], map, rng, n_gen=8, sizes=(100,), old=0.0)
     held = []
     real = MosaicStore._gather

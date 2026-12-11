@@ -128,6 +128,7 @@ def test_rebuild_only_composes_the_requested_lineages(monkeypatch):
     map = GenomeMap.uniform(100, n_chrom=2, morgans=2.0)
     fh = FounderHaplotypes(rng.integers(0, 2, size=(400, map.n_sites), dtype=np.uint8))
     ms = MosaicStore(map, fh, mosaic_cache=1)
+    ms.trace_back = False                       # forward composition
     random_pedigree_run([ms], map, rng, n_gen=6, sizes=(200,), old=0.0)
     composed = []
     real = store_mod.compose
