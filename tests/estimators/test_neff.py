@@ -15,7 +15,7 @@ from helpers.populations import falconer_available, small_population
 import popstatgensim as psg
 from popstatgensim.cohort.genotypes import GenotypeView
 from popstatgensim.cohort.gwas import TrioSumStats, gwas, gwas_arrays
-from popstatgensim.cohort.impute import TRUTH_OMEGA, TRUTH_THETA_PERP
+from popstatgensim.cohort.impute import RDR_MIN_THETA_PERP, TRUTH_OMEGA, TRUTH_THETA_PERP
 from popstatgensim.core import OptionalDependencyError
 from popstatgensim.estimators import _neff
 
@@ -284,7 +284,7 @@ def test_rdr_with_imputed_parents_uses_their_theta_perp(sparse, nf):
     res = greml(sparse, "z", components="rdr", imputed=r)
     kept, _ = sparse.rdr_grms(imputed=r)
     tp = rdr_theta_perp(kept, r)
-    assert tp.shape == (kept.n,) and np.isfinite(tp).all() and (tp >= 0.02).all()
+    assert tp.shape == (kept.n,) and np.isfinite(tp).all() and (tp >= RDR_MIN_THETA_PERP).all()
     ref = nf.neff_rdr(tp, ncomp=3)
     d = res.diagnostics["neff"]
     assert d["N"] == kept.n and d["Theta"] == pytest.approx(tp.sum())
