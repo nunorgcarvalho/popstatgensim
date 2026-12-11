@@ -271,6 +271,9 @@ def _regenerate_ts_founders(recipe: dict, mp, storage_options: dict, path):
     if not same:
         raise FounderRecipeError(f"{path}: the founders' map rebuilt from the saved tree sequences "
                                  "differs from the saved map; refusing to continue")
+    from ..founders.treeseq import apply_tile_option
+
+    apply_tile_option(f, storage_options.get("founder_tiles"))
     return f
 
 

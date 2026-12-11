@@ -15,6 +15,13 @@ tree sequence when a tile on it is decoded and may drop it again (a bound in byt
 loaded ones), so the founders of a whole genome need memory for one or a few chromosomes'
 genealogies at a time, plus the tile cache.
 
+**Tile store** (opt-in; `TreeSequenceHaplotypes.use_tile_store`, a population's
+``founder_tiles`` storage option): every tile decoded once, by one or several processes, into a
+file keyed by the chromosomes' recipe digests, the site ids, the samples and the tile width;
+reads then come from the file (memory-mapped), in this run and in later runs that use the same
+realization and site selection. The file holds the decoded tiles byte for byte, so the alleles
+are the same. Decoding is tskit's and holds the GIL, so the parallel decode uses processes.
+
 Allele 1 is the derived allele of a binary mutation model: a site's genotype is the index of the
 sample's state in ``("0", "1")`` (`tskit.Variant` with those alleles; isolated samples read as
 the ancestral state). The realized frequency of allele 1 at every selected site is counted once,
@@ -23,15 +30,21 @@ from the genealogy (`site_counts`), when the store is built; it is the founders'
 
 from __future__ import annotations
 
+import hashlib
+import json
+import os
+import time
 from collections import OrderedDict
 from collections.abc import Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 import numpy as np
 
 from ..genome.founders import FounderHaplotypes, _as_index
 
-__all__ = ["TreeSequenceHaplotypes", "ChromosomeSource", "site_counts", "tile_width"]
+__all__ = ["TreeSequenceHaplotypes", "ChromosomeSource", "site_counts", "tile_width",
+           "tile_store_dir", "apply_tile_option"]
 
 #: Default bound on the cache of decoded tiles (packed bits).
 CACHE_BYTES = 2**30
@@ -42,6 +55,86 @@ TS_BYTES = 2**32
 _TILE_BYTES = 2**25
 #: Bounds of the tile width (sites; multiples of 8).
 _MIN_TILE, _MAX_TILE = 64, 4096
+#: Format of the tile store's files (part of their key).
+TILE_FORMAT = 1
+#: Environment variable naming the tile store's directory ("off" or empty: none).
+_ENV_TILES = "POPSTATGENSIM_TILE_CACHE"
+#: A lock on a tile file not touched for this long (s) is taken to be left by a dead job.
+_STALE_LOCK = 1800.0
+
+
+def tile_store_dir() -> Path | None:
+    """Directory of the tile store: ``$POPSTATGENSIM_TILE_CACHE`` (an empty value or ``"off"``:
+    none), else ``tiles/`` in the tree-sequence cache (`coalescent.cache_dir`), else None."""
+    v = os.environ.get(_ENV_TILES)
+    if v is not None:
+        return None if v.strip() in ("", "off") else Path(v)
+    from .coalescent import cache_dir
+
+    c = cache_dir()
+    return None if c is None else c / "tiles"
+
+
+def apply_tile_option(founders, option) -> None:
+    """Apply a population's ``founder_tiles`` storage option to ``founders`` (a `Founders`):
+    None/False nothing; True the default directory and every available core; a path the
+    directory; a dict ``{"dir": ..., "processes": ...}``. Founders not read from tree sequences
+    are left as they are."""
+    if option is None or option is False:
+        return
+    h = getattr(founders, "haplotypes", None)
+    if not isinstance(h, TreeSequenceHaplotypes):
+        return
+    if option is True:
+        opt = {}
+    elif isinstance(option, (str, os.PathLike)):
+        opt = {"dir": option}
+    elif isinstance(option, dict):
+        opt = dict(option)
+        bad = set(opt) - {"dir", "processes"}
+        if bad:
+            raise ValueError(f"founder_tiles: unknown keys {sorted(bad)}")
+    else:
+        raise ValueError(f"founder_tiles must be True, a directory or a dict, got {option!r}")
+    h.use_tile_store(opt.get("dir"), processes=opt.get("processes"))
+
+
+def _cores() -> int:
+    try:
+        return len(os.sched_getaffinity(0))
+    except AttributeError:                                 # pragma: no cover
+        return os.cpu_count() or 1
+
+
+def _file_of(load) -> Path | None:
+    """The file a chromosome's loader reads, if it reads one (a worker process can load it)."""
+    f = getattr(load, "file", None)
+    if f is None and hasattr(load, "load"):              # coalescent._FirstThen
+        f = getattr(load.load, "file", None)
+    return None if f is None else Path(f)
+
+
+def _worker_main(job_path: str) -> None:
+    """Worker process (``python -m popstatgensim.founders._tile_worker <job>``): decode the job's
+    tiles into the tile file being written. A fresh interpreter, not a fork: tskit, tszip and
+    numba's thread pool are not safe to use in a forked child."""
+    import pickle
+    from functools import partial
+
+    from .coalescent import _load_ts
+
+    with open(job_path, "rb") as fh:
+        job = pickle.load(fh)
+    chroms = [ChromosomeSource(name, ids, partial(_load_ts, f)) for name, f, ids in job["chroms"]]
+    h = TreeSequenceHaplotypes(chroms, job["samples"],
+                               np.zeros(sum(c.site_ids.shape[0] for c in chroms), np.int64),
+                               cache_bytes=0, ts_bytes=0, tile=job["tile"])
+    mm = np.load(job["path"], mmap_mode="r+")
+    for t in job["tiles"]:
+        a = t * h._tile
+        bits = h._decode(a, min(h._n_sites, a + h._tile))
+        mm[t, :, :bits.shape[1]] = bits
+    mm.flush()
 
 
 def tile_width(n_haplotypes: int) -> int:
@@ -61,8 +154,8 @@ def site_counts(ts, samples: np.ndarray) -> np.ndarray:
         return np.zeros(0, dtype=np.int64)
     samples = np.asarray(samples, dtype=np.int32)
     # tskit's sample_count_stat builds this weight matrix with a Python membership test per
-    # sample (quadratic in the samples: 13 s of chr22's 15 s at 200,000 haplotypes, 88 s at 600,000);
-    # the same weights, its same checks, built vectorized, then the same general_stat call
+    # sample (quadratic in the samples: 13 s of chr22's 15 s at 200,000 haplotypes, 88 s at
+    # 600,000); the same weights and checks, built vectorized, then the same general_stat call
     all_samples = ts.samples()
     if samples.shape[0] == 0:
         raise ValueError("Elements of sample_sets cannot be empty.")
@@ -163,6 +256,8 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
         self.tiles_decoded = 0
         #: Sites per window that mosaic decoders read at a time (`genome.store`): one tile.
         self.decode_width = self._tile
+        self._store = None
+        self._store_path: Path | None = None
 
     # -- shape ------------------------------------------------------------------------------
 
@@ -205,8 +300,13 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
 
     @property
     def bulk(self) -> bool:
-        """Whether every tile is in the cache."""
-        return len(self._cache) == self.n_tiles
+        """Whether every tile is in the cache (or in a tile store)."""
+        return self._store is not None or len(self._cache) == self.n_tiles
+
+    @property
+    def tile_store(self) -> Path | None:
+        """The tile store's file in use (`use_tile_store`), or None."""
+        return self._store_path
 
     def clear_cache(self) -> None:
         """Drop every cached tile (the tree sequences stay loaded)."""
@@ -282,6 +382,10 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
 
     def _tile_bits(self, t: int) -> np.ndarray:
         """Packed tile ``t`` (K, tile_width / 8), from the cache or decoded."""
+        if self._store is not None:
+            bits = self._store[t]
+            nb = (min(self._n_sites, (t + 1) * self._tile) - t * self._tile + 7) >> 3
+            return bits if nb == bits.shape[1] else bits[:, :nb]
         bits = self._cache.get(t)
         if bits is not None:
             self._cache.move_to_end(t)
@@ -295,6 +399,158 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
                 _, old = self._cache.popitem(last=False)
                 self._cached -= old.nbytes
         return bits
+
+    # -- tile store ---------------------------------------------------------------------------
+
+    def tile_key(self) -> str:
+        """Key of this store's tiles: the chromosomes' recipe digests (or file SHA-256), the
+        site ids, the samples and the tile width. Raises ValueError for founders without
+        recorded digests."""
+        prov = getattr(self, "provenance", None) or {}
+        ids = prov.get("digests") or prov.get("sha256") or {}
+        chroms = []
+        for c in self._chroms:
+            d = ids.get(c.name)
+            if not d:
+                raise ValueError(f"the tile store needs the recipe digest of chromosome "
+                                 f"{c.name}; these founders record none")
+            chroms.append([c.name, d, hashlib.sha256(
+                np.ascontiguousarray(c.site_ids, dtype=np.int64).tobytes()).hexdigest()])
+        content = {"format": TILE_FORMAT, "chromosomes": chroms,
+                   "samples": hashlib.sha256(self._samples.tobytes()).hexdigest(),
+                   "n_haplotypes": self._n_haps, "tile": self._tile}
+        return hashlib.sha256(json.dumps(content, sort_keys=True).encode()).hexdigest()
+
+    def use_tile_store(self, directory=None, processes: int | None = None,
+                       wait: float = 6 * 3600.0) -> Path:
+        """Read every tile from a file of decoded tiles (see the module docstring), decoding
+        them into it first if no run has (``processes`` worker processes; default every
+        available core). ``directory`` defaults to `tile_store_dir`. Concurrent runs that need
+        the same file: one decodes, the others wait for it (up to ``wait`` seconds). Returns
+        the file's path. Alleles are unchanged."""
+        d = Path(directory) if directory is not None else tile_store_dir()
+        if d is None:
+            raise ValueError("no tile store directory: pass one, or set "
+                             f"${_ENV_TILES} or the tree-sequence cache")
+        d.mkdir(parents=True, exist_ok=True)
+        key = self.tile_key()
+        path = d / f"{key}.npy"
+        lock = d / f"{key}.lock"
+        shape = (self.n_tiles, self._n_haps, self._tile // 8)
+        t0 = time.monotonic()
+        while not path.is_file():
+            try:
+                fd = os.open(lock, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+            except FileExistsError:
+                try:
+                    age = time.time() - lock.stat().st_mtime
+                except FileNotFoundError:
+                    continue
+                if age > _STALE_LOCK:
+                    lock.unlink(missing_ok=True)
+                    continue
+                if time.monotonic() - t0 > wait:
+                    raise TimeoutError(f"waited {wait:.0f} s for the tile file {path}") from None
+                time.sleep(2.0)
+                continue
+            os.write(fd, f"{os.uname().nodename} {os.getpid()}\n".encode())
+            os.close(fd)
+            try:
+                self._write_tiles(path, shape, lock, processes)
+                with open(d / f"{key}.json", "w", encoding="utf-8") as fh:
+                    json.dump({"format": TILE_FORMAT, "shape": list(shape),
+                               "provenance": _plain(getattr(self, "provenance", None))},
+                              fh, indent=1)
+            finally:
+                lock.unlink(missing_ok=True)
+        mm = np.load(path, mmap_mode="r")
+        if mm.shape != shape or mm.dtype != np.uint8:
+            raise ValueError(f"tile file {path} has shape {mm.shape}, expected {shape}")
+        self._store, self._store_path = mm, path
+        self.clear_cache()
+        return path
+
+    def _write_tiles(self, path: Path, shape: tuple, lock: Path, processes: int | None) -> None:
+        """Decode every tile into ``path`` (through a temporary file renamed at the end)."""
+        tmp = path.with_name(f".{path.name}.tmp-{os.uname().nodename}-{os.getpid()}")
+        mm = np.lib.format.open_memmap(tmp, mode="w+", dtype=np.uint8, shape=shape)
+        del mm
+        try:
+            P = _cores() if processes is None else max(1, int(processes))
+            T = self.n_tiles
+            P = min(P, T)
+            if P == 1:
+                mm = np.load(tmp, mmap_mode="r+")
+                for t in range(T):
+                    a = t * self._tile
+                    bits = self._decode(a, min(self._n_sites, a + self._tile))
+                    mm[t, :, :bits.shape[1]] = bits
+                    if t % 16 == 0:
+                        os.utime(lock)
+                mm.flush()
+                del mm
+            else:
+                self.tiles_decoded += self._write_tiles_workers(tmp, lock, T, P)
+            os.replace(tmp, path)
+        except BaseException:
+            tmp.unlink(missing_ok=True)
+            raise
+
+    def _write_tiles_workers(self, tmp: Path, lock: Path, T: int, P: int) -> int:
+        """Decode the tiles into ``tmp`` in ``P`` worker processes (each a fresh interpreter
+        running `_worker_main`); contiguous runs of tiles, so a worker loads few chromosomes."""
+        import pickle
+        import subprocess
+        import sys
+
+        files = [_file_of(c.load) for c in self._chroms]
+        if any(f is None for f in files):
+            raise ValueError("parallel decoding needs every chromosome's tree sequence in a "
+                             "file (the tree-sequence cache is off); use processes=1")
+        step = max(1, -(-T // (4 * P)))
+        chunks = [list(range(s, min(T, s + step))) for s in range(0, T, step)]
+        procs, jobs, logs = [], [], []
+        # the workers import this same popstatgensim, on one thread each
+        src = str(Path(__file__).resolve().parents[2])
+        env = dict(os.environ, NUMBA_NUM_THREADS="1", OMP_NUM_THREADS="1",
+                   PYTHONPATH=os.pathsep.join([src] + [p for p in os.environ.get(
+                       "PYTHONPATH", "").split(os.pathsep) if p]))
+        try:
+            for w in range(P):
+                tiles = [t for c in chunks[w::P] for t in c]
+                job = tmp.with_name(f"{tmp.name}.job{w}")
+                with open(job, "wb") as fh:
+                    pickle.dump({"chroms": [(c.name, str(f), np.asarray(c.site_ids))
+                                            for c, f in zip(self._chroms, files)],
+                                 "samples": self._samples, "tile": self._tile,
+                                 "path": str(tmp), "tiles": tiles}, fh)
+                jobs.append(job)
+                log = open(tmp.with_name(f"{tmp.name}.log{w}"), "w+b")
+                logs.append(log)
+                procs.append(subprocess.Popen(
+                    [sys.executable, "-m", "popstatgensim.founders._tile_worker", str(job)],
+                    stdout=log, stderr=subprocess.STDOUT, env=env))
+            while any(p.poll() is None for p in procs):
+                os.utime(lock)
+                if any(p.returncode not in (None, 0) for p in procs):
+                    break
+                time.sleep(1.0)
+            bad = [w for w, p in enumerate(procs) if p.returncode not in (None, 0)]
+            if bad:
+                logs[bad[0]].seek(0)
+                msg = logs[bad[0]].read().decode(errors="replace")[-2000:]
+                raise RuntimeError(f"tile worker {bad[0]} failed:\n{msg}")
+        finally:
+            for p in procs:
+                if p.poll() is None:
+                    p.kill()
+                    p.wait()
+            for f in logs:
+                f.close()
+                Path(f.name).unlink(missing_ok=True)
+            for j in jobs:
+                j.unlink(missing_ok=True)
+        return T
 
     # -- reads ------------------------------------------------------------------------------
 
@@ -360,7 +616,32 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
             bits[:, t * W // 8:t * W // 8 + tb.shape[1]] = tb
         return FounderHaplotypes.from_packed(bits, m, copy=False)
 
+    def __getstate__(self):
+        st = dict(self.__dict__)
+        st["_store"] = None                  # reopened from its path
+        return st
+
+    def __setstate__(self, st):
+        self.__dict__.update(st)
+        if self._store_path is not None and Path(self._store_path).is_file():
+            self._store = np.load(self._store_path, mmap_mode="r")
+        else:
+            self._store_path = None
+
     def __repr__(self) -> str:
         return (f"TreeSequenceHaplotypes(n_haplotypes={self._n_haps}, n_sites={self._n_sites}, "
                 f"chromosomes={len(self._chroms)}, tile={self._tile}, "
                 f"cached={self._cached} B)")
+
+
+def _plain(obj):
+    """``obj`` with numpy scalars and arrays made JSON-friendly (for the tile file's note)."""
+    if isinstance(obj, dict):
+        return {str(k): _plain(v) for k, v in obj.items()}
+    if isinstance(obj, (list, tuple)):
+        return [_plain(v) for v in obj]
+    if isinstance(obj, np.ndarray):
+        return obj.tolist()
+    if isinstance(obj, np.generic):
+        return obj.item()
+    return obj

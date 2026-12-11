@@ -115,6 +115,80 @@ def test_tile_decode_is_numpy_packbits(n, tile):
         assert np.array_equal(g._decode(a, b), np.packbits(G[:, a:b], axis=1))
 
 
+@pytest.mark.parametrize("processes", [1, 3])
+def test_tile_store_holds_the_decoded_tiles(tmp_path, processes):
+    """The tile store (opt-in) holds the tiles byte for byte; reads from it equal tskit's
+    genotypes; a later store over the same realization, sites and tile width reuses the file."""
+    import os
+
+    spec = small(n=61, chromosomes=("a", "b", "c"))
+    mp, f = spec.make(Sites(select="sequence"), np.random.default_rng(5))
+    h = f.haplotypes
+    G = truth(h)
+    m = mp.n_sites
+    g = TreeSequenceHaplotypes(h.chromosomes, h.samples, h.allele_freq() * h.n_haplotypes,
+                               cache_bytes=0, tile=24)
+    g.provenance = h.provenance
+    d = tmp_path / "tiles"
+    path = g.use_tile_store(d, processes=processes)
+    assert g.tile_store == path and g.bulk and g.tiles_decoded == g.n_tiles
+    assert sorted(x.name for x in d.iterdir()) == sorted([path.name, path.stem + ".json"])
+    for t in range(g.n_tiles):
+        a = t * 24
+        assert np.array_equal(g._tile_bits(t), np.packbits(G[:, a:min(m, a + 24)], axis=1))
+    rows = np.array([1, 0, 121, 30, 30])
+    assert np.array_equal(g.block(0, m), G)
+    assert np.array_equal(g.block(5, m - 3, rows), G[rows, 5:m - 3])
+    assert np.array_equal(g.take(np.arange(m)[::-2], rows), G[np.ix_(rows, np.arange(m)[::-2])])
+    assert np.array_equal(g.materialize().block(0, m), G)
+    # a fresh store of the same realization reuses the file
+    mp2, f2 = spec.make(Sites(select="sequence"), np.random.default_rng(5))
+    h2 = f2.haplotypes
+    h2._tile = 24
+    stamp = os.stat(path).st_mtime_ns
+    assert h2.use_tile_store(d) == path and h2.tiles_decoded == 0
+    assert os.stat(path).st_mtime_ns == stamp
+    assert np.array_equal(h2.block(0, m), G)
+    # another tile width or another site selection is another file
+    assert h.tile_key() != g.tile_key()
+    mp3, f3 = spec.make(Sites(select="maf>=0.05"), np.random.default_rng(5))
+    assert f3.haplotypes.tile_key() != h.tile_key()
+
+
+def test_tile_store_lock_and_option(tmp_path, monkeypatch):
+    import os
+    import time
+
+    from popstatgensim.founders.treeseq import apply_tile_option, tile_store_dir
+
+    mp, f = small(n=40).make(Sites(select="sequence"), np.random.default_rng(6))
+    h = f.haplotypes
+    d = tmp_path / "t"
+    d.mkdir()
+    lock = d / f"{h.tile_key()}.lock"
+    lock.write_text("gone 1\n")
+    old = time.time() - 7200
+    os.utime(lock, (old, old))                       # left by a dead job: taken over
+    h.use_tile_store(d, processes=1)
+    assert not lock.exists()
+    with pytest.raises(TimeoutError):                # a live lock and no file: wait, then fail
+        g = small(n=40).make(Sites(select="maf>=0.1"), np.random.default_rng(6))[1].haplotypes
+        (d / f"{g.tile_key()}.lock").write_text("busy 1\n")
+        g.use_tile_store(d, wait=0.5)
+    monkeypatch.setenv("POPSTATGENSIM_TILE_CACHE", "off")
+    assert tile_store_dir() is None
+    with pytest.raises(ValueError, match="no tile store directory"):
+        h.use_tile_store()
+    monkeypatch.setenv("POPSTATGENSIM_TILE_CACHE", str(tmp_path / "env"))
+    apply_tile_option(f, {"processes": 2})
+    assert h.tile_store.parent == tmp_path / "env"
+    with pytest.raises(ValueError, match="unknown keys"):
+        apply_tile_option(f, {"cores": 2})
+    eager = small(n=40).make(Sites(select="sequence"), np.random.default_rng(6))[1]
+    apply_tile_option(eager, None)
+    assert eager.haplotypes.tile_store is None
+
+
 def test_tile_width_bounds():
     assert tile_width(2) == 4096 and tile_width(65_536) == 4096
     assert tile_width(600_000) == 256 and tile_width(10**8) == 64
@@ -363,14 +437,22 @@ def _genotypes(pop):
 
 
 @pytest.mark.parametrize("opts", [{}, {"crossover_draw": "keyed"}, {"compose": "eager"},
-                                  {"lazy_founders": False}])
+                                  {"lazy_founders": False}, "tiles"])
 def test_population_runs_saves_reloads_and_continues(tmp_path, opts):
+    if opts == "tiles":
+        opts = {"founder_tiles": {"dir": str(tmp_path / "tiles"), "processes": 2}}
     spec = small(n=60)
     pop = psg.Population(genome={"kind": "sites", "select": "sequence"}, founders=spec,
                          traits=simple_arch(n_causal=40), seed=3, storage_options=opts)
     pop.run(3)
     assert pop.log[0]["founders"]["provenance"]["realization"]["policy"] == "independent"
     G = _genotypes(pop)
+    if "founder_tiles" in opts:
+        assert pop.founders.haplotypes.tile_store is not None
+        plain = psg.Population(genome={"kind": "sites", "select": "sequence"}, founders=spec,
+                               traits=simple_arch(n_causal=40), seed=3)
+        plain.run(3)
+        assert np.array_equal(G, _genotypes(plain))
     path = pop.save(tmp_path / "p")
     ts_files = sorted(x.name for x in (path / "founders_ts").iterdir())
     assert len(ts_files) == 2 and all(n.endswith(".tsz") for n in ts_files)

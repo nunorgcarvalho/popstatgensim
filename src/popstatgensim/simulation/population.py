@@ -289,6 +289,11 @@ class Population:
         ``founder_cache_bytes`` (default 1 GiB; 0 off) bounds the packed founder matrix that
         on-demand founders (frequency models and `Copying`) keep once reads have drawn pieces worth its size (a run that reads every
         generation at every site), so it is drawn once and not on each read.
+        ``founder_tiles`` (default None) is for founders read from tree sequences
+        (`founders.Coalescent`, `founders.TreeSequence`): True (or a directory, or
+        ``{"dir", "processes"}``) decodes every founder tile once, in parallel processes, into
+        a file that later reads and later runs with the same realization and sites reuse
+        (`founders.treeseq`, tile store; the alleles are the same).
     keep_genotypes : None, int or "all"
         Generations whose genotypes are kept (see the module docstring): None the store's
         default (mosaic: all; dense: the latest 2), an int the latest that many, ``"all"``
@@ -497,6 +502,9 @@ class Population:
                else self.streams.get("founders", founder_draw))
         mp, f = spec.make(slot, rng, cache_bytes=int(self.storage_options.get(
             "founder_cache_bytes", BULK_BYTES)))
+        from ..founders.treeseq import apply_tile_option
+
+        apply_tile_option(f, self.storage_options.get("founder_tiles"))
         if not self.storage_options.get("lazy_founders", True):
             # every allele up front (the same alleles); the provenance stays with the founders
             src = f.haplotypes
@@ -537,6 +545,7 @@ class Population:
         opts = dict(self.storage_options)
         opts.pop("lazy_founders", None)
         opts.pop("founder_cache_bytes", None)
+        opts.pop("founder_tiles", None)
         if keep is None:
             return opts
         if not (keep == "all" or (isinstance(keep, (int, np.integer)) and not isinstance(keep, bool)
