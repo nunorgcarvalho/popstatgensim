@@ -1401,7 +1401,7 @@ class MosaicStore(GenomeStore):
             h0, h1 = 2 * s0, 2 * (s0 + size)
             founders = g == 0
             amap, r_off, r_left, r_founder = e_i64, e_i64, e_u32, e_i32
-            qmap, start, t_off, sw, ppar = e_i64, e_u8, e_i64, e_u32, e_i64
+            tab, sw = np.zeros((0, 4), dtype=np.int64), e_u32
             if not founders:
                 mark = np.zeros(h1 - h0, dtype=np.uint8)
                 _k.trace_mark(holder, h0, h1, mark)
@@ -1424,13 +1424,16 @@ class MosaicStore(GenomeStore):
                 if lh.shape[0]:
                     t = self._meiosis_records(g, lh)
                     par = self._meiosis_parents(g, lh >> 1)
-                    ppar = np.ascontiguousarray(par[2 * np.arange(lh.shape[0]) + (lh & 1)])
-                    qmap = np.full(h1 - h0, -1, dtype=np.int64)
-                    qmap[lh] = np.arange(lh.shape[0], dtype=np.int64)
-                    start, t_off, sw = t.start, t.offsets, t.switches
+                    # one row per holder: parent's first haplotype, first strand, switch range
+                    tab = np.full((h1 - h0, 4), -1, dtype=np.int64)
+                    tab[lh, 0] = 2 * par[2 * np.arange(lh.shape[0]) + (lh & 1)]
+                    tab[lh, 1] = t.start
+                    tab[lh, 2] = t.offsets[:-1]
+                    tab[lh, 3] = t.offsets[1:]
+                    sw = t.switches
                 del mark
             args = (p_off, lo, holder, np.int64(h0), np.int64(h1), founders, amap, r_off,
-                    r_left, r_founder, qmap, start, t_off, sw, ppar)
+                    r_left, r_founder, tab, sw)
             p_off, lo, holder = _trace_step(args, 2 * n, exact=amap.shape[0] > 0)
             del args
         return Mosaic(p_off, lo, (-(holder + 1)).astype(np.int32))

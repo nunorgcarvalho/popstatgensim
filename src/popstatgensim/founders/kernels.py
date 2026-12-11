@@ -124,16 +124,21 @@ def copy_read(rows, a, b, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P
 
 
 @njit(cache=True, parallel=True)
-def copy_take(rows, sites, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P, seed, out):
+def copy_take(rows, sites, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, P, seed, back,
+              out):
     """Alleles of haplotypes ``rows`` at the sorted sites ``sites`` into ``out``
     (len(rows), len(sites)): the alleles `copy_read` gives at those sites.
 
-    Walks each row from site to site, checking for a switch at every site in between, and looks
-    back to the last switch (as `copy_read` does at its first site) across a gap of more than
-    64 sites, so a read of scattered sites does not pay for the sites between them.
+    Two walks from site to site, both exact. Forward (``back`` False, for dense reads): check
+    for a switch at every site in between, and look back to the last switch (as `copy_read` does
+    at its first site) across a gap of more than 64 sites. Backward (``back`` True, for sparse
+    reads): look back from the new site for the last switch, but no further than the site before
+    (where the row in force is known); one uniform per site passed and a second only at the
+    switch found, so a read of scattered sites does not pay for the sites before the last switch.
     """
     overlay = ov_thr.shape[1] > 0
     n_s = sites.shape[0]
+    three = np.uint64(3)
     for k in prange(rows.shape[0]):
         r = rows[k]
         leaf = row_leaf[r]
@@ -143,7 +148,14 @@ def copy_take(rows, sites, thr, ov_idx, ov_thr, panel, row_leaf, row_adm, cumq, 
         cur = np.int64(-1)                 # the site ``src`` is in force at
         for i in range(n_s):
             s = sites[i]
-            if cur < 0 or s - cur > 64:
+            if back:
+                j = s
+                while j > cur and _bits53(key, three * np.uint64(j)) >= thr[j]:
+                    j -= 1
+                if j > cur:                # the last switch in (cur, s]: its row
+                    v = np.float64(_bits53(key, three * np.uint64(j) + np.uint64(1))) * _TWO53
+                    src = _dense_source(v, leaf, adm, cumq, P)
+            elif cur < 0 or s - cur > 64:
                 src = _source_back(key, s, thr, leaf, adm, cumq, P)
             else:
                 for jj in range(cur + 1, s + 1):
