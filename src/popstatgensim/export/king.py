@@ -197,14 +197,12 @@ def write_segments(ctx, path, *, chrom=None, sex_coding=None, min_mb: float = 3.
     fmt = {"StartMB": ".3f", "StopMB": ".3f", "Length": ".1f"}
     path = Path(path)
     tmp = path.with_name(path.name + ".tmp")
-    from .tables import format_column
+    from .tables import write_rows
 
-    out = [format_column(cols[k], "NA", fmt.get(k)) for k in names]
     head = names[:10] + ([""] if header_quirk else []) + names[10:]
     with open(tmp, "w", encoding="utf-8", newline="") as fh:
         fh.write("\t".join(head) + "\n")
-        for row in zip(*out):
-            fh.write("\t".join(row) + "\n")
+        write_rows(fh, names, [cols[k] for k in names], float_format=fmt)
     _gzip(tmp, path)
     E.record_profile(ctx, path, {
         "tool": "king", "version": "2.3.2 format", "mode": "ibdseg segments",
