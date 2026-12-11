@@ -564,18 +564,30 @@ def run_arm(a) -> dict:
 
     structure_checkpoints(pop, a, rec)
 
-    timing = {}
-    ia = ibd_by_ancestor(pop, idx, timing)
-    base = ia.pop("_base")
-    rec["ibd_by_ancestor"] = ia
-    rec["ibd_by_ancestor_timing"] = timing
-    rec["peak_gb_after_levels"] = peak_gb()
-
-    rec["ibd_degrees"] = ibd_degree_counts(pop, base, idx)
+    a.save(rec)
     rec["pedigree_degrees"] = {}
     for d in a.depths:
         rec["pedigree_degrees"][str(d)] = pedigree_degrees(pop, idx, d)
         log(f"pedigree degrees depth {d} done")
+    a.save(rec)
+
+    timing = {}
+    sub = idx
+    if a.ancestor_sample and idx.size > a.ancestor_sample:
+        sub = np.sort(np.random.default_rng(a.seed + 3).choice(idx, size=a.ancestor_sample, replace=False))
+    rec["ancestor_sample"] = int(sub.size)
+    ia = ibd_by_ancestor(pop, sub, timing)
+    base = ia.pop("_base")
+    rec["ibd_by_ancestor"] = ia
+    rec["ibd_by_ancestor_timing"] = timing
+    rec["peak_gb_after_levels"] = peak_gb()
+    a.save(rec)
+    del base
+
+    from popstatgensim.cohort.relatedness import ibd_segments_among
+
+    base = ibd_segments_among(pop, idx, min_cm=2.0)
+    rec["ibd_degrees"] = ibd_degree_counts(pop, base, idx)
     rec["t_total_s"] = time.perf_counter() - t_all
     rec["peak_gb"] = peak_gb()
     return rec
@@ -627,6 +639,8 @@ def main(argv=None):
         p.add_argument("--distance-sample", type=int, default=1500)
         p.add_argument("--fst-sample", type=int, default=8000)
         p.add_argument("--depths", type=int, nargs="*", default=[10, 14])
+        p.add_argument("--ancestor-sample", type=int, default=0,
+                       help="item 1 on a random subset of the cohort of this size (0: all)")
         p.add_argument("--out", required=True)
     sp.choices["arm"].add_argument("--arm", choices=["A", "B"], required=True)
     sp.choices["arm"].add_argument("--generations", type=int, default=50)
@@ -634,14 +648,18 @@ def main(argv=None):
     sp.choices["ten"].add_argument("--regime", choices=["profile", "trait"], default="profile")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    if a.cmd == "arm":
-        rec = run_arm(a)
-        tag = f"arm{a.arm}_n{a.n_cohort}_g{a.generations}_seed{a.seed}"
-    else:
-        rec = run_ten(a)
-        tag = f"ten_{a.regime}_n{a.n_cohort}_seed{a.seed}"
-    with open(os.path.join(a.out, tag + ".json"), "w") as f:
-        json.dump(rec, f, indent=1, default=_json)
+    tag = (f"arm{a.arm}_n{a.n_cohort}_g{a.generations}_seed{a.seed}" if a.cmd == "arm"
+           else f"ten_{a.regime}_n{a.n_cohort}_seed{a.seed}")
+
+    def save(rec, final=False):
+        path = os.path.join(a.out, tag + (".json" if final else ".partial.json"))
+        with open(path, "w") as f:
+            json.dump(rec, f, indent=1, default=_json)
+    a.save = save
+    rec = run_arm(a) if a.cmd == "arm" else run_ten(a)
+    save(rec, final=True)
+    if os.path.exists(os.path.join(a.out, tag + ".partial.json")):
+        os.remove(os.path.join(a.out, tag + ".partial.json"))
     log(f"wrote {tag}.json")
 
 
