@@ -448,6 +448,85 @@ def cross_chrom_share(pop) -> dict:
 
 # -- commands ---------------------------------------------------------------------------------
 
+BANDS = ((2.0, 4.0), (4.0, 6.0), (6.0, 10.0))
+
+
+def close_pairs(pop, idx: np.ndarray) -> set:
+    """Pairs (i, j), i < j global ids, of pedigree degree <= 3 (kinship >= 2^-4.5) among ``idx``,
+    through common ancestors within 6 generations: left out of the place ratios, as UK Biobank's
+    KING pairs of degree <= 3 are."""
+    K = pop.pedigree.kinship_matrix_within(idx, depth=6, min_kinship=2.0 ** -4.5, chunk=2000).tocoo()
+    up = K.row < K.col
+    a, b = idx[K.row[up]], idx[K.col[up]]
+    return np.minimum(a, b) * pop.individuals.n + np.maximum(a, b)
+
+
+def place_ratios(pop, idx: np.ndarray, place: np.ndarray, seg=None) -> dict:
+    """Within-place over between-place IBD rate (segments per pair) by length band, from the true
+    segments among ``idx`` (sorted ids; ``place`` aligned with ``idx``), pairs of degree <= 3 left
+    out. Also the two rates."""
+    from popstatgensim.cohort.relatedness import ibd_segments_among
+
+    if seg is None:
+        seg = ibd_segments_among(pop, idx, min_cm=BANDS[0][0])
+    n_all = pop.individuals.n
+    drop = close_pairs(pop, idx)
+    key = np.minimum(seg.i, seg.j) * n_all + np.maximum(seg.i, seg.j)
+    keep = ~np.isin(key, drop)
+    pos = np.searchsorted(idx, seg.i[keep]), np.searchsorted(idx, seg.j[keep])
+    same = place[pos[0]] == place[pos[1]]
+    L = seg.length_cm[keep]
+    cnt = np.bincount(place, minlength=int(place.max()) + 1).astype(float)
+    n_within = float((cnt * (cnt - 1) / 2).sum())
+    n_pairs = idx.size * (idx.size - 1) / 2
+    # close pairs by within/between
+    da, db = drop // n_all, drop % n_all
+    dsame = place[np.searchsorted(idx, da)] == place[np.searchsorted(idx, db)]
+    n_within -= float(dsame.sum())
+    n_between = n_pairs - float((cnt * (cnt - 1) / 2).sum()) - float((~dsame).sum())
+    out = {"n_places": int((cnt > 0).sum()), "within_pairs": n_within, "between_pairs": n_between,
+           "close_pairs_dropped": int(drop.size)}
+    for lo, hi in BANDS:
+        inb = (L >= lo) & (L < hi)
+        w = float((inb & same).sum()) / n_within
+        b = float((inb & ~same).sum()) / n_between
+        out[f"{lo:g}-{hi:g}"] = {"within": w, "between": b, "ratio": w / b if b > 0 else None,
+                                  "segments": int(inb.sum())}
+    return out
+
+
+def square_100km(pop, ids: np.ndarray) -> np.ndarray:
+    """Dense code of the 100 km British National Grid square of each birth cell."""
+    x = np.asarray(pop.individuals.attrs["x"], dtype=float)[ids]
+    y = np.asarray(pop.individuals.attrs["y"], dtype=float)[ids]
+    k = np.floor(x / 100).astype(np.int64) * 100 + np.floor(y / 100).astype(np.int64)
+    return np.unique(k, return_inverse=True)[1].reshape(-1)
+
+
+def center_stats(sim, pop, idx: np.ndarray, markers: np.ndarray) -> dict:
+    """The cohort by assessment center (nearest center to the residence, as recruitment uses):
+    Hudson F_ST between centers (cohort members with no relative of degree <= 3 kept first), and
+    the within/between-center IBD ratios."""
+    fam = sim.ascertainment_profile.family
+    code, _ = fam.centers_of(pop, idx)
+    code = np.asarray(code, dtype=np.int64)
+    drop = close_pairs(pop, idx)
+    n_all = pop.individuals.n
+    rel = np.unique(np.concatenate([drop // n_all, drop % n_all])) if drop.size else np.zeros(0, np.int64)
+    # keep one of each related cluster: drop the second member of every close pair
+    second = np.unique(np.maximum(drop // n_all, drop % n_all)) if drop.size else rel
+    unrel = ~np.isin(idx, second)
+    G = pop.genome.genotypes(idx[unrel], sites=markers)
+    K = int(code.max()) + 1
+    p, n = _group_freqs(G, code[unrel], K)
+    a, b = np.triu_indices(K, 1)
+    out = {"fst_centers": hudson_fst(p, n, np.column_stack([a, b])),
+           "n_unrelated": int(unrel.sum()), "n_markers": int(markers.size)}
+    out["ibd_ratio_centers"] = place_ratios(pop, idx, code)
+    out["ibd_ratio_squares"] = place_ratios(pop, idx, square_100km(pop, idx))
+    return out
+
+
 def structure_checkpoints(pop, a, rec) -> None:
     """Item 2 after the run: F_ST and IBD against distance in a sample of every 10th generation."""
     geom = cell_geometry(pop)
@@ -465,11 +544,18 @@ def structure_checkpoints(pop, a, rec) -> None:
             sub = np.sort(np.random.default_rng(a.seed + g).choice(ids, size=min(a.distance_sample, ids.size),
                                                                      replace=False))
             out["ibd_distance"] = ibd_vs_distance(pop, sub)
+            if a.ratio_sample:
+                rs = np.sort(np.random.default_rng(a.seed + 5 + g).choice(
+                    ids, size=min(a.ratio_sample, ids.size), replace=False))
+                out["ibd_ratio_squares"] = place_ratios(pop, rs, square_100km(pop, rs))
+                out["ibd_ratio_cells"] = place_ratios(
+                    pop, rs, np.asarray(pop.individuals.deme, dtype=np.int64)[rs])
         out["t_s"] = time.perf_counter() - t
         rec["structure"][str(g)] = out
         log(f"structure at generation {g}: F_ST neighbors {out['fst_neighbor_cells']:.2e}, "
             f"regions {out['fst_regions']:.2e} ({out['t_s']:.0f} s)")
     rec["peak_gb_after_structure"] = peak_gb()
+    return markers
 
 
 def run_arm(a) -> dict:
@@ -547,12 +633,14 @@ def run_arm(a) -> dict:
     del mos
     t = time.perf_counter()
     sites = np.flatnonzero(np.asarray(pop.map.chrom) == 21)
+    if a.places_only:
+        sites = sites[:0]
     total = 0.0
     for s0 in range(0, sites.size, 4096):
         total += float(pop.genome.genotypes(idx, sites=sites[s0:s0 + 4096]).sum())
     dt = time.perf_counter() - t
     rec["decode"] = {"chrom22_sites": int(sites.size), "t_s": dt,
-                     "t_all_sites_est_s": dt * pop.map.n_sites / sites.size}
+                     "t_all_sites_est_s": dt * pop.map.n_sites / max(1, sites.size)}
     rec["peak_gb_after_decode"] = peak_gb()
     log(f"composed in {rec['t_compose_s']:.0f} s; decode chr22 {dt:.0f} s")
 
@@ -562,9 +650,16 @@ def run_arm(a) -> dict:
     rec["trait_end"] = {"V_A": q.V_A, "V_Y": q.V_Y, "h2": q.h2, "genic_V_A_current": q.genic_V_A_current,
                         "rho_y": q.rho_y, "rho_g": q.rho_g, **cross_chrom_share(pop)}
 
-    structure_checkpoints(pop, a, rec)
-
+    markers = structure_checkpoints(pop, a, rec)
     a.save(rec)
+    t = time.perf_counter()
+    rec["centers"] = center_stats(sim, pop, idx, markers)
+    rec["t_centers_s"] = time.perf_counter() - t
+    a.save(rec)
+    if a.places_only:
+        rec["t_total_s"] = time.perf_counter() - t_all
+        rec["peak_gb"] = peak_gb()
+        return rec
     rec["pedigree_degrees"] = {}
     for d in a.depths:
         rec["pedigree_degrees"][str(d)] = pedigree_degrees(pop, idx, d)
@@ -612,7 +707,8 @@ def run_ten(a) -> dict:
     rec["ibd_per_pair"] = {f">={l:g}cM": int((base.length_cm >= l).sum()) / npairs for l in LENGTHS}
     rec["ibd_degrees"] = ibd_degree_counts(pop, base, idx)
     rec["pedigree_degrees"] = {str(d): pedigree_degrees(pop, idx, d) for d in a.depths if d <= 10}
-    structure_checkpoints(pop, a, rec)
+    markers = structure_checkpoints(pop, a, rec)
+    rec["centers"] = center_stats(sim, pop, idx, markers)
     rec["t_total_s"] = time.perf_counter() - t_all
     rec["peak_gb"] = peak_gb()
     return rec
@@ -639,6 +735,10 @@ def main(argv=None):
         p.add_argument("--distance-sample", type=int, default=1500)
         p.add_argument("--fst-sample", type=int, default=8000)
         p.add_argument("--depths", type=int, nargs="*", default=[10, 14])
+        p.add_argument("--ratio-sample", type=int, default=0,
+                       help="within/between-place IBD ratios on a sample of this size per checkpoint")
+        p.add_argument("--places-only", action="store_true",
+                       help="arm: only the run, the cohort, item 2 and the center measures")
         p.add_argument("--ancestor-sample", type=int, default=0,
                        help="item 1 on a random subset of the cohort of this size (0: all)")
         p.add_argument("--out", required=True)
@@ -648,7 +748,8 @@ def main(argv=None):
     sp.choices["ten"].add_argument("--regime", choices=["profile", "trait"], default="profile")
     a = ap.parse_args(argv)
     os.makedirs(a.out, exist_ok=True)
-    tag = (f"arm{a.arm}_n{a.n_cohort}_g{a.generations}_seed{a.seed}" if a.cmd == "arm"
+    tag = (f"arm{a.arm}_n{a.n_cohort}_g{a.generations}_seed{a.seed}" + ("_places" if a.places_only else "")
+           if a.cmd == "arm"
            else f"ten_{a.regime}_n{a.n_cohort}_seed{a.seed}")
 
     def save(rec, final=False):
