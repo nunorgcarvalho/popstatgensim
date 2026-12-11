@@ -22,6 +22,11 @@ from .base import (
 
 __all__ = ["Copying", "CopyingHaplotypes", "expected_r2", "expected_ld_score"]
 
+#: Mean gap between the sites of a `CopyingHaplotypes.take` at or above which each row walks
+#: back from every site rather than forward through the sites between (both are exact; at a
+#: switch probability near 1/2 the backward walk is faster from a mean gap of about 4).
+_SPARSE_GAP = 4
+
 
 class Copying(FounderSpec, kind="copying"):
     """Founders with linkage disequilibrium, copied from a small panel (a Li-Stephens-like model).
@@ -460,9 +465,11 @@ class CopyingHaplotypes(FounderHaplotypes):
         ss = np.ascontiguousarray(sites if ordered else sites[order])
         out = np.empty((urows.shape[0], ss.shape[0]), dtype=np.uint8)
         self._copied += out.size
+        # sparse reads (4 or more sites apart on average) look back from each site instead
+        back = int(ss[-1]) - int(ss[0]) >= _SPARSE_GAP * ss.shape[0]
         kernels.copy_take(np.ascontiguousarray(urows, dtype=np.int64), ss, self._thr,
                           self._ov_idx, self._ov_thr, self._panel, self._row_leaf, self._row_adm,
-                          self._cumq, np.int64(self._P), np.uint64(self._seed), out)
+                          self._cumq, np.int64(self._P), np.uint64(self._seed), back, out)
         if order is not None:
             res = np.empty_like(out)
             res[:, order] = out

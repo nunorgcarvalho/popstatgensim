@@ -65,9 +65,14 @@ def test_lazy_equals_eager_in_any_order():
     assert np.array_equal(lazy.materialize(packed=False).block(0, 3000), eager)
 
 
-def test_take_matches_eager_on_scattered_sites():
-    """`take` walks between near sites and looks back across far ones: same alleles either way,
-    with overlay sites, admixed haplotypes, repeated and unsorted sites and rows."""
+@pytest.mark.parametrize("sparse_gap", [0, 4, 10**9])
+def test_take_matches_eager_on_scattered_sites(monkeypatch, sparse_gap):
+    """`take` walks between near sites and looks back across far ones (forward walk), or looks
+    back from every site (backward walk; ``sparse_gap`` 0 always, 10**9 never): same alleles
+    either way, with overlay sites, admixed haplotypes, repeated and unsorted sites and rows."""
+    from popstatgensim.founders import copying
+
+    monkeypatch.setattr(copying, "_SPARSE_GAP", sparse_gap)
     m = GenomeMap.uniform(4000, n_chrom=3, morgans=3.0)
     base = Structured.islands(2, 40, 0.1, admixture=np.array([[0.5, 0.5]]))
     c = Copying(base=base, panel_size=6, switches_per_morgan=50.0, overlay_maf=0.2)
