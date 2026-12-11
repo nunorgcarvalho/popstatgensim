@@ -472,8 +472,9 @@ class GenomeStore(ABC):
         start = self.n_individuals
         self.generation_slices.append(slice(start, start + n))
         self._starts = np.append(self._starts, start)
+        compact = start + n <= np.iinfo(np.int32).max   # parent ids fit in int32
         for arr, lst in ((mother, self._mother), (father, self._father)):
-            a = arr.copy()
+            a = arr.astype(np.int32) if compact else arr.copy()
             a.setflags(write=False)
             lst.append(a)
         self._records.append(transmission)
