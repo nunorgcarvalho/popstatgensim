@@ -24,9 +24,10 @@ stages:
 """
 
 # digests of complete(traited()) without and with a bare ascertainment probability; repinned when the
-# polymorphic_only component field was added (every genetic component spec now carries it)
-PINNED_NONE = "8f88162ff6a7e4077442bb46dcfe6a3e99663200f276f47ef48c6c3f2c5546f9"
-PINNED_PROB = "6444003e69afd6cceb87220772f471ad34226f1e66cd764d1926de5eb180d02f"
+# polymorphic_only component field was added (every genetic component spec now carries it), and again
+# for the annotation fields (annotation, class_variance, class_alpha)
+PINNED_NONE = "5288406d6c1f27c97ae0582e0531230c7690f1a595afbc663413fb84ad592780"
+PINNED_PROB = "aac76f06019ccc0c8f6f6942cb977946d4efc7177c6e20168c9f1229a6ba0a4d"
 
 
 def sheet(ascertain=None, **cohort):

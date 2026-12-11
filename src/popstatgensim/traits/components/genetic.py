@@ -43,27 +43,34 @@ __all__ = ["GeneticComponent", "Additive", "Dominance", "ParentalGenetic", "DIST
            "DISTRIBUTION_TAGS", "dist_tags"]
 
 #: Named effect-size distributions (all with unit variance before calibration).
-DISTRIBUTIONS = ("normal", "laplace", "equal", "equal_symmetric")
+DISTRIBUTIONS = ("normal", "laplace", "equal", "equal_symmetric", "rademacher")
 
 
 #: What each named distribution declares: ``symmetric`` (mean zero: the standardized draws have
 #: expectation 0) and ``independent_sites`` (draws at different sites are independent, so their
 #: cross-products have expectation 0 together with a zero mean). ``"equal"`` is all +1;
 #: ``"equal_symmetric"`` fixes the number of -1 entries, which makes the signs negatively
-#: correlated across sites. A mixture is a scale mixture of independent normals.
+#: correlated across sites. ``"rademacher"`` is an independent fair sign at each site with
+#: magnitude 1. A mixture is a scale mixture of independent normals. ``deterministic_magnitude``:
+#: the magnitude of the standardized draw is the constant 1, so with an annotation law the effect
+#: is a function of the annotation (and the frequency) and a sign only.
 DISTRIBUTION_TAGS = {
-    "normal": {"symmetric": True, "independent_sites": True},
-    "laplace": {"symmetric": True, "independent_sites": True},
-    "equal": {"symmetric": False, "independent_sites": True},
-    "equal_symmetric": {"symmetric": True, "independent_sites": False},
+    "normal": {"symmetric": True, "independent_sites": True, "deterministic_magnitude": False},
+    "laplace": {"symmetric": True, "independent_sites": True, "deterministic_magnitude": False},
+    "equal": {"symmetric": False, "independent_sites": True, "deterministic_magnitude": True},
+    "equal_symmetric": {"symmetric": True, "independent_sites": False,
+                        "deterministic_magnitude": True},
+    "rademacher": {"symmetric": True, "independent_sites": True, "deterministic_magnitude": True},
 }
 
 
 def dist_tags(dist) -> dict:
-    """Declared properties (``symmetric``, ``independent_sites``) of an effect distribution."""
+    """Declared properties (``symmetric``, ``independent_sites``, ``deterministic_magnitude``) of
+    an effect distribution."""
     if isinstance(dist, str):
         return dict(DISTRIBUTION_TAGS[dist])
-    return {"symmetric": True, "independent_sites": True}      # ("mixture", weights, variances)
+    return {"symmetric": True, "independent_sites": True,       # ("mixture", weights, variances)
+            "deterministic_magnitude": False}
 
 
 def _normalize_dist(dist) -> str | tuple:
@@ -127,7 +134,8 @@ class GeneticComponent(VarComponent, abstract=True):
         Default -1, the standardized-scale model of the alpha.
     dist : str or tuple
         Distribution of the standardized draws: ``"normal"``, ``"laplace"``, ``"equal"`` (all
-        +1), ``"equal_symmetric"`` (+1, with floor(m/2) random entries -1), or
+        +1), ``"equal_symmetric"`` (+1, with floor(m/2) random entries -1), ``"rademacher"``
+        (independent fair signs, magnitude 1), or
         ``("mixture", weights, variances)`` (a scale mixture of normals; variances are
         relative).
     sites : (M,) bool mask or (k,) int array, optional
@@ -145,6 +153,17 @@ class GeneticComponent(VarComponent, abstract=True):
         Explicit per-allele effects, bypassing the draw. A full-length vector makes its nonzero
         entries causal; a vector as long as an index array ``sites`` gives the effects at those
         sites. With ``var`` they are rescaled per ``calibrate``; without, used as given.
+    annotation : str, optional
+        Name of the per-site functional annotation, a column of ``Founders.site_attrs`` (one class
+        label per site, strings or ints). Declares the effect law of
+        :func:`~popstatgensim.traits.effects.declared_variance`: the effect at a site of class
+        ``c`` has variance ``class_variance[c] [2 p0 (1 - p0)]^class_alpha[c]`` (times the sign
+        draw). None (default): one class for all sites, ``Var(b_j) ~ [2 p0_j (1 - p0_j)]^alpha``.
+    class_variance : dict of str -> float, optional
+        Relative variance of each annotation class (default 1). Classes are matched by
+        ``str(label)``. Needs ``annotation``.
+    class_alpha : dict of str -> float, optional
+        Frequency exponent of each annotation class (default ``alpha``). Needs ``annotation``.
     calibrate : {"genic", "realized", "none"}
         ``"genic"``: scale so that ``sum_j v_j b_j^2 = var`` (v_j the genic weight; for
         ``Additive`` this is ``sum 2 p0 (1 - p0) b^2``, the variance under random mating and
@@ -164,6 +183,9 @@ class GeneticComponent(VarComponent, abstract=True):
     polymorphic_only: bool = True
     effects: NDArray[np.float64] | None = None
     calibrate: Literal["genic", "realized", "none"] = "genic"
+    annotation: str | None = None
+    class_variance: dict[str, float] | None = None
+    class_alpha: dict[str, float] | None = None
 
     #: Whether the genotype term reads the parents (founders get 0, recorded).
     needs_parents = False
@@ -207,6 +229,23 @@ class GeneticComponent(VarComponent, abstract=True):
                     raise ValueError("site indices must be >= 0")
                 if np.unique(s).size != s.size:
                     raise ValueError("site indices must be unique")
+        if self.annotation is None:
+            if self.class_variance is not None or self.class_alpha is not None:
+                raise ValueError("class_variance and class_alpha need annotation= (the name of the "
+                                 "per-site annotation column)")
+        else:
+            if not self.annotation:
+                raise ValueError("annotation must be a non-empty column name")
+            if self.effects is not None:
+                raise ValueError("explicit effects are not drawn from an annotation law; give "
+                                 "annotation or effects, not both")
+            for name, d in (("class_variance", self.class_variance),
+                            ("class_alpha", self.class_alpha)):
+                for k, v in (d or {}).items():
+                    if not math.isfinite(v) or (name == "class_variance" and v < 0):
+                        raise ValueError(f"{name}[{k!r}] must be finite"
+                                         + (" and >= 0" if name == "class_variance" else "")
+                                         + f", got {v}")
         if self.effects is not None:
             e = self.effects
             if e.ndim != 1 or not np.isfinite(e).all():
