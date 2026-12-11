@@ -10,7 +10,7 @@ import numpy as np
 
 from ._lazy import kernels as _k
 from .founders import FounderHaplotypes
-from .map import GenomeMap
+from .map import GenomeMap, recombination_fraction
 from .mosaic import Mosaic, compose, concat
 from .mutation import Mutations
 from .transmission import (
@@ -54,9 +54,10 @@ def genome_resolution(store: "GenomeStore") -> str:
 def mean_adjacent_recombination(map: GenomeMap) -> float:
     """Mean recombination fraction between adjacent sites of ``map``.
 
-    Haldane's ``(1 - exp(-2 d)) / 2`` for adjacent sites ``d`` Morgans apart on one chromosome,
-    1/2 for sites on different chromosomes (and for every pair on an unlinked map); 0.0 with
-    fewer than two sites. 1/2 means the sites are effectively unlinked.
+    The map's map function (`recombination_fraction`: Haldane's ``(1 - exp(-2 d)) / 2``, or the
+    gamma model's with crossover interference) for adjacent sites ``d`` Morgans apart on one
+    chromosome, 1/2 for sites on different chromosomes (and for every pair on an unlinked map);
+    0.0 with fewer than two sites. 1/2 means the sites are effectively unlinked.
     """
     if map.n_sites < 2:
         return 0.0
@@ -64,7 +65,7 @@ def mean_adjacent_recombination(map: GenomeMap) -> float:
         return 0.5
     same = map.chrom[1:] == map.chrom[:-1]
     d = np.maximum(np.diff(map.pos_cm), 0.0) / 100.0
-    r = np.where(same, 0.5 * -np.expm1(-2.0 * d), 0.5)
+    r = np.where(same, recombination_fraction(d, map.interference_nu), 0.5)
     return float(r.mean())
 
 

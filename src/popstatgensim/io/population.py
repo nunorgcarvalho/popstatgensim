@@ -230,6 +230,8 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
         d = mp.to_dict()
         state["map"] = {"unlinked": bool(mp.unlinked),
                         "recipe": None if d.get("kind") == "arrays" else d}
+        if mp.interference_nu is not None and d.get("kind") == "arrays":
+            state["map"]["interference_nu"] = mp.interference_nu   # written only when set
         if mp.sex_specific and d.get("kind") == "arrays":
             # sex-specific maps (written only when present, so other saves are unchanged)
             if mp.sex_ratio_fm is not None:
@@ -432,7 +434,8 @@ def read_population(path, *, verify: bool = True) -> dict:
             sex = ({k: r.get("map.npz", k) for k in _SEX_MAP_ARRAYS}
                    if ms.get("sex_arrays") else {})
             mp = GenomeMap(arrays["chrom"], arrays["pos_bp"], arrays["pos_cm"], arrays["chrom_cm"],
-                           unlinked=ms["unlinked"], sex_ratio_fm=ms.get("sex_ratio_fm"), **sex)
+                           unlinked=ms["unlinked"], sex_ratio_fm=ms.get("sex_ratio_fm"),
+                           interference_nu=ms.get("interference_nu"), **sex)
 
         # founders
         fs = state["founders"]
