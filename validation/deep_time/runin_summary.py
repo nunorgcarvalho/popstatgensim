@@ -26,13 +26,86 @@ def fmt(x, p=3):
     return str(x)
 
 
+def tail_fit(ia, npairs, ref=49):
+    """Per-generation rates by bin against the constant-size shape g exp(-g L / 50) (g: depth of
+    the ancestor below generation ``ref``, where most of the cohort is), scaled to the bins with
+    g >= 6, and the share of segments the shape puts below the founders (g >= ref + 1)."""
+    import math
+
+    levels = ia["levels"]
+    last = ia["latest_generation"]
+    print(f"Per-generation rate (per 1,000 pairs) against the constant-size shape, depth from generation {ref}:\n")
+    print("| L | " + " | ".join(f"depth {ref - lv - (((levels[i + 1] - 1) if i + 1 < len(levels) else last) - lv) / 2:.1f}"
+                              for i, lv in enumerate(levels)) + " | fitted share beyond the founders |")
+    print("|---|" + "---|" * (len(levels) + 1))
+    for L in (2, 3, 4):
+        c = L / 50.0
+        obs, th, gs = [], [], []
+        for i, lv in enumerate(levels):
+            hi = (levels[i + 1] - 1) if i + 1 < len(levels) else last
+            n_g = hi - lv + 1
+            g = ref - (lv + hi) / 2
+            v = ia["bins"][f"{lv - last}..{hi - last}"][f">={L}cM"]
+            obs.append(1e3 * v / npairs / n_g)
+            th.append(max(g, 0.5) * math.exp(-c * max(g, 0.5)))
+            gs.append(g)
+        use = [i for i, g in enumerate(gs) if g >= 6]
+        k = sum(obs[i] * th[i] for i in use) / sum(th[i] ** 2 for i in use)
+        D = ref + 0.5
+        miss = k * math.exp(-c * D) * (D / c + 1 / c ** 2)
+        tot = 1e3 * ia["total"][f">={L}cM"] / npairs
+        print(f"| {L} cM | " + " | ".join(f"{o:.2f} ({k * t:.2f})" for o, t in zip(obs, th))
+              + f" | {miss / (miss + tot):.2f} |")
+    print("\n(observed, with the fitted shape in parentheses)\n")
+
+
+UKB_RATIO = {"centers": (1.06, 1.40, 1.75), "squares": (1.07, 1.56, 2.01)}
+
+
+def print_places(places, tens):
+    bands = ("2-4", "4-6", "6-10")
+    print("### Within-place over between-place IBD (segments per pair), degree <= 3 pairs left out\n")
+    print("| run | place | generation | " + " | ".join(f"{b} cM" for b in bands) + " |")
+    print("|---|---|---|---|---|---|")
+    runs = [(f"arm {k}", r) for k, r in sorted(places.items())] + [(f"10 gen ({k})", r) for k, r in sorted(tens.items())]
+    for name, r in runs:
+        for g, st in sorted(r["structure"].items(), key=lambda x: int(x[0])):
+            for pk, pl in (("ibd_ratio_squares", "100 km square, random sample"), ("ibd_ratio_cells", "20 km cell, random sample")):
+                if pk in st:
+                    print(f"| {name} | {pl} | {g} | " + " | ".join(f"{st[pk][b]['ratio']:.2f}" for b in bands) + " |")
+        c = r["centers"]
+        last = max(int(x) for x in r["structure"])
+        print(f"| {name} | assessment center, cohort | end | " + " | ".join(f"{c['ibd_ratio_centers'][b]['ratio']:.2f}" for b in bands) + " |")
+        print(f"| {name} | 100 km square, cohort | end | " + " | ".join(f"{c['ibd_ratio_squares'][b]['ratio']:.2f}" for b in bands) + " |")
+    print("| UK Biobank (UK ancestry) | assessment center | - | " + " | ".join(f"{v:.2f}" for v in UKB_RATIO["centers"]) + " |")
+    print("| UK Biobank (UK ancestry) | 100 km birth square | - | " + " | ".join(f"{v:.2f}" for v in UKB_RATIO["squares"]) + " |")
+    print("\n### F_ST between assessment centers (cohort, one member of each degree <= 3 pair dropped)\n")
+    print("| run | F_ST | unrelated members |")
+    print("|---|---|---|")
+    for name, r in runs:
+        print(f"| {name} | {r['centers']['fst_centers']:.2e} | {r['centers']['n_unrelated']:,} |")
+    print("| UK Biobank (UK ancestry) | 8.28e-05 | 381,113 (EUR unrelated) |")
+    print("\n### F_ST between places in random samples, every 10 generations (places-only reruns)\n")
+    print("| run | generation | neighbors / regions / far cells |")
+    print("|---|---|---|")
+    for name, r in runs:
+        for g, st in sorted(r["structure"].items(), key=lambda x: int(x[0])):
+            print(f"| {name} | {g} | {st['fst_neighbor_cells']:.2e} / {st['fst_regions']:.2e} / {st['fst_far_cells']:.2e} |")
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("dir")
     ap.add_argument("--n", type=int, required=True)
+    ap.add_argument("--places", default=None, help="print only the place tables; the 10-generation records' dir")
     a = ap.parse_args()
-    arms = {r["arm"]: r for r in load(a.dir, f"arm*_n{a.n}_*.json").values()}
+    arms = {r["arm"]: r for k, r in load(a.dir, f"arm*_n{a.n}_*.json").items() if "places" not in k}
     tens = {r["regime"]: r for r in load(a.dir, f"ten_*_n{a.n}_*.json").values()}
+    if a.places:
+        places = {r["arm"]: r for k, r in load(a.dir, f"arm*_n{a.n}_*places.json").items()}
+        ptens = {r["regime"]: r for r in load(a.places, f"ten_*_n{a.n}_*.json").values()}
+        print_places(places, ptens)
+        return
 
     print("### Cost\n")
     print("| stage | " + " | ".join(f"arm {k}" for k in sorted(arms)) + " |")
@@ -64,6 +137,7 @@ def main():
             print(f"| {b} | " + " | ".join(f"{1e3 * v[f'>={l}cM'] / npairs:.3f}" for l in (2, 3, 4))
                   + f" | {v['>=2cM'] / tot2:.3f} |")
         print("| all | " + " | ".join(f"{1e3 * ia['total'][f'>={l}cM'] / npairs:.3f}" for l in (2, 3, 4)) + " | 1 |\n")
+        tail_fit(ia, npairs)
 
     print("### Item 2: structure every 10 generations\n")
     print("| generation | " + " | ".join(f"arm {k}: F_ST neighbors / regions / far cells" for k in sorted(arms)) + " |")
