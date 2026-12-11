@@ -2244,7 +2244,7 @@ document may be amended after the slice, through the coordinator, before wave 3 
 
 | id | project | task | model | acceptance |
 |---|---|---|---|---|
-| V0 | psgs | Vocabulary renames: relation `spouses` to `mates` (and `parents_of_spouses`), value label `A_total` to `g`, new label `e`; relations moved to a registry with roles and symmetry | Haiku, reviewed by Sonnet | full test suite passes; no old name left outside `docs/architecture/alpha_inventory.md` |
+| V0 | psgs | Vocabulary renames: relation `spouses` to `mates` (and `parents_of_spouses`), value label `A_total` to `g`, new label `e`; relations moved to a registry with roles and symmetry | Haiku, reviewed by Sonnet | full test suite passes; no old name left outside `docs/archive/alpha_inventory.md` |
 
 ### Wave 1 (parallel; no dependencies beyond V0)
 

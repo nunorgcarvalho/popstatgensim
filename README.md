@@ -35,7 +35,7 @@ family structure, mating, transmission and population structure bias what estima
   diagnosis of each claim against the assumptions it rests on.
 
 This is the **beta** (version 0.2), a rewrite of the alpha that lived on `main`; the alpha's
-notebooks are kept in `notebooks/alpha/`.
+notebooks are kept in `notebooks/archive/alpha/`.
 
 ## Installation
 
@@ -177,7 +177,7 @@ by their parts with `result.get(param, label, traits)`; any string is a legal la
   | `08_simmgr` | psgs as a simmgr tool: the node graph, shared nodes, the same answers through simmgr (needs simmgr v2, `SIMMGR_SRC`) | about 15 s |
 
   Notebooks 01 to 03 are about the simulator, 04 and 05 about the request and study layers, 06
-  to 08 about estimators, checks and simmgr. The alpha's notebooks are in `notebooks/alpha/`.
+  to 08 about estimators, checks and simmgr. The alpha's notebooks are in `notebooks/archive/alpha/`.
 - `docs/validation_report.md` records what the simulator was checked against at realistic sizes,
   and what was found. `validation/` holds the scripts, which you can rerun with
   `bash validation/run_slurm.sh` or one at a time with
