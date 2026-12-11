@@ -72,6 +72,7 @@ class ExportContext:
         self._sorted_idx, self._sorted_pos = self.samples.idx[order], order
         self._cache: dict = {}
         self.truth_files: list[Path] = []
+        self.phase_stats = {"het": 0, "switch": 0, "flip": 0}
 
     # -- randomness ---------------------------------------------------------------------------
 
@@ -192,22 +193,12 @@ class ExportContext:
             g[self.missing_mask(a, b)] = MISSING_DOSAGE
             yield slice(a, b), g
 
-    def haplotype_blocks(self, sl: slice | None = None, block_size: int | None = None
-                         ) -> Iterator[tuple[slice, np.ndarray]]:
-        """Like `genotype_blocks`, but yields ``(slice, (n, 2, w) int8)`` ALT alleles per
-        haplotype (``[:, 0]`` maternal, ``[:, 1]`` paternal) with the missing calls of
-        `genotype_blocks` (the same mask, both haplotypes) set to `MISSING_DOSAGE`."""
-        sl = slice(0, self.m) if sl is None else sl
-        sub = self.view.subset(sites=sl)
-        w = block_size or max(1, min(4096, 2_000_000 // max(self.n, 1)))
-        for a in range(0, sub.m, w):
-            b = min(sub.m, a + w)
-            h = sub.reader.haplotypes(slice(sub.sites[a], sub.sites[b - 1] + 1)
-                                      if int(sub.sites[b - 1]) - int(sub.sites[a]) == b - a - 1
-                                      else sub.sites[a:b]).astype(np.int8)
-            h[np.broadcast_to(self.missing_mask(sl.start + a, sl.start + b)[:, None, :],
-                              h.shape)] = MISSING_DOSAGE
-            yield slice(sl.start + a, sl.start + b), h
+    def phased_blocks(self, sl: slice | None = None, block_size: int | None = None):
+        """Observed haplotypes in blocks: ``(slice, (n, 2, w) int8)`` with the layout's phasing
+        errors and missing calls applied (see `popstatgensim.export.phasing`)."""
+        from .phasing import phased_blocks
+
+        return phased_blocks(self, sl, block_size)
 
     # -- files --------------------------------------------------------------------------------
 

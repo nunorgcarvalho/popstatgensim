@@ -42,6 +42,7 @@ from .coding import (MissingCodes, PLINK_SEX, SEX_CODINGS, SexCoding, UKB_SEX, U
 from .context import MISSING_DOSAGE, ExportContext
 from .exporter import ExportResult, export_cohort
 from .layout import IdScheme, Layout, Missingness, Output, VariantScheme
+from .phasing import PhaseErrors
 from .presets import PRESETS, Convention, conventions, preset, preset_names
 from .tables import pair_columns, segment_columns, write_delimited
 from .writers import BUILTIN, KINDS, Writer, WriterInfo, resolve_writer, writer
@@ -51,4 +52,4 @@ __all__ = ["export_cohort", "ExportResult", "ExportContext", "Layout", "Output",
            "SEX_CODINGS", "UNKNOWN_SEX", "sex_coding", "MISSING_DOSAGE", "writer", "Writer",
            "WriterInfo", "BUILTIN", "KINDS", "resolve_writer", "write_delimited",
            "pair_columns", "segment_columns", "preset", "preset_names", "conventions",
-           "Convention", "PRESETS", "ages_at_measurement", "reference_year_age"]
+           "Convention", "PRESETS", "PhaseErrors", "ages_at_measurement", "reference_year_age"]

@@ -143,7 +143,7 @@ def write_plink2(ctx, path, *, chrom=None, sex_coding=PLINK_SEX, fid: bool = Tru
                            hardcall_phase_present=phased)
     try:
         if phased:
-            for _, h in ctx.haplotype_blocks(sl, block_size):
+            for _, h in ctx.phased_blocks(sl, block_size):
                 # (w, 2n) alleles, sample-major: maternal, paternal; -9 on both when missing
                 a = np.ascontiguousarray(h.transpose(2, 0, 1).reshape(h.shape[2], -1),
                                          dtype=np.int32)

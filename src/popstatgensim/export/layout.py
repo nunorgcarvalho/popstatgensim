@@ -16,6 +16,7 @@ from typing import Any, Literal
 
 from ..core.spec import Spec, field
 from .coding import MissingCodes, SexCoding, sex_coding
+from .phasing import PhaseErrors
 
 __all__ = ["IdScheme", "VariantScheme", "Missingness", "Output", "Layout"]
 
@@ -205,8 +206,8 @@ class Layout(Spec):
         A label recorded in the export manifest.
     outputs : tuple of Output
         The files to write, in order.
-    ids, variants, missingness, missing
-        See `IdScheme`, `VariantScheme`, `Missingness` and `MissingCodes`.
+    ids, variants, missingness, missing, phase_errors
+        See `IdScheme`, `VariantScheme`, `Missingness`, `MissingCodes` and `PhaseErrors` (phasing errors of phased haplotype outputs, off by default).
     birth_years : (int, int)
         Year-of-birth window of the cohort's latest generation for the export's own synthetic
         years (see `popstatgensim.export.samples.birth_years`); unused when the population
@@ -219,6 +220,7 @@ class Layout(Spec):
     variants: VariantScheme = field(default_factory=VariantScheme)
     missingness: Missingness = field(default_factory=Missingness)
     missing: MissingCodes = field(default_factory=MissingCodes)
+    phase_errors: PhaseErrors = field(default_factory=PhaseErrors)
     birth_years: tuple[int, int] = (1937, 1970)
 
     def validate(self) -> None:

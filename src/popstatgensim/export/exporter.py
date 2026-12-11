@@ -203,6 +203,10 @@ def export_cohort(cohort, root, layout, *, seed: int, sites=None, truth_root=Non
     }
     if layout.name in PRESETS:      # which conventions are public, from h2est, or placeholders
         manifest["conventions"] = [c.to_dict() for c in PRESETS[layout.name].conventions]
+    if layout.phase_errors.active:
+        manifest["phase_errors"] = {**layout.phase_errors.to_dict(),
+                                    "streams": ["phase_switch", "phase_flip"],
+                                    "realized": dict(ctx.phase_stats)}
     mpath = truth_root / "export.json"
     with open(mpath, "w", encoding="utf-8") as fh:
         json.dump(manifest, fh, indent=1)
