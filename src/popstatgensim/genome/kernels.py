@@ -300,7 +300,7 @@ def trace_mark(holder, h0, h1, mark):
 
 @njit(cache=True)
 def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder,
-               qmap, start, t_off, sw, ppar, out_lo, out_holder, w0, write):
+               qmap, start, t_off, sw, ppar, out_lo, out_holder, w0, write, limit):
     n = 0
     last = np.int64(0)
     for i in range(p0, p1):
@@ -310,7 +310,7 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
         if h < 0 or h < h0 or h >= h1:
             # not held in this generation: copied as it is
             if n == 0 or h != last:
-                if write:
+                if write and w0 + n < limit:
                     out_lo[w0 + n] = a
                     out_holder[w0 + n] = h
                 n += 1
@@ -320,7 +320,7 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
         if founders:
             v = -(h + 1)
             if n == 0 or v != last:
-                if write:
+                if write and w0 + n < limit:
                     out_lo[w0 + n] = a
                     out_holder[w0 + n] = v
                 n += 1
@@ -333,7 +333,7 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
             s = _upper_bound(r_left, r_off[row], r_off[row + 1], a) - 1
             v = -(np.int64(r_founder[s]) + 1)
             if n == 0 or v != last:
-                if write:
+                if write and w0 + n < limit:
                     out_lo[w0 + n] = a
                     out_holder[w0 + n] = v
                 n += 1
@@ -343,7 +343,7 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
             while s < e and np.int64(r_left[s]) < b:
                 v = -(np.int64(r_founder[s]) + 1)
                 if v != last:
-                    if write:
+                    if write and w0 + n < limit:
                         out_lo[w0 + n] = r_left[s]
                         out_holder[w0 + n] = v
                     n += 1
@@ -358,7 +358,7 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
         strand = (np.int64(start[q]) + (j - k0)) & 1
         v = base + strand
         if n == 0 or v != last:
-            if write:
+            if write and w0 + n < limit:
                 out_lo[w0 + n] = a
                 out_holder[w0 + n] = v
             n += 1
@@ -367,7 +367,7 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
             strand ^= 1
             v = base + strand
             if v != last:
-                if write:
+                if write and w0 + n < limit:
                     out_lo[w0 + n] = sw[j]
                     out_holder[w0 + n] = v
                 n += 1
@@ -385,7 +385,7 @@ def trace_count(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
     for k in prange(p_off.shape[0] - 1):
         counts[k] = _trace_row(p_off[k], p_off[k + 1], lo, holder, h0, h1, founders, amap,
                                r_off, r_left, r_founder, qmap, start, t_off, sw, ppar,
-                               d_lo, d_h, 0, False)
+                               d_lo, d_h, 0, False, 0)
 
 
 @njit(cache=True, parallel=True)
@@ -400,7 +400,43 @@ def trace_fill(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_found
     """
     for k in prange(p_off.shape[0] - 1):
         _trace_row(p_off[k], p_off[k + 1], lo, holder, h0, h1, founders, amap, r_off, r_left,
-                   r_founder, qmap, start, t_off, sw, ppar, out_lo, out_holder, out_off[k], True)
+                   r_founder, qmap, start, t_off, sw, ppar, out_lo, out_holder, out_off[k], True,
+                   out_lo.shape[0])
+
+
+@njit(cache=True, parallel=True)
+def trace_step(p_off, lo, holder, h0, h1, founders, amap, r_off, r_left, r_founder, qmap,
+               start, t_off, sw, ppar, blocks, cap_off, buf_lo, buf_holder, rstart, counts,
+               overflow):
+    """A trace step in one pass (`trace_fill` without the counting pass): rows
+    ``blocks[b]:blocks[b+1]`` write their pieces, one row after another, into
+    ``buf[cap_off[b]:cap_off[b+1]]``; ``rstart`` and ``counts`` give each row's place and
+    count there. A block whose pieces do not fit sets ``overflow[b]`` (its rows are then
+    redone by the caller)."""
+    for b in prange(blocks.shape[0] - 1):
+        w = cap_off[b]
+        end = cap_off[b + 1]
+        for k in range(blocks[b], blocks[b + 1]):
+            c = _trace_row(p_off[k], p_off[k + 1], lo, holder, h0, h1, founders, amap, r_off,
+                           r_left, r_founder, qmap, start, t_off, sw, ppar, buf_lo, buf_holder,
+                           w, True, end)
+            if w + c > end:
+                overflow[b] = 1
+                break
+            rstart[k] = w
+            counts[k] = c
+            w += c
+
+
+@njit(cache=True, parallel=True)
+def trace_gather(rstart, counts, buf_lo, buf_holder, off, out_lo, out_holder):
+    """Copy each row's pieces from the step's buffer to ``out[off[k]:off[k+1]]``."""
+    for k in prange(counts.shape[0]):
+        a = rstart[k]
+        o = off[k]
+        for i in range(counts[k]):
+            out_lo[o + i] = buf_lo[a + i]
+            out_holder[o + i] = buf_holder[a + i]
 
 
 # ---------------------------------------------------------------------------------------------
