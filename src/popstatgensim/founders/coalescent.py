@@ -25,6 +25,16 @@ above the hand-off (constant, no growth, from the hand-off back to the deme's ne
 should be the short time scale's effective size. Unset, it is the number of founders sampled
 from the deme (the census size of a population the founders are the whole of).
 
+**Time** (D-0152). Without ``runin`` the history's time 0 is the hand-off. With ``runin = R``
+the history is read in time before today and shifted by ``R`` (`histories.shift_graph`): the
+hand-off sits ``R`` generations before today, so the history stays fixed in time before today
+whatever the run-in's length. The package's named histories (``model="uk_fitted@1"``,
+`founders.histories`) are written in time before today and need ``runin``.
+
+**DTWF window** (D-0152): ``recent_model=("dtwf", "auto")`` (the default) ends the window after
+the last steep size change of the sampled demes above the hand-off (`histories.dtwf_window`;
+200 generations for ``uk_fitted@1`` with a 50-generation run-in).
+
 **Realizations and replicates** (review 6.1). A realization is one simulated history, fixed by
 its seed. By default each population draws its own (``library_size`` None: an independent draw
 from the founders' random stream). With ``library_size = L`` the spec has a library of ``L``
@@ -56,6 +66,7 @@ from numpy.typing import NDArray
 
 from ..core.errors import require
 from ..genome.map import GenomeMap
+from . import histories as _hist
 from .base import Founders, FounderSpec
 from .sites import parse_rule, select_sites
 from .treeseq import CACHE_BYTES, TS_BYTES, ChromosomeSource, TreeSequenceHaplotypes, site_counts
@@ -318,7 +329,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
         the founders' demes. With neither ``model`` nor ``demography``, one deme (its name is
         the only key) of constant size ``handoff_size``.
     model : str, optional
-        A stdpopsim demographic model of ``species`` (e.g. ``"AncientEurope_4A21"``).
+        A history of the package (``"uk_fitted@1"``, `founders.histories`; needs ``runin``) or a
+        stdpopsim demographic model of ``species`` (e.g. ``"AncientEurope_4A21"``).
     demography : dict, optional
         A demes graph (``demes`` dict form, time units generations), instead of ``model``.
     handoff_size : float, optional
@@ -341,10 +353,16 @@ class Coalescent(FounderSpec, kind="coalescent"):
         The uniform chromosomes (only without a genetic map).
     mutation_rate : float, optional
         Per bp per generation; None: the stdpopsim model's, else `DEFAULT_MUTATION_RATE`.
-    recent_model : (str, float) or None
-        ``("dtwf", T)``: the discrete-time Wright-Fisher model for the last ``T`` generations,
-        then Hudson's coalescent (needed when the founders are a large share of the population,
-        as they are at the hand-off). None: Hudson's coalescent throughout.
+    recent_model : (str, float or "auto") or None
+        ``("dtwf", T)``: the discrete-time Wright-Fisher model for the ``T`` generations above
+        the hand-off, then Hudson's coalescent (needed when the founders are a large share of
+        the population, as they are at the hand-off). ``("dtwf", "auto")`` (the default): ``T``
+        ends after the last steep size change (`histories.dtwf_window`, D-0152). None: Hudson's
+        coalescent throughout.
+    runin : float, optional
+        The run-in's length (generations from the hand-off to today): the history (``model`` or
+        ``demography``) is read in time before today and shifted by it (D-0152). None: the
+        history's time 0 is the hand-off (not allowed for the package's named histories).
     library_size : int, optional
         Draw the realization from a library of this many (see the module docstring); None:
         independent draws.
@@ -363,9 +381,10 @@ class Coalescent(FounderSpec, kind="coalescent"):
     length_bp: float | None = None
     recombination_rate: float | None = None
     mutation_rate: float | None = None
-    recent_model: tuple[str, float] | None = ("dtwf", 100.0)
+    recent_model: tuple[str, float | str] | None = ("dtwf", "auto")
     library_size: int | None = None
     realization: int | None = None
+    runin: float | None = None
 
     supplies_map = True
 
@@ -395,8 +414,19 @@ class Coalescent(FounderSpec, kind="coalescent"):
             raise ValueError("mutation_rate must be > 0")
         if self.recent_model is not None:
             kind, t = self.recent_model
-            if kind != "dtwf" or not t > 0:
-                raise ValueError("recent_model must be ('dtwf', T) with T > 0, or None")
+            if kind != "dtwf" or not (t == "auto" or (not isinstance(t, str) and t > 0)):
+                raise ValueError("recent_model must be ('dtwf', T) with T > 0 or 'auto', or None")
+        if self.runin is not None and not self.runin >= 0:
+            raise ValueError(f"runin must be >= 0, got {self.runin}")
+        if _hist.is_named(self.model):
+            h = _hist.history(self.model)
+            if self.runin is None:
+                raise ValueError(f"history {self.model} is written in time before today: give "
+                                 "runin (the run-in's length in generations)")
+            if not self.runin < h.max_runin:
+                raise ValueError(f"history {self.model} holds the hand-off size only up to "
+                                 f"{h.max_runin:g} generations before today; a run-in of "
+                                 f"{self.runin:g} would cut into its fitted epoch")
         if self.library_size is not None and self.library_size < 1:
             raise ValueError("library_size must be >= 1")
         if self.realization is not None:
@@ -417,20 +447,29 @@ class Coalescent(FounderSpec, kind="coalescent"):
         return int(sum(int(v) for v in self.samples.values()))
 
     def _uses_stdpopsim(self) -> bool:
-        return self.model is not None or self.genetic_map is not None
+        return ((self.model is not None and not _hist.is_named(self.model))
+                or self.genetic_map is not None)
 
     def demography_model(self):
         """The msprime.Demography simulated, with ``model_edits`` and ``handoff_size`` applied."""
         import msprime
 
-        if self.model is not None:
+        R = float(self.runin or 0.0)
+        if _hist.is_named(self.model):
+            require("demes", "coalescent")
+            dem = msprime.Demography.from_demes(_hist.shift_graph(
+                _hist.history(self.model).graph, R))
+        elif self.model is not None:
             stdpopsim = require("stdpopsim", "coalescent")
             dem = stdpopsim.get_species(self.species).get_demographic_model(self.model).model
             dem = dem.copy() if hasattr(dem, "copy") else dem
+            if R > 0:
+                require("demes", "coalescent")
+                dem = msprime.Demography.from_demes(_hist.shift_graph(dem.to_demes(), R))
         elif self.demography is not None:
             demes = require("demes", "coalescent")
-            dem = msprime.Demography.from_demes(demes.Builder.fromdict(dict(self.demography))
-                                                .resolve())
+            dem = msprime.Demography.from_demes(_hist.shift_graph(
+                demes.Builder.fromdict(dict(self.demography)).resolve(), R))
         else:
             (name, n), = self.samples.items()
             size = float(n) if self.handoff_size is None else float(self.handoff_size)
@@ -454,6 +493,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
     def _mutation_rate(self) -> float:
         if self.mutation_rate is not None:
             return float(self.mutation_rate)
+        if _hist.is_named(self.model):
+            return float(_hist.history(self.model).mutation_rate)
         if self.model is not None:
             stdpopsim = require("stdpopsim", "coalescent")
             r = stdpopsim.get_species(self.species).get_demographic_model(self.model).mutation_rate
@@ -473,7 +514,20 @@ class Coalescent(FounderSpec, kind="coalescent"):
         d = self.to_dict()
         for k in ("library_size", "realization", "kind", "chromosomes"):
             d.pop(k, None)
+        if d.get("runin") is None:      # added in stage 1c: older recipes keep their digests
+            d.pop("runin", None)
         return d
+
+    def dtwf_window(self, demography=None) -> float | None:
+        """Generations of the DTWF window above the hand-off (``recent_model``; ``"auto"``
+        resolved by `histories.dtwf_window` on the simulated demography); None: Hudson only."""
+        if self.recent_model is None:
+            return None
+        t = self.recent_model[1]
+        if t != "auto":
+            return float(t)
+        dem = self.demography_model() if demography is None else demography
+        return _hist.dtwf_window(dem, list(self.samples))
 
     def recipe(self, seed: int, chrom: str, versions: dict | None = None) -> dict:
         """The recipe of chromosome ``chrom`` of the realization with ``seed``: what its digest
@@ -494,13 +548,15 @@ class Coalescent(FounderSpec, kind="coalescent"):
         msprime = require("msprime", "coalescent")
         key = _name_key(_chrom_id(chrom))
         a_seed, m_seed = _derive(seed, key, 0), _derive(seed, key, 1)
+        dem = self.demography_model()
+        window = self.dtwf_window(dem)
         model = None
-        if self.recent_model is not None:
-            model = [msprime.DiscreteTimeWrightFisher(duration=float(self.recent_model[1])),
+        if window is not None:
+            model = [msprime.DiscreteTimeWrightFisher(duration=window),
                      msprime.StandardCoalescent()]
         ts = msprime.sim_ancestry(
             samples={k: int(v) for k, v in self.samples.items()},
-            demography=self.demography_model(), recombination_rate=self.rate_map(chrom),
+            demography=dem, recombination_rate=self.rate_map(chrom),
             model=model, random_seed=a_seed, discrete_genome=True,
             record_provenance=False)       # it would hold the whole genetic map; the recipe is
         #                                  # the provenance
@@ -579,7 +635,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
         remap = np.array([order.index(n) for n in found], dtype=np.int32)
         deme = remap[deme]
         prov = {"kind": "coalescent", "realization": real, "versions": want,
-                "digests": dict(zip(names, digests)), "simulated": simulated}
+                "digests": dict(zip(names, digests)), "simulated": simulated,
+                "dtwf_window": self.dtwf_window()}
         return _build(names, loaders, rate_maps, samples, deme, order, sites,
                       cache_bytes=cache_bytes, ts_bytes=ts_bytes,
                       keep_loaded=cache is None, provenance=prov, first=first)
