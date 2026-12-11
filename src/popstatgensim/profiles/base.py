@@ -86,6 +86,13 @@ class _FamilyMixin:
     #: Fields whose value is the name of a dataset (`data.Dataset`), or None.
     data_fields: ClassVar[tuple[str, ...]] = ()
 
+    @classmethod
+    def dataset_refs(cls, values: Mapping[str, Any]) -> dict[str, Any]:
+        """The datasets the parameter ``values`` (JSON) name, by field: by default the value of
+        each of ``data_fields``. A family whose field selects data by another value (e.g.
+        ``founders: realistic`` naming an allele spectrum) extends it."""
+        return {f: values.get(f) for f in cls.data_fields}
+
 
 class PopulationFamily(_FamilyMixin, Spec, abstract=True):
     """Base of population families; see the module notes. Subclass with ``kind="<family>"``."""
@@ -227,8 +234,7 @@ def _resolve_data(cls, values: Mapping, datasets: Mapping[str, Dataset], where: 
                   ) -> dict[str, Dataset]:
     """The datasets named by the ``data_fields`` of family ``cls`` among ``values``."""
     out = {}
-    for f in cls.data_fields:
-        name = values.get(f)
+    for f, name in cls.dataset_refs(values).items():
         if name is None:
             continue
         if not isinstance(name, str) or name not in datasets:

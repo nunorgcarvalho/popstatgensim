@@ -11,6 +11,11 @@ generations) and leave the rest free, given at use::
 ``n_per_generation`` is the size of every generation. For ``demes`` it is split evenly, so a size
 that ``k`` does not divide loses the remainder.
 
+``founders`` (free, default ``"independent"``) can be ``"realistic"``: linkage disequilibrium and
+the UK Biobank array's allele frequency spectrum (`founders.realistic`, D-0134)::
+
+    profiles.population("random_mating", founders="realistic")
+
 Slots: ``genome`` (default: 2000 sites on two chromosomes of one Morgan each, a genome spec dict
 or a `GenomeMap`) and ``traits`` (an `Architecture` or its dict; default none, except for
 ``assortative``, whose default is one trait ``y``, half heritable). Birth years are always drawn
@@ -26,6 +31,7 @@ from typing import Any, Literal, Mapping
 from ...core.spec import Spec
 from ..base import PopulationFamily
 from ..refs import ProfileError
+from ._founders import founder_refs, founder_spec
 
 __all__ = ["RandomMating", "Demes", "Assortative", "DEFAULT_GENOME", "DEFAULT_TRAIT"]
 
@@ -62,12 +68,22 @@ class _Generic(PopulationFamily, abstract=True):
     that keeps the size constant); null is Poisson. ``keep_genotypes`` (``"all"`` or a number of
     generations) and ``track_origin`` (the founder origin of every segment, for true IBD) are
     passed to the population's storage; they matter on a map of unlinked sites.
+
+    ``founders``: ``"independent"`` (default: sites in linkage equilibrium, frequencies uniform
+    on 0.05-0.95, so theory checks stay exact) or ``"realistic"`` (`founders.realistic`:
+    linkage disequilibrium by copying a small panel, frequencies from the UK Biobank array's
+    spectrum; needs a linked genome; D-0134).
     """
 
     generations: int = 5
     offspring_pmf: tuple[float, ...] | None = None
     keep_genotypes: int | Literal["all"] | None = None
     track_origin: bool = False
+    founders: Literal["independent", "realistic"] = "independent"
+
+    @classmethod
+    def dataset_refs(cls, values):
+        return {**super().dataset_refs(values), **founder_refs(values)}
 
     def validate(self):
         if self.generations < 1:
@@ -112,7 +128,7 @@ class RandomMating(_Generic, kind="random_mating"):
 
     def build(self, n_per_generation, slots, data):
         return self._spec(n_per_generation, slots,
-                          {"kind": "independent", "n": n_per_generation}, self._mating())
+                          founder_spec(self.founders, int(n_per_generation)), self._mating())
 
 
 class Demes(_Generic, kind="demes"):
@@ -142,7 +158,8 @@ class Demes(_Generic, kind="demes"):
             raise ProfileError(f"{n_per_generation} individuals per generation cannot fill "
                              f"{self.k} demes")
         return self._spec(
-            per * self.k, slots, Structured.islands(self.k, n=per, fst=self.fst).to_dict(),
+            per * self.k, slots,
+            founder_spec(self.founders, Structured.islands(self.k, n=per, fst=self.fst)),
             self._mating(), Structure.islands(self.k, n=per, m=self.migration).to_dict())
 
 
@@ -170,5 +187,5 @@ class Assortative(_Generic, kind="assortative"):
                              f"not have (it has {_trait_names(traits)})")
         slots = {**slots, "traits": traits}
         return self._spec(
-            n_per_generation, slots, {"kind": "independent", "n": n_per_generation},
+            n_per_generation, slots, founder_spec(self.founders, int(n_per_generation)),
             self._mating(assortment=Assortment(on=self.trait, r=self.r)))

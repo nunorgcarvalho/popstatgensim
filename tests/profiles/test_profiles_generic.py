@@ -241,3 +241,40 @@ def test_matched_null_refuses_eligibility_that_depends_on_relatives():
               terms=(RelativesIn(relation="mates", prob=0.5),))), sample=("a", "b"))
     with pytest.raises(ProfileError, match="depends on relatives"):
         profiles.matched_null(asc, n=5)
+
+
+# -- realistic founders (D-0134) ------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["random_mating", "demes", "assortative"])
+def test_realistic_founders_option(name):
+    P = profiles.population(name)
+    assert P.family.founders == "independent"
+    if name != "demes":                       # drifted demes are not independent alleles
+        assert profiles.statements(P)["population"]["founders.independent_alleles"].verdict \
+            == "holds"
+    R = profiles.population(name, founders="realistic")
+    genome = {**GENOME, "n_sites": 1000}      # about half the sites polymorphic in the founders
+    assert not R.modified and R.use == {"founders": "realistic"}
+    assert R.data["founders"].name == "ukb_array" and R.digest != P.digest
+    spec = R.spec(N, seed=3, genome=genome).to_dict()
+    assert spec["founders"]["kind"] == "copying"
+    base = spec["founders"]["base"]
+    assert base["kind"] == ("structured" if name == "demes" else "independent")
+    assert list(base["afs"]) == ["spectrum", "ukb_array"]
+    pop = R.build(N, seed=3, genome=genome)
+    assert pop.n_generations == P.family.generations + 1
+    assert profiles.build_record(pop)["use"] == {"founders": "realistic"}
+
+
+def test_lazy_realistic_founders_in_a_population():
+    P = profiles.population("random_mating", founders="realistic")
+    from popstatgensim.study.spec import PopulationSpec
+
+    a = P.build(N, seed=4, genome=GENOME)
+    lazy = P.spec(N, seed=4, genome=GENOME).to_dict()
+    lazy["storage"] = "mosaic"
+    lazy["storage_options"] = {"lazy_founders": True}
+    b = psg.Population.from_spec(PopulationSpec.from_dict(lazy))
+    last = a.individuals.generation_slice(a.n_generations - 1)
+    assert np.array_equal(a.genome.haplotypes(last), b.genome.haplotypes(last))
+    assert getattr(b.founders.haplotypes, "lazy", False)

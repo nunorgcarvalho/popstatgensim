@@ -315,8 +315,8 @@ def _root(roots: list[np.ndarray]) -> np.ndarray:
 # Allele frequency spectra
 # ---------------------------------------------------------------------------------------------
 
-AFS_HELP = ("afs must be ('uniform', lo, hi), ('beta', a, b), ('neutral', maf_min) or an (M,) "
-            "array of frequencies")
+AFS_HELP = ("afs must be ('uniform', lo, hi), ('beta', a, b), ('neutral', maf_min), "
+            "('spectrum', name) or an (M,) array of frequencies")
 
 
 def check_afs(afs) -> None:
@@ -330,6 +330,13 @@ def check_afs(afs) -> None:
     if not isinstance(afs, tuple) or not afs or not isinstance(afs[0], str):
         raise ValueError(AFS_HELP)
     kind, args = afs[0], afs[1:]
+    if kind == "spectrum":
+        if len(args) != 1 or not isinstance(args[0], str):
+            raise ValueError("afs ('spectrum', name) needs the name of a shipped spectrum")
+        from .spectra import allele_spectrum
+
+        allele_spectrum(args[0])                # raises for an unknown name
+        return
     if any(isinstance(a, str) for a in args):
         raise ValueError(AFS_HELP)
     if kind == "uniform":
@@ -353,6 +360,9 @@ def draw_afs(afs, start: int, stop: int, rng: np.random.Generator) -> np.ndarray
     truncated), by inversion: ``x = maf_min * ((1 - maf_min) / maf_min) ** u``. The folded
     (minor allele) spectrum is then proportional to ``1 / (q (1 - q))`` on ``[maf_min, 1/2]``,
     and allele 1 is the derived allele, the minor one more often than not.
+
+    ``("spectrum", name)`` draws from a real array's binned MAF spectrum (`founders.spectra`):
+    a bin by its share of sites, a MAF uniform within it, allele 1 minor with probability 1/2.
     """
     w = stop - start
     if isinstance(afs, np.ndarray):
@@ -362,6 +372,10 @@ def draw_afs(afs, start: int, stop: int, rng: np.random.Generator) -> np.ndarray
         return rng.uniform(args[0], args[1], size=w)
     if kind == "beta":
         return rng.beta(args[0], args[1], size=w)
+    if kind == "spectrum":
+        from .spectra import allele_spectrum
+
+        return allele_spectrum(args[0]).draw(w, rng)
     lo = args[0]
     return lo * ((1.0 - lo) / lo) ** rng.random(w)
 

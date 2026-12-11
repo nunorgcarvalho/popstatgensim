@@ -27,6 +27,7 @@ import numpy as np
 
 from ...cohort import calibration as _calibration  # noqa: F401  (registers the statistics)
 from ..base import AscertainmentFamily, PopulationFamily
+from ._founders import founder_refs, founder_spec
 
 __all__ = ["UK1900To1970", "UKBCenters", "UNIFORM_MAP", "founder_deme_map"]
 
@@ -78,6 +79,12 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     later_move : dict, optional
         `population.LaterMove` keywords (``prob``, ``mean`` in km): a move after the children
         are born, read by recruitment at ``"residence"``. Needs a map.
+    founders : {"independent", "realistic"}
+        The founders' genotypes: sites in linkage equilibrium at frequencies uniform on
+        0.05-0.95, or `founders.realistic` (linkage disequilibrium by copying a small panel,
+        frequencies from the UK Biobank array's spectrum; version 4's, D-0134). Founder
+        genotypes do not enter the genealogy: the same seed gives the same pedigree, births and
+        places either way.
     """
 
     behavior = 1
@@ -99,6 +106,11 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     family_moves: dict[str, Any] | None = None
     births: Literal["fixed", "adults", "unions"] = "fixed"
     later_move: dict[str, float] | None = None
+    founders: Literal["independent", "realistic"] = "independent"
+
+    @classmethod
+    def dataset_refs(cls, values):
+        return {**super().dataset_refs(values), **founder_refs(values)}
 
     def validate(self):
         if self.generations < 1:
@@ -205,7 +217,7 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             traits = traits.to_dict()
         spec = {
             "genome": genome,
-            "founders": {"kind": "independent", "n": int(n_per_generation)},
+            "founders": founder_spec(self.founders, int(n_per_generation)),
             "mating": self.mating().to_dict(),
             "birth_years": self.birth_year_model().to_dict(),
             "schedule": [{"generations": int(self.generations)}],

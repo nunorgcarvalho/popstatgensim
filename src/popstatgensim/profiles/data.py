@@ -5,6 +5,8 @@ identity changes when its data change even though its text does not. Data come f
 
 * the population grids shipped with `population.maps` (``POPULATION_GRIDS``, e.g.
   ``"gb_1975_20km"``), with the sha256 their registry entry records;
+* the allele frequency spectra shipped with `founders.spectra` (``ALLELE_SPECTRA``, e.g.
+  ``"ukb_array"``), likewise;
 * a registry root's ``arrays/`` directory: ``<name>.npz`` and a sidecar ``<name>.yaml`` with
   ``sha256`` (of the ``.npz`` file's bytes) and ``provenance`` (source, license, year,
   derivation). `Dataset.load` checks the file against the sha256.
@@ -21,7 +23,7 @@ from typing import Any
 
 from .refs import ProfileError
 
-__all__ = ["Dataset", "file_sha256"]
+__all__ = ["Dataset", "file_sha256", "allele_spectra", "population_grids"]
 
 
 def file_sha256(path) -> str:
@@ -36,7 +38,8 @@ def file_sha256(path) -> str:
 @dataclass(frozen=True)
 class Dataset:
     """One named dataset: its ``name``, ``sha256``, ``provenance`` and where it comes from
-    (``path`` of an ``.npz`` file, or ``source="population_grid"``)."""
+    (``path`` of an ``.npz`` file, or ``source`` ``"population_grid"`` or
+    ``"allele_spectrum"``)."""
 
     name: str
     sha256: str
@@ -45,12 +48,17 @@ class Dataset:
     source: str = "arrays"
 
     def load(self) -> Any:
-        """The data: a `population.maps.PopulationGrid` for a grid, else the ``.npz`` arrays as a
-        dict (after checking the file's sha256)."""
+        """The data: a `population.maps.PopulationGrid` for a grid, a
+        `founders.spectra.AlleleSpectrum` for a spectrum, else the ``.npz`` arrays as a dict
+        (after checking the file's sha256)."""
         if self.source == "population_grid":
             from ..population.maps import population_grid
 
             return population_grid(self.name)
+        if self.source == "allele_spectrum":
+            from ..founders.spectra import allele_spectrum
+
+            return allele_spectrum(self.name)
         got = file_sha256(self.path)
         if got != self.sha256:
             raise ProfileError(f"dataset {self.name!r}: {self.path} has sha256 {got[:12]}..., "
@@ -91,3 +99,12 @@ def population_grids() -> dict[str, Dataset]:
     return {name: Dataset(name=name, sha256=e["sha256"], source="population_grid",
                           provenance={k: v for k, v in e.items() if k not in ("file", "sha256")})
             for name, e in POPULATION_GRIDS.items()}
+
+
+def allele_spectra() -> dict[str, Dataset]:
+    """The allele frequency spectra of `founders.spectra` as datasets."""
+    from ..founders.spectra import ALLELE_SPECTRA
+
+    return {name: Dataset(name=name, sha256=e["sha256"], source="allele_spectrum",
+                          provenance={k: v for k, v in e.items() if k not in ("file", "sha256")})
+            for name, e in ALLELE_SPECTRA.items()}
