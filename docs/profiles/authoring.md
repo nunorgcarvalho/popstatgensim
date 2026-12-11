@@ -348,14 +348,15 @@ Structure has two scales (D-0131). `no_structure.broad` is broken by sampling on
 label, region or place, or a trait that differs between demes (jointly: only when the population
 is structured). `no_structure.fine` is broken by sampling that takes people of the same family
 lineage more often than uniform sampling would: family referral, shared effects or whole units by
-family, a kinship-proportional liability, and a place when the population keeps relatives close
-together (short dispersal, families that move together). On the design alone a place read breaks
-both. `ascertainment.relatedness` is a **value outcome** (`Outcome.value`): `at_random` (verdict
+family, a kinship-proportional liability, and a place or a deme when the population keeps
+relatives close together (short dispersal, families that move together, demes that do not mix).
+On the design alone a place or deme read breaks both. `ascertainment.relatedness` is a **value outcome** (`Outcome.value`): `at_random` (verdict
 `holds`), `enriched` or `depleted` (verdict `violated`; `mixed` if a design does both), against
 uniform sampling of the same size from the same eligible population (the matched null, D-0128).
 Family referral is relatedness *enriched* and fine structure violated. Pruning to unrelated people
-(the cohort's `unrelated`, `Cohort.unrelated`) is an analysis step and no sampling statement reads
-it; a stage that admits only unrelated people would read as *depleted*.
+(the cohort's `unrelated`) and keeping members whose parents have genotypes (the cohort's
+`with_parents`) are analysis steps and no sampling statement reads them (so `with_parents` does not
+break `uniform`); a stage that admits only unrelated people would read as *depleted*.
 
 The sampling predicates live in `checks/sampling.py` and are registered named predicates, so they
 also evaluate on a study spec (`{"named": "joint.no_structure.fine", "args": {"cohort": "ukb"}}`
