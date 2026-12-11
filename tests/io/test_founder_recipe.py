@@ -37,7 +37,7 @@ def _founder_files(path):
 @pytest.mark.parametrize("lazy", [False, True])
 @pytest.mark.parametrize("demes", [1, 2])
 def test_recipe_roundtrip_is_bit_identical(tmp_path, seed, lazy, demes):
-    opts = {"lazy_founders": True} if lazy else None
+    opts = {"lazy_founders": bool(lazy)}
     pop = small_population(n=80, demes=demes, traits=rich_arch(), generations=3, seed=seed,
                            storage_options=opts)
     path = pop.save(tmp_path / "p")
@@ -55,7 +55,8 @@ def test_recipe_roundtrip_is_bit_identical(tmp_path, seed, lazy, demes):
 def test_lazy_choice_on_load_does_not_change_alleles(tmp_path, lazy_on_load):
     pop = small_population(n=60, demes=1, traits=simple_arch(), generations=2, seed=4)
     q = psg.Population.load(pop.save(tmp_path / "p"), lazy_founders=lazy_on_load)
-    assert getattr(q.founders.haplotypes, "lazy", False) == bool(lazy_on_load)
+    expected = True if lazy_on_load is None else lazy_on_load      # None follows the saved default (lazy)
+    assert getattr(q.founders.haplotypes, "lazy", False) == expected
     assert np.array_equal(_genotypes(pop), _genotypes(q))
 
 

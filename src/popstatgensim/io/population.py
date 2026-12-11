@@ -248,7 +248,7 @@ def _regenerate_founders(recipe: dict, fs: dict, mp, storage: str, storage_optio
         raise FounderRecipeError(f"{path}: the founder stream's bit generator is "
                                  f"{type(rng().bit_generator).__name__} here, "
                                  f"{recipe['bit_generator']} in the file")
-    use_lazy = (storage_options.get("lazy_founders", False) and storage == "mosaic"
+    use_lazy = (storage_options.get("lazy_founders", True) and storage == "mosaic"
                 if lazy is None else bool(lazy) and storage == "mosaic")
     f = None
     if use_lazy:
