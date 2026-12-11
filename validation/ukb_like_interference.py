@@ -40,6 +40,15 @@ def _same_population(a, b) -> bool:
     return True
 
 
+def _plain(x):
+    """JSON form of nested counts (mapping keys, tuples included, as strings)."""
+    if isinstance(x, dict):
+        return {str(k): _plain(v) for k, v in x.items()}
+    if isinstance(x, (list, tuple)):
+        return [_plain(v) for v in x]
+    return x
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     ap.add_argument("--n-cohort", type=int, default=20_000)
@@ -97,8 +106,8 @@ def main():
         f.write(md + "\n")
     with open(os.path.join(a.out, "ukb_like_interference.json"), "w") as f:
         json.dump({"args": vars(a), "replicates": reps,
-                   "counts": {str(v): [{str(k): x for k, x in c.items()} for c in cs]
-                              for v, cs in counts.items()}}, f, indent=1, default=str)
+                   "counts": _plain({v: cs for v, cs in counts.items()})}, f, indent=1,
+                  default=str)
     raise SystemExit(0 if ok else 1)
 
 

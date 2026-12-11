@@ -2,8 +2,19 @@
 
 Validation of the simulator's meiosis and exact IBD record against Hill & Weir (2011), against
 the published rates of IBD segment sharing (Williams 2026, HGG Advances, a Ped-sim study; the
-bioRxiv preprint 10.1101/2025.07.30.667761), and a measurement of what the missing crossover
-interference would change. Re-run it with `validation/ibd_by_relationship.py` (see the end).
+bioRxiv preprint 10.1101/2025.07.30.667761), and of its crossover interference option
+(`GenomeMap.with_interference`, D-0145). Re-run it with `validation/ibd_by_relationship.py` (see
+the end).
+
+**Update 2026-12-11 (task-20261211-025354).** The simulator now has crossover interference as an
+option of the map: the gamma-renewal model below, moved from this script into the library
+(`genome/transmission.py`), on for the UK-like profiles from version 5 (nu = 4) and off elsewhere.
+The rerun is in [Rerun with the library's interference](#rerun-with-the-librarys-interference):
+with the option off every Haldane row is identical to the first run (the draws are unchanged), and
+with it on the library matches the script-local reference meiosis of the first run (105 comparisons
+at nu = 4, largest |z| 2.1) and, at nu = 1, the exact Haldane theory (42 comparisons, largest |z|
+2.3). The sections from "Summary" to "Verdict" are the first run's, which had interference only
+inside the script.
 
 ## Summary
 
@@ -278,6 +289,74 @@ not be added for pedImpute's sake. It is worth adding as an off-by-default optio
 long segments (20 cM and above), segment counts at the detection edge, or SD of relatedness at the
 close degrees; a follow-up task is filed (see the work log of the task that produced this page).
 
+## Rerun with the library's interference
+
+Rerun on 2026-12-11 with the library's model (`GenomeMap.human_like(2200, 22).with_interference(nu)`,
+nu in 1, 2, 4, 8; same types, pairs and seeds; four Slurm jobs, one core, 2.5 to 7.5 minutes and
+under 1 GB each, jobs 62574776-62574782): 442 comparisons, none failed.
+
+- **Off** (no `interference_nu`): the mean, SD, segment counts and lengths and sharing
+  probabilities of all 21 types are bit for bit those of the first run, and all their theory
+  checks pass as before.
+- **nu = 1** (Haldane's model drawn by the gamma code): mean and SD of R against the exact theory
+  for all 21 types, largest |z| 2.3.
+- **nu = 4** against the reference (the first run's script-local meiosis, independent draws,
+  `validation/ibd_by_relationship_reference_nu4.json`): the SD of R and the chance of sharing a
+  segment of any length, 3, 7 and 40 cM agree for all 21 types (105 comparisons, largest |z| 2.1).
+  The two implementations differ only in how the first chiasma is placed (the reference draws
+  Erlang(j) with j uniform on 1..nu, the library `U * Gamma(nu + 1)`; the same law for integer nu).
+
+SD of realized relatedness with the library's interference, relative to Haldane's (SE in
+brackets; the reference's ratio at nu = 4 and the z of the two SDs):
+
+| type | nu = 2 | nu = 4 | nu = 4, reference | z | nu = 8 |
+|---|---:|---:|---:|---:|---:|
+| full siblings | 0.927 (0.009) | 0.886 (0.009) | 0.901 | -1.6 | 0.875 (0.009) |
+| half siblings | 0.934 (0.009) | 0.887 (0.009) | 0.900 | -1.5 | 0.876 (0.009) |
+| grandparent-grandchild | 0.919 (0.009) | 0.853 (0.008) | 0.865 | -1.4 | 0.826 (0.008) |
+| avuncular | 0.923 (0.009) | 0.890 (0.009) | 0.908 | -2.0 | 0.880 (0.009) |
+| half avuncular | 0.923 (0.009) | 0.872 (0.009) | 0.890 | -2.1 | 0.859 (0.009) |
+| first cousins | 0.922 (0.009) | 0.885 (0.009) | 0.898 | -1.4 | 0.869 (0.009) |
+| half first cousins | 0.924 (0.010) | 0.889 (0.009) | 0.878 | +1.3 | 0.865 (0.009) |
+| first cousins once removed | 0.924 (0.009) | 0.887 (0.009) | 0.889 | -0.2 | 0.868 (0.009) |
+| half first cousins once removed | 0.945 (0.010) | 0.900 (0.010) | 0.889 | +1.1 | 0.875 (0.009) |
+| second cousins | 0.940 (0.010) | 0.916 (0.010) | 0.898 | +1.8 | 0.875 (0.009) |
+| half second cousins | 0.945 (0.011) | 0.916 (0.010) | 0.900 | +1.5 | 0.888 (0.010) |
+| second cousins once removed | 0.934 (0.011) | 0.896 (0.010) | 0.894 | +0.2 | 0.884 (0.010) |
+| third cousins | 0.944 (0.012) | 0.903 (0.012) | 0.909 | -0.5 | 0.888 (0.011) |
+| third cousins once removed | 0.958 (0.014) | 0.911 (0.013) | 0.921 | -0.8 | 0.894 (0.012) |
+| half third cousins once removed | 0.975 (0.018) | 0.923 (0.016) | 0.927 | -0.3 | 0.896 (0.016) |
+| half fourth cousins once removed | 0.934 (0.015) | 0.936 (0.015) | 0.927 | +0.6 | 0.912 (0.014) |
+| fourth cousins | 0.953 (0.016) | 0.923 (0.015) | 0.921 | +0.1 | 0.905 (0.015) |
+| fourth cousins once removed | 0.940 (0.012) | 0.937 (0.011) | 0.930 | +0.7 | 0.917 (0.011) |
+| half fourth cousins | 0.953 (0.021) | 0.921 (0.020) | 0.919 | +0.1 | 0.900 (0.019) |
+| fifth cousins | 0.959 (0.015) | 0.960 (0.015) | 0.948 | +0.8 | 0.910 (0.014) |
+| eighth cousins | 0.969 (0.062) | 0.967 (0.060) | 0.980 | -0.3 | 0.957 (0.060) |
+
+At nu = 4 the SD is 8 to 15% lower for full siblings through second cousins and 4 to 10% lower
+for third to fifth cousins, as in the first run.
+
+Chance of sharing, percent, Haldane against nu = 4 (library and reference):
+
+| type | threshold | Haldane | nu = 4, library | nu = 4, reference |
+|---|---|---:|---:|---:|
+| second cousins | 40 cM | 65.39 | 57.60 | 57.51 |
+| half first cousins once removed | 40 cM | 73.56 | 69.08 | 69.39 |
+| third cousins once removed | any length | 89.83 | 92.75 | 92.02 |
+| third cousins once removed | 7 cM | 71.92 | 75.50 | 75.61 |
+| third cousins once removed | 40 cM | 5.49 | 3.55 | 3.89 |
+| fourth cousins once removed | any length | 50.46 | 54.00 | 53.72 |
+| fourth cousins once removed | 3 cM | 40.21 | 43.81 | 43.12 |
+| fourth cousins once removed | 7 cM | 28.70 | 31.17 | 30.62 |
+| fourth cousins once removed | 40 cM | 0.70 | 0.48 | 0.46 |
+| fifth cousins | any length | 32.07 | 34.90 | 34.14 |
+| fifth cousins | 7 cM | 15.71 | 17.41 | 16.93 |
+| eighth cousins | any length | 0.93 | 1.01 | 0.97 |
+
+Against Williams (2026, interference and sex-specific maps), the library at nu = 4 gives 54.0%
+for fourth cousins once removed (published 51.3%; the simulator's map is 6% longer) and 57.6% for
+second cousins at 40 cM (published 55.1%; Haldane 65.4%).
+
 ## Reproduce
 
 ```
@@ -288,8 +367,10 @@ PYTHONPATH=src python validation/ibd_by_relationship.py --size full --types "ful
     --nus 4 --copies 5000                                                        # a subset
 ```
 
-`--nus` lists the interference shapes of the sweep (0 for none). The full run above was four Slurm jobs
+`--nus` lists the interference shapes of the sweep (0 for none); the sweep runs the library's
+model (`GenomeMap.with_interference`) and checks nu = 1 against the exact theory and nu = 4
+against the reference aggregates. The full run above was four Slurm jobs
 (one core, 16 GB, 6 to 12 minutes each), splitting the types; the script exits non-zero if an `agree`
 comparison fails at 4 SE. A later change to meiosis (for example an interference option) should rerun
-it: the Haldane comparisons must still pass with interference off, and the interference rows give
-the reference to compare an implemented model against (its SD ratio and sharing probabilities).
+it: the Haldane comparisons must still pass with interference off, and the nu = 4 rows must still
+match the reference (done for the library's model on 2026-12-11, above).

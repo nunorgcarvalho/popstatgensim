@@ -394,5 +394,6 @@ takes about 20 s on 4 threads.
 **Verdict: agrees**; the related-target gain is the expected bias.
 
 See also `docs/validation/ibd_by_relationship.md`: realized relatedness and IBD segment sharing by relationship type
-(designed pedigrees) against Hill & Weir (2011) and published sharing rates, with the effect of the missing crossover
-interference (script `validation/ibd_by_relationship.py`).
+(designed pedigrees) against Hill & Weir (2011) and published sharing rates, with the effect of crossover interference
+and a check of the library's interference option (`GenomeMap.with_interference`, D-0145; script
+`validation/ibd_by_relationship.py`).

@@ -12,7 +12,7 @@ size.
 from popstatgensim import profiles
 from popstatgensim.cohort import family_structure
 
-sim = profiles.simulation("ukb_like")      # the default version (4); "ukb_like@3" for version 3
+sim = profiles.simulation("ukb_like")      # the default version (5); "ukb_like@4" for version 4
 sc = sim.cohort(20_000, seed=1)            # population + recruitment; sc.cohort is the Cohort
 fs = family_structure(sc.cohort)           # pairs, sibling groups, families (KING classes)
 print(fs.compare())                        # beside UK Biobank, per 10,000 and at 487,661
@@ -38,8 +38,13 @@ tens of percent). Version 1 at 20,000: 4.7 minutes and 14.1 GB on the same core.
 birth-year draw, which was about a fifth of a 20,000 run, is now about 4% of it (about 9 s
 against 37 s per run; its output is bit identical).
 
-**Versions.** The default is **version 4** (`simulation:ukb_like@4`, the registry's default
-since 2026-12-11): version 3 with realistic founders, carrying linkage disequilibrium and the UK
+**Versions.** The default is **version 5** (`simulation:ukb_like@5`, the registry's default
+since 2026-12-11): version 4 with crossover interference in meiosis (gamma model, nu = 4; D-0145),
+so that realized relatedness and IBD segments spread as in real meioses; its genealogy,
+recruitment and fitted parameters are version 4's (see [Crossover interference (version
+5)](#crossover-interference-version-5)). **Version 4** (`simulation:ukb_like@4`, the default
+earlier on 2026-12-11; studies already running, such as the imputation ladder, stay pinned to
+it): version 3 with realistic founders, carrying linkage disequilibrium and the UK
 Biobank array's allele frequency spectrum (D-0134, D-0135); its genealogy, recruitment and fit are
 version 3's (see [Founders: realistic founders (version 4)](#founders-realistic-founders-version-4)).
 **Version 3** (`simulation:ukb_like@3`, the default from 2026-12-09 to 2026-12-11) has version 2's mating with identical and fraternal twins, a population living
@@ -1106,3 +1111,35 @@ so lazy and full draws give the same alleles.
 simulation as a deep-time layer under the pedigree, with the full spectrum, rare variants on
 real haplotype backgrounds and selection by annotation) are studied in
 [deep_time_design.md](deep_time_design.md) (not implemented).
+
+## Crossover interference (version 5)
+
+Version 5 (`population:uk_1900_1970@5`, `ascertainment:ukb_like@5`, `simulation:ukb_like@5`;
+D-0145) is version 4 with `interference_nu: 4`: the population family sets
+`GenomeMap.with_interference(4)` on the genome slot's map, so every meiosis draws its crossovers
+from the gamma-renewal chiasma model (`docs/architecture/beta_design.md`, section 4.4.1) instead
+of Haldane's Poisson process. The UK-like profiles aim to reproduce UK Biobank's data as closely
+as possible, and real meioses have interference: Haldane's model makes the spread of realized
+relatedness about 10% too wide for full siblings through second cousins
+(`docs/validation/ibd_by_relationship.md`), which matters for sibling and cousin regression.
+Generic and simple profiles keep Haldane's meiosis, which keeps their theory checks exact.
+
+**What is the same.** Meioses draw from their own random stream, so for a seed version 5 has
+version 4's pedigree, sexes, birth years, twins, places and cohort: three cohorts of about 20,000
+(seeds 101-103, 2,000 sites; `validation/ukb_like_interference.py`, job 62574786) gave identical
+populations and cohort members. The fitted parameters are version 4's and the record
+`fits/ukb_like/5.json` is entered from version 4's, with this check first (`v5_equals_v4`).
+
+**What changes.** The genomes, and so whatever reads realized relatedness. KING classes do: per
+10,000 participants, second-degree pairs are 206 (SD 4) against version 4's 215 and UK
+Biobank's 227 (0.91x against 0.95x), third-degree pairs 1,343 against 1,333, and second plus
+third degree 1,549 against 1,548. Pairs close to the second-degree bound cross it less often when
+the spread is narrower; most of them are first cousins, which outnumber second-degree pairs.
+`mpf_scale` was fitted to KING's second-degree pairs under Haldane's meiosis and is not refitted
+here; a refit with interference would be a new version.
+
+**Cost.** The gamma model draws a coin and a gamma spacing per chiasma (about 71 chiasmata per
+meiosis on this map) on one thread, against a Poisson count per chromosome and one uniform per
+crossover for Haldane: 9.6 s per 1.6 million meioses against 3.2 s on one core (8.7 s against
+2.3 s on four; job 62574853). A cohort of 20,000 (10 generations of about 735,000, 2,000 sites,
+two cores) took 141 s against 84 s to build, and the same 12 GB.

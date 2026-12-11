@@ -19,7 +19,7 @@
   "generations": 10,
   "sites": 500,
   "seed": 11,
-  "verification": "3 cohorts of about 21,800 on the fitted population (sampling seeds 5000-5002); 3 x 20,000 on new populations (seeds 101-103, 2,000 sites)"
+  "verification": "v5_equals_v4: 3 x 20,000 from versions 4 and 5 (seeds 101-103, 2,000 sites); version 4's: 3 cohorts of about 21,800 on the fitted population (sampling seeds 5000-5002); 3 x 20,000 on new populations (seeds 101-103, 2,000 sites)"
  },
  "knobs": [
   {
@@ -445,6 +445,77 @@
   ]
  },
  "results": [
+  {
+   "name": "v5_equals_v4",
+   "description": "three cohorts of about 20,000 (seeds 101-103, 2,000 sites) from simulation:ukb_like@4 and @5: identical population (pedigree, sex, birth years, twins) and cohort members for every seed; KING classes read realized relatedness, so with interference (nu = 4) second-degree pairs fall by 4% and third-degree pairs rise by about as many (fewer pairs cross the second-degree bound than under Haldane's wider spread; mostly first cousins, which outnumber the second-degree pairs); per 10,000 participants (replicate SD); 'previous' is version 4",
+   "population": "new",
+   "cohorts": 3,
+   "cohort_size": 20000,
+   "population_seeds": [
+    101,
+    102,
+    103
+   ],
+   "classify": "king",
+   "rows": [
+    {
+     "quantity": "MZ",
+     "label": "pairs MZ",
+     "target": 3.67,
+     "achieved": 2.52,
+     "sd": 0.0,
+     "previous": 2.52
+    },
+    {
+     "quantity": "PO",
+     "label": "pairs PO",
+     "target": 128.14,
+     "achieved": 120.46,
+     "sd": 9.0,
+     "previous": 120.46
+    },
+    {
+     "quantity": "FS",
+     "label": "pairs FS",
+     "target": 463.76,
+     "achieved": 442.37,
+     "sd": 19.1,
+     "previous": 442.37
+    },
+    {
+     "quantity": "deg2",
+     "label": "pairs deg2",
+     "target": 227.23,
+     "achieved": 206.32,
+     "sd": 3.8,
+     "previous": 215.22
+    },
+    {
+     "quantity": "deg3",
+     "label": "pairs deg3",
+     "target": 1369.76,
+     "achieved": 1343.08,
+     "sd": 59.5,
+     "previous": 1333.0
+    },
+    {
+     "quantity": "deg2+3",
+     "label": "pairs deg2+3",
+     "target": 1596.99,
+     "achieved": 1549.4,
+     "sd": 57.4,
+     "previous": 1548.22
+    },
+    {
+     "quantity": "related_individuals_(deg_<=_3)",
+     "label": "related individuals (deg <= 3)",
+     "target": 3023.17,
+     "achieved": 3222.78,
+     "sd": 88.9,
+     "previous": 3220.09
+    }
+   ]
+  },
   {
    "name": "v4_equals_v3",
    "description": "three cohorts of about 20,000 (seeds 101-103, 2,000 sites, current code) from simulation:ukb_like@3 and @4: identical members, pairs and every row of the family-structure table (only the founders' genotypes differ); KING classes; per 10,000 participants (replicate SD)",
@@ -1895,6 +1966,12 @@
  ],
  "cost": [
   {
+   "step": "verification, versions 4 and 5, three cohorts of 20,000 each",
+   "wall": "about 1.4 min (version 4) and 2.3 min (version 5) per population build, 13.8 min in all",
+   "peak_gb": 12.4,
+   "where": "2 cores, /usr/bin/time -v (job 62574786)"
+  },
+  {
    "step": "fit: population, two rounds, verification",
    "wall": "1 h 8 min",
    "peak_gb": 7.4,
@@ -1923,13 +2000,14 @@
  },
  "provenance": {
   "entered_from": [
-   "fits/ukb_like/4.json (the fit: same parameters)"
+   "fits/ukb_like/4.json (the fit: same parameters)",
+   "verification job 62574786 (validation/ukb_like_interference.py, aggregates)"
   ],
   "task": "task-20261211-025354",
   "decision": "D-0145"
  },
  "notes": [
-  "Version 5 is version 4 with crossover interference in meiosis (interference_nu: 4, D-0145). Meioses draw from their own random stream, so for a seed the pedigree, births, places and recruitment are version 4's, and version 4's fit holds unchanged; the results after v5_equals_v4 are version 4's, kept as its fit's evidence. Interference changes the realized relatedness of relatives, so KING classes of the cohort's pairs can differ (v5_equals_v4 gives both tables).",
+  "Version 5 is version 4 with crossover interference in meiosis (interference_nu: 4, D-0145). Meioses draw from their own random stream, so for a seed the pedigree, births, places and recruitment are version 4's (v5_equals_v4: identical populations and cohort members), and version 4's fitted parameters are kept; the results after v5_equals_v4 are version 4's, kept as its fit's evidence. Interference narrows the spread of realized relatedness, so KING classes change: second-degree pairs 206 per 10,000 against version 4's 215 (UK Biobank 227; 0.91x against 0.95x), third-degree 1,343 against 1,333, deg2+3 unchanged. mpf_scale was fitted to KING second-degree pairs under Haldane's meiosis and was not refitted.",
   "Version 4 is version 3 with founders: realistic (D-0134). The founders' genotypes do not enter the genealogy (pedigree, births, places and recruitment draw from their own streams), so version 3's fit holds unchanged; the results after v4_equals_v3 are version 3's, kept as its fit's evidence. The rare-variant overlay (D-0135) changes only founder genotypes, so the check v4_equals_v3 (run before it) still holds."
  ]
 }
