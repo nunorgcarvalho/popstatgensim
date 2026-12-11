@@ -154,9 +154,11 @@ New features: `profiles.register_feature(Feature(...))`
 
 ## 5. Datasets
 
-A family field listed in `data_fields` names a dataset. Datasets are the population grids of
-`population.maps` (`gb_1975_20km`, with the sha256 of their registry entry) and the files of a
-root's `arrays/`: `<name>.npz` with a sidecar `<name>.yaml` holding `sha256` (of the `.npz`
+A family field listed in `data_fields` names a dataset; a family whose field selects data by
+another value extends `dataset_refs` (the `founders` field: `realistic` names the spectrum
+`ukb_array`). Datasets are the population grids of `population.maps` (`gb_1975_20km`), the
+allele frequency spectra of `founders.spectra` (`ukb_array`), each with the sha256 of its
+registry entry, and the files of a root's `arrays/`: `<name>.npz` with a sidecar `<name>.yaml` holding `sha256` (of the `.npz`
 file's bytes) and `provenance` (source, license, year, derivation). `Dataset.load()` checks the
 file against the sha256. A profile's digest includes the sha256 of each dataset it names.
 
@@ -264,7 +266,7 @@ one Morgan each; a dict or a `GenomeMap`) and `traits`.
 
 | profile | free parameters | notes |
 |---|---|---|
-| `random_mating@1` | `generations` (5), `offspring_pmf` (Poisson), `keep_genotypes`, `track_origin` | one panmictic population |
+| `random_mating@1` | `generations` (5), `offspring_pmf` (Poisson), `keep_genotypes`, `track_origin`, `founders` (`independent`) | one panmictic population |
 | `demes@1` | the above, `k` (2), `fst` (0.05), `migration` (0) | island model; `n_per_generation` is split evenly |
 | `assortative@1` | the above, `trait` (`y`), `r` (0.3); `generations` 8 | default `traits` slot is one trait `y` |
 
@@ -282,6 +284,20 @@ profile with the eligible set of the design `A` (read from its stages) and the s
 `sc` drawn from it (or `n=`/`fraction=`); `profiles.plain_null(n=..., generations=2)` is the plain
 null. Draw the null from the same population as the design it is compared with. Its stage has its own
 name, so its people are not paired with the design's (they are with another null of the same size).
+
+**Founders.** All three take `founders`: `independent` (the default: sites in linkage
+equilibrium at frequencies uniform on 0.05-0.95, so theory checks stay exact) or `realistic`
+(`founders.realistic`, D-0134: `Copying` with a panel of 13 haplotypes and 417 switches per
+Morgan over the UK Biobank array's allele frequency spectrum; for `demes`, over the islands'
+Balding-Nichols tree with that spectrum at the root). `profiles.population("random_mating",
+founders="realistic")` is ordinary use; the profile then names the spectrum as a dataset, so its
+digest covers it. Realistic founders need a linked genome, and their LD shows only at a density
+of tens of sites per cM or more (the array has about 200). About half of the array's sites, the
+rare ones, are fixed in the founders (founder frequencies are multiples of 1/13), so ask for
+about twice the polymorphic sites a trait needs. They can be drawn on demand like independent
+ones (`storage_options: {lazy_founders: true}` on a mosaic population). The model, its
+parameters and their sources are in
+[../architecture/ukb_like_cohort.md](../architecture/ukb_like_cohort.md#founders-realistic-founders-version-4).
 
 ### Falconer's benchmark populations
 
@@ -305,13 +321,18 @@ Falconer's "20 / 35 / 60%" are exact independent draws per generation, as `gener
 
 | reference | family (module `profiles/families/ukb_like.py` unless noted) | what |
 |---|---|---|
-| `population:uk_1900_1970@1..3` | `uk_1900_1970` | mating, birth years, generations; `@3` adds twins, the 1975 density map (`density: gb_1975_20km`, a dataset), dispersal, family moves and the later move |
+| `population:uk_1900_1970@1..4` | `uk_1900_1970` | mating, birth years, generations; `@3` adds twins, the 1975 density map (`density: gb_1975_20km`, a dataset), dispersal, family moves and the later move; `@4` (draft) adds realistic founders |
 | `ascertainment:ukb_like@1`, `@2` | `window` (section 10) | birth window, fraction, referral of first-degree relatives and mates (a `SamplingDesign`); `@2` adds birth-year deciles |
-| `ascertainment:ukb_like@3` | `ukb_centers` | reach of the 22 assessment centers at `residence`, participation by center, birth year and sex, referral |
-| `simulation:ukb_like@1..3` | (pairs) | the pairs, with the yields 0.040, 0.0365 and 0.0272 |
+| `ascertainment:ukb_like@3`, `@4` | `ukb_centers` | reach of the 22 assessment centers at `residence`, participation by center, birth year and sex, referral |
+| `simulation:ukb_like@1..4` | (pairs) | the pairs, with the yields 0.040, 0.0365, 0.0272 and 0.0272 |
 | `targets:ukb_family_counts@1`, `ukb_geo@1`, `ukb_facts@1` | statistics `cohort_stats`, `geography_stats`, `population_stats`, `cohort_composition` (`cohort/calibration.py`) | UK Biobank's aggregates |
 
-All are released; the registry's defaults are version 3. Version 3's population **provides**
+Versions 1 to 3 are released; the registry's defaults are version 3. **Version 4**
+(`population:uk_1900_1970@4`, `ascertainment:ukb_like@4`, `simulation:ukb_like@4`) is version 3
+with realistic founders (`founders: realistic`, D-0134). It is a draft until the user settles the
+founder model's panel size; the family's field `founders` (default `independent`) is what
+changes, and version 3's genealogy, recruitment and fit carry over unchanged (the founders'
+genotypes do not enter the genealogy). Version 3's population **provides**
 positions `at: [birth, home, residence]` in the frame `bng_km`, and its ascertainment
 **requires** `at: residence`. `residence` is where a person lives after the population's
 **later move** (`Structure.later_move`, a `population.LaterMove`): a population process,

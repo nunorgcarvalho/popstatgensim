@@ -38,7 +38,12 @@ tens of percent). Version 1 at 20,000: 4.7 minutes and 14.1 GB on the same core.
 birth-year draw, which was about a fifth of a 20,000 run, is now about 4% of it (about 9 s
 against 37 s per run; its output is bit identical).
 
-**Versions.** The default is **version 3** (`simulation:ukb_like@3`, the registry's default
+**Versions.** **Version 4** (`simulation:ukb_like@4`, a draft) is version 3 with realistic
+founders: linkage disequilibrium and the UK Biobank array's allele frequency spectrum (D-0134);
+its genealogy, recruitment and fit are version 3's (see
+[Founders: realistic founders (version 4)](#founders-realistic-founders-version-4)). It stays a
+draft, not the default, until the user settles the founder model's panel size. The default is
+**version 3** (`simulation:ukb_like@3`, the registry's default
 since 2026-12-09): version 2's mating with identical and fraternal twins, a population living
 on a map of Great Britain's population density where adults settle near their birthplace,
 families move between births and people move once more after their children are born, and
@@ -981,3 +986,70 @@ On a version-3 population of 3.5 million (one core): `Pedigree.inbreeding` of ev
 shared effect `by: kinship` 49 s, or 0.8 s with `inbreeding: false`; referral by `degree_2` 6 s
 and by `degree_3` 11 s. At UK Biobank-like scale (6-12 million) these grow about linearly: use
 `inbreeding: false` for kinship-shared effects in repeated fits.
+
+## Founders: realistic founders (version 4)
+
+Until version 3 the founders are independent: every site in linkage equilibrium, frequencies
+uniform on 0.05-0.95. That gives a mean heterozygosity of 0.365, against 0.168 on UK Biobank's
+array, and no LD, so IBD callers, phasing and LD-based methods look better than they would on real
+data. Version 4 (D-0134) keeps everything else and sets the population's `founders: realistic`:
+`founders.realistic`, `Copying` founders over a base whose root frequencies follow the array's
+spectrum. The generic profiles keep independent founders by default (theory checks stay exact)
+and take `founders="realistic"` as an option.
+
+**The spectrum** (`founders.spectra`, dataset `ukb_array`, aggregates only). It is a histogram of
+minor allele frequencies over the 716,197 autosomal sites of the UK Biobank array (UK BiLEVE and
+UK Biobank Axiom arrays; Bycroft et al. 2018), as phased by Loh et al. (all 487,409 people;
+plink2 `--freq`), with 0.01-wide bins above 5% and finer ones below. A site's root frequency
+`p0` is drawn by bin, then uniformly within the bin, and either allele is the minor one with
+probability 1/2. The array's numbers: mean `2pq` 0.168; 51% of sites with MAF below 5% and 16%
+below 1%; 35 sites monomorphic. Derivation: `validation/array_spectrum.py freq`.
+
+**The LD** (`validation/array_spectrum.py ld` and `fit`). On 5,000 random people,
+chromosomes 2, 8, 15 and 22, sites with MAF of at least 1% (166 per cM), with the HapMap II
+GRCh37 genetic map, r^2 with the sampling term removed:
+
+| distance (cM) | 0-0.002 | 0.005-0.01 | 0.02-0.035 | 0.05-0.075 | 0.1-0.15 | 0.2-0.3 | 0.3-0.5 | 0.5-0.75 | 1-1.5 |
+|---|---|---|---|---|---|---|---|---|---|
+| array mean r^2 | 0.082 | 0.070 | 0.050 | 0.028 | 0.014 | 0.0057 | 0.0029 | 0.0014 | 0.0004 |
+| model | 0.083 | 0.078 | 0.066 | 0.049 | 0.029 | 0.010 | 0.0030 | 0.0005 | 0.0000 |
+
+and a mean LD Score (1 cM window) of 4.32. `Copying`'s r^2 is `exp(-2 rho d) / (P - 1)`: the
+short-range r^2 fixes the panel size, `P = 13`, and the LD Score then fixes the switch rate,
+`rho = 417` per Morgan (r^2 falls by a factor e over 0.12 cM), so the model carries the array's
+total LD. Its decay is a single exponential: about twice the array's r^2 at 0.02-0.3 cM, and too
+little beyond 0.5 cM. LD shows at array density; on the default genome slot (10,000 sites, about
+3 per cM) neighboring sites are nearly unlinked.
+
+**What the panel costs.** Founder frequencies are the panels': multiples of 1/13. Alleles rarer
+than about 4% are mostly fixed in the founders: about 52% of the array's sites are polymorphic
+in them, and the founders' heterozygosity is 0.155 (`(1 - 1/P)` times the spectrum's 0.168).
+`p0` stays the model's root frequency (D-0099, D-0101), so a fixed site keeps its spectrum `p0`;
+causal sites are drawn among polymorphic ones (D-0102). A larger panel keeps more of the spectrum
+but weakens the LD. This trade-off is with the user, which is why version 4 is still a draft.
+
+**The fit carries over.** The founders' genotypes do not enter the genealogy: pedigree, births,
+places and recruitment draw from their own random streams. Three cohorts of about 20,000 (seeds
+101-103, 2,000 sites) from versions 3 and 4 gave identical members, pairs and every row of the
+family-structure table. The record `fits/ukb_like/4.json` is entered: version 3's knobs, targets
+and method, with this check as its first result (`v4_equals_v3`), and version 3's results after
+it.
+
+**Cost** (Xeon, `/usr/bin/time -v`; `validation/realistic_founders_cost.py`). Founders alone at
+UK-like size, 800,000 founders on 10,000 sites, drawn in full: independent 48 s and 2.1 GB,
+realistic 42 s and 2.4 GB (before this version's change to `Copying`, 313 s). Drawn on demand
+(`storage_options: {lazy_founders: true}`): realistic founders hold only the panels and switch
+probabilities (26 MB at 10,000 sites, 25 MB at 716,197). Reading 20,000 haplotypes over 716,197
+sites took 18 s and 0.3 GB. Whole cohorts at the array's density (716,197 sites, 8,000
+participants, on demand, chromosome 22's dosages read): version 3 55 s and 2.7 GB, version 4 56 s
+and 2.6 GB. Drawn in full, such a population's 294,000 realistic founders would need at least 53
+GB of packed alleles (falconer's bench ran out of memory at 48 GB), which is why `Copying` is now
+drawn on demand.
+
+**Drawing on demand.** `Copying` draws its panels up front. Each founder haplotype then copies
+them through a counter-based (SplitMix64) stream of its own, with two uniforms per site: one
+decides a switch (probability `1 - exp(-expected switches in the gap)`, certain at a
+chromosome's first site), the other chooses the new panel row. That is the Poisson copying
+process exactly, since only a gap's last switch matters and its row is a fresh draw. Any
+haplotype and range of sites can be drawn alone, looking back to the last switch before the range,
+so lazy and full draws give the same alleles.

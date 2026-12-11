@@ -1,0 +1,42 @@
+profile:
+  kind: population
+  name: uk_1900_1970
+  version: 4
+  status: draft
+  description: "Britain-like families born about 1900-1970 on a map of Great Britain (1975 population density), as version 3, with realistic founders: linkage disequilibrium and the UK Biobank array's allele frequency spectrum"
+family: uk_1900_1970
+behavior: 1
+params:
+  partners: ukb_parents
+  offspring: ukb_parents
+  mpf_scale: 0.1                  # fitted jointly (outer) to KING second-degree pairs
+  age_assortment: 0.9
+  birth_years: {method: forward, couple_sd: 4.3}
+  generations: 10
+  twins: {mz: 0.0063, dz: 0.0127}  # fitted to the 2.27% reporting a multiple birth
+  density: gb_1975_20km           # GHS-POP 1975 on 20 km cells of the British National Grid
+  min_size: 50
+  dispersal: {stay: 0.85, scale: 25.4, long: 0.08, balance: true}      # joint fit: PO birthplace distances
+  family_moves: {stay: 0.90, scale: 25.4, long: 0.06, balance: true}   # joint fit: FS birthplace distances
+  births: fixed
+  later_move: {prob: 0.04946, mean: 80.0}   # joint fit: PO recruited at the same center
+  founders: realistic             # D-0134: founders.realistic (Copying over the ukb_array spectrum)
+slots:                            # free inputs: changing them does not void the fit
+  genome: {default: {kind: human_like, n_sites: 10000}, fit_relevant: [map_length]}
+  traits: {default: null}
+  storage: {default: null}
+  storage_options: {default: null}
+  keep_genotypes: {default: null}
+provides:
+  birth_years: {range: [1680, 2000]}
+  sex: true
+  twins: true
+  positions: {frame: bng_km, at: [birth, home, residence]}
+  pedigree_depth: 6
+size: {unit: per_generation, fitted_at: [800000]}
+targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
+provenance:
+  fit: simulation:ukb_like@4
+  doc: docs/architecture/ukb_like_cohort.md (version 4 = version 3 with realistic founders, D-0134)
+  from: "population:uk_1900_1970@3: the same parameters; founder genotypes do not enter the genealogy, so the fit carries over"
+digest: null

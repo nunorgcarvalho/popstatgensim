@@ -1,0 +1,82 @@
+profile:
+  kind: ascertainment
+  name: ukb_like
+  version: 4
+  status: draft
+  description: "UK Biobank's recruitment: invitations by distance to the 22 assessment centers, participation by center, birth year and sex, and referral of relatives and mates"
+family: ukb_centers
+behavior: 1
+params:
+  birth_window: [1937, 1970]
+  reach_km: 40.2                  # invitations within about 25 miles of a center
+  at: residence
+  # UK Biobank's 22 assessment centers (Data-Field 54): British National Grid km, from UK
+  # Biobank resource 11002 (published in 100 m units, divided by 10); "Stockport" is the file's
+  # "Stockport Pilot". The order is the code of each center (0, 1, ...).
+  centers:
+    Stockport: [377.0, 388.0]
+    Manchester: [383.7, 396.5]
+    Oxford: [451.1, 206.0]
+    Cardiff: [317.5, 179.3]
+    Glasgow: [259.0, 666.1]
+    Edinburgh: [325.4, 674.0]
+    Stoke: [388.5, 347.5]
+    Reading: [471.4, 173.6]
+    Bury: [380.6, 410.6]
+    Newcastle: [424.6, 563.9]
+    Leeds: [430.0, 433.6]
+    Bristol: [359.0, 173.1]
+    Barts: [532.0, 182.0]
+    Nottingham: [457.2, 339.3]
+    Sheffield: [435.2, 387.6]
+    Liverpool: [334.7, 390.6]
+    Middlesbrough: [449.5, 520.3]
+    Hounslow: [513.0, 175.4]
+    Croydon: [532.5, 165.7]
+    Birmingham: [406.9, 286.9]
+    Swansea: [265.2, 192.3]
+    Wrexham: [333.5, 350.4]
+  # participants per center (Data-Field 54, baseline visit, after withdrawals: 501,939)
+  center_participants:
+    Stockport: 3786
+    Manchester: 13927
+    Oxford: 14042
+    Cardiff: 17875
+    Glasgow: 18630
+    Edinburgh: 17184
+    Stoke: 19409
+    Reading: 29358
+    Bury: 28282
+    Newcastle: 36968
+    Leeds: 44148
+    Bristol: 42952
+    Barts: 12554
+    Nottingham: 33840
+    Sheffield: 30362
+    Liverpool: 32777
+    Middlesbrough: 21270
+    Hounslow: 28839
+    Croydon: 27336
+    Birmingham: 25471
+    Swansea: 2280
+    Wrexham: 649
+  year_quantiles: [1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971]
+  female_share: 0.544
+  fraction: 0.02869               # fitted (inner) to deg2+3 per participant
+  family_sd: 0.0                  # in the design, not fitted
+  enrich_siblings: 0.0008183      # fitted (inner) to FS
+  enrich_parent_offspring: 0.01249   # fitted (inner) to PO
+  enrich_twins: 0.02946           # fitted to MZ pairs
+  enrich_mates: 0.2897            # fitted (inner) to the two-parent ratio
+requires:
+  birth_years: {covering: [1937, 1970]}
+  sex: true
+  twins: optional                 # twin referral is inert without twins
+  positions: {frame: bng_km, at: residence}
+  pedigree_depth: 4               # KING classes to third degree
+fitted_on: population:uk_1900_1970@4
+targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
+provenance:
+  fit: simulation:ukb_like@4
+  from: "ascertainment:ukb_like@3, the same parameters, fitted_on population:uk_1900_1970@4: that population has version 3's genealogy for the same seed (only the founders' genotypes differ), so version 3's fit holds; verified in fits/ukb_like/4.json"
+digest: null

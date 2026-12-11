@@ -1,0 +1,17 @@
+profile:
+  kind: simulation
+  name: ukb_like
+  version: 4
+  status: draft
+  description: "A UK Biobank-like cohort, version 4: version 3 with realistic founders (linkage disequilibrium, the UK Biobank array's allele frequency spectrum): population:uk_1900_1970@4 recruited by ascertainment:ukb_like@4"
+population: population:uk_1900_1970@4
+ascertainment: ascertainment:ukb_like@4
+cohort_yield: 0.0272             # version 3's (the same genealogy and design)
+export_layout: ukb_like
+fit: fits/ukb_like/4.json      # the fit record (profiles.fit; tables in docs/architecture/ukb_like_cohort.md are generated from it)
+overrides: {}
+targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
+provenance:
+  doc: docs/architecture/ukb_like_cohort.md (version 4)
+  from: "simulation:ukb_like@3 with realistic founders (D-0134); fit carried over and verified (fits/ukb_like/4.json)"
+digest: null
