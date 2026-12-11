@@ -464,9 +464,11 @@ class Coalescent(FounderSpec, kind="coalescent"):
                          self.recombination_rate)
 
     def _history_content(self) -> dict:
-        """What a realization depends on besides its seed (no replicate policy)."""
+        """What a realization depends on besides its seed and the chromosome: not the replicate
+        policy, and not the list of chromosomes (each chromosome's history is keyed by its name,
+        so adding a chromosome leaves the others as they were)."""
         d = self.to_dict()
-        for k in ("library_size", "realization", "kind"):
+        for k in ("library_size", "realization", "kind", "chromosomes"):
             d.pop(k, None)
         return d
 

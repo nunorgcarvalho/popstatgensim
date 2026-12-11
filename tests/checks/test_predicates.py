@@ -638,7 +638,10 @@ def test_founder_alleles_violated_by_copying_and_coalescent():
     out = evaluate(INDEP, _founders_study(cop))
     assert out.verdict is Verdict.VIOLATED and out.because[0]["path"] == "population.founders.kind"
     assert "correlated" in out.because[0]["reason"]
-    out = evaluate(INDEP, study(founders={"kind": "coalescent", "n": 10, "ne": 1e4}))
+    out = evaluate(INDEP, study(founders={"kind": "coalescent", "samples": {"pop": 10}}))
+    assert out.verdict is Verdict.VIOLATED
+    out = evaluate(INDEP, study(founders={"kind": "tree_sequence", "paths": ["a.trees"],
+                                          "recombination_rate": 1e-8}))
     assert out.verdict is Verdict.VIOLATED
 
 

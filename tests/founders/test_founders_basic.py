@@ -6,6 +6,7 @@ import pytest
 from popstatgensim.core import OptionalDependencyError, SpecError
 from popstatgensim.founders import (
     Coalescent,
+    TreeSequence,
     Copying,
     Founders,
     FounderSpec,
@@ -31,7 +32,8 @@ ALL_SPECS = [
     Copying(base=Structured.islands(2, 4, 0.1), panel_size=4, rate_variation=0.5),
     FromArrays(haplotypes=np.eye(4, 40, dtype=np.uint8), deme=np.array([1, 0]),
                deme_names=("a", "b")),
-    Coalescent(n=10),
+    Coalescent(samples={"pop": 10}, genetic_map=None, length_bp=1e5, recombination_rate=1e-8),
+    TreeSequence(paths=("chr1.trees",), recombination_rate=1e-8),
 ]
 
 
@@ -44,7 +46,7 @@ def test_specs_round_trip(spec):
     assert FounderSpec.from_dict(json.loads(json.dumps(d))) == spec
 
 
-@pytest.mark.parametrize("spec", ALL_SPECS[:-1], ids=lambda s: type(s).__name__)
+@pytest.mark.parametrize("spec", ALL_SPECS[:-2], ids=lambda s: type(s).__name__)
 def test_generate_shapes_and_determinism(spec):
     m = GenomeMap.uniform(40, n_chrom=2)
     f = spec.generate(m, np.random.default_rng(3))
@@ -181,15 +183,22 @@ def test_from_arrays():
         FromArrays(haplotypes=h[:5])
 
 
-def test_coalescent_is_declared_only():
-    try:
-        import msprime  # noqa: F401
-    except ImportError:
-        with pytest.raises(OptionalDependencyError, match="msprime"):
-            Coalescent(n=4).generate(GenomeMap.uniform(10), np.random.default_rng(0))
-    else:  # pragma: no cover - msprime is not installed in the test environment
-        with pytest.raises(NotImplementedError):
-            Coalescent(n=4).generate(GenomeMap.uniform(10), np.random.default_rng(0))
+def test_tree_sequence_specs_supply_their_map():
+    """Coalescent and TreeSequence make their own map (`FounderSpec.make`); `generate` on a
+    given map is refused, and every other spec's `make` returns the map it is given."""
+    for spec in ALL_SPECS[-2:]:
+        assert spec.supplies_map
+        with pytest.raises(TypeError, match="supplies its own map"):
+            spec.generate(GenomeMap.uniform(10), np.random.default_rng(0))
+    m = GenomeMap.uniform(40, n_chrom=2)
+    for spec in ALL_SPECS[:-2]:
+        assert not spec.supplies_map
+        mp, f = spec.make(m, np.random.default_rng(3))
+        assert mp is m
+        g = spec.generate(m, np.random.default_rng(3))
+        assert np.array_equal(f.haplotypes.block(0, 40), g.haplotypes.block(0, 40))
+        with pytest.raises(TypeError, match="fills a given map"):
+            spec.make({"kind": "sites"}, np.random.default_rng(3))
 
 
 def test_bernoulli_thresholds_are_exact_at_the_ends():

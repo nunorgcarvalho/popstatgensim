@@ -117,10 +117,13 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
         Bound on the tree sequences kept loaded (least recently used dropped first; the one in
         use is always kept). Sources whose ``load`` cannot reload must be kept: pass a large
         bound for those.
+    tile : int, optional
+        Sites per tile (a multiple of 8); default `tile_width` of the number of haplotypes.
     """
 
     def __init__(self, chromosomes: list[ChromosomeSource], samples, counts,
-                 cache_bytes: int = CACHE_BYTES, ts_bytes: int = TS_BYTES) -> None:
+                 cache_bytes: int = CACHE_BYTES, ts_bytes: int = TS_BYTES,
+                 tile: int | None = None) -> None:
         self._chroms = list(chromosomes)
         self._samples = np.ascontiguousarray(samples, dtype=np.int32)
         sizes = np.array([c.site_ids.shape[0] for c in self._chroms], dtype=np.int64)
@@ -138,7 +141,9 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
         self._alleles = None
         self.cache_bytes = int(cache_bytes)
         self.ts_bytes = int(ts_bytes)
-        self._tile = tile_width(self._n_haps)
+        self._tile = tile_width(self._n_haps) if tile is None else int(tile)
+        if self._tile < 8 or self._tile % 8:
+            raise ValueError(f"tile must be a positive multiple of 8, got {self._tile}")
         self._cache: OrderedDict[int, np.ndarray] = OrderedDict()
         self._cached = 0
         self._loaded: OrderedDict[int, None] = OrderedDict(

@@ -904,8 +904,10 @@ def _founders_demes_may_differ(founders: Mapping | None) -> bool:
     if not founders:
         return False
     kind = founders.get("kind")
-    if kind in ("independent", "coalescent"):
+    if kind == "independent":
         return False
+    if kind == "coalescent":
+        return len(founders.get("samples") or {}) > 1
     if kind == "copying":
         return _founders_demes_may_differ(founders.get("base"))
     if kind == "structured":
@@ -1052,7 +1054,8 @@ def _independent_alleles(study):
     ``Structured`` tree that is one deme with no drift and no admixture (the deme's frequency is
     then ``p0_k``). Violated by structured founders with several demes, drift or admixture (the
     alleles' frequencies differ between founders), by ``Copying`` (founders copy a shared panel:
-    linkage disequilibrium and shared haplotypes) and by ``Coalescent`` (a shared genealogy).
+    linkage disequilibrium and shared haplotypes) and by ``Coalescent`` and ``TreeSequence`` (a
+    shared genealogy).
     ``FromArrays`` is given haplotypes: independence is a property of the data, not the spec.
     """
     f = study["population"].get("founders") or {}
@@ -1076,7 +1079,7 @@ def _independent_alleles(study):
         return _bad([_item("population.founders.kind", kind,
                            "founders copy a shared panel: alleles are correlated (linkage "
                            "disequilibrium) and founders share haplotypes")])
-    if kind == "coalescent":
+    if kind in ("coalescent", "tree_sequence"):
         return _bad([_item("population.founders.kind", kind,
                            "founders share a coalescent genealogy: alleles are correlated")])
     if kind == "from_arrays":

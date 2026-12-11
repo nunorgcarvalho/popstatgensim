@@ -19,6 +19,8 @@ import copy
 import numpy as np
 
 from ..core.errors import SpecError
+from ..genome.mutation import rate_is_zero
+from ..genome.store import genome_resolution
 from ..genome.transmission import KeyedTransmission
 from ..mating.context import MatingResult
 from ..mating.model import Mating
@@ -98,8 +100,14 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
     ind0 = old.individuals
     init = old._initial
     n0 = int(ind0.generation_sizes[0])
+    supplies = bool(getattr(old.founder_spec, "supplies_map", False))
+    if supplies and not rate_is_zero(old.mutation_rate):
+        raise SpecError("redraw_founders: founders that supply their map (a tree sequence) give "
+                        "the redraw other sites, so de novo mutations (kept by site) cannot carry "
+                        "over; redraw a population without mutation")
     new = Population(
-        genome=old.map, founders=old.founder_spec, traits=Architecture.from_dict(init["traits"]),
+        genome=old._genome_slot if supplies else old.map, founders=old.founder_spec,
+        traits=Architecture.from_dict(init["traits"]),
         mating=Mating.from_dict(init["mating"]),
         structure=None if init["structure"] is None else Structure.from_dict(init["structure"]),
         seed=old.seed, storage=old.storage, storage_options=old.storage_options or None,
@@ -109,6 +117,20 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
     if not np.array_equal(new.individuals.deme, ind0.deme[:n0]):
         raise SpecError("redraw_founders: the new founders have different demes than the old "
                         "ones, so the transmissions do not fit them")
+    if supplies:
+        # another realization has other sites; the records carry over on the same tick axis
+        same_axis = (np.array_equal(new.map.chrom_ticks, old.map.chrom_ticks)
+                     and new.map.ticks_per_morgan == old.map.ticks_per_morgan
+                     and new.map.interference_nu == old.map.interference_nu)
+        if not same_axis:
+            raise SpecError("redraw_founders: the new founders' map has other chromosome lengths "
+                            "than the old one, so the transmissions do not carry over")
+        if old.n_generations > 1 and genome_resolution(old.genome) == "site" \
+                and not isinstance(getattr(old.genome, "_records", [None, None])[1],
+                                   KeyedTransmission):
+            raise SpecError("redraw_founders: the population's records are at site resolution, "
+                            "tied to its sites; founders that supply their map need tick "
+                            "resolution or keyed crossovers to be redrawn")
     attrs = ind0.attrs
     for g in range(1, old.n_generations):
         rows = ind0.generation_slice(g)
@@ -116,6 +138,8 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
             t = getattr(old.genome, "_records", [None] * (g + 1))[g]
             if not isinstance(t, KeyedTransmission):   # keyed: the same records, undrawn
                 t = old.genome.transmission(g)
+            elif supplies:
+                t = KeyedTransmission(new.map, t.key, t.n_gametes, t.source, t.site)
         except ValueError as e:
             raise SpecError(f"redraw_founders: {e}; build the population with "
                             "keep_genotypes='all' to keep every transmission record") from None
