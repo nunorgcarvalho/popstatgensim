@@ -57,9 +57,26 @@ which is why DTWF is there. The window is a stage 1b choice, so the default stay
 Across chromosomes at n = 10,000, simulation time grows faster than length (chr1 takes 7.4
 times chr22 for 4.9 times the base pairs); storage grows about linearly in length.
 
-Decode time for array sites is about 1.1e-8 to 1.25e-8 s per site per haplotype up to 200,000
-haplotypes, but 2.9e-8 at 600,000 haplotypes (tile width 256, so more tiles per pass). Dense
-sequence sites cost less per site. Decode speed at large n is a target for the efficiency pass.
+Decode time for array sites was about 1.1e-8 to 1.25e-8 s per site per haplotype up to 200,000
+haplotypes, but 2.9e-8 at 600,000 haplotypes. Dense sequence sites cost less per site. The
+decode columns of the table above are these stage 1a figures.
+
+**After the efficiency pass** (tile packing compiled, integration 0a97a71; same tiles bit for
+bit). Measured on the cached chr22 genealogies, one core, Xeon E5-2683 v4:
+
+| founders | full array pass, end to end (s) | per site per haplotype | tskit's share of the decode |
+|---|---|---|---|
+| 100,000 | 26.6 (decode alone 23.7) | 1.5e-8 | 92% |
+| 300,000 | 74.8 | 1.4e-8 | 95% |
+
+"End to end" is `block` over every array site for every haplotype (decode, then unpack), after
+building the founders from the cache (22 s at 100,000 founders and 103 s at 300,000, mostly
+loading the tree sequence). The tile packing itself went from 8.2e-9 to 4.5e-9 s per site per
+haplotype at array spacing (6.9e-9 to 2.8e-9 at sequence density), measured at 300,000 founders.
+What remains is tskit's `Variant.decode`. Array sites are common variants, whose mutations sit
+above large subtrees, so they cost tskit more per site than the mostly rare sequence sites (about
+2e-9 s per site per haplotype for those). Seeking between sparse sites is cheap: one `Variant`
+per chromosome already advances in site order.
 
 ## Scaling to 300,000 founders
 
@@ -80,7 +97,7 @@ scales in n like chr22):
 | peak memory per chromosome job | 1.6 to 3.3 GB (measured) | about 3 to 5 GB |
 | array sites | about 716,000 | about 716,000 |
 | array genotypes, packed (2n haplotypes) | about 1.8 GB | about 54 GB |
-| one decode pass over all array sites | about 3 min | about 3.4 h |
+| one decode pass over all array sites | about 3 min | about 1.7 h (measured chr22 pass, scaled by sites) |
 
 Reading:
 - Each chromosome simulates once per realization and then comes from the cache. The cost is a
@@ -90,9 +107,10 @@ Reading:
   chr22 at 100,000 founders, with the same site spectrum (see "Where the time goes"). Choosing
   the window is a stage 1b question.
 - The packed array genotypes at 300,000 founders (about 54 GB) do not fit the default 1 GiB
-  founder cache. Lazy founders decode tiles on demand, and a full pass costs about 3.4 h of
-  decode. Workloads that read every founder site several times should materialize once or
-  raise `founder_cache_bytes`.
+  founder cache. Lazy founders decode tiles on demand, and a full pass costs about 1.7 h of
+  decode: 74.8 s for chr22's 8,745 array sites, scaled to about 716,000 sites. That was about
+  3.4 h before the efficiency pass. Workloads that read every founder site several times should
+  materialize once or raise `founder_cache_bytes`.
 
 ## Whole population at 10,000 founders
 
