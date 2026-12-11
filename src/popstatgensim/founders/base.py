@@ -194,6 +194,34 @@ class FounderSpec(Spec, abstract=True):
         """
         raise NotImplementedError
 
+    #: Whether the spec makes the genetic map itself (founders from a tree sequence, whose sites
+    #: come out of the history) instead of filling a map it is given.
+    supplies_map = False
+
+    def make(self, genome, rng: np.random.Generator, *, lazy: bool = True,
+             cache_bytes: int | None = None, **_) -> tuple[GenomeMap, Founders]:
+        """The founders' map and the founders: the entry point a `Population` uses (design note
+        ``deep_time_design.md`` 5.1).
+
+        A spec that fills a given map (every frequency model, `Copying`, `FromArrays`) takes
+        ``genome`` as that `GenomeMap` and returns it with ``generate``'s founders, drawn on
+        demand (`founders.lazy`) when ``lazy`` and eligible; ``cache_bytes`` bounds the matrix
+        on-demand founders keep (`founders.lazy.BULK_BYTES` when None). A spec that supplies
+        its map (`supplies_map`: `Coalescent`, `TreeSequence`) takes ``genome`` as the genome
+        slot, a site selection (`study.genome.Sites`), and builds the map from its sites.
+        """
+        if not isinstance(genome, GenomeMap):
+            raise TypeError(f"{type(self).__name__} fills a given map: genome must be a GenomeMap, "
+                            f"got {type(genome).__name__}")
+        if lazy:
+            from .lazy import BULK_BYTES, lazy_founders
+
+            f = lazy_founders(self, genome, rng,
+                              bulk_bytes=BULK_BYTES if cache_bytes is None else int(cache_bytes))
+            if f is not None:
+                return genome, f
+        return genome, self.generate(genome, rng)
+
 
 @dataclass
 class _Layout:

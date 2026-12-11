@@ -8,16 +8,21 @@ A generator is a spec (`FounderSpec`) whose ``generate(map, rng)`` returns `Foun
   founders;
 - `Copying`: linkage disequilibrium by copying a small panel per deme, with regional variation
   of the switch rate (`Copying.for_targets` picks the parameters for a target LD Score);
-- `FromArrays`: given haplotypes; `Coalescent`: declared (msprime, not implemented yet);
+- `FromArrays`: given haplotypes;
+- `Coalescent`: a neutral coalescent history (msprime) as the long time scale, and
+  `TreeSequence`: tree sequences made elsewhere; both supply their own map (`FounderSpec.make`)
+  and are read from the tree sequences on demand (`founders.treeseq`, `founders.sites`);
 - `realistic`: `Copying` over a frequency model with a real array's spectrum
   (``afs=("spectrum", name)``, `spectra`) and the panel and switch rate of `REALISTIC` (D-0134).
 
-Generation streams over blocks of sites into (bit-packed when large) storage.
+Generation streams over blocks of sites into (bit-packed when large) storage. `FounderSpec.make`
+is the entry point a population uses: it returns the map with the founders.
 """
 
 from .base import Founders, FounderSpec
 from .copying import Copying, expected_ld_score, expected_r2
-from .external import Coalescent, FromArrays
+from .coalescent import Coalescent, TreeSequence
+from .external import FromArrays
 from ._realistic import REALISTIC, realistic
 from .spectra import ALLELE_SPECTRA, AlleleSpectrum, allele_spectrum
 from .structured import Independent, Node, Structured
@@ -31,6 +36,7 @@ __all__ = [
     "Copying",
     "FromArrays",
     "Coalescent",
+    "TreeSequence",
     "expected_r2",
     "expected_ld_score",
     "realistic",

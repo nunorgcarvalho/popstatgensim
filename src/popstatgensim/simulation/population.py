@@ -352,14 +352,25 @@ class Population:
                  keep_genotypes: int | str | None = None, founder_sex=None,
                  founder_draw: int | None = None, birth_years=None, mutation_rate=None) -> None:
         t0 = time.perf_counter()
+        self.streams = Streams(seed)
+        self.storage_options = dict(storage_options or {})
+        # founders that supply the map (a tree sequence's sites) are made first: the genome is
+        # then their site selection (study.genome.Sites), and the map comes from them
+        self._genome_slot = None
+        made = None
+        if not isinstance(founders, Founders):
+            fspec = _as_spec(founders, FounderSpec, "founders")
+            if fspec is not None and fspec.supplies_map:
+                from ..founders.coalescent import _as_sites
+
+                self._genome_slot = _as_sites(genome)
+                genome, made = self._make_founders(fspec, self._genome_slot, founder_draw)
         if not isinstance(genome, GenomeMap):
             raise TypeError(f"genome must be a GenomeMap, got {type(genome).__name__}")
         self.map = genome
-        self.streams = Streams(seed)
         if storage not in ("auto", "mosaic", "dense"):
             raise ValueError(f"storage must be 'auto', 'mosaic' or 'dense', got {storage!r}")
         self.storage = ("dense" if genome.unlinked else "mosaic") if storage == "auto" else storage
-        self.storage_options = dict(storage_options or {})
         self.keep_genotypes = keep_genotypes
         self.mutation_rate = _mutation_rate(mutation_rate, genome.n_sites)
         store_options = self._retention_options(keep_genotypes)
@@ -380,6 +391,9 @@ class Population:
         if isinstance(founders, Founders):
             self.founder_spec = None
             f = founders
+        elif made is not None:
+            self.founder_spec = fspec
+            f = made
         else:
             self.founder_spec = _as_spec(founders, FounderSpec, "founders")
             if self.founder_spec is None:
@@ -450,9 +464,7 @@ class Population:
         self._evaluate(0)
         self.log.append({
             "generation": 0, "n": f.n,
-            "founders": {"n": f.n, "kind": None if self.founder_spec is None else self.founder_spec.kind,
-                         "deme_names": list(f.deme_names),
-                         "deme_sizes": np.bincount(f.deme, minlength=f.n_demes).tolist()},
+            "founders": self._founder_log(f),
             "traits": self.architecture.diagnostics.get(0, {}),
             "inferred_structure": None if inferred is None else inferred.to_dict(),
             "timing": {"founders": t_founders, "realize": t_realize,
@@ -476,6 +488,26 @@ class Population:
             if f is not None:
                 return f
         return self.founder_spec.generate(genome, rng())
+
+    def _make_founders(self, spec: FounderSpec, slot, founder_draw: int | None):
+        """Map and founders of a spec that supplies the map (`FounderSpec.make`)."""
+        from ..founders.lazy import BULK_BYTES
+
+        rng = (self.streams.get("founders") if founder_draw is None
+               else self.streams.get("founders", founder_draw))
+        return spec.make(slot, rng, cache_bytes=int(self.storage_options.get(
+            "founder_cache_bytes", BULK_BYTES)))
+
+    def _founder_log(self, f: Founders) -> dict:
+        """Generation 0's log entry for the founders (with the provenance of founders from a
+        tree sequence: realization, recipe digests, site selection)."""
+        out = {"n": f.n, "kind": None if self.founder_spec is None else self.founder_spec.kind,
+               "deme_names": list(f.deme_names),
+               "deme_sizes": np.bincount(f.deme, minlength=f.n_demes).tolist()}
+        prov = getattr(f.haplotypes, "provenance", None)
+        if prov is not None:
+            out["provenance"] = _jsonable(prov)
+        return out
 
     def _draw_mutations(self, g: int, n_gametes: int):
         """De novo mutations of generation ``g`` from stream ``("mutation", g)``; None (and no
@@ -1046,7 +1078,8 @@ class Population:
         if self._initial.get("not_describable"):
             raise SpecError(f"Population.spec: {self._initial['not_describable']}")
         return PopulationSpec.from_dict({
-            "genome": self.map.to_dict(),
+            "genome": (self.map.to_dict() if getattr(self, "_genome_slot", None) is None
+                       else self._genome_slot.to_dict()),
             "founders": self.founder_spec.to_dict(),
             "traits": self._initial["traits"],
             "mating": self._initial["mating"],
@@ -1081,7 +1114,8 @@ class Population:
         from ..study.spec import PopulationSpec
 
         ps = spec if isinstance(spec, PopulationSpec) else PopulationSpec.from_dict(spec)
-        options = dict(genome=ps.genome.build(), founders=ps.founders, traits=ps.traits,
+        genome = ps.genome if ps.founders.supplies_map else ps.genome.build()
+        options = dict(genome=genome, founders=ps.founders, traits=ps.traits,
                        mating=ps.mating, structure=ps.structure, seed=ps.seed.value,
                        storage=ps.storage, storage_options=ps.storage_options or None,
                        deme_map=ps.deme_map, keep_genotypes=ps.keep_genotypes,
@@ -1215,6 +1249,7 @@ class Population:
                      "values", "architecture", "log", "storage", "storage_options",
                      "keep_genotypes", "mating", "structure", "schedule", "added_traits"):
             setattr(pop, name, parts[name])
+        pop._genome_slot = parts["genome_slot"]
         pop.streams = Streams(parts["seed"])
         pop.mutation_rate = _mutation_rate(parts["mutation_rate"], pop.map.n_sites)
         pop._stage_hook = None
