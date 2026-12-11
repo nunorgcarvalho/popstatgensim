@@ -186,7 +186,7 @@ Spectrum (scan, `n1` 90,000; one job per window, nodes differ):
 | DTWF 10 generations | 0.275 / 0.104 | 0.385 | 1.94 M | 63 min |
 | DTWF 25 | 0.275 / 0.104 | 0.392 | 1.93 M | 28 min |
 | DTWF 50 | 0.275 / 0.104 | 0.385 | 1.94 M | 61 min |
-| DTWF 100 | 0.275 / 0.104 | 0.385 | 1.94 M | 61 min |
+| DTWF 100 | 0.275 / 0.104 | 0.392 | 1.94 M | 61 min |
 | DTWF 200 | 0.275 / 0.104 | 0.392 | 1.94 M | 20 min |
 
 Cost on one node, one after another (the recommended `n1` 115,000; `dtwf_timing.sbatch`):
