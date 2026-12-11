@@ -21,6 +21,7 @@ from .transmission import (
     UnlinkedTransmission,
     draw_site_strands,
     draw_transmission,
+    draw_transmission_rows,
     draw_unlinked_transmission,
     site_bounds,
     site_transmission,
@@ -68,24 +69,31 @@ class _ReplayRecord:
         self.n_gametes = self.n_drawn if source is None else int(source.shape[0])
         self.held = held
 
+    def _rng(self) -> np.random.Generator:
+        bg = self.bit_generator()
+        bg.state = self.state
+        return np.random.Generator(bg)
+
     def drawn(self):
         """The records as drawn (before ``source``)."""
         if self.held is not None:
             return self.held
-        bg = self.bit_generator()
-        bg.state = self.state
-        rng = np.random.Generator(bg)
         if self.site:
-            return draw_site_strands(self.map, self.n_drawn, rng)
-        return draw_transmission(self.map, self.n_drawn, rng)
+            return draw_site_strands(self.map, self.n_drawn, self._rng())
+        return draw_transmission(self.map, self.n_drawn, self._rng())
 
     def full(self):
         t = self.drawn()
         return t if self.source is None else t.take(self.source)
 
     def take(self, gametes):
+        """The records of ``gametes``: at tick resolution only their crossovers are placed
+        (all the generation's random numbers are still drawn)."""
         rows = np.asarray(gametes, dtype=np.int64)
-        return self.drawn().take(rows if self.source is None else self.source[rows])
+        rows = rows if self.source is None else self.source[rows]
+        if self.held is not None or self.site:
+            return self.drawn().take(rows)
+        return draw_transmission_rows(self.map, self.n_drawn, self._rng(), rows)
 
     def select(self, gametes) -> "_ReplayRecord":
         rows = np.asarray(gametes, dtype=np.int64)
@@ -1006,9 +1014,10 @@ class MosaicStore(GenomeStore):
         What is kept of a generation's crossovers drawn from its stream (``crossover_draw=
         "stream"`` and records drawn by `add_generation`). ``"stored"`` (default): the records.
         ``"replay"``: the state of the generation's random stream before the draw; a request
-        that needs the generation's records draws them again from it (all of the generation's
-        meioses, one generation at a time), the same records bit for bit. Saves the records'
-        memory (most of a deep run's) for a second draw of each generation a request reaches.
+        that needs records of the generation draws all its random numbers again from that
+        state and, at tick resolution, places only the crossovers of the gametes it needs: the
+        same records bit for bit. Saves the records' memory (most of a deep run's) for a
+        second pass over the random numbers of each generation a request reaches.
         Results are identical. Records given to `add_generation` and keyed records are kept as
         they are. The value used is the attribute ``records``.
 
@@ -1068,7 +1077,6 @@ class MosaicStore(GenomeStore):
             raise ValueError(f"records must be one of {RECORD_MODES}")
         self.records = records
         self._replay = records == "replay" and not self._keyed
-        self._replayed: tuple[int, object] | None = None   # (generation, its drawn records)
         #: generations whose keyed records were drawn in full in `add_generation`
         self.keyed_full_draws: list[int] = []
         # generation -> composed mosaics of the whole generation
@@ -1232,13 +1240,7 @@ class MosaicStore(GenomeStore):
     def _meiosis_records(self, g: int, gametes: np.ndarray):
         """The records of local gametes ``gametes`` of generation ``g``, in the form
         `_compose` takes."""
-        t = self._records[g]
-        if isinstance(t, _ReplayRecord):     # one generation's replayed records at a time
-            if self._replayed is None or self._replayed[0] != g:
-                self._replayed = None
-                self._replayed = (g, t.full())
-            return self._replayed[1].take(gametes)
-        return t.take(gametes)
+        return self._records[g].take(gametes)
 
     def _meiosis_mutations(self, g: int, gametes: np.ndarray) -> Mutations | None:
         """The de novo mutations of local gametes ``gametes`` of generation ``g`` (None if the
@@ -1517,7 +1519,6 @@ class MosaicStore(GenomeStore):
         t = self._records[g]
         if isinstance(t, _ReplayRecord):
             t.release()
-        self._replayed = None
         for d in (self._cache, self._kept):
             for old in [h for h in d if h <= g - self.mosaic_cache]:
                 del d[old]
