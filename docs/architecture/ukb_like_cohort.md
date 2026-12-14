@@ -1123,6 +1123,17 @@ simulation as a deep-time layer under the pedigree, with the full spectrum, rare
 real haplotype backgrounds and selection by annotation) are studied in
 [deep_time_design.md](deep_time_design.md) (not implemented).
 
+## Crossover mode (all versions)
+
+Since 2026-12-14 (D-0158) every version draws its crossovers in the store's default keyed mode
+(counter-based generator keyed by seed, child and parent; `docs/architecture/beta_design.md`,
+section 4.4.2) instead of from the generation's random stream. The genealogy, recruitment and
+fit are unchanged; a seed gives other genomes than before, and the counts reported below that
+depend on realized genomes (relative pairs found by KING, for example) moved within sampling
+noise. On this profile keyed mode is about 25-30% faster and uses about 40% less peak memory at
+60,000 people (876 s and 19.7 GB before, 651 s and 11.7 GB after). Stream mode is
+`storage_options: {crossover_draw: stream}`.
+
 ## Crossover interference (version 5)
 
 Version 5 (`population:uk_1900_1970@5`, `ascertainment:ukb_like@5`, `simulation:ukb_like@5`;

@@ -491,8 +491,7 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             g_state["options"] = {"mosaic_cache": store.mosaic_cache,
                                   "founder_block_bytes": store.founder_block_bytes,
                                   "resolution": store.resolution, "compose": store.compose}
-            if store.crossover_draw != "stream":   # written only when keyed (D-0096)
-                g_state["options"]["crossover_draw"] = store.crossover_draw
+            g_state["options"]["crossover_draw"] = store.crossover_draw   # the mode used
         elif isinstance(store, DenseStore):
             g_state["kind"] = "dense"
             g_state["options"] = {"keep_last": store.keep_last, "track_origin": store.track_origin}
@@ -609,7 +608,7 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
     from ..founders.base import Founders, FounderSpec
     from ..genome.founders import FounderHaplotypes
     from ..genome.map import GenomeMap
-    from ..genome.store import DenseStore, make_store
+    from ..genome.store import DenseStore, MosaicStore, make_store
     from ..genome.mutation import Mutations
     from ..genome.transmission import Transmission, UnlinkedTransmission
     from ..mating.model import Mating
@@ -710,6 +709,7 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
         parents = [ind.parents_of(ind.generation_slice(g)) for g in range(n_gen)]
         if gs["kind"] == "mosaic":
             options.setdefault("resolution", "tick")   # saved before the option existed
+            options.setdefault("crossover_draw", "stream")   # saved before keyed was the default
             store = make_store(mp, fh, "mosaic", **options)
             for g in range(1, n_gen):
                 if records[g] is None:
@@ -758,11 +758,14 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
     for g in state.get("log_traits_alias", []):
         log[g]["traits"] = arch.diagnostics[g]
 
+    so = dict(ps["storage_options"])
+    if isinstance(store, MosaicStore):
+        so.setdefault("crossover_draw", store.crossover_draw)   # the mode actually in use
     return {
         "map": mp, "founders": founders, "founder_spec": founder_spec, "genome": store,
         "genome_slot": genome_slot,
         "individuals": ind, "unions": un, "values": values, "architecture": arch, "log": log,
-        "seed": ps["seed"], "storage": ps["storage"], "storage_options": ps["storage_options"],
+        "seed": ps["seed"], "storage": ps["storage"], "storage_options": so,
         "keep_genotypes": ps["keep_genotypes"],
         "mutation_rate": ps.get("mutation_rate"),       # absent: saved before mutation existed
         "mating": Mating.from_dict(ps["mating"]),

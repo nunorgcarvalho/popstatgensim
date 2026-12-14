@@ -62,7 +62,8 @@ def test_default_draws_unchanged_bit_for_bit():
                           np.random.default_rng(12))
     assert _digest(b.strand_bits) == "03dd04cbf445eacc"
     pop = psg.Population(genome=GenomeMap.human_like(2000),
-                         founders=psg.founders.Independent(n=300), seed=7)
+                         founders=psg.founders.Independent(n=300), seed=7,
+                         storage_options={"crossover_draw": "stream"})
     pop.run(3)
     g = pop.genome.genotypes(np.arange(pop.genome.n_individuals))
     assert _digest(g) == "b7b7d68788a75a44"
@@ -194,8 +195,8 @@ def test_all_stores_agree_on_a_sex_specific_map():
     k = 40
     hap = rng.integers(0, 2, size=(k, mp.n_sites), dtype=np.uint8)
     out = []
-    for make in (lambda f: DenseStore(mp, f, keep_last=None), lambda f: MosaicStore(mp, f, resolution="tick"),
-                 lambda f: MosaicStore(mp, f, resolution="site")):
+    for make in (lambda f: DenseStore(mp, f, keep_last=None), lambda f: MosaicStore(mp, f, resolution="tick", crossover_draw="stream"),
+                 lambda f: MosaicStore(mp, f, resolution="site", crossover_draw="stream")):
         s = make(FounderHaplotypes(hap))
         r = np.random.default_rng(9)
         s.add_generation(np.arange(0, 20, 2), np.arange(1, 20, 2), r)

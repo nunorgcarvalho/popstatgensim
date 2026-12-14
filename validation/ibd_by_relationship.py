@@ -29,9 +29,9 @@ chance of sharing at any length, 3, 7 and 40 cM); other values size the effect.
 
 Run ``PYTHONPATH=src python validation/ibd_by_relationship.py --size toy`` (seconds) or
 ``--size full`` (10^4 pairs per type, plus the interference sweep; about an hour on 4 cores).
-``--crossovers keyed`` runs every pedigree with keyed crossovers
-(``storage_options={"crossover_draw": "keyed"}``: each meiosis from its own generator, drawn on
-lookup; the same law, other numbers), so the same checks test that mode.
+Every pedigree runs with keyed crossovers by default (D-0158; ``storage_options={"crossover_draw":
+"keyed"}``: each meiosis from its own generator, drawn on lookup); ``--crossovers stream`` runs the
+earlier stream mode (the same law, other numbers), so the same checks test either mode.
 """
 
 from __future__ import annotations
@@ -77,7 +77,7 @@ SIZES = {"toy": dict(copies=300, chunk=300, types=["full siblings", "half siblin
          "full": dict(copies=10000, chunk=2500, types=list(TYPES), nus=(1.0, 2.0, 4.0, 6.0, 8.0, 12.0),
                       nu_copies=10000)}
 #: The store's crossover mode (``--crossovers``).
-CROSSOVERS = "stream"
+CROSSOVERS = "keyed"
 N_SITES = 2200   # sites of the human-like map; segments live on the tick axis, not the sites
 #: Aggregates of the prototype interference meiosis at nu = 4 (see the module notes).
 with open(os.path.join(os.path.dirname(__file__), "ibd_by_relationship_reference_nu4.json")) as _f:
@@ -263,7 +263,7 @@ def simulate_type(name, copies, chunk, seed, nu=None, thresholds=THRESHOLDS):
         n = min(chunk, copies - done)
         spec, a_end, b_end = design(u, v, half, n)
         nf = n * n_founders(u, v, half)
-        opts = {} if CROSSOVERS == "stream" else {"storage_options": {"crossover_draw": CROSSOVERS}}
+        opts = {"storage_options": {"crossover_draw": CROSSOVERS}}
         pop = psg.Population.from_pedigree(
             spec, genome, psg.founders.Independent(n=nf, afs=np.full(N_SITES, 0.5)),
             seed=seed * 1000 + ci, **opts)
@@ -322,7 +322,7 @@ def _extra_args():
     p.add_argument("--types", default=None)
     p.add_argument("--nus", default=None)
     p.add_argument("--copies", type=int, default=None)
-    p.add_argument("--crossovers", choices=("stream", "keyed"), default="stream")
+    p.add_argument("--crossovers", choices=("stream", "keyed"), default="keyed")
     a, rest = p.parse_known_args()
     sys.argv[1:] = rest
     return a

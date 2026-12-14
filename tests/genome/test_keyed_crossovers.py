@@ -228,18 +228,18 @@ def test_keyed_store_is_the_same_whatever_composes_when(resolution, nu):
         or resolution == "site"
 
 
-def test_keyed_differs_from_stream_but_stream_is_unchanged():
+def test_keyed_is_the_default_and_differs_from_stream():
     rng = np.random.default_rng(9)
     map = GenomeMap.human_like(400, 22)
     fh = FounderHaplotypes(rng.integers(0, 2, size=(80, map.n_sites), dtype=np.uint8))
-    stream = MosaicStore(map, fh)
-    default = MosaicStore(map, fh, crossover_draw="stream")
+    default = MosaicStore(map, fh)
+    stream = MosaicStore(map, fh, crossover_draw="stream")
     keyed = MosaicStore(map, fh, crossover_draw="keyed")
-    _run([stream, default, keyed], map, rng, n_gen=3)
-    assert stream.crossover_draw == "stream" and keyed.crossover_draw == "keyed"
+    _run([default, stream, keyed], map, rng, n_gen=3)
+    assert default.crossover_draw == "keyed" and stream.crossover_draw == "stream"
     every = np.arange(stream.n_individuals)
-    assert np.array_equal(stream.genotypes(every), default.genotypes(every))
-    assert not np.array_equal(stream.genotypes(every), keyed.genotypes(every))
+    assert np.array_equal(keyed.genotypes(every), default.genotypes(every))
+    assert not np.array_equal(stream.genotypes(every), default.genotypes(every))
     with pytest.raises(ValueError, match="crossover_draw"):
         MosaicStore(map, fh, crossover_draw="lazy")
 
@@ -327,3 +327,29 @@ def test_save_and_load_keyed(tmp_path):
     b = psg.Population.load(tmp_path / "p")
     ids = np.arange(a.genome.n_individuals)
     assert np.array_equal(b.genome.genotypes(ids), a.genome.genotypes(ids))
+
+
+def test_keyed_is_the_population_default_and_the_mode_is_recorded(tmp_path):
+    def make(**kw):
+        return psg.Population(psg.GenomeMap.human_like(300, 22),
+                              psg.founders.Independent(n=100, afs=np.full(300, 0.3)), seed=3, **kw)
+
+    d = make()
+    assert d.genome.crossover_draw == "keyed" and d.storage_options["crossover_draw"] == "keyed"
+    assert d.spec()["storage_options"]["crossover_draw"] == "keyed"
+    s = make(storage_options={"crossover_draw": "stream"})
+    assert s.genome.crossover_draw == "stream"
+    assert s.spec()["storage_options"]["crossover_draw"] == "stream"
+    d.run(2)
+    d.save(tmp_path / "d")
+    assert psg.Population.load(tmp_path / "d").genome.crossover_draw == "keyed"
+    s.run(2)
+    s.save(tmp_path / "s")
+    assert psg.Population.load(tmp_path / "s").genome.crossover_draw == "stream"
+
+
+def test_the_fallback_warning_says_why():
+    p = _pop("keyed")
+    p.add_trait("y", psg.Additive(var=0.5, n_causal=30), psg.Noise(var=0.5))
+    with pytest.warns(KeyedFullDraw, match="feed back into mating.*'crossover_draw': 'stream'"):
+        p.run(1)

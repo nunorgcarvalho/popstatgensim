@@ -148,7 +148,9 @@ def test_mosaic_and_dense_storage_give_identical_populations():
                              traits=rich_arch(),
                              mating=psg.Mating(assortment=psg.Assortment(on="edu", r=0.4)),
                              structure=psg.Structure.islands(2, n=150, m=0.05), seed=9,
-                             storage=storage, storage_options={"keep_last": None} if storage == "dense" else None)
+                             storage=storage,
+                                 storage_options=({"keep_last": None} if storage == "dense"
+                                                  else {"crossover_draw": "stream"}))   # dense draws the stream
         return pop.run(3)
 
     mosaic, dense = build("mosaic"), build("dense")

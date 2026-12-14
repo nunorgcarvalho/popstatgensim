@@ -47,7 +47,7 @@ def main() -> None:
                       chromosomes=tuple(a.chroms))
     arch = psg.Architecture()
     arch.trait("y", psg.Additive(var=0.5, n_causal=1000), psg.Noise(var=0.5))
-    opts = {} if a.stream else {"crossover_draw": "keyed"}
+    opts = {"crossover_draw": "stream" if a.stream else "keyed"}
     t0 = time.time()
     pop = psg.Population(genome=Sites(select=a.select), founders=spec, traits=arch, seed=a.seed,
                          storage_options=opts)

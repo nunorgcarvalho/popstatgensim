@@ -37,7 +37,7 @@ def test_replayed_records_give_the_stored_results(resolution, compose, trace, tw
     rng = np.random.default_rng(3)
     map = tricky_map()
     fh = FounderHaplotypes(rng.integers(0, 2, size=(120, map.n_sites), dtype=np.uint8))
-    kw = dict(resolution=resolution, compose=compose, mosaic_cache=2)
+    kw = dict(resolution=resolution, compose=compose, mosaic_cache=2, crossover_draw="stream")
     a = MosaicStore(map, fh, **kw)
     b = MosaicStore(map, fh, records="replay", **kw)
     a.trace_back = b.trace_back = trace
@@ -72,9 +72,10 @@ def test_replay_is_ignored_by_keyed_draws_and_checked():
 
 
 def test_population_with_replayed_records_is_the_same():
-    a = small_population(n=100, traits=rich_arch(), generations=4)
+    stream = {"crossover_draw": "stream"}       # replay applies to stream-mode records
+    a = small_population(n=100, traits=rich_arch(), generations=4, storage_options=stream)
     b = small_population(n=100, traits=rich_arch(), generations=4,
-                         storage_options={"records": "replay"})
+                         storage_options={**stream, "records": "replay"})
     assert b.genome.records == "replay"
     assert isinstance(b.genome._records[-1], store_mod._ReplayRecord)
     same_population(a, b)

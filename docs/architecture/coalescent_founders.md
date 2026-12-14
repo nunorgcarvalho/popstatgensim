@@ -79,7 +79,7 @@ bin's share taken from the sites whose founder MAF falls in it, spread evenly by
 chromosome. A bin with too few candidates keeps them all; the shortfall is reported, not moved
 (small founder samples cannot fill the rarest bins). No tag-SNP preference in version 1.
 
-The default selection is `"array"`. **Provisional**: the default is the user's call (study
+The default selection is `"array"` (array/1). Settled by the user (D-0162; it was study
 decision 8).
 
 ## 3. The founder store

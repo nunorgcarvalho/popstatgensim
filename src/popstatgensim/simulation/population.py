@@ -376,6 +376,10 @@ class Population:
         if storage not in ("auto", "mosaic", "dense"):
             raise ValueError(f"storage must be 'auto', 'mosaic' or 'dense', got {storage!r}")
         self.storage = ("dense" if genome.unlinked else "mosaic") if storage == "auto" else storage
+        if self.storage == "mosaic":
+            # the crossover mode is written into the options (so the spec and saved files
+            # record the mode used, whatever the default of a later version)
+            self.storage_options.setdefault("crossover_draw", "keyed")
         self.keep_genotypes = keep_genotypes
         self.mutation_rate = _mutation_rate(mutation_rate, genome.n_sites)
         store_options = self._retention_options(keep_genotypes)

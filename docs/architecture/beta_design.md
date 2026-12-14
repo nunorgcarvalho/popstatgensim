@@ -332,10 +332,17 @@ paternal one.
 
 #### 4.4.2 Keyed crossovers (D-0096)
 
-`MosaicStore(crossover_draw="keyed")` (through `Population`: `storage_options={"crossover_draw":
-"keyed"}`) is an opt-in store mode in which a gamete's crossovers are a function of the seed, the
-child and the parent alone, so they are drawn only when that child's genome, or a descendant's,
-is asked for. The default, `"stream"`, is unchanged and bit-identical to before.
+`MosaicStore(crossover_draw="keyed")` is the default store mode (D-0158; it was opt-in under
+D-0096). A gamete's crossovers are a function of the seed, the child and the parent alone, so they
+are drawn only when that child's genome, or a descendant's, is asked for. Through `Population`
+the mode is `storage_options["crossover_draw"]`, written into the options at construction
+(`"keyed"` unless given), so a population's spec, its saved files and its store
+(`store.crossover_draw`) all record the mode used. The earlier mode, `"stream"` (all meioses
+of a generation drawn from its stream and stored), stays available with
+`storage_options={"crossover_draw": "stream"}`. Seeds therefore give other genomes than before
+the change (same law; no backwards compatibility); populations saved in stream mode load as
+stream. On a UK Biobank-like population keyed mode is about 25-30% faster and uses about 40% less
+peak memory than stream (60k individuals: 876 s and 19.7 GB against 651 s and 11.7 GB).
 
 - **The key.** `add_generation` draws two 64-bit words from the generation's meiosis stream
   (`streams.get("meiosis", g)`, so a function of the seed and the generation) and stores them in
@@ -353,18 +360,21 @@ is asked for. The default, `"stream"`, is unchanged and bit-identical to before.
   parent's map on a sex-specific map; then one 64-bit word per 64 chromosome-boundary bits. The
   counts and uniforms go to the same placement kernels as the stream draw, so ticks, site
   resolution, boundary switches and the record layout are those of 4.4. Same law, other
-  numbers: a seed gives other genomes than in stream mode (decision U6).
+  numbers: a seed gives other genomes than in stream mode (decision U6, D-0158).
 - **On lookup.** Composition reads records through `_meiosis_records`, which draws the requested
   gametes; `meioses`, `crossovers` and `transmission` draw what they return. Nothing drawn is
   cached; kept mosaics (4.6) make repeated reads free.
 - **Fallback.** When a whole generation's records are needed in `add_generation` (eager
   composition, the `"auto"` rule after a bulk read, or tracked sites, i.e. a trait engine
-  evaluating everyone each generation, the case where genotypes can feed back into mating),
-  they are drawn there in full, with the same records, and dropped after use. Results are
-  unchanged; the mode then saves nothing. The store warns once (`store.KeyedFullDraw`) and lists
-  such generations in `keyed_full_draws`.
+  evaluating everyone each generation, the case where genotypes can feed back into mating,
+  for example assortment on a genetic trait), they are drawn there in full, with the same keyed
+  records, and dropped after use. The mode used does not change (it stays keyed; it does not
+  switch to stream), results are unchanged, and the mode saves nothing in that generation. The
+  store warns once (`store.KeyedFullDraw`; the message says why and how to ask for stream) and
+  lists such generations in `keyed_full_draws`.
 - **Elsewhere.** `redraw_founders` passes the keyed records on undrawn; `save` writes the drawn
-  records, so a loaded population is a stream-mode store with the same genomes.
+  records and the mode (`crossover_draw` in the store's options), so a loaded population has the
+  same genomes and the same mode; files saved before keyed became the default load as stream.
 
 ### 4.5 Mosaics (`genome/mosaic.py`)
 

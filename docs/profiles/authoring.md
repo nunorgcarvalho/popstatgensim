@@ -329,6 +329,16 @@ Falconer's "20 / 35 / 60%" are exact independent draws per generation, as `gener
 | `simulation:ukb_like@1..5` | (pairs) | the pairs, with the yields 0.040, 0.0365, 0.0272, 0.0272 and 0.0272 |
 | `targets:ukb_family_counts@1`, `ukb_geo@1`, `ukb_facts@1` | statistics `cohort_stats`, `geography_stats`, `population_stats`, `cohort_composition` (`cohort/calibration.py`) | UK Biobank's aggregates |
 
+**Crossover mode (D-0158).** No profile sets the store's crossover mode, so every profile
+(`uk_1900_1970`, `ukb_like@4` and `@5`, the generic and simple ones) uses the store's default,
+keyed crossovers: each meiosis is drawn from a counter-based generator keyed by (seed, child,
+parent), only when a genome is read. The stream mode stays available with
+`storage_options: {crossover_draw: stream}` in the population spec. A seed gives other genomes
+than before the change (same genealogy and law); the completed spec and saved populations record
+the mode used. Where every genome is needed as it is made (traits evaluated each generation,
+which can feed back into mating) the keyed records are drawn in full, with a `KeyedFullDraw`
+warning, and nothing is saved over stream.
+
 Versions 1 to 5 are released; the registry's defaults are version 5 (since 2026-12-11; version 4
 before). **Version 5** (`population:uk_1900_1970@5`, `ascertainment:ukb_like@5`,
 `simulation:ukb_like@5`) is version 4 with crossover interference in meiosis (D-0145): the

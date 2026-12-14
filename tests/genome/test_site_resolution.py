@@ -225,7 +225,7 @@ def test_tick_store_unchanged_on_ordinary_maps():
     """`resolution="auto"` on an ordinary map is the tick store, draw for draw."""
     mp = GenomeMap.uniform(300, n_chrom=2, morgans=2.0)
     fh = fh_for(mp)
-    auto = MosaicStore(mp, fh)
+    auto = MosaicStore(mp, fh, crossover_draw="stream")
     r1, r2 = np.random.default_rng(4), np.random.default_rng(4)
     recs = []
     for g in range(3):
@@ -251,7 +251,7 @@ def test_site_store_memory_is_dense_sized(monkeypatch):
     m, n, gens, cache = 4000, 1000, 5, 3
     mp = long_map(m, 20)
     fh = fh_for(mp, k=2 * n, seed=1)
-    s = MosaicStore(mp, fh, mosaic_cache=cache)
+    s = MosaicStore(mp, fh, mosaic_cache=cache, crossover_draw="stream")
     assert s.resolution == "site"
     rng = np.random.default_rng(0)
     s.add_generation(np.arange(n), np.arange(n)[::-1], rng)     # compile the kernels first

@@ -99,8 +99,9 @@ def test_cohort_form_is_rdr_on_the_operators(cohort):
 def test_pcs_and_imputed_parents(cohort, sparse):
     ex = he(cohort, "z", components="rdr", pcs=2)
     rnd = he(cohort, "z", components="rdr", pcs=2, engine="randomized", trace_probes=500)
-    # the PC variance is computed exactly by both
-    assert rnd.estimate("pc_var") == pytest.approx(ex.estimate("pc_var"), rel=1e-3)
+    # the PC variance is computed by both from the same PCs (the randomized engine's are
+    # approximate, so the agreement is to a fraction of a percent, not exact)
+    assert rnd.estimate("pc_var") == pytest.approx(ex.estimate("pc_var"), rel=1e-2)
     assert rnd.diagnostics["rdr"]["pc_set"] == "both"
     r = sparse.impute_parental("falconer:best")
     res = he(sparse, "z", components="rdr", imputed=r, engine="randomized", se="none")
