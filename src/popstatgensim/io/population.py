@@ -608,7 +608,7 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
     from ..founders.base import Founders, FounderSpec
     from ..genome.founders import FounderHaplotypes
     from ..genome.map import GenomeMap
-    from ..genome.store import DenseStore, make_store
+    from ..genome.store import DenseStore, MosaicStore, make_store
     from ..genome.mutation import Mutations
     from ..genome.transmission import Transmission, UnlinkedTransmission
     from ..mating.model import Mating
