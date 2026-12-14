@@ -357,11 +357,21 @@ Against Williams (2026, interference and sex-specific maps), the library at nu =
 for fourth cousins once removed (published 51.3%; the simulator's map is 6% longer) and 57.6% for
 second cousins at 40 cM (published 55.1%; Haldane 65.4%).
 
+## Rerun in keyed mode, the default (2026-12-14)
+
+Keyed crossovers became the simulator's default (D-0158), so the script now runs every pedigree
+in keyed mode unless `--crossovers stream` is given. The confirmation run (3,000 families per
+type; full siblings, half siblings, avuncular, first cousins, half first cousins, second cousins
+and first cousins once removed; Haldane and nu = 1 and 4) gave **132 checks, 0 failed**: the means
+and SDs of realized relatedness, the segment counts and lengths and the nu = 1 and nu = 4
+comparisons all agree. The earlier stream-mode run (task of 2026-12-08) also passed all its
+checks, so the two modes agree on this validation.
+
 ## Reproduce
 
 ```
 source ~/alkes_nuno/.venv_py13/bin/activate
-PYTHONPATH=src python validation/ibd_by_relationship.py --size toy             # seconds
+PYTHONPATH=src python validation/ibd_by_relationship.py --size toy             # seconds (keyed; --crossovers stream for the old mode)
 PYTHONPATH=src python validation/ibd_by_relationship.py --size full --out DIR  # 1 core, ~12 min
 PYTHONPATH=src python validation/ibd_by_relationship.py --size full --types "full siblings,first cousins" \
     --nus 4 --copies 5000                                                        # a subset
