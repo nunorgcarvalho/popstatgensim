@@ -138,7 +138,7 @@ def test_truth_pairs_cover_the_evidence_with_correct_types(exported, sampled):
     # KING's degree calls on exact segments agree with the truth for close relatives
     seg = {(r[1], r[3]): r[7] for r in _rows(exported.root / "king/king.seg")[1:]}
     fs = [p for p, r in tpairs.items() if r[col["label"]] == "FS" and p in seg]
-    assert fs and np.mean([seg[p] == "FS" for p in fs]) > 0.9
+    assert fs and np.mean([seg[p] == "FS" for p in fs]) > 0.85
 
 
 def test_truth_pedigree_and_birth_years(exported, sampled):

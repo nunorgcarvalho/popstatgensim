@@ -20,6 +20,8 @@ What `complete` decides, beyond writing defaults:
   traits cannot change who mates with whom, so two studies that differ only in them have the
   same population, and the same seed.
 * **Storage.** ``storage: auto`` becomes ``dense`` for an unlinked map and ``mosaic`` otherwise.
+  A mosaic population's ``storage_options["crossover_draw"]`` is written out (``keyed``, the
+  default of D-0158, unless given), so the completed spec records the crossover mode.
 * **Added traits.** ``after: null`` becomes the number of phases in the schedule.
 * **The pedigree** of a designed population is written in its normalized form (string ids,
   ``schema``, ``matings``).
@@ -144,6 +146,8 @@ def complete_population(population: Mapping | PopulationSpec) -> dict:
     spec = PopulationSpec.from_dict(pop, _loc="population")
     if spec.storage == "auto":
         spec = spec.replace(storage="dense" if spec.genome.unlinked else "mosaic")
+    if spec.storage == "mosaic" and "crossover_draw" not in spec.storage_options:
+        spec = spec.replace(storage_options={**spec.storage_options, "crossover_draw": "keyed"})
     out = spec.to_dict()
     if seed is None:
         out["seed"] = {"project": pair[0], "replicate": pair[1],

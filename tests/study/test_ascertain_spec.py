@@ -26,9 +26,10 @@ stages:
 # digests of complete(traited()) without and with a bare ascertainment probability; repinned when the
 # polymorphic_only component field was added (every genetic component spec now carries it), and again
 # for the annotation fields (annotation, class_variance, class_alpha), and again when the tool
-# block's BEHAVIOR moved records and estimate to 2
-PINNED_NONE = "2756ace5b012acf7ac98e6de6dd1f2696409c310419340bb0fcf785e1b52af0f"
-PINNED_PROB = "34fd275ff9f8c02e4a16f06dbbbc61ebf339bb98399a30460a2e59990fe4df8b"
+# block's BEHAVIOR moved records and estimate to 2, and again when the completed spec began
+# to record the crossover mode (storage_options.crossover_draw, D-0158)
+PINNED_NONE = "2779fffef6d3b05ab13668761f4196ebf4e4f43ab308aa844bb1c8cbfbbbe9cd"
+PINNED_PROB = "5c73e3ec2cabdc78704b4a343187d70596747821b25a4f96b2987a6dd4d3671c"
 
 
 def sheet(ascertain=None, **cohort):
