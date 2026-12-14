@@ -292,7 +292,7 @@ def _clone_gametes(clone, mother: np.ndarray, father: np.ndarray) -> np.ndarray:
 
 class KeyedFullDraw(UserWarning):
     """A store with keyed crossovers drew a whole generation's crossovers at `add_generation`
-    (``MosaicStore(crossover_draw="keyed")``)."""
+    (the default ``MosaicStore(crossover_draw="keyed")``)."""
 
 
 class GenomeStore(ABC):
@@ -995,21 +995,23 @@ class MosaicStore(GenomeStore):
         then its IBD) composes nothing; both are dropped like the cache (``mosaic_cache``,
         `retain`). Results are identical in all modes: only when and for whom mosaics are
         composed changes. The value used is the attribute ``compose``.
-    crossover_draw : {"stream", "keyed"}
-        How each generation's crossovers are drawn. ``"stream"`` (default): all of the
-        generation's meioses from its random stream in `add_generation`, and stored.
-        ``"keyed"``: `add_generation` draws only the generation's key (two words from its
+    crossover_draw : {"keyed", "stream"}
+        How each generation's crossovers are drawn. ``"keyed"`` (default, D-0158):
+        `add_generation` draws only the generation's key (two words from its
         stream) and stores no crossovers; each gamete's crossovers are drawn when a request
         composes its mosaic (or asks for its record), from its own generator keyed by the key,
         the child and the parent (`transmission.draw_keyed_transmission`), so they are the same
-        whenever and with whatever else they are drawn. Same law as ``"stream"``, different
-        numbers: a seed gives other genomes than in ``"stream"`` mode. It saves the drawing and
-        the memory of the crossovers of people nobody reads. When a whole generation's records
-        are needed at `add_generation` (composing eagerly, or `track_sites`, as when traits are
-        evaluated every generation and their genotypes can feed back into mating), they are
-        drawn in full there, with the same records, and not kept; the store then warns once
-        (`KeyedFullDraw`) and lists the generation in ``keyed_full_draws``. The value used is
-        the attribute ``crossover_draw``.
+        whenever and with whatever else they are drawn. It saves the drawing and the memory of
+        the crossovers of people nobody reads (about 25-30% of the time and 40% of the peak
+        memory of a UK Biobank-like run). ``"stream"``: all of the generation's meioses from its
+        random stream in `add_generation`, and stored (the earlier default; pass it for
+        bit-identity with runs made before keyed became the default). Same law in both, different
+        numbers: a seed gives other genomes in each mode. In keyed mode, when a whole
+        generation's records are needed at `add_generation` (composing eagerly, or `track_sites`,
+        as when traits are evaluated every generation and their genotypes can feed back into
+        mating), they are drawn in full there, with the same keyed records, and not kept; the
+        store then warns once (`KeyedFullDraw`, which says why) and lists the generation in
+        ``keyed_full_draws``. The value used is the attribute ``crossover_draw``.
     records : {"stored", "replay"}
         What is kept of a generation's crossovers drawn from its stream (``crossover_draw=
         "stream"`` and records drawn by `add_generation`). ``"stored"`` (default): the records.
@@ -1046,7 +1048,7 @@ class MosaicStore(GenomeStore):
     def __init__(self, map: GenomeMap, founders: FounderHaplotypes, mosaic_cache: int = 3,
                  founder_block_bytes: int = 2**28, resolution: str = "auto",
                  site_cache: bool = True, compose: str = "auto",
-                 crossover_draw: str = "stream", records: str = "stored") -> None:
+                 crossover_draw: str = "keyed", records: str = "stored") -> None:
         if map.unlinked:
             raise ValueError("MosaicStore needs a linked map; use DenseStore for unlinked maps")
         super().__init__(map, founders)
@@ -1511,10 +1513,13 @@ class MosaicStore(GenomeStore):
         if not self.keyed_full_draws:
             warnings.warn(
                 f"MosaicStore(crossover_draw='keyed'): generation {g}'s crossovers are drawn in full "
-                f"({why}: every individual's genome is needed each generation, as when traits "
-                "are evaluated or feed back into mating). The records are the keyed ones, so "
-                "results are unchanged, but keyed mode saves nothing here; further generations "
-                "are listed in keyed_full_draws without warning.", KeyedFullDraw, stacklevel=4)
+                f"({why}). That generation's genomes are needed as soon as it is added (traits are "
+                "evaluated on them, or they can feed back into mating, e.g. assortment on a genetic "
+                "trait), so keyed mode cannot defer the drawing and saves no time or memory here. "
+                "The records are the keyed ones and results are unchanged. Pass "
+                "storage_options={'crossover_draw': 'stream'} to draw from the random stream "
+                "instead (other genomes for the same seed); further generations are listed in "
+                "keyed_full_draws without warning.", KeyedFullDraw, stacklevel=4)
         self.keyed_full_draws.append(g)
         return t.full()
 
