@@ -125,7 +125,7 @@ class Sites(GenomeSpec, kind="sites"):
     ``"array"`` (the versioned array-like ascertainment rule; ``"array/<v>"`` pins a version)
     or ``"positions"`` (the sites at ``chrom`` (chromosome index, in the founder spec's
     order) and ``pos_bp``; positions where no site segregates are dropped and counted in the
-    selection report). The default ``"array"`` is provisional (the user's call). ``sex_ratio_fm``
+    selection report). The default ``"array"`` (array/1) is settled (D-0162). ``sex_ratio_fm``
     and ``interference_nu`` are set on the map built from the founders.
     """
 
