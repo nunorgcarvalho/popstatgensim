@@ -20,11 +20,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
+from ..core.errors import MissingDataError
 from ..core.spec import Spec
 from ..genome.founders import PACK_THRESHOLD, FounderHaplotypes
 from ..genome.map import GenomeMap
 
-__all__ = ["Founders", "FounderSpec"]
+__all__ = ["Founders", "FounderSpec", "NoAlleles"]
 
 #: Sites per frequency chunk. Fixed, so drawn frequencies do not depend on the founder count.
 _CHUNK = 4096
@@ -196,6 +197,15 @@ class FounderSpec(Spec, abstract=True):
         """
         raise NotImplementedError
 
+    def layout(self, rng: np.random.Generator) -> "Founders | None":
+        """Who the founders are, without alleles: a `Founders` with the demes, deme names and
+        attributes (coordinates, ancestry) that `generate` or `make` would give from the same
+        ``rng``, holding no sites (`NoAlleles`). A population that skips the genome module
+        (``Population(skip=...)``) uses it, so its pedigree is that of a full run. None when the
+        spec cannot tell who its founders are without drawing them; the population then draws
+        them in full and drops the alleles."""
+        return None
+
     #: Whether the spec makes the genetic map itself (founders from a tree sequence, whose sites
     #: come out of the history) instead of filling a map it is given.
     supplies_map = False
@@ -223,6 +233,29 @@ class FounderSpec(Spec, abstract=True):
             if f is not None:
                 return genome, f
         return genome, self.generate(genome, rng)
+
+
+class NoAlleles(FounderHaplotypes):
+    """Founder haplotypes without sites: the founders of a population that skips the genome
+    module (`FounderSpec.layout`). It knows only the number of haplotypes; any read of alleles
+    is an error."""
+
+    def __init__(self, n_haplotypes: int) -> None:
+        k = int(n_haplotypes)
+        if k < 2 or k % 2:
+            raise ValueError(f"need an even number (>= 2) of founder haplotypes, got {k}")
+        self._n_haps, self._n_sites = k, 0
+        self._bits = None
+        self._alleles = np.zeros((k, 0), dtype=np.uint8)
+
+    def block(self, start, stop, rows=None):
+        raise MissingDataError("these founders have no alleles: the population skipped the "
+                               "genome module")
+
+    take = block
+
+    def __repr__(self) -> str:
+        return f"NoAlleles(n_haplotypes={self._n_haps})"
 
 
 @dataclass
@@ -328,6 +361,12 @@ class _FrequencyModel(FounderSpec, abstract=True):
         """
         _, r_freq, _ = rng.spawn(3)
         return np.concatenate(list(self._leaf_freq(int(n_sites), r_freq)), axis=1)
+
+    def layout(self, rng: np.random.Generator) -> Founders:
+        """The founders without alleles (see `FounderSpec.layout`): the layout stream is the
+        first substream, as in `generate`."""
+        layout = self._layout(rng.spawn(1)[0])
+        return layout.founders(NoAlleles(2 * layout.n), np.zeros(0))
 
     def generate(self, map: GenomeMap, rng: np.random.Generator, *,
                  packed: bool | None = None) -> Founders:

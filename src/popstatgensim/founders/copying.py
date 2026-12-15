@@ -258,6 +258,11 @@ class Copying(FounderSpec, kind="copying"):
         lam[starts] = np.inf
         return rho * mult[g], lam
 
+    def layout(self, rng: np.random.Generator) -> Founders:
+        """The founders without alleles (`FounderSpec.layout`): the base's layout, from the
+        first substream as in `generate`."""
+        return self.base.layout(rng)
+
     def generate(self, map: GenomeMap, rng: np.random.Generator, *,
                  packed: bool | None = None, lazy: bool = False) -> Founders:
         """Draw the founders (see the class docstring); ``map`` must be linked.
