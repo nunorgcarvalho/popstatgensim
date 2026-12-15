@@ -192,7 +192,7 @@ def _class_keys(ped, parts, ego_mask, among_mask, cache) -> np.ndarray:
             keys.append(b[ok] * n + a[ok])
     if not keys:
         return np.zeros(0, dtype=np.int64)
-    return np.unique(np.concatenate(keys))
+    return R._sorted_unique(np.concatenate(keys))
 
 
 def kin_counts(ped: Pedigree, ids, classes=None, *, among=None,

@@ -104,6 +104,18 @@ def _members(ped: Pedigree, individuals) -> tuple[np.ndarray, np.ndarray]:
     return ind, mask
 
 
+def _sorted_unique(x: np.ndarray) -> np.ndarray:
+    """Sorted unique values of an int array, by sorting (numpy's hash-based ``unique`` is
+    several times slower on large int64 arrays)."""
+    x = np.sort(x)
+    if x.size < 2:
+        return x
+    keep = np.empty(x.size, dtype=bool)
+    keep[0] = True
+    np.not_equal(x[1:], x[:-1], out=keep[1:])
+    return x[keep]
+
+
 def _finish(a: np.ndarray, b: np.ndarray, symmetric: bool) -> np.ndarray:
     """Stack, canonicalize symmetric pairs to (lo, hi), drop a == b, sort and deduplicate."""
     a = np.asarray(a, dtype=np.int64)
@@ -111,10 +123,14 @@ def _finish(a: np.ndarray, b: np.ndarray, symmetric: bool) -> np.ndarray:
     if symmetric:
         a, b = np.minimum(a, b), np.maximum(a, b)
     keep = a != b
-    pairs = np.column_stack([a[keep], b[keep]])
-    if pairs.shape[0] == 0:
+    a, b = a[keep], b[keep]
+    if a.size == 0:
         return _EMPTY.copy()
-    return np.ascontiguousarray(np.unique(pairs, axis=0))
+    # sorted unique rows through one int64 key (much faster than unique(axis=0));
+    # indices are >= 0, so key order is row order
+    width = np.int64(b.max()) + 1
+    key = _sorted_unique(a * width + b)
+    return np.ascontiguousarray(np.column_stack([key // width, key % width]))
 
 
 def _join(left: np.ndarray, right: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
