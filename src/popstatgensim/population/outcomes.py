@@ -26,8 +26,8 @@ from .mate_history import MatePairHistory
 from .pedigree import Pedigree
 
 __all__ = ["KIN_CLASSES", "KIN_PRIMITIVES", "offspring_counts", "parity_shares", "parent_ages",
-           "mate_pairs", "other_parent_counts", "kin_counts", "separation_after_birth",
-           "remating_after_separation"]
+           "mate_pairs", "other_parent_counts", "birth_intervals", "sibling_gaps", "kin_counts",
+           "separation_after_birth", "remating_after_separation"]
 
 
 # -- offspring ---------------------------------------------------------------------------------
@@ -96,6 +96,45 @@ def mate_pairs(ped: Pedigree, ids) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     ukey, first = np.unique(np.column_stack([key, child[ok]]), axis=0, return_index=True)
     k, cnt = np.unique(ukey[:, 0], return_counts=True)
     return k // ped.n, k % ped.n, cnt
+
+
+def birth_intervals(ped: Pedigree, ids, birth_year, order: int = 1
+                    ) -> tuple[np.ndarray, np.ndarray]:
+    """Interval between the ``order``-th and the next birth of each of ``ids`` with at least
+    ``order + 1`` offspring: ``(interval, parent)``, one per such parent. Births are ordered by
+    the offspring's birth year; ``order=1`` is the interval from the first to the second birth
+    (twins give an interval of zero)."""
+    ids = np.asarray(ids, dtype=np.int64)
+    year = np.asarray(birth_year, dtype=np.float64)
+    k = int(order)
+    if k < 1:
+        raise ValueError(f"order must be >= 1, got {order!r}")
+    par, child = _children(ped, ids)
+    if par.size == 0:
+        return np.zeros(0), par
+    o = np.lexsort((year[child], par))
+    par, y = par[o], year[child][o]
+    start = np.r_[0, np.flatnonzero(par[1:] != par[:-1]) + 1]
+    size = np.diff(np.r_[start, par.size])
+    ok = size > k
+    a = start[ok] + k - 1
+    return y[a + 1] - y[a], par[a]
+
+
+def sibling_gaps(ped: Pedigree, ids, birth_year, kind: str = "full"
+                 ) -> tuple[np.ndarray, np.ndarray]:
+    """Birth-year gaps between sibling pairs with both members in ``ids``: ``(gap, mother of
+    the first member)``, ``gap = |birth_year[a] - birth_year[b]|``, one per pair. ``kind``:
+    ``full``, ``maternal_half``, ``paternal_half`` or ``half`` (`population.relatives`)."""
+    fn = {"full": R.full_siblings, "maternal_half": R.maternal_half_siblings,
+          "paternal_half": R.paternal_half_siblings, "half": R.half_siblings}.get(kind)
+    if fn is None:
+        raise ValueError(f"kind is full, maternal_half, paternal_half or half; got {kind!r}")
+    year = np.asarray(birth_year, dtype=np.float64)
+    pr = fn(ped, np.asarray(ids, dtype=np.int64))
+    if pr.size == 0:
+        return np.zeros(0), np.zeros(0, dtype=np.int64)
+    return np.abs(year[pr[:, 1]] - year[pr[:, 0]]), ped.mother[pr[:, 0]]
 
 
 def other_parent_counts(ped: Pedigree, ids) -> tuple[np.ndarray, np.ndarray]:
