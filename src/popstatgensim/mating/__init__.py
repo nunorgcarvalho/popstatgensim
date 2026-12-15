@@ -1,4 +1,4 @@
-"""Mating: mate choice by matching rounds, assortment, partner number, offspring numbers, presets.
+"""Mating: mate choice by matching rounds (`Mating`) or by the yearly model (`YearlyMating`), assortment, partner number, offspring numbers, presets.
 
 The algorithm is the alpha's (decisions D-0005 and D-0006), run per mating deme; see
 :class:`Mating` and :mod:`popstatgensim.mating.pairing`.
@@ -22,6 +22,7 @@ from .offspring import (
 )
 from .partners import Partners, survival_from_pmf
 from .twins import Twins
+from .yearly import Affinity, Candidates, MateChooser, PairWeights, YearlyMating
 
 __all__ = [
     "Assortment", "Mating", "MatingContext", "MatingResult", "Partners", "Offspring",
@@ -29,4 +30,5 @@ __all__ = [
     "count_cycles", "kinship_threshold", "mate_chain_correlation", "offspring_pmf",
     "pmf_dispersion", "pmf_mean", "predict_halfsib_fullsib_ratio", "realized_mate_correlation",
     "sib_pair_counts", "survival_from_pmf", "tilt_pmf",
+    "YearlyMating", "Affinity", "Candidates", "PairWeights", "MateChooser",
 ]

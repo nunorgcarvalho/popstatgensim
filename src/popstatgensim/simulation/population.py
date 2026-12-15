@@ -129,7 +129,8 @@ from ..genome.map import GenomeMap
 from ..genome.mutation import draw_mutations, mutation_rate as _mutation_rate, rate_is_zero
 from ..genome.store import make_store
 from ..mating.context import MatingContext
-from ..mating.model import Mating, _half_male
+from ..mating.model import Mating, _half_male, as_mating
+from ..mating.yearly.model import YearlyMating
 from ..population.individuals import Individuals, Unions
 from ..population.structure import Structure
 from ..traits.architecture import Architecture, Correlation, Trait
@@ -391,7 +392,8 @@ class Population:
                                  "(storage_options resolution 'auto' or 'tick') or storage='dense'")
             store_options["resolution"] = "tick"
         traits = Architecture() if traits is None else _as_spec(traits, Architecture, "traits")
-        self.mating = Mating() if mating is None else _as_spec(mating, Mating, "mating")
+        self.mating = Mating() if mating is None else as_mating(mating)
+        self.mate_history = None
         self.structure = _as_spec(structure, Structure, "structure")
         given_structure = self.structure
         self._stage_hook: Callable[[str, int, float], None] | None = None
@@ -775,7 +777,7 @@ class Population:
         generations = int(generations)
         if generations < 0:
             raise ValueError("generations must be >= 0")
-        new_mating = _as_spec(mating, Mating, "mating")
+        new_mating = as_mating(mating)
         new_structure = _as_spec(structure, Structure, "structure")
         S = self.structure if new_structure is None else new_structure
         if new_structure is not None:
@@ -843,14 +845,20 @@ class Population:
                                  f"{S.n_demes} demes; pass deme_map=")
         # (1) migration and mating
         sources = None
-        if self.birth_years is not None:
-            from ..population.ages import BIRTH_YEAR_ATTR
+        yearly = isinstance(self.mating, YearlyMating)
+        from ..population.ages import BIRTH_YEAR_ATTR
 
+        if (self.birth_years is not None or yearly) and BIRTH_YEAR_ATTR in self.individuals.attrs:
             year = np.asarray(self.individuals.attrs[BIRTH_YEAR_ATTR], dtype=np.float64)
-            sources = {"age": float(year[rows].mean()) - year}
+            sources = {}
+            if self.birth_years is not None:
+                sources["age"] = float(year[rows].mean()) - year
+            if yearly:          # the yearly model runs on the adults' birth years
+                sources["birth_year"] = year
         ctx = MatingContext.from_tables(self.individuals, self.streams, values=self.values,
                                         structure=S, unions=self.unions, birth_deme=birth,
-                                        sources=sources)
+                                        sources=sources,
+                                        coords=None if S is None else S.coords)
         res = self.mating.pair(ctx)
         home = ctx.mating_deme
         if S is not None and S.family_moves is not None:   # families move between births
@@ -873,8 +881,16 @@ class Population:
         self._numbering = 1 if S is None else S.n_demes
         self._deme_names = None if S is None or S.names is None else list(S.names)
         self._offspring_attrs(g, new, res, coords)
+        if res.adult_birth_year is not None:      # drawn by the mating model (founders)
+            self.individuals.add_attr(BIRTH_YEAR_ATTR, res.adult_birth_year, generation=g - 1)
+        if res.birth_year is not None:            # the mechanism's birth years
+            self.individuals.add_attr(BIRTH_YEAR_ATTR, res.birth_year, generation=g)
+        if res.history is not None:
+            from ..population.mate_history import MatePairHistory
+
+            self.mate_history = MatePairHistory.concat([self.mate_history, res.history])
         by_diag = None
-        if self.birth_years is not None:
+        if self.birth_years is not None and res.birth_year is None:
             from ..population.ages import _run_generation
 
             by_diag = _run_generation(self.individuals, self.birth_years, g, self.streams)
@@ -1285,6 +1301,7 @@ class Population:
 
             by = _run_model(by)
         pop.birth_years = by
+        pop.mate_history = parts.get("mate_history")
         pm = private["pending_map"]
         pop._pending_map = (None if pm is None
                             else _DemeMap(pm, pop._numbering, pop.structure.n_demes))

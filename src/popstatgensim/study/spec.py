@@ -137,6 +137,7 @@ from ..core.errors import SpecError
 from ..core.spec import Spec, field
 from ..founders.base import FounderSpec
 from ..mating.model import Mating
+from ..mating.yearly.model import YearlyMating
 from ..population.ages import BirthYearModel
 from ..population.structure import Structure
 from ..traits.architecture import Architecture, Correlation, Trait
@@ -156,7 +157,7 @@ class PhaseSpec(Spec):
     """``generations`` more generations, optionally under a new mating model or structure."""
 
     generations: int
-    mating: Mating | None = None
+    mating: Mating | YearlyMating | None = None
     structure: Structure | None = None
     deme_map: Any = None
 
@@ -304,7 +305,7 @@ class PopulationSpec(Spec):
     genome: GenomeSpec
     founders: FounderSpec
     traits: Architecture = field(default_factory=Architecture)
-    mating: Mating = field(default_factory=Mating)
+    mating: Mating | YearlyMating = field(default_factory=Mating)
     structure: Structure | None = None
     deme_map: Any = None
     seed: SeedSpec
