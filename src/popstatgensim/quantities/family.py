@@ -12,10 +12,10 @@ checked and fitted::
 
 Whose statistic it is: the **egos** are the members of the cohort. For the statistics of parents
 (``offspring_distribution``, ``parent_age``, ``multi_mate_parents``, ``mate_age_gap``,
-``remating``) the egos are the parents and their offspring are counted wherever they are in the
+``remating``, ``birth_interval``) the egos are the parents and their offspring are counted wherever they are in the
 pedigree, so the generation of the series is the parents' (the latest generation has no
 offspring yet). For the statistics of offspring (``sibship``, ``kin_counts``,
-``parental_separation``) the egos are the offspring: generation ``t + 1`` holds the outcome of
+``parental_separation``, ``sibling_gap``) the egos are the offspring: generation ``t + 1`` holds the outcome of
 generation ``t``'s mating.
 
 A recruited cohort is measured the same way. ``kin_counts(; among=cohort)`` counts only

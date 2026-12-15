@@ -12,6 +12,10 @@ Subcommands (each writes JSON into ``--out``):
                tabulate its target statistics (and birth-year spread, fertility level, sibling
                spacing) by generation;
 ``timing``     seconds per evaluation at a size and number of generations, by part;
+``spacing``    at a fitted record's model, the effect of each input and of the fixed shapes'
+               coefficients on sibling spacing (mean absolute gap between full siblings, the first
+               and second birth intervals) and on the fitted statistics (central differences over
+               seeds); then, with ``--gap_target``, refit with a target on the full-sibling gap;
 ``smoke``      end-to-end evaluation at a small size of what the UK fit needs: a population
                profile with the model swapped in, a target-size table, and a target measured
                within a cohort recruited by an ascertainment profile.
@@ -204,6 +208,95 @@ def timing(a):
                    "node": MF.record.node_info()}, f, indent=1, default=float)
 
 
+SPACING_STATS = [
+    ("full_sibling_gap", "sibling_gap(; kind=full)", "mean", 0.3),
+    ("first_birth_interval", "birth_interval(; sex=female, order=1)", "mean", 0.3),
+    ("second_birth_interval", "birth_interval(; sex=female, order=2)", "mean", 0.3),
+]
+
+#: Fixed numbers of the default parametrization also probed by ``spacing`` (step, transform).
+SPACING_FIXED = {"fertility_by_age.midpoint": (1.0, "identity"), "fertility_by_age.scale": (0.1, "log"),
+                 "fertility_by_pair_age.scale": (0.2, "log"), "fertility_by_parity.decay": (0.1, "logit"),
+                 "birth_gap": (1.0, "identity")}
+
+
+def _spacing_task(args):
+    values, setup, targets, seed = args
+    P = MF.Parametrization.default()
+    pop = MF.simulate(setup, P.build(values), seed)
+    return MF.measure(pop, targets, setup, seed=seed).value
+
+
+def spacing(a):
+    import multiprocessing as mp
+    from concurrent.futures import ProcessPoolExecutor
+
+    rec = MF.MatingFitRecord.read(a.record)
+    prob = rec.problem()
+    base = dict(rec.fitted(0))
+    base = {k: v for k, v in base.items() if not (isinstance(v, str) and v.startswith("@"))}
+    T0 = prob.populations[0].targets
+    T = MF.FitTargetSet([e for e in T0 if e.kind == "value" and e.use == "fit"]
+                        + [dict(id=i, quantity=q, component=c, tolerance=t, use="check")
+                           for i, q, c, t in SPACING_STATS])
+    S = prob.populations[0].setup.scaled(a.n, a.generations)
+    probes = {}
+    for i in prob.inputs:
+        h = 0.1 * max(1.0, abs(i.x(base[i.name])))
+        probes[i.name] = (i, h)
+    for name, (h, tr) in SPACING_FIXED.items():
+        probes[name] = (MF.Input(name, tr), h)
+    jobs, keys = [], []
+    for s in a.final_seeds:
+        jobs.append((base, S, T, s))
+        keys.append(("base", 0, s))
+    for name, (inp, h) in probes.items():
+        v0 = base.get(name, MF.Parametrization.default().get(name))
+        for sign in (-1, 1):
+            if name == "birth_gap":
+                v = max(0, int(v0) + sign)
+            else:
+                v = inp.value(inp.x(v0) + sign * h)
+            for s in a.final_seeds:
+                jobs.append(({**base, name: v}, S, T, s))
+                keys.append((name, sign, s))
+    with ProcessPoolExecutor(max_workers=a.workers, mp_context=mp.get_context("fork")) as ex:
+        res = list(ex.map(_spacing_task, jobs))
+    got = {k: r for k, r in zip(keys, res)}
+    ids = T.ids()
+    b = {i: float(np.mean([got[("base", 0, s)][i] for s in a.final_seeds])) for i in ids}
+    rows = []
+    for name, (inp, h) in probes.items():
+        d = {}
+        for i in ids:
+            hi = np.mean([got[(name, 1, s)][i] for s in a.final_seeds])
+            lo = np.mean([got[(name, -1, s)][i] for s in a.final_seeds])
+            d[i] = float((hi - lo) / 2)          # change per step (half the central difference)
+        rows.append({"input": name, "value": base.get(name, MF.Parametrization.default().get(name)),
+                     "step_x": h, "transform": inp.transform, "change_per_step": d})
+        _say(f"{name:32s} gap {d['full_sibling_gap']:+.3f} int1 {d['first_birth_interval']:+.3f} "
+             f"int2 {d['second_birth_interval']:+.3f}")
+    out = {"record": a.record, "n": a.n, "generations": a.generations, "seeds": a.final_seeds,
+           "base": b, "probes": rows}
+    with open(os.path.join(a.out, "spacing.json"), "w") as f:
+        json.dump(out, f, indent=1, default=float)
+    if a.gap_target is not None:
+        T2 = MF.FitTargetSet(list(T0) + [dict(id="full_sibling_gap", quantity="sibling_gap(; kind=full)",
+                                              component="mean", value=a.gap_target, tolerance=0.3,
+                                              source="what-if value, not a data value")])
+        extra = [MF.Input("fertility_by_pair_age.scale", "log", (0.3, 20.0)),
+                 MF.Input("fertility_by_parity.decay", "logit", (0.05, 0.99))] if a.gap_extra else []
+        prob2 = prob.replace(populations=(MF.FitPopulation("gap_whatif", prob.populations[0].setup, T2),),
+                             inputs=tuple(prob.inputs) + tuple(extra), name="spacing_whatif",
+                             settings=_settings(a))
+        start = {**rec.start_values(), **{i.name: base.get(i.name, MF.Parametrization.default().get(i.name))
+                                          for i in extra}}
+        r2 = MF.fit_mating(prob2, start=start, checkpoint=os.path.join(a.out, "spacing_whatif_record.json"),
+                           log=_say)
+        for r in r2.table():
+            _say(f"{r['id']:24s} target {r['target']:8.4f} fitted {r.get('fitted', float('nan')):8.4f}")
+
+
 def smoke(a):
     """A UK-profile population with the default model, a size table and a cohort target."""
     P = MF.Parametrization.default()
@@ -235,7 +328,7 @@ def smoke(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["recovery", "prototype", "stability", "timing", "smoke"])
+    p.add_argument("what", choices=["recovery", "prototype", "stability", "timing", "spacing", "smoke"])
     p.add_argument("--out", default=".")
     p.add_argument("--n", type=int, default=20000)
     p.add_argument("--generations", type=int, default=8)
@@ -250,11 +343,15 @@ def main():
     p.add_argument("--trends", nargs="*", default=["all"])
     p.add_argument("--start", default=None, help="a record to start (resume) from")
     p.add_argument("--record", default=None)
+    p.add_argument("--gap_target", type=float, default=None,
+                   help="spacing: refit with this target on the full-sibling gap (a what-if value)")
+    p.add_argument("--gap_extra", action="store_true",
+                   help="spacing: also fit the pair-age boost's scale and the parity decay")
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     _say(f"{a.what}: node {MF.record.node_info()}")
     {"recovery": recovery, "prototype": prototype, "stability": stability, "timing": timing,
-     "smoke": smoke}[a.what](a)
+     "spacing": spacing, "smoke": smoke}[a.what](a)
 
 
 if __name__ == "__main__":
