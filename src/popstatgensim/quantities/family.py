@@ -12,10 +12,10 @@ checked and fitted::
 
 Whose statistic it is: the **egos** are the members of the cohort. For the statistics of parents
 (``offspring_distribution``, ``parent_age``, ``multi_mate_parents``, ``mate_age_gap``,
-``remating``) the egos are the parents and their offspring are counted wherever they are in the
+``remating``, ``birth_interval``) the egos are the parents and their offspring are counted wherever they are in the
 pedigree, so the generation of the series is the parents' (the latest generation has no
 offspring yet). For the statistics of offspring (``sibship``, ``kin_counts``,
-``parental_separation``) the egos are the offspring: generation ``t + 1`` holds the outcome of
+``parental_separation``, ``sibling_gap``) the egos are the offspring: generation ``t + 1`` holds the outcome of
 generation ``t``'s mating.
 
 A recruited cohort is measured the same way. ``kin_counts(; among=cohort)`` counts only
@@ -154,6 +154,33 @@ def multi_mate_parents(ctx, args, *, sex="female", se="jackknife"):
     ids = _sex_ids(ctx, sex)
     par, k = O.other_parent_counts(ctx.pedigree, ids)
     return {"share": _mean(ctx, k >= 2, par, se), "mean_mates": _mean(ctx, k, par, se)}
+
+
+@quantity("birth_interval", needs=("pedigree", "birth_year"), index="moment")
+def birth_interval(ctx, args, *, sex="female", order=1, se="jackknife"):
+    """Interval in years between the ``order``-th and the next birth of the cohort's members of
+    ``sex`` with at least ``order + 1`` offspring (``order=1``: first to second birth), one value
+    per such parent: components ``mean`` and ``sd`` (population SD)."""
+    ids = _sex_ids(ctx, sex)
+    year = _birth_years(ctx, "birth_interval")
+    gap, par = O.birth_intervals(ctx.pedigree, ids, year, int(order))
+    return {"mean": _mean(ctx, gap, par, se), "sd": _sd(gap)}
+
+
+@quantity("sibling_gap", needs=("pedigree", "birth_year"), index="moment")
+def sibling_gap(ctx, args, *, kind="full", se="jackknife"):
+    """Absolute birth-year gap between sibling pairs with both members in the cohort, one value
+    per pair (``kind``: full, maternal_half, paternal_half, half): components ``mean`` (the mean
+    absolute gap) and ``sd`` (population SD of the absolute gap). The jackknife groups pairs by
+    the first member's mother."""
+    year = _birth_years(ctx, "sibling_gap")
+    gap, mother = O.sibling_gaps(ctx.pedigree, ctx.ids, year, kind)
+    if se == "jackknife" and gap.size:
+        v, s, m, G = compute("mean", gap, se_method="jackknife", groups=mother)
+        mean = Estimate(float(v[0]), float(s[0]), m, int(gap.size), G)
+    else:
+        mean = Estimate(float(gap.mean()) if gap.size else _NAN, None, "none", int(gap.size))
+    return {"mean": mean, "sd": _sd(gap)}
 
 
 @quantity("sibship", needs=("pedigree",), index="component")

@@ -28,10 +28,10 @@ The **egos** are the members of the cohort the request is measured on: a whole g
 recruited cohort.
 
 * Statistics of **parents** (`offspring_distribution`, `parent_age`, `multi_mate_parents`,
-  `mate_age_gap`, `remating`): the egos are the parents, and their offspring are counted
+  `mate_age_gap`, `remating`, `birth_interval`): the egos are the parents, and their offspring are counted
   wherever they are in the pedigree. In a series, generation `t` is the parents' generation;
   the latest generation has no offspring yet.
-* Statistics of **offspring** (`sibship`, `kin_counts`, `parental_separation`): the egos are
+* Statistics of **offspring** (`sibship`, `kin_counts`, `parental_separation`, `sibling_gap`): the egos are
   the offspring, so generation `t + 1` holds the outcome of generation `t`'s mating.
 
 ## The statistics
@@ -42,7 +42,9 @@ recruited cohort.
 | `parent_age` | `sex` (female), `which` (first; all) | `mean`, `sd` of `birth_year[offspring] - birth_year[parent]`: `first`, one value per parent at the earliest birth (mean age at first offspring); `all`, one value per birth (mean age at childbearing) |
 | `mate_age_gap` | `weight` (pair; offspring) | `mean`, `sd` of the father's age minus the mother's, over mate pairs with at least one offspring and at least one member among the egos: once per pair, or once per offspring |
 | `multi_mate_parents` | `sex` (female) | over egos of `sex` with offspring: `share` with offspring by two or more mates (distinct known other parents; multi-partner fertility), `mean_mates` |
+| `birth_interval` | `sex` (female), `order` (1) | `mean`, `sd` of the interval between the egos' `order`-th and next birth (by offspring birth year), one value per ego of `sex` with at least `order + 1` offspring; `order=1` is first to second birth |
 | `sibship` | | over egos with both parents known (`mating_model` writeup, Section 1): `n`, `N_FS`, `N_MHS`, `N_PHS` (eq. sib-pairs: pairs within the egos), `fs_per`, `mhs_per`, `phs_per` (`2N/n`, siblings per offspring), `half_share`, `mu_N`, `V_N` (offspring per mate pair, eq. fs-per-offspring), `Q_m`, `Q_p` (eq. share-parent), `N_e = 4/(Q_m + Q_p)` (eq. Ne-sibship) |
+| `sibling_gap` | `kind` (full; maternal_half, paternal_half, half) | `mean`, `sd` of the absolute birth-year gap between sibling pairs of `kind` with both members among the egos, one value per pair (jackknife over the first member's mother) |
 | `kin_counts` | `classes` (all), `among` (population; cohort), `summary` (mean; share_any, share_none) | per class, the mean number of relatives per ego (or the share with at least one, or none); classes below |
 | `parental_separation` | `within` (15) | `share` of egos (both parents known, parents' spell recorded) whose parents' mate pair separated `s` with `0 <= s - birth_year <= within` |
 | `remating` | `within` (5), `max_age` (45; none), `sex` (female), `parents_only` (true) | `share` of separations of egos of `sex` (parents, aged under `max_age` at the separation) followed within `within` years by a mate pair with a different partner |

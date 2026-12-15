@@ -275,6 +275,27 @@ def test_offspring_ages_and_mates_brute_force():
     assert got["mean_mates"] == pytest.approx(np.mean(n_mates))
 
 
+def test_birth_interval_and_sibling_gap_brute_force():
+    ped = _with_years(_random_pedigree(5))
+    year = ped.birth_year
+    mo, fa = ped.mother, ped.father
+    fem = np.flatnonzero((ped.generation == 1) & (ped.sex == 0))
+    kids = {i: sorted(year[c] for c in range(ped.n) if mo[c] == i or fa[c] == i) for i in fem}
+    for order in (1, 2):
+        want = [k[order] - k[order - 1] for k in kids.values() if len(k) > order]
+        m = Q.measure(ped, f"birth_interval(; order={order})", fem)
+        got = dict(zip(m.index["labels"], m.value))
+        assert got["mean"] == pytest.approx(np.mean(want)) and got["sd"] == pytest.approx(np.std(want))
+    gen2 = np.flatnonzero(ped.generation == 2)
+    for kind, same in (("full", lambda a, b: mo[a] == mo[b] and fa[a] == fa[b]),
+                       ("maternal_half", lambda a, b: mo[a] == mo[b] and fa[a] != fa[b])):
+        gaps = [abs(year[a] - year[b]) for a, b in itertools.combinations(gen2, 2)
+                if mo[a] >= 0 and fa[a] >= 0 and mo[b] >= 0 and fa[b] >= 0 and same(a, b)]
+        m = Q.measure(ped, f"sibling_gap(; kind={kind})", gen2)
+        got = dict(zip(m.index["labels"], m.value))
+        assert got["mean"] == pytest.approx(np.mean(gaps))
+
+
 def _missing(v):
     """A value that is not available (a record holds NaN as None)."""
     return v is None or math.isnan(v)

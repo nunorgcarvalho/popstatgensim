@@ -1,0 +1,74 @@
+# Aggregate published statistics only (the prototype's targets.py, with its sources);
+# tolerances are the prototype's loss scales.
+schema: psgs.mating_targets/1
+name: sweden_grandparents
+description: Sweden, grandparents of the 1985 birth cohort (women born about 1930-35); the prototype's SE_G
+source: ''
+entries:
+- id: offspring_0
+  quantity: offspring_distribution(; sex=female)
+  component: '0'
+  value: 0.127
+  tolerance: 0.02
+  source: prototype's targets.py, SE_G (sources in the prototype's report)
+- id: offspring_1
+  quantity: offspring_distribution(; sex=female)
+  component: '1'
+  value: 0.165
+  tolerance: 0.02
+  source: prototype's targets.py, SE_G (sources in the prototype's report)
+- id: offspring_2
+  quantity: offspring_distribution(; sex=female)
+  component: '2'
+  value: 0.382
+  tolerance: 0.02
+  source: prototype's targets.py, SE_G (sources in the prototype's report)
+- id: offspring_3
+  quantity: offspring_distribution(; sex=female)
+  component: '3'
+  value: 0.214
+  tolerance: 0.02
+  source: prototype's targets.py, SE_G (sources in the prototype's report)
+- id: offspring_4plus
+  quantity: offspring_distribution(; sex=female)
+  component: 4+
+  value: 0.109
+  tolerance: 0.02
+  source: prototype's targets.py, SE_G (sources in the prototype's report)
+- id: age_first_birth
+  quantity: parent_age(; sex=female, which=first)
+  component: mean
+  value: 24.0
+  tolerance: 0.4
+  source: prototype's targets.py, SE_G (sources in the prototype's report)
+- id: multi_mate_mothers
+  quantity: multi_mate_parents(; sex=female)
+  component: share
+  value: 0.07
+  tolerance: 0.015
+  source: prototype's value (lower than the parents')
+- id: separated_by_15
+  quantity: parental_separation(; within=15)
+  component: share
+  value: 0.12
+  tolerance: 0.02
+  source: 'prototype''s value: no direct figure (16-year-olds with both parents in 1966-75, 82%, includes deaths
+    and births outside unions)'
+- id: remated_within_5
+  quantity: remating(; within=5, max_age=45, sex=female)
+  component: share
+  value: 0.45
+  tolerance: 0.04
+  source: prototype's value (sources in the prototype's report)
+- id: mate_age_gap
+  quantity: mate_age_gap(; weight=offspring)
+  component: mean
+  value: 2.5
+  tolerance: 0.3
+  source: prototype's value (sources in the prototype's report)
+- id: first_birth_interval
+  quantity: birth_interval(; sex=female, order=1)
+  component: mean
+  value: 3.0
+  tolerance: 0.3
+  source: prototype's value (sources in the prototype's report)
