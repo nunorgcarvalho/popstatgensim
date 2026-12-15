@@ -261,9 +261,9 @@ def spacing(a):
     base = dict(rec.fitted(0))
     base = {k: v for k, v in base.items() if not (isinstance(v, str) and v.startswith("@"))}
     T0 = prob.populations[0].targets
-    T = MF.FitTargetSet([e for e in T0 if e.kind == "value" and e.use == "fit"]
-                        + [dict(id=i, quantity=q, component=c, tolerance=t, use="check")
-                           for i, q, c, t in SPACING_STATS])
+    kept = [e for e in T0 if e.kind == "value" and e.use == "fit"]
+    T = MF.FitTargetSet(kept + [dict(id=i, quantity=q, component=c, tolerance=t, use="check")
+                                for i, q, c, t in SPACING_STATS if i not in {e.id for e in kept}])
     S = prob.populations[0].setup.scaled(a.n, a.generations)
     probes = {}
     for i in prob.inputs:
