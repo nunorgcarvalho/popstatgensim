@@ -446,7 +446,7 @@ def test_simulation_cohort(reg):
                                                              "sampling": 6}
     pop = S.population(50, seed=11, run=False)
     assert pop.n_generations == 1
-    with pytest.raises(ProfileError, match="slots given together with pop="):
+    with pytest.raises(ProfileError, match="slots or skip given together with pop="):
         S.cohort(50, seed=1, pop=pop, genome=GENOME)
 
 
