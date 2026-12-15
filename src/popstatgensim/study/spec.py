@@ -137,7 +137,9 @@ from ..core.errors import SpecError
 from ..core.spec import Spec, field
 from ..founders.base import FounderSpec
 from ..mating.model import Mating
+from ..mating.yearly.model import YearlyMating
 from ..population.ages import BirthYearModel
+from ..population.size import SizeTrajectory
 from ..population.structure import Structure
 from ..traits.architecture import Architecture, Correlation, Trait
 from .genome import GenomeSpec
@@ -156,7 +158,7 @@ class PhaseSpec(Spec):
     """``generations`` more generations, optionally under a new mating model or structure."""
 
     generations: int
-    mating: Mating | None = None
+    mating: Mating | YearlyMating | None = None
     structure: Structure | None = None
     deme_map: Any = None
 
@@ -290,6 +292,9 @@ class PopulationSpec(Spec):
     the run and lets mating read ``"age"`` (`Population`); when null it is left out of the dict,
     so specs without it are unchanged.
 
+    ``target_sizes`` (a `SizeTrajectory`, opt-in) gives the target size of each generation
+    (`Population`); when null it is left out of the dict.
+
     ``mutation_rate`` (de novo mutation, `Population`) is a probability or a list of per-site
     probabilities; null or 0 (the default) means no mutation and is left out of the dict, so
     specs without mutation are unchanged.
@@ -307,7 +312,7 @@ class PopulationSpec(Spec):
     genome: GenomeSpec | None
     founders: FounderSpec
     traits: Architecture = field(default_factory=Architecture)
-    mating: Mating = field(default_factory=Mating)
+    mating: Mating | YearlyMating = field(default_factory=Mating)
     structure: Structure | None = None
     deme_map: Any = None
     seed: SeedSpec
@@ -319,6 +324,7 @@ class PopulationSpec(Spec):
     founder_draw: int | None = None
     pedigree: Any = None
     birth_years: BirthYearModel | None = None
+    target_sizes: SizeTrajectory | None = None
     mutation_rate: Any = None
     profile: dict[str, Any] | None = None
     skip: tuple[str, ...] | None = None
@@ -374,6 +380,8 @@ class PopulationSpec(Spec):
         out = super()._dump(loc)
         if out.get("birth_years") is None:
             out.pop("birth_years", None)
+        if out.get("target_sizes") is None:
+            out.pop("target_sizes", None)
         if out.get("mutation_rate") in (None, 0, 0.0):
             out.pop("mutation_rate", None)
         if out.get("profile") is None:

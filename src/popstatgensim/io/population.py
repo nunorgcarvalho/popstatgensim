@@ -463,6 +463,11 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
             w.add("tables.npz", f"union_{col}", getattr(un, col))
         state["tables"] = {"n": ind.n, "n_generations": n_gen, "n_unions": un.n,
                            "attrs": list(attrs)}
+        mh = getattr(pop, "mate_history", None)
+        if mh is not None:                    # mate-pair spells (pop.mate_history)
+            for col, a in mh.to_arrays().items():
+                w.add("tables.npz", f"mate_history_{col}", a)
+            state["tables"]["mate_history"] = int(mh.n)
 
         # genome store
         g_state: dict[str, Any] = {"kind": None, "records": [], "haplotypes": [], "origin": []}
@@ -611,7 +616,7 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
     from ..genome.store import DenseStore, MosaicStore, make_store
     from ..genome.mutation import Mutations
     from ..genome.transmission import Transmission, UnlinkedTransmission
-    from ..mating.model import Mating
+    from ..mating.model import as_mating
     from ..population.individuals import Individuals, Unions
     from ..population.structure import Structure
     from ..traits.engine import RealizedArchitecture
@@ -688,6 +693,12 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
         if ts["n_unions"]:
             un.append(**{c: r.get("tables.npz", f"union_{c}")
                          for c in ("mother", "father", "generation", "n_offspring", "round")})
+        mate_history = None
+        if ts.get("mate_history") is not None:
+            from ..population.mate_history import MatePairHistory
+
+            mate_history = MatePairHistory(**{c: r.get("tables.npz", f"mate_history_{c}")
+                                              for c in ("female", "male", "formed", "separated")})
 
         # genome store
         ps = state["population"]
@@ -768,7 +779,8 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
         "seed": ps["seed"], "storage": ps["storage"], "storage_options": so,
         "keep_genotypes": ps["keep_genotypes"],
         "mutation_rate": ps.get("mutation_rate"),       # absent: saved before mutation existed
-        "mating": Mating.from_dict(ps["mating"]),
+        "mating": as_mating(ps["mating"]),
+        "mate_history": mate_history,
         "structure": None if ps["structure"] is None else Structure.from_dict(ps["structure"]),
         "schedule": ps["schedule"], "added_traits": ps["added_traits"],
         "private": {"numbering": ps["numbering"], "pending_map": ps["pending_map"],

@@ -81,12 +81,20 @@ class MatePairHistory:
 
     @classmethod
     def concat(cls, parts) -> "MatePairHistory":
-        """One history from several (for example one per generation)."""
-        parts = list(parts)
+        """One history from several (for example one per generation); ``None`` parts are
+        skipped."""
+        parts = [p for p in parts if p is not None]
         if not parts:
             return cls.empty()
         return cls(*(np.concatenate([getattr(p, c) for p in parts])
                      for c in ("female", "male", "formed", "separated")))
+
+    def to_arrays(self) -> dict[str, np.ndarray]:
+        """The four columns by name (as `Population.save` writes them)."""
+        return {c: getattr(self, c) for c in ("female", "male", "formed", "separated")}
+
+    def __repr__(self) -> str:
+        return f"MatePairHistory(n={self.n})"
 
     def spell_of_birth(self, mother, father, birth_year) -> np.ndarray:
         """Row of the spell each birth belongs to, ``-1`` when the parents have no spell.

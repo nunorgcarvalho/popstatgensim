@@ -52,11 +52,14 @@ class MatingContext:
         their name. ``Population`` gives ``{"age": ...}`` when it draws birth years during the
         run (``Population(birth_years=...)``), so ``Assortment(on={"edu": 1.0, "age": 1.0})``
         can match partners on age. None (default): trait values only.
+    coords : (D, 2) float array, optional
+        Coordinates of the demes; `YearlyMating` reads an adult's ``"x"`` and ``"y"`` as those of
+        its mating deme.
     """
 
     def __init__(self, *, individuals, sex, mating_deme, sizes, generation: int, streams: Streams,
                  values=None, pedigree=None, table=None, unions=None, birth_deme=None,
-                 sources=None, births: str = "fixed") -> None:
+                 sources=None, births: str = "fixed", coords=None) -> None:
         self.individuals = np.ascontiguousarray(individuals, dtype=np.int64)
         n = self.individuals.size
         self.sex = np.ascontiguousarray(sex, dtype=np.int8)
@@ -81,6 +84,7 @@ class MatingContext:
         self.birth_deme = None if birth_deme is None else np.asarray(birth_deme, dtype=np.int32)
         self.sources = {} if sources is None else dict(sources)
         self.births = str(births)
+        self.coords = None if coords is None else np.asarray(coords, dtype=np.float64)
         for name in self.sources:
             if not isinstance(name, str) or not name or "." in name:
                 raise ValueError(f"source names must be non-empty strings without '.', got {name!r}")
@@ -88,7 +92,7 @@ class MatingContext:
     @classmethod
     def from_tables(cls, individuals, streams: Streams, *, values=None, structure=None,
                     unions=None, parents_generation: int = -1, pedigree=None,
-                    birth_deme=None, sources=None) -> "MatingContext":
+                    birth_deme=None, sources=None, coords=None) -> "MatingContext":
         """Context for mating one generation of an :class:`Individuals` table.
 
         The adults are generation ``parents_generation`` (default: the latest). With a
@@ -127,7 +131,7 @@ class MatingContext:
         return cls(individuals=idx, sex=individuals.sex[rows], mating_deme=mating, sizes=sizes,
                    generation=g, streams=streams, values=values, pedigree=pedigree,
                    table=individuals, unions=unions, birth_deme=birth, sources=sources,
-                   births=births)
+                   births=births, coords=coords)
 
     @property
     def n(self) -> int:
@@ -189,6 +193,13 @@ class MatingResult:
     -1 for none) and ``twin_mz`` (int8: 1 identical, 0 fraternal, -1 not a twin); both None
     otherwise.
 
+    A model that runs through years (`YearlyMating`) also gives ``birth_year`` (the children's
+    birth years, float64), ``history`` (a `population.MatePairHistory` of every mate-pair spell),
+    and ``adult_birth_year`` (the adults' birth years, when they had none and the model drew
+    them), and ``birth_year_mating`` (the children's birth years in their parents' calendar, when
+    the recorded ones differ: ``YearlyMating(birth_years="stationary")``); all are None from
+    `Mating`.
+
     ``diagnostics`` is a JSON-safe dict: per deme the counts of adults by sex, per round the
     proposed and formed pairs, constraint rejections, drops and realized correlation, the offspring
     allocation report, and any pooling of demes that lacked a sex.
@@ -208,6 +219,10 @@ class MatingResult:
     diagnostics: dict = field(default_factory=dict)
     co_twin: np.ndarray | None = None
     twin_mz: np.ndarray | None = None
+    birth_year: np.ndarray | None = None
+    adult_birth_year: np.ndarray | None = None
+    history: object | None = None
+    birth_year_mating: np.ndarray | None = None
 
     @property
     def n_unions(self) -> int:

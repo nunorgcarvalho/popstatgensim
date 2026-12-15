@@ -152,7 +152,8 @@ from ..genome.map import GenomeMap
 from ..genome.mutation import draw_mutations, mutation_rate as _mutation_rate, rate_is_zero
 from ..genome.store import make_store
 from ..mating.context import MatingContext
-from ..mating.model import Mating, _half_male
+from ..mating.model import Mating, _half_male, as_mating
+from ..mating.yearly.model import YearlyMating
 from ..population.individuals import Individuals, Unions
 from ..population.structure import Structure
 from ..traits.architecture import Architecture, Correlation, Trait
@@ -375,6 +376,13 @@ class Population:
         Probability that a transmitted allele flips (de novo mutation; see the module
         docstring), or one such rate per site. Default 0: no mutation, nothing drawn, results
         identical to a simulator without mutation.
+    target_sizes : SizeTrajectory or mapping of generation to size, optional
+        Target size of each generation (`population.SizeTrajectory`; default None: the
+        structure's ``sizes``, or the adults' number without a structure, every generation).
+        Read through `target_size` as each generation is made and handed to the mating model
+        as the context's ``sizes``, rescaled over the demes to the target: the rounds model
+        makes exactly that many offspring, the yearly model that many in expectation (soft size
+        regulation) or exactly (``size="exact"``).
     skip : str or iterable of str, optional
         Modules not to run (see "Skipping modules" in the module docstring): ``"genome"``,
         ``"traits"``, or ``"pedigree_only"`` (= `PEDIGREE_ONLY`, both). Default None: run all.
@@ -408,7 +416,7 @@ class Population:
                  storage_options: Mapping[str, Any] | None = None, deme_map=None,
                  keep_genotypes: int | str | None = None, founder_sex=None,
                  founder_draw: int | None = None, birth_years=None, mutation_rate=None,
-                 skip=None) -> None:
+                 target_sizes=None, skip=None) -> None:
         t0 = time.perf_counter()
         self.streams = Streams(seed)
         self.skip = resolve_skip(skip)
@@ -452,7 +460,11 @@ class Population:
                                  "(storage_options resolution 'auto' or 'tick') or storage='dense'")
             store_options["resolution"] = "tick"
         traits = Architecture() if traits is None else _as_spec(traits, Architecture, "traits")
-        self.mating = Mating() if mating is None else _as_spec(mating, Mating, "mating")
+        self.mating = Mating() if mating is None else as_mating(mating)
+        self.mate_history = None
+        from ..population.size import as_size_trajectory
+
+        self.target_sizes = as_size_trajectory(target_sizes)
         self.structure = _as_spec(structure, Structure, "structure")
         given_structure = self.structure
         self._stage_hook: Callable[[str, int, float], None] | None = None
@@ -539,6 +551,8 @@ class Population:
             self._initial["skip"] = sorted(self.skip)
         if self.birth_years is not None:
             self._initial["birth_years"] = self.birth_years.to_dict()
+        if self.target_sizes is not None:
+            self._initial["target_sizes"] = self.target_sizes.to_dict()
         self.schedule: list[dict] = []
         self.added_traits: list[dict] = []
         t2 = time.perf_counter()
@@ -871,6 +885,17 @@ class Population:
 
     # -- running --------------------------------------------------------------------------------
 
+    def target_size(self, generation: int) -> int:
+        """The target size of ``generation`` (the number of individuals to be born in it): the
+        entry of ``target_sizes`` in force, else the population's own size, the structure's
+        ``sum(sizes)`` (without a structure, the size of the latest generation)."""
+        sl = self.individuals.generation_slice(-1)
+        own = (int(np.sum(self.structure.sizes)) if self.structure is not None
+               else int(sl.stop - sl.start))
+        if self.target_sizes is None:
+            return own
+        return self.target_sizes.target_size(generation, default=own)
+
     def run(self, generations: int = 1, *, mating: Mating | None = None,
             structure: Structure | None = None, deme_map=None,
             recorders: Callable | Iterable[Callable] | Mapping[str, Callable] | None = None
@@ -894,7 +919,7 @@ class Population:
         generations = int(generations)
         if generations < 0:
             raise ValueError("generations must be >= 0")
-        new_mating = _as_spec(mating, Mating, "mating")
+        new_mating = as_mating(mating)
         new_structure = _as_spec(structure, Structure, "structure")
         S = self.structure if new_structure is None else new_structure
         if new_structure is not None:
@@ -962,15 +987,25 @@ class Population:
                                  f"{S.n_demes} demes; pass deme_map=")
         # (1) migration and mating
         sources = None
-        if self.birth_years is not None:
-            from ..population.ages import BIRTH_YEAR_ATTR
+        yearly = isinstance(self.mating, YearlyMating)
+        from ..population.ages import BIRTH_YEAR_ATTR
 
+        if (self.birth_years is not None or yearly) and BIRTH_YEAR_ATTR in self.individuals.attrs:
             year = np.asarray(self.individuals.attrs[BIRTH_YEAR_ATTR], dtype=np.float64)
-            sources = {"age": float(year[rows].mean()) - year}
+            sources = {}
+            if self.birth_years is not None:
+                sources["age"] = float(year[rows].mean()) - year
+            if yearly:          # the yearly model runs on the adults' birth years
+                sources["birth_year"] = year
         ctx = MatingContext.from_tables(self.individuals, self.streams,
                                         values=None if "traits" in self.skip else self.values,
                                         structure=S, unions=self.unions, birth_deme=birth,
-                                        sources=sources)
+                                        sources=sources,
+                                        coords=None if S is None else S.coords)
+        if self.target_sizes is not None:
+            from ..population.size import rescale_sizes
+
+            ctx.sizes = rescale_sizes(ctx.sizes, self.target_size(g))
         try:
             res = self.mating.pair(ctx)
         except MissingDataError as e:
@@ -1000,8 +1035,18 @@ class Population:
         self._numbering = 1 if S is None else S.n_demes
         self._deme_names = None if S is None or S.names is None else list(S.names)
         self._offspring_attrs(g, new, res, coords)
+        if res.adult_birth_year is not None:      # drawn by the mating model (founders)
+            self.individuals.add_attr(BIRTH_YEAR_ATTR, res.adult_birth_year, generation=g - 1)
+        if res.birth_year is not None:            # the mechanism's birth years
+            self.individuals.add_attr(BIRTH_YEAR_ATTR, res.birth_year, generation=g)
+        if res.birth_year_mating is not None:     # the same births in the parents' calendar
+            self.individuals.add_attr("birth_year_mating", res.birth_year_mating, generation=g)
+        if res.history is not None:
+            from ..population.mate_history import MatePairHistory
+
+            self.mate_history = MatePairHistory.concat([self.mate_history, res.history])
         by_diag = None
-        if self.birth_years is not None:
+        if self.birth_years is not None and res.birth_year is None:
             from ..population.ages import _run_generation
 
             by_diag = _run_generation(self.individuals, self.birth_years, g, self.streams)
@@ -1252,6 +1297,7 @@ class Population:
             "founder_draw": self._initial.get("founder_draw"),
             "pedigree": self._initial.get("pedigree"),
             "birth_years": self._initial.get("birth_years"),
+            "target_sizes": self._initial.get("target_sizes"),
             "mutation_rate": self._mutation_rate_spec(),
             "skip": self._initial.get("skip"),
         }).to_dict()
@@ -1289,6 +1335,8 @@ class Population:
             options["birth_years"] = ps.birth_years
         if ps.mutation_rate is not None:
             options["mutation_rate"] = ps.mutation_rate
+        if ps.target_sizes is not None:
+            options["target_sizes"] = ps.target_sizes
         if ps.skip is not None:
             options["skip"] = ps.skip
         if ps.pedigree is None:
@@ -1439,6 +1487,10 @@ class Population:
 
             by = _run_model(by)
         pop.birth_years = by
+        from ..population.size import as_size_trajectory
+
+        pop.target_sizes = as_size_trajectory(pop._initial.get("target_sizes"))
+        pop.mate_history = parts.get("mate_history")
         pm = private["pending_map"]
         pop._pending_map = (None if pm is None
                             else _DemeMap(pm, pop._numbering, pop.structure.n_demes))

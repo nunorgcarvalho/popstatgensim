@@ -211,12 +211,18 @@ def kin_counts(ctx, args, *, classes=None, among="population", summary="mean", s
 def parental_separation(ctx, args, *, within=15, se="jackknife"):
     """``share`` of the cohort's members whose parents' mate pair separated within ``within``
     years after their birth (``0 <= separated - birth_year <= within``), over members with both
-    parents known and a spell of the parents in the mate-pair history. Not available (NaN,
+    parents known and a spell of the parents in the mate-pair history. The birth is taken in the
+    history's calendar (the attribute ``birth_year_mating`` when a population has it). Not available (NaN,
     ``n_units = 0``) for a source without a history."""
     h = mate_history_of(ctx.source)
     if h is None:
         return {"share": UNAVAILABLE}
     year = _birth_years(ctx, "parental_separation")
+    try:        # a birth in its parents' calendar, the mate-pair history's (YearlyMating)
+        at = np.asarray(ctx.individual_column("birth_year_mating"), dtype=np.float64)
+        year = np.where(np.isnan(at), year, at)
+    except (MissingDataError, KeyError):
+        pass
     egos, sep = O.separation_after_birth(ctx.pedigree, ctx.ids, year, h, float(within))
     return {"share": _mean(ctx, sep, egos, se)}
 

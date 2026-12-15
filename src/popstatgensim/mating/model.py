@@ -15,7 +15,7 @@ from .pairing import GroupState, pair_group
 from .partners import Partners
 from .twins import Twins
 
-__all__ = ["Mating", "kinship_threshold"]
+__all__ = ["Mating", "as_mating", "kinship_threshold"]
 
 log = logging.getLogger(__name__)
 
@@ -412,3 +412,20 @@ def _pool_rounds(results, n_rounds) -> list[dict]:
                     "rejections": sum(s["rejections"] for s in rows),
                     "dropped": sum(s["dropped"] for s in rows)})
     return out
+
+
+def as_mating(x, what: str = "mating"):
+    """A mating model from a `Mating`, a `YearlyMating` or a dict for either (a dict with
+    ``kind: yearly`` is a `YearlyMating`); None stays None."""
+    from collections.abc import Mapping
+
+    from .yearly.model import YearlyMating
+
+    if x is None or isinstance(x, (Mating, YearlyMating)):
+        return x
+    if isinstance(x, Mapping):
+        if x.get("kind") == YearlyMating.kind:
+            return YearlyMating.from_dict(x)
+        return Mating.from_dict(x)
+    raise TypeError(f"{what} must be a Mating or a YearlyMating (or a dict for one), got "
+                    f"{type(x).__name__}")

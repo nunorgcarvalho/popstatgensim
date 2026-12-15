@@ -23,7 +23,7 @@ from ..genome.mutation import rate_is_zero
 from ..genome.store import genome_resolution
 from ..genome.transmission import KeyedTransmission
 from ..mating.context import MatingResult
-from ..mating.model import Mating
+from ..mating.model import as_mating
 from ..population.structure import Structure
 from ..traits.architecture import Architecture
 
@@ -108,7 +108,7 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
     new = Population(
         genome=old._genome_slot if supplies else old.map, founders=old.founder_spec,
         traits=Architecture.from_dict(init["traits"]),
-        mating=Mating.from_dict(init["mating"]),
+        mating=as_mating(init["mating"]),
         structure=None if init["structure"] is None else Structure.from_dict(init["structure"]),
         seed=old.seed, storage=old.storage, storage_options=old.storage_options or None,
         deme_map=init["deme_map"], keep_genotypes=old.keep_genotypes,
@@ -163,6 +163,10 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
         new.individuals.add_attr(BIRTH_YEAR_ATTR, np.asarray(attrs[BIRTH_YEAR_ATTR])[:n0],
                                  generation=0)
         new.birth_years = old.birth_years
+    elif "birth_year" in attrs:              # founders' years drawn by a yearly mating model
+        new.individuals.add_attr("birth_year", np.asarray(attrs["birth_year"])[:n0], generation=0)
+    new.mate_history = getattr(old, "mate_history", None)
+    new.target_sizes = getattr(old, "target_sizes", None)
     new.schedule = copy.deepcopy(old.schedule)
     new.mating, new.structure = old.mating, old.structure
     new._numbering, new._deme_names = old._numbering, old._deme_names
