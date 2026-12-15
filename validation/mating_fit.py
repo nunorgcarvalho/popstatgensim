@@ -20,7 +20,11 @@ Subcommands (each writes JSON into ``--out``):
                seeds); then, with ``--gap_target``, refit with a target on the full-sibling gap;
 ``smoke``      end-to-end evaluation at a small size of what the UK fit needs: a population
                profile with the model swapped in, a target-size table, and a target measured
-               within a cohort recruited by an ascertainment profile.
+               within a cohort recruited by an ascertainment profile;
+``uncertainty`` at a fitted record (``--record``, default the recovery's truth), input standard
+               errors from a recomputed Jacobian weighted by the statistics' simulation noise
+               (measured across ``--noise_seeds``) rather than by the targets' tolerances, and the
+               fresh-seed residuals standardized by the same noise.
 
     OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit.py recovery --out OUT \
         --n 20000 --generations 8 --workers 13
@@ -347,9 +351,84 @@ def smoke(a):
         json.dump({"sizes": sizes, "targets": S.target_sizes, "values": r.value}, f, indent=1)
 
 
+def uncertainty(a):
+    """Seed-noise uncertainty of a fit (by default the recovery fit). The Jacobian at the fitted
+    point is recomputed and its rows weighted by each statistic's simulation noise, measured
+    across ``--noise_seeds`` at the fit's size, instead of by the targets' tolerances. A
+    residual's noise is that of the fit's own seeds plus that of the targets (``--target_seeds``
+    simulated seeds averaged, for the recovery truth; 0 for data targets). Inputs are compared
+    with the truth on the transformed scale; statistics at the fresh seeds with the same noise."""
+    from dataclasses import replace as _replace
+
+    rec = MF.MatingFitRecord.read(a.record)
+    prob = rec.problem()
+    prob = prob.replace(settings=_replace(prob.settings, workers=a.workers))
+    ev = MF.fit.Evaluator(prob, rec.start_values(), log=_say)
+    x = rec.x()
+    try:
+        J = ev.jacobian(x, note=False)
+        ev._run([(0, s, x) for s in a.noise_seeds])
+        noise = [ev.cache[ev._key(0, s, x)] for s in a.noise_seeds]
+    finally:
+        ev.close()
+    targets = prob.fitted_targets(0)
+    names = ev.residual_names()
+    k_fit = len(prob.settings.seeds)
+    k_t = 1.0 / a.target_seeds if a.target_seeds else 0.0
+    sd = np.array([np.nanstd([v[e.id] for v in noise], ddof=1) for e in targets])
+    tol = np.array([e.tolerance for e in targets])
+    scale = sd * np.sqrt(1.0 / k_fit + k_t)
+    Jw = J[:len(targets)] * (tol / scale)[:, None]
+    se_noise = np.sqrt(np.clip(np.diag(np.linalg.pinv(Jw.T @ Jw, rcond=1e-10)), 0, None))
+    se_tol = np.sqrt(np.clip(np.diag(np.linalg.pinv(J.T @ J, rcond=1e-10)), 0, None))
+    sens = {r["parameter"]: r for r in rec.doc["sensitivity"]}
+    rows = []
+    for j, q in enumerate(rec.doc["parameters"]):
+        inp = next(i for i in prob.inputs if i.name == q["name"])
+        row = {"input": q["name"], "start": q["start"], "fitted": q["value"], "x": q["x"],
+               "se_x_tolerance": float(se_tol[j]), "se_x_noise": float(se_noise[j]),
+               "interval_noise": [inp.value(q["x"] - 1.96 * se_noise[j]),
+                                  inp.value(q["x"] + 1.96 * se_noise[j])],
+               "identified": sens[q["name"]]["identified"]}
+        if a.truth == "recovery":
+            dx = q["x"] - inp.x(TRUTH[q["name"]])
+            row.update(truth=TRUTH[q["name"]], z_noise=float(dx / se_noise[j]),
+                       z_tolerance=float(dx / se_tol[j]),
+                       recovered=bool(abs(dx) <= 1.96 * se_noise[j]))
+        rows.append(row)
+    fin = {t["id"]: t for t in rec.table(0)}
+    n = prob.populations[0].setup.n
+    n_ratio = n / (prob.settings.final_n or 2 * n)
+    k_final = len(prob.settings.final_seeds)
+    stats = []
+    for i, e in enumerate(targets):
+        t = fin[e.id]
+        # noise of the fresh-seed mean (scaled to the final size) plus that of the target
+        s2 = sd[i] ** 2 * (n_ratio / k_final + k_t)
+        oos = t.get("out_of_seed")
+        stats.append({"id": e.id, "target": e.value, "tolerance": e.tolerance,
+                      "fitted": t.get("fitted"), "out_of_seed": oos,
+                      "noise_sd_at_n": float(sd[i]), "z_tolerance": t.get("out_of_seed_z"),
+                      "z_noise": None if oos is None else float((oos - e.value) / np.sqrt(s2))})
+    out = {"record": a.record, "noise_seeds": list(a.noise_seeds), "target_seeds": a.target_seeds,
+           "fit_seeds": k_fit, "residuals": names[:len(targets)],
+           "jacobian_tolerance_units": J.tolist(), "inputs": rows, "statistics": stats}
+    with open(os.path.join(a.out, "uncertainty.json"), "w") as f:
+        json.dump(out, f, indent=1)
+    for r in rows:
+        _say(f"{r['input']:30s} truth {r.get('truth', float('nan')):8.4f} start {r['start']:8.4f} "
+             f"fitted {r['fitted']:8.4f} se_x tol {r['se_x_tolerance']:.3f} noise "
+             f"{r['se_x_noise']:.3f} z {r.get('z_noise', float('nan')):+.2f} "
+             f"{'' if r.get('recovered', True) else 'NOT RECOVERED'}")
+    for s in stats:
+        _say(f"{s['id']:26s} target {s['target']:8.4f} out-of-seed {s['out_of_seed']:8.4f} "
+             f"noise sd {s['noise_sd_at_n']:.4f} z_noise {s['z_noise']:+.2f}")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["recovery", "prototype", "joint", "stability", "timing", "spacing", "smoke"])
+    p.add_argument("what", choices=["recovery", "prototype", "joint", "stability", "timing", "spacing", "smoke",
+                                      "uncertainty"])
     p.add_argument("--out", default=".")
     p.add_argument("--n", type=int, default=20000)
     p.add_argument("--generations", type=int, default=8)
@@ -370,11 +449,16 @@ def main():
                    help="spacing: refit with this target on the full-sibling gap (a what-if value)")
     p.add_argument("--gap_extra", action="store_true",
                    help="spacing: also fit the pair-age boost's scale and the parity decay")
+    p.add_argument("--noise_seeds", type=int, nargs="+", default=list(range(201, 209)),
+                   help="uncertainty: seeds that measure the statistics' simulation noise")
+    p.add_argument("--target_seeds", type=int, default=2,
+                   help="uncertainty: simulated seeds averaged in the targets (0 for data)")
+    p.add_argument("--truth", default="recovery", help="uncertainty: 'recovery' or 'none'")
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
     _say(f"{a.what}: node {MF.record.node_info()}")
     {"recovery": recovery, "prototype": prototype, "stability": stability, "timing": timing,
-     "spacing": spacing, "smoke": smoke, "joint": joint}[a.what](a)
+     "spacing": spacing, "smoke": smoke, "joint": joint, "uncertainty": uncertainty}[a.what](a)
 
 
 if __name__ == "__main__":
