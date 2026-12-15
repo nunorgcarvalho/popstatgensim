@@ -294,6 +294,9 @@ class PopulationSpec(Spec):
     probabilities; null or 0 (the default) means no mutation and is left out of the dict, so
     specs without mutation are unchanged.
 
+    ``skip`` lists the modules the population does not run (`Population`, ``skip=``); when null
+    it is left out of the dict, so specs without it are unchanged.
+
     ``profile`` (written by `study.complete` from ``population.profile``, `profiles.study`) is the
     population profile the rest was expanded from: ``{ref, n_per_generation, params,
     provenance}``. It is provenance, not identity (the population node and the seed are taken
@@ -301,7 +304,7 @@ class PopulationSpec(Spec):
     """
 
     schema: Literal["psgs.population/1"] = POPULATION_SCHEMA
-    genome: GenomeSpec
+    genome: GenomeSpec | None
     founders: FounderSpec
     traits: Architecture = field(default_factory=Architecture)
     mating: Mating = field(default_factory=Mating)
@@ -318,9 +321,17 @@ class PopulationSpec(Spec):
     birth_years: BirthYearModel | None = None
     mutation_rate: Any = None
     profile: dict[str, Any] | None = None
+    skip: tuple[str, ...] | None = None
 
     def validate(self):
         _check_deme_map(self.deme_map)
+        if self.skip is not None:
+            from ..simulation.population import resolve_skip
+
+            resolve_skip(self.skip)
+        if self.genome is None and "genome" not in (self.skip or ()) \
+                and "pedigree_only" not in (self.skip or ()):
+            raise ValueError("genome is required unless skip names the genome module")
         if self.profile is not None:
             _check_profile_block(self.profile, "profile", ("ref", "n_per_generation", "params",
                                                            "provenance"))
@@ -367,6 +378,8 @@ class PopulationSpec(Spec):
             out.pop("mutation_rate", None)
         if out.get("profile") is None:
             out.pop("profile", None)
+        if not out.get("skip"):
+            out.pop("skip", None)
         return out
 
     @property
