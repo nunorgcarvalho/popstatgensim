@@ -97,7 +97,7 @@ def _sd(x) -> Estimate:
     return Estimate(float(x.std()) if x.size else _NAN, None, "none", int(x.size))
 
 
-@quantity("offspring_distribution", needs=("pedigree",), index="offspring", dimensionless=True)
+@quantity("offspring_distribution", needs=("pedigree",), index="offspring")
 def offspring_distribution(ctx, args, *, sex="female", top=4, se="jackknife"):
     """Share of the cohort's members (of ``sex``: female, male or all) with 0, 1, ...,
     ``top - 1`` and ``top`` or more offspring (labels ``"0"``, ..., ``"4+"``), and the ``mean``
