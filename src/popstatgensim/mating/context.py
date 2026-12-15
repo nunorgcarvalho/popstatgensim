@@ -196,7 +196,9 @@ class MatingResult:
     A model that runs through years (`YearlyMating`) also gives ``birth_year`` (the children's
     birth years, float64), ``history`` (a `population.MatePairHistory` of every mate-pair spell),
     and ``adult_birth_year`` (the adults' birth years, when they had none and the model drew
-    them); all three are None from `Mating`.
+    them), and ``birth_year_mating`` (the children's birth years in their parents' calendar, when
+    the recorded ones differ: ``YearlyMating(birth_years="stationary")``); all are None from
+    `Mating`.
 
     ``diagnostics`` is a JSON-safe dict: per deme the counts of adults by sex, per round the
     proposed and formed pairs, constraint rejections, drops and realized correlation, the offspring
@@ -220,6 +222,7 @@ class MatingResult:
     birth_year: np.ndarray | None = None
     adult_birth_year: np.ndarray | None = None
     history: object | None = None
+    birth_year_mating: np.ndarray | None = None
 
     @property
     def n_unions(self) -> int:

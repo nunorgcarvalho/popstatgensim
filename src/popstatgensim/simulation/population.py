@@ -1039,6 +1039,8 @@ class Population:
             self.individuals.add_attr(BIRTH_YEAR_ATTR, res.adult_birth_year, generation=g - 1)
         if res.birth_year is not None:            # the mechanism's birth years
             self.individuals.add_attr(BIRTH_YEAR_ATTR, res.birth_year, generation=g)
+        if res.birth_year_mating is not None:     # the same births in the parents' calendar
+            self.individuals.add_attr("birth_year_mating", res.birth_year_mating, generation=g)
         if res.history is not None:
             from ..population.mate_history import MatePairHistory
 

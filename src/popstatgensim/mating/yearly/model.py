@@ -191,13 +191,18 @@ class YearlyMating(Spec, kind="yearly"):
     founder_birth_year : (float, float)
         Mean and SD of the birth years drawn for adults that have none (normally the founders),
         rounded to whole years.
-    birth_years : {"exact", "stationary"}
-        The children's recorded birth years. ``"exact"`` (default): the mechanism's years (a
-        child is born in its mother's year of birth plus her age at the birth), so the spread of
-        birth years within a generation grows from one generation to the next. ``"stationary"``
-        (not implemented yet; awaiting a decision): shrink each child's year toward its
-        generation's mean through the mother's deviation, keeping sibling spacing and every
-        within-generation age exact.
+    birth_years : {"stationary", "exact"}
+        The children's recorded birth years (the ``"birth_year"`` attribute, on which the next
+        generation's mating runs). ``"stationary"`` (default): a child born in year ``t`` of
+        its parents' calendar is recorded at the generation's mean year plus ``s`` times its
+        mother's deviation from her generation's female mean plus her age at the birth minus
+        the mean age at birth, with ``s`` solved each generation so the spread of birth years
+        stays that of the adults (`_stationary_years`). Sibling spacing through the mother,
+        mates' age gaps and every age within a generation's own mating stay exact; parent-child
+        gaps regress on the parent's deviation (slope ``s - 1``). The year in the parents'
+        calendar is kept as the attribute ``"birth_year_mating"`` (what the mate-pair history's
+        years are on). ``"exact"``: the mechanism's years, ``t`` itself; the spread of birth
+        years within a generation then grows from one generation to the next.
     twins : Twins, optional
         Each birth is a twin birth with probability ``mz + dz`` (identical with probability
         ``mz / (mz + dz)``); the target is divided by ``1 + mz + dz``.
@@ -229,7 +234,7 @@ class YearlyMating(Spec, kind="yearly"):
     sweeps: int = 3
     candidates: Candidates = Candidates()
     founder_birth_year: tuple[float, float] = (0.0, 6.0)
-    birth_years: Literal["exact", "stationary"] = "exact"
+    birth_years: Literal["stationary", "exact"] = "stationary"
     twins: Twins | None = None
     overrides: dict[str, dict] | None = None
 
@@ -555,11 +560,6 @@ class YearlyMating(Spec, kind="yearly"):
 
         g = ctx.generation
         model = self.for_generation(g - 1)
-        if model.birth_years == "stationary":
-            raise NotImplementedError(
-                "YearlyMating(birth_years='stationary') is not implemented yet: the children's "
-                "years would be the generation mean + s * (mother's deviation) + (mother's age at "
-                "the birth - mean age at birth), s solved for a target spread")
         rng = ctx.streams.get("mating", g, 0)
         n = ctx.n
         drawn = None
@@ -600,6 +600,11 @@ class YearlyMating(Spec, kind="yearly"):
         child_union = out.birth_pair[order].astype(np.int64)
         deme = deme[order]
         year = out.birth_year[order].astype(np.float64)
+        year_mating = None
+        by_diag = None
+        if model.birth_years == "stationary" and year.size:
+            year_mating = year
+            year, by_diag = _stationary_years(year, by[mo_pos[order]], by, ctx.sex)
         co_twin = twin_mz = None
         if out.co_twin is not None:
             co = out.co_twin[order]
@@ -628,6 +633,8 @@ class YearlyMating(Spec, kind="yearly"):
         d = out.diagnostics
         diag = {"generation": g, "model": "yearly", "n_adults": n, "n_unions": int(U),
                 "n_offspring": int(child_union.size), "yearly": _jsonable(d), "pooled": None}
+        if by_diag is not None:
+            diag["birth_years"] = by_diag
         if model.twins is not None and co_twin is not None:
             diag["twins"] = {"twin_births": int((co_twin > np.arange(co_twin.size)).sum()),
                              "mz_pairs": int(((twin_mz == 1) & (co_twin > np.arange(co_twin.size))).sum())}
@@ -637,7 +644,45 @@ class YearlyMating(Spec, kind="yearly"):
             union_n_offspring=np.bincount(child_union, minlength=U).astype(np.int32),
             mother=um[child_union], father=uf[child_union], union=child_union, sex=sex,
             deme=deme, diagnostics=diag, co_twin=co_twin, twin_mz=twin_mz, birth_year=year,
-            adult_birth_year=drawn, history=history)
+            adult_birth_year=drawn, history=history, birth_year_mating=year_mating)
+
+
+def _stationary_years(t, by_mother, by_adults, sex_adults):
+    """Recorded birth years of a stationary spread (``birth_years="stationary"``).
+
+    A child born in year ``t`` of its parents' calendar, to a mother of recorded year ``b`` and
+    age ``a = t - b`` at the birth, is recorded at ``mean(t) + s d + (a - mean(a))``, ``d`` the
+    mother's deviation from the mean year of her generation's females (the forward
+    `BirthYearModel` convention of sex-specific means). ``s`` solves ``Var(s d + a) = V`` over
+    the births, ``V`` the variance of the adults' recorded years, so the spread stays constant
+    across generations. When the ages at birth alone spread wider (``Var(a) > V`` beyond what a
+    negative covariance with ``d`` can offset), ``s = 0`` and the spread becomes theirs, which
+    then holds in later generations. The recorded year is
+    ``t`` shifted by a whole number of years per mother, so siblings through the mother keep
+    their spacing exactly and years stay whole. Returns the years and diagnostics.
+    """
+    t = np.asarray(t, dtype=np.float64)
+    b = np.asarray(by_mother, dtype=np.float64)
+    fem = np.asarray(sex_adults) == 0
+    mu_f = float(by_adults[fem].mean()) if fem.any() else float(by_adults.mean())
+    d = b - mu_f
+    a = t - b
+    V = float(np.var(by_adults))
+    A, B = float(np.var(d)), float(np.var(a))
+    C = float(np.mean((d - d.mean()) * (a - a.mean())))
+    s = 0.0
+    if A > 0:
+        disc = C * C - A * (B - V)
+        if disc >= 0:
+            s = float(np.clip((-C + np.sqrt(disc)) / A, 0.0, 1.0))
+    shift = np.rint(t.mean() - a.mean() + s * d - b)
+    year = t + shift
+    gap = year - b
+    return year, {"lineage_weight": s, "target_sd": float(np.sqrt(V)),
+                  "sd": float(year.std()), "sd_exact": float(t.std()),
+                  "mother_gap_mean": float(gap.mean()), "mother_gap_sd": float(gap.std()),
+                  "mother_gap_below_14": float((gap < 14).mean()),
+                  "reachable": bool(A > 0 and C * C - A * (B - V) >= 0)}
 
 
 def _jsonable(x):

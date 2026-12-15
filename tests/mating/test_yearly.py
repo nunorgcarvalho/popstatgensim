@@ -303,10 +303,10 @@ def test_population_runs_the_yearly_model():
     # sizes follow the target in expectation
     sizes = ind.generation_sizes
     assert all(abs(s - 600) < 6 * np.sqrt(600) for s in sizes[1:])
-    # each child's birth: mother's age at it within the window
+    # each child's birth: mother's age at it (in the parents' calendar) within the window
     rows = ind.generation_slice(2)
     mo = np.asarray(ind.mother[rows])
-    age = by[rows] - by[mo]
+    age = np.asarray(ind.attrs["birth_year_mating"])[rows] - by[mo]
     assert ((age >= 16) & (age <= 50)).all()
     h = pop.mate_history
     assert isinstance(h, MatePairHistory) and h.n == pop.unions.n
@@ -339,7 +339,7 @@ def test_family_quantities_read_the_yearly_history(tmp_path):
     pop = _pop(YearlyMating(separation=(0.05,)), n=600, generations=2, seed=8)
     h = pop.mate_history
     rows = h.spell_of_birth(pop.individuals.mother, pop.individuals.father,
-                            pop.individuals.attrs["birth_year"])
+                            pop.individuals.attrs["birth_year_mating"])
     born = np.asarray(pop.individuals.mother) >= 0
     assert (rows[born] >= 0).all()          # every birth falls in a spell of its parents
     sep = Q.measure(pop, "parental_separation(; within=15, se=none)", on={"generation": 2})
@@ -383,7 +383,7 @@ def test_location_from_structure_coordinates():
     assert dist < 0.6 * rand
 
 
-def test_twins_and_stationary_stub():
+def test_twins_share_a_birth_year():
     model = YearlyMating(twins=psg.mating.Twins(mz=0.1, dz=0.1))
     pop = _pop(model, n=400, generations=1)
     co = np.asarray(pop.individuals.attrs["co_twin"])
@@ -391,5 +391,39 @@ def test_twins_and_stationary_stub():
     assert has.any()
     by = np.asarray(pop.individuals.attrs["birth_year"])
     np.testing.assert_array_equal(by[has], by[co[has]])
-    with pytest.raises(NotImplementedError):
-        _pop(YearlyMating(birth_years="stationary"), n=100, generations=1)
+
+
+def test_stationary_birth_years_hold_the_spread_and_keep_spacing():
+    sd = {}
+    for mode in ("stationary", "exact"):
+        # founders spread wider than the ages at birth (16 to 50, flat): the spread is reachable
+        pop = _pop(YearlyMating(birth_years=mode, founder_birth_year=(0.0, 12.0)), n=1500,
+                   generations=4, seed=11)
+        ind = pop.individuals
+        by = np.asarray(ind.attrs["birth_year"])
+        sd[mode] = [float(by[ind.generation_slice(g)].std()) for g in range(5)]
+        rows = ind.generation_slice(4)
+        mo = np.asarray(ind.mother[rows])
+        if mode == "stationary":
+            at = np.asarray(ind.attrs["birth_year_mating"])
+            assert np.isnan(at[ind.generation_slice(0)]).all()
+            # whole years; sibling spacing through the mother is the calendar's
+            assert np.all(by[rows] == np.round(by[rows]))
+            o = np.lexsort((at[rows], mo))
+            same = mo[o][1:] == mo[o][:-1]
+            np.testing.assert_array_equal(np.diff(by[rows][o])[same], np.diff(at[rows][o])[same])
+            # the mother's age at the birth in her calendar is within the window
+            age = at[rows] - by[mo]
+            assert ((age >= 16) & (age <= 50)).all()
+            d = pop.log[4]["mating"]["birth_years"]
+            assert 0 < d["lineage_weight"] < 1
+    assert max(abs(v - sd["stationary"][0]) for v in sd["stationary"][1:]) < 0.08 * sd["stationary"][0]
+    assert sd["exact"][4] > 1.3 * sd["exact"][0]
+    # founders spread narrower than the ages at birth: s = 0, and the spread is the ages' from
+    # the first generation on
+    pop = _pop(YearlyMating(founder_birth_year=(0.0, 3.0)), n=1500, generations=3, seed=11)
+    d = pop.log[1]["mating"]["birth_years"]
+    assert d["lineage_weight"] == 0 and not d["reachable"] and d["sd"] > 2 * d["target_sd"]
+    by = np.asarray(pop.individuals.attrs["birth_year"])
+    sds = [by[pop.individuals.generation_slice(g)].std() for g in (1, 2, 3)]
+    assert max(sds) < 1.08 * min(sds)
