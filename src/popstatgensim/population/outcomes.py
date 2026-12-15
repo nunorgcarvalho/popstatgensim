@@ -214,7 +214,7 @@ def kin_counts(ped: Pedigree, ids, classes=None, *, among=None,
     Returns
     -------
     dict
-        class -> (k,) int64 counts, in the order of ``ids``.
+        class -> (k,) int32 counts, in the order of ``ids``.
     """
     ids = np.asarray(ids, dtype=np.int64)
     classes = list(KIN_CLASSES) if classes is None else list(classes)
@@ -233,7 +233,7 @@ def kin_counts(ped: Pedigree, ids, classes=None, *, among=None,
     pos[ids] = np.arange(ids.size)
 
     def per_ego(keys):
-        return np.bincount(pos[keys // n], minlength=ids.size).astype(np.int64)
+        return np.bincount(pos[keys // n], minlength=ids.size).astype(np.int32)
 
     out = {}
     deg_keys: dict[int, np.ndarray] = {}

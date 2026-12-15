@@ -190,8 +190,16 @@ def kin_counts(ctx, args, *, classes=None, among="population", summary="mean", s
     if among not in ("population", "cohort"):
         raise ValueError(f"among is population or cohort; got {among!r}")
     ids = ctx.ids
-    counts = O.kin_counts(ctx.pedigree, ids, classes,
-                          among=None if among == "population" else ids, cache=_shared_cache(ctx))
+    if among == "population":
+        # every individual's counts once per source, shared by the generations of a series
+        cache = _shared_cache(ctx)
+        key = ("kin_counts_all", None if classes is None else tuple(classes))
+        if key not in cache:
+            cache[key] = O.kin_counts(ctx.pedigree, np.arange(ctx.n_population), classes,
+                                      cache=cache)
+        counts = {k: v[ids] for k, v in cache[key].items()}
+    else:
+        counts = O.kin_counts(ctx.pedigree, ids, classes, among=ids, cache=_shared_cache(ctx))
     f = {"mean": lambda c: c, "share_any": lambda c: c > 0, "share_none": lambda c: c == 0}.get(summary)
     if f is None:
         raise ValueError(f"summary is mean, share_any or share_none; got {summary!r}")
