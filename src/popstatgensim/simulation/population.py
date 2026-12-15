@@ -95,6 +95,29 @@ fraction at least 0.4, e.g. sites Morgans apart), the mosaic store works at site
 genotypes are the same, memory is like a dense genome's, and IBD boundaries lie midway between
 sites (`genome.MosaicStore`, ``storage_options={"resolution": ...}`` to force either).
 
+Skipping modules
+----------------
+``skip=`` names modules the population does not run, for runs that need only part of the joint
+model (for example many pedigrees inside an optimizer). The modules are:
+
+=========== ==================================================================================
+module      what skipping it leaves out
+=========== ==================================================================================
+``genome``  founder alleles, the genome store, meiosis and mutation: ``pop.genome`` is None,
+            the founders have no sites (`founders.NoAlleles`) and any read of genotypes raises
+            `MissingDataError`. Implies ``traits`` (traits are read from genomes).
+``traits``  realizing and evaluating the trait architecture: ``pop.values`` holds no traits and
+            `add_trait` and `truth` raise. Mating that reads a trait then raises.
+=========== ==================================================================================
+
+``skip=PEDIGREE_ONLY`` (``("genome", "traits")``, also spelled ``skip="pedigree_only"``) runs
+the pedigree alone: migration, mating, twins, sexes, birth years, places and moves, and the
+pedigree with its kinship (``pop.pedigree``). Skipping draws nothing in place of a skipped
+module, and the skipped modules' streams are separate from the pedigree's, so with the same seed
+the pedigree (parents, unions, sexes, demes, birth years, places) is exactly that of the full
+run whenever mating does not read trait values. ``pop.skip`` is the resolved set; `spec`
+records it.
+
 De novo mutation
 ----------------
 ``mutation_rate=nu`` (default 0) flips each transmitted allele with probability ``nu``
@@ -137,7 +160,32 @@ from ..traits.architecture import Architecture, Correlation, Trait
 from ..traits.components.genetic import GeneticComponent
 from ..traits.values import TraitValues
 
-__all__ = ["Population"]
+__all__ = ["Population", "MODULES", "PEDIGREE_ONLY"]
+
+#: Modules a population can skip (``Population(skip=...)``), each with the modules that need it.
+MODULES = {"genome": ("traits",), "traits": ()}
+#: ``skip=`` for a pedigree-only run.
+PEDIGREE_ONLY = ("genome", "traits")
+
+
+def resolve_skip(skip) -> frozenset:
+    """The set of skipped modules from ``skip=``: None, a module name, ``"pedigree_only"``, or
+    an iterable of names; a skipped module also skips the modules that need it (`MODULES`)."""
+    if skip is None:
+        return frozenset()
+    if isinstance(skip, str):
+        skip = (skip,)
+    names = []
+    for x in skip:
+        names += list(PEDIGREE_ONLY) if str(x) == "pedigree_only" else [str(x)]
+    bad = sorted(set(names) - set(MODULES))
+    if bad:
+        raise ValueError(f"skip names unknown modules {bad}; the modules are "
+                         f"{', '.join(MODULES)} (or 'pedigree_only')")
+    out = set(names)
+    for m in names:
+        out.update(MODULES[m])
+    return frozenset(out)
 
 log = logging.getLogger(__name__)
 
@@ -335,6 +383,10 @@ class Population:
         as the context's ``sizes``, rescaled over the demes to the target: the rounds model
         makes exactly that many offspring, the yearly model that many in expectation (soft size
         regulation) or exactly (``size="exact"``).
+    skip : str or iterable of str, optional
+        Modules not to run (see "Skipping modules" in the module docstring): ``"genome"``,
+        ``"traits"``, or ``"pedigree_only"`` (= `PEDIGREE_ONLY`, both). Default None: run all.
+        Without the genome, ``genome`` may be None (then ``pop.map`` is None).
 
     Attributes
     ----------
@@ -364,34 +416,42 @@ class Population:
                  storage_options: Mapping[str, Any] | None = None, deme_map=None,
                  keep_genotypes: int | str | None = None, founder_sex=None,
                  founder_draw: int | None = None, birth_years=None, mutation_rate=None,
-                 target_sizes=None) -> None:
+                 target_sizes=None, skip=None) -> None:
         t0 = time.perf_counter()
         self.streams = Streams(seed)
+        self.skip = resolve_skip(skip)
         self.storage_options = dict(storage_options or {})
         # founders that supply the map (a tree sequence's sites) are made first: the genome is
         # then their site selection (study.genome.Sites), and the map comes from them
         self._genome_slot = None
         made = None
-        if not isinstance(founders, Founders):
+        if "genome" in self.skip:
+            self._init_without_genome(genome, founders, mutation_rate)
+        elif not isinstance(founders, Founders):
             fspec = _as_spec(founders, FounderSpec, "founders")
             if fspec is not None and fspec.supplies_map:
                 from ..founders.coalescent import _as_sites
 
                 self._genome_slot = _as_sites(genome)
                 genome, made = self._make_founders(fspec, self._genome_slot, founder_draw)
-        if not isinstance(genome, GenomeMap):
-            raise TypeError(f"genome must be a GenomeMap, got {type(genome).__name__}")
-        self.map = genome
         if storage not in ("auto", "mosaic", "dense"):
             raise ValueError(f"storage must be 'auto', 'mosaic' or 'dense', got {storage!r}")
-        self.storage = ("dense" if genome.unlinked else "mosaic") if storage == "auto" else storage
-        if self.storage == "mosaic":
-            # the crossover mode is written into the options (so the spec and saved files
-            # record the mode used, whatever the default of a later version)
-            self.storage_options.setdefault("crossover_draw", "keyed")
         self.keep_genotypes = keep_genotypes
-        self.mutation_rate = _mutation_rate(mutation_rate, genome.n_sites)
-        store_options = self._retention_options(keep_genotypes)
+        if "genome" in self.skip:
+            self.storage = storage
+            store_options = {}
+        else:
+            if not isinstance(genome, GenomeMap):
+                raise TypeError(f"genome must be a GenomeMap, got {type(genome).__name__}")
+            self.map = genome
+            self.storage = (("dense" if genome.unlinked else "mosaic") if storage == "auto"
+                            else storage)
+            if self.storage == "mosaic":
+                # the crossover mode is written into the options (so the spec and saved files
+                # record the mode used, whatever the default of a later version)
+                self.storage_options.setdefault("crossover_draw", "keyed")
+            self.mutation_rate = _mutation_rate(mutation_rate, genome.n_sites)
+            store_options = self._retention_options(keep_genotypes)
         if self.storage == "mosaic" and not rate_is_zero(self.mutation_rate):
             # flips ride on founder segments: tick resolution (same genotypes as site resolution)
             res = store_options.get("resolution", "auto")
@@ -410,7 +470,9 @@ class Population:
         self._stage_hook: Callable[[str, int, float], None] | None = None
 
         # -- founders --------------------------------------------------------------------------
-        if isinstance(founders, Founders):
+        if "genome" in self.skip:
+            f = self.founders = self._layout_founders(founders, founder_draw)
+        elif isinstance(founders, Founders):
             self.founder_spec = None
             f = founders
         elif made is not None:
@@ -421,7 +483,7 @@ class Population:
             if self.founder_spec is None:
                 raise TypeError("founders are required")
             f = self._draw_founders(genome, founder_draw)
-        if f.n_sites != genome.n_sites:
+        if "genome" not in self.skip and f.n_sites != genome.n_sites:
             raise ValueError(f"founders have {f.n_sites} sites but the map has {genome.n_sites}")
         self.founders = f
         self._numbering = max(f.n_demes, int(f.deme.max()) + 1 if f.deme.size else 1)
@@ -440,7 +502,8 @@ class Population:
         t_founders = time.perf_counter() - t0
 
         # -- genome and tables -----------------------------------------------------------------
-        self.genome = make_store(genome, f.haplotypes, self.storage, **store_options)
+        self.genome = (None if "genome" in self.skip
+                       else make_store(genome, f.haplotypes, self.storage, **store_options))
         self.individuals = Individuals()
         self.unions = Unions()
         if founder_sex is None:
@@ -467,7 +530,13 @@ class Population:
         coords = self._coords[0]
         if coords is None and self.structure is not None:
             coords = self.structure.coords
-        self.architecture = traits.realize(genome, f, self.streams, coords=coords)
+        # a skipped traits module realizes nothing (the spec keeps the traits given)
+        if "traits" in self.skip:
+            from ..traits.engine import RealizedArchitecture
+
+            self.architecture = RealizedArchitecture(Architecture(), f.freq, {}, {}, None)
+        else:
+            self.architecture = traits.realize(genome, f, self.streams, coords=coords)
         t_realize = time.perf_counter() - t1
         self.log: list[dict] = []
         self._initial = {
@@ -478,6 +547,8 @@ class Population:
             "founder_draw": None if founder_draw is None else int(founder_draw),
             "pedigree": None,
         }
+        if self.skip:
+            self._initial["skip"] = sorted(self.skip)
         if self.birth_years is not None:
             self._initial["birth_years"] = self.birth_years.to_dict()
         if self.target_sizes is not None:
@@ -496,6 +567,51 @@ class Population:
         })
 
     # -- construction helpers -------------------------------------------------------------------
+
+    def _init_without_genome(self, genome, founders, mutation_rate) -> None:
+        """Construction without the genome module: the map is kept when one is given (a
+        `GenomeMap`; a site selection or None gives no map), nothing is drawn on it."""
+        if mutation_rate is not None and np.any(np.asarray(mutation_rate, dtype=float) != 0):
+            raise ValueError("mutation_rate > 0 needs the genome module (it is skipped)")
+        self.mutation_rate = 0.0
+        self.map = genome if isinstance(genome, GenomeMap) else None
+        if not isinstance(genome, GenomeMap) and genome is not None:
+            self._genome_slot = genome
+            fspec = None if isinstance(founders, Founders) else _as_spec(founders, FounderSpec,
+                                                                       "founders")
+            if fspec is not None and fspec.supplies_map:
+                from ..founders.coalescent import _as_sites
+
+                self._genome_slot = _as_sites(genome)
+
+    def _layout_founders(self, founders, founder_draw: int | None) -> Founders:
+        """The founders without alleles (genome module skipped): the spec's `layout` from the
+        founders' stream, else the founders drawn in full with their alleles dropped."""
+        from ..founders.base import NoAlleles
+
+        if isinstance(founders, Founders):
+            self.founder_spec = None
+            f = founders
+        else:
+            self.founder_spec = _as_spec(founders, FounderSpec, "founders")
+            if self.founder_spec is None:
+                raise TypeError("founders are required")
+            rng = (self.streams.get("founders") if founder_draw is None
+                   else self.streams.get("founders", founder_draw))
+            f = self.founder_spec.layout(rng)
+            if f is not None:
+                return f
+            log.info("founders %s have no layout without alleles: drawn in full, alleles dropped",
+                     self.founder_spec.kind)
+            if self.founder_spec.supplies_map:
+                _, f = self._make_founders(self.founder_spec, self._genome_slot, founder_draw)
+            else:
+                if self.map is None:
+                    raise ValueError(f"founders {self.founder_spec.kind!r} need a genome map to "
+                                     "be drawn (they have no layout without alleles)")
+                f = self.founder_spec.generate(self.map, rng)
+        return Founders(NoAlleles(2 * f.n), f.deme, list(f.deme_names), np.zeros(0),
+                        dict(f.attrs))
 
     def _draw_founders(self, genome: GenomeMap, founder_draw: int | None) -> Founders:
         """Draw the founders of ``founder_spec``: on demand with ``lazy_founders`` when
@@ -762,8 +878,10 @@ class Population:
         traits = self.architecture.spec.trait_names
         S = "none" if self.structure is None else f"{self.structure.n_demes} demes"
         return (f"Population(generations={self.n_generations}, n={self.n}, "
-                f"n_latest={self.n_latest}, sites={self.map.n_sites}, "
-                f"storage={self.storage!r}, structure={S}, traits={traits}, seed={self.seed})")
+                f"n_latest={self.n_latest}, "
+                f"sites={None if self.map is None else self.map.n_sites}, "
+                f"storage={self.storage!r}, structure={S}, traits={traits}, seed={self.seed}"
+                + (f", skip={sorted(self.skip)})" if self.skip else ")"))
 
     # -- running --------------------------------------------------------------------------------
 
@@ -879,7 +997,8 @@ class Population:
                 sources["age"] = float(year[rows].mean()) - year
             if yearly:          # the yearly model runs on the adults' birth years
                 sources["birth_year"] = year
-        ctx = MatingContext.from_tables(self.individuals, self.streams, values=self.values,
+        ctx = MatingContext.from_tables(self.individuals, self.streams,
+                                        values=None if "traits" in self.skip else self.values,
                                         structure=S, unions=self.unions, birth_deme=birth,
                                         sources=sources,
                                         coords=None if S is None else S.coords)
@@ -887,7 +1006,13 @@ class Population:
             from ..population.size import rescale_sizes
 
             ctx.sizes = rescale_sizes(ctx.sizes, self.target_size(g))
-        res = self.mating.pair(ctx)
+        try:
+            res = self.mating.pair(ctx)
+        except MissingDataError as e:
+            if "traits" not in self.skip:
+                raise
+            raise MissingDataError(f"{e} (the traits module is skipped: skip="
+                                   f"{sorted(self.skip)}; mating that reads traits needs it)") from None
         home = ctx.mating_deme
         if S is not None and S.family_moves is not None:   # families move between births
             res, home = _move_families(S, res, ctx, self.streams.get("family_moves", g))
@@ -898,10 +1023,11 @@ class Population:
                                       generation=g - 1)
         t = self._stage("mating", g, t, timing)
         # (2) meiosis
-        self.genome.add_generation(res.mother, res.father, self.streams.get("meiosis", g),
-                                   clone=_mz_clones(res),
-                                   mutations=self._draw_mutations(g, 2 * len(res.mother)))
-        t = self._stage("meiosis", g, t, timing)
+        if self.genome is not None:
+            self.genome.add_generation(res.mother, res.father, self.streams.get("meiosis", g),
+                                       clone=_mz_clones(res),
+                                       mutations=self._draw_mutations(g, 2 * len(res.mother)))
+            t = self._stage("meiosis", g, t, timing)
         # (3) tables
         new = res.append_to(self.individuals, self.unions)
         coords = None if S is None or S.coords is None else np.asarray(S.coords, dtype=np.float64)
@@ -977,7 +1103,7 @@ class Population:
     def _evaluate(self, g: int, traits=None) -> None:
         from ..traits.engine import TraitContext
 
-        if not self.architecture.spec.traits:
+        if "traits" in self.skip or not self.architecture.spec.traits:
             return
         ctx = TraitContext(self.genome, self.individuals, self.values, self.streams, self.p0, g,
                            coords=self._coords[g])
@@ -1017,6 +1143,9 @@ class Population:
             node of the study graph passes False: its population keeps what the study measures
             (`study.retention`) and the other generations are skipped on purpose.
         """
+        if "traits" in self.skip:
+            raise MissingDataError(f"add_trait: the population skipped the traits module "
+                                   f"(skip={sorted(self.skip)})")
         trait = Trait(name=name, components=components, link=link)
         cors = tuple(Correlation(a=a, b=b, r=r) for a, b, r in correlate)
         if draw_key is not None and (isinstance(draw_key, bool) or int(draw_key) != draw_key
@@ -1051,6 +1180,9 @@ class Population:
     # -- reading --------------------------------------------------------------------------------
 
     def _retention_text(self) -> str:
+        if self.genome is None:
+            return (f"the population skipped the genome module (skip={sorted(self.skip)}); "
+                    "build it without skip= to have genotypes")
         if self.storage == "dense" and self.genome.keep_last is not None:
             rule = f"the dense store keeps the latest {self.genome.keep_last} generations"
         else:
@@ -1065,6 +1197,8 @@ class Population:
     def genotypes_available(self) -> list[int]:
         """Generations whose genotypes can still be decoded."""
         ind = self.individuals
+        if self.genome is None:
+            return []
         return [g for g in range(ind.n_generations)
                 if self.genome.has_genotypes(ind.generation_slice(g))]
 
@@ -1075,7 +1209,7 @@ class Population:
         idx = np.arange(ind.n)[individuals] if isinstance(individuals, slice) else np.asarray(individuals)
         if idx.dtype == bool:
             idx = np.flatnonzero(idx)
-        if idx.size == 0 or self.genome.has_genotypes(idx):
+        if idx.size == 0 or (self.genome is not None and self.genome.has_genotypes(idx)):
             return
         have = set(self.genotypes_available())
         gone = sorted(set(np.asarray(ind.generation)[idx].tolist()) - have)
@@ -1113,6 +1247,9 @@ class Population:
         """The true variance decomposition (`traits.Truth`) of ``individuals`` (default the
         latest generation); ``relatives`` names relationship classes whose pair correlations
         to add (uses the pedigree)."""
+        if "traits" in self.skip:
+            raise MissingDataError(f"the population skipped the traits module "
+                                   f"(skip={sorted(self.skip)})")
         if not self.architecture.spec.traits:
             raise MissingDataError("the population has no traits")
         if current_freq:
@@ -1143,8 +1280,7 @@ class Population:
         if self._initial.get("not_describable"):
             raise SpecError(f"Population.spec: {self._initial['not_describable']}")
         return PopulationSpec.from_dict({
-            "genome": (self.map.to_dict() if getattr(self, "_genome_slot", None) is None
-                       else self._genome_slot.to_dict()),
+            "genome": self._genome_spec(),
             "founders": self.founder_spec.to_dict(),
             "traits": self._initial["traits"],
             "mating": self._initial["mating"],
@@ -1161,7 +1297,13 @@ class Population:
             "birth_years": self._initial.get("birth_years"),
             "target_sizes": self._initial.get("target_sizes"),
             "mutation_rate": self._mutation_rate_spec(),
+            "skip": self._initial.get("skip"),
         }).to_dict()
+
+    def _genome_spec(self):
+        if getattr(self, "_genome_slot", None) is not None:
+            return self._genome_slot.to_dict()
+        return None if self.map is None else self.map.to_dict()
 
     def _seed_spec(self) -> dict:
         """The seed as a spec writes it: ``{project, replicate, value}``. A population built from
@@ -1180,7 +1322,8 @@ class Population:
         from ..study.spec import PopulationSpec
 
         ps = spec if isinstance(spec, PopulationSpec) else PopulationSpec.from_dict(spec)
-        genome = ps.genome if ps.founders.supplies_map else ps.genome.build()
+        genome = (ps.genome if ps.founders.supplies_map or ps.genome is None
+                  else ps.genome.build())
         options = dict(genome=genome, founders=ps.founders, traits=ps.traits,
                        mating=ps.mating, structure=ps.structure, seed=ps.seed.value,
                        storage=ps.storage, storage_options=ps.storage_options or None,
@@ -1192,6 +1335,8 @@ class Population:
             options["mutation_rate"] = ps.mutation_rate
         if ps.target_sizes is not None:
             options["target_sizes"] = ps.target_sizes
+        if ps.skip is not None:
+            options["skip"] = ps.skip
         if ps.pedigree is None:
             pop = cls(**options)
         else:
@@ -1279,6 +1424,9 @@ class Population:
         """
         from .redraws import redraw_founders
 
+        if self.genome is None:
+            raise MissingDataError(f"redraw_founders: the population skipped the genome module "
+                                   f"(skip={sorted(self.skip)})")
         return redraw_founders(self, key, draw=draw)
 
     # -- persistence (io/population.py) ---------------------------------------------------------
@@ -1295,6 +1443,10 @@ class Population:
         """
         from ..io.population import write_population
 
+        if self.skip:
+            raise NotImplementedError(f"save: a population that skipped modules "
+                                      f"(skip={sorted(self.skip)}) cannot be saved yet; its spec "
+                                      "(pop.spec()) rebuilds it with Population.from_spec")
         private = {"numbering": self._numbering,
                    "pending_map": None if self._pending_map is None else self._pending_map.to_json(),
                    "deme_names": self._deme_names, "coords": list(self._coords),
@@ -1321,6 +1473,7 @@ class Population:
         pop.streams = Streams(parts["seed"])
         pop.mutation_rate = _mutation_rate(parts["mutation_rate"], pop.map.n_sites)
         pop._stage_hook = None
+        pop.skip = frozenset()
         pop._ped = None
         pop._deme_names = private["deme_names"]
         pop._numbering = private["numbering"]

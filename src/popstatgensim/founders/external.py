@@ -49,15 +49,26 @@ class FromArrays(FounderSpec, kind="from_arrays"):
         if self.deme_names is not None and len(self.deme_names) < n_demes:
             raise ValueError(f"deme_names needs at least {n_demes} names")
 
+    def _deme(self) -> tuple[np.ndarray, list[str]]:
+        n = self.haplotypes.shape[0] // 2
+        deme = np.zeros(n, np.int32) if self.deme is None else self.deme.astype(np.int32)
+        names = (list(self.deme_names) if self.deme_names is not None
+                 else [f"deme{k}" for k in range(int(deme.max()) + 1)])
+        return deme, names
+
+    def layout(self, rng: np.random.Generator | None = None) -> Founders:
+        """The founders without alleles (`FounderSpec.layout`)."""
+        from .base import NoAlleles
+
+        deme, names = self._deme()
+        return Founders(NoAlleles(self.haplotypes.shape[0]), deme, names, np.zeros(0))
+
     def generate(self, map: GenomeMap, rng: np.random.Generator | None = None, *,
                  packed: bool | None = None) -> Founders:
         h = self.haplotypes
         if map.n_sites != h.shape[1]:
             raise ValueError(f"haplotypes have {h.shape[1]} sites but the map has {map.n_sites}")
-        n = h.shape[0] // 2
-        deme = np.zeros(n, np.int32) if self.deme is None else self.deme.astype(np.int32)
-        names = (list(self.deme_names) if self.deme_names is not None
-                 else [f"deme{k}" for k in range(int(deme.max()) + 1)])
+        deme, names = self._deme()
         if packed is None:
             packed = h.size > PACK_THRESHOLD
         haps = FounderHaplotypes(h, packed=packed)

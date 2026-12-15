@@ -6,7 +6,8 @@ import numpy as np
 
 from . import _kernels as K
 
-__all__ = ["mate_chain_correlation", "count_cycles", "sib_pair_counts", "realized_mate_correlation"]
+__all__ = ["mate_chain_correlation", "count_cycles", "sib_pair_counts", "sibship_counts",
+           "realized_mate_correlation"]
 
 
 def _corr(a, b) -> float:
@@ -42,13 +43,52 @@ def count_cycles(mother, father) -> int:
 
 def sib_pair_counts(mother, father) -> tuple[int, int]:
     """(full-sib pairs, half-sib pairs) among offspring with parents ``mother``, ``father``."""
-    mother = np.asarray(mother, np.int64)
-    father = np.asarray(father, np.int64)
-    c2 = lambda n: int((n * (n - 1) // 2).sum())  # noqa: E731
-    couple = np.unique(np.column_stack([mother, father]), axis=0, return_counts=True)[1]
-    full = c2(couple)
-    shared = c2(np.unique(mother, return_counts=True)[1]) + c2(np.unique(father, return_counts=True)[1])
-    return full, shared - 2 * full
+    s = sibship_counts(mother, father)
+    return s["N_FS"], s["N_MHS"] + s["N_PHS"]
+
+
+def sibship_counts(mother, father) -> dict:
+    """Sibling-pair counts and the sibship effective size of a set of offspring.
+
+    The ``mating_model`` writeup, Section 1 (eqs. ``sib-pairs``, ``fs-per-offspring``,
+    ``share-parent`` and ``Ne-sibship``), over offspring with parents ``mother`` and ``father``
+    (global indices, both known): ``N_ij`` is the number of these offspring of mother ``i`` and
+    father ``j``.
+
+    Returns
+    -------
+    dict
+        ``n`` (offspring), ``N_FS``, ``N_MHS``, ``N_PHS`` (pairs), ``fs_per``, ``mhs_per``,
+        ``phs_per`` (``2 N / n``: siblings of each kind per offspring), ``half_share`` (half-sib
+        pairs over all sib pairs), ``mu_N`` and ``V_N`` (mean and population variance of
+        ``N_ij`` over mate pairs with ``N_ij > 0``), ``Q_m``, ``Q_p`` (probabilities that two
+        distinct offspring share a mother, a father) and ``N_e = 4 / (Q_m + Q_p)`` (infinite when
+        no two offspring share a parent; NaN for fewer than two offspring).
+    """
+    mother = np.asarray(mother, np.int64).ravel()
+    father = np.asarray(father, np.int64).ravel()
+    n = int(mother.size)
+    c2 = lambda c: int((c * (c - 1) // 2).sum())  # noqa: E731
+    if n == 0:
+        nan = float("nan")
+        return dict(n=0, N_FS=0, N_MHS=0, N_PHS=0, fs_per=nan, mhs_per=nan, phs_per=nan,
+                    half_share=nan, mu_N=nan, V_N=nan, Q_m=nan, Q_p=nan, N_e=nan)
+    c_pair = np.unique(np.column_stack([mother, father]), axis=0, return_counts=True)[1]
+    c_m = np.unique(mother, return_counts=True)[1]
+    c_f = np.unique(father, return_counts=True)[1]
+    fs = c2(c_pair)
+    mhs = c2(c_m) - fs
+    phs = c2(c_f) - fs
+    if n >= 2:
+        q_m = float((c_m * (c_m - 1)).sum()) / (n * (n - 1))
+        q_p = float((c_f * (c_f - 1)).sum()) / (n * (n - 1))
+        ne = 4.0 / (q_m + q_p) if q_m + q_p > 0 else float("inf")
+    else:
+        q_m = q_p = ne = float("nan")
+    total = fs + mhs + phs
+    return dict(n=n, N_FS=fs, N_MHS=mhs, N_PHS=phs, fs_per=2 * fs / n, mhs_per=2 * mhs / n,
+                phs_per=2 * phs / n, half_share=(mhs + phs) / total if total else float("nan"),
+                mu_N=float(c_pair.mean()), V_N=float(c_pair.var()), Q_m=q_m, Q_p=q_p, N_e=ne)
 
 
 def mate_chain_correlation(mother, father, round, values) -> dict:

@@ -464,7 +464,7 @@ def write_population(pop, path, private: dict, *, overwrite: bool = False,
         state["tables"] = {"n": ind.n, "n_generations": n_gen, "n_unions": un.n,
                            "attrs": list(attrs)}
         mh = getattr(pop, "mate_history", None)
-        if mh is not None:                    # the yearly mating model's mate-pair spells
+        if mh is not None:                    # mate-pair spells (pop.mate_history)
             for col, a in mh.to_arrays().items():
                 w.add("tables.npz", f"mate_history_{col}", a)
             state["tables"]["mate_history"] = int(mh.n)

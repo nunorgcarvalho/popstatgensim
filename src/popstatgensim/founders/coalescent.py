@@ -577,6 +577,18 @@ class Coalescent(FounderSpec, kind="coalescent"):
         return {"policy": "independent", "member": None,
                 "seed": int(rng.integers(1, _SEED_MAX + 1))}
 
+    def layout(self, rng: np.random.Generator) -> Founders | None:
+        """The founders without alleles (`FounderSpec.layout`), with no history simulated: one
+        deme named as the sampled deme, when one deme is sampled. Founders sampled from several
+        demes are listed in the tree sequence's order, which needs the history: None then."""
+        if len(self.samples) != 1:
+            return None
+        from .base import NoAlleles
+
+        (name, n), = self.samples.items()
+        return Founders(NoAlleles(2 * int(n)), np.zeros(int(n), np.int32), [str(name)],
+                        np.zeros(0))
+
     def generate(self, map: GenomeMap, rng: np.random.Generator, *,
                  packed: bool | None = None) -> Founders:
         raise TypeError("founders.Coalescent supplies its own map: use make(genome_slot, rng) "

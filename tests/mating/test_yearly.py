@@ -333,6 +333,30 @@ def test_population_spec_save_and_load_round_trip(tmp_path):
     assert isinstance(back.mating, YearlyMating)
 
 
+def test_family_quantities_read_the_yearly_history(tmp_path):
+    from popstatgensim import quantities as Q
+
+    pop = _pop(YearlyMating(separation=(0.05,)), n=600, generations=2, seed=8)
+    h = pop.mate_history
+    rows = h.spell_of_birth(pop.individuals.mother, pop.individuals.father,
+                            pop.individuals.attrs["birth_year"])
+    born = np.asarray(pop.individuals.mother) >= 0
+    assert (rows[born] >= 0).all()          # every birth falls in a spell of its parents
+    sep = Q.measure(pop, "parental_separation(; within=15, se=none)", on={"generation": 2})
+    rem = Q.measure(pop, "remating(; within=5, se=none)", on={"generation": 1})
+    assert 0 < sep.value[0] < 1 and 0 < rem.value[0] < 1
+    pop.save(tmp_path / "p")
+    back = psg.Population.load(tmp_path / "p")
+    sep2 = Q.measure(back, "parental_separation(; within=15, se=none)", on={"generation": 2})
+    assert sep2.value[0] == sep.value[0]
+    # a history attached by hand to a rounds-model population is saved too
+    other = _pop(Mating(), n=100, generations=1, seed=2)
+    other.mate_history = MatePairHistory(other.unions.mother, other.unions.father,
+                                         np.zeros(other.unions.n), np.full(other.unions.n, np.nan))
+    other.save(tmp_path / "q")
+    assert psg.Population.load(tmp_path / "q").mate_history.n == other.unions.n
+
+
 def test_avoid_relatives_forbids_close_kin():
     model = YearlyMating(avoid_relatives=1, separation=(0.1,))
     pop = _pop(model, n=200, generations=3, seed=2)
