@@ -276,7 +276,8 @@ def sensitivity(J: np.ndarray, layout, problem, x, residual_names) -> list[dict]
     """Per parameter: the Jacobian column's norm (residual units per unit of the transformed
     input), the approximate standard error of the transformed input from ``(J'J)^-1`` (Gauss-
     Newton, residuals in tolerance units), the corresponding interval in the input's units, the
-    targets it moves most (d statistic / d transformed input, in the statistic's units), and
+    value targets it moves most (d statistic / d transformed input, in the statistic's units;
+    trend terms count in the standard error but are not listed), and
     ``identified``: False when the targets do not pin it (SE above 1 on the transformed scale, or
     a column norm under 1% of the largest)."""
     x = np.asarray(x, dtype=float)
