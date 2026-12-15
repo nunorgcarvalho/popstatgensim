@@ -288,7 +288,8 @@ def sensitivity(J: np.ndarray, layout, problem, x, residual_names) -> list[dict]
     for p, pop in enumerate(problem.populations):
         pre = f"{pop.name}:" if len(problem.populations) > 1 else ""
         for e in problem.fitted_targets(p):
-            tol[pre + e.id] = e.tolerance
+            if e.kind == "value":          # trend slopes are noisy; rank the statistics moved
+                tol[pre + e.id] = e.tolerance
     rows = []
     top = max(norms.max(), 1e-300) if norms.size else 1.0
     for j, q in enumerate(layout.params):
