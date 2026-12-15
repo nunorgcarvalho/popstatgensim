@@ -568,7 +568,8 @@ class PopulationProfile(_FamilyProfile):
             "valid for; size-dependent outputs (distant relatives, inbreeding) may differ"]
         return size, notes
 
-    def _prepare(self, n_per_generation: int, seed: int | None, run: bool, slots: Mapping):
+    def _prepare(self, n_per_generation: int, seed: int | None, run: bool, slots: Mapping,
+                 skip=None):
         if (isinstance(n_per_generation, bool) or not isinstance(n_per_generation, int)
                 or n_per_generation < 2):
             raise ProfileError(f"n_per_generation must be an integer >= 2, got "
@@ -583,6 +584,13 @@ class PopulationProfile(_FamilyProfile):
             raise ProfileError(f"family {self.family_name!r} wrote a seed; the profile sets it")
         seed = fresh_seed() if seed is None else seed
         spec["seed"] = {"project": None, "replicate": None, "value": int(seed)}
+        skipped = []
+        if skip is not None:
+            from ..simulation.population import resolve_skip
+
+            skipped = sorted(resolve_skip(skip))
+            if skipped:
+                spec["skip"] = skipped
         if not run:
             spec["schedule"] = []
             spec["added_traits"] = [a for a in spec.get("added_traits") or ()
@@ -603,7 +611,8 @@ class PopulationProfile(_FamilyProfile):
             behavior={self.family_name: self._family_cls.behavior},
             provides=_json(self.provides),
             notes=tuple(notes + size_notes + self._slot_notes(slots)
-                        + ([] if run else ["built without running its generations"])))
+                        + ([] if run else ["built without running its generations"])
+                        + ([f"modules skipped: {', '.join(skipped)}"] if skipped else [])))
         return ps, record
 
     @property
@@ -652,19 +661,20 @@ class PopulationProfile(_FamilyProfile):
         return fam.replace(coalescent=co), notes
 
     def spec(self, n_per_generation: int, seed: int | None = None, *, run: bool = True,
-             **slots):
+             skip=None, **slots):
         """The complete population spec (`study.PopulationSpec`) of this profile at a size and
         seed (None: a fresh seed). ``slots`` fill the version's slots (others take their
-        defaults). ``run=False`` leaves out the generations."""
-        return self._prepare(n_per_generation, seed, run, slots)[0]
+        defaults). ``run=False`` leaves out the generations. ``skip`` names modules not to run
+        (`Population`, ``skip=``; ``"pedigree_only"`` for the pedigree alone)."""
+        return self._prepare(n_per_generation, seed, run, slots, skip)[0]
 
     def build(self, n_per_generation: int, seed: int | None = None, *, run: bool = True,
-              **slots):
+              skip=None, **slots):
         """The `Population` of this profile (see `spec`), with its build record
         (`profiles.build_record(pop)`; kept by ``pop.save()``)."""
         from ..simulation.population import Population
 
-        ps, record = self._prepare(n_per_generation, seed, run, slots)
+        ps, record = self._prepare(n_per_generation, seed, run, slots, skip)
         pop = Population.from_spec(ps)
         pop._initial[RECORD_KEY] = record.to_dict()
         return pop
@@ -911,13 +921,15 @@ class SimulationProfile(Profile):
                                 ("ascertainment", self.ascertainment_profile))}
 
     def population(self, n_cohort: int, seed: int | None = None, *, run: bool = True,
-                   population_seed: int | None = None, **slots):
+                   population_seed: int | None = None, skip=None, **slots):
         """The population for a cohort of about ``n_cohort`` (`population_size`). Its seed is
-        ``population_seed`` if given, else derived from ``seed`` (`derive_seeds`; None: fresh)."""
+        ``population_seed`` if given, else derived from ``seed`` (`derive_seeds`; None: fresh).
+        ``skip`` names modules not to run (``"pedigree_only"``: the pedigree alone; see
+        `Population`)."""
         notes = self._guard()
         seeds = self._seeds(seed, population_seed, None)
         n = self.population_size(n_cohort)
-        pop = self.population_profile.build(n, seeds["population"], run=run, **slots)
+        pop = self.population_profile.build(n, seeds["population"], run=run, skip=skip, **slots)
         rec = dict(pop._initial[RECORD_KEY])
         rec.update(profile=self.label, digest=self.digest, status=self.status,
                    parts=self._parts(), seeds=seeds,
@@ -939,17 +951,19 @@ class SimulationProfile(Profile):
                 else int(sampling_seed)}
 
     def cohort(self, n_cohort: int, seed: int | None = None, *, pop=None,
-               population_seed: int | None = None, sampling_seed: int | None = None, **slots):
+               population_seed: int | None = None, sampling_seed: int | None = None,
+               skip=None, **slots):
         """Build and run the population (unless ``pop`` is given) and draw the cohort: a
         `SampledCohort` whose build record (`profiles.build_record`) names this profile, both
         seeds and the compatibility report. One ``seed`` gives both seeds (`derive_seeds`);
-        either can be given explicitly instead."""
+        either can be given explicitly instead. ``skip`` names modules the population does not run
+        (``"pedigree_only"``; see `Population`)."""
         seeds = self._seeds(seed, population_seed, sampling_seed)
         if pop is None:
             pop = self.population(n_cohort, seeds["seed"], population_seed=seeds["population"],
-                                  **slots)
-        elif slots:
-            raise ProfileError("slots given together with pop=")
+                                  skip=skip, **slots)
+        elif slots or skip is not None:
+            raise ProfileError("slots or skip given together with pop=")
         notes = self._guard()
         import dataclasses as dc
 
