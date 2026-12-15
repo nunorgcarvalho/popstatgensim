@@ -8,6 +8,8 @@ Subcommands (each writes JSON into ``--out``):
 ``prototype``  fit one of the prototype's target sets (``sweden_parents_1985``,
                ``netherlands_parents_1985``, ...) with the default 12 inputs on a constant-size
                baseline, with stability terms;
+``joint``      fit several target sets jointly (``--sets``): shared inputs plus ridge-penalized
+               population offsets (``--penalty``);
 ``stability``  run a fitted record's model for ``--generations`` generations at ``--n`` and
                tabulate its target statistics (and birth-year spread, fertility level, sibling
                spacing) by generation;
@@ -139,6 +141,21 @@ def prototype(a):
     for r in rec.table():
         _say(f"{r['id']:24s} target {r['target']:8.4f} fitted {r.get('fitted', float('nan')):8.4f} "
              f"out-of-seed {r.get('out_of_seed') or float('nan'):8.4f}")
+
+
+def joint(a):
+    pops = []
+    for name in a.sets:
+        T = MF.target_set(name)
+        if a.trends:
+            T = T.with_trends(None)
+        pops.append(MF.FitPopulation(name, MF.PopulationSetup(n=a.n, generations=a.generations), T))
+    prob = MF.MatingFitProblem(MF.Parametrization.default(), MF.default_inputs(), pops,
+                               name="joint_" + "_".join(a.sets),
+                               settings=_settings(a, penalty=a.penalty))
+    rec = MF.fit_mating(prob, checkpoint=os.path.join(a.out, "joint_record.json"), log=_say)
+    for q in rec.doc["parameters"]:
+        _say(f"{q['name']:48s} x {q['x']:+.3f} {'' if q.get('value') is None else round(q['value'], 4)}")
 
 
 def stability(a):
@@ -332,7 +349,7 @@ def smoke(a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("what", choices=["recovery", "prototype", "stability", "timing", "spacing", "smoke"])
+    p.add_argument("what", choices=["recovery", "prototype", "joint", "stability", "timing", "spacing", "smoke"])
     p.add_argument("--out", default=".")
     p.add_argument("--n", type=int, default=20000)
     p.add_argument("--generations", type=int, default=8)
@@ -344,6 +361,8 @@ def main():
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--step_scale", type=float, default=1.0)
     p.add_argument("--set", default="sweden_parents_1985")
+    p.add_argument("--sets", nargs="+", default=["sweden_parents_1985", "netherlands_parents_1985"])
+    p.add_argument("--penalty", type=float, default=1.0)
     p.add_argument("--trends", nargs="*", default=["all"])
     p.add_argument("--start", default=None, help="a record to start (resume) from")
     p.add_argument("--record", default=None)
@@ -355,7 +374,7 @@ def main():
     os.makedirs(a.out, exist_ok=True)
     _say(f"{a.what}: node {MF.record.node_info()}")
     {"recovery": recovery, "prototype": prototype, "stability": stability, "timing": timing,
-     "spacing": spacing, "smoke": smoke}[a.what](a)
+     "spacing": spacing, "smoke": smoke, "joint": joint}[a.what](a)
 
 
 if __name__ == "__main__":
