@@ -1,0 +1,114 @@
+# Aggregate published statistics only (the prototype's targets.py, with its sources);
+# tolerances are the prototype's loss scales.
+schema: psgs.mating_targets/1
+name: sweden_parents_1985
+description: Sweden, parents of the 1985 birth cohort (women born about 1955-60); the prototype's SE_P (thesisMgr
+  notes/teaching/sims/explore/mating_model/targets.py)
+source: ''
+entries:
+- id: offspring_0
+  quantity: offspring_distribution(; sex=female)
+  component: '0'
+  value: 0.141
+  tolerance: 0.02
+  source: SCB 2011, Tables 3.3 and 4.1 (completed fertility of women born 1955-60)
+- id: offspring_1
+  quantity: offspring_distribution(; sex=female)
+  component: '1'
+  value: 0.139
+  tolerance: 0.02
+  source: SCB 2011, Tables 3.3 and 4.1 (completed fertility of women born 1955-60)
+- id: offspring_2
+  quantity: offspring_distribution(; sex=female)
+  component: '2'
+  value: 0.41
+  tolerance: 0.02
+  source: SCB 2011, Tables 3.3 and 4.1 (completed fertility of women born 1955-60)
+- id: offspring_3
+  quantity: offspring_distribution(; sex=female)
+  component: '3'
+  value: 0.226
+  tolerance: 0.02
+  source: SCB 2011, Tables 3.3 and 4.1 (completed fertility of women born 1955-60)
+- id: offspring_4plus
+  quantity: offspring_distribution(; sex=female)
+  component: 4+
+  value: 0.086
+  tolerance: 0.02
+  source: SCB 2011, Tables 3.3 and 4.1 (completed fertility of women born 1955-60)
+- id: age_first_birth
+  quantity: parent_age(; sex=female, which=first)
+  component: mean
+  value: 26.0
+  tolerance: 0.4
+  source: prototype's targets.py, SE_P (SCB 2011; sources in the prototype's report)
+- id: multi_mate_mothers
+  quantity: multi_mate_parents(; sex=female)
+  component: share
+  value: 0.126
+  tolerance: 0.015
+  source: Thomson et al. 2014 (mothers with offspring by two or more fathers)
+- id: separated_by_15
+  quantity: parental_separation(; within=15)
+  component: share
+  value: 0.3
+  tolerance: 0.02
+  source: 'Andersson 2002 (children born in a union whose parents separated by age 15: 30%)'
+- id: remated_within_5
+  quantity: remating(; within=5, max_age=45, sex=female)
+  component: share
+  value: 0.45
+  tolerance: 0.04
+  source: Andersson 2002 (re-partnering 51% within 6 years; 45% within 5 taken)
+- id: mate_age_gap
+  quantity: mate_age_gap(; weight=offspring)
+  component: mean
+  value: 2.0
+  tolerance: 0.3
+  source: prototype's value (sources in the prototype's report)
+- id: first_birth_interval
+  quantity: birth_interval(; sex=female, order=1)
+  component: mean
+  value: 3.3
+  tolerance: 0.3
+  source: prototype's value (sources in the prototype's report)
+- id: kin_full_siblings
+  quantity: kin_counts(; classes=[full_siblings, paternal_half_siblings, maternal_half_siblings, cousins_any, aunts_uncles_any])
+  component: full_siblings
+  value: 1.5
+  tolerance: 0.15000000000000002
+  use: check
+  source: register counts of living kin of the 1985 cohort at age 33 (Kolk et al. 2023 via de Bel et al. 2025);
+    living kin only, the simulation counts every relative ever born
+- id: kin_paternal_half_siblings
+  quantity: kin_counts(; classes=[full_siblings, paternal_half_siblings, maternal_half_siblings, cousins_any, aunts_uncles_any])
+  component: paternal_half_siblings
+  value: 0.4
+  tolerance: 0.1
+  use: check
+  source: register counts of living kin of the 1985 cohort at age 33 (Kolk et al. 2023 via de Bel et al. 2025);
+    living kin only, the simulation counts every relative ever born
+- id: kin_maternal_half_siblings
+  quantity: kin_counts(; classes=[full_siblings, paternal_half_siblings, maternal_half_siblings, cousins_any, aunts_uncles_any])
+  component: maternal_half_siblings
+  value: 0.3
+  tolerance: 0.1
+  use: check
+  source: register counts of living kin of the 1985 cohort at age 33 (Kolk et al. 2023 via de Bel et al. 2025);
+    living kin only, the simulation counts every relative ever born
+- id: kin_cousins_any
+  quantity: kin_counts(; classes=[full_siblings, paternal_half_siblings, maternal_half_siblings, cousins_any, aunts_uncles_any])
+  component: cousins_any
+  value: 8.1
+  tolerance: 0.81
+  use: check
+  source: register counts of living kin of the 1985 cohort at age 33 (Kolk et al. 2023 via de Bel et al. 2025);
+    living kin only, the simulation counts every relative ever born
+- id: kin_aunts_uncles_any
+  quantity: kin_counts(; classes=[full_siblings, paternal_half_siblings, maternal_half_siblings, cousins_any, aunts_uncles_any])
+  component: aunts_uncles_any
+  value: 3.7
+  tolerance: 0.37000000000000005
+  use: check
+  source: register counts of living kin of the 1985 cohort at age 33 (Kolk et al. 2023 via de Bel et al. 2025);
+    living kin only, the simulation counts every relative ever born

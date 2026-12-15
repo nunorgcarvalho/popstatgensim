@@ -1,0 +1,261 @@
+"""Checks of the mating-input fitting harness (`popstatgensim.profiles.mating_fit`).
+
+Subcommands (each writes JSON into ``--out``):
+
+``recovery``   simulate a population with known YearlyMating inputs, use its statistics as targets,
+               start the fit at the default inputs, and compare the fitted inputs with the truth
+               (and the statistics, for inputs the targets do not identify);
+``prototype``  fit one of the prototype's target sets (``sweden_parents_1985``,
+               ``netherlands_parents_1985``, ...) with the default 12 inputs on a constant-size
+               baseline, with stability terms;
+``stability``  run a fitted record's model for ``--generations`` generations at ``--n`` and
+               tabulate its target statistics (and birth-year spread, fertility level, sibling
+               spacing) by generation;
+``timing``     seconds per evaluation at a size and number of generations, by part;
+``smoke``      end-to-end evaluation at a small size of what the UK fit needs: a population
+               profile with the model swapped in, a target-size table, and a target measured
+               within a cohort recruited by an ascertainment profile.
+
+    OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit.py recovery --out OUT \
+        --n 20000 --generations 8 --workers 13
+
+``OPENBLAS_CORETYPE`` is set to Haswell here when not set, before numpy is imported, so results do
+not depend on the node's CPU (`profiles.mating_fit.record.node_info`).
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("OPENBLAS_CORETYPE", "Haswell")
+
+import argparse      # noqa: E402
+import json          # noqa: E402
+import time          # noqa: E402
+
+import numpy as np   # noqa: E402
+
+from popstatgensim.profiles import mating_fit as MF   # noqa: E402
+
+#: Inputs of the recovery test's truth (every default input moved).
+TRUTH = {
+    "propensity_first.peak": 0.20, "propensity_first.mode": 26.0, "propensity_again.level": 0.08,
+    "propensity_sd": 0.45, "separation.peak": 0.05, "separation.long_run": 0.008,
+    "fertility_by_pair_age.boost": 1.2, "fertility_by_parity.h1": 1.0,
+    "fertility_by_parity.h2": 0.30, "fertility_by_parity.h3": 0.20, "male_age_shift": 3.0,
+    "fecundity_sd": 0.30,
+}
+
+#: Statistics of the recovery test: (id, quantity, component, tolerance).
+RECOVERY_STATS = [
+    ("offspring_f0", "offspring_distribution(; sex=female)", "0", 0.02),
+    ("offspring_f1", "offspring_distribution(; sex=female)", "1", 0.02),
+    ("offspring_f2", "offspring_distribution(; sex=female)", "2", 0.02),
+    ("offspring_f3", "offspring_distribution(; sex=female)", "3", 0.02),
+    ("offspring_f4plus", "offspring_distribution(; sex=female)", "4+", 0.02),
+    ("offspring_m0", "offspring_distribution(; sex=male)", "0", 0.02),
+    ("offspring_m4plus", "offspring_distribution(; sex=male)", "4+", 0.02),
+    ("age_first_birth_f", "parent_age(; sex=female, which=first)", "mean", 0.4),
+    ("age_first_birth_f_sd", "parent_age(; sex=female, which=first)", "sd", 0.4),
+    ("age_first_birth_m", "parent_age(; sex=male, which=first)", "mean", 0.4),
+    ("mate_age_gap", "mate_age_gap(; weight=offspring)", "mean", 0.3),
+    ("mate_age_gap_sd", "mate_age_gap(; weight=offspring)", "sd", 0.3),
+    ("multi_mate_mothers", "multi_mate_parents(; sex=female)", "share", 0.015),
+    ("separated_by_15", "parental_separation(; within=15)", "share", 0.02),
+    ("separated_by_6", "parental_separation(; within=6)", "share", 0.02),
+    ("remated_within_5", "remating(; within=5, max_age=45, sex=female)", "share", 0.04),
+    ("first_birth_interval", "birth_interval(; sex=female, order=1)", "mean", 0.3),
+    ("full_sibling_gap", "sibling_gap(; kind=full)", "mean", 0.3),
+    ("full_siblings_per_child", "sibship()", "fs_per", 0.1),
+    ("half_sibling_share", "sibship()", "half_share", 0.02),
+]
+
+
+def _say(m):
+    print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+
+
+def _settings(a, **kw) -> MF.FitSettings:
+    return MF.FitSettings(seeds=tuple(a.seeds), max_nfev=a.max_nfev, workers=a.workers,
+                          final_seeds=tuple(a.final_seeds), final_n=a.final_n,
+                          step_scale=a.step_scale, **kw)
+
+
+def recovery(a):
+    P = MF.Parametrization.default()
+    S = MF.PopulationSetup(n=a.n, generations=a.generations)
+    T0 = MF.FitTargetSet([dict(id=i, quantity=q, component=c, tolerance=t, source="simulated truth")
+                          for i, q, c, t in RECOVERY_STATS])
+    truth_model = P.build(TRUTH)
+    vals = []
+    for s in a.truth_seeds:
+        pop = MF.simulate(S, truth_model, s)
+        vals.append(MF.measure(pop, T0, S, seed=s).value)
+        _say(f"truth seed {s} done")
+    tv = {k: float(np.mean([v[k] for v in vals])) for k in vals[0]}
+    T = MF.FitTargetSet([dict(e.to_dict(), value=tv[e.id]) for e in T0], name="recovery_truth")
+    inputs = MF.default_inputs()
+    prob = MF.MatingFitProblem(P, inputs, [MF.FitPopulation("truth", S, T)], name="recovery",
+                               settings=_settings(a))
+    rec = MF.fit_mating(prob, checkpoint=os.path.join(a.out, "recovery_record.json"), log=_say)
+    rows = []
+    sens = {r["parameter"]: r for r in rec.doc["sensitivity"]}
+    for q in rec.doc["parameters"]:
+        s = sens[q["name"]]
+        rows.append({"input": q["name"], "truth": TRUTH[q["name"]], "start": q["start"],
+                     "fitted": q["value"], "interval": s.get("interval"),
+                     "identified": s["identified"], "se_x": s["se_x"]})
+    out = {"inputs": rows, "targets": rec.table(), "cost": rec.doc["cost"], "runs": rec.doc["runs"],
+           "truth_seeds": list(a.truth_seeds)}
+    with open(os.path.join(a.out, "recovery.json"), "w") as f:
+        json.dump(out, f, indent=1)
+    for r in rows:
+        _say(f"{r['input']:32s} truth {r['truth']:8.4f} start {r['start']:8.4f} fitted "
+             f"{r['fitted']:8.4f} {'' if r['identified'] else '(not identified)'}")
+
+
+def prototype(a):
+    T = MF.target_set(a.set)
+    if a.trends:
+        T = T.with_trends([e.id for e in T if e.use == "fit" and e.id in a.trends] if a.trends != ["all"] else None)
+    S = MF.PopulationSetup(n=a.n, generations=a.generations)
+    inputs = MF.default_inputs()
+    start = None
+    if a.start:
+        start = MF.MatingFitRecord.read(a.start)
+    prob = MF.MatingFitProblem(MF.Parametrization.default(), inputs,
+                               [MF.FitPopulation(a.set, S, T)], name=f"prototype_{a.set}",
+                               settings=_settings(a))
+    rec = MF.fit_mating(prob, start=start, checkpoint=os.path.join(a.out, f"{a.set}_record.json"),
+                        log=_say)
+    for r in rec.table():
+        _say(f"{r['id']:24s} target {r['target']:8.4f} fitted {r.get('fitted', float('nan')):8.4f} "
+             f"out-of-seed {r.get('out_of_seed') or float('nan'):8.4f}")
+
+
+def stability(a):
+    rec = MF.MatingFitRecord.read(a.record)
+    prob = rec.problem()
+    T = prob.populations[0].targets
+    extra = [dict(id="sibling_gap_full", quantity="sibling_gap(; kind=full)", component="mean",
+                  tolerance=1.0, use="check"),
+             dict(id="birth_interval_f", quantity="birth_interval(; sex=female, order=1)",
+                  component="mean", tolerance=1.0, use="check"),
+             dict(id="fs_per", quantity="sibship()", component="fs_per", tolerance=1.0, use="check"),
+             dict(id="half_share", quantity="sibship()", component="half_share", tolerance=1.0, use="check")]
+    have = set(T.ids())
+    T = MF.FitTargetSet([e for e in T if e.kind == "value"] + [x for x in extra if x["id"] not in have])
+    S = prob.populations[0].setup.scaled(a.n, a.generations)
+    model = rec.model()
+    out = []
+    for s in a.final_seeds:
+        t0 = time.perf_counter()
+        pop = MF.simulate(S, model, s)
+        r = MF.measure(pop, T, S, seed=s, fast=True, all_generations=True)
+        table = {}
+        for key, tab in r.tables.items():
+            for g, c, v, _ in tab["rows"]:
+                table.setdefault(f"{key} [{c}]", {})[g] = v
+        ind = pop.individuals
+        by = np.asarray(ind.attrs["birth_year"], dtype=float)
+        gen = np.asarray(ind.generation)
+        log = {g: pop.log[g]["mating"]["yearly"]["fertility_level"] for g in range(1, a.generations + 1)}
+        out.append({"seed": s, "statistics": table,
+                    "birth_year_sd": {int(g): float(by[gen == g].std()) for g in range(a.generations + 1)},
+                    "fertility_level": log, "seconds": time.perf_counter() - t0})
+        _say(f"seed {s}: {time.perf_counter() - t0:.0f} s")
+    with open(os.path.join(a.out, "stability.json"), "w") as f:
+        json.dump({"record": a.record, "n": a.n, "generations": a.generations, "runs": out}, f,
+                  indent=1, default=float)
+
+
+def timing(a):
+    P = MF.Parametrization.default()
+    S = MF.PopulationSetup(n=a.n, generations=a.generations)
+    T = MF.target_set("sweden_parents_1985").with_trends(None)
+    m = P.build()
+    MF.simulate(MF.PopulationSetup(n=500, generations=1), m, 1)      # compile
+    rows = []
+    for s in a.seeds:
+        t0 = time.perf_counter()
+        pop = MF.simulate(S, m, s)
+        t1 = time.perf_counter()
+        from popstatgensim import quantities as Q
+
+        ctx = Q.QuantityContext(pop, None)
+        parts = {}
+        for e in T:
+            if e.kind != "value":
+                continue
+            t = time.perf_counter()
+            gens = e.resolved_generations(a.generations, 3)
+            Q.evaluate(pop, None, [{"quantity": e.quantity, "on": {"generation": list(gens)}}], context=ctx)
+            parts[e.quantity] = parts.get(e.quantity, 0.0) + time.perf_counter() - t
+        t2 = time.perf_counter()
+        MF.measure(pop, T, S, seed=s)
+        t3 = time.perf_counter()
+        gens = {g: pop.log[g]["mating"]["yearly"]["time_matching"] + pop.log[g]["mating"]["yearly"]["time_reproduction"]
+                for g in range(1, a.generations + 1)}
+        rows.append({"seed": s, "simulate": t1 - t0, "measure_fresh_context": t3 - t2,
+                     "by_quantity_first_use": parts, "mating_by_generation": gens})
+        _say(json.dumps(rows[-1], default=float))
+    with open(os.path.join(a.out, f"timing_{a.n}_{a.generations}.json"), "w") as f:
+        json.dump({"n": a.n, "generations": a.generations, "rows": rows,
+                   "node": MF.record.node_info()}, f, indent=1, default=float)
+
+
+def smoke(a):
+    """A UK-profile population with the default model, a size table and a cohort target."""
+    P = MF.Parametrization.default()
+    S = MF.PopulationSetup(n=a.n, generations=a.generations, profile="uk_1900_1970",
+                           target_sizes={str(g): int(a.n * (1 + 0.1 * g)) for g in range(1, a.generations + 1)},
+                           spec_changes={"birth_years": None},
+                           cohorts={"biobank": {"ascertainment": "ukb_like", "seed_offset": 1}})
+    # founders born so that the next-to-last generation is centered in the biobank's birth window
+    # (1937-1970), with a spread wide enough to cover it
+    model = P.build({"founder_birth_year.mean": 1953.0 - 29.0 * (a.generations - 1),
+                     "founder_birth_year.sd": 10.0})
+    T = MF.FitTargetSet([
+        dict(id="siblings_in_cohort", quantity="kin_counts(; classes=[full_siblings], among=cohort)",
+             component="full_siblings", value=0.02, tolerance=0.01, cohort="biobank"),
+        dict(id="childless", quantity="offspring_distribution(; sex=female)", component="0",
+             value=0.15, tolerance=0.02)])
+    t0 = time.perf_counter()
+    pop = MF.simulate(S, model, 1)
+    gen = np.asarray(pop.individuals.generation)
+    by = np.asarray(pop.individuals.attrs["birth_year"], dtype=float)
+    sizes = {int(g): int((gen == g).sum()) for g in range(a.generations + 1)}
+    _say("birth years by generation (mean, sd): "
+         + ", ".join(f"{g}: {by[gen == g].mean():.0f} ({by[gen == g].std():.1f})" for g in sizes))
+    r = MF.measure(pop, T, S, seed=1)
+    _say(f"smoke: sizes {sizes}; statistics {r.value}; {time.perf_counter() - t0:.0f} s")
+    with open(os.path.join(a.out, "smoke.json"), "w") as f:
+        json.dump({"sizes": sizes, "targets": S.target_sizes, "values": r.value}, f, indent=1)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    p.add_argument("what", choices=["recovery", "prototype", "stability", "timing", "smoke"])
+    p.add_argument("--out", default=".")
+    p.add_argument("--n", type=int, default=20000)
+    p.add_argument("--generations", type=int, default=8)
+    p.add_argument("--seeds", type=int, nargs="+", default=[11])
+    p.add_argument("--truth_seeds", type=int, nargs="+", default=[901, 902])
+    p.add_argument("--final_seeds", type=int, nargs="+", default=[101, 102, 103])
+    p.add_argument("--final_n", type=int, default=None)
+    p.add_argument("--max_nfev", type=int, default=60)
+    p.add_argument("--workers", type=int, default=1)
+    p.add_argument("--step_scale", type=float, default=1.0)
+    p.add_argument("--set", default="sweden_parents_1985")
+    p.add_argument("--trends", nargs="*", default=["all"])
+    p.add_argument("--start", default=None, help="a record to start (resume) from")
+    p.add_argument("--record", default=None)
+    a = p.parse_args()
+    os.makedirs(a.out, exist_ok=True)
+    _say(f"{a.what}: node {MF.record.node_info()}")
+    {"recovery": recovery, "prototype": prototype, "stability": stability, "timing": timing,
+     "smoke": smoke}[a.what](a)
+
+
+if __name__ == "__main__":
+    main()
