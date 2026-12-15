@@ -30,7 +30,8 @@ import popstatgensim as psg  # noqa: E402
 from popstatgensim.mating.yearly import Affinity, Candidates, YearlyMating  # noqa: E402
 
 
-def model(age_width: float, loc_width: float, penalty: float, k: int) -> YearlyMating:
+def model(age_width: float, loc_width: float, penalty: float, k: int,
+          birth_years: str = "stationary", founder_sd: float = 6.0) -> YearlyMating:
     t = DEFAULT
     tb = demog_tables(t)
     aff = Affinity.kernel("age", age_width, male_offset=t["male_shift"])
@@ -43,7 +44,8 @@ def model(age_width: float, loc_width: float, penalty: float, k: int) -> YearlyM
                         fertility_by_age=tuple(tb["fa"]), fertility_by_pair_age=tuple(tb["fd"]),
                         fertility_by_parity=tuple(tb["fn"]), birth_gap=1, fecundity_sd=t["phi_sd"],
                         affinity=aff, relatedness_penalty=penalty, size="target", scale="year",
-                        candidates=Candidates(k=k), founder_birth_year=(1900.0, 6.0))
+                        candidates=Candidates(k=k), founder_birth_year=(1900.0, founder_sd),
+                        birth_years=birth_years)
 
 
 def sibs(mother, father):
@@ -56,6 +58,45 @@ def sibs(mother, father):
     mhs = (cm * (cm - 1) // 2).sum() - fs
     phs = (cf * (cf - 1) // 2).sum() - fs
     return 2 * fs / n, 2 * (mhs + phs) / n
+
+
+def relative_gaps(pop, g: int) -> dict:
+    """Recorded birth-year gaps between relatives whose younger member is in generation ``g``
+    (aggregates only). Directed relations (older generation first): mean and SD of the younger
+    member's year minus the older's. Symmetric ones (siblings, cousins, both in ``g``): mean
+    absolute gap and SD of the signed gap in random order (its root mean square). Also the share
+    of mother-offspring and father-offspring gaps below 14 years."""
+    from popstatgensim.population import relatives as R
+
+    ind = pop.individuals
+    by = np.asarray(ind.attrs["birth_year"], dtype=np.float64)
+    gen = np.asarray(ind.generation)
+    ped = pop.pedigree
+    lo = max(g - 2, 0)
+    who = np.flatnonzero((gen >= lo) & (gen <= g))
+    out = {}
+    for name, fn, directed in (("mother_offspring", R.mother_offspring, True),
+                               ("father_offspring", R.father_offspring, True),
+                               ("full_siblings", R.full_siblings, False),
+                               ("half_siblings", R.half_siblings, False),
+                               ("avuncular", R.avuncular, True),
+                               ("grandparent_grandchild", R.grandparent_grandchild, True),
+                               ("first_cousins", R.first_cousins, False)):
+        pr = fn(ped, who)
+        if directed:
+            pr = pr[gen[pr[:, 1]] == g]
+            d = by[pr[:, 1]] - by[pr[:, 0]]
+            row = {"n": int(d.size), "mean": float(d.mean()) if d.size else None,
+                   "sd": float(d.std()) if d.size else None}
+            if name in ("mother_offspring", "father_offspring") and d.size:
+                row["below_14"] = float((d < 14).mean())
+        else:
+            pr = pr[(gen[pr[:, 0]] == g) & (gen[pr[:, 1]] == g)]
+            d = by[pr[:, 1]] - by[pr[:, 0]]
+            row = {"n": int(d.size), "mean_abs": float(np.abs(d).mean()) if d.size else None,
+                   "sd": float(np.sqrt((d ** 2).mean())) if d.size else None}
+        out[name] = row
+    return out
 
 
 def peak_gb() -> float:
@@ -76,6 +117,11 @@ def main():
     p.add_argument("--seed", type=int, default=1)
     p.add_argument("--out", default=".")
     p.add_argument("--tag", default="")
+    p.add_argument("--birth_years", default="stationary", choices=("stationary", "exact"))
+    p.add_argument("--founder_sd", type=float, default=6.0,
+                   help="SD of the founders' birth years (the spread a stationary run keeps)")
+    p.add_argument("--gaps_every", type=int, default=1,
+                   help="relative gap statistics every this many generations (from generation 2)")
     a = p.parse_args()
     G = a.grid
     D = G * G
@@ -85,7 +131,7 @@ def main():
 
     L = grid_levels(G, G)
     founders = psg.founders.Structured.grid(G, G, n=per, fst_by_level=(0.01 / max(L, 1),) * L)
-    m = model(a.age_width, a.loc_width, a.penalty, a.k)
+    m = model(a.age_width, a.loc_width, a.penalty, a.k, a.birth_years, a.founder_sd)
     t0 = time.perf_counter()
     pop = psg.Population(genome=psg.GenomeMap.uniform(a.sites, n_chrom=2, morgans=2.0),
                          founders=founders, structure=S, mating=m, seed=a.seed,
@@ -121,6 +167,12 @@ def main():
                    time_matching=y["time_matching"], time_reproduction=y["time_reproduction"],
                    time_mating_step=pop.log[g]["timing"]["mating"], time_generation=dt,
                    peak_gb=peak_gb())
+        if g >= 2 and (g - 2) % a.gaps_every == 0 or g == a.generations:
+            t = time.perf_counter()
+            row["gaps"] = relative_gaps(pop, g)
+            row["time_gaps"] = time.perf_counter() - t
+        if "birth_years" in pop.log[g]["mating"]:
+            row["stationary"] = pop.log[g]["mating"]["birth_years"]
         rows.append(row)
         print(json.dumps(row), flush=True)
     out = dict(args=vars(a), rows=rows, total_seconds=time.perf_counter() - t0, peak_gb=peak_gb())

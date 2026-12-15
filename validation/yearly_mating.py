@@ -280,12 +280,14 @@ def founders(n, rng, birth_sd=6.0):
     return sex, birth
 
 
-def run_psgs_demog(seed, n, cand):
+def run_psgs_demog(seed, n, cand, **kw):
     rng = np.random.default_rng(seed)
     sex, birth = founders(n, rng)
-    model = psgs_demog_model(birth.astype(float), sex, cand=cand)
+    model = psgs_demog_model(birth.astype(float), sex, cand=cand, **kw)
     by = birth.astype(float)
-    out = model.simulate(sex, by, rng, read=lambda name: by)   # z: birth year, as the prototype
+    # z: the prototype's (male-shifted) birth year, written as age (minus the birth year) since
+    # Affinity subtracts male_offset from the males' values: a male shift years older matches
+    out = model.simulate(sex, by, rng, read=lambda name: -by)
     sep = out.pair_separated
     sl = np.stack([out.pair_female[sep], out.pair_male[sep], out.pair_ended[sep]])
     fl = np.stack([out.pair_female, out.pair_male, out.pair_formed])
