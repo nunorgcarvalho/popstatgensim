@@ -10,6 +10,7 @@
 # usage: PIN=<pinned popstatgensim worktree> sbatch -J name pipeline.sbatch <seed> <simulate.py args...>
 set -euo pipefail
 source ~/alkes_nuno/.venv_py13/bin/activate
+export OPENBLAS_CORETYPE=Haswell   # same OpenBLAS kernels on every node type: reproducible pedigrees
 module load java/jdk-23.0.1 2>/dev/null || true
 export OMP_NUM_THREADS=2 PYTHONPATH=${PIN:?}/src
 S=$PIN/validation/deep_time

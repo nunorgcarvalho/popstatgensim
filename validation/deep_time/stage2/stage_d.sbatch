@@ -10,6 +10,7 @@
 # usage: PIN=<pinned popstatgensim worktree> sbatch -J name stage_d.sbatch <stage_d.py args...>
 set -euo pipefail
 source ~/alkes_nuno/.venv_py13/bin/activate
+export OPENBLAS_CORETYPE=Haswell   # same OpenBLAS kernels on every node type: reproducible pedigrees
 export OMP_NUM_THREADS=2 PYTHONPATH=${PIN:?}/src
 /usr/bin/time -v python $PIN/validation/deep_time/stage2/stage_d.py \
   --out /n/scratch/users/n/nur479/deep_time_stage2/D "$@"
