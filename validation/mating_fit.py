@@ -103,11 +103,22 @@ def recovery(a):
         vals.append(MF.measure(pop, T0, S, seed=s).value)
         _say(f"truth seed {s} done")
     tv = {k: float(np.mean([v[k] for v in vals])) for k in vals[0]}
-    T = MF.FitTargetSet([dict(e.to_dict(), value=tv[e.id]) for e in T0], name="recovery_truth")
+    tol = {e.id: e.tolerance for e in T0}
+    if a.noise_tolerance:
+        # tolerances = each residual's simulation noise (fit seeds plus truth seeds), from an
+        # `uncertainty` run, so the fit is judged on the noise scale rather than a loose one
+        with open(a.noise_tolerance) as f:
+            sd = {s["id"]: s["noise_sd_at_n"] for s in json.load(f)["statistics"]}
+        k = np.sqrt(1.0 / len(a.seeds) + 1.0 / len(a.truth_seeds))
+        tol = {i: float(sd[i] * k) for i in tol}
+    T = MF.FitTargetSet([dict(e.to_dict(), value=tv[e.id], tolerance=tol[e.id]) for e in T0],
+                        name="recovery_truth")
     inputs = MF.default_inputs()
     prob = MF.MatingFitProblem(P, inputs, [MF.FitPopulation("truth", S, T)], name="recovery",
                                settings=_settings(a))
-    rec = MF.fit_mating(prob, checkpoint=os.path.join(a.out, "recovery_record.json"), log=_say)
+    start = MF.MatingFitRecord.read(a.start) if a.start else None
+    rec = MF.fit_mating(prob, start=start, checkpoint=os.path.join(a.out, "recovery_record.json"),
+                        log=_say)
     rows = []
     sens = {r["parameter"]: r for r in rec.doc["sensitivity"]}
     for q in rec.doc["parameters"]:
@@ -453,6 +464,8 @@ def main():
                    help="uncertainty: seeds that measure the statistics' simulation noise")
     p.add_argument("--target_seeds", type=int, default=2,
                    help="uncertainty: simulated seeds averaged in the targets (0 for data)")
+    p.add_argument("--noise_tolerance", default=None,
+                   help="recovery: tolerances = the statistics' noise from this uncertainty.json")
     p.add_argument("--truth", default="recovery", help="uncertainty: 'recovery' or 'none'")
     a = p.parse_args()
     os.makedirs(a.out, exist_ok=True)
