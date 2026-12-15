@@ -106,16 +106,20 @@ def recovery(a):
     sens = {r["parameter"]: r for r in rec.doc["sensitivity"]}
     for q in rec.doc["parameters"]:
         s = sens[q["name"]]
+        inp = next(i for i in inputs if i.name == q["name"])
+        z = (q["x"] - inp.x(TRUTH[q["name"]])) / s["se_x"] if s["se_x"] > 0 else float("inf")
         rows.append({"input": q["name"], "truth": TRUTH[q["name"]], "start": q["start"],
-                     "fitted": q["value"], "interval": s.get("interval"),
-                     "identified": s["identified"], "se_x": s["se_x"]})
+                     "fitted": q["value"], "interval": s.get("interval"), "se_x": s["se_x"],
+                     "z_vs_truth": z, "recovered": bool(abs(z) <= 1.96),
+                     "identified": s["identified"]})
     out = {"inputs": rows, "targets": rec.table(), "cost": rec.doc["cost"], "runs": rec.doc["runs"],
            "truth_seeds": list(a.truth_seeds)}
     with open(os.path.join(a.out, "recovery.json"), "w") as f:
         json.dump(out, f, indent=1)
     for r in rows:
         _say(f"{r['input']:32s} truth {r['truth']:8.4f} start {r['start']:8.4f} fitted "
-             f"{r['fitted']:8.4f} {'' if r['identified'] else '(not identified)'}")
+             f"{r['fitted']:8.4f} z {r['z_vs_truth']:+.2f} "
+             f"{'' if r['recovered'] else 'NOT RECOVERED '}{'' if r['identified'] else '(not identified)'}")
 
 
 def prototype(a):

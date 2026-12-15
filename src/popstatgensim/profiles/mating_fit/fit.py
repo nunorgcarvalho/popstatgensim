@@ -18,7 +18,12 @@ sensitivity table (`sensitivity`); and the model is re-evaluated at fresh seeds 
 (`FitSettings.final_*`), which gives out-of-seed values, their spread over seeds and the
 quantities' own standard errors. The result is a `MatingFitRecord`.
 
-**Node types.** All evaluations of one call run on the node it runs on (the worker processes are
+**Node types.** The harness's evaluations are meant to run with ``OPENBLAS_CORETYPE=Haswell``
+(set before numpy is imported: the validation driver and its Slurm jobs do; `fit_mating` says so
+when the kernels in use are others), because OpenBLAS's per-CPU kernels change the last bits of
+BLAS results and so the forward birth-year model's years (`record.node_info`). This is the
+harness's own setting, not a psgs-wide default: genotype-heavy work keeps the fast kernels.
+All evaluations of one call run on the node it runs on (the worker processes are
 forked from it). The record names the node's CPU model per run (``runs``); resuming on another
 node starts a new run whose evaluations are again all on one node, and only the start point
 carries over. So no residual or Jacobian ever mixes node types.
@@ -338,6 +343,12 @@ def fit_mating(problem: MatingFitProblem, *, start: "MatingFitRecord | Mapping |
     layout = ev.layout
     lo, hi = layout.bounds()
     x0 = layout.x0()
+    blas = node_info()["blas"] or []
+    if any(b.get("library") == "openblas" and b.get("architecture") != "Haswell" for b in blas):
+        say("note: OpenBLAS runs its " + ", ".join(str(b.get("architecture")) for b in blas)
+            + " kernels; set OPENBLAS_CORETYPE=Haswell before numpy is imported (as "
+            "validation/mating_fit.py and its Slurm jobs do) for results that do not depend on "
+            "the node's CPU")
     say(f"fit {problem.name or ''}: {len(layout)} parameters, "
         f"{sum(len(problem.fitted_targets(p)) for p in range(len(problem.populations)))} "
         f"targets, {len(problem.populations)} population(s), seeds {list(problem.settings.seeds)}, "
