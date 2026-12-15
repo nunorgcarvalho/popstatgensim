@@ -379,35 +379,55 @@ def _hb_graph(ptr_f, nbr_f, w_f, ptr_m, nbr_m, w_m, sweeps, seed):
 
 @njit(cache=True)
 def _scale_cand(Zf, BZm, qf, qm, cand, lq, nm):
-    """Estimate of the mean of exp(pair term) over the female-male pairs, from the females'
-    candidates (pair term: ``z_i'B z_j - quad_i - quad_j``)."""
+    """Log of an estimate of the mean of exp(pair term) over the female-male pairs, from the
+    females' candidates (pair term: ``z_i'B z_j - quad_i - quad_j``); computed with the largest
+    term factored out, so far-apart pools do not underflow."""
     n, K = cand.shape
-    tot = 0.0
+    gmax = -np.inf
     for i in range(n):
-        s = 0.0
         for c in range(K):
             j = cand[i, c]
             if j < 0:
                 continue
-            g = -qf[i] - qm[j]
+            g = -qf[i] - qm[j] - lq[i, c]
             for d in range(Zf.shape[1]):
                 g += Zf[i, d] * BZm[j, d]
-            s += np.exp(g - lq[i, c])
-        tot += s / nm
-    return tot / n
+            if g > gmax:
+                gmax = g
+    if gmax == -np.inf:
+        return 0.0
+    tot = 0.0
+    for i in range(n):
+        for c in range(K):
+            j = cand[i, c]
+            if j < 0:
+                continue
+            g = -qf[i] - qm[j] - lq[i, c]
+            for d in range(Zf.shape[1]):
+                g += Zf[i, d] * BZm[j, d]
+            tot += np.exp(g - gmax)
+    return gmax + np.log(tot / (n * nm))
 
 
 @njit(cache=True)
 def _scale_pairs(Zf, BZm, qf, qm, a, b):
-    """Mean of exp(pair term) over the listed pairs (a[k], b[k])."""
-    tot = 0.0
-    for k in range(a.shape[0]):
+    """Log of the mean of exp(pair term) over the listed pairs (a[k], b[k]), with the largest
+    term factored out."""
+    m = a.shape[0]
+    g = np.empty(m)
+    gmax = -np.inf
+    for k in range(m):
         i, j = a[k], b[k]
-        g = -qf[i] - qm[j]
+        v = -qf[i] - qm[j]
         for d in range(Zf.shape[1]):
-            g += Zf[i, d] * BZm[j, d]
-        tot += np.exp(g)
-    return tot / a.shape[0]
+            v += Zf[i, d] * BZm[j, d]
+        g[k] = v
+        if v > gmax:
+            gmax = v
+    tot = 0.0
+    for k in range(m):
+        tot += np.exp(g[k] - gmax)
+    return gmax + np.log(tot / m)
 
 
 @njit(cache=True)

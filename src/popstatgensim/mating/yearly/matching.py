@@ -29,7 +29,8 @@ import numpy as np
 from ...core.spec import Spec
 from . import _kernels as K
 
-__all__ = ["Candidates", "MateChooser", "PairWeights", "sample_matching", "pair_term_scale"]
+__all__ = ["Candidates", "MateChooser", "PairWeights", "sample_matching", "pair_term_scale",
+           "log_pair_term_scale"]
 
 _EMPTY_IDS = np.full((1, 1), K._PAD, np.int64)
 _EMPTY_U = np.zeros((1, 1))
@@ -55,7 +56,7 @@ class Candidates(Spec):
         Share of candidates drawn uniformly over the whole pool (default 0.1), which keeps the
         estimate unbiased for mates outside the neighboring cells.
     exact_below : int
-        Pools with at most this many individuals of each sex use the exact sampler (default 1000).
+        Pools with at most this many individuals of each sex use the exact sampler (default 200).
     max_grid_dims : int
         At most this many variables in the automatic grid (default 3).
     """
@@ -64,7 +65,7 @@ class Candidates(Spec):
     grid: dict[str, float] | None = None
     cell_scale: float = 3.0
     uniform_share: float = 0.1
-    exact_below: int = 1000
+    exact_below: int = 200
     max_grid_dims: int = 3
 
     def validate(self):
@@ -121,11 +122,19 @@ def pair_term_scale(Zf, BZm, qf, qm, rng, *, cand_f=None, lq_f=None, n_pairs: in
     """Mean of ``exp(z_i'B z_j - quad_i - quad_j)`` over the female-male pairs of a pool.
 
     From the females' candidates when given (importance weighted), else exactly over all pairs
-    when there are at most ``4 n_pairs`` of them, else over ``n_pairs`` random pairs.
+    when there are at most ``4 n_pairs`` of them, else over ``n_pairs`` random pairs. See
+    `log_pair_term_scale` for its logarithm (which does not underflow).
     """
+    return float(np.exp(log_pair_term_scale(Zf, BZm, qf, qm, rng, cand_f=cand_f, lq_f=lq_f,
+                                            n_pairs=n_pairs)))
+
+
+def log_pair_term_scale(Zf, BZm, qf, qm, rng, *, cand_f=None, lq_f=None,
+                        n_pairs: int = 20000) -> float:
+    """Logarithm of `pair_term_scale`, computed with the largest term factored out."""
     nf, nm = Zf.shape[0], BZm.shape[0]
     if nf == 0 or nm == 0 or Zf.shape[1] == 0:
-        return 1.0
+        return 0.0
     if cand_f is not None:
         return float(K._scale_cand(Zf, BZm, qf, qm, cand_f, lq_f, nm))
     if nf * nm <= 4 * n_pairs:
@@ -210,8 +219,8 @@ def sample_matching(af, am, Zf=None, Zm=None, B=None, qf=None, qm=None, *, rng,
     seed = int(rng.integers(2 ** 31 - 1))
     exact = max(nf, nm) <= cand.exact_below
     if exact:
-        c = pair_term_scale(Zf, BZm, qf, qm, rng) if scale else 1.0
-        sh = 0.5 * np.log(c)
+        lc = log_pair_term_scale(Zf, BZm, qf, qm, rng) if scale else 0.0
+        c, sh = float(np.exp(lc)), 0.5 * lc
         mf = K._hb_exact(af - qf - sh, am - qm - sh, Zf, BZm, use_rel, rows_f, rows_m, ids, u,
                          lam_f, lam_m, thr, n_norm, int(sweeps), seed)
         info.update(sampler="exact", scale=float(c))
@@ -221,8 +230,8 @@ def sample_matching(af, am, Zf=None, Zm=None, B=None, qf=None, qm=None, *, rng,
     eps = cand.uniform_share if cols.size else 1.0
     cand_f, lq_f, pool_f = K._grid_candidates(cf, cm, ncell, cand.k, eps, seed)
     cand_m, lq_m, pool_m = K._grid_candidates(cm, cf, ncell, cand.k, eps, seed + 1)
-    c = pair_term_scale(Zf, BZm, qf, qm, rng, cand_f=cand_f, lq_f=lq_f) if scale else 1.0
-    sh = 0.5 * np.log(c) if c > 0 else 0.0
+    lc = log_pair_term_scale(Zf, BZm, qf, qm, rng, cand_f=cand_f, lq_f=lq_f) if scale else 0.0
+    c, sh = float(np.exp(lc)), 0.5 * lc
     a_f, a_m = af - qf - sh, am - qm - sh
     # the candidate graph: an edge wherever either side proposed the other, weighted by
     # w / (n pi) with pi the probability that the edge is in the graph
