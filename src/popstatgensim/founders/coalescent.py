@@ -423,6 +423,10 @@ class Coalescent(FounderSpec, kind="coalescent"):
             if self.runin is None:
                 raise ValueError(f"history {self.model} is written in time before today: give "
                                  "runin (the run-in's length in generations)")
+            if h.handoff == "curve" and self.handoff_size is not None:
+                raise ValueError(f"history {self.model} gives the size at the hand-off itself "
+                                 "(one curve for both time scales, D-0169): leave handoff_size "
+                                 "unset")
             if not self.runin < h.max_runin:
                 raise ValueError(f"history {self.model} holds the hand-off size only up to "
                                  f"{h.max_runin:g} generations before today; a run-in of "
@@ -485,6 +489,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
             dem[name].initial_size = float(s)
         for name, r in (edits.get("growth_rates") or {}).items():
             dem[name].growth_rate = float(r)
+        if _hist.is_named(self.model) and _hist.history(self.model).handoff == "curve":
+            return dem      # the curve's own size at the hand-off (D-0169)
         for name, n in self.samples.items():
             dem[name].initial_size = float(n if self.handoff_size is None else self.handoff_size)
             dem[name].growth_rate = 0.0

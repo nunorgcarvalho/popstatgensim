@@ -27,7 +27,8 @@ import dataclasses
 import math
 from typing import Any
 
-__all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "shift_graph",
+__all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "curve_graph", "shift_graph",
+           "runin_census", "runin_target_sizes", "handoff_founders",
            "dtwf_window", "STEEP_RATE", "DTWF_STEP"]
 
 #: A size change is steep when its log-ratio is at least this times its age above the hand-off:
@@ -55,6 +56,28 @@ class History:
     max_runin: float
     description: str
     source: str
+    #: ``"placeholder"``: the epoch just above the hand-off is a stand-in that `Coalescent`
+    #: overwrites with the hand-off size (D-0142, version 1). ``"curve"``: one effective-size
+    #: curve over the whole time axis, read by both time scales (D-0169): `Coalescent` keeps it
+    #: as written above the hand-off, and the run-in follows it below
+    #: (`population.SizeTrajectory.from_history`), so the hand-off is continuous by construction.
+    handoff: str = "placeholder"
+
+    def size_at(self, t: float) -> float:
+        """Effective size of the sampled deme ``t`` generations before today."""
+        import demes
+
+        g = self.__dict__.get("_resolved")
+        if g is None:
+            g = demes.Builder.fromdict(dict(self.graph)).resolve()
+            object.__setattr__(self, "_resolved", g)
+        t = float(t)
+        if t < 0:
+            raise ValueError(f"t must be >= 0, got {t}")
+        for ep in g[self.deme].epochs:
+            if ep.end_time <= t <= ep.start_time:
+                return _size_at(ep, t)
+        raise ValueError(f"time {t} is outside deme {self.deme}")
 
     def notes(self, runin: float | None) -> list[str]:
         """Notes for a build record: the status, and a run-in that differs from the fit's."""
@@ -96,6 +119,77 @@ HISTORIES: dict[str, History] = {
                     "trajectory for the short time scale (D-0152)",
         source="validation/deep_time/stage1b_fit.md (section 6); D-0152"),
 }
+
+
+def curve_graph(knots, deme: str = "UK") -> dict:
+    """A one-deme demes graph in time before today whose size is log-linear (exponential)
+    between ``knots``, ``[(t, Ne), ...]`` with ``t`` increasing from 0 (today); the last knot
+    must be Tennessen et al.'s European size at 204.6 generations (9,279), above which their
+    sizes hold. The family of ``uk_fitted@2`` (D-0169)."""
+    ks = [(float(t), float(n)) for t, n in knots]
+    if ks[0][0] != 0.0:
+        raise ValueError("the first knot must be at t = 0 (today)")
+    if any(b[0] <= a[0] for a, b in zip(ks, ks[1:])):
+        raise ValueError("knot times must increase")
+    if ks[-1][0] != _T_EUR_GROWTH or abs(ks[-1][1] - _N_EUR_GROWTH) > 1e-6 * _N_EUR_GROWTH:
+        raise ValueError(f"the last knot must be ({_T_EUR_GROWTH}, {_N_EUR_GROWTH})")
+    if any(n <= 0 for _, n in ks):
+        raise ValueError("sizes must be > 0")
+    epochs = [{"end_time": 5920.0, "start_size": 7310.0},
+              {"end_time": 2040.0, "start_size": 14474.0},
+              {"end_time": 920.0, "start_size": 1861.0},
+              {"end_time": _T_EUR_GROWTH, "start_size": 1032.0, "end_size": _N_EUR_GROWTH}]
+    for (t0, n0), (t1, n1) in reversed(list(zip(ks, ks[1:]))):
+        epochs.append({"end_time": t0, "start_size": n1, "end_size": n0})
+    return {"time_units": "generations", "demes": [{"name": deme, "epochs": epochs}]}
+
+
+# -- the run-in's sizes from the curve (D-0169) ---------------------------------------------------
+
+def _ne_curve(curve):
+    """``curve`` as a function of time before today: a callable, or a named history."""
+    if callable(curve):
+        return curve
+    return history(curve).size_at
+
+
+def runin_census(curve, runin: int, *, n_per_generation: int, handoff_ratio: float,
+                 tail: int = 5) -> dict[int, int]:
+    """Census size of each run-in generation, ``{g: N}`` for ``g`` = 1..``runin``, from an
+    effective-size curve (a named history with ``handoff="curve"``, or a function of time
+    before today).
+
+    Generation ``g`` is born ``runin - g`` generations before today. Its census is the curve's
+    effective size then over ``handoff_ratio`` (Ne / N, D-0142), except the last ``tail``
+    generations (the cohort layer, where relatives through the third degree are made), which
+    are ``n_per_generation`` (``n / yield``). **Assumption**: Ne / N is the ratio measured at
+    constant size (0.82 for ``population:uk_1900_1970@5``); under growth it is to be checked."""
+    R, K = int(runin), int(tail)
+    if R < 1:
+        raise ValueError(f"runin must be >= 1, got {runin}")
+    if not 0 <= K <= R:
+        raise ValueError(f"tail must be in 0..runin, got {tail}")
+    if not handoff_ratio > 0:
+        raise ValueError(f"handoff_ratio must be > 0, got {handoff_ratio}")
+    ne = _ne_curve(curve)
+    return {g: (int(n_per_generation) if g > R - K
+                else max(1, int(round(float(ne(R - g)) / float(handoff_ratio)))))
+            for g in range(1, R + 1)}
+
+
+def handoff_founders(curve, runin: int, *, handoff_ratio: float) -> int:
+    """Number of founders (the whole population at the hand-off, ``runin`` generations before
+    today): the curve's effective size there over ``handoff_ratio``."""
+    return max(1, int(round(float(_ne_curve(curve)(float(runin))) / float(handoff_ratio))))
+
+
+def runin_target_sizes(curve, runin: int, *, n_per_generation: int, handoff_ratio: float,
+                       tail: int = 5):
+    """`runin_census` as the population's `target_sizes` (`population.SizeTrajectory`)."""
+    from ..population.size import SizeTrajectory
+
+    return SizeTrajectory.from_table(runin_census(curve, runin, n_per_generation=n_per_generation,
+                                                  handoff_ratio=handoff_ratio, tail=tail))
 
 
 def is_named(model: str | None) -> bool:
