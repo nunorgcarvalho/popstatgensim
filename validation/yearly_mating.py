@@ -284,7 +284,8 @@ def run_psgs_demog(seed, n, cand):
     rng = np.random.default_rng(seed)
     sex, birth = founders(n, rng)
     model = psgs_demog_model(birth.astype(float), sex, cand=cand)
-    out = model.simulate(sex, birth.astype(float), rng)
+    by = birth.astype(float)
+    out = model.simulate(sex, by, rng, read=lambda name: by)   # z: birth year, as the prototype
     sep = out.pair_separated
     sl = np.stack([out.pair_female[sep], out.pair_male[sep], out.pair_ended[sep]])
     fl = np.stack([out.pair_female, out.pair_male, out.pair_formed])
@@ -320,6 +321,7 @@ def main():
     p.add_argument("--prototype", default=None)
     p.add_argument("--reps", type=int, default=5)
     p.add_argument("--n_demog", type=int, default=6000)
+    p.add_argument("--tag", default="")
     p.add_argument("--only", default=None, help="comma-separated subset of rate,neutral,matrix,baseline,demog")
     a = p.parse_args()
     only = None if a.only is None else set(a.only.split(","))
@@ -331,13 +333,13 @@ def main():
         print("rate", json.dumps(R["rate"]), f"{time.time() - t0:.0f}s", flush=True)
     if only is None or "neutral" in only:
         R["neutral"] = check_neutral(rng, a.reps)
-        print("neutral done", f"{time.time() - t0:.0f}s", flush=True)
+        print("neutral", json.dumps(R["neutral"]), f"{time.time() - t0:.0f}s", flush=True)
     if only is None or "matrix" in only:
         R["matrix"] = check_matrix(rng, a.reps)
         print("matrix", json.dumps(R["matrix"]), flush=True)
     if only is None or "baseline" in only:
         R["baseline"] = {s: check_baseline(rng, c) for s, c in (("exact", EXACT), ("candidates", CAND))}
-        print("baseline done", f"{time.time() - t0:.0f}s", flush=True)
+        print("baseline", json.dumps(R["baseline"]), f"{time.time() - t0:.0f}s", flush=True)
     if only is None or "demog" in only:
         D = {}
         for name, cand in (("psgs_exact", EXACT), ("psgs_candidates", Candidates())):
@@ -348,9 +350,10 @@ def main():
                                       for r in range(a.reps)])
         R["demog"] = D
     R["seconds"] = time.time() - t0
-    with open(f"{a.out}/yearly_mating.json", "w") as f:
+    path = f"{a.out}/yearly_mating{'_' + a.tag if a.tag else ''}.json"
+    with open(path, "w") as f:
         json.dump(R, f, indent=1)
-    print("wrote", f"{a.out}/yearly_mating.json")
+    print("wrote", path)
 
 
 if __name__ == "__main__":
