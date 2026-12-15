@@ -165,7 +165,7 @@ def _baseline(**kw):
     m = 0.2
     base = dict(age_window=(18, 45), propensity_first=(eta_from_rate(m),),
                 propensity_again=(eta_from_rate(m),), separation=(0.03,), fertility_level=0.25,
-                birth_gap=0, size="fixed")
+                birth_gap=0, size="free")
     base.update(kw)
     return YearlyMating(**base)
 
@@ -219,6 +219,62 @@ def test_soft_size_regulation_targets_the_expected_size():
     assert abs(d["expected"] - 1500) < 1e-3
     assert d["fertility_level"] < 0.9
     assert abs(out.n_births - 1500) < 5 * np.sqrt(1500)
+
+
+def test_exact_size_draws_births_with_a_fixed_total():
+    N = 2000
+    sex = (np.arange(N) % 2).astype(np.int8)
+    for seed in (6, 7):
+        rng = np.random.default_rng(seed)
+        birth = np.rint(rng.normal(0, 5, N))
+        model = _baseline(size="exact", fertility_level=0.9, birth_gap=1,
+                          fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
+        out = model.simulate(sex, birth, rng, target=1500)
+        assert out.n_births == 1500
+        assert out.diagnostics["removed_births"] <= 2
+        twins = _baseline(size="exact", twins=psg.mating.Twins(mz=0.01, dz=0.02))
+        out = twins.simulate(sex, birth, rng, target=1700)
+        assert out.n_births == 1700 and (out.co_twin >= 0).sum() > 0
+
+
+def test_size_trajectory_table_rule_and_default():
+    from popstatgensim.population import SizeTrajectory
+
+    tr = SizeTrajectory.from_table({2: 500, 4: 800})
+    assert [tr.target_size(g, default=300) for g in (1, 2, 3, 4, 9)] == [300, 500, 500, 800, 800]
+    with pytest.raises(ValueError, match="starts at generation 2"):
+        tr.target_size(1)
+    rule = SizeTrajectory.from_rule(lambda g: 100 * 1.5 ** g, range(1, 4))
+    assert rule.sizes == {"1": 150, "2": 225, "3": 338}
+    with pytest.raises(Exception, match="integer >= 1"):
+        SizeTrajectory(sizes={"1": 0})
+    assert SizeTrajectory.from_dict(tr.to_dict()).sizes == tr.sizes
+
+
+@pytest.mark.parametrize("mating, exact", [(Mating(), True),
+                                           (YearlyMating(size="exact"), True),
+                                           (YearlyMating(), False)])
+def test_population_follows_a_target_size_trajectory(mating, exact):
+    table = {1: 500, 2: 700, 3: 700}
+    pop = _pop(mating, n=400, generations=3, seed=3, target_sizes=table)
+    assert [pop.target_size(g) for g in (1, 2, 3, 5)] == [500, 700, 700, 700]
+    sizes = pop.individuals.generation_sizes[1:]
+    for got, want in zip(sizes, (500, 700, 700)):
+        assert got == want if exact else abs(got - want) < 6 * np.sqrt(want)
+    again = psg.Population.from_spec(pop.spec())
+    np.testing.assert_array_equal(again.individuals.generation_sizes, pop.individuals.generation_sizes)
+    assert pop.spec()["target_sizes"]["sizes"] == {"1": 500, "2": 700, "3": 700}
+    assert "target_sizes" not in _pop(mating, n=100, generations=0).spec()
+
+
+def test_target_sizes_survive_save_and_load(tmp_path):
+    pop = _pop(YearlyMating(size="exact"), n=300, generations=1, seed=5,
+               target_sizes={1: 350, 2: 420})
+    pop.save(tmp_path / "p")
+    back = psg.Population.load(tmp_path / "p")
+    assert back.target_size(2) == 420
+    back.run(1)
+    assert back.individuals.generation_sizes[-1] == 420
 
 
 def test_overrides_and_validation():

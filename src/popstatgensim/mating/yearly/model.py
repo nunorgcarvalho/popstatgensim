@@ -154,8 +154,8 @@ class YearlyMating(Spec, kind="yearly"):
     separation : tuple of float
         Yearly probability that a mate pair separates, by the age of the pair (``f_delta``).
     fertility_level : float
-        ``nu``; the starting value of the solve under ``size="target"``, the value used under
-        ``size="fixed"``.
+        ``nu``; the starting value of the solve under ``size="target"`` and ``"exact"``, the
+        value used under ``size="free"``.
     fertility_by_age, fertility_by_pair_age, fertility_by_parity : tuple of float
         ``f_b`` by the mother's age, by the age of the pair, by earlier offspring of both mates.
     birth_gap : int
@@ -172,10 +172,14 @@ class YearlyMating(Spec, kind="yearly"):
     avoid_relatives : int, optional
         Forbid pairs at least as related as a relative of this degree (kinship
         ``2^-(degree+1)``, as `Mating.avoid_relatives`).
-    size : {"target", "fixed"}
+    size : {"target", "exact", "free"}
+        The target is the next generation's size, the context's ``sizes.sum()`` (the
+        population's `Population.target_size`; per generation, not per year).
         ``"target"`` (default): soft size regulation, ``nu`` set so the expected number of
-        offspring equals the target (the context's ``sizes.sum()``); ``"fixed"``: ``nu`` as
-        given.
+        offspring equals the target, the realized number random around it. ``"exact"``: births
+        drawn with a fixed total, exactly the target (``nu`` raised until at least the target is
+        born, then the surplus births, a few, removed at random). ``"free"``: ``nu`` as given,
+        no regulation.
     scale : {"year", "none"}
         ``"year"`` (default): the matching-variable part of the weights is scaled to average one
         over each year's unmated female-male pairs, so the propensities alone set how often
@@ -220,7 +224,7 @@ class YearlyMating(Spec, kind="yearly"):
     relatedness_penalty: float = 0.0
     relatedness_depth: int = 3
     avoid_relatives: int | None = None
-    size: Literal["target", "fixed"] = "target"
+    size: Literal["target", "exact", "free"] = "target"
     scale: Literal["year", "none"] = "year"
     sweeps: int = 3
     candidates: Candidates = Candidates()
@@ -439,7 +443,7 @@ class YearlyMating(Spec, kind="yearly"):
 
         nu = float(self.fertility_level)
         diag: dict = {"target": None, "expected": None, "solve_iterations": 0}
-        if self.size == "target" and E > 0 and goal > 0:
+        if self.size in ("target", "exact") and E > 0 and goal > 0:
             seeds = rng.integers(2 ** 31 - 1, size=2)
             expected = 0.0
             for it in range(40):
@@ -454,12 +458,53 @@ class YearlyMating(Spec, kind="yearly"):
                 nu = new
             diag["target"] = float(goal * (1.0 + twin_rate))
             diag["expected"] = float(expected * (1.0 + twin_rate))
-        bp, byr, nb, _ = run(nu, rng.integers(2 ** 31 - 1))
-        bp, byr = bp.copy(), byr.copy()
+        seed = rng.integers(2 ** 31 - 1)
+        twin_seed = rng.integers(2 ** 31 - 1)
+
+        def draw(nu):
+            bp, byr, nb, _ = run(nu, seed)
+            tw = mz = None
+            if self.twins is not None and twin_rate > 0 and nb:
+                r2 = np.random.default_rng(twin_seed)
+                tw = r2.random(nb) < twin_rate
+                mz = (r2.random(nb) * twin_rate < self.twins.mz) & tw
+            return bp[:nb].copy(), byr[:nb].copy(), int(nb), tw, mz
+
+        bp, byr, nb, tw, mz = draw(nu)
+        if self.size == "exact" and E > 0 and goal > 0:
+            # births with a fixed total: the same uniforms (common random numbers) at a fertility
+            # level moved until at least the target is born, close above it; the surplus births
+            # are then removed at random, single births first
+            want = int(round(goal * (1.0 + twin_rate)))
+            tol = max(1, int(1e-3 * want))
+            best = None
+            for it in range(40):
+                count = nb + (0 if tw is None else int(tw.sum()))
+                if count >= want and (best is None or count < best[0]):
+                    best = (count, nu, (bp, byr, nb, tw, mz))
+                if want <= count <= want + tol:
+                    break
+                step = want / max(count, 1)
+                nu *= step if count >= want else max(step, 1.0 + 1e-3)
+                bp, byr, nb, tw, mz = draw(nu)
+            if best is None:
+                raise RuntimeError(f"size='exact': could not reach {want} births; the mating "
+                                   "history has too few pair-years")
+            count, nu, (bp, byr, nb, tw, mz) = best
+            surplus = count - want
+            if surplus:
+                single = np.flatnonzero(~tw) if tw is not None else np.arange(nb)
+                if single.size < surplus:   # pragma: no cover - nearly every birth a twin birth
+                    raise RuntimeError("size='exact': too few single births to remove the surplus")
+                keep = np.ones(nb, bool)
+                keep[rng.choice(single, surplus, replace=False)] = False
+                bp, byr = bp[keep], byr[keep]
+                if tw is not None:
+                    tw, mz = tw[keep], mz[keep]
+                nb = int(keep.sum())
+            diag["removed_births"] = int(surplus)
         co_twin = twin_mz = None
-        if self.twins is not None and twin_rate > 0 and nb:
-            tw = rng.random(nb) < twin_rate
-            mz = (rng.random(nb) * twin_rate < self.twins.mz) & tw
+        if tw is not None:
             first = np.arange(nb)
             extra = np.flatnonzero(tw)
             bp = np.concatenate([bp, bp[extra]])

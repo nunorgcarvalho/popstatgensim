@@ -166,6 +166,7 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
     elif "birth_year" in attrs:              # founders' years drawn by a yearly mating model
         new.individuals.add_attr("birth_year", np.asarray(attrs["birth_year"])[:n0], generation=0)
     new.mate_history = getattr(old, "mate_history", None)
+    new.target_sizes = getattr(old, "target_sizes", None)
     new.schedule = copy.deepcopy(old.schedule)
     new.mating, new.structure = old.mating, old.structure
     new._numbering, new._deme_names = old._numbering, old._deme_names
