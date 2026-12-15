@@ -21,11 +21,12 @@ standard errors), `registry` (registered functions, `quantity`), `context`
 `evaluate` (`evaluate`, `measure`, `values`, `needs`), `site` (site-level variables,
 ``by=site``, ``over=sites``, ``sites=``), `bundles` (the named bundles that replace
 ``cohort.measure``'s measuring functions), `transmission` (transmission and IBD quantities),
-`pedigree_vars` (pedigree distances, MRCAs and coalescence paths), `origins` (requests that
+`pedigree_vars` (pedigree distances, MRCAs and coalescence paths), `family`
+(family-structure outcomes of mating: offspring, ages, siblings, relatives by class and degree), `origins` (requests that
 enumerate the parents of origin ``m`` and ``p``) and `names` (``reserved_name``).
 """
 
-from . import bundles, estimators, origins, pedigree_vars, site, transmission
+from . import bundles, estimators, family, origins, pedigree_vars, site, transmission
 from .context import QuantityContext
 from .evaluate import evaluate, measure, needs, reads, trait_reads, values
 from .grammar import STATISTICS, canonical, format, parse
@@ -35,5 +36,5 @@ from .variables import VARIABLES, variable, variable_names
 
 __all__ = ["QuantityContext", "evaluate", "measure", "needs", "reads", "trait_reads", "values", "parse", "format",
            "canonical", "STATISTICS", "FUNCTIONS", "VARIABLES", "quantity", "variable", "variable_names",
-           "bundles", "estimators", "origins", "pedigree_vars", "site", "transmission",
+           "bundles", "estimators", "family", "origins", "pedigree_vars", "site", "transmission",
            "is_reserved_name", "reserved_name"]
