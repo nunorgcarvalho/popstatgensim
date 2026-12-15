@@ -49,14 +49,34 @@ def test_curve_sizes_are_log_linear_between_knots(curve):
 
 def test_runin_census_follows_the_curve_and_ends_at_the_cohort_size(curve):
     R, K, r = 30, 5, 0.82
-    c = H.runin_census(curve.name, R, n_per_generation=735_296, handoff_ratio=r, tail=K)
+    c = H.runin_census(curve.name, R, n_per_generation=735_296, handoff_ratio=r, tail=K,
+                       tail_shape=None)
     assert sorted(c) == list(range(1, R + 1))
     for g in range(1, R - K + 1):
         assert c[g] == round(curve.size_at(R - g) / r)
     assert all(c[g] == 735_296 for g in range(R - K + 1, R + 1))
     assert H.handoff_founders(curve.name, R, handoff_ratio=r) == round(curve.size_at(R) / r)
-    ts = H.runin_target_sizes(curve.name, R, n_per_generation=735_296, handoff_ratio=r, tail=K)
+    ts = H.runin_target_sizes(curve.name, R, n_per_generation=735_296, handoff_ratio=r, tail=K,
+                              tail_shape=None)
     assert ts.target_size(1) == c[1] and ts.target_size(R + 7) == 735_296
+
+
+def test_births_shaped_tail_ends_at_the_cohort_size(curve):
+    """D-0174: the tail follows England and Wales births per generation, scaled so the latest
+    generation is n / yield; above it, the curve."""
+    R, K, n = 30, 6, 735_296
+    c = H.runin_census(curve.name, R, n_per_generation=n, handoff_ratio=0.82, tail=K)
+    assert c[R] == n
+    for k in range(K):
+        assert c[R - k] == round(n * H.ew_births_shape(k))
+    assert c[R - K] == round(curve.size_at(K) / 0.82)
+    assert H.ew_births_shape(0) == 1.0
+    assert 0.7 < H.ew_births_shape(5) < 0.8 and 1.3 < H.ew_births_shape(3) < 1.45
+    with pytest.raises(ValueError):
+        H.ew_births_shape(8)
+    sq = H.runin_census(curve.name, R, n_per_generation=n, handoff_ratio=0.82, tail=3,
+                        tail_shape=lambda k: 2.0 ** -k)
+    assert [sq[R - k] for k in range(3)] == [n, round(n / 2), round(n / 4)]
 
 
 def test_coalescent_keeps_the_curve_at_the_hand_off(curve):

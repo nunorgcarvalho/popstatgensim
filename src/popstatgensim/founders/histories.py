@@ -29,6 +29,7 @@ from typing import Any
 
 __all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "curve_graph", "shift_graph",
            "runin_census", "runin_target_sizes", "handoff_founders",
+           "EW_BIRTHS_PER_GENERATION", "ew_births_shape",
            "dtwf_window", "STEEP_RATE", "DTWF_STEP"]
 
 #: A size change is steep when its log-ratio is at least this times its age above the hand-off:
@@ -153,17 +154,53 @@ def _ne_curve(curve):
     return history(curve).size_at
 
 
+#: Live births per generation in England and Wales, ``(mean birth year, births)``, latest
+#: generation first (generation interval 29.5 years, the UK profile's; latest generation's
+#: mean birth year 1985; a generation is the births within 14.75 years of its mean year).
+#: Sources: ONS, "Birth summary tables, England and Wales: 2022", Table 1 (live births per
+#: year, 1838-2022); before 1838, the 1911 Census of England and Wales, General Report, Table 1
+#: (population at each census, 1801-1911) times the crude birth rate of 1838-1850 (32.4 per
+#: 1,000, from the same two sources). Generation -5 is half, -6 and -7 wholly, census-based.
+#: Births, not survivors to adulthood: survival rose over the period (an open refinement).
+#: Script and data: ``validation/deep_time/stage2`` (D-0174).
+EW_BIRTHS_PER_GENERATION = (
+    (1985.0, 19338173), (1955.5, 22274561), (1926.0, 20760544), (1896.5, 26885411),
+    (1867.0, 22587126), (1837.5, 14596044), (1808.0, 9469157), (1778.5, 6332692))
+
+
+def ew_births_shape(k: int) -> float:
+    """Births of the generation ``k`` before the latest over the latest's (`EW_BIRTHS_PER_GENERATION`)."""
+    if not 0 <= int(k) < len(EW_BIRTHS_PER_GENERATION):
+        raise ValueError(f"the births series covers generations 0..{len(EW_BIRTHS_PER_GENERATION) - 1} "
+                         f"before the latest, got {k}")
+    return EW_BIRTHS_PER_GENERATION[int(k)][1] / EW_BIRTHS_PER_GENERATION[0][1]
+
+
 def runin_census(curve, runin: int, *, n_per_generation: int, handoff_ratio: float,
-                 tail: int = 5) -> dict[int, int]:
+                 tail: int = 6, tail_shape="ew_births") -> dict[int, int]:
     """Census size of each run-in generation, ``{g: N}`` for ``g`` = 1..``runin``, from an
     effective-size curve (a named history with ``handoff="curve"``, or a function of time
     before today).
 
-    Generation ``g`` is born ``runin - g`` generations before today. Its census is the curve's
-    effective size then over ``handoff_ratio`` (Ne / N, D-0142), except the last ``tail``
-    generations (the cohort layer, where relatives through the third degree are made), which
-    are ``n_per_generation`` (``n / yield``). **Assumption**: Ne / N is the ratio measured at
-    constant size (0.82 for ``population:uk_1900_1970@5``); under growth it is to be checked."""
+    Generation ``g`` is born ``runin - g`` generations before today. Above the tail its census
+    is the curve's effective size then over ``handoff_ratio`` (Ne / N, D-0142). The last
+    ``tail`` generations are the cohort layer, where relatives through the third degree are
+    made (D-0174: ``tail = 6``, so the great-grandparents of the cohort's oldest members are
+    in it): generation ``k`` before the latest has ``n_per_generation * shape(k)``, where
+    ``shape`` is the real population's growth (``"ew_births"``: `ew_births_shape`, England and
+    Wales births per generation), or a callable of ``k``, or None for a flat tail. The latest
+    generation is ``n_per_generation`` (``n / yield``) either way, so the cohort's yield holds.
+    Where the tail meets the curve the size steps; the step depends on the cohort's size and
+    is accepted (D-0174). **Assumption**: Ne / N is the ratio measured at constant size (0.82
+    for ``population:uk_1900_1970@5``); under growth it is to be checked."""
+    if tail_shape == "ew_births":
+        shape = ew_births_shape
+    elif tail_shape is None:
+        shape = lambda k: 1.0  # noqa: E731
+    elif callable(tail_shape):
+        shape = tail_shape
+    else:
+        raise ValueError(f"tail_shape must be 'ew_births', None or a callable, got {tail_shape!r}")
     R, K = int(runin), int(tail)
     if R < 1:
         raise ValueError(f"runin must be >= 1, got {runin}")
@@ -172,7 +209,7 @@ def runin_census(curve, runin: int, *, n_per_generation: int, handoff_ratio: flo
     if not handoff_ratio > 0:
         raise ValueError(f"handoff_ratio must be > 0, got {handoff_ratio}")
     ne = _ne_curve(curve)
-    return {g: (int(n_per_generation) if g > R - K
+    return {g: (max(1, int(round(int(n_per_generation) * float(shape(R - g))))) if g > R - K
                 else max(1, int(round(float(ne(R - g)) / float(handoff_ratio)))))
             for g in range(1, R + 1)}
 
@@ -184,12 +221,13 @@ def handoff_founders(curve, runin: int, *, handoff_ratio: float) -> int:
 
 
 def runin_target_sizes(curve, runin: int, *, n_per_generation: int, handoff_ratio: float,
-                       tail: int = 5):
+                       tail: int = 6, tail_shape="ew_births"):
     """`runin_census` as the population's `target_sizes` (`population.SizeTrajectory`)."""
     from ..population.size import SizeTrajectory
 
     return SizeTrajectory.from_table(runin_census(curve, runin, n_per_generation=n_per_generation,
-                                                  handoff_ratio=handoff_ratio, tail=tail))
+                                                  handoff_ratio=handoff_ratio, tail=tail,
+                                                  tail_shape=tail_shape))
 
 
 def is_named(model: str | None) -> bool:
