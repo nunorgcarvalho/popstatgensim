@@ -208,6 +208,71 @@ def _grid_candidates(cell_from, cell_to, ncell, K, eps, seed):
     return cand, lq, pool
 
 
+@njit(cache=True)
+def _build_graph(cand_f, cand_m, nm):
+    """The candidate graph in CSR form: an edge wherever a female proposed a male or a male
+    proposed a female, each pair once. Returns (ptr_f, nbr_f) by female and (ptr_m, nbr_m,
+    eid_m) by male, ``eid_m`` the edge's position in the female order."""
+    nf, K = cand_f.shape
+    Km = cand_m.shape[1]
+    cnt = np.zeros(nf + 1, np.int64)
+    for i in range(nf):
+        for c in range(K):
+            if cand_f[i, c] >= 0:
+                cnt[i + 1] += 1
+    for j in range(nm):
+        for c in range(Km):
+            i = cand_m[j, c]
+            if i >= 0:
+                cnt[i + 1] += 1
+    for i in range(nf):
+        cnt[i + 1] += cnt[i]
+    raw = np.empty(cnt[nf], np.int64)
+    fill = cnt[:nf].copy()
+    for i in range(nf):
+        for c in range(K):
+            j = cand_f[i, c]
+            if j >= 0:
+                raw[fill[i]] = j
+                fill[i] += 1
+    for j in range(nm):
+        for c in range(Km):
+            i = cand_m[j, c]
+            if i >= 0:
+                raw[fill[i]] = j
+                fill[i] += 1
+    # sort and deduplicate each female's list in place
+    ptr_f = np.zeros(nf + 1, np.int64)
+    out = 0
+    for i in range(nf):
+        a, b = cnt[i], cnt[i + 1]
+        seg = np.sort(raw[a:b])
+        last = -1
+        for x in seg:
+            if x != last:
+                raw[out] = x
+                out += 1
+                last = x
+        ptr_f[i + 1] = out
+    nbr_f = raw[:out].copy()
+    # by male: counting sort of the edges
+    ptr_m = np.zeros(nm + 1, np.int64)
+    for e in range(out):
+        ptr_m[nbr_f[e] + 1] += 1
+    for j in range(nm):
+        ptr_m[j + 1] += ptr_m[j]
+    pos = ptr_m[:nm].copy()
+    nbr_m = np.empty(out, np.int64)
+    eid_m = np.empty(out, np.int64)
+    for i in range(nf):
+        for e in range(ptr_f[i], ptr_f[i + 1]):
+            j = nbr_f[e]
+            nbr_m[pos[j]] = i
+            eid_m[pos[j]] = e
+            pos[j] += 1
+    return ptr_f, nbr_f, ptr_m, nbr_m, eid_m
+
+
 @njit(cache=True, inline="always")
 def _q(cell_a, cell_b, P, eps, m):
     """Proposal probability that an individual with cell ``cell_a`` and pool size ``P`` draws
@@ -223,6 +288,17 @@ def _q(cell_a, cell_b, P, eps, m):
     if near:
         q += (1.0 - eps) / P
     return q
+
+
+@njit(cache=True)
+def _edge_rows(ptr_f):
+    """Female of every edge of a CSR graph."""
+    nf = ptr_f.shape[0] - 1
+    ei = np.empty(ptr_f[nf], np.int64)
+    for i in range(nf):
+        for e in range(ptr_f[i], ptr_f[i + 1]):
+            ei[e] = i
+    return ei
 
 
 @njit(cache=True)

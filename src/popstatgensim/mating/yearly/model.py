@@ -187,6 +187,13 @@ class YearlyMating(Spec, kind="yearly"):
     founder_birth_year : (float, float)
         Mean and SD of the birth years drawn for adults that have none (normally the founders),
         rounded to whole years.
+    birth_years : {"exact", "stationary"}
+        The children's recorded birth years. ``"exact"`` (default): the mechanism's years (a
+        child is born in its mother's year of birth plus her age at the birth), so the spread of
+        birth years within a generation grows from one generation to the next. ``"stationary"``
+        (not implemented yet; awaiting a decision): shrink each child's year toward its
+        generation's mean through the mother's deviation, keeping sibling spacing and every
+        within-generation age exact.
     twins : Twins, optional
         Each birth is a twin birth with probability ``mz + dz`` (identical with probability
         ``mz / (mz + dz)``); the target is divided by ``1 + mz + dz``.
@@ -218,6 +225,7 @@ class YearlyMating(Spec, kind="yearly"):
     sweeps: int = 3
     candidates: Candidates = Candidates()
     founder_birth_year: tuple[float, float] = (0.0, 6.0)
+    birth_years: Literal["exact", "stationary"] = "exact"
     twins: Twins | None = None
     overrides: dict[str, dict] | None = None
 
@@ -502,6 +510,11 @@ class YearlyMating(Spec, kind="yearly"):
 
         g = ctx.generation
         model = self.for_generation(g - 1)
+        if model.birth_years == "stationary":
+            raise NotImplementedError(
+                "YearlyMating(birth_years='stationary') is not implemented yet: the children's "
+                "years would be the generation mean + s * (mother's deviation) + (mother's age at "
+                "the birth - mean age at birth), s solved for a target spread")
         rng = ctx.streams.get("mating", g, 0)
         n = ctx.n
         drawn = None

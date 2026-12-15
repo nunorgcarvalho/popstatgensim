@@ -226,19 +226,11 @@ def sample_matching(af, am, Zf=None, Zm=None, B=None, qf=None, qm=None, *, rng,
     a_f, a_m = af - qf - sh, am - qm - sh
     # the candidate graph: an edge wherever either side proposed the other, weighted by
     # w / (n pi) with pi the probability that the edge is in the graph
-    kf = np.repeat(np.arange(nf, dtype=np.int64), cand.k) * nm + cand_f.ravel()
-    km = cand_m.ravel() * nm + np.repeat(np.arange(nm, dtype=np.int64), cand.k)
-    keys = np.concatenate([kf[cand_f.ravel() >= 0], km[cand_m.ravel() >= 0]])
-    keys.sort()                     # np.unique is far slower here (hash-based on numpy 2)
-    keys = keys[np.r_[True, keys[1:] != keys[:-1]]] if keys.size else keys
-    ei, ej = keys // nm, keys % nm
+    ptr_f, ej, ptr_m, ei_m, eid_m = K._build_graph(cand_f, cand_m, nm)
+    ei = K._edge_rows(ptr_f)
     w = K._edge_weights(ei, ej, a_f, a_m, Zf, BZm, use_rel, rows_f, rows_m, ids, u, lam_f, lam_m,
                         thr, n_norm, cf, cm, pool_f, pool_m, float(eps), int(cand.k))
-    ptr_f = np.searchsorted(ei, np.arange(nf + 1))
-    o = np.argsort(ej)
-    ptr_m = np.searchsorted(ej[o], np.arange(nm + 1))
-    mf = K._hb_graph(ptr_f, ej, w, ptr_m, np.ascontiguousarray(ei[o]), np.ascontiguousarray(w[o]),
-                     int(sweeps), seed + 2)
+    mf = K._hb_graph(ptr_f, ej, w, ptr_m, ei_m, w[eid_m], int(sweeps), seed + 2)
     info.update(sampler="candidates", scale=float(c), k=int(cand.k),
                 grid=[list(names)[int(i)] for i in cols] if len(names) else [])
     return mf, info
