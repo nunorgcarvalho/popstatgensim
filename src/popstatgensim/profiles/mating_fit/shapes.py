@@ -32,7 +32,10 @@ Shapes (`SHAPES`; register more with `shape`):
                     ``early_below`` (fertility by the mother's age)
 ``age_kernel``      `Affinity.kernel` on ``"age"`` of width ``width``, males ``male_offset``
                     years older the closest match
+``age_location_kernel`` ``age_kernel`` plus, when ``location_width > 0``, a Gaussian kernel of
+                    that width (km) on the mating deme's coordinates (``"x"``, ``"y"``)
 ``mean_sd``         the pair ``(mean, sd)`` (``founder_birth_year``)
+``twin_rates``      `Twins` with shares ``mz`` and ``dz`` of births (None when both are 0)
 ==================  ======================================================================
 """
 
@@ -121,9 +124,26 @@ def _age_kernel(c, age_window):
     return Affinity.kernel("age", float(c["width"]), male_offset=float(c["male_offset"]))
 
 
+@shape("age_location_kernel", width=2.5, male_offset=2.5, location_width=0.0)
+def _age_location_kernel(c, age_window):
+    aff = Affinity.kernel("age", float(c["width"]), male_offset=float(c["male_offset"]))
+    if float(c["location_width"]) > 0:
+        aff = aff + Affinity.kernel(("x", "y"), float(c["location_width"]))
+    return aff
+
+
 @shape("mean_sd", mean=0.0, sd=6.0)
 def _mean_sd(c, age_window):
     return (float(c["mean"]), float(c["sd"]))
+
+
+@shape("twin_rates", mz=0.0, dz=0.0)
+def _twin_rates(c, age_window):
+    from ...mating.twins import Twins
+
+    if float(c["mz"]) <= 0 and float(c["dz"]) <= 0:
+        return None
+    return Twins(mz=float(c["mz"]), dz=float(c["dz"]))
 
 
 #: The default parametrization: the prototype's demographic curves (thesisMgr
