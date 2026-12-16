@@ -17,6 +17,7 @@ from helpers.populations import simple_arch, small_population
 
 from popstatgensim.export import (PLINK_SEX, UKB_SEX, UNKNOWN_SEX, IdScheme, Layout,
                                   Missingness, Output, VariantScheme, export_cohort)
+from popstatgensim.export.context import ExportContext
 from popstatgensim.export.plink import pack_bed
 
 _PLINK2 = shutil.which("plink2") or os.path.expanduser("~/my_software/plink2")
@@ -137,6 +138,25 @@ def test_pack_bed_codes():
     b = pack_bed(d)
     assert b.shape == (1, 2)
     assert b[0, 0] == (0b11 | 0b10 << 2 | 0b00 << 4 | 0b01 << 6) and b[0, 1] == 0b00
+
+
+def test_minor_bed_decodes_once_per_output(cohort, tmp_path, monkeypatch):
+    cohort = cohort.subset(slice(0, 117))  # padding in the final BED byte
+    lay = layout(variants=VariantScheme(bim_a1="minor"),
+                 outputs=(Output(writer="plink1", path="g{chrom}", options={"block_size": 7}),))
+    visited = []
+    blocks = ExportContext.genotype_blocks
+
+    def counted(ctx, sl=None, block_size=None):
+        for part, g in blocks(ctx, sl, block_size):
+            visited.append(part)
+            yield part, g
+
+    monkeypatch.setattr(ExportContext, "genotype_blocks", counted)
+    result = export_cohort(cohort, tmp_path / "rel", lay, seed=3)
+    _, variants = _truth(result)
+    assert all(part.stop - part.start <= 7 for part in visited)
+    assert [j for part in visited for j in range(part.start, part.stop)] == list(range(len(variants["site"])))
 
 
 def test_pgen_matches_bed_and_psam(cohort, export):
