@@ -323,11 +323,53 @@ def _bfs_pair_distance(indptr, nbr, u, v):
     return np.inf
 
 
+@njit(cache=True)
+def connected_components_uf(u_arr, v_arr, n):
+    """Connected component id ``0..C-1`` (int32) of each node via union-find."""
+    parent = np.arange(n, dtype=np.int32)
+    for k in range(u_arr.shape[0]):
+        ru = np.int32(u_arr[k])
+        while parent[ru] != ru:
+            parent[ru] = parent[parent[ru]]
+            ru = parent[ru]
+        rv = np.int32(v_arr[k])
+        while parent[rv] != rv:
+            parent[rv] = parent[parent[rv]]
+            rv = parent[rv]
+        if ru != rv:
+            if ru < rv:
+                parent[rv] = ru
+            else:
+                parent[ru] = rv
+    comp = np.empty(n, dtype=np.int32)
+    root_id = np.full(n, -1, dtype=np.int32)
+    cid = np.int32(0)
+    for i in range(n):
+        r = np.int32(i)
+        while parent[r] != r:
+            r = parent[r]
+        parent[i] = r
+        lab = root_id[r]
+        if lab < 0:
+            lab = cid
+            root_id[r] = lab
+            cid += 1
+        comp[i] = lab
+    return comp
+
+
 @njit(cache=True, parallel=True)
-def mating_distance_bfs(indptr, nbr, a, b, out):
-    """Mating distance for each pair ``(a[k], b[k])`` via local bidirectional BFS."""
+def mating_distance_bfs(indptr, nbr, comp, a, b, out):
+    """Mating distance for each pair ``(a[k], b[k])`` via component filter + bidirectional BFS."""
     for k in prange(a.shape[0]):
-        out[k] = _bfs_pair_distance(indptr, nbr, a[k], b[k])
+        u = a[k]
+        v = b[k]
+        if u == v:
+            out[k] = 0.0
+        elif comp[u] != comp[v]:
+            out[k] = np.inf
+        else:
+            out[k] = _bfs_pair_distance(indptr, nbr, u, v)
 
 
 # -- Meuwissen-Luo inbreeding (generation-bucketed exact two-vector sweep) --------------------

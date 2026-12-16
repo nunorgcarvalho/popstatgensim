@@ -1473,9 +1473,15 @@ class Pedigree:
         """Component of the mating graph each individual belongs to (its tree, under the
         writeup's ``No-mating-loops``); an individual with no mate is alone in its own."""
         if not hasattr(self, "_mate_comp"):
-            from scipy.sparse.csgraph import connected_components
+            if self.n < (1 << 31):
+                e = self.mate_edges
+                u = np.ascontiguousarray(e[:, 0], dtype=np.int64)
+                v = np.ascontiguousarray(e[:, 1], dtype=np.int64)
+                self._mate_comp = _pk().connected_components_uf(u, v, self.n)
+            else:
+                from scipy.sparse.csgraph import connected_components
 
-            self._mate_comp = connected_components(self._mate_adjacency(), directed=False)[1]
+                self._mate_comp = connected_components(self._mate_adjacency(), directed=False)[1]
         return self._mate_comp
 
     def mating_distance(self, a, b) -> np.ndarray:
@@ -1496,7 +1502,8 @@ class Pedigree:
         b = np.ascontiguousarray(b.ravel(), dtype=np.int64)
         out = np.empty(a.size, dtype=np.float64)
         if a.size:
-            _pk().mating_distance_bfs(self._mate_indptr, self._mate_nbr, a, b, out)
+            comp = self.mating_tree()
+            _pk().mating_distance_bfs(self._mate_indptr, self._mate_nbr, comp, a, b, out)
         return out.reshape(shape)
 
     def mating_chain(self, a: int, b: int) -> tuple[int, ...] | None:
