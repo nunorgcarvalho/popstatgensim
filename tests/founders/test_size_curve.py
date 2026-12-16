@@ -115,3 +115,51 @@ def test_run_in_on_a_map_with_cells_left_without_births(curve):
     spec = json.loads(json.dumps(pop.spec()))
     again = psg.Population.from_spec(spec)
     assert np.array_equal(again.individuals.mother, pop.individuals.mother)
+
+
+def test_uk_fitted_2_is_the_stage_2_curve():
+    from popstatgensim.founders import histories as H
+
+    h = H.history("uk_fitted@2")
+    assert h.handoff == "curve" and h.fitted_runin == 30.0
+    for t, n in H.UK_FITTED_2_KNOTS:
+        assert h.size_at(t) == pytest.approx(n, rel=1e-9)
+    assert h.size_at(10.0) == pytest.approx(610085.19120746)
+    assert H.handoff_founders("uk_fitted@2", 30, handoff_ratio=0.82) == 641656
+
+
+def test_size_curve_profile_builds_the_census_table():
+    """population:uk_1900_1970@6: founders are the curve's census at the hand-off, generation
+    sizes follow runin_census with the births tail, and the coalescent history is the curve's."""
+    from popstatgensim import profiles
+    from popstatgensim.founders import histories as H
+
+    sim = profiles.simulation("simulation:ukb_like@6")
+    ny = sim.population_size(5000)
+    ps, rec = sim.population_profile._prepare(ny, 1, False, {})
+    d = ps.to_dict()
+    assert d["founders"]["kind"] == "coalescent"
+    assert d["founders"]["samples"] == {"UK": 641656}
+    assert d["founders"]["model"] == "uk_fitted@2" and d["founders"]["runin"] == 30.0
+    assert d["founders"]["handoff_size"] is None
+    want = H.runin_census("uk_fitted@2", 30, n_per_generation=ny, handoff_ratio=0.82, tail=6,
+                          tail_shape="ew_births")
+    got = {int(g): n for g, n in d["target_sizes"]["sizes"].items()}
+    assert got == want and got[30] == ny
+    assert any("uk_fitted@2 sets the size at the hand-off" in n for n in rec.notes)
+
+
+def test_size_curve_checks():
+    from popstatgensim.profiles.families.ukb_like import UK1900To1970
+
+    base = dict(partners="ukb_parents", offspring="ukb_parents",
+                birth_years={"method": "forward", "couple_sd": 4.3}, generations=30,
+                founders="coalescent")
+    ok = {"history": "uk_fitted@2", "ne_over_n": 0.82, "tail": 6, "tail_shape": "ew_births"}
+    UK1900To1970(**base, size_curve=ok)
+    for bad in ({**ok, "history": "uk_fitted@1"}, {**ok, "tail": 31}, {**ok, "tail_shape": "x"},
+                {**ok, "extra": 1}, {"history": "uk_fitted@2"}):
+        with pytest.raises(ValueError):
+            UK1900To1970(**base, size_curve=bad)
+    with pytest.raises(ValueError):
+        UK1900To1970(**{**base, "founders": "realistic"}, size_curve=ok)

@@ -32,9 +32,13 @@ def coalescent_spec(n: int, coalescent: Mapping[str, Any] | None) -> dict:
     parameter (see the module notes)."""
     from ...founders import Coalescent
 
+    from ...founders import histories
+
     kw = dict(coalescent or {})
     deme = str(kw.pop("deme", "pop"))
     ratio = kw.pop("handoff_ratio", None)
+    if histories.is_named(kw.get("model")) and histories.history(kw["model"]).handoff == "curve":
+        ratio = None            # a curve history sets the hand-off size itself (D-0169)
     if ratio is not None:
         if "handoff_size" in kw and kw["handoff_size"] is not None:
             raise ValueError("give coalescent handoff_ratio or handoff_size, not both")

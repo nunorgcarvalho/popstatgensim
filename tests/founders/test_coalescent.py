@@ -562,3 +562,31 @@ def test_profile_families_take_coalescent_founders():
             20, seed=1, genome={"kind": "sites"})
     uk = profiles.population("uk_1900_1970@1")
     assert uk.family.slot_aspect("genome", "map_length", {"kind": "sites"}) is None
+
+
+def test_tile_store_is_the_default_for_many_founders(tmp_path, monkeypatch):
+    """Unset founder_tiles turns the tile store on from TILE_STORE_MIN_FOUNDERS founders (with a
+    default directory), not below it, and never with False; the alleles are the same."""
+    from popstatgensim.founders import treeseq as T
+
+    spec = small(n=60)
+    kw = dict(genome={"kind": "sites", "select": "sequence"}, founders=spec,
+              traits=simple_arch(n_causal=40), seed=3)
+    below = psg.Population(**kw)
+    assert below.founders.haplotypes.tile_store is None
+    monkeypatch.setattr(T, "TILE_STORE_MIN_FOUNDERS", 50)
+    monkeypatch.setenv("POPSTATGENSIM_TILE_CACHE", str(tmp_path / "tiles"))
+    above = psg.Population(**kw)
+    assert above.founders.haplotypes.tile_store is not None
+    off = psg.Population(**kw, storage_options={"founder_tiles": False})
+    assert off.founders.haplotypes.tile_store is None
+    monkeypatch.setenv("POPSTATGENSIM_TILE_CACHE", "off")
+    monkeypatch.setenv("POPSTATGENSIM_TS_CACHE", "")
+    nodir = psg.Population(**kw)
+    assert nodir.founders.haplotypes.tile_store is None
+    for p in (above, off, nodir):
+        p.run(2)
+    below.run(2)
+    G = _genotypes(below)
+    for p in (above, off, nodir):
+        assert np.array_equal(G, _genotypes(p))

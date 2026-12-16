@@ -19,6 +19,10 @@ Histories:
   bridge), then 115,000 declining backward exponentially to 9,279 at 204.6 generations,
   Tennessen's sizes above. Mutation rate 2.36e-8. Valid for cohorts near 20,000 with a
   50-generation run-in, until the short time scale gets a size trajectory (M52-design option B).
+* ``uk_fitted@2`` (**provisional**; stage 2, ``validation/deep_time/stage2.md``): one
+  effective-size curve for both time scales (``handoff="curve"``, D-0169), log-linear between
+  knots (`UK_FITTED_2_KNOTS`), fitted to UK Biobank's hap-IBD calls by length; run-in 30
+  generations (D-0175). The run-in's sizes come from the same curve (`runin_census`).
 """
 
 from __future__ import annotations
@@ -29,7 +33,7 @@ from typing import Any
 
 __all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "curve_graph", "shift_graph",
            "runin_census", "runin_target_sizes", "handoff_founders",
-           "EW_BIRTHS_PER_GENERATION", "ew_births_shape",
+           "EW_BIRTHS_PER_GENERATION", "ew_births_shape", "UK_FITTED_2_KNOTS",
            "dtwf_window", "STEEP_RATE", "DTWF_STEP"]
 
 #: A size change is steep when its log-ratio is at least this times its age above the hand-off:
@@ -143,6 +147,22 @@ def curve_graph(knots, deme: str = "UK") -> dict:
     for (t0, n0), (t1, n1) in reversed(list(zip(ks, ks[1:]))):
         epochs.append({"end_time": t0, "start_size": n1, "end_size": n0})
     return {"time_units": "generations", "demes": [{"name": deme, "epochs": epochs}]}
+
+
+#: Knots of ``uk_fitted@2`` (stage 2's curve F4; ``validation/deep_time/stage2.md``).
+UK_FITTED_2_KNOTS = ((0.0, 610085.19120746), (20.0, 610085.19120746), (60.0, 337515.84660502657),
+                     (120.0, 24299.847668656403), (_T_EUR_GROWTH, _N_EUR_GROWTH))
+
+HISTORIES["uk_fitted@2"] = History(
+    name="uk_fitted@2", deme="UK", graph=curve_graph(UK_FITTED_2_KNOTS),
+    mutation_rate=2.36e-8, status="provisional", fitted_runin=30.0, max_runin=200.0,
+    description="one effective-size curve for both time scales (D-0169): 610,085 over the last 20 "
+                "generations, log-linear to 337,516 at 60, 24,300 at 120 and Tennessen et al.'s "
+                "9,279 at 204.6, their sizes above; fitted to UK Biobank's hap-IBD calls at 2-4, "
+                "4-6 and 6-10 cM (stage 2, curve F4; the bands fix integrals of the curve, not its "
+                "shape); run-in 30 generations (D-0175)",
+    source="validation/deep_time/stage2.md; D-0169, D-0174, D-0175",
+    handoff="curve")
 
 
 # -- the run-in's sizes from the curve (D-0169) ---------------------------------------------------

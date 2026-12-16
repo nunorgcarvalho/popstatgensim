@@ -75,16 +75,29 @@ def tile_store_dir() -> Path | None:
     return None if c is None else c / "tiles"
 
 
+#: Founders read from tree sequences use the tile store by default from this many founders on
+#: (``founder_tiles`` unset): decoding tile by tile in one process, as a population's first trait
+#: evaluation does, took over 70 minutes at 642,000 founders on two chromosomes, against about 6
+#: minutes with the store on 8 processes (``validation/deep_time/stage2.md``). The alleles are the
+#: same either way.
+TILE_STORE_MIN_FOUNDERS = 100_000
+
+
 def apply_tile_option(founders, option) -> None:
     """Apply a population's ``founder_tiles`` storage option to ``founders`` (a `Founders`):
-    None/False nothing; True the default directory and every available core; a path the
-    directory; a dict ``{"dir": ..., "processes": ...}``. Founders not read from tree sequences
-    are left as they are."""
-    if option is None or option is False:
+    False nothing; True the default directory and every available core; a path the directory;
+    a dict ``{"dir": ..., "processes": ...}``; None (unset) True when there are at least
+    `TILE_STORE_MIN_FOUNDERS` founders and a default directory (`tile_store_dir`), else
+    nothing. Founders not read from tree sequences are left as they are."""
+    if option is False:
         return
     h = getattr(founders, "haplotypes", None)
     if not isinstance(h, TreeSequenceHaplotypes):
         return
+    if option is None:
+        if h._n_haps // 2 < TILE_STORE_MIN_FOUNDERS or tile_store_dir() is None:
+            return
+        option = True
     if option is True:
         opt = {}
     elif isinstance(option, (str, os.PathLike)):

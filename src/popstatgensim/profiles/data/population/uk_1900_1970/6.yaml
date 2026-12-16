@@ -1,0 +1,43 @@
+profile:
+  kind: population
+  name: uk_1900_1970
+  version: 6
+  status: draft
+  description: "Britain-like families as version 5, on the fitted population-size curve: coalescent founders from uk_fitted@2 at the hand-off 30 generations before today, the run-in's sizes from the same curve, the last 6 generations shaped by England and Wales births (D-0169, D-0174, D-0175)"
+family: uk_1900_1970
+behavior: 1
+params:
+  partners: ukb_parents
+  offspring: ukb_parents
+  mpf_scale: 0.1                  # version 5's fit (at constant size); the refit under the curve is task 032502's
+  age_assortment: 0.9
+  birth_years: {method: forward, couple_sd: 4.3}
+  generations: 30                 # the run-in R (D-0175)
+  twins: {mz: 0.0063, dz: 0.0127}
+  density: gb_1975_20km
+  min_size: 50
+  dispersal: {stay: 0.85, scale: 25.4, long: 0.08, balance: true}
+  family_moves: {stay: 0.90, scale: 25.4, long: 0.06, balance: true}
+  births: fixed
+  later_move: {prob: 0.04946, mean: 80.0}
+  founders: coalescent            # the whole population at the hand-off, from uk_fitted@2
+  coalescent: {model: uk_fitted@2, deme: UK}
+  size_curve: {history: uk_fitted@2, ne_over_n: 0.82, tail: 6, tail_shape: ew_births}   # D-0169, D-0174
+  interference_nu: 4.0
+slots:
+  genome: {default: {kind: sites, select: array}, fit_relevant: [map_length]}
+  traits: {default: null}
+  storage: {default: null}
+  storage_options: {default: null}
+  keep_genotypes: {default: null}
+provides:
+  birth_years: {range: [1100, 2000]}
+  sex: true
+  twins: true
+  positions: {frame: bng_km, at: [birth, home, residence]}
+  pedigree_depth: 6
+size: {unit: per_generation, fitted_at: [735296]}
+targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
+provenance:
+  doc: validation/deep_time/stage2.md (stage 2 of the deep-time design; uk_fitted@2)
+  from: "population:uk_1900_1970@5 with the size curve, 30 generations and coalescent founders; mating, geography and ages unchanged and not refit (stage 2's stage D: close-relative counts under the curve's tail; refit is task 032502's)"

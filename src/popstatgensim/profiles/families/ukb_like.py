@@ -92,6 +92,17 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         (D-0152, `profiles.base`): the history ``uk_fitted@1`` (provisional: valid for cohorts
         near 20,000 with a 50-generation run-in), the run-in (``generations``) and the version's
         measured ``handoff_ratio`` (0.82 for version 5).
+    size_curve : dict, optional
+        Generation sizes from an effective-size curve (D-0169, D-0174; version 6): ``history``
+        (a named curve history, ``handoff="curve"``, e.g. ``uk_fitted@2``), ``ne_over_n`` (the
+        census is the curve's size over it; 0.82, the measured hand-off ratio), ``tail`` (the
+        last generations shaped by a census series instead, scaled so the latest has
+        ``n_per_generation``; 6) and ``tail_shape`` (``ew_births``: England and Wales live
+        births per generation; None: flat). The founders are the census at the hand-off,
+        ``generations`` before today (`founders.histories.handoff_founders`), and the run-in's
+        sizes are `founders.histories.runin_census` (the population's ``target_sizes``). Needs
+        ``founders: coalescent``, whose history defaults to the curve's. None (the default):
+        every generation has ``n_per_generation``, as before.
     interference_nu : float, optional
         Crossover interference of the meioses: the gamma-renewal model of shape ``nu``
         (`GenomeMap.with_interference`), set on the genome slot's map. None (the default):
@@ -123,6 +134,7 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     founders: Literal["independent", "realistic", "coalescent"] = "independent"
     interference_nu: float | None = None
     coalescent: dict[str, Any] | None = None
+    size_curve: dict[str, Any] | None = None
 
     @classmethod
     def dataset_refs(cls, values):
@@ -150,6 +162,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             raise ValueError("a map needs a dispersal kernel")
         if self.grid is not None and set(self.grid) != {"nx", "ny", "cell", "origin"}:
             raise ValueError("grid must have exactly nx, ny, cell and origin")
+        if self.size_curve is not None:
+            self._size_curve()
         # the parts check themselves
         self.mating()
         self.birth_year_model()
@@ -159,6 +173,53 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             LaterMove(**self.later_move)
 
     # the parts --------------------------------------------------------------------------------
+
+    def _size_curve(self) -> dict:
+        """``size_curve`` completed and checked: ``{history, ne_over_n, tail, tail_shape}``."""
+        from ...founders import histories
+
+        sc = dict(self.size_curve)
+        bad = set(sc) - {"history", "ne_over_n", "tail", "tail_shape"}
+        if bad:
+            raise ValueError(f"size_curve: unknown keys {sorted(bad)} (history, ne_over_n, tail, "
+                             "tail_shape)")
+        if "history" not in sc or "ne_over_n" not in sc:
+            raise ValueError("size_curve needs history and ne_over_n")
+        h = histories.history(sc["history"])
+        if h.handoff != "curve":
+            raise ValueError(f"size_curve: history {h.name} is not a curve history "
+                             "(handoff='curve')")
+        if not float(sc["ne_over_n"]) > 0:
+            raise ValueError("size_curve: ne_over_n must be > 0")
+        sc.setdefault("tail", 0)
+        sc.setdefault("tail_shape", None)
+        if not 0 <= int(sc["tail"]) <= self.generations:
+            raise ValueError(f"size_curve: tail must lie in 0..generations ({self.generations})")
+        if sc["tail_shape"] not in (None, "ew_births"):
+            raise ValueError("size_curve: tail_shape must be 'ew_births' or None")
+        if self.founders != "coalescent":
+            raise ValueError("size_curve needs founders: coalescent (the founders are the "
+                             "curve's census at the hand-off)")
+        model = (self.coalescent or {}).get("model")
+        if model is not None and model != sc["history"]:
+            raise ValueError(f"size_curve's history {sc['history']} and the coalescent history "
+                             f"{model} must be the same curve")
+        return sc
+
+    def runin_sizes(self, n_per_generation: int) -> tuple[int, dict[int, int]] | None:
+        """``(founders, {generation: size})`` of ``size_curve`` at ``n_per_generation``, or
+        None without a size curve."""
+        if self.size_curve is None:
+            return None
+        from ...founders import histories
+
+        sc = self._size_curve()
+        R = int(self.generations)
+        n0 = histories.handoff_founders(sc["history"], R, handoff_ratio=float(sc["ne_over_n"]))
+        table = histories.runin_census(sc["history"], R, n_per_generation=int(n_per_generation),
+                                       handoff_ratio=float(sc["ne_over_n"]),
+                                       tail=int(sc["tail"]), tail_shape=sc["tail_shape"])
+        return int(n0), table
 
     def mating(self):
         """The `Mating` (partner and offspring numbers, age matching, twins)."""
@@ -242,13 +303,20 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         if traits is not None and not isinstance(traits, Mapping):
             traits = traits.to_dict()
         check_genome_slot(self.founders, genome)
+        sizes = self.runin_sizes(int(n_per_generation))
+        n_founders = int(n_per_generation) if sizes is None else sizes[0]
+        co = self.coalescent
+        if sizes is not None:
+            co = {**(co or {}), "model": self.size_curve["history"]}
         spec = {
             "genome": genome,
-            "founders": founder_spec(self.founders, int(n_per_generation), self.coalescent),
+            "founders": founder_spec(self.founders, n_founders, co),
             "mating": self.mating().to_dict(),
             "birth_years": self.birth_year_model().to_dict(),
             "schedule": [{"generations": int(self.generations)}],
         }
+        if sizes is not None:
+            spec["target_sizes"] = {"sizes": {str(g): int(n) for g, n in sizes[1].items()}}
         if traits is not None:
             spec["traits"] = traits
         for k in ("storage", "storage_options", "keep_genotypes"):
