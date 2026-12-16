@@ -768,7 +768,8 @@ def stage_costs(C, a):
             key = f"{name}@{scale}"
             if key in out:
                 continue
-            cmd = [sys.executable, __file__, "_cost", "--config", a.config, "--arm", f"{name},{scale}"]
+            cmd = [sys.executable, __file__, "_cost", "--config", a.config, "--arm", f"{name},{scale}"] \
+                + [x for kv in a.set for x in ("--set", kv)]
             say("cost run: " + key)
             r = subprocess.run(cmd, capture_output=True, text=True)
             line = [x for x in r.stdout.splitlines() if x.startswith("COST ")]
@@ -935,8 +936,19 @@ def main():
     ap.add_argument("--config", default=os.path.join(HERE, "config.yaml"))
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--arm", default=None)
+    ap.add_argument("--set", action="append", default=[], metavar="KEY=YAML",
+                    help="override a config entry by dotted key, e.g. --set compare.scale=1.0 "
+                         "--set 'compare.seeds=[101,102,103,104,105,106,107,108]' --set out=/path")
     a = ap.parse_args()
     C = load_config(a.config)
+    for kv in a.set:
+        key, val = kv.split("=", 1)
+        *path, last = key.split(".")
+        d = C
+        for k in path:
+            d = d.setdefault(k, {})
+        d[last] = yaml.safe_load(val)
+    os.makedirs(C["out"], exist_ok=True)
     t0 = time.time()
     if a.stage == "all":
         for s in ORDER:
