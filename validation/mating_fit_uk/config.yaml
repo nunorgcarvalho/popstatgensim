@@ -95,6 +95,8 @@ cohort_fit:
   parameters:
     - {name: share_propensity, kind: way_share, way: b_propensity, bounds: [0.0, 1.0]}
     - {name: share_parity, kind: way_share, way: c_parity, bounds: [0.0, 1.0]}
+    # the re-mating path's factor (separation and the again-mating rate times it; multimate)
+    - {name: remating, kind: remating, bounds: [1.0, 4.0]}
   # arm B: the founders' birth-year spread fitted (start 10, floor 8; the design's range)
   arm_B_sd: {bounds: [8.0, 12.0]}
 

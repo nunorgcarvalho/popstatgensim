@@ -732,6 +732,13 @@ def stage_cost_one(C, a):
                                 "peak_gb": peak_gb()}), flush=True)
 
 
+#: ONS completed family size (mating.presets.ONS_FAMILY_SIZE), women born 1920-1940: the
+#: per-cohort check of the adults of generation 6 (born around 1926, the k = 2 generation).
+ONS_CHECK_NOTE = ("Check against ONS (Childbearing for women born in different years, 2018): women "
+                  "born 1920-1940 (the adults of generation 6) were 11-21% childless (simple mean of the "
+                  "cohorts 0.145; weighted to participants' mothers 0.175) with a mean of 2.0-2.4 children.")
+
+
 # -- report --------------------------------------------------------------------------------------
 
 def _f(v, d=1):
@@ -794,7 +801,23 @@ def stage_report(C, a):
             L.append(f"- {name}: childless {[_f(x, 3) for x in ch]}; mean {[_f(x, 2) for x in mn]}; "
                      f"ever mated {[_f(x, 3) for x in em]}; nu {[_f(x, 3) for x in nu]}; FS per child {[_f(x, 2) for x in fsp]}")
             if r.get("calibration"):
+                L.append(f"  calibration: log(nu / nu above the tail) at the last iteration "
+                         f"{[round(x, 3) for x in r['calibration']['history'][-1]['log_ratio'].values()]}")
                 L.append(f"  offsets {[round(x, 3) for x in r['calibration']['offsets'].values()]}")
+        L += ["", ONS_CHECK_NOTE, ""]
+    if os.path.exists(out_path(C, "multimate.json")):
+        M = read(C, "multimate.json")
+        L += ["## Multi-partner fertility (re-mating path, arm A, no tail deviation)", "",
+              "probe at constant size: " + "; ".join(
+                  f"x{k}: multi-mate {v['multi_mate_mothers']:.3f}, childless {v['childless']:.3f}, "
+                  f"separated by 15 {v['separated_by_15']:.3f}" for k, v in M["probe"].items()), "",
+              "| multi-mate share (k) | " + " | ".join(keys) + " | half siblings per person (gen 7) |",
+              "|---" * (len(keys) + 2) + "|"]
+        for pt in M["points"]:
+            c = pt["cohort"]
+            hs = np.mean([k_["half_siblings"]["7"] for k_ in pt["kin_per_person"] if k_])
+            L.append(f"| {pt['target_share']} (x{pt['k']:.2f}) | "
+                     + " | ".join(f"{_f(c.get(k))} ({_f(c.get(k + '_sd'))})" for k in keys) + f" | {hs:.3f} |")
         L.append("")
     for arm in ("A", "B"):
         if not os.path.exists(out_path(C, f"cohort_{arm}.json")):
