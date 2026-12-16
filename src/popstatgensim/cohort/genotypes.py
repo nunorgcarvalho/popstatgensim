@@ -32,9 +32,6 @@ BLOCK_BYTES = 2**27
 #: Bounds on the default block width in sites.
 MIN_BLOCK, MAX_BLOCK = 64, 8192
 
-#: PLINK .bed 2-bit code of each dosage of A1 (0, 1, 2): hom A2 = 11, het = 10, hom A1 = 00.
-_BED_CODE = np.array([3, 2, 0], dtype=np.uint8)
-
 
 def default_block_size(n: int, itemsize: int = 4) -> int:
     """Default number of sites per block for ``n`` individuals.
@@ -379,17 +376,26 @@ class GenotypeView:
         w = 256 if block_size is None else int(block_size)
         for a in range(0, m, w):
             b = min(m, a + w)
-            x = self._decode(a, b)
-            code = np.zeros((4 * nb, b - a), dtype=np.uint8)
-            c = code[:n]
-            np.bitwise_xor(x, 3, out=c)              # 0, 1, 2 -> 3, 2, 1 ...
-            c -= x == 2                              # ... and 2 -> 0 (the .bed code of A1 A1)
-            c = code.reshape(nb, 4, b - a)
-            p = c[:, 0] | (c[:, 1] << 2)
-            p |= c[:, 2] << 4
-            p |= c[:, 3] << 6
-            out[a:b] = p.T
+            out[a:b] = _pack_bed_block(self._decode(a, b))
         return out
+
+
+def _pack_bed_block(dosage: np.ndarray, missing: int | None = None) -> np.ndarray:
+    """Pack one (people, sites) block of A1 dosages in SNP-major BED order."""
+    n, w = dosage.shape
+    nb = (n + 3) // 4
+    code = np.zeros((4 * nb, w), dtype=np.uint8)  # padding codes stay 00
+    calls = code[:n]
+    calls[:] = dosage
+    calls ^= 3                                  # 0, 1, 2 -> 3, 2, 1
+    calls -= dosage == 2                        # A1/A1 uses 00
+    if missing is not None:
+        calls[dosage == missing] = 1
+    c = code.reshape(nb, 4, w)
+    packed = c[:, 0] | (c[:, 1] << 2)
+    packed |= c[:, 2] << 4
+    packed |= c[:, 3] << 6
+    return packed.T
 
 
 def unpack_bed(packed: np.ndarray, n: int) -> np.ndarray:

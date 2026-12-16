@@ -33,6 +33,7 @@ from pathlib import Path
 
 import numpy as np
 
+from ..cohort.genotypes import _pack_bed_block
 from ..core.errors import require
 from .coding import PLINK_SEX
 from .context import MISSING_DOSAGE
@@ -43,21 +44,10 @@ __all__ = ["write_plink1", "write_plink2", "BED_MAGIC", "pack_bed"]
 
 BED_MAGIC = b"\x6c\x1b\x01"
 
-# 2-bit .bed code of an A1 dosage: 0 -> 11, 1 -> 10, 2 -> 00; missing -> 01
-_CODE = np.array([0b11, 0b10, 0b00], dtype=np.uint8)
-
 
 def pack_bed(d: np.ndarray) -> np.ndarray:
     """(w, ceil(n/4)) uint8 ``.bed`` bytes of an (n, w) int8 A1-dosage block (-9 missing)."""
-    n, w = d.shape
-    miss = d == MISSING_DOSAGE
-    codes = _CODE[np.where(miss, 0, d).astype(np.intp)]
-    codes[miss] = 0b01
-    nb = (n + 3) // 4
-    c = np.zeros((w, 4 * nb), dtype=np.uint8)
-    c[:, :n] = codes.T                     # padding codes are 00, as PLINK writes
-    c = c.reshape(w, nb, 4)
-    return (c[:, :, 0] | (c[:, :, 1] << 2) | (c[:, :, 2] << 4) | (c[:, :, 3] << 6)).astype(np.uint8)
+    return np.ascontiguousarray(_pack_bed_block(d, MISSING_DOSAGE))
 
 
 def _slice(ctx, chrom) -> slice:
@@ -80,19 +70,6 @@ def _sibling(ctx, template: str, chrom) -> str:
     return os.fspath(ctx.path(template))
 
 
-def _a1_is_ref(ctx, sl: slice) -> np.ndarray:
-    """(w,) bool: sites whose ``.bim`` A1 is REF (``bim_a1="minor"`` and ALT is major)."""
-    if ctx.layout.variants.bim_a1 == "alt":
-        return np.zeros(sl.stop - sl.start, dtype=bool)
-    alt = np.zeros(sl.stop - sl.start)
-    obs = np.zeros(sl.stop - sl.start)
-    for part, g in ctx.genotype_blocks(sl):
-        ok = g != MISSING_DOSAGE
-        alt[part.start - sl.start:part.stop - sl.start] = np.where(ok, g, 0).sum(axis=0)
-        obs[part.start - sl.start:part.stop - sl.start] = 2 * ok.sum(axis=0)
-    return alt > obs / 2
-
-
 @writer("plink1", kind="genotypes", sex="plink", chromosome=True)
 def write_plink1(ctx, path, *, chrom=None, sex_coding=PLINK_SEX, parents: str = "none",
                  block_size: int | None = None, bim_path: str | None = None,
@@ -102,14 +79,17 @@ def write_plink1(ctx, path, *, chrom=None, sex_coding=PLINK_SEX, parents: str = 
     bim = path + ".bim" if bim_path is None else _sibling(ctx, bim_path, chrom)
     fam = path + ".fam" if fam_path is None else _sibling(ctx, fam_path, chrom)
     sl = _slice(ctx, chrom)
-    flip = _a1_is_ref(ctx, sl)
+    flip = np.zeros(sl.stop - sl.start, dtype=bool)
     with open(path + ".bed", "wb") as fh:
         fh.write(BED_MAGIC)
         for part, g in ctx.genotype_blocks(sl, block_size):
-            f = flip[part.start - sl.start:part.stop - sl.start]
-            if f.any():
-                g[:, f] = np.where(g[:, f] == MISSING_DOSAGE, MISSING_DOSAGE, 2 - g[:, f])
-            fh.write(pack_bed(g).tobytes())
+            if ctx.layout.variants.bim_a1 == "minor":
+                # Heterozygotes contribute equally to both alleles. Missing calls count for neither.
+                major_alt = (g == 2).sum(axis=0) > (g == 0).sum(axis=0)
+                flip[part.start - sl.start:part.stop - sl.start] = major_alt
+                if major_alt.any():
+                    np.subtract(2, g, out=g, where=major_alt & (g != MISSING_DOSAGE))
+            fh.write(pack_bed(g))
     v = ctx.variants
     ref, alt = v.ref[sl], v.alt[sl]
     cm = v.cm[sl] if ctx.layout.variants.bim_cm == "map" else np.zeros(sl.stop - sl.start,
