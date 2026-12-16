@@ -263,6 +263,7 @@ export2:
 childless_fit:
   tolerance: 0.02
   min_coverage: 0.5
+  seeds: [601, 602]   # paired with verify3's delivered runs at these seeds (shared core)
 
 # UK Biobank's full-sibling pairs (user decision of 2026-12-16): the absolute birth-year gap.
 # Aggregates of the SibReg pair set /n/scratch/users/n/nur479/ukb_data/sibreg/pairs.parquet,
@@ -304,20 +305,17 @@ cohort_targets_related_fs_gap:
 # after a birth (birth_gap: 1 = births at least two calendar years apart, 0 = one), the parity
 # factors, and the pair-duration profile of fertility (fertility_by_pair_age: 1 + boost
 # exp(-years since the pair formed / scale), which front-loads a union's births).
-# One seed per point (four cohort draws): the allocation's single core is shared (2026-12-16).
+# One seed per point (four cohort draws), seed 601 so each point pairs with verify3's delivered
+# run at that seed (the reference): the allocation's single core is shared (2026-12-16).
 spacing:
   remating: 1.0
   scale: 0.1
-  seeds: [1]
+  seeds: [601]
   draws: 4
   reanchor: {scale: 0.03, seed: 1}
   points:
-    - {name: reference}
     - {name: birth_gap_0, set: {birth_gap: 0}}
-    - {name: parity_all_x1.5, shift: {fertility_by_parity.h1: 0.405, fertility_by_parity.h2: 0.405, fertility_by_parity.h3: 0.405}}
     - {name: pair_boost_3, set: {fertility_by_pair_age.boost: 3.0}}
-    - {name: pair_boost_3_scale_5, set: {fertility_by_pair_age.boost: 3.0, fertility_by_pair_age.scale: 5.0}}
-    - {name: birth_gap_0_pair_boost_3, set: {birth_gap: 0, fertility_by_pair_age.boost: 3.0}}
 
 # Side fit of the spacing inputs, every generation, at the delivered fit's way (b) share, to the
 # counts plus UK Biobank's full-sibling gap and the published median birth intervals
@@ -331,9 +329,9 @@ spacing_fit:
   targets: cohort_targets_related_fs_gap
   remating: 1.0
   scale: 0.1
-  seeds: [1]
+  seeds: [601]
   draws: 4
-  verify_seeds: [601, 602]
+  verify_seeds: [602, 603]
   reanchor: {scale: 0.03, seed: 1}
   base_point: {set: {birth_gap: 0}}
   parameters:
@@ -342,4 +340,4 @@ spacing_fit:
 
 # The rounds model's full-sibling gap and intervals at fresh seeds.
 rounds_fs:
-  seeds: [601, 602]
+  seeds: [601]

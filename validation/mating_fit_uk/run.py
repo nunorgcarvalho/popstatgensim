@@ -1897,7 +1897,7 @@ def stage_childless(C, a):
     evs = old.get("verified", {}).get("evaluations", []) if old.get("verified", {}).get("theta") == th else []
     ctx = (read(C, "ways.json"), read(C, "anchor.json"), baseline_values(C))
     base, ov = model_point(C, th, ctx, "fit3")
-    for s in V["seeds"][len(evs):]:
+    for s in K.get("seeds", V["seeds"])[len(evs):]:
         say(f"childless verify seed {s}")
         evs.append(evaluate_uk(C, build_model(C, base, ov), F["scale"], s, V["draws"], kin=True, gaps=True))
         rows = [r_ for e in evs for r_ in e["cohorts"]]
@@ -1926,7 +1926,14 @@ def childless_report(C) -> list[str]:
          "| variant | share | PO | FS | deg2 | deg3 | related | counts cost | "
          + " | ".join(f"childless gen {g} (ONS)" for g in R_["generations"]) + " |",
          "|---" * (8 + len(R_["generations"])) + "|"]
+    seeds_c = [e["seed"] for e in (R_.get("verified") or {}).get("evaluations", [])]
+    evs_p = [e for e in ver["evaluations"] if e["seed"] in seeds_c]
+    paired = None
+    if evs_p and len(evs_p) < len(ver["evaluations"]):
+        rows_p = [r for e in evs_p for r in e["cohorts"]]
+        paired = {**ver, "evaluations": evs_p, "cohort": mean_rows(rows_p), "seed_means": [e["cohort"] for e in evs_p]}
     for name, v, th in (("delivered (unconstrained)", ver, ver["theta"]),
+                        (f"delivered at the variant's seeds {seeds_c}", paired, ver["theta"]),
                         ("childless-constrained", R_.get("verified"), (R_.get("verified") or {}).get("theta"))):
         if not v:
             continue
