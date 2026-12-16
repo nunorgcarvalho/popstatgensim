@@ -536,4 +536,6 @@ def test_candidate_cost_is_linear_in_a_crowded_cell():
         K._build_graph = orig
     assert info["grid"] == ["x", "y"]
     assert edges["E"] <= 2 * cand.k * edges["nodes"] / 2 + 1
-    assert t_big / t_small < 8.0, (t_small, t_big)
+    # 4 times the pool: proportional cost gives about 4, a per-cell quadratic step 16. The bound
+    # leaves room for timing noise on a shared core (the edge bound above is the exact check).
+    assert t_big / t_small < 12.0, (t_small, t_big)
