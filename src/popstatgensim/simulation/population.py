@@ -342,7 +342,9 @@ class Population:
         (`founders.Coalescent`, `founders.TreeSequence`): True (or a directory, or
         ``{"dir", "processes"}``) decodes every founder tile once, in parallel processes, into
         a file that later reads and later runs with the same realization and sites reuse
-        (`founders.treeseq`, tile store; the alleles are the same).
+        (`founders.treeseq`, tile store; the alleles are the same). Unset, the store is used
+        from `founders.treeseq.TILE_STORE_MIN_FOUNDERS` (100,000) founders on, when a default
+        directory exists; False never.
     keep_genotypes : None, int or "all"
         Generations whose genotypes are kept (see the module docstring): None the store's
         default (mosaic: all; dense: the latest 2), an int the latest that many, ``"all"``

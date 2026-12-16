@@ -88,6 +88,7 @@ JOINT = {
     "simulation:ukb_like@3": (V, H, V, V, NA),
     "simulation:ukb_like@4": (V, H, V, V, NA),
     "simulation:ukb_like@5": (V, H, V, V, NA),
+    "simulation:ukb_like@6": (V, H, V, V, NA),
 }
 
 

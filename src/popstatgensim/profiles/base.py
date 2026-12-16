@@ -632,7 +632,12 @@ class PopulationProfile(_FamilyProfile):
             return fam, []
         co = dict(fam.coalescent or {})
         notes = []
-        if co.get("model") is None and co.get("demography") is None \
+        curve = (getattr(fam, "size_curve", None) or {}).get("history")
+        if co.get("model") is None and co.get("demography") is None and curve is not None:
+            co["model"] = curve
+            co.setdefault("deme", histories.history(co["model"]).deme)
+            notes.append(f"coalescent founders: history {co['model']} (the size curve's)")
+        elif co.get("model") is None and co.get("demography") is None \
                 and type(fam).coalescent_history is not None:
             co["model"] = type(fam).coalescent_history
             co.setdefault("deme", histories.history(co["model"]).deme)
@@ -643,7 +648,12 @@ class PopulationProfile(_FamilyProfile):
                 notes.append(f"coalescent founders: run-in of {co['runin']:g} generations (the "
                              "version's generations)")
             notes += histories.history(co["model"]).notes(co["runin"])
-        if co.get("handoff_ratio") is None and co.get("handoff_size") is None:
+        is_curve = histories.is_named(co.get("model")) \
+            and histories.history(co["model"]).handoff == "curve"
+        if is_curve:
+            notes.append(f"coalescent founders: {co['model']} sets the size at the hand-off "
+                         "(one curve for both time scales, D-0169)")
+        elif co.get("handoff_ratio") is None and co.get("handoff_size") is None:
             shaped = sorted(set(self.overrides) - KEEPS_HANDOFF_RATIO)
             r = self.handoff_ratio
             if r is not None and not shaped:

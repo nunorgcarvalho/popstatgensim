@@ -19,6 +19,10 @@ Histories:
   bridge), then 115,000 declining backward exponentially to 9,279 at 204.6 generations,
   Tennessen's sizes above. Mutation rate 2.36e-8. Valid for cohorts near 20,000 with a
   50-generation run-in, until the short time scale gets a size trajectory (M52-design option B).
+* ``uk_fitted@2`` (**provisional**; stage 2, ``validation/deep_time/stage2.md``): one
+  effective-size curve for both time scales (``handoff="curve"``, D-0169), log-linear between
+  knots (`UK_FITTED_2_KNOTS`), fitted to UK Biobank's hap-IBD calls by length; run-in 30
+  generations (D-0175). The run-in's sizes come from the same curve (`runin_census`).
 """
 
 from __future__ import annotations
@@ -27,7 +31,9 @@ import dataclasses
 import math
 from typing import Any
 
-__all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "shift_graph",
+__all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "curve_graph", "shift_graph",
+           "runin_census", "runin_target_sizes", "handoff_founders",
+           "EW_BIRTHS_PER_GENERATION", "ew_births_shape", "UK_FITTED_2_KNOTS",
            "dtwf_window", "STEEP_RATE", "DTWF_STEP"]
 
 #: A size change is steep when its log-ratio is at least this times its age above the hand-off:
@@ -55,6 +61,28 @@ class History:
     max_runin: float
     description: str
     source: str
+    #: ``"placeholder"``: the epoch just above the hand-off is a stand-in that `Coalescent`
+    #: overwrites with the hand-off size (D-0142, version 1). ``"curve"``: one effective-size
+    #: curve over the whole time axis, read by both time scales (D-0169): `Coalescent` keeps it
+    #: as written above the hand-off, and the run-in follows it below
+    #: (`population.SizeTrajectory.from_history`), so the hand-off is continuous by construction.
+    handoff: str = "placeholder"
+
+    def size_at(self, t: float) -> float:
+        """Effective size of the sampled deme ``t`` generations before today."""
+        import demes
+
+        g = self.__dict__.get("_resolved")
+        if g is None:
+            g = demes.Builder.fromdict(dict(self.graph)).resolve()
+            object.__setattr__(self, "_resolved", g)
+        t = float(t)
+        if t < 0:
+            raise ValueError(f"t must be >= 0, got {t}")
+        for ep in g[self.deme].epochs:
+            if ep.end_time <= t <= ep.start_time:
+                return _size_at(ep, t)
+        raise ValueError(f"time {t} is outside deme {self.deme}")
 
     def notes(self, runin: float | None) -> list[str]:
         """Notes for a build record: the status, and a run-in that differs from the fit's."""
@@ -96,6 +124,130 @@ HISTORIES: dict[str, History] = {
                     "trajectory for the short time scale (D-0152)",
         source="validation/deep_time/stage1b_fit.md (section 6); D-0152"),
 }
+
+
+def curve_graph(knots, deme: str = "UK") -> dict:
+    """A one-deme demes graph in time before today whose size is log-linear (exponential)
+    between ``knots``, ``[(t, Ne), ...]`` with ``t`` increasing from 0 (today); the last knot
+    must be Tennessen et al.'s European size at 204.6 generations (9,279), above which their
+    sizes hold. The family of ``uk_fitted@2`` (D-0169)."""
+    ks = [(float(t), float(n)) for t, n in knots]
+    if ks[0][0] != 0.0:
+        raise ValueError("the first knot must be at t = 0 (today)")
+    if any(b[0] <= a[0] for a, b in zip(ks, ks[1:])):
+        raise ValueError("knot times must increase")
+    if ks[-1][0] != _T_EUR_GROWTH or abs(ks[-1][1] - _N_EUR_GROWTH) > 1e-6 * _N_EUR_GROWTH:
+        raise ValueError(f"the last knot must be ({_T_EUR_GROWTH}, {_N_EUR_GROWTH})")
+    if any(n <= 0 for _, n in ks):
+        raise ValueError("sizes must be > 0")
+    epochs = [{"end_time": 5920.0, "start_size": 7310.0},
+              {"end_time": 2040.0, "start_size": 14474.0},
+              {"end_time": 920.0, "start_size": 1861.0},
+              {"end_time": _T_EUR_GROWTH, "start_size": 1032.0, "end_size": _N_EUR_GROWTH}]
+    for (t0, n0), (t1, n1) in reversed(list(zip(ks, ks[1:]))):
+        epochs.append({"end_time": t0, "start_size": n1, "end_size": n0})
+    return {"time_units": "generations", "demes": [{"name": deme, "epochs": epochs}]}
+
+
+#: Knots of ``uk_fitted@2`` (stage 2's curve F4; ``validation/deep_time/stage2.md``).
+UK_FITTED_2_KNOTS = ((0.0, 610085.19120746), (20.0, 610085.19120746), (60.0, 337515.84660502657),
+                     (120.0, 24299.847668656403), (_T_EUR_GROWTH, _N_EUR_GROWTH))
+
+HISTORIES["uk_fitted@2"] = History(
+    name="uk_fitted@2", deme="UK", graph=curve_graph(UK_FITTED_2_KNOTS),
+    mutation_rate=2.36e-8, status="provisional", fitted_runin=30.0, max_runin=200.0,
+    description="one effective-size curve for both time scales (D-0169): 610,085 over the last 20 "
+                "generations, log-linear to 337,516 at 60, 24,300 at 120 and Tennessen et al.'s "
+                "9,279 at 204.6, their sizes above; fitted to UK Biobank's hap-IBD calls at 2-4, "
+                "4-6 and 6-10 cM (stage 2, curve F4; the bands fix integrals of the curve, not its "
+                "shape); run-in 30 generations (D-0175)",
+    source="validation/deep_time/stage2.md; D-0169, D-0174, D-0175",
+    handoff="curve")
+
+
+# -- the run-in's sizes from the curve (D-0169) ---------------------------------------------------
+
+def _ne_curve(curve):
+    """``curve`` as a function of time before today: a callable, or a named history."""
+    if callable(curve):
+        return curve
+    return history(curve).size_at
+
+
+#: Live births per generation in England and Wales, ``(mean birth year, births)``, latest
+#: generation first (generation interval 29.5 years, the UK profile's; latest generation's
+#: mean birth year 1985; a generation is the births within 14.75 years of its mean year).
+#: Sources: ONS, "Birth summary tables, England and Wales: 2022", Table 1 (live births per
+#: year, 1838-2022); before 1838, the 1911 Census of England and Wales, General Report, Table 1
+#: (population at each census, 1801-1911) times the crude birth rate of 1838-1850 (32.4 per
+#: 1,000, from the same two sources). Generation -5 is half, -6 and -7 wholly, census-based.
+#: Births, not survivors to adulthood: survival rose over the period (an open refinement).
+#: Script and data: ``validation/deep_time/stage2`` (D-0174).
+EW_BIRTHS_PER_GENERATION = (
+    (1985.0, 19338173), (1955.5, 22274561), (1926.0, 20760544), (1896.5, 26885411),
+    (1867.0, 22587126), (1837.5, 14596044), (1808.0, 9469157), (1778.5, 6332692))
+
+
+def ew_births_shape(k: int) -> float:
+    """Births of the generation ``k`` before the latest over the latest's (`EW_BIRTHS_PER_GENERATION`)."""
+    if not 0 <= int(k) < len(EW_BIRTHS_PER_GENERATION):
+        raise ValueError(f"the births series covers generations 0..{len(EW_BIRTHS_PER_GENERATION) - 1} "
+                         f"before the latest, got {k}")
+    return EW_BIRTHS_PER_GENERATION[int(k)][1] / EW_BIRTHS_PER_GENERATION[0][1]
+
+
+def runin_census(curve, runin: int, *, n_per_generation: int, handoff_ratio: float,
+                 tail: int = 6, tail_shape="ew_births") -> dict[int, int]:
+    """Census size of each run-in generation, ``{g: N}`` for ``g`` = 1..``runin``, from an
+    effective-size curve (a named history with ``handoff="curve"``, or a function of time
+    before today).
+
+    Generation ``g`` is born ``runin - g`` generations before today. Above the tail its census
+    is the curve's effective size then over ``handoff_ratio`` (Ne / N, D-0142). The last
+    ``tail`` generations are the cohort layer, where relatives through the third degree are
+    made (D-0174: ``tail = 6``, so the great-grandparents of the cohort's oldest members are
+    in it): generation ``k`` before the latest has ``n_per_generation * shape(k)``, where
+    ``shape`` is the real population's growth (``"ew_births"``: `ew_births_shape`, England and
+    Wales births per generation), or a callable of ``k``, or None for a flat tail. The latest
+    generation is ``n_per_generation`` (``n / yield``) either way, so the cohort's yield holds.
+    Where the tail meets the curve the size steps; the step depends on the cohort's size and
+    is accepted (D-0174). **Assumption**: Ne / N is the ratio measured at constant size (0.82
+    for ``population:uk_1900_1970@5``); under growth it is to be checked."""
+    if tail_shape == "ew_births":
+        shape = ew_births_shape
+    elif tail_shape is None:
+        shape = lambda k: 1.0  # noqa: E731
+    elif callable(tail_shape):
+        shape = tail_shape
+    else:
+        raise ValueError(f"tail_shape must be 'ew_births', None or a callable, got {tail_shape!r}")
+    R, K = int(runin), int(tail)
+    if R < 1:
+        raise ValueError(f"runin must be >= 1, got {runin}")
+    if not 0 <= K <= R:
+        raise ValueError(f"tail must be in 0..runin, got {tail}")
+    if not handoff_ratio > 0:
+        raise ValueError(f"handoff_ratio must be > 0, got {handoff_ratio}")
+    ne = _ne_curve(curve)
+    return {g: (max(1, int(round(int(n_per_generation) * float(shape(R - g))))) if g > R - K
+                else max(1, int(round(float(ne(R - g)) / float(handoff_ratio)))))
+            for g in range(1, R + 1)}
+
+
+def handoff_founders(curve, runin: int, *, handoff_ratio: float) -> int:
+    """Number of founders (the whole population at the hand-off, ``runin`` generations before
+    today): the curve's effective size there over ``handoff_ratio``."""
+    return max(1, int(round(float(_ne_curve(curve)(float(runin))) / float(handoff_ratio))))
+
+
+def runin_target_sizes(curve, runin: int, *, n_per_generation: int, handoff_ratio: float,
+                       tail: int = 6, tail_shape="ew_births"):
+    """`runin_census` as the population's `target_sizes` (`population.SizeTrajectory`)."""
+    from ..population.size import SizeTrajectory
+
+    return SizeTrajectory.from_table(runin_census(curve, runin, n_per_generation=n_per_generation,
+                                                  handoff_ratio=handoff_ratio, tail=tail,
+                                                  tail_shape=tail_shape))
 
 
 def is_named(model: str | None) -> bool:
