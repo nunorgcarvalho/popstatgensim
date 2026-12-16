@@ -179,7 +179,9 @@ sensitivity:
     # early birth carries fully to its offspring (the stationary rule carries a share s of it)
     - {name: diag_exact_years_5_6, set: {birth_years: exact}, generations: [5, 6]}
 
-# The capped fit (`fit2`): re-mating at the baseline, arm A, against UK Biobank @2 plus the
+# NOT ADOPTED (user, 2026-12-16: the longer reproductive span's trade-off in counts is not wanted;
+# stopped after 6 of 15 design points, kept as a finding in v2/fit2_span_not_adopted.json).
+# The span fit (`fit2`): re-mating at the baseline, arm A, against UK Biobank @2 plus the
 # degree-2 gap bins (cohort_targets_corrected_gap). Parameters: the way (b) share of the tail's
 # size changes (as in config.yaml's cohort fit) and two deviations of the adults of generations
 # 4 and 5 (the cohort's great-grandparents and grandparents) from the baseline, which holds from
@@ -206,17 +208,48 @@ verify2:
   draws: 4
   extra: {}
 
-# Participation shared within nuclear families (ascertainment:ukb_like@5's family_sd, 0 in the
-# released profile) at the capped fit, the other ascertainment parameters as released.
-recruit:
-  point: capped_plus_deviation
-  seeds: [701, 702, 703]
+# @2 with `related` fitted too (coordinator, 2026-12-16: relative counts first); the degree-2
+# gap bins are reported, not fitted.
+cohort_targets_corrected_related:
+  PO: {value: 128.09, tolerance: 12.0}
+  FS: {value: 463.62, tolerance: 25.0}
+  deg2: {value: 227.07, tolerance: 20.0}
+  deg3: {value: 1256.60, tolerance: 70.0}
+  related: {value: 3012.70, tolerance: 150.0}
+  deg2_gap_0_9: {value: 0.307, tolerance: 0.05, use: check}
+  deg2_gap_10_19: {value: 0.432, tolerance: 0.05, use: check}
+  deg2_gap_20p: {value: 0.261, tolerance: 0.05, use: check}
+  MZ: {value: 3.67, tolerance: 1.5, use: check}
+
+# The delivered capped fit (user decision of 2026-12-16): re-mating at the baseline, arm A,
+# targets @2 plus related, no historical lever. The tail's sizes are met by the way (b) share
+# (ever-mating offsets) and the fertility level (the rest), as in config.yaml's cohort fit. Each
+# population is read at every family_sd (ascertainment:ukb_like@5's participation effect shared
+# by a nuclear family and center; 0 in the released profile): family_sd = 0 is the delivered fit,
+# family_sd free a recruitment sensitivity. Every point is re-anchored (generation 7 at 1955.5).
+# The lever below is only used by verify3's span row (a sensitivity, not part of the fit).
+fit3:
+  targets: cohort_targets_corrected_related
+  remating: 1.0
+  scale: 0.1
+  seeds: [1, 2, 3]
   draws: 4
-  params:
-    - {family_sd: 0.0}
-    - {family_sd: 0.5}
-    - {family_sd: 1.0}
+  reanchor: {scale: 0.03, seed: 1}
+  share_grid: [0.0, 0.25, 0.5, 0.75, 1.0]
+  family_sd_grid: [0.0, 0.5, 1.0]
+  parameters:
+    - {name: share_propensity, kind: way_share, way: b_propensity, bounds: [0.0, 1.0]}
+    - {name: midpoint_shift, kind: lever, shift: {fertility_by_age.midpoint: 1.0}, weights: {4: 1.0, 5: 1.0}, bounds: [0.0, 8.0]}
+
+# Out of seed: fit3's minima (delivered, with_recruitment) and the span row (the delivered share
+# with the fertility-by-age midpoint of generations 4-5 moved 1.5 years later: the exchange rate
+# between the degree-2 gap shares and the counts; not adopted).
+verify3:
+  seeds: [601, 602, 603, 604]
+  draws: 4
+  extra:
+    span_midpoint_+1.5: {share_propensity: delivered, midpoint_shift: 1.5}
 
 export2:
-  arm: capped_plus_deviation
-  note: "PROVISIONAL UK fit of the yearly model with re-mating capped at the baseline (user decisions of 2026-12-16: separation about 10% by year 10, founders' birth-year SD 6, targets ukb_family_counts@2 plus UK Biobank's degree-2 birth-year gap bins). Arm A is the fit with the generation 4-5 deviations (fertility-by-age midpoint and fecundity spread); by_targets also holds the capped baseline (no deviation). Rerun after the dispersal refit with validation/mating_fit_uk/run.py capped --config validation/mating_fit_uk/config_capped.yaml. The first provisional fit (uk_yearly_provisional) is kept beside it."
+  arm: delivered
+  note: "PROVISIONAL UK fit of the yearly model with re-mating capped at the baseline (user decisions of 2026-12-16: separation about 10% by year 10, founders' birth-year SD 6, targets ukb_family_counts@2 with related; the degree-2 birth-year gap bins are a known mismatch, reported, not fitted). Arm A (delivered): the tail's sizes met by the ever-mating share deviation and the fertility level, the released ascertainment. by_targets also holds the recruitment sensitivity (family_sd fitted) and the span row (not adopted). Rerun after the dispersal refit with validation/mating_fit_uk/run.py capped --config validation/mating_fit_uk/config_capped.yaml. The first provisional fit (uk_yearly_provisional) is kept beside it."
