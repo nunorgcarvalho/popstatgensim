@@ -531,11 +531,50 @@ def test_candidate_cost_is_linear_in_a_crowded_cell():
     try:
         run(500, 0)                                       # compile
         t_small = min(run(4000, s)[0] for s in (1, 2, 3))
-        t_big, info = min((run(16000, s) for s in (4, 5, 6)), key=lambda r: r[0])
+        big = [run(16000, s) for s in (4, 5, 6)]
+        t_big = min(r[0] for r in big)
     finally:
         K._build_graph = orig
-    assert info["grid"] == ["x", "y"]
+    # the automatic grid orders its variables by span in cells (here both about 60 widths), so
+    # which comes first depends on the seed's data, not on the run
+    assert all(sorted(r[1]["grid"]) == ["x", "y"] for r in big)
     assert edges["E"] <= 2 * cand.k * edges["nodes"] / 2 + 1
     # 4 times the pool: proportional cost gives about 4, a per-cell quadratic step 16. The bound
     # leaves room for timing noise on a shared core (the edge bound above is the exact check).
     assert t_big / t_small < 12.0, (t_small, t_big)
+
+
+_HASHSEED_SCRIPT = """
+import hashlib, numpy as np, popstatgensim as psg
+from popstatgensim.mating.yearly import Affinity, Candidates, YearlyMating, eta_from_rate
+aff = Affinity.kernel("age", 2.5, male_offset=2.5) + Affinity.kernel(("x", "y"), 0.3)
+m = YearlyMating(propensity_first=(eta_from_rate(0.3),), propensity_again=(eta_from_rate(0.2),),
+                 affinity=aff, relatedness_penalty=10.0, candidates=Candidates(exact_below=0, k=16),
+                 founder_birth_year=(1900.0, 6.0))
+S = psg.Structure.grid(6, 6, n=60, m=0.2)
+F = psg.founders.Structured.grid(6, 6, n=60, fst_by_level=(0.003, 0.003, 0.003))
+pop = psg.Population(genome=psg.GenomeMap.uniform(100), founders=F,
+                     structure=S, mating=m, seed=5).run(2)
+ind, h = pop.individuals, pop.mate_history
+parts = [ind.mother, ind.father, ind.sex, ind.deme, ind.attrs["birth_year"], h.female, h.male,
+         h.formed, np.nan_to_num(h.separated, nan=-1.0)]
+print("G", pop.log[1]["mating"]["yearly"]["samplers"])
+print("H", hashlib.sha1(b"".join(np.ascontiguousarray(np.asarray(a)).tobytes() for a in parts)).hexdigest())
+"""
+
+
+def test_yearly_output_does_not_depend_on_the_string_hash_seed():
+    """Same seed, same output in separate processes whatever PYTHONHASHSEED (no set or hash
+    order reaches the random stream): age and location matching on a grid, relatedness penalty,
+    candidate sampler."""
+    import os
+    import subprocess
+    import sys
+
+    out = []
+    for h in ("0", "12345"):
+        env = dict(os.environ, PYTHONHASHSEED=h)
+        r = subprocess.run([sys.executable, "-c", _HASHSEED_SCRIPT], env=env, capture_output=True,
+                           text=True, check=True)
+        out.append([x for x in r.stdout.splitlines() if x.startswith("H ")][-1])
+    assert out[0] == out[1]
