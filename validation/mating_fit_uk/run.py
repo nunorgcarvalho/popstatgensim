@@ -2205,6 +2205,13 @@ def spacing_report(C) -> list[str]:
         rows.append((f"childless-constrained (seeds {[e['seed'] for e in r['evaluations']]})", with_intervals(r["cohort"], r["evaluations"]),
                      [with_intervals(e["cohort"], [e]) for e in r["evaluations"]]))
     if os.path.exists(out_path(C, "spacing.json")):
+        if os.path.exists(out_path(C, "verify3.json")):
+            sp = set(C["spacing"]["seeds"])
+            ev = [e for e in read(C, "verify3.json")["delivered"]["evaluations"] if e["seed"] in sp]
+            if ev:
+                rows.append((f"spacing reference: delivered at seed(s) {sorted(sp)}",
+                             with_intervals(mean_rows([r for e in ev for r in e["cohorts"]]), ev),
+                             [with_intervals(e["cohort"], [e]) for e in ev]))
         for n, r in read(C, "spacing.json").items():
             rows.append((f"spacing sensitivity: {n} {r['spec'] or ''}", r["cohort"], r["seed_means"]))
     if os.path.exists(out_path(C, "spacing_fit.json")):
