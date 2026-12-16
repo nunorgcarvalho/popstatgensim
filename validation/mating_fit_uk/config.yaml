@@ -59,6 +59,8 @@ uk:
   location_width: 7.0              # km; mates mostly within the 20 km cell, as the rounds model
   anchor: {generation: 7, year: 1955.5}   # the cohort's generation on EW births' 1941-1970 center
   ascertainment: ascertainment:ukb_like@5
+  # UK Biobank's birth-year deciles (ascertainment:ukb_like@5's year_quantiles), for the report
+  ukb_year_quantiles: [1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971]
   rounds_profile: population:uk_1900_1970@6   # the rounds model compared (its mating, ages)
 
 # The cohort-level targets: UK Biobank's KING counts per 10,000 (targets:ukb_family_counts@1),

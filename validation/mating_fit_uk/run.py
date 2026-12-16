@@ -956,6 +956,7 @@ def stage_report(C, a):
                 f"{k}: " + ", ".join(f"{n} {v:+.1f}" for n, v in R_["surface"][k]["coef"].items()
                                      if n != "1" and "*" not in n) for k in keys if k in R_["surface"]))
             L.append("")
+    L += _variant_report(C)
     if os.path.exists(out_path(C, "compare_summary.json")):
         S = read(C, "compare_summary.json")
         L += [f"## Comparison (scale {C['compare']['scale']}, seeds {C['compare']['seeds']})", "",
@@ -981,6 +982,92 @@ def stage_report(C, a):
     print(txt)
     with open(out_path(C, "report.md"), "w") as f:
         f.write(txt + "\n")
+
+
+UKB_DEG2_GAP = {"deg2_gap_0_9": 0.307, "deg2_gap_10_19": 0.432, "deg2_gap_20_29": 0.261,
+                "deg2_gap_30p": 0.0001, "deg2_gap_mean": 14.31, "deg2_gap_sd": 7.34}
+DETAIL = ["deg2_HS", "deg2_AV", "deg2_GP", "deg2_other", "deg3_1C", "deg3_HAV", "deg3_other"]
+GAPS = ["deg2_gap_mean", "deg2_gap_sd", "deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20_29", "deg2_gap_30p"]
+
+
+def _pop_mean(pops, path, default=None):
+    vals = []
+    for p in pops:
+        x = p
+        for k in path:
+            x = x.get(k) if isinstance(x, dict) else None
+            if x is None:
+                break
+        if x is not None:
+            vals.append(float(x))
+    return float(np.mean(vals)) if vals else default
+
+
+def _variant_report(C) -> list[str]:
+    """Every arm's cohort fits (variants: target set, re-mating free or capped) out of seed, the
+    degree-2/3 decomposition and degree-2 birth-year gaps beside rounds and UK Biobank, and the
+    birth-year tables."""
+    rows = []
+    for arm in ("A", "B"):
+        if os.path.exists(out_path(C, f"cohort_{arm}.json")):
+            for v, b in (read(C, f"cohort_{arm}.json").get("best_by_targets") or {}).items():
+                rows.append((arm, v, b))
+    if not rows:
+        return []
+    keys = ["PO", "FS", "deg2", "deg3", "related"]
+    L = ["## Cohort fits by variant (out of seed: fresh seeds, mean over seeds and draws; SD over draws)", "",
+         "Variants: v1 = UK Biobank as published; v2_corrected = excess-relatives pairs removed; "
+         "_cap5 = re-mating bounded at 5% multi-mate mothers; v2_gap = v2 plus the degree-2 "
+         "birth-year gap bins.", "",
+         "| arm | variant | share_propensity | remating | founder SD | multi-mate mothers (gen 6) | "
+         + " | ".join(keys) + " | cost v1 | cost v2 | cost v2+gap |", "|---" * (len(keys) + 9) + "|"]
+    for name in ("v1", "v2_corrected"):
+        T = cohort_targets(C, name)
+        L.append(f"| UK Biobank | {name} | | | | | " + " | ".join(_f(T[k]["value"]) for k in keys) + " | | | |")
+    for arm, v, b in rows:
+        th, o, pops = b["theta"], b["out_of_seed"], b.get("out_of_seed_population") or []
+        mm = _pop_mean(pops, ["multi_mate_mothers", "share", "6"])
+        co = b.get("cost_out_of_seed_other", {})
+        L.append(f"| {arm} | {v} | {_f(th.get('share_propensity'), 2)} | {_f(th.get('remating'), 2)} | "
+                 f"{_f(th.get('founder_sd', 6.0), 2)} | {_f(mm, 3)} | "
+                 + " | ".join(f"{_f(o.get(k))} ({_f(o.get(k + '_sd'))})" for k in keys)
+                 + f" | {_f(co.get('v1'), 2)} | {_f(co.get('v2_corrected'), 2)} | {_f(co.get('v2_gap'), 2)} |")
+    S = read(C, "compare_summary.json") if os.path.exists(out_path(C, "compare_summary.json")) else {}
+    L += ["", "### Degree 2 and 3 by relationship (per 10,000) and the degree-2 pairs' birth-year gap", "",
+          "| source | " + " | ".join(DETAIL + GAPS) + " |", "|---" * (len(DETAIL) + len(GAPS) + 1) + "|",
+          "| UK Biobank (excess removed; no subtype labels) | " + " | ".join("" for _ in DETAIL) + " | "
+          + " | ".join(_f(UKB_DEG2_GAP[k], 3) for k in GAPS) + " |"]
+    for name, r in S.items():
+        m = r["mean"]
+        L.append(f"| compare: {name} (v1 fit for yearly) | " + " | ".join(_f(m.get(k)) for k in DETAIL) + " | "
+                 + " | ".join(_f(m.get(k), 3) for k in GAPS) + " |")
+    for arm, v, b in rows:
+        o = b["out_of_seed"]
+        L.append(f"| arm {arm} {v} | " + " | ".join(_f(o.get(k)) for k in DETAIL) + " | "
+                 + " | ".join(_f(o.get(k), 3) for k in GAPS) + " |")
+    L += ["", "### Birth years (out of seed, generation 7 = cohort's main generation, 6 = its parents)", ""]
+    for arm, v, b in rows:
+        if v not in ("v1", "v2_corrected"):
+            continue
+        pops = b.get("out_of_seed_population") or []
+        g = {}
+        for gen in ("7", "6"):
+            for cls in ("mother_offspring", "father_offspring", "full_siblings", "half_siblings",
+                        "avuncular", "grandparent_grandchild", "first_cousins"):
+                for st in ("mean", "mean_abs", "sd", "below_14"):
+                    val = _pop_mean(pops, ["gaps", gen, cls, st])
+                    if val is not None:
+                        g[(gen, cls, st)] = val
+        L.append(f"- arm {arm} {v}: " + "; ".join(
+            f"gen {gen} {cls} {st} {val:.3g}" for (gen, cls, st), val in g.items()))
+    if os.path.exists(out_path(C, "compare.json")):
+        L += ["", "Cohort birth-year deciles (compare stage; yearly arms at their v1 fit)", "",
+              "| source | " + " | ".join(f"q{10 * i}" for i in range(11)) + " |", "|---" * 12 + "|"]
+        L.append("| UK Biobank | " + " | ".join(str(x) for x in C["uk"].get("ukb_year_quantiles", [])) + " |")
+        for name, by in read(C, "compare.json").items():
+            dec = np.mean([r["birth_year_deciles"] for e in by.values() for r in e["cohorts"]], axis=0)
+            L.append(f"| {name} | " + " | ".join(f"{x:.1f}" for x in dec) + " |")
+    return L
 
 
 STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_anchor, "ways": stage_ways,
