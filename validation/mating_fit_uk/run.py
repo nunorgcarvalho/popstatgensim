@@ -1,0 +1,813 @@
+"""PROVISIONAL UK fit of the yearly mating model: one driver, every stage from one config.
+
+Stages (each writes JSON into the config's ``out``; ``all`` runs them in order and ``report``
+prints the tables):
+
+``baseline``  one rule set at constant size (stability terms on) fitted to England and Wales
+              vital statistics for women born about 1900-1940 (``uk_1900_1940`` target set),
+              generic founders; `profiles.mating_fit.fit_mating`. Writes ``baseline.json`` (a
+              `MatingFitRecord`).
+``anchor``    the founders' mean birth year that centers the cohort's generation on England
+              and Wales births' 1941-1970 generation, measured on the UK population.
+``ways``      three ways of meeting the tail's target sizes in the UK population: (a) the
+              fertility level alone (soft size regulation's own solve), (b) the share who ever
+              mate (per-generation offsets of the never-mated propensity), (c) parity progression
+              (per-generation offsets of the parity factors); (b) and (c) are calibrated so the
+              solved fertility level stays at its value above the tail. Cohort and population
+              statistics of each.
+``cohort``    the cohort-level fit of UK Biobank's relative rates (``--arm A`` founders'
+              birth-year SD fixed at 6; ``--arm B`` the SD fitted, start 10, floor 8), over the
+              deviation chosen from ``ways``.
+``compare``   the rounds model (``uk.rounds_profile``'s mating) against both arms in the same
+              UK population, same cohort scale and seeds: relative rates with seed spread,
+              population statistics, N_e / N by generation, birth-year tables.
+``costs``     seconds and peak memory per generation at the configured scales.
+
+    OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py all \
+        --config validation/mating_fit_uk/config.yaml
+
+The UK population is the last ``uk.generations`` generations of ``population:uk_1900_1970@6``'s
+run-in (the size curve's census above the tail, then England and Wales births), founders at
+the first of them, for a cohort of ``uk.reference_cohort`` times the stage's ``scale``; the
+pedigree classes through the third degree within the cohort need only the last six generations
+(see the README). Aggregates only.
+"""
+
+from __future__ import annotations
+
+import os
+
+os.environ.setdefault("OPENBLAS_CORETYPE", "Haswell")
+
+import argparse      # noqa: E402
+import copy          # noqa: E402
+import json          # noqa: E402
+import math          # noqa: E402
+import resource      # noqa: E402
+import sys           # noqa: E402
+import time          # noqa: E402
+
+import numpy as np   # noqa: E402
+import yaml          # noqa: E402
+
+from popstatgensim.profiles import mating_fit as MF   # noqa: E402
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))                         # validation/
+sys.path.insert(0, os.path.join(os.path.dirname(HERE), "deep_time", "stage2"))
+
+
+def say(m):
+    print(f"[{time.strftime('%H:%M:%S')}] {m}", flush=True)
+
+
+def peak_gb() -> float:
+    return resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024 ** 2
+
+
+def load_config(path):
+    with open(path) as f:
+        C = yaml.safe_load(f)
+    os.makedirs(C["out"], exist_ok=True)
+    return C
+
+
+def out_path(C, name):
+    return os.path.join(C["out"], name)
+
+
+def write(C, name, obj):
+    p = out_path(C, name)
+    with open(p, "w") as f:
+        json.dump(obj, f, indent=1, default=_json_default)
+    say(f"wrote {p}")
+    return p
+
+
+def read(C, name):
+    with open(out_path(C, name)) as f:
+        return json.load(f)
+
+
+def _json_default(v):
+    if isinstance(v, (np.integer,)):
+        return int(v)
+    if isinstance(v, (np.floating,)):
+        return float(v)
+    if isinstance(v, np.ndarray):
+        return v.tolist()
+    return str(v)
+
+
+def parametrization(C) -> MF.Parametrization:
+    p = copy.deepcopy(MF.DEFAULT_PARAMETERS)
+    p.update(copy.deepcopy(C.get("parametrization") or {}))
+    return MF.Parametrization(p)
+
+
+# -- baseline ------------------------------------------------------------------------------------
+
+def baseline_problem(C) -> MF.MatingFitProblem:
+    B = C["baseline"]
+    T = MF.target_set(B["targets"])
+    if B.get("trends", True):
+        T = T.with_trends()
+    S = MF.PopulationSetup(n=int(B["n"]), generations=int(B["generations"]))
+    return MF.MatingFitProblem(
+        parametrization=parametrization(C).with_values(B.get("fixed") or {}),
+        inputs=tuple(B["inputs"]),
+        populations=[MF.FitPopulation("UK", S, T)], mode="baseline", name=f"{C['name']}:baseline",
+        settings=MF.FitSettings(seeds=tuple(B["seeds"]), max_nfev=int(B["max_nfev"]), workers=1,
+                                final_seeds=tuple(B["final_seeds"]), final_n=int(B["final_n"])))
+
+
+def stage_baseline(C, a):
+    prob = baseline_problem(C)
+    ck = out_path(C, "baseline.json")
+    start = MF.MatingFitRecord.read(ck) if (a.resume and os.path.exists(ck)) else None
+    rec = MF.fit_mating(prob, start=start, checkpoint=ck, log=say)
+    rec.write(ck)
+    for r in rec.table():
+        say(f"  {r['id']:24s} target {r.get('target', float('nan')):9.4f} "
+            f"fitted {r.get('fitted', float('nan')):9.4f} out-of-seed {r.get('out_of_seed', float('nan')):9.4f}")
+    return rec
+
+
+def baseline_values(C) -> dict:
+    """Fitted baseline inputs (natural units)."""
+    rec = MF.MatingFitRecord.read(out_path(C, "baseline.json"))
+    return dict(rec.fitted(0))
+
+
+# -- the UK population ---------------------------------------------------------------------------
+
+def uk_sizes(C, scale: float) -> tuple[int, dict[str, int], dict]:
+    """``(founders, {generation: target size}, info)`` of the reduced UK run at ``scale``: the
+    last ``uk.generations`` generations of the reference trajectory (``runin_census`` at
+    ``reference_cohort / yield``), scaled."""
+    from popstatgensim.founders import histories as H
+
+    U = C["uk"]
+    ny = int(round(U["reference_cohort"] / U["yield"]))
+    tab = H.runin_census(U["curve"], int(U["runin"]), n_per_generation=ny,
+                         handoff_ratio=float(U["ne_over_n"]), tail=int(U["tail"]),
+                         tail_shape=U["tail_shape"])
+    R, G = int(U["runin"]), int(U["generations"])
+    gens = list(range(R - G, R + 1))
+    sizes = {str(g - gens[0]): max(2, int(round(tab[g] * scale))) for g in gens if g > R - G}
+    n0 = max(2, int(round(tab[R - G] * scale)))
+    info = {"reference_n_per_generation": ny, "runin_generations": gens,
+            "first_tail_generation": G - int(U["tail"]) + 1}
+    return n0, sizes, info
+
+
+def uk_values(C, values: dict, *, sd: float, mean: float | None = None) -> dict:
+    """Inputs of a UK run: the baseline's (or given) values, location matching on, the founders'
+    birth-year spread ``sd`` and mean ``mean`` (default: the anchor's)."""
+    v = {k: x for k, x in values.items()}
+    v["affinity.location_width"] = float(C["uk"]["location_width"])
+    v["founder_birth_year.sd"] = float(sd)
+    if mean is not None:
+        v["founder_birth_year.mean"] = float(mean)
+    return v
+
+
+def build_model(C, values: dict, overrides: dict | None = None):
+    P = parametrization(C)
+    m = P.build(values)
+    if overrides:
+        m = m.replace(overrides=overrides)
+    return m
+
+
+def overrides_for(C, values: dict, changes: dict[int, dict[str, float]]) -> dict:
+    """``YearlyMating.overrides`` from ``{adults' generation: {input: value}}``: only the fields
+    that differ from the base."""
+    P = parametrization(C)
+    base = P.fields(values)
+    out = {}
+    for t, ch in changes.items():
+        f = P.fields({**values, **ch})
+        diff = {k: v for k, v in f.items() if k not in base or not _same(v, base[k])}
+        if diff:
+            out[str(int(t))] = diff
+    return out
+
+
+def _same(a, b):
+    try:
+        r = a == b
+        return bool(np.all(r)) if isinstance(r, np.ndarray) else bool(r)
+    except Exception:       # noqa: BLE001
+        return False
+
+
+def run_uk(C, model, scale: float, seed: int):
+    """The reduced UK population at ``scale`` with ``model`` (a `YearlyMating`, or None for the
+    rounds model of ``uk.rounds_profile``: its mating and forward birth-year model)."""
+    from popstatgensim import profiles
+    from popstatgensim.population.size import SizeTrajectory
+    from popstatgensim.simulation.population import Population
+    from popstatgensim.study.spec import PhaseSpec
+
+    U = C["uk"]
+    n0, sizes, _ = uk_sizes(C, scale)
+    ts = SizeTrajectory(sizes={g: int(s) for g, s in sizes.items()})
+    if model is None:
+        # the rounds model of uk.rounds_profile (@6) is @5's (same mating, ages, geography); @6
+        # adds the size curve and coalescent founders, which the reduced run replaces by its own
+        # sizes and independent founders, so @5's spec is used with those sizes
+        P5 = profiles.population(U["profile"])
+        ps = P5.spec(int(n0), int(seed), skip="pedigree_only")
+        ps = ps.replace(target_sizes=ts, schedule=(PhaseSpec(generations=int(U["generations"])),))
+    else:
+        P5 = profiles.population(U["profile"])
+        ps = P5.spec(int(n0), int(seed), skip="pedigree_only")
+        ps = ps.replace(mating=model, target_sizes=ts, birth_years=None,
+                        schedule=(PhaseSpec(generations=int(U["generations"])),))
+    return Population.from_spec(ps)
+
+
+UKB_YEAR_DECILES = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971)
+COHORT_KEYS = ("n", "PO", "FS", "deg2", "deg3", "deg2+3", "MZ", "related", "two_parent_ratio",
+               "fs_groups", "fs_groups_3plus", "rdr_offspring")
+
+
+def cohort_reading(C, pop, seed: int, draws: int, scale: float) -> list[dict]:
+    """UK Biobank-like cohorts (``uk.ascertainment``) drawn from ``pop``: relative rates per
+    10,000 on pedigree classes, yield, birth-year deciles, generations."""
+    from popstatgensim import profiles
+    from popstatgensim.cohort.calibration import cohort_stats
+    from popstatgensim.cohort.family_structure import family_structure
+
+    A = profiles.ascertainment(C["uk"]["ascertainment"])
+    gen = np.asarray(pop.individuals.generation)
+    by = np.asarray(pop.individuals.attrs["birth_year"], dtype=float)
+    latest = int((gen == gen.max()).sum())
+    out = []
+    for k in range(int(draws)):
+        sc = A.sample(pop, seed=int(seed) * 1000 + 17 + k)
+        fs = family_structure(sc.cohort, classify="pedigree")
+        st = cohort_stats(fs)
+        idx = np.asarray(sc.cohort.idx)
+        row = {q: float(st[q]) for q in COHORT_KEYS if q in st}
+        row["yield"] = float(st["n"]) / latest
+        row["birth_year_deciles"] = np.quantile(by[idx], np.linspace(0, 1, 11)).round(2).tolist()
+        g, c = np.unique(gen[idx], return_counts=True)
+        row["by_generation"] = {str(int(a)): int(b) for a, b in zip(g, c)}
+        out.append(row)
+    return out
+
+
+def mean_rows(rows: list[dict], keys=COHORT_KEYS) -> dict:
+    out = {}
+    for q in keys:
+        v = [r[q] for r in rows if q in r and r[q] is not None and not
+             (isinstance(r[q], float) and math.isnan(r[q]))]
+        if v:
+            out[q] = float(np.mean(v))
+            out[q + "_sd"] = float(np.std(v, ddof=1)) if len(v) > 1 else None
+    return out
+
+
+def pop_reading(C, pop, *, kin: bool = True, gaps: bool = True) -> dict:
+    """Population statistics by generation (aggregates)."""
+    from popstatgensim import quantities as Q
+    from stage_d import ne_by_generation
+
+    G = int(pop.generation)
+    gen = np.asarray(pop.individuals.generation)
+    by = np.asarray(pop.individuals.attrs["birth_year"], dtype=float)
+    out = {"sizes": [int((gen == g).sum()) for g in range(G + 1)],
+           "birth_year": [[round(float(by[gen == g].mean()), 2), round(float(by[gen == g].std()), 2)]
+                          for g in range(G + 1)]}
+    ctx = Q.QuantityContext(pop, None)
+
+    def series(text, gens):
+        m = Q.evaluate(pop, None, [{"quantity": text, "on": {"generation": list(gens)}}], context=ctx)[0]
+        from popstatgensim.profiles.mating_fit.evaluate import _rows
+        tab: dict = {}
+        for g, c, v, s in _rows(m):
+            tab.setdefault(str(c), {})[str(g)] = v
+        return tab
+
+    out["offspring_female"] = series("offspring_distribution(; sex=female, se=none)", range(0, G))
+    out["offspring_male"] = series("offspring_distribution(; sex=male, se=none)", range(0, G))
+    out["mother_age"] = series("parent_age(; sex=female, which=all, se=none)", range(0, G))
+    out["father_age"] = series("parent_age(; sex=male, which=all, se=none)", range(0, G))
+    out["mate_age_gap"] = series("mate_age_gap(; se=none)", range(0, G))
+    out["multi_mate_mothers"] = series("multi_mate_parents(; sex=female, se=none)", range(0, G))
+    out["sibship"] = series("sibship()", range(1, G + 1))
+    if kin:
+        out["kin_per_person"] = series(
+            "kin_counts(; classes=[full_siblings, half_siblings, aunts_uncles_any, cousins_any, "
+            "degree_2, degree_3], se=none)", [G - 1, G - 2])
+    out["ne"] = ne_by_generation(pop)
+    logs = []
+    for e in pop.log[1:]:
+        y = ((e.get("mating") or {}).get("yearly")) or {}
+        b = ((e.get("mating") or {}).get("birth_years")) or {}
+        logs.append({"generation": e["generation"], "fertility_level": y.get("fertility_level"),
+                     "ever_mated": y.get("ever_mated"), "target": y.get("target"),
+                     "births": y.get("births"), "mother_gap_below_14": b.get("mother_gap_below_14"),
+                     "sd": b.get("sd"), "seconds": (e.get("timing") or {}).get("mating")})
+    out["yearly_log"] = logs
+    if gaps:
+        from yearly_mating_scale import relative_gaps
+        out["gaps"] = {str(g): relative_gaps(pop, g) for g in (G - 1, G - 2)}
+    return out
+
+
+def evaluate_uk(C, model, scale, seed, draws, *, kin=True, gaps=True) -> dict:
+    t0 = time.time()
+    pop = run_uk(C, model, scale, seed)
+    t1 = time.time()
+    rows = cohort_reading(C, pop, seed, draws, scale)
+    pr = pop_reading(C, pop, kin=kin, gaps=gaps)
+    return {"seed": seed, "scale": scale, "cohorts": rows, "cohort": mean_rows(rows),
+            "population": pr, "run_s": t1 - t0, "read_s": time.time() - t1, "peak_gb": peak_gb()}
+
+
+def nu_levels(ev) -> list[float]:
+    return [r["fertility_level"] for r in ev["population"]["yearly_log"]]
+
+
+# -- anchor --------------------------------------------------------------------------------------
+
+def anchor_mean(C, values, sd, scale=0.05, seed=1) -> dict:
+    """Founders' mean birth year that puts generation ``anchor.generation`` at ``anchor.year``:
+    one run at a guess (the baseline's mean mother's age as the generation interval), then
+    shifted by the miss (the run's interval is unchanged by a shift)."""
+    A = C["uk"]["anchor"]
+    g, year = int(A["generation"]), float(A["year"])
+    L = float(values.get("_interval", 28.5))
+    guess = year - g * L
+    pop = run_uk(C, build_model(C, uk_values(C, values, sd=sd, mean=guess)), scale, seed)
+    gen = np.asarray(pop.individuals.generation)
+    by = np.asarray(pop.individuals.attrs["birth_year"], dtype=float)
+    got = float(by[gen == g].mean())
+    interval = (got - float(by[gen == 0].mean())) / g
+    return {"mean": guess + (year - got), "guess": guess, "realized_at_guess": got,
+            "interval": interval}
+
+
+def stage_anchor(C, a):
+    vals = baseline_values(C)
+    out = {}
+    for arm, sd in (("A", 6.0), ("B", 10.0)):
+        out[arm] = anchor_mean(C, vals, sd)
+        say(f"anchor arm {arm} (sd {sd}): founders' mean {out[arm]['mean']:.2f}, interval "
+            f"{out[arm]['interval']:.2f}")
+    write(C, "anchor.json", out)
+
+
+def anchored(C, arm):
+    return read(C, "anchor.json")[arm]["mean"]
+
+
+# -- three ways of meeting the target sizes ------------------------------------------------------
+
+WAYS = {
+    "a_fertility": None,                                           # the solve alone
+    "b_propensity": [("propensity_first.peak", "logit")],          # share who ever mate
+    "c_parity": [("fertility_by_parity.h1", "log"), ("fertility_by_parity.h2", "log"),
+                 ("fertility_by_parity.h3", "log")],               # parity progression
+}
+
+
+def _tr(t, v):
+    return math.log(v / (1 - v)) if t == "logit" else math.log(v)
+
+
+def _itr(t, x):
+    return 1 / (1 + math.exp(-x)) if t == "logit" else math.exp(x)
+
+
+def way_changes(base: dict, way, offsets: dict[int, float]) -> dict[int, dict[str, float]]:
+    out = {}
+    for t, d in offsets.items():
+        out[t] = {name: _itr(tr, _tr(tr, float(base[name])) + d) for name, tr in way}
+    return out
+
+
+def calibrate_way(C, base, way, scale, seed, iterations, adults) -> dict:
+    """Per-generation offsets of ``way`` (on its transformed scale) so that the solved fertility
+    level of each tail generation's adults stays at its value above the tail (the mean of the
+    adults' generations before ``adults``): a secant iteration per generation."""
+    offs = {t: 0.0 for t in adults}
+    hist = []
+    prev = None
+    slope = {t: 1.5 for t in adults}       # d offset / d log(nu ratio), first guess
+    for it in range(int(iterations) + 1):
+        ov = overrides_for(C, base, way_changes(base, way, offs))
+        pop = run_uk(C, build_model(C, base, ov), scale, seed)
+        nus = [e["mating"]["yearly"]["fertility_level"] for e in pop.log[1:]]
+        ref = float(np.mean(nus[:min(adults)]))
+        lr = {t: math.log(nus[t] / ref) for t in adults}
+        hist.append({"iteration": it, "offsets": dict(offs), "nu": nus, "nu_ref": ref,
+                     "log_ratio": lr})
+        say(f"   iteration {it}: offsets {[round(offs[t], 3) for t in adults]}, log(nu/nu_ref) "
+            f"{[round(lr[t], 3) for t in adults]}")
+        if it == int(iterations):
+            break
+        if prev is not None:
+            for t in adults:
+                dl = lr[t] - prev[1][t]
+                if abs(dl) > 0.01:
+                    s = -(offs[t] - prev[0][t]) / dl
+                    if 0.2 < s < 20:
+                        slope[t] = s
+        prev = (dict(offs), lr)
+        offs = {t: float(np.clip(offs[t] + slope[t] * lr[t], -4, 4)) for t in adults}
+    return {"offsets": offs, "history": hist}
+
+
+def stage_ways(C, a):
+    W = C["ways"]
+    vals = baseline_values(C)
+    base = uk_values(C, vals, sd=6.0, mean=anchored(C, "A"))
+    G = int(C["uk"]["generations"])
+    first_tail = uk_sizes(C, 1.0)[2]["first_tail_generation"]
+    adults = list(range(first_tail - 1, G))       # adults whose offspring are the tail
+    path = out_path(C, "ways.json")
+    res = json.load(open(path)) if (a.resume and os.path.exists(path)) else {}
+    for name, way in WAYS.items():
+        if name in res and res[name].get("done"):
+            continue
+        say(f"way {name}")
+        cal = None
+        ov = None
+        if way is not None:
+            cal = calibrate_way(C, base, way, W["scale"], W["seeds"][0], W["iterations"], adults)
+            ov = overrides_for(C, base, way_changes(base, way, cal["offsets"]))
+        evs = [evaluate_uk(C, build_model(C, base, ov), W["scale"], s, W["draws"])
+               for s in W["seeds"]]
+        allrows = [r for e in evs for r in e["cohorts"]]
+        res[name] = {"calibration": cal, "overrides": ov, "evaluations": evs,
+                     "cohort": mean_rows(allrows), "seed_means": [e["cohort"] for e in evs],
+                     "done": True}
+        c = res[name]["cohort"]
+        say(f"  {name}: " + ", ".join(f"{k} {c[k]:.1f}" for k in ("PO", "FS", "deg2", "deg3", "MZ", "related")))
+        write(C, "ways.json", res)
+
+
+# -- cohort-level fit ----------------------------------------------------------------------------
+
+def cohort_params(C, arm) -> list[dict]:
+    """The cohort fit's parameters: ``cohort_fit.parameters`` (shares of the tail's size change
+    carried by a way of ``ways``: its calibrated per-generation offsets times the share), plus,
+    in arm B, the founders' birth-year spread."""
+    ps = [dict(p) for p in C["cohort_fit"]["parameters"]]
+    if arm == "B":
+        ps.append(dict(C["cohort_fit"]["arm_B_sd"], name="founder_sd", kind="sd"))
+    return ps
+
+
+def cohort_model(C, arm, theta: dict, ways: dict, base_vals: dict, anchors: dict):
+    sd = float(theta.get("founder_sd", 6.0))
+    mean = anchors[arm]["mean"] if arm == "A" else anchor_for_sd(anchors, sd)
+    base = uk_values(C, base_vals, sd=sd, mean=mean)
+    changes: dict[int, dict] = {}
+    for p in C["cohort_fit"]["parameters"]:
+        w = float(theta[p["name"]])
+        way = WAYS[p["way"]]
+        offs = {int(t): w * float(d) for t, d in ways[p["way"]]["calibration"]["offsets"].items()}
+        for t, ch in way_changes(base, way, offs).items():
+            changes.setdefault(t, {}).update(ch)
+    ov = overrides_for(C, base, changes)
+    return base, ov
+
+
+def anchor_for_sd(anchors, sd):
+    """The anchor depends on the spread only through the realized interval; interpolate between
+    the two measured arms (A at 6, B at 10)."""
+    a, b = anchors["A"], anchors["B"]
+    w = (sd - 6.0) / 4.0
+    return a["mean"] + w * (b["mean"] - a["mean"])
+
+
+def cohort_targets(C):
+    return {k: v for k, v in C["cohort_targets"].items()}
+
+
+def cohort_cost(C, stats: dict) -> float:
+    return float(sum(((stats[k] - t["value"]) / t["tolerance"]) ** 2
+                     for k, t in cohort_targets(C).items() if t.get("use", "fit") == "fit"))
+
+
+def design_points(ps) -> list[dict]:
+    """A central composite design over the parameters' ranges: the center, the axial points
+    and the corners (``1 + 2p + 2^p`` points)."""
+    import itertools
+
+    lo = np.array([p["bounds"][0] for p in ps], float)
+    hi = np.array([p["bounds"][1] for p in ps], float)
+    c, h = (lo + hi) / 2, (hi - lo) / 2
+    pts = [np.zeros(len(ps))]
+    for i in range(len(ps)):
+        for s in (-1, 1):
+            e = np.zeros(len(ps))
+            e[i] = s
+            pts.append(e)
+    pts += [np.array(x, float) for x in itertools.product((-1, 1), repeat=len(ps))]
+    return [{p["name"]: float(c[i] + h[i] * u[i]) for i, p in enumerate(ps)} for u in pts]
+
+
+def quad_features(ps, theta_list):
+    lo = np.array([p["bounds"][0] for p in ps], float)
+    hi = np.array([p["bounds"][1] for p in ps], float)
+    U = np.array([[(t[p["name"]] - (lo[i] + hi[i]) / 2) / ((hi[i] - lo[i]) / 2)
+                   for i, p in enumerate(ps)] for t in theta_list])
+    cols = [np.ones(len(U))] + [U[:, i] for i in range(U.shape[1])]
+    names = ["1"] + [p["name"] for p in ps]
+    for i in range(U.shape[1]):
+        for j in range(i, U.shape[1]):
+            cols.append(U[:, i] * U[:, j])
+            names.append(f"{ps[i]['name']}*{ps[j]['name']}")
+    return np.column_stack(cols), names
+
+
+def stage_cohort(C, a):
+    """Cohort-level fit of one arm (``--arm A`` or ``B``): evaluate a central composite design
+    (common seeds), fit a quadratic response surface per statistic, minimize the targets' cost
+    on it within the bounds, then evaluate the minimizer at the fit's seeds and at fresh seeds."""
+    from scipy.optimize import minimize
+
+    arm = a.arm or "A"
+    F = C["cohort_fit"]
+    ways = read(C, "ways.json")
+    anchors = read(C, "anchor.json")
+    base_vals = baseline_values(C)
+    ps = cohort_params(C, arm)
+    path = out_path(C, f"cohort_{arm}.json")
+    res = json.load(open(path)) if (a.resume and os.path.exists(path)) else {"design": []}
+    keys = [k for k in cohort_targets(C)]
+    done = {json.dumps(d["theta"], sort_keys=True) for d in res["design"]}
+    for th in design_points(ps):
+        if json.dumps(th, sort_keys=True) in done:
+            continue
+        base, ov = cohort_model(C, arm, th, ways, base_vals, anchors)
+        rows = []
+        for sd_ in F["seeds"]:
+            rows += cohort_reading(C, run_uk(C, build_model(C, base, ov), F["scale"], sd_), sd_,
+                                   F["draws"], F["scale"])
+        st = mean_rows(rows)
+        res["design"].append({"theta": th, "cohort": st, "rows": rows, "cost": cohort_cost(C, st)})
+        say(f"  design {th}: " + ", ".join(f"{k} {st[k]:.1f}" for k in keys) + f"; cost {cohort_cost(C, st):.2f}")
+        write(C, f"cohort_{arm}.json", res)
+    thetas = [d["theta"] for d in res["design"]]
+    X, names = quad_features(ps, thetas)
+    surf = {}
+    for k in keys + ["yield"]:
+        y = np.array([d["cohort"][k] for d in res["design"]])
+        coef, *_ = np.linalg.lstsq(X, y, rcond=None)
+        resid = y - X @ coef
+        surf[k] = {"coef": dict(zip(names, coef.tolist())),
+                   "rmse": float(np.sqrt(np.mean(resid ** 2)))}
+    res["surface"] = surf
+
+    def predict(th):
+        Xp, _ = quad_features(ps, [th])
+        return {k: float(Xp[0] @ np.array(list(surf[k]["coef"].values()))) for k in surf}
+
+    def obj(u):
+        return cohort_cost(C, predict({p["name"]: float(v) for p, v in zip(ps, u)}))
+
+    bounds = [tuple(p["bounds"]) for p in ps]
+    best = None
+    for d in res["design"]:
+        r = minimize(obj, [d["theta"][p["name"]] for p in ps], bounds=bounds, method="L-BFGS-B")
+        if best is None or r.fun < best.fun:
+            best = r
+    th = {p["name"]: float(v) for p, v in zip(ps, best.x)}
+    base, ov = cohort_model(C, arm, th, ways, base_vals, anchors)
+    say(f"  surface minimum {th}: predicted " + ", ".join(f"{k} {v:.1f}" for k, v in predict(th).items()))
+    fit_rows = []
+    for sd_ in F["seeds"]:
+        fit_rows += cohort_reading(C, run_uk(C, build_model(C, base, ov), F["scale"], sd_), sd_,
+                                   F["draws"], F["scale"])
+    fresh = [int(s) + 500 for s in F["seeds"]] + [int(F["seeds"][-1]) + 501]
+    oos_evs = [evaluate_uk(C, build_model(C, base, ov), F["scale"], s, F["draws"]) for s in fresh]
+    oos_rows = [r for e in oos_evs for r in e["cohorts"]]
+    res["best"] = {"theta": th, "predicted": predict(th), "values": base, "overrides": ov,
+                   "at_fit_seeds": mean_rows(fit_rows), "out_of_seed": mean_rows(oos_rows),
+                   "out_of_seed_seed_means": [e["cohort"] for e in oos_evs],
+                   "out_of_seed_population": [e["population"] for e in oos_evs],
+                   "fresh_seeds": fresh, "cost_out_of_seed": cohort_cost(C, mean_rows(oos_rows))}
+    write(C, f"cohort_{arm}.json", res)
+    o = res["best"]["out_of_seed"]
+    say(f"  arm {arm} out of seed: " + ", ".join(f"{k} {o[k]:.1f}" for k in keys))
+
+
+def stage_cohort_both(C, a):
+    for arm in ("A", "B"):
+        a.arm = arm
+        stage_cohort(C, a)
+
+
+# -- comparison and costs ------------------------------------------------------------------------
+
+def fitted_arm(C, arm):
+    """``(values, overrides)`` of a fitted arm (``cohort_<arm>.json``)."""
+    d = read(C, f"cohort_{arm}.json")
+    return d["best"]["values"], d["best"]["overrides"]
+
+
+def stage_compare(C, a):
+    K = C["compare"]
+    path = out_path(C, "compare.json")
+    res = json.load(open(path)) if (a.resume and os.path.exists(path)) else {}
+    models = {"rounds": lambda: None}
+    for arm in ("A", "B"):
+        if os.path.exists(out_path(C, f"cohort_{arm}.json")):
+            models[f"yearly_{arm}"] = (lambda arm=arm: build_model(C, *fitted_arm(C, arm)))
+    for name, mk in models.items():
+        res.setdefault(name, {})
+        for s in K["seeds"]:
+            if str(s) in res[name]:
+                continue
+            say(f"compare {name} seed {s}")
+            res[name][str(s)] = evaluate_uk(C, mk(), K["scale"], s, K["draws"])
+            write(C, "compare.json", res)
+    summ = {}
+    for name, by in res.items():
+        evs = list(by.values())
+        seed_means = [e["cohort"] for e in evs]
+        summ[name] = {"mean": mean_rows([r for e in evs for r in e["cohorts"]]),
+                      "seed_spread": {q: float(np.std([m[q] for m in seed_means], ddof=1))
+                                      for q in COHORT_KEYS if len(seed_means) > 1 and q in seed_means[0]},
+                      "run_s": float(np.mean([e["run_s"] for e in evs])),
+                      "peak_gb": float(max(e["peak_gb"] for e in evs))}
+    write(C, "compare_summary.json", summ)
+
+
+def stage_costs(C, a):
+    """Seconds and peak memory of one run per model at each configured scale (one process each,
+    so the peak is the run's own)."""
+    import subprocess
+
+    out = {}
+    path = out_path(C, "costs.json")
+    if a.resume and os.path.exists(path):
+        out = json.load(open(path))
+    for scale in C["costs"]["scales"]:
+        for name in ["rounds"] + [f"yearly_{x}" for x in ("A", "B")
+                                  if os.path.exists(out_path(C, f"cohort_{x}.json"))]:
+            key = f"{name}@{scale}"
+            if key in out:
+                continue
+            cmd = [sys.executable, __file__, "_cost", "--config", a.config, "--arm", f"{name},{scale}"]
+            say("cost run: " + key)
+            r = subprocess.run(cmd, capture_output=True, text=True)
+            line = [x for x in r.stdout.splitlines() if x.startswith("COST ")]
+            out[key] = json.loads(line[-1][5:]) if line else {"error": r.stderr[-2000:]}
+            write(C, "costs.json", out)
+
+
+def stage_cost_one(C, a):
+    name, scale = a.arm.split(",")
+    scale = float(scale)
+    model = None if name == "rounds" else build_model(C, *fitted_arm(C, name.split("_")[1]))
+    t0 = time.time()
+    pop = run_uk(C, model, scale, 1)
+    wall = time.time() - t0
+    per = [((e.get("timing") or {}).get("mating")) for e in pop.log[1:]]
+    sizes = [int(x) for x in pop.individuals.generation_sizes]
+    print("COST " + json.dumps({"wall_s": wall, "mating_s_by_generation": per, "sizes": sizes,
+                                "s_per_generation": wall / max(1, len(sizes) - 1),
+                                "peak_gb": peak_gb()}), flush=True)
+
+
+# -- report --------------------------------------------------------------------------------------
+
+def _f(v, d=1):
+    return "" if v is None or (isinstance(v, float) and math.isnan(v)) else f"{v:.{d}f}"
+
+
+def _tail_series(ev_list, key, comp, gens):
+    vals = []
+    for g in gens:
+        xs = [e["population"][key].get(comp, {}).get(str(g)) for e in ev_list]
+        xs = [x for x in xs if x is not None]
+        vals.append(float(np.mean(xs)) if xs else None)
+    return vals
+
+
+def stage_report(C, a):
+    """Markdown tables of every stage that has run (printed and written to ``report.md``)."""
+    L = []
+    T = cohort_targets(C)
+    keys = ["PO", "FS", "deg2", "deg3", "MZ", "related"]
+    if os.path.exists(out_path(C, "baseline.json")):
+        rec = MF.MatingFitRecord.read(out_path(C, "baseline.json"))
+        L += ["## Baseline (constant size)", "",
+              "| target | value | tolerance | fitted | out-of-seed (SD over seeds) | z out-of-seed | use |",
+              "|---|---|---|---|---|---|---|"]
+        for r in rec.table():
+            L.append(f"| {r['id']} | {r['target']:.4g} | {r['tolerance']:.3g} | {_f(r.get('fitted'), 4)} | "
+                     f"{_f(r.get('out_of_seed'), 4)} ({_f(r.get('out_of_seed_sd'), 4)}) | "
+                     f"{_f(r.get('out_of_seed_z'), 2)} | {r['use']} |")
+        L += ["", "Fitted inputs: " + ", ".join(f"{k} = {v:.4g}" for k, v in rec.doc["inputs"][0]["fitted"].items()), ""]
+        L += ["| input | value | SE (transformed) | identified | moves most |", "|---|---|---|---|---|"]
+        for r in rec.doc.get("sensitivity") or []:
+            mv = ", ".join(f"{m['target']} {m['d_stat_dx']:+.3g}" for m in (r.get("moves") or []))
+            iv = r.get("interval")
+            L.append(f"| {r.get('parameter')} | {_f(r.get('value'), 4)}"
+                     + (f" ({iv[0]:.3g}-{iv[1]:.3g})" if iv else "")
+                     + f" | {_f(r.get('se_x'), 3)} | {r.get('identified')} | {mv} |")
+        L.append("")
+    if os.path.exists(out_path(C, "ways.json")):
+        W = read(C, "ways.json")
+        G = int(C["uk"]["generations"])
+        L += ["## Three ways of meeting the tail's sizes (arm A spread, scale "
+              f"{C['ways']['scale']}, seeds {C['ways']['seeds']}, {C['ways']['draws']} cohorts each)", "",
+              "| way | " + " | ".join(keys) + " | yield |", "|---" * (len(keys) + 2) + "|",
+              "| UK Biobank | " + " | ".join(_f(T[k]["value"]) for k in keys) + " | |"]
+        for name, r in W.items():
+            c = r["cohort"]
+            L.append(f"| {name} | " + " | ".join(f"{_f(c.get(k))} ({_f(c.get(k + '_sd'))})" for k in keys)
+                     + f" | {_f(c.get('yield'), 4)} |")
+        gens = list(range(0, G))
+        L += ["", "Per adults' generation (0 = founders; tail made by adults 2-7): childless women, "
+              "offspring per woman, ever mated, fertility level, full siblings per child (of the next generation)", ""]
+        for name, r in W.items():
+            ev = r["evaluations"]
+            ch = _tail_series(ev, "offspring_female", "0", gens)
+            mn = _tail_series(ev, "offspring_female", "mean", gens)
+            fsp = _tail_series(ev, "sibship", "fs_per", [g + 1 for g in gens])
+            em = [float(np.mean([e["population"]["yearly_log"][g]["ever_mated"] for e in ev])) for g in gens]
+            nu = [float(np.mean([e["population"]["yearly_log"][g]["fertility_level"] for e in ev])) for g in gens]
+            L.append(f"- {name}: childless {[_f(x, 3) for x in ch]}; mean {[_f(x, 2) for x in mn]}; "
+                     f"ever mated {[_f(x, 3) for x in em]}; nu {[_f(x, 3) for x in nu]}; FS per child {[_f(x, 2) for x in fsp]}")
+            if r.get("calibration"):
+                L.append(f"  offsets {[round(x, 3) for x in r['calibration']['offsets'].values()]}")
+        L.append("")
+    for arm in ("A", "B"):
+        if not os.path.exists(out_path(C, f"cohort_{arm}.json")):
+            continue
+        R_ = read(C, f"cohort_{arm}.json")
+        L += [f"## Cohort fit, arm {arm}", "", "| design point | " + " | ".join(keys) + " | cost |",
+              "|---" * (len(keys) + 2) + "|"]
+        for d in R_["design"]:
+            L.append(f"| {', '.join(f'{k}={v:.2f}' for k, v in d['theta'].items())} | "
+                     + " | ".join(_f(d["cohort"].get(k)) for k in keys) + f" | {d['cost']:.2f} |")
+        if "best" in R_:
+            b = R_["best"]
+            L += ["", f"Best {b['theta']}: predicted " + ", ".join(f"{k} {_f(b['predicted'].get(k))}" for k in keys)
+                  + "; at fit seeds " + ", ".join(f"{k} {_f(b['at_fit_seeds'].get(k))}" for k in keys)
+                  + "; out of seed " + ", ".join(f"{k} {_f(b['out_of_seed'].get(k))}" for k in keys)
+                  + f"; cost out of seed {b['cost_out_of_seed']:.2f}", ""]
+            L.append("Surface (linear terms, units per half range): " + "; ".join(
+                f"{k}: " + ", ".join(f"{n} {v:+.1f}" for n, v in R_["surface"][k]["coef"].items()
+                                     if n != "1" and "*" not in n) for k in keys if k in R_["surface"]))
+            L.append("")
+    if os.path.exists(out_path(C, "compare_summary.json")):
+        S = read(C, "compare_summary.json")
+        L += [f"## Comparison (scale {C['compare']['scale']}, seeds {C['compare']['seeds']})", "",
+              "| model | " + " | ".join(keys) + " | yield | cohort n |", "|---" * (len(keys) + 3) + "|",
+              "| UK Biobank | " + " | ".join(_f(T[k]["value"]) for k in keys) + " | | |"]
+        for name, r in S.items():
+            m, sp = r["mean"], r["seed_spread"]
+            L.append(f"| {name} | " + " | ".join(f"{_f(m.get(k))} ({_f(sp.get(k))})" for k in keys)
+                     + f" | {_f(m.get('yield'), 4)} | {_f(m.get('n'), 0)} |")
+        L.append("")
+    if os.path.exists(out_path(C, "costs.json")):
+        K = read(C, "costs.json")
+        L += ["## Costs (one core)", "", "| run | s per generation | wall s | peak GB | sizes |", "|---|---|---|---|---|"]
+        for k, r in K.items():
+            if "error" in r:
+                L.append(f"| {k} | error | | | |")
+                continue
+            L.append(f"| {k} | {r['s_per_generation']:.1f} | {r['wall_s']:.0f} | {r['peak_gb']:.2f} | "
+                     f"{r['sizes'][0]}-{max(r['sizes'])} |")
+    txt = "\n".join(L)
+    print(txt)
+    with open(out_path(C, "report.md"), "w") as f:
+        f.write(txt + "\n")
+
+
+STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_anchor, "ways": stage_ways,
+          "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "costs": stage_costs, "_cost": stage_cost_one}
+
+
+def main():
+    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    ap.add_argument("stage", choices=sorted(STAGES) + ["all"])
+    ap.add_argument("--config", default=os.path.join(HERE, "config.yaml"))
+    ap.add_argument("--resume", action="store_true")
+    ap.add_argument("--arm", default=None)
+    a = ap.parse_args()
+    C = load_config(a.config)
+    t0 = time.time()
+    if a.stage == "all":
+        for s in ORDER:
+            STAGES[s](C, a)
+    else:
+        STAGES[a.stage](C, a)
+    say(f"{a.stage} done in {time.time() - t0:.0f} s, peak {peak_gb():.2f} GB")
+
+
+ORDER = ["baseline", "anchor", "ways", "cohort_both", "compare", "costs"]
+
+if __name__ == "__main__":
+    main()

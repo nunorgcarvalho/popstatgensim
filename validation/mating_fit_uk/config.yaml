@@ -1,0 +1,98 @@
+# PROVISIONAL UK fit of the yearly mating model (validation/mating_fit_uk/README.md).
+# One command reruns every stage from this file:
+#   OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py all \
+#       --config validation/mating_fit_uk/config.yaml
+# Rerun after the dispersal refit: change `uk.profile` (or its params) and rerun `all`.
+name: uk_yearly_provisional
+out: /n/scratch/users/n/nur479/mating_fit_uk/v1
+
+# Changes to profiles.mating_fit.DEFAULT_PARAMETERS (the prototype's curves) for the UK.
+parametrization:
+  # ONS Divorces in England and Wales 2021: 10% of 1965 marriages divorced by the 10th
+  # anniversary (the earliest marriage cohorts published; earlier ones lower). This hump gives
+  # a cumulative separation of about 10% by pair age 10. Fixed, not fitted.
+  separation: {shape: hump, peak: 0.01, long_run: 0.0034}
+  # age matching as the default; location matching added in UK runs (uk.location_width)
+  affinity: {shape: age_location_kernel, width: 2.5, male_offset: "@male_age_shift", location_width: 0.0}
+  # population:uk_1900_1970@5's twins (MZ 0.63%, DZ 1.27% of births)
+  twins: {shape: twin_rates, mz: 0.0063, dz: 0.0127}
+
+baseline:
+  targets: uk_1900_1940            # profiles/data/mating_targets/uk_1900_1940.yaml
+  trends: true                     # stability terms at constant size
+  # Exact birth years in the baseline: parent ages are then the mechanism's own, not those the
+  # stationary recording rule gives at a narrow spread (the founders' spread is the open arm
+  # A / arm B question, decided downstream; UK runs use the stationary default).
+  fixed: {birth_years: exact}
+  n: 20000
+  generations: 8
+  seeds: [11]
+  max_nfev: 40
+  final_seeds: [101, 102, 103]
+  final_n: 40000
+  inputs:
+    - {name: propensity_first.peak, transform: logit, bounds: [0.02, 0.6]}
+    - {name: propensity_first.mode, transform: log, bounds: [19.0, 36.0]}
+    - {name: propensity_again.level, transform: logit, bounds: [0.01, 0.6]}
+    - {name: fertility_by_parity.h1, transform: log, bounds: [0.2, 4.0]}
+    - {name: fertility_by_parity.h2, transform: log, bounds: [0.05, 2.0]}
+    - {name: fertility_by_parity.h3, transform: log, bounds: [0.05, 2.0]}
+    - {name: male_age_shift, transform: log, bounds: [0.5, 6.0]}
+    - {name: fecundity_sd, transform: log, bounds: [0.05, 1.5]}
+    - {name: fertility_by_age.midpoint, transform: log, bounds: [30.0, 48.0]}
+
+# The UK population the cohort-level stages run in: the last `generations` of the run-in of
+# population:uk_1900_1970@6 (size_curve uk_fitted@2, R = 30, tail 6 shaped by England and Wales
+# births; D-0174, D-0175) at the cohort size `reference_cohort` (n / yield), scaled by each
+# stage's `scale`; founders (independent) are the generation `generations` before the latest.
+# Geography, ages and places are `profile`'s; its mating is replaced by the yearly model.
+uk:
+  profile: population:uk_1900_1970@5
+  curve: uk_fitted@2
+  runin: 30
+  tail: 6
+  tail_shape: ew_births
+  ne_over_n: 0.82
+  generations: 8
+  reference_cohort: 20000
+  yield: 0.0272                    # simulation:ukb_like@6's (sizes the reference trajectory)
+  location_width: 7.0              # km; mates mostly within the 20 km cell, as the rounds model
+  anchor: {generation: 7, year: 1955.5}   # the cohort's generation on EW births' 1941-1970 center
+  ascertainment: ascertainment:ukb_like@5
+  rounds_profile: population:uk_1900_1970@6   # the rounds model compared (its mating, ages)
+
+# The cohort-level targets: UK Biobank's KING counts per 10,000 (targets:ukb_family_counts@1),
+# compared on pedigree classes (user decision).
+cohort_targets:
+  PO: {value: 128.14, tolerance: 12.0}
+  FS: {value: 463.76, tolerance: 25.0}
+  deg2: {value: 227.23, tolerance: 20.0}
+  deg3: {value: 1369.76, tolerance: 70.0}
+  MZ: {value: 3.67, tolerance: 1.5, use: check}
+  related: {value: 3023.17, tolerance: 150.0, use: check}
+
+ways:
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4                         # cohorts drawn per population
+  iterations: 4                    # per-generation calibration of (b) and (c)
+
+cohort_fit:
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4
+  # Shares of each tail generation's size change carried by a way of `ways` (its calibrated
+  # offsets times the share; the fertility level's solve takes the rest).
+  parameters:
+    - {name: share_propensity, kind: way_share, way: b_propensity, bounds: [0.0, 1.0]}
+    - {name: share_parity, kind: way_share, way: c_parity, bounds: [0.0, 1.0]}
+  # arm B: the founders' birth-year spread fitted (start 10, floor 8; the design's range)
+  arm_B_sd: {bounds: [8.0, 12.0]}
+
+compare:
+  scale: 0.25                      # a 5,000 cohort at yield 0.0272
+  seeds: [101, 102, 103, 104]
+  draws: 2
+
+costs:
+  scales: [0.0272, 1.0]            # 20,000 per generation; the full 20,000-cohort size
