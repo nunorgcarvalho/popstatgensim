@@ -2121,7 +2121,8 @@ def stage_spacing_fit(C, a):
     ctx = (read(C, "ways.json"), read(C, "anchor.json"), baseline_values(C))
     ps = [dict(p) for p in F["parameters"]]
     point = dict(F.get("base_point") or {})
-    path = out_path(C, "spacing_fit.json")
+    fname = f"{F.get('name', 'spacing_fit')}.json"
+    path = out_path(C, fname)
     res = json.load(open(path)) if os.path.exists(path) else {"design": []}
     done = {json.dumps(d["theta"], sort_keys=True) for d in res["design"]}
     for th in design_points(ps):
@@ -2140,7 +2141,7 @@ def stage_spacing_fit(C, a):
                                           ("PO", "FS", "deg2", "deg3", "fs_gap_mean", "fs_gap_0_2",
                                            "B12_median", "B23_median"))
             + f"; cost {spacing_cost(C, st):.2f}")
-        write(C, "spacing_fit.json", res)
+        write(C, fname, res)
     X, names = quad_features(ps, [d["theta"] for d in res["design"]])
     surf = {}
     keys = [k for k in COHORT_KEYS if k != "n"] + [f"{b}_{k}" for b in ("B12", "B23", "B34") for k in INTERVAL_KEYS]
@@ -2176,7 +2177,7 @@ def stage_spacing_fit(C, a):
                        "cohort": st, "seed_means": [with_intervals(e["cohort"], [e]) for e in evs],
                        "cost": spacing_cost(C, st),
                        "cost_counts": fit3_cost(C, st)}
-    write(C, "spacing_fit.json", res)
+    write(C, fname, res)
     say("  out of seed: " + ", ".join(f"{k} {st.get(k, float('nan')):.3g}" for k in
                                      ("PO", "FS", "deg2", "deg3", "fs_gap_mean", "fs_gap_0_2", "deg2_gap_0_9",
                                       "B12_median", "B23_median")))
@@ -2198,6 +2199,14 @@ def stage_rounds_fs(C, a):
 
 
 FS_COLS = ("fs_gap_mean", "fs_gap_sd", "fs_gap_median", "fs_gap_0_2", "fs_gap_3_5", "fs_gap_6_10", "fs_gap_11p")
+
+
+def spacing_fits(C) -> list[tuple[str, dict]]:
+    """The side fits run so far (``spacing_fit*.json``: one per ``spacing_fit.name``)."""
+    import glob
+
+    return [(os.path.basename(f)[:-5], json.load(open(f)))
+            for f in sorted(glob.glob(out_path(C, "spacing_fit*.json")))]
 
 
 def spacing_report(C) -> list[str]:
@@ -2224,12 +2233,11 @@ def spacing_report(C) -> list[str]:
                              [with_intervals(e["cohort"], [e]) for e in ev]))
         for n, r in read(C, "spacing.json").items():
             rows.append((f"spacing sensitivity: {n} {r['spec'] or ''}", r["cohort"], r["seed_means"]))
-    if os.path.exists(out_path(C, "spacing_fit.json")):
-        R_ = read(C, "spacing_fit.json")
+    for fn, R_ in spacing_fits(C):
         for d in R_["design"]:
-            rows.append((f"spacing fit design { {k: round(v, 3) for k, v in d['theta'].items()} }", d["cohort"], d["seed_means"]))
+            rows.append((f"{fn} design { {k: round(v, 3) for k, v in d['theta'].items()} }", d["cohort"], d["seed_means"]))
         if "verified" in R_:
-            rows.append((f"spacing side fit { {k: round(v, 3) for k, v in R_['verified']['theta'].items()} } + {R_['verified']['base_point']} "
+            rows.append((f"{fn} side fit { {k: round(v, 3) for k, v in R_['verified']['theta'].items()} } + {R_['verified']['base_point']} "
                          f"(seeds {[e['seed'] for e in R_['verified']['evaluations']]})",
                          R_["verified"]["cohort"], R_["verified"]["seed_means"]))
     if len(rows) == 1:
@@ -2262,13 +2270,11 @@ def spacing_report(C) -> list[str]:
                  f"{mo('B34_median')} | {mo('B12_iqr')} | {mo('B23_iqr')} | {_f(c.get('B12_share_5plus'), 3)} | "
                  f"{_f(c.get('B23_share_5plus'), 3)} | {mo('B12_mean_uncapped')} | {mo('B23_mean_uncapped')} |")
     L.append("")
-    if os.path.exists(out_path(C, "spacing_fit.json")) and "verified" in read(C, "spacing_fit.json"):
-        R_ = read(C, "spacing_fit.json")
-        v = R_["verified"]
-        pops = [e["population"] for e in v["evaluations"]]
+    fits = [(fn, R_) for fn, R_ in spacing_fits(C) if "verified" in R_]
+    if fits:
         L += ["Completed family size of generation 6's women (the baseline's generation; tilted ONS target "
               "0.192 / 0.207 / 0.291 / 0.167 / 0.143 for 0 / 1 / 2 / 3 / 4+):", ""]
-        src = [("side fit", pops)]
+        src = [(f"{fn} side fit", [e["population"] for e in R_["verified"]["evaluations"]]) for fn, R_ in fits]
         if os.path.exists(out_path(C, "verify3.json")):
             src.insert(0, ("delivered", [e["population"] for e in read(C, "verify3.json")["delivered"]["evaluations"]]))
         for n, pp in src:
@@ -2345,12 +2351,11 @@ def variants(C) -> list[tuple]:
                                                                   "tolerance": r["tolerance"]}},
                         "The delivered fit with each covered generation's childless share pulled toward ONS's "
                         "completed childlessness (2018 bulletin, Figure 4)."))
-    if os.path.exists(out_path(C, "spacing_fit.json")):
-        r = read(C, "spacing_fit.json")
+    for fn, r in spacing_fits(C):
         if "verified" in r:
             v = {**r["verified"], "theta": {**r["verified"]["theta"], "base_point": r["verified"]["base_point"],
                                             "share_propensity": delivered_share(C)}}
-            out.append(("spacing_side_fit", v, C[C["spacing_fit"]["targets"]],
+            out.append((fn.replace("spacing_fit", "spacing_side_fit"), v, C[C["spacing_fit"]["targets"]],
                         "Side fit of the spacing inputs (every generation) to the counts plus UK Biobank's "
                         "full-sibling gap and Ni Bhrolchain (1987) median birth intervals."))
     return out
