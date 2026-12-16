@@ -1,0 +1,53 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Ni Bhrolchain, M. (1987). Period parity progression ratios and birth intervals in England and Wales, 1941-1971:
+  a synthetic life table analysis. Population Studies 41(1):103-125. DOI 10.1080/0032472031000142556 (JSTOR stable
+  2174328).'
+table: Table 4
+title: 'Interquartile ranges: age at marriage and birth intervals, England and Wales 1941-70/1'
+pages: {pdf: p. 14, printed: 115}
+population: Ever-married women (single and ever-married women for the marriage column), England and Wales; marriage
+  and maternity histories of a 1% sample of women aged 16-59 at the 1971 Census (102,547 ever-married women in the
+  birth interval tables). Period (synthetic cohort) life tables by calendar year of the birth, not cohorts. Only
+  legitimate births; records truncated at the woman's 45th birthday; marriages before January 1941 have no marriage
+  date, so marriage-to-first-birth measures start in 1951 (pp. 107-109).
+units: age at marriage in years; intervals in months
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: [Interquartile range (upper minus lower quartile) of the same life-table distributions as Table 3. The quartiles
+    themselves are not printed.]
+verification: 'Rows 1941-1950 from the page image; 1951-1970/71 from the text layer; all re-read against page images:
+  all agree.'
+columns: [year, age_at_marriage, Bm1, B12, B23, B34, B45]
+rows:
+- ['1941', 4.0, null, 45.7, null, null, null]
+- ['1942', 4.0, null, 39.5, null, null, null]
+- ['1943', 4.5, null, 39.2, null, null, null]
+- ['1944', 4.4, null, 39.9, 39.3, null, null]
+- ['1945', 4.2, null, 40.5, 39.4, null, null]
+- ['1946', 4.0, null, 40.0, 45.1, null, null]
+- ['1947', 4.0, null, 38.7, 44.3, 46.5, null]
+- ['1948', 4.0, null, 40.0, 47.8, 45.3, null]
+- ['1949', 3.9, null, 35.1, 49.5, 49.1, null]
+- ['1950', 3.9, null, 32.7, 47.4, 48.0, null]
+- ['1951', 3.7, 29.8, 33.6, 42.7, 44.3, null]
+- ['1952', 3.7, 27.7, 29.9, 38.2, 42.0, null]
+- ['1953', 3.8, 28.1, 28.9, 33.2, 30.7, null]
+- ['1954', 3.7, 28.1, 27.9, 34.1, 38.4, 40.3]
+- ['1955', 3.5, 29.9, 29.3, 35.5, 35.5, 32.1]
+- ['1956', 3.5, 28.5, 26.4, 38.4, 35.2, 37.2]
+- ['1957', 3.5, 27.9, 28.1, 31.8, 39.4, 34.9]
+- ['1958', 3.5, 26.5, 26.8, 34.8, 39.1, 35.4]
+- ['1959', 3.4, 29.9, 24.6, 33.5, 37.1, 42.6]
+- ['1960', 3.4, 29.4, 22.8, 36.1, 41.4, 34.0]
+- ['1961', 3.5, 28.4, 23.9, 32.9, 34.3, 38.2]
+- ['1962', 3.4, 25.4, 22.8, 33.8, 41.0, 34.5]
+- ['1963', 3.5, 26.2, 21.8, 32.7, 38.7, 32.7]
+- ['1964', 3.5, 26.8, 21.7, 36.1, 35.0, 39.0]
+- ['1965', 3.4, 25.6, 22.7, 33.8, 36.6, 32.3]
+- ['1966', 3.5, 27.4, 21.2, 35.0, 43.2, 39.6]
+- ['1967', 3.7, 27.3, 21.7, 34.4, 40.4, 38.6]
+- ['1968', 3.6, 29.3, 22.2, 34.6, 43.5, 47.3]
+- ['1969', 3.3, 29.4, 20.8, 37.7, 42.9, 51.0]
+- [1970-71, 3.8, 31.9, 20.8, 38.1, 36.2, 46.8]

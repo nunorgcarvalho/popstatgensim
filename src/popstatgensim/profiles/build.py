@@ -7,6 +7,16 @@ the overrides and use parameters, the behavior versions, the compatibility findi
 population (`Population.save` keeps it) and with a sampled cohort's ascertainment record
 (`SampledCohort.save`), and read back with `build_record`.
 
+Sizes: a simulation profile sizes its population from the cohort asked for. With one yield
+(``cohort_yield``, cohort members per person of a generation) the size per generation is
+``n_cohort / yield`` (`size_from_yield`), which assumes every generation the cohort draws from has
+the same size. With **per-generation yields** ``y_g`` (the fraction of generation ``g``, counted
+from the latest: 0, -1, -2, ..., that ends up in the cohort) and the population's size trajectory
+(``s_g``: generation ``g``'s target size over the latest's), the latest generation's size is
+``N_latest = n_cohort / sum_g s_g y_g`` (`size_from_generation_yields`); "per generation" then
+means the latest generation, and the other generations follow the trajectory. Constant sizes
+(``s_g = 1``) give back ``n_cohort / sum_g y_g``.
+
 Seeds: `derive_seeds` turns one seed into a population seed and a sampling seed (named streams
 of `core.rng`, so each is a pure function of the one seed); either can be given instead.
 """
@@ -14,13 +24,14 @@ of `core.rng`, so each is a pure function of the one seed); either can be given 
 from __future__ import annotations
 
 import math
-from typing import Any
+from typing import Any, Mapping
 
 from ..core.rng import Streams
 from ..core.spec import Spec, field
 
 __all__ = ["BuildRecord", "build_record", "derive_seeds", "fresh_seed", "size_from_yield",
-           "BUILD_SCHEMA", "RECORD_KEY"]
+           "size_from_generation_yields", "check_generation_yields", "cohort_per_latest",
+           "cohort_split", "BUILD_SCHEMA", "RECORD_KEY"]
 
 BUILD_SCHEMA = "psgs.profile_build/1"
 
@@ -43,15 +54,91 @@ def derive_seeds(seed: int) -> dict[str, int]:
             for part in ("population", "sampling")}
 
 
+def _check_n_cohort(n_cohort) -> None:
+    if isinstance(n_cohort, bool) or not isinstance(n_cohort, int) or n_cohort < 1:
+        raise ValueError(f"n_cohort must be a positive integer, got {n_cohort!r}")
+
+
 def size_from_yield(n_cohort: int, cohort_yield: float) -> int:
     """Individuals per generation for a cohort of about ``n_cohort``: ``ceil(n_cohort / yield)``,
     rounded up to an even number (mates pair up)."""
-    if isinstance(n_cohort, bool) or not isinstance(n_cohort, int) or n_cohort < 1:
-        raise ValueError(f"n_cohort must be a positive integer, got {n_cohort!r}")
+    _check_n_cohort(n_cohort)
     if not cohort_yield > 0:
         raise ValueError(f"the yield must be > 0, got {cohort_yield!r}")
     n = int(math.ceil(n_cohort / cohort_yield))
     return n + n % 2
+
+
+def check_generation_yields(yields: Mapping) -> dict[int, float]:
+    """``{generation: yield}`` with integer keys <= 0 (0 the latest generation, -1 the one
+    before, ...) and values in [0, 1], at least one positive. Keys may be written as strings."""
+    if not isinstance(yields, Mapping) or not yields:
+        raise ValueError(f"generation yields must be a non-empty mapping, got {yields!r}")
+    out = {}
+    for k, v in yields.items():
+        try:
+            g = int(k)
+        except (TypeError, ValueError):
+            raise ValueError(f"generation yields: keys are generations relative to the latest "
+                             f"(0, -1, ...), got {k!r}") from None
+        if str(g) != str(k).strip() and g != k:
+            raise ValueError(f"generation yields: key {k!r} is not an integer")
+        if g > 0:
+            raise ValueError(f"generation yields: generation {g} is after the latest (keys are "
+                             "0, -1, -2, ...)")
+        if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0.0 <= v <= 1.0:
+            raise ValueError(f"generation yields: the yield of generation {g} must be in [0, 1], "
+                             f"got {v!r}")
+        out[g] = float(v)
+    if not any(v > 0 for v in out.values()):
+        raise ValueError("generation yields: at least one yield must be > 0")
+    return dict(sorted(out.items(), reverse=True))
+
+
+def cohort_per_latest(yields: Mapping[int, float],
+                      relative_sizes: Mapping[int, float] | None = None) -> float:
+    """``sum_g s_g y_g``: the expected cohort over the latest generation's size, for the yields
+    ``y_g`` and the sizes ``s_g`` of each generation relative to the latest (missing or None: 1,
+    every generation the latest's size)."""
+    rel = relative_sizes or {}
+    return float(sum(float(rel.get(g, 1.0)) * y for g, y in yields.items()))
+
+
+def size_from_generation_yields(n_cohort: int, yields: Mapping[int, float],
+                                relative_sizes=None, *, max_iter: int = 50) -> int:
+    """The latest generation's size for a cohort of about ``n_cohort``:
+    ``N_latest = ceil(n_cohort / sum_g s_g y_g)``, rounded up to an even number (mates pair up).
+
+    ``yields`` maps generations relative to the latest (0, -1, ...) to ``y_g``, the fraction of
+    generation ``g`` that ends up in the cohort. ``relative_sizes`` gives ``s_g``, the target
+    size of generation ``g`` over the latest's: a mapping, a function of the latest's size
+    returning one (for a trajectory whose shape depends on the size, such as a size curve with a
+    tail scaled to the latest generation; solved by fixed-point iteration), or None (constant
+    sizes: ``s_g = 1``, which is `size_from_yield` with the yield ``sum_g y_g``)."""
+    _check_n_cohort(n_cohort)
+    y = check_generation_yields(yields)
+    if relative_sizes is None or isinstance(relative_sizes, Mapping):
+        return size_from_yield(n_cohort, cohort_per_latest(y, relative_sizes))
+    n = size_from_yield(n_cohort, cohort_per_latest(y, None))
+    seen = {n}
+    for _ in range(int(max_iter)):
+        new = size_from_yield(n_cohort, cohort_per_latest(y, relative_sizes(n)))
+        if new == n:
+            return n
+        if new in seen:             # a cycle between neighbors (rounding): take the larger
+            return max(n, new)
+        seen.add(new)
+        n = new
+    raise ValueError(f"the latest generation's size for a cohort of {n_cohort} did not settle "
+                     f"in {max_iter} iterations (last {n})")
+
+
+def cohort_split(yields: Mapping[int, float], relative_sizes: Mapping[int, float] | None = None
+                 ) -> dict[int, float]:
+    """Share of the expected cohort from each generation: ``s_g y_g / sum_h s_h y_h``."""
+    rel = relative_sizes or {}
+    tot = cohort_per_latest(yields, rel)
+    return {g: float(rel.get(g, 1.0)) * y / tot for g, y in yields.items()}
 
 
 class BuildRecord(Spec):

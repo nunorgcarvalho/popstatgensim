@@ -1,0 +1,39 @@
+# Period parity progression and birth intervals, England and Wales 1941-1970/71. Source:
+# Ni Bhrolchain, M. (1987), Period parity progression ratios and birth intervals in England and
+# Wales, 1941-1971: a synthetic life table analysis, Population Studies 41(1):103-125.
+# Transcriptions, cell by cell: sources/nibhrolchain1987_*.yaml. Notes on scope, limits and options:
+# docs/architecture/mating_targets_sources.md.
+#
+# NO FIT ENTRIES YET. The published intervals are medians (and interquartile ranges) in months of
+# period synthetic life tables by calendar year, among ever-married women who have the next birth
+# within ten years, counting legitimate births only. psgs's birth_interval gives the mean and sd in
+# whole years over all births of a cohort, with no ten-year cap, so nothing matches exactly and
+# nothing is forced into an entry. How these numbers should enter a fit is for the coordinator and
+# the user to decide.
+#
+# Candidate statistics, as printed (Table 3; medians in months):
+#   year      Bm1    B12    B23    B34    B45
+#   1951      19.5   34.4   34.9   36.4   -
+#   1956      19.0   31.2   34.5   32.8   33.9
+#   1961      18.5   29.0   32.2   31.7   31.2
+#   1966      17.3   27.7   34.7   37.4   38.2
+#   1970/71   22.0   29.1   34.5   33.2   35.6
+#   (Bm1 marriage to first birth, B12 first to second, and so on; all years 1941-1970/71 in
+#   sources/nibhrolchain1987_table3_median_intervals.yaml; IQRs in Table 4; the binned interval
+#   distributions in Table 5; parity progression ratios within ten years in Table 1.)
+#
+# Needs a quantity or option before any of these can be a target:
+#   - birth_interval components "median" and quantiles ("q25", "q75"), or a binned distribution;
+#   - birth_interval option `within` (years): only intervals closed within that many years;
+#   - birth_interval order 0 measured from the first mate-pair formation (marriage to first birth);
+#   - sub-year time resolution, or a documented rounding rule (the yearly model's birth years are
+#     integers, so a 30-month median cannot be resolved beyond whole years);
+#   - a parity progression ratio quantity (share of women at parity k who reach k+1, optionally
+#     within a window);
+#   - period (calendar-year) measures rather than cohort measures, and restriction to ever-mated
+#     women.
+schema: psgs.mating_targets/1
+name: uk_birth_intervals_1941_1971
+description: "England and Wales 1941-1970/71, period life tables of ever-married women: parity progression and median birth intervals; no fit entries yet (see header)"
+source: "Ni Bhrolchain (1987), Population Studies 41(1):103-125; transcriptions in sources/"
+entries: []

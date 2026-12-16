@@ -156,8 +156,11 @@ class Mating(Spec):
         joint = ctx.births == "unions"
         groups = []  # (key, members (global positions in ctx), quota, deme labels or None)
         deficient = []
+        # the adults grouped by deme once (stable, so each deme's members stay in order)
+        by_deme = np.argsort(ctx.mating_deme, kind="stable")
+        bounds = _deme_bounds(ctx.mating_deme[by_deme], D)
         for k in range(D):
-            members = np.flatnonzero(ctx.mating_deme == k)
+            members = by_deme[bounds[k]:bounds[k + 1]]
             sx = ctx.sex[members]
             viable = bool((sx == 0).any() and (sx == 1).any())
             if viable:
@@ -343,11 +346,7 @@ class Mating(Spec):
         order = np.argsort(child_deme, kind="stable")
         child_union, child_deme = child_union[order], child_deme[order]
 
-        sex = np.zeros(child_union.size, np.int8)
-        for k in range(ctx.n_demes):
-            sel = np.flatnonzero(child_deme == k)
-            if sel.size:
-                sex[sel] = _half_male(sel.size, ctx.streams.get("sex", ctx.generation, k))
+        sex = _sex_by_deme(child_deme, ctx.n_demes, ctx.streams, ctx.generation)
 
         diag = {"generation": ctx.generation, "n_adults": ctx.n, "n_unions": int(um.size),
                 "n_offspring": int(child_union.size),
@@ -394,6 +393,23 @@ def _share_any(A: np.ndarray, B: np.ndarray, block: int = 1 << 22) -> np.ndarray
         a, b = A[s:s + step], B[s:s + step]
         out[s:s + step] = (a[:, :, None] == b[:, None, :]).any(axis=(1, 2))
     return out
+
+
+def _deme_bounds(sorted_demes: np.ndarray, n_demes: int) -> np.ndarray:
+    """Slice boundaries of demes ``0..n_demes-1`` in an array of deme labels sorted ascending:
+    deme ``k`` is ``[bounds[k], bounds[k + 1])``."""
+    return np.searchsorted(sorted_demes, np.arange(n_demes + 1), side="left")
+
+
+def _sex_by_deme(sorted_demes: np.ndarray, n_demes: int, streams, generation: int) -> np.ndarray:
+    """Offspring sexes, half male within each deme (`_half_male`, stream ``("sex", g, k)``),
+    for offspring already sorted by deme; demes in ascending order, empty ones skipped."""
+    sex = np.zeros(sorted_demes.size, np.int8)
+    bounds = _deme_bounds(sorted_demes, n_demes)
+    for k in np.flatnonzero(np.diff(bounds)):
+        a, b = bounds[k], bounds[k + 1]
+        sex[a:b] = _half_male(int(b - a), streams.get("sex", generation, int(k)))
+    return sex
 
 
 def _half_male(n: int, rng: np.random.Generator) -> np.ndarray:

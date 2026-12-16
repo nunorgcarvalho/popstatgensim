@@ -1,0 +1,52 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Ni Bhrolchain, M. (1987). Period parity progression ratios and birth intervals in England and Wales, 1941-1971:
+  a synthetic life table analysis. Population Studies 41(1):103-125. DOI 10.1080/0032472031000142556 (JSTOR stable
+  2174328).'
+table: Table 5
+title: 'Birth interval distributions implied by period life table: selected years, England and Wales 1951-70/1'
+pages: {pdf: p. 16, printed: 117}
+population: Ever-married women (single and ever-married women for the marriage column), England and Wales; marriage
+  and maternity histories of a 1% sample of women aged 16-59 at the 1971 Census (102,547 ever-married women in the
+  birth interval tables). Period (synthetic cohort) life tables by calendar year of the birth, not cohorts. Only
+  legitimate births; records truncated at the woman's 45th birthday; marriages before January 1941 have no marriage
+  date, so marriage-to-first-birth measures start in 1951 (pp. 107-109).
+units: per cent of births of the order, by interval in months
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: ['Birth 1: interval from marriage; Birth 2: from the first birth; Birth 3: from the second; Birth 4: from
+    the third.', Distribution of the births that occur within the life table's ten-year limit (the open class 60+
+    therefore means 60-119 months)., Columns are calendar years (period life tables).]
+verification: 'Text layer re-read against a 200 dpi page image cell by cell: all agree. Column sums: see the note''s
+  verification section (all 100.0 +- 0.1).'
+columns: [months, '1951', '1956', '1961', '1966', 1970/1]
+rows:
+  birth_1:
+  - [0-11, 26.2, 28.2, 32.3, 33.7, 29.4]
+  - [12-23, 30.5, 29.0, 25.2, 26.3, 22.0]
+  - [24-35, 13.9, 14.9, 14.5, 13.6, 16.6]
+  - [36-47, 8.9, 9.8, 9.9, 10.1, 11.9]
+  - [48-59, 6.7, 6.2, 6.2, 5.7, 7.9]
+  - [60+, 13.8, 11.8, 12.0, 10.5, 12.2]
+  birth_2:
+  - [0-11, 3.1, 3.2, 3.4, 2.9, 2.8]
+  - [12-23, 25.3, 29.1, 31.6, 33.9, 30.0]
+  - [24-35, 22.6, 26.2, 28.0, 29.7, 32.0]
+  - [36-47, 16.9, 17.6, 16.3, 16.0, 17.0]
+  - [48-59, 11.1, 10.0, 8.7, 8.6, 8.5]
+  - [60+, 21.1, 13.9, 12.0, 8.9, 9.6]
+  birth_3:
+  - [0-11, 3.6, 3.7, 3.6, 2.6, 3.7]
+  - [12-23, 23.9, 26.5, 27.1, 25.2, 23.6]
+  - [24-35, 22.6, 20.7, 23.6, 22.8, 23.5]
+  - [36-47, 12.9, 14.0, 14.4, 16.1, 13.9]
+  - [48-59, 8.7, 10.2, 10.1, 10.2, 9.5]
+  - [60+, 28.3, 24.9, 21.2, 23.1, 25.8]
+  birth_4:
+  - [0-11, 5.3, 3.4, 3.6, 4.0, 4.2]
+  - [12-23, 21.5, 28.7, 29.8, 23.8, 27.9]
+  - [24-35, 21.2, 22.1, 20.2, 19.2, 20.7]
+  - [36-47, 14.3, 15.0, 13.1, 12.6, 14.7]
+  - [48-59, 8.4, 7.1, 12.8, 11.2, 8.8]
+  - [60+, 29.4, 23.6, 20.5, 29.2, 23.6]

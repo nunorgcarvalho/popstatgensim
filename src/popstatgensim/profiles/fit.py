@@ -274,13 +274,25 @@ class FitRecord:
             y = self.knob("cohort_yield")["value"]
         except KeyError:
             y = start.cohort_yield
+        # a start with per-generation yields gets the measured ones (else it keeps its own)
+        yields = None
+        if start.generation_yields is not None:
+            try:
+                k = self.knob("generation_yields")
+                yields = {"values": {int(g): v for g, v in k["value"].items()},
+                          "measured": {"fit": str(new), "how": "verification cohorts of the fit"}}
+            except KeyError:
+                yields = {"values": dict(start.generation_yields),
+                          **{k: v for k, v in start.generation_yields_info.items()}}
         rel = f"fits/{name}/{version}.json"
         doc = {"profile": {"kind": "simulation", "name": name, "version": int(version),
                            "status": "draft",
                            "description": description or f"refit of {start.label}"},
                "population": str(start.part_refs["population"]),
                "ascertainment": str(start.part_refs["ascertainment"]),
-               "cohort_yield": float(y), "export_layout": start.export_layout, "fit": rel,
+               **({"cohort_yield": float(y)} if yields is None
+                  else {"generation_yields": yields}),
+               "export_layout": start.export_layout, "fit": rel,
                "overrides": ov, "targets": [str(t) for t in start.targets],
                "provenance": {"fit": str(new), "start": start.label,
                               "date": self.doc.get("date")}}
@@ -293,6 +305,21 @@ class FitRecord:
         rec["profile"] = str(new)
         rpath = FitRecord(rec, where=str(new)).write(os.path.join(root, rel))
         return ypath, rpath
+
+
+_YIELD_G = "generation_yield_"
+
+
+def _generation_yields(pop, sc) -> dict[str, float]:
+    """``{generation_yield_<g>: y_g}``: the cohort's members from each generation (``g`` from the
+    latest, 0) over that generation's realized size."""
+    import numpy as np
+
+    gen = np.asarray(pop.individuals.generation)
+    rel = gen - gen.max()
+    sizes = np.bincount(gen)
+    g, c = np.unique(rel[np.asarray(sc.cohort.idx)], return_counts=True)
+    return {f"{_YIELD_G}{int(a)}": int(b) / int(sizes[int(a) + gen.max()]) for a, b in zip(g, c)}
 
 
 def record_problems(sim, record: FitRecord) -> list[str]:
@@ -592,8 +619,11 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
                                                              seed=k).items()
                           if isinstance(v, (int, float))})
             s["cohort_yield"] = s["n"] / n_per_generation
+            s.update(_generation_yields(pop, sc))
             finals.append(s)
         qs = list(dict.fromkeys(q for f in finals for q in f))
+        for f in finals:              # a generation absent from a cohort contributed 0
+            f.update({q: 0.0 for q in qs if q.startswith(_YIELD_G) and q not in f})
         means = {q: _mean_sd([f.get(q) for f in finals]) for q in qs}
         ratios = {t: means[t][0] / tvals[t] for t in set(outer_targets) | set(knobs.values())
                   | set(secant.values())
@@ -640,6 +670,16 @@ def fit(simulation, *, knobs: Mapping[str, str], n_per_generation: int,
     knob_rows.append({"name": "cohort_yield", "owner": "simulation", "level": "measured",
                       "target": None, "param": False, "start": sim.cohort_yield,
                       "value": float(f"{y:.3g}")})
+    gy = {q[len(_YIELD_G):]: best["means"][q] for q in best["means"] if q.startswith(_YIELD_G)}
+    if gy:
+        knob_rows.append({
+            "name": "generation_yields", "owner": "simulation", "level": "measured",
+            "target": None, "param": False, "start": None if sim.generation_yields is None else
+            {str(g): v for g, v in sim.generation_yields.items()},
+            "value": {g: float(f"{m:.4g}") for g, (m, _) in gy.items() if m > 0},
+            "sd": {g: sd for g, (m, sd) in gy.items() if m > 0},
+            "note": "y_g: cohort members from generation g (0 the latest) over its realized size, "
+                    "mean over the verification cohorts (sd across them)"})
     rows = []
     for q, (m, sd) in best["means"].items():
         row = {"quantity": q, "achieved": m}

@@ -427,3 +427,154 @@ def test_stationary_birth_years_hold_the_spread_and_keep_spacing():
     by = np.asarray(pop.individuals.attrs["birth_year"])
     sds = [by[pop.individuals.generation_slice(g)].std() for g in (1, 2, 3)]
     assert max(sds) < 1.08 * min(sds)
+
+
+# -- efficiency changes that must not change output ---------------------------------------------
+
+def test_size_solve_count_only_matches_collecting_draws(monkeypatch):
+    """The size solve draws reproduction without birth records (``collect=False``); the count,
+    the expected number and every later draw are those of collecting calls at the same seeds."""
+    from popstatgensim.mating.yearly import _kernels as K
+
+    N = 2000
+    sex = (np.arange(N) % 2).astype(np.int8)
+    birth = np.rint(np.random.default_rng(8).normal(0, 5, N))
+    model = _baseline(size="target", fertility_level=0.9, birth_gap=1,
+                      fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
+    a = model.simulate(sex, birth, np.random.default_rng(9), target=1500)
+    orig = K._reproduce
+    seen = []
+
+    def always_collect(*args):
+        seen.append(args[-1])
+        full = orig(*args[:-1], True)
+        cnt = orig(*args)
+        assert cnt[2] == full[2] and cnt[3] == full[3]
+        if not args[-1]:
+            assert cnt[0].size == 0 and cnt[1].size == 0
+        return full
+
+    monkeypatch.setattr(K, "_reproduce", always_collect)
+    b = model.simulate(sex, birth, np.random.default_rng(9), target=1500)
+    assert False in seen and seen[-1] is True
+    assert a.diagnostics["fertility_level"] == b.diagnostics["fertility_level"]
+    assert a.diagnostics["solve_iterations"] == b.diagnostics["solve_iterations"]
+    np.testing.assert_array_equal(a.birth_pair, b.birth_pair)
+    np.testing.assert_array_equal(a.birth_year, b.birth_year)
+
+
+def test_sexes_by_deme_slices_match_a_scan_per_deme():
+    """Offspring sexes from slice boundaries of the deme-sorted offspring equal the former scan
+    of every deme (same demes in the same order, same per-deme streams)."""
+    from popstatgensim.mating.model import _deme_bounds, _half_male, _sex_by_deme
+    from popstatgensim.core.rng import Streams
+
+    rng = np.random.default_rng(10)
+    D = 50
+    deme = np.sort(rng.choice(np.r_[0:20, 23:40, 49], 3001)).astype(np.int32)  # empty demes too
+    old = np.zeros(deme.size, np.int8)
+    s1 = Streams(7)
+    for k in range(D):
+        sel = np.flatnonzero(deme == k)
+        if sel.size:
+            old[sel] = _half_male(sel.size, s1.get("sex", 3, k))
+    new = _sex_by_deme(deme, D, Streams(7), 3)
+    np.testing.assert_array_equal(old, new)
+    labels = rng.integers(0, D, 5000).astype(np.int32)
+    order = np.argsort(labels, kind="stable")
+    b = _deme_bounds(labels[order], D)
+    for k in range(D):
+        np.testing.assert_array_equal(order[b[k]:b[k + 1]], np.flatnonzero(labels == k))
+
+
+def test_candidate_cost_is_linear_in_a_crowded_cell():
+    """Candidate matching does O(K) work per individual whatever the occupancy of its grid cell:
+    with nearly everyone in one cell, the graph stays at most 2 K edges per individual and the
+    time grows about linearly with the pool (a step quadratic in a cell's occupancy would make
+    the 4x pool cost about 16x)."""
+    import time
+
+    from popstatgensim.mating.yearly import _kernels as K
+
+    ell = 1.0
+    aff = Affinity.kernel(("x", "y"), ell)
+    B, G, _ = aff.matrices()
+    cand = Candidates(exact_below=0, k=16)
+
+    def pool(n, rng):
+        X = np.zeros((n, 2))
+        far = rng.random(n) < 0.01                       # a few far away make the grid
+        X[far] = rng.random((far.sum(), 2)) * 60 * ell
+        X[~far] += rng.random(((~far).sum(), 2)) * 0.5 * ell
+        return X
+
+    edges = {}
+    orig = K._build_graph
+
+    def spy(cf, cm, nm):
+        out = orig(cf, cm, nm)
+        edges["E"], edges["nodes"] = int(out[0][-1]), cf.shape[0] + nm
+        return out
+
+    def run(n, seed):
+        rng = np.random.default_rng(seed)
+        Xf, Xm = pool(n, rng), pool(n, rng)
+        e = np.full(n, eta_from_rate(0.3))
+        qf = 0.5 * np.einsum("na,ab,nb->n", Xf, G, Xf)
+        qm = 0.5 * np.einsum("na,ab,nb->n", Xm, G, Xm)
+        t = time.process_time()
+        mf, info = sample_matching(e, e, Xf, Xm, B, qf, qm, rng=rng, candidates=cand,
+                                   names=aff.variables, widths=aff.widths())
+        return time.process_time() - t, info
+
+    K._build_graph = spy
+    try:
+        run(500, 0)                                       # compile
+        t_small = min(run(4000, s)[0] for s in (1, 2, 3))
+        big = [run(16000, s) for s in (4, 5, 6)]
+        t_big = min(r[0] for r in big)
+    finally:
+        K._build_graph = orig
+    # the automatic grid orders its variables by span in cells (here both about 60 widths), so
+    # which comes first depends on the seed's data, not on the run
+    assert all(sorted(r[1]["grid"]) == ["x", "y"] for r in big)
+    assert edges["E"] <= 2 * cand.k * edges["nodes"] / 2 + 1
+    # 4 times the pool: proportional cost gives about 4, a per-cell quadratic step 16. The bound
+    # leaves room for timing noise on a shared core (the edge bound above is the exact check).
+    assert t_big / t_small < 12.0, (t_small, t_big)
+
+
+_HASHSEED_SCRIPT = """
+import hashlib, numpy as np, popstatgensim as psg
+from popstatgensim.mating.yearly import Affinity, Candidates, YearlyMating, eta_from_rate
+aff = Affinity.kernel("age", 2.5, male_offset=2.5) + Affinity.kernel(("x", "y"), 0.3)
+m = YearlyMating(propensity_first=(eta_from_rate(0.3),), propensity_again=(eta_from_rate(0.2),),
+                 affinity=aff, relatedness_penalty=10.0, candidates=Candidates(exact_below=0, k=16),
+                 founder_birth_year=(1900.0, 6.0))
+S = psg.Structure.grid(6, 6, n=60, m=0.2)
+F = psg.founders.Structured.grid(6, 6, n=60, fst_by_level=(0.003, 0.003, 0.003))
+pop = psg.Population(genome=psg.GenomeMap.uniform(100), founders=F,
+                     structure=S, mating=m, seed=5).run(2)
+ind, h = pop.individuals, pop.mate_history
+parts = [ind.mother, ind.father, ind.sex, ind.deme, ind.attrs["birth_year"], h.female, h.male,
+         h.formed, np.nan_to_num(h.separated, nan=-1.0)]
+print("G", pop.log[1]["mating"]["yearly"]["samplers"])
+print("H", hashlib.sha1(b"".join(np.ascontiguousarray(np.asarray(a)).tobytes() for a in parts)).hexdigest())
+"""
+
+
+def test_yearly_output_does_not_depend_on_the_string_hash_seed():
+    """Same seed, same output in separate processes whatever PYTHONHASHSEED (no set or hash
+    order reaches the random stream): age and location matching on a grid, relatedness penalty,
+    candidate sampler."""
+    import os
+    import subprocess
+    import sys
+
+    out = []
+    for h in ("0", "12345"):
+        env = dict(os.environ, PYTHONHASHSEED=h)
+        r = subprocess.run([sys.executable, "-c", _HASHSEED_SCRIPT], env=env, capture_output=True,
+                           text=True, check=True)
+        out.append([x for x in r.stdout.splitlines() if x.startswith("H ")][-1])
+    assert out[0] == out[1]
