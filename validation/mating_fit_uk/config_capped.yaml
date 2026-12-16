@@ -246,7 +246,6 @@ fit3:
 # between the degree-2 gap shares and the counts; not adopted).
 verify3:
   seeds: [601, 602, 603, 604]
-  seeds_other: [601, 602]   # the other points (shared core, 2026-12-16)
   draws: 4
   extra:
     span_midpoint_+1.5: {share_propensity: delivered, midpoint_shift: 1.5}
@@ -263,7 +262,7 @@ export2:
 childless_fit:
   tolerance: 0.02
   min_coverage: 0.5
-  seeds: [601, 602]   # paired with verify3's delivered runs at these seeds (shared core)
+  seeds: [601, 602, 603, 604]   # verify3's seeds: paired with the delivered runs
 
 # UK Biobank's full-sibling pairs (user decision of 2026-12-16): the absolute birth-year gap.
 # Aggregates of the SibReg pair set /n/scratch/users/n/nur479/ukb_data/sibreg/pairs.parquet,
@@ -305,12 +304,12 @@ cohort_targets_related_fs_gap:
 # after a birth (birth_gap: 1 = births at least two calendar years apart, 0 = one), the parity
 # factors, and the pair-duration profile of fertility (fertility_by_pair_age: 1 + boost
 # exp(-years since the pair formed / scale), which front-loads a union's births).
-# One seed per point (four cohort draws), seed 601 so each point pairs with verify3's delivered
-# run at that seed (the reference): the allocation's single core is shared (2026-12-16).
+# Seeds among verify3's, so each point pairs with the delivered fit's runs at those seeds (the
+# reference).
 spacing:
   remating: 1.0
   scale: 0.1
-  seeds: [601]
+  seeds: [601, 602]
   draws: 4
   reanchor: {scale: 0.03, seed: 1}
   points:
@@ -323,15 +322,15 @@ spacing:
 # Parameters (log-scale shifts): the parity factors (all three together; they also set the
 # progression to the next birth) and the pair-duration boost (front-loads a union's births, the
 # existing input that shortens intervals at a given family size). base_point: birth_gap (integer)
-# from the spacing sensitivity. One seed per design point and two fresh seeds for verification
-# (shared core; more seeds deferred).
+# from the spacing sensitivity. Two seeds per design point; three fresh seeds for verification,
+# paired with the delivered fit's.
 spacing_fit:
   targets: cohort_targets_related_fs_gap
   remating: 1.0
   scale: 0.1
-  seeds: [601]
+  seeds: [1, 2]
   draws: 4
-  verify_seeds: [602, 603]
+  verify_seeds: [601, 602, 603]
   reanchor: {scale: 0.03, seed: 1}
   base_point: {set: {birth_gap: 0}}
   parameters:
@@ -340,4 +339,4 @@ spacing_fit:
 
 # The rounds model's full-sibling gap and intervals at fresh seeds.
 rounds_fs:
-  seeds: [601]
+  seeds: [601, 602, 603, 604]

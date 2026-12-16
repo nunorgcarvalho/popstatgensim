@@ -78,10 +78,18 @@ def out_path(C, name):
 
 def write(C, name, obj):
     p = out_path(C, name)
-    with open(p, "w") as f:
-        json.dump(obj, f, indent=1, default=_json_default)
+    _atomic_json(p, obj)
     say(f"wrote {p}")
     return p
+
+
+def _atomic_json(p, obj):
+    """Write JSON to ``p`` through a temporary file and a rename, so a concurrent job never
+    reads a half-written file."""
+    tmp = f"{p}.tmp{os.getpid()}"
+    with open(tmp, "w") as f:
+        json.dump(obj, f, indent=1, default=_json_default)
+    os.replace(tmp, p)
 
 
 def src_path(C, name):
@@ -1561,9 +1569,11 @@ def reanchored_mean(C, theta, base, ov, R_=None) -> float:
         by = np.asarray(pop.individuals.attrs["birth_year"], dtype=float)
         got = float(by[gen == int(A["generation"])].mean())
         m0 = float(base["founder_birth_year.mean"])
-        cache[key] = {"mean": m0 + float(A["year"]) - got, "from": m0, "realized_at_from": got}
-        with open(path, "w") as f:
-            json.dump(cache, f, indent=1)
+        entry = {"mean": m0 + float(A["year"]) - got, "from": m0, "realized_at_from": got}
+        # re-read and merge before writing: several Slurm jobs share the cache
+        cache = json.load(open(path)) if os.path.exists(path) else {}
+        cache[key] = entry
+        _atomic_json(path, cache)
         say(f"  re-anchored {theta}: generation {A['generation']} at {got:.2f} -> founders' mean "
             f"{cache[key]['mean']:.2f}")
     return float(cache[key]["mean"])
