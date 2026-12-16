@@ -37,9 +37,28 @@ fits such a knob on a single built population instead of building one per value.
 
 An ascertainment version has ``requires`` (instead of ``provides``, ``slots`` and ``size``) and
 ``fitted_on`` (the population it was fitted on). A simulation version has ``population`` and
-``ascertainment`` (pinned references), ``cohort_yield``, ``export_layout``, ``fit`` (the fit
-record's path) and ``overrides`` (``{population: {...}, ascertainment: {...}}``, values that
-differ from the parts' own after a refit).
+``ascertainment`` (pinned references), ``cohort_yield`` or ``generation_yields`` (below),
+``export_layout``, ``fit`` (the fit record's path) and ``overrides`` (``{population: {...},
+ascertainment: {...}}``, values that differ from the parts' own after a refit).
+
+**Yields** (`build`). ``cohort_yield`` is one yield, cohort members per person of a generation:
+the population has ``n_cohort / cohort_yield`` people per generation. A population whose
+generations differ in size (a size trajectory, such as version 6's size curve) needs the yield of
+each generation instead, ``generation_yields`` (optional; versions 1-5 have none)::
+
+    generation_yields:
+      values: {0: 0.0008, -1: 0.0244, -2: 0.0039}   # y_g, keyed from the latest generation (0)
+      se: {0: 0.0001, -1: 0.0004, -2: 0.0002}       # their standard errors (optional)
+      measured: {...}                               # the conditions they were measured under
+
+``y_g`` is the fraction of generation ``g`` (0 the latest, -1 the one before, ...) that ends up in
+the cohort; generations that contribute nothing are left out (``y_g = 0``). The latest
+generation's size is ``n_cohort / sum_g s_g y_g``, with ``s_g`` generation ``g``'s target size
+over the latest's from the population part's trajectory (`PopulationProfile.relative_sizes`); the
+population's ``n_per_generation`` is the latest generation's size, and the other generations
+follow the trajectory. ``cohort_yield`` is then derived (``sum_g s_g y_g``, cohort over the
+latest generation) and must not be written as well. Only ``values`` enters the digest; ``se`` and
+``measured`` are metadata.
 
 **Fixed and free parameters.** A family field the version's ``params`` sets is *fixed*; any other
 is *free* and is given at use (`profiles.ascertainment("uniform", n=20_000)`). Changing a fixed
@@ -50,7 +69,7 @@ recorded and the fit no longer vouches for it. Giving a free one is ordinary use
 **Digest.** sha256 of the canonical content that determines output and compatibility: the
 family, behavior, every parameter (defaults written), slots, ``provides`` or ``requires``, the
 sha256 of each named dataset, the overrides and use parameters, and for a simulation profile the
-parts' digests, yield and export layout. Status, description, targets, provenance, ``measured``
+parts' digests, yield (or per-generation yields) and export layout. Status, description, targets, provenance, ``measured``
 and ``fitted_on`` are not part of it.
 
 **Measured** (`profiles.measure`). A version's ``measured`` block holds numbers measured on it
@@ -79,7 +98,9 @@ import dataclasses
 from typing import Any, ClassVar, Literal, Mapping
 
 from ..core.spec import Spec, _same, _to_json, field
-from .build import (RECORD_KEY, BuildRecord, derive_seeds, fresh_seed, size_from_yield)
+from .build import (RECORD_KEY, BuildRecord, check_generation_yields, cohort_per_latest,
+                    cohort_split, derive_seeds, fresh_seed, size_from_generation_yields,
+                    size_from_yield)
 from .data import Dataset
 from .refs import STATUSES, IncompatibleError, ProfileError, Ref
 from .requirements import Compatibility, match, observe, validate_provides, validate_requires
@@ -130,6 +151,13 @@ class PopulationFamily(_FamilyMixin, Spec, abstract=True):
         ``n_per_generation`` individuals per generation. ``slots`` has every slot of the version
         (given or default); ``data`` the datasets of ``data_fields``."""
         raise NotImplementedError(f"{type(self).__name__}.build")
+
+    def generation_sizes(self, n_per_generation: int) -> dict[int, int] | None:
+        """The target size of each generation, keyed relative to the latest (0, -1, ...; the
+        founders included), when the family gives generations different sizes; None (the
+        default) when every generation has ``n_per_generation``. ``n_per_generation`` is the
+        latest generation's size."""
+        return None
 
     def slot_aspect(self, slot: str, aspect: str, value) -> Any:
         """The value of a fit-relevant ``aspect`` (e.g. ``map_length``) of the slot value
@@ -210,8 +238,9 @@ _COMMON = {"profile", "family", "behavior", "params", "targets", "provenance", "
 _KEYS = {
     "population": _COMMON | {"slots", "provides", "size"},
     "ascertainment": _COMMON | {"requires", "fitted_on"},
-    "simulation": {"profile", "population", "ascertainment", "cohort_yield", "export_layout",
-                   "fit", "overrides", "targets", "provenance", "digest"},
+    "simulation": {"profile", "population", "ascertainment", "cohort_yield",
+                   "generation_yields", "export_layout", "fit", "overrides", "targets",
+                   "provenance", "digest"},
 }
 
 
@@ -615,6 +644,17 @@ class PopulationProfile(_FamilyProfile):
                         + ([f"modules skipped: {', '.join(skipped)}"] if skipped else [])))
         return ps, record
 
+    def relative_sizes(self, n_per_generation: int) -> dict[int, float] | None:
+        """``s_g``: each generation's target size over the latest's, keyed relative to the
+        latest (0, -1, ...), for a population whose latest generation has ``n_per_generation``
+        (`PopulationFamily.generation_sizes`); None when every generation has the same size."""
+        self._need_family()
+        sizes = self.family.generation_sizes(int(n_per_generation))
+        if sizes is None:
+            return None
+        latest = float(sizes[0])
+        return {int(g): float(n) / latest for g, n in sizes.items()}
+
     @property
     def handoff_ratio(self) -> float | None:
         """The version's measured hand-off ratio (``measured.handoff_ratio``), or None."""
@@ -814,6 +854,35 @@ class AscertainmentProfile(_FamilyProfile):
         return d
 
 
+def _read_generation_yields(block, where: str) -> tuple[dict[int, float], dict[str, Any]]:
+    """``(values, {se, measured})`` of a ``generation_yields`` block (module notes)."""
+    if not isinstance(block, Mapping) or "values" not in block:
+        raise ProfileError(f"{where}: generation_yields must be {{values: {{0: y, -1: y, ...}}, "
+                           "se: {...}, measured: {...}}")
+    bad = set(block) - {"values", "se", "measured"}
+    if bad:
+        raise ProfileError(f"{where}: generation_yields: unknown keys {sorted(bad)} (values, se, "
+                           "measured)")
+    try:
+        values = check_generation_yields(block["values"])
+    except ValueError as e:
+        raise ProfileError(f"{where}: {e}") from None
+    info: dict[str, Any] = {}
+    if block.get("se") is not None:
+        se = block["se"]
+        if not isinstance(se, Mapping) or not all(
+                isinstance(v, (int, float)) and not isinstance(v, bool) and v >= 0
+                for v in se.values()):
+            raise ProfileError(f"{where}: generation_yields.se must map generations to "
+                               "standard errors >= 0")
+        info["se"] = {int(k): float(v) for k, v in se.items()}
+    if block.get("measured") is not None:
+        if not isinstance(block["measured"], Mapping):
+            raise ProfileError(f"{where}: generation_yields.measured must be a mapping")
+        info["measured"] = dict(block["measured"])
+    return values, info
+
+
 def _provides_of(population) -> tuple[dict, str]:
     if isinstance(population, PopulationProfile):
         return dict(population.provides), population.label
@@ -839,19 +908,30 @@ class SimulationProfile(Profile):
         header = read_header(doc, where, kind="simulation")
         _check_keys(doc, "simulation", where)
         super().__init__(header, doc, where)
-        for key in ("population", "ascertainment", "cohort_yield"):
+        for key in ("population", "ascertainment"):
             if key not in doc:
                 raise ProfileError(f"{where}: a simulation profile needs {key!r}")
+        if ("cohort_yield" in doc) == ("generation_yields" in doc):
+            raise ProfileError(f"{where}: a simulation profile needs 'cohort_yield' or "
+                               "'generation_yields' (not both: with per-generation yields the "
+                               "single yield is derived)")
         refs = {}
         for part in ("population", "ascertainment"):
             r = Ref.parse(doc[part], part)
             if not r.pinned:
                 raise ProfileError(f"{where}: {part} must name a version ({r}@<k>)")
             refs[part] = r
-        y = doc["cohort_yield"]
-        if isinstance(y, bool) or not isinstance(y, (int, float)) or not 0 < y <= 1:
-            raise ProfileError(f"{where}: cohort_yield must be in (0, 1], got {y!r}")
-        self.cohort_yield = float(y)
+        self.generation_yields: dict[int, float] | None = None
+        self.generation_yields_info: dict[str, Any] = {}
+        self._cohort_yield: float | None = None
+        if "cohort_yield" in doc:
+            y = doc["cohort_yield"]
+            if isinstance(y, bool) or not isinstance(y, (int, float)) or not 0 < y <= 1:
+                raise ProfileError(f"{where}: cohort_yield must be in (0, 1], got {y!r}")
+            self._cohort_yield = float(y)
+        else:
+            self.generation_yields, self.generation_yields_info = _read_generation_yields(
+                doc["generation_yields"], where)
         self.export_layout = doc.get("export_layout")
         self.fit = doc.get("fit")
         ov = doc.get("overrides") or {}
@@ -875,8 +955,13 @@ class SimulationProfile(Profile):
                                "digest": self.population_profile.digest},
                 "ascertainment": {"ref": self.ascertainment_profile.label,
                                   "digest": self.ascertainment_profile.digest},
-                "cohort_yield": self.cohort_yield, "export_layout": self.export_layout,
+                **self._yield_content(), "export_layout": self.export_layout,
                 "overrides": _json(self.part_overrides), "mods": dict(self.overrides)}
+
+    def _yield_content(self) -> dict:
+        if self.generation_yields is None:
+            return {"cohort_yield": self._cohort_yield}
+        return {"generation_yields": {str(g): y for g, y in self.generation_yields.items()}}
 
     def problems(self) -> list[str]:
         out = []
@@ -918,12 +1003,66 @@ class SimulationProfile(Profile):
         p = self.population_profile
         return None if set(p.overrides) - KEEPS_HANDOFF_RATIO else p.handoff_ratio
 
+    def relative_sizes(self, n_per_generation: int) -> dict[int, float] | None:
+        """``s_g`` of the population part at ``n_per_generation`` in the latest generation
+        (`PopulationProfile.relative_sizes`; None: constant sizes)."""
+        return self.population_profile.relative_sizes(int(n_per_generation))
+
+    def cohort_yield_at(self, n_per_generation: int) -> float:
+        """Expected cohort over the latest generation's size, ``sum_g s_g y_g``, for a population
+        with ``n_per_generation`` in the latest generation (the single yield when the profile has
+        no per-generation yields)."""
+        if self.generation_yields is None:
+            return self._cohort_yield
+        return cohort_per_latest(self.generation_yields, self.relative_sizes(n_per_generation))
+
+    @property
+    def cohort_yield(self) -> float:
+        """Cohort members per person of the latest generation. Stored for a profile with one
+        yield; with per-generation yields it is derived for the profile's own trajectory,
+        ``sum_g s_g y_g``, at the population's first fitted size (``size.fitted_at``; else
+        100,000 in the latest generation; a trajectory whose cohort generations scale with the
+        latest gives the same value at every size)."""
+        if self.generation_yields is None:
+            return self._cohort_yield
+        fitted = self.population_profile.size.fitted_at
+        return self.cohort_yield_at(int(fitted[0]) if fitted else 100_000)
+
+    def cohort_split(self, n_per_generation: int | None = None) -> dict[int, float] | None:
+        """Share of the expected cohort from each generation (keyed from the latest, 0), at
+        ``n_per_generation`` in the latest generation (default: as `cohort_yield`); None without
+        per-generation yields."""
+        if self.generation_yields is None:
+            return None
+        if n_per_generation is None:
+            fitted = self.population_profile.size.fitted_at
+            n_per_generation = int(fitted[0]) if fitted else 100_000
+        return cohort_split(self.generation_yields, self.relative_sizes(n_per_generation))
+
     def population_size(self, n_cohort: int) -> int:
-        """Individuals per generation for a cohort of about ``n_cohort`` (`size_from_yield`)."""
+        """Individuals in the latest generation for a cohort of about ``n_cohort``: with one
+        yield ``n_cohort / cohort_yield`` (`size_from_yield`), with per-generation yields
+        ``n_cohort / sum_g s_g y_g`` (`size_from_generation_yields`; module notes)."""
         try:
-            return size_from_yield(n_cohort, self.cohort_yield)
+            if self.generation_yields is None:
+                return size_from_yield(n_cohort, self._cohort_yield)
+            if self.relative_sizes(100_000) is None:
+                return size_from_generation_yields(n_cohort, self.generation_yields)
+            return size_from_generation_yields(n_cohort, self.generation_yields,
+                                               self.relative_sizes)
         except ValueError as e:
             raise ProfileError(f"{self.label}: {e}") from None
+
+    def _size_record(self, n_cohort: int, n_per_generation: int) -> dict:
+        """The yield entries of a build record's ``size``."""
+        if self.generation_yields is None:
+            return {"n_cohort": n_cohort, "cohort_yield": self._cohort_yield}
+        rel = self.relative_sizes(n_per_generation) or {}
+        return {"n_cohort": n_cohort, "cohort_yield": self.cohort_yield_at(n_per_generation),
+                "generation_yields": {str(g): y for g, y in self.generation_yields.items()},
+                "relative_sizes": {str(g): rel.get(g, 1.0) for g in self.generation_yields},
+                "expected_split": {str(g): v for g, v in
+                                   self.cohort_split(n_per_generation).items()}}
 
     def _parts(self) -> dict:
         return {name: {"ref": p.label, "digest": p.digest}
@@ -943,7 +1082,7 @@ class SimulationProfile(Profile):
         rec = dict(pop._initial[RECORD_KEY])
         rec.update(profile=self.label, digest=self.digest, status=self.status,
                    parts=self._parts(), seeds=seeds,
-                   size={**rec["size"], "n_cohort": n_cohort, "cohort_yield": self.cohort_yield},
+                   size={**rec["size"], **self._size_record(n_cohort, n)},
                    notes=list(rec.get("notes", [])) + notes)
         rec["provides"] = _json(self.population_profile.provides)
         pop._initial[RECORD_KEY] = BuildRecord.from_dict(rec).to_dict()
@@ -980,7 +1119,8 @@ class SimulationProfile(Profile):
         sc = self.ascertainment_profile.sample(
             pop, seeds["sampling"],
             record_extra={"parts": self._parts(), "seeds": seeds, "notes": tuple(notes),
-                          "size": {"n_cohort": n_cohort, "cohort_yield": self.cohort_yield}})
+                          "size": self._size_record(
+                              n_cohort, int(pop.individuals.generation_sizes[-1]))})
         rec = dict(sc.profile_build)
         pop_rec = pop._initial.get(RECORD_KEY) or {}
         rec.update(profile=self.label, digest=self.digest, status=self.status,
@@ -1005,4 +1145,8 @@ class SimulationProfile(Profile):
                  ascertainment=self.ascertainment_profile.label,
                  cohort_yield=self.cohort_yield, export_layout=self.export_layout, fit=self.fit,
                  part_overrides=_json(self.part_overrides))
+        if self.generation_yields is not None:
+            d.update(generation_yields={str(g): y for g, y in self.generation_yields.items()},
+                     generation_yields_info=_json(self.generation_yields_info),
+                     cohort_split={str(g): v for g, v in self.cohort_split().items()})
         return d

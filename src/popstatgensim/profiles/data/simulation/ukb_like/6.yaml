@@ -6,7 +6,23 @@ profile:
   description: "A UK Biobank-like cohort, version 6: population:uk_1900_1970@6 (the fitted population-size curve uk_fitted@2, run-in 30 generations, England and Wales births tail) recruited by ascertainment:ukb_like@5"
 population: population:uk_1900_1970@6
 ascertainment: ascertainment:ukb_like@5
-cohort_yield: 0.0272             # version 5's, not refit: under the births tail stage 2's stage D realized 0.031-0.032 (cohorts about 15% above the size asked; validation/deep_time/stage2.md)
+# Per-generation yields (profiles.base, docs/profiles/authoring.md): y_g = cohort members born in
+# generation g (0 the latest) over its size. The latest generation's size is
+# n_cohort / sum_g s_g y_g with s_g from the size trajectory (births tail: s_-1 = 1.152,
+# s_-2 = 1.074), which gives the derived cohort_yield 0.0313 (version 5's single 0.0272 made
+# cohorts about 15% too large under this tail). Generations before -2 contribute nothing.
+generation_yields:
+  values: {0: 0.0008003, -1: 0.02322, -2: 0.003537}
+  se: {0: 0.000015, -1: 0.000061, -2: 0.000055}    # standard error over the 6 seeds
+  measured:
+    how: "validation/cohort_yields/run.py measure (README.md there): cohorts of ascertainment:ukb_like@5 drawn from reduced populations, the last 8 generations of this profile's trajectory with independent founders, pedigree only"
+    trajectory: "the births tail (ew_births), this profile's own"
+    n_per_generation: 300000       # the latest generation; cohorts of about 9,400
+    seeds: [1, 2, 3, 4, 5, 6]
+    draws_per_seed: 2
+    date: "2026-12-16"
+    scale_note: "the yields fall with the size, roughly as a 1/N excess: cohort over latest 0.0383 at 20,000, 0.0323 at 73,530, 0.0313 at 300,000 in the latest generation; small cohorts (a few thousand) come out a few percent above the size asked"
+    flat_tail: "under a flat tail at the same size: 0.0007636, 0.02313, 0.003506 (sum 0.02740 +- 0.00009); these yields predict 0.02755 there (+0.6%)"
 export_layout: ukb_like
 overrides: {}
 targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
