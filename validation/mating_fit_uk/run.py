@@ -758,6 +758,8 @@ def stage_costs(C, a):
     for scale in C["costs"]["scales"]:
         for name in ["rounds"] + [f"yearly_{x}" for x in ("A", "B")
                                   if os.path.exists(out_path(C, f"cohort_{x}.json"))]:
+            if scale >= 1.0 and name not in C["costs"].get("full_size_models", [name]):
+                continue
             key = f"{name}@{scale}"
             if key in out:
                 continue

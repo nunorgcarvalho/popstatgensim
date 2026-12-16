@@ -113,9 +113,10 @@ cohort_fit:
   arm_B_sd: {bounds: [8.0, 12.0]}
 
 compare:
-  scale: 0.25                      # a 5,000 cohort at yield 0.0272
+  scale: 0.1                       # about 74,000 per generation (a ~3,000 cohort); one shared core
   seeds: [101, 102, 103, 104]
-  draws: 2
+  draws: 4
 
 costs:
   scales: [0.0272, 1.0]            # 20,000 per generation; the full 20,000-cohort size
+  full_size_models: [rounds, yearly_A]   # one local run each at scale 1.0
