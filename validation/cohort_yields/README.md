@@ -91,3 +91,35 @@ The cohort's birth-year deciles (10,000 check, births tail) are 1937.0, 1941.1, 
 years too). Generation 0 supplies slightly less than implied (2.5% against 3.1%), probably
 because its few eligible members (born 1966-1970) have fewer recruited relatives to be referred
 through; not checked.
+
+## Results: the yearly model (`uk_yearly_provisional`, arm A)
+
+The provisional UK fit of the yearly mating model (`profiles.mating_fit.fitted_model(
+"uk_yearly_provisional", arm="A")`) in the same reduced population (its per-generation
+`overrides` under the births tail; its constant-size rules, `with_overrides=False`, under the
+flat tail). It is not a simulation profile, so nothing reads yields from it yet; its yields are
+reported here and proposed for its fitted profile (`profiles/data/mating_fits/`).
+
+**It needs its own yields.** Its generations are born earlier and with a narrower spread than the
+rounds model's: generation means 1982.1, 1952.1 and 1923.0, SD 6.0 (rounds: 1985.0, 1955.5,
+1926.0, SD 8.7), so more of the cohort comes from generation -1. (Generation -1 at 1952.1 rather
+than the fit's anchor of 1955.5 is the fit's own: the mating-fit comparison run shows the same.)
+
+| latest generation | tail | y_0 | y_-1 | y_-2 | cohort / latest |
+|---|---|---|---|---|---|
+| 73,530 | births | 0.000347 (0.000030) | 0.02756 (0.00024) | 0.002563 (0.000079) | 0.03477 (0.00027) |
+| 73,530 | flat | 0.000237 (0.000031) | 0.02778 (0.00031) | 0.002801 (0.000089) | 0.03083 (0.00028) |
+
+The births tail's yields predict 0.03047 under the flat tail (-1.2%); generation 0 and -2's
+yields differ more between the trajectories than the rounds model's, because the flat run uses
+the constant-size rules, which move each generation's birth years by 0.2-0.7 years.
+
+Requested against realized (2,500 asked, the births-tail yields above, seeds 11-16): births tail
+N_latest 71,752, realized 2,535 (SE 18), ratio 1.014; flat tail N_latest 82,050, realized 2,547
+(SE 5), ratio 1.019.
+
+Split (0 / -1 / -2), births tail: realized 0.010 / 0.911 / 0.079 against 0.019 / 0.902 / 0.079
+implied by UK Biobank's birth years. The cohort's birth-year deciles are 1937, 1941, 1944, 1946,
+1948, 1949.9, 1952.5, 1955.5, 1959.1, 1963.2, 1970 against UK Biobank's 1937, 1941, 1944, 1946,
+1948, 1950, 1953, 1956, 1960, 1964, 1971: the upper deciles are 0.5-1 year early, as in the
+mating-fit runs (the yearly model draws whole birth years; the last decile is the window's end).
