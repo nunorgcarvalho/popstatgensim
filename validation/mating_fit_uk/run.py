@@ -84,8 +84,17 @@ def write(C, name, obj):
     return p
 
 
+def src_path(C, name):
+    """``name`` in the config's ``out``, else in its ``reuse`` directory (stages of an earlier
+    output directory that this configuration shares, e.g. the baseline and the ways)."""
+    p = out_path(C, name)
+    if not os.path.exists(p) and C.get("reuse") and os.path.exists(os.path.join(C["reuse"], name)):
+        return os.path.join(C["reuse"], name)
+    return p
+
+
 def read(C, name):
-    with open(out_path(C, name)) as f:
+    with open(src_path(C, name)) as f:
         return json.load(f)
 
 
@@ -135,7 +144,7 @@ def stage_baseline(C, a):
 
 def baseline_values(C) -> dict:
     """Fitted baseline inputs (natural units)."""
-    rec = MF.MatingFitRecord.read(out_path(C, "baseline.json"))
+    rec = MF.MatingFitRecord.read(src_path(C, "baseline.json"))
     return dict(rec.fitted(0))
 
 
@@ -238,6 +247,13 @@ COHORT_KEYS = ("n", "PO", "FS", "deg2", "deg3", "deg2+3", "MZ", "related", "two_
                "deg2_gap_30p", "deg2_gap_20p")
 DEG2_GAP_BINS = (("deg2_gap_0_9", 0, 10), ("deg2_gap_10_19", 10, 20), ("deg2_gap_20_29", 20, 30),
                  ("deg2_gap_30p", 30, np.inf), ("deg2_gap_20p", 20, np.inf))
+# degree-2 pairs per 10,000 by relationship and birth-year gap bin (half siblings, aunt or uncle
+# to niece or nephew, grandparent), and aunt/uncle pairs per 10,000 by the generation of their
+# most recent common ancestors (the aunt's or uncle's parents)
+SUB_GAP_BINS = (("0_9", 0, 10), ("10_19", 10, 20), ("20p", 20, np.inf))
+DEG2_SUB_KEYS = tuple(f"deg2_{nm}_gap_{b}" for nm in ("HS", "AV", "GP") for b, _, _ in SUB_GAP_BINS)
+AV_MRCA_KEYS = tuple(f"deg2_AV_mrca_{g}" for g in range(0, 9))
+COHORT_KEYS = COHORT_KEYS + DEG2_SUB_KEYS + AV_MRCA_KEYS
 
 
 def degree_detail(pop, fs, by) -> dict:
@@ -254,8 +270,9 @@ def degree_detail(pop, fs, by) -> dict:
     base = base if (base is not None and base >= 0) else None
     for deg, named in (("deg2", ("HS", "AV", "GP")), ("deg3", ("1C", "HAV"))):
         sel = pc == deg
-        lab = (np.asarray(pair_types(pop.pedigree, pi[sel, 0], pi[sel, 1], base_generation=base)["label"])
-               .astype(str) if sel.any() else np.zeros(0, str))
+        pt = (pair_types(pop.pedigree, pi[sel, 0], pi[sel, 1], base_generation=base)
+              if sel.any() else {"label": np.zeros(0, str), "mrca_generation": np.zeros(0, int)})
+        lab = np.asarray(pt["label"]).astype(str)
         for nm in named:
             out[f"{deg}_{nm}"] = float(np.sum(lab == nm)) * r
         out[f"{deg}_other"] = float(np.sum(~np.isin(lab, named))) * r
@@ -266,17 +283,101 @@ def degree_detail(pop, fs, by) -> dict:
                 out["deg2_gap_sd"] = float(g.std(ddof=1)) if g.size > 1 else float("nan")
                 for k, lo, hi in DEG2_GAP_BINS:
                     out[k] = float(np.mean((g >= lo) & (g < hi)))
+            for nm in named:
+                for b, lo, hi in SUB_GAP_BINS:
+                    out[f"deg2_{nm}_gap_{b}"] = float(np.sum((lab == nm) & (g >= lo) & (g < hi))) * r
+            mg = np.asarray(pt["mrca_generation"])
+            for k in AV_MRCA_KEYS:
+                out[k] = float(np.sum((lab == "AV") & (mg == int(k.rsplit("_", 1)[1])))) * r
     return out
 
 
-def cohort_reading(C, pop, seed: int, draws: int, scale: float) -> list[dict]:
-    """UK Biobank-like cohorts (``uk.ascertainment``) drawn from ``pop``: relative rates per
-    10,000 on pedigree classes, yield, birth-year deciles, generations."""
+def window_reading(pop, window=(1937, 1970)) -> dict:
+    """Relatives per person among everyone born in the cohort's birth window (no ascertainment):
+    a low-noise companion of the cohort rates. Degree-2 relatives by relationship and birth-year
+    gap bin, full siblings, first cousins; per person in the window (each pair counted from both
+    members, so per 10,000 pairs it is half of this times 10,000)."""
+    from popstatgensim.population import relatives as R
+
+    ped = pop.pedigree
+    by = np.asarray(pop.individuals.attrs["birth_year"], dtype=float)
+    who = np.flatnonzero((by >= window[0]) & (by <= window[1]))
+    inw = np.zeros(by.size, bool)
+    inw[who] = True
+    n = max(who.size, 1)
+    out = {"n": int(who.size)}
+    for nm, fn in (("HS", R.half_siblings), ("AV", R.avuncular), ("GP", R.grandparent_grandchild),
+                   ("FS", R.full_siblings), ("1C", R.first_cousins)):
+        pr = fn(ped, who)
+        pr = pr[inw[pr[:, 0]] & inw[pr[:, 1]]]
+        # each relation once per unordered pair (symmetric functions may list both orders)
+        pr = np.unique(np.sort(pr, axis=1), axis=0) if pr.size else pr.reshape(0, 2)
+        g = np.abs(by[pr[:, 0]] - by[pr[:, 1]])
+        out[nm] = 2.0 * pr.shape[0] / n
+        if nm in ("HS", "AV", "GP"):
+            for b, lo, hi in SUB_GAP_BINS:
+                out[f"{nm}_gap_{b}"] = 2.0 * float(np.sum((g >= lo) & (g < hi))) / n
+    d2 = out["HS"] + out["AV"] + out["GP"]
+    out["deg2"] = d2
+    for b, _, _ in SUB_GAP_BINS:
+        out[f"deg2_gap_{b}"] = (sum(out[f"{nm}_gap_{b}"] for nm in ("HS", "AV", "GP")) / d2
+                                if d2 > 0 else None)
+    return out
+
+
+def family_reading(pop) -> dict:
+    """Realized offspring-number distribution of each adults' generation (women: every woman of
+    the generation, childless ones included) and the timing of their births (ages from the
+    mother's recorded year and the children's years in the parents' calendar). Aggregates."""
+    ped = pop.pedigree
+    ind = pop.individuals
+    gen = np.asarray(ind.generation)
+    mother = np.asarray(ped.mother)
+    n = gen.size
+    by = np.asarray(ind.attrs["birth_year"], dtype=float)
+    bym = np.asarray(ind.attrs.get("birth_year_mating", ind.attrs["birth_year"]), dtype=float)
+    sex = np.asarray(ped.sex) if getattr(ped, "sex", None) is not None else np.asarray(ind.sex)
+    kids = np.bincount(mother[mother >= 0], minlength=n)
+    has = mother >= 0
+    age = np.full(n, np.nan)
+    age[has] = bym[has] - by[mother[has]]
+    first = np.full(n, np.inf)
+    last = np.full(n, -np.inf)
+    np.minimum.at(first, mother[has], age[has])
+    np.maximum.at(last, mother[has], age[has])
+    out = {}
+    for g in range(int(gen.max())):
+        w = np.flatnonzero((gen == g) & (sex == 0))
+        if not w.size:
+            continue
+        k = kids[w]
+        m = w[k > 0]
+        m2 = w[k > 1]
+        out[str(g)] = {
+            "women": int(w.size), "childless": float(np.mean(k == 0)), "mean": float(k.mean()),
+            "var": float(k.var()), "share_1": float(np.mean(k == 1)), "share_2": float(np.mean(k == 2)),
+            "share_3": float(np.mean(k == 3)), "share_4": float(np.mean(k == 4)),
+            "share_5p": float(np.mean(k >= 5)), "mean_mothers": float(k[k > 0].mean()) if m.size else None,
+            "age_first": float(first[m].mean()) if m.size else None,
+            "age_last": float(last[m].mean()) if m.size else None,
+            "age_last_sd": float(last[m].std()) if m.size else None,
+            "span_2plus": float((last[m2] - first[m2]).mean()) if m2.size else None,
+            "span_2plus_sd": float((last[m2] - first[m2]).std()) if m2.size else None,
+            # offspring born to mothers with 5+ offspring (share of the next generation)
+            "offspring_in_5plus": float(k[k >= 5].sum() / max(k.sum(), 1)),
+            "birth_year_mean": float(by[gen == g].mean())}
+    return out
+
+
+def cohort_reading(C, pop, seed: int, draws: int, scale: float, params: dict | None = None) -> list[dict]:
+    """UK Biobank-like cohorts (``uk.ascertainment``, its parameters changed by ``params``)
+    drawn from ``pop``: relative rates per 10,000 on pedigree classes, yield, birth-year
+    deciles, generations."""
     from popstatgensim import profiles
     from popstatgensim.cohort.calibration import cohort_stats
     from popstatgensim.cohort.family_structure import family_structure
 
-    A = profiles.ascertainment(C["uk"]["ascertainment"])
+    A = profiles.ascertainment(C["uk"]["ascertainment"], **(params or {}))
     gen = np.asarray(pop.individuals.generation)
     by = np.asarray(pop.individuals.attrs["birth_year"], dtype=float)
     latest = int((gen == gen.max()).sum())
@@ -340,6 +441,8 @@ def pop_reading(C, pop, *, kin: bool = True, gaps: bool = True) -> dict:
             "kin_counts(; classes=[full_siblings, half_siblings, aunts_uncles_any, cousins_any, "
             "degree_2, degree_3], se=none)", [G - 1, G - 2])
     out["ne"] = ne_by_generation(pop)
+    out["family"] = family_reading(pop)
+    out["window"] = window_reading(pop, tuple(C["uk"].get("window", (1937, 1970))))
     logs = []
     for e in pop.log[1:]:
         y = ((e.get("mating") or {}).get("yearly")) or {}
@@ -347,7 +450,8 @@ def pop_reading(C, pop, *, kin: bool = True, gaps: bool = True) -> dict:
         logs.append({"generation": e["generation"], "fertility_level": y.get("fertility_level"),
                      "ever_mated": y.get("ever_mated"), "target": y.get("target"),
                      "births": y.get("births"), "mother_gap_below_14": b.get("mother_gap_below_14"),
-                     "sd": b.get("sd"), "seconds": (e.get("timing") or {}).get("mating")})
+                     "sd": b.get("sd"), "lineage_weight": b.get("lineage_weight"),
+                     "seconds": (e.get("timing") or {}).get("mating")})
     out["yearly_log"] = logs
     if gaps:
         from yearly_mating_scale import relative_gaps
@@ -501,6 +605,13 @@ def cohort_params(C, arm) -> list[dict]:
 
 
 def cohort_model(C, arm, theta: dict, ways: dict, base_vals: dict, anchors: dict):
+    base, changes = cohort_changes(C, arm, theta, ways, base_vals, anchors)
+    return base, overrides_for(C, base, changes)
+
+
+def cohort_changes(C, arm, theta: dict, ways: dict, base_vals: dict, anchors: dict):
+    """``(values, {adults' generation: {input: value}})`` of a cohort-fit point (before they are
+    turned into overrides)."""
     sd = float(theta.get("founder_sd", 6.0))
     mean = anchors[arm]["mean"] if arm == "A" else anchor_for_sd(anchors, sd)
     base = uk_values(C, base_vals, sd=sd, mean=mean)
@@ -515,8 +626,71 @@ def cohort_model(C, arm, theta: dict, ways: dict, base_vals: dict, anchors: dict
         offs = {int(t): w * float(d) for t, d in ways[p["way"]]["calibration"]["offsets"].items()}
         for t, ch in way_changes(base, way, offs).items():
             changes.setdefault(t, {}).update(ch)
-    ov = overrides_for(C, base, changes)
-    return base, ov
+    return base, changes
+
+
+# -- family-size shape levers (capped re-mating) ---------------------------------------------------
+
+#: transform of each lever input on which a ``shift`` acts (the rest: log)
+LEVER_TRANSFORMS = {"propensity_first.peak": "logit"}
+
+
+def apply_lever(base: dict, changes: dict, lever: dict, weights: dict[int, float]) -> dict:
+    """``changes`` with a lever applied at the adults' generations in ``weights``: ``set`` gives
+    absolute values (``weights`` only selects the generations), ``shift`` adds ``weight * delta``
+    on the input's transformed scale (`LEVER_TRANSFORMS`) to the value in force there (the
+    baseline's, or a way's per-generation value)."""
+    out = {int(t): dict(ch) for t, ch in changes.items()}
+    for t, wgt in weights.items():
+        if not wgt:
+            continue
+        ch = out.setdefault(int(t), {})
+        for name, v in (lever.get("set") or {}).items():
+            ch[name] = v
+        for name, d in (lever.get("shift") or {}).items():
+            tr = LEVER_TRANSFORMS.get(name, "log")
+            cur = float(ch.get(name, base[name]))
+            ch[name] = _itr(tr, _tr(tr, cur) + float(wgt) * float(d))
+    return {t: ch for t, ch in out.items() if ch}
+
+
+def stage_sensitivity(C, a):
+    """Sensitivity of the cohort's relative rates to the shape of the offspring-number
+    distribution (and the span of childbearing) of chosen adults' generations, at the
+    re-mating factor and way-(b) share of ``sensitivity`` (arm A spread). Each point names a
+    lever (``set``/``shift`` of inputs, `apply_lever`) and optionally its own generations;
+    soft size regulation keeps each generation's mean at its target. Reads the cohort, the
+    birth-window population and each generation's realized family sizes."""
+    S = C["sensitivity"]
+    ways, anchors, base_vals = read(C, "ways.json"), read(C, "anchor.json"), baseline_values(C)
+    theta = {"share_propensity": float(S["share_propensity"]), "remating": float(S["remating"])}
+    base, changes = cohort_changes(C, "A", theta, ways, base_vals, anchors)
+    path = out_path(C, "sensitivity.json")
+    res = json.load(open(path)) if os.path.exists(path) else {}
+    for pt in S["points"]:
+        name = pt["name"]
+        spec = {k: v for k, v in pt.items() if k != "name"}
+        old = res.get(name)
+        if old and old.get("spec") == spec and len(old.get("evaluations", [])) >= len(S["seeds"]):
+            continue
+        gens = pt.get("generations", S["generations"])
+        weights = ({int(t): float(w) for t, w in gens.items()} if isinstance(gens, dict)
+                   else {int(t): 1.0 for t in gens})
+        ch = apply_lever(base, changes, spec, weights)
+        ov = overrides_for(C, base, ch)
+        evs = (old or {}).get("evaluations", []) if (old and old.get("spec") == spec) else []
+        for s in S["seeds"][len(evs):]:
+            say(f"sensitivity {name} seed {s}")
+            evs.append(evaluate_uk(C, build_model(C, base, ov), S["scale"], s, S["draws"],
+                                   kin=False, gaps=False))
+            rows = [r for e in evs for r in e["cohorts"]]
+            res[name] = {"spec": spec, "theta": theta, "overrides": ov, "evaluations": evs,
+                         "cohort": mean_rows(rows), "seed_means": [e["cohort"] for e in evs]}
+            write(C, "sensitivity.json", res)
+        c = res[name]["cohort"]
+        say(f"  {name}: " + ", ".join(f"{k} {c.get(k, float('nan')):.1f}" for k in
+                                      ("PO", "FS", "deg2", "deg3", "deg2_AV", "deg2_HS"))
+            + f", gap 0-9 {c.get('deg2_gap_0_9', float('nan')):.3f}")
 
 
 REMATING_INPUTS = ("separation.peak", "separation.long_run", "propensity_again.level")
@@ -1100,8 +1274,344 @@ def _variant_report(C) -> list[str]:
     return L
 
 
+def _seed_sd(seed_means, k):
+    v = [m[k] for m in seed_means if m.get(k) is not None]
+    return float(np.std(v, ddof=1)) if len(v) > 1 else None
+
+
+def _evals_mean(evs, path):
+    return _pop_mean([e["population"] for e in evs], path)
+
+
+def evaluation_rows(name, cohort, seed_means, evs, gens=(4, 5)) -> list[str]:
+    """One row each of the four tables of a capped-fit report (rates, decomposition and gaps,
+    birth-window population, families of the lever generations) for an evaluated point."""
+    c = cohort
+    r1 = (f"| {name} | " + " | ".join(f"{_f(c.get(k))} ({_f(_seed_sd(seed_means, k))})"
+                                     for k in ("PO", "FS", "deg2", "deg3")) + " |")
+    r2 = (f"| {name} | " + " | ".join(_f(c.get(k)) for k in ("deg2_HS", "deg2_AV", "deg2_GP", "deg2_other",
+                                                          "deg3_1C", "deg3_HAV", "deg3_other"))
+          + " | " + " | ".join(_f(c.get(k), 3) for k in ("deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20p"))
+          + f" | {_f(c.get('deg2_gap_mean'))} | {_f(c.get('deg2_AV_gap_0_9'))} | {_f(c.get('deg2_HS_gap_0_9'))} |")
+    w = {k: _evals_mean(evs, ["window", k]) for k in
+         ("deg2", "HS", "AV", "AV_gap_0_9", "HS_gap_0_9", "deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20p",
+          "FS", "1C")}
+    r3 = (f"| {name} | " + " | ".join(_f(w[k], 3) for k in ("deg2", "HS", "AV", "AV_gap_0_9", "HS_gap_0_9"))
+          + " | " + " | ".join(_f(w[k], 3) for k in ("deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20p"))
+          + f" | {_f(w['FS'], 2)} | {_f(w['1C'], 2)} |")
+    cells = []
+    for g in gens:
+        f = {k: _evals_mean(evs, ["family", str(g), k]) for k in
+             ("childless", "mean", "var", "share_5p", "age_last", "span_2plus")}
+        cells.append(f"{_f(f['childless'], 3)} / {_f(f['mean'], 2)} / {_f(f['var'], 2)} / "
+                     f"{_f(f['share_5p'], 3)} / {_f(f['age_last'], 1)} / {_f(f['span_2plus'], 1)}")
+    ne = []
+    for g in range(4, 9):
+        v = [x["Ne_over_N"] for e in evs for x in (e["population"].get("ne") or []) if x.get("g") == g]
+        ne.append(float(np.mean(v)) if v else None)
+    ch6 = _evals_mean(evs, ["family", "6", "childless"])
+    s = []
+    for g in (4, 5, 6):
+        v = [e["population"]["yearly_log"][g].get("lineage_weight") for e in evs]
+        s.append(float(np.mean(v)) if all(x is not None for x in v) else None)
+    yrs = [float(np.mean([e["population"]["birth_year"][g][0] for e in evs])) for g in (6, 7)]
+    dec = np.mean([r["birth_year_deciles"] for e in evs for r in e["cohorts"]], axis=0)
+    r4 = (f"| {name} | " + " | ".join(cells) + f" | {_f(ch6, 3)} | "
+          + ", ".join(_f(x, 2) for x in ne) + " | " + ", ".join(_f(x, 2) for x in s)
+          + f" | {yrs[0]:.1f}, {yrs[1]:.1f} | {dec[1]:.0f}/{dec[5]:.0f}/{dec[9]:.0f} |")
+    return [r1, r2, r3, r4]
+
+
+TABLE_HEADS = [
+    ["| point | PO (seed SD) | FS | deg2 | deg3 |", "|---|---|---|---|---|"],
+    ["| point | HS | AV | GP | deg2 other | 1C | half AV | deg3 other | gap 0-9 | 10-19 | 20+ | mean gap | AV 0-9 | HS 0-9 |",
+     "|---" * 14 + "|"],
+    ["| point | deg2 per person | HS | AV | AV 0-9 | HS 0-9 | gap 0-9 | 10-19 | 20+ | FS per person | 1C per person |",
+     "|---" * 11 + "|"],
+    ["| point | gen 4 women: childless / mean / var / 5+ / age at last birth / span (2+ offspring) | gen 5 (same) | "
+     "gen 6 childless | N_e/N gens 4-8 | lineage weight s, adults 4/5/6 | mean birth year gens 6, 7 | "
+     "cohort birth year q10/q50/q90 |", "|---" * 8 + "|"]]
+TABLE_TITLES = ["Cohort rates per 10,000 (pedigree classes; mean over seeds and draws, SD over seed means)",
+                "Degree 2 and 3 by relationship (per 10,000) and degree-2 birth-year gaps (shares; AV 0-9 and "
+                "HS 0-9 per 10,000)",
+                "Everyone born 1937-1970 (no ascertainment): relatives per person, degree-2 gap shares",
+                "Families of the lever generations (women), childlessness of generation 6, N_e/N, birth years"]
+
+
+def tables_report(points: list[tuple[str, dict, list, list]], gens=(4, 5)) -> list[str]:
+    """The four tables of `evaluation_rows` for ``(name, cohort, seed_means, evaluations)``."""
+    rows = [[], [], [], []]
+    for name, c, sm, evs in points:
+        for i, x in enumerate(evaluation_rows(name, c, sm, evs, gens)):
+            rows[i].append(x)
+    L = []
+    for i in range(4):
+        L += [f"### {TABLE_TITLES[i]}", ""] + TABLE_HEADS[i]
+        if i == 0:
+            L.append("| UK Biobank @2 | 128.1 | 463.6 | 227.1 | 1256.6 |")
+        if i == 1:
+            L.append("| UK Biobank @2 | | | | | | | | 0.307 | 0.432 | 0.261 | 14.3 | | |")
+        L += rows[i] + [""]
+    return L
+
+
+def sensitivity_report(C) -> list[str]:
+    if not os.path.exists(out_path(C, "sensitivity.json")):
+        return []
+    S = read(C, "sensitivity.json")
+    sc = C["sensitivity"]
+    L = [f"## Sensitivity (re-mating x{sc['remating']}, way (b) share {sc['share_propensity']}, arm A, "
+         f"levers on adults' generations {sc['generations']} unless named; scale {sc['scale']}, "
+         f"seeds {sc['seeds']}, {sc['draws']} cohorts each)", ""]
+    L += ["Levers: " + "; ".join(f"{n}: {r['spec'] or 'none'}" for n, r in S.items()), ""]
+    return L + tables_report([(n, r["cohort"], r["seed_means"], r["evaluations"]) for n, r in S.items()])
+
+
+def stage_report2(C, a):
+    """The capped fit's report (``report.md`` in ``out``): sensitivity, fit, verification."""
+    L = sensitivity_report(C) + fit2_report(C) + recruit_report(C)
+    txt = "\n".join(L)
+    print(txt)
+    with open(out_path(C, "report.md"), "w") as f:
+        f.write(txt + "\n")
+
+
+def fit2_model(C, theta: dict, ctx: tuple):
+    """``(values, overrides)`` of a capped-fit point: way (b) at ``share_propensity``, re-mating
+    at ``fit2.remating``, and each lever parameter's ``shift`` times its value, weighted by
+    adults' generation (``weights``)."""
+    ways, anchors, base_vals = ctx
+    F = C["fit2"]
+    th = {"share_propensity": float(theta.get("share_propensity", F.get("share_propensity", 1.0))),
+          "remating": float(F.get("remating", 1.0))}
+    base, changes = cohort_changes(C, "A", th, ways, base_vals, anchors)
+    for p in F["parameters"]:
+        if p.get("kind") != "lever":
+            continue
+        x = float(theta[p["name"]])
+        lever = {"shift": {k: x * float(v) for k, v in p["shift"].items()}}
+        changes = apply_lever(base, changes, lever, {int(t): float(w) for t, w in p["weights"].items()})
+    return base, overrides_for(C, base, changes)
+
+
+def fit2_cost(C, stats: dict) -> float:
+    """Squared standardized residuals against ``fit2.targets`` (a config key of a target set)."""
+    T = C[C["fit2"].get("targets", "cohort_targets_corrected_gap")]
+    return float(sum(((stats[k] - t["value"]) / t["tolerance"]) ** 2
+                     for k, t in T.items() if t.get("use", "fit") == "fit" and stats.get(k) is not None))
+
+
+def stage_fit2(C, a):
+    """Capped-re-mating cohort fit: a central composite design over ``fit2.parameters`` (the way
+    (b) share and the lever coefficients), common seeds, a quadratic surface per statistic, and
+    the cost (``fit2.targets``: UK Biobank @2 plus the degree-2 gap bins) minimized on it; also
+    the minimum with every lever at 0 (the capped baseline). ``verify2`` evaluates both at fresh
+    seeds."""
+    from scipy.optimize import minimize
+
+    F = C["fit2"]
+    ctx = (read(C, "ways.json"), read(C, "anchor.json"), baseline_values(C))
+    ps = [dict(p) for p in F["parameters"]]
+    path = out_path(C, "fit2.json")
+    res = json.load(open(path)) if os.path.exists(path) else {"design": []}
+    done = {json.dumps(d["theta"], sort_keys=True) for d in res["design"]}
+    for th in design_points(ps) + [dict(t) for t in F.get("extra_points", [])]:
+        if json.dumps(th, sort_keys=True) in done:
+            continue
+        base, ov = fit2_model(C, th, ctx)
+        evs = [evaluate_uk(C, build_model(C, base, ov), F["scale"], s, F["draws"], kin=False, gaps=False)
+               for s in F["seeds"]]
+        rows = [r for e in evs for r in e["cohorts"]]
+        st = mean_rows(rows)
+        res["design"].append({"theta": th, "cohort": st, "seed_means": [e["cohort"] for e in evs],
+                              "family": [e["population"]["family"] for e in evs],
+                              "window": [e["population"]["window"] for e in evs],
+                              "ne": [e["population"]["ne"] for e in evs], "cost": fit2_cost(C, st)})
+        done.add(json.dumps(th, sort_keys=True))
+        say(f"  design {th}: " + ", ".join(f"{k} {st.get(k, float('nan')):.3g}" for k in
+                                          ("PO", "FS", "deg2", "deg3", "deg2_gap_0_9", "deg2_gap_20p"))
+            + f"; cost {fit2_cost(C, st):.2f}")
+        write(C, "fit2.json", res)
+    thetas = [d["theta"] for d in res["design"]]
+    X, names = quad_features(ps, thetas)
+    surf = {}
+    for k in COHORT_KEYS + ("yield",):
+        if k == "n" or not all(k in d["cohort"] for d in res["design"]):
+            continue
+        y = np.array([d["cohort"][k] for d in res["design"]])
+        coef, *_ = np.linalg.lstsq(X, y, rcond=None)
+        surf[k] = {"coef": dict(zip(names, coef.tolist())),
+                   "rmse": float(np.sqrt(np.mean((y - X @ coef) ** 2)))}
+    res["surface"] = surf
+
+    def predict(th):
+        Xp, _ = quad_features(ps, [th])
+        return {k: float(Xp[0] @ np.array(list(surf[k]["coef"].values()))) for k in surf}
+
+    res["minima"] = {}
+    for label, free in (("capped_plus_deviation", [p["name"] for p in ps]),
+                        ("capped_baseline", [p["name"] for p in ps if p.get("kind") != "lever"])):
+        fixed = {p["name"]: 0.0 for p in ps if p["name"] not in free}
+        fp = [p for p in ps if p["name"] in free]
+
+        def obj(u, fp=fp, fixed=fixed):
+            return fit2_cost(C, predict({**fixed, **{p["name"]: float(v) for p, v in zip(fp, u)}}))
+
+        best = None
+        for d in res["design"]:
+            x0 = [min(max(d["theta"][p["name"]], p["bounds"][0]), p["bounds"][1]) for p in fp]
+            r = minimize(obj, x0, bounds=[tuple(p["bounds"]) for p in fp], method="L-BFGS-B")
+            if best is None or r.fun < best.fun:
+                best = r
+        th = {**fixed, **{p["name"]: float(v) for p, v in zip(fp, best.x)}}
+        pr = predict(th)
+        res["minima"][label] = {"theta": th, "predicted": pr, "predicted_cost": float(best.fun)}
+        say(f"  [{label}] surface minimum {th}: predicted " + ", ".join(
+            f"{k} {pr[k]:.3g}" for k in ("PO", "FS", "deg2", "deg3", "deg2_gap_0_9", "deg2_gap_20p"))
+            + f"; cost {best.fun:.2f}")
+    write(C, "fit2.json", res)
+
+
+def stage_verify2(C, a):
+    """The fit's minimizers (and ``verify2.extra``) at fresh seeds, with every reading."""
+    F, V = C["fit2"], C["verify2"]
+    ctx = (read(C, "ways.json"), read(C, "anchor.json"), baseline_values(C))
+    pts = {k: m["theta"] for k, m in read(C, "fit2.json")["minima"].items()}
+    pts.update({k: dict(v) for k, v in (V.get("extra") or {}).items()})
+    path = out_path(C, "verify2.json")
+    res = json.load(open(path)) if os.path.exists(path) else {}
+    for name, th in pts.items():
+        old = res.get(name)
+        evs = old["evaluations"] if (old and old["theta"] == th) else []
+        base, ov = fit2_model(C, th, ctx)
+        for s in V["seeds"][len(evs):]:
+            say(f"verify {name} seed {s}")
+            evs.append(evaluate_uk(C, build_model(C, base, ov), F["scale"], s, V["draws"], kin=True, gaps=True))
+            rows = [r for e in evs for r in e["cohorts"]]
+            st = mean_rows(rows)
+            res[name] = {"theta": th, "values": base, "overrides": ov, "evaluations": evs, "cohort": st,
+                         "seed_means": [e["cohort"] for e in evs], "cost": fit2_cost(C, st),
+                         "cost_v2": cohort_cost(C, st, "v2_corrected"), "cost_v1": cohort_cost(C, st, "v1")}
+            write(C, "verify2.json", res)
+        c = res[name]["cohort"]
+        say(f"  {name} out of seed: " + ", ".join(f"{k} {c.get(k, float('nan')):.3g}" for k in
+                                                  ("PO", "FS", "deg2", "deg3", "deg2_gap_0_9", "deg2_gap_20p")))
+
+
+def stage_recruit(C, a):
+    """Sensitivity of the cohort to how strongly participation is shared within families
+    (``recruit.params``: values of the ascertainment's parameters, e.g. ``family_sd``, the SD of
+    a participation effect shared by a nuclear family and center), at a point of the capped fit
+    (``recruit.point``: a minimum of ``fit2.json``). Each seed's population is simulated once
+    and every setting draws its cohorts from it."""
+    R_ = C["recruit"]
+    ctx = (read(C, "ways.json"), read(C, "anchor.json"), baseline_values(C))
+    th = read(C, "fit2.json")["minima"][R_["point"]]["theta"]
+    base, ov = fit2_model(C, th, ctx)
+    path = out_path(C, "recruit.json")
+    res = json.load(open(path)) if os.path.exists(path) else {"theta": th, "settings": {}}
+    if res.get("theta") != th:
+        res = {"theta": th, "settings": {}}
+    for s in R_["seeds"]:
+        if all(str(s) in res["settings"].get(json.dumps(p, sort_keys=True), {}).get("by_seed", {})
+               for p in R_["params"]):
+            continue
+        say(f"recruit seed {s}")
+        pop = run_uk(C, build_model(C, base, ov), C["fit2"]["scale"], s)
+        for p in R_["params"]:
+            key = json.dumps(p, sort_keys=True)
+            ent = res["settings"].setdefault(key, {"params": p, "by_seed": {}})
+            if str(s) in ent["by_seed"]:
+                continue
+            ent["by_seed"][str(s)] = cohort_reading(C, pop, s, R_["draws"], C["fit2"]["scale"], params=p)
+            rows = [r for v in ent["by_seed"].values() for r in v]
+            ent["cohort"] = mean_rows(rows)
+            ent["seed_means"] = [mean_rows(v) for v in ent["by_seed"].values()]
+            write(C, "recruit.json", res)
+    for key, ent in res["settings"].items():
+        c = ent["cohort"]
+        say(f"  {ent['params']}: " + ", ".join(f"{k} {c.get(k, float('nan')):.3g}" for k in
+                                               ("PO", "FS", "deg2", "deg3", "deg2_gap_0_9", "yield")))
+
+
+def recruit_report(C) -> list[str]:
+    if not os.path.exists(out_path(C, "recruit.json")):
+        return []
+    R_ = read(C, "recruit.json")
+    L = [f"## Participation shared within families (at {C['recruit']['point']}: {R_['theta']}; same "
+         f"populations for every setting, seeds {C['recruit']['seeds']}, {C['recruit']['draws']} cohorts each)", "",
+         "| ascertainment parameters | PO | FS | deg2 | deg3 | HS | AV | 1C | gap 0-9 | 10-19 | 20+ | yield |",
+         "|---" * 12 + "|"]
+    for ent in R_["settings"].values():
+        c, sm = ent["cohort"], ent["seed_means"]
+        L.append(f"| {ent['params']} | " + " | ".join(f"{_f(c.get(k))} ({_f(_seed_sd(sm, k))})"
+                                                      for k in ("PO", "FS", "deg2", "deg3"))
+                 + " | " + " | ".join(_f(c.get(k)) for k in ("deg2_HS", "deg2_AV", "deg3_1C"))
+                 + " | " + " | ".join(_f(c.get(k), 3) for k in ("deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20p"))
+                 + f" | {_f(c.get('yield'), 4)} |")
+    return L + [""]
+
+
+def fit2_report(C) -> list[str]:
+    L = []
+    if os.path.exists(out_path(C, "fit2.json")):
+        R_ = read(C, "fit2.json")
+        F = C["fit2"]
+        L += [f"## Capped fit: design (scale {F['scale']}, seeds {F['seeds']}, {F['draws']} cohorts each; "
+              f"cost on {F.get('targets', 'cohort_targets_corrected_gap')})", "",
+              "Parameters: " + "; ".join(
+                  f"{p['name']} ({p.get('kind', 'way_share')}, bounds {p['bounds']}"
+                  + (f", shift per unit {p['shift']}, weights by adults' generation {p['weights']}"
+                     if p.get("kind") == "lever" else "") + ")" for p in F["parameters"]), "",
+              "| design point | PO | FS | deg2 | deg3 | gap 0-9 | 10-19 | 20+ | cost |", "|---" * 9 + "|"]
+        for d in R_["design"]:
+            c = d["cohort"]
+            L.append(f"| {', '.join(f'{k}={v:.2f}' for k, v in d['theta'].items())} | "
+                     + " | ".join(_f(c.get(k)) for k in ("PO", "FS", "deg2", "deg3"))
+                     + " | " + " | ".join(_f(c.get(k), 3) for k in ("deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20p"))
+                     + f" | {d['cost']:.2f} |")
+        L.append("")
+        for k, m in (R_.get("minima") or {}).items():
+            L.append(f"- {k}: {m['theta']}; predicted cost {m['predicted_cost']:.2f}; predicted "
+                     + ", ".join(f"{q} {m['predicted'][q]:.3g}" for q in
+                                 ("PO", "FS", "deg2", "deg3", "deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20p")))
+        L += ["", "Surface (linear terms, units per half range; rmse): " + "; ".join(
+            f"{k}: " + ", ".join(f"{n} {v:+.3g}" for n, v in R_["surface"][k]["coef"].items()
+                                 if n != "1" and "*" not in n) + f" ({R_['surface'][k]['rmse']:.3g})"
+            for k in ("PO", "FS", "deg2", "deg3", "deg2_gap_0_9", "deg2_gap_20p") if k in R_["surface"]), ""]
+    if os.path.exists(out_path(C, "verify2.json")):
+        V = read(C, "verify2.json")
+        L += [f"## Capped fit out of seed (seeds {C['verify2']['seeds']}, {C['verify2']['draws']} cohorts each)", "",
+              "| point | theta | cost (@2 + gaps) | cost @2 | cost @1 |", "|---|---|---|---|---|"]
+        for n, r in V.items():
+            L.append(f"| {n} | {r['theta']} | {r['cost']:.2f} | {r['cost_v2']:.2f} | {r['cost_v1']:.2f} |")
+        L.append("")
+        pts = [(n, r["cohort"], r["seed_means"], r["evaluations"]) for n, r in V.items()]
+        if os.path.exists(src_path(C, "compare.json")):
+            evs = list(read(C, "compare.json").get("rounds", {}).values())
+            if evs:
+                pts.insert(0, ("rounds @6 (compare stage of config.yaml, seeds 101-104)",
+                               mean_rows([r for e in evs for r in e["cohorts"]]), [e["cohort"] for e in evs], evs))
+        L += tables_report(pts)
+        L += ["### Birth-year gaps between relatives (generation 7; mean or mean absolute, SD) and multi-mate "
+              "mothers", ""]
+        for n, r in V.items():
+            pops = [e["population"] for e in r["evaluations"]]
+            g = []
+            for cls in ("full_siblings", "half_siblings", "avuncular", "first_cousins"):
+                stat = "mean" if cls == "avuncular" else "mean_abs"
+                g.append(f"{cls} {_f(_pop_mean(pops, ['gaps', '7', cls, stat]))} "
+                         f"({_f(_pop_mean(pops, ['gaps', '7', cls, 'sd']))})")
+            mm = [_pop_mean(pops, ["multi_mate_mothers", "share", str(t)]) for t in (5, 6)]
+            L.append(f"- {n}: " + "; ".join(g) + f"; multi-mate mothers gens 5, 6: {_f(mm[0], 3)}, {_f(mm[1], 3)}")
+        L.append("")
+    return L
+
+
 STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_anchor, "ways": stage_ways,
-          "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "export": stage_export, "costs": stage_costs, "_cost": stage_cost_one}
+          "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "export": stage_export, "costs": stage_costs, "_cost": stage_cost_one,
+          "sensitivity": stage_sensitivity, "report2": stage_report2,
+          "fit2": stage_fit2, "verify2": stage_verify2, "recruit": stage_recruit}
 
 
 def main():

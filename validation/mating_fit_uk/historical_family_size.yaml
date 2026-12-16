@@ -1,0 +1,34 @@
+# Family-size targets for the generations before the baseline's (women born about 1870-1920),
+# searched 2026-12-16 for the capped re-mating fit (config_capped.yaml). Only published
+# aggregates; each entry names its source and its kind:
+#   births    = live births per woman (children who died are counted; the simulation has no
+#               deaths, so these overstate the sibships that reach adulthood);
+#   surviving = offspring alive at a later date (closer to what the simulation's sibships are).
+# An entry whose number was not obtained is `value: null` with what is missing and where it is
+# published. Nothing here is guessed.
+schema: psgs.historical_family_size/1
+searched: 2026-12-16
+entries:
+  - id: ons_1920_distribution
+    cohort: women born 1920 (England and Wales)
+    kind: births
+    shares_0_1_2_3_4plus: [0.21, 0.21, 0.27, 0.16, 0.15]
+    mean: 2.00
+    source: "ONS, Childbearing for women born in different years, England and Wales: 2018, Figures 1 and 3 (also mating.presets.ONS_FAMILY_SIZE)"
+    note: "The earliest cohort ONS publishes. In the simulation, women born 1920 are the oldest adults of generation 6 (born 1925 on average), the baseline's own generation."
+  - id: ons_1920_1940_childless
+    cohort: women born 1920-1940 (England and Wales)
+    kind: births
+    childless_range: [0.11, 0.21]
+    source: "ONS 2018 (as above), Figure 3"
+  - id: cohorts_1870_1919_distribution
+    cohort: women born or married about 1870-1919 (the simulation's generations 4 and 5 as adults)
+    kind: births (both sources count children born alive to the current marriage)
+    value: null
+    missing: "Completed family size distribution by marriage cohort. Published in the 1911 Census, Fertility of Marriage, Part II (completed marriages by number of children born alive and still living, so both births and survivors are tabulated), and in Glass and Grebenik (1954), The Trend and Pattern of Fertility in Great Britain: a Report on the Family Census of 1946, Part II: Tables (HMSO). Machine-readable selected tables: LSE / UK Data Service, 'Selected Tables Relating to Fertility from 1911, 1951 Censuses of England and Wales and 1946 Family Census'. None was readable online within this task's search effort (paywalled, registration or failed fetch)."
+    secondary: "Anderson (1998), Population Studies 52(2): 177-199: between the marriage cohorts of 1870-79 and the 1920s, the fall of mean family size came with rising shares of married women with no or one child (qualitative; the table not obtained)."
+  - id: age_at_last_birth
+    cohort: women born about 1870-1920
+    kind: births
+    value: null
+    missing: "Age at last birth or span of childbearing: not found for these cohorts. ONS publishes cohort age-specific fertility from the 1920 cohort only (and age at first birth not before 1940)."
