@@ -259,7 +259,7 @@ def cohort_reading(C, pop, seed: int, draws: int, scale: float) -> list[dict]:
     return out
 
 
-def mean_rows(rows: list[dict], keys=COHORT_KEYS) -> dict:
+def mean_rows(rows: list[dict], keys=COHORT_KEYS + ("yield",)) -> dict:
     out = {}
     for q in keys:
         v = [r[q] for r in rows if q in r and r[q] is not None and not
@@ -612,6 +612,8 @@ def stage_cohort(C, a):
         res["design"].append({"theta": th, "cohort": st, "rows": rows, "cost": cohort_cost(C, st)})
         say(f"  design {th}: " + ", ".join(f"{k} {st[k]:.1f}" for k in keys) + f"; cost {cohort_cost(C, st):.2f}")
         write(C, f"cohort_{arm}.json", res)
+    for d in res["design"]:            # (re)summarize from the stored rows
+        d["cohort"] = mean_rows(d["rows"])
     thetas = [d["theta"] for d in res["design"]]
     X, names = quad_features(ps, thetas)
     surf = {}
