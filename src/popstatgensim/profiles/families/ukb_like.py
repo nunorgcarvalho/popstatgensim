@@ -74,6 +74,15 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     dispersal, family_moves : dict, optional
         `population.Dispersal` keywords: where adults settle, and how families move between
         births (None: they do not). Need a map.
+    dispersal_history : list of dict, optional
+        Earlier epochs of mobility (D-0176), oldest first. Each is ``{generations, dispersal,
+        family_moves}``: that many run-in generations mate under these `population.Dispersal`
+        keywords (``family_moves`` left out: the profile's own; null: families do not move).
+        The remaining ``generations`` minus their sum, at least one, use ``dispersal`` and
+        ``family_moves`` above (the recent epoch, fitted to relatives' birthplaces). Every epoch
+        has the same map: only the kernels change, never the cells, sizes, names or ``coords``.
+        The build makes one schedule phase per epoch (`structures`). None (the default): one
+        epoch.
     births : {"fixed", "adults", "unions"}
         Births per cell (`population.Structure`).
     later_move : dict, optional
@@ -129,6 +138,7 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     grid: dict[str, Any] | None = None
     dispersal: dict[str, Any] | None = None
     family_moves: dict[str, Any] | None = None
+    dispersal_history: tuple[dict[str, Any], ...] | None = None
     births: Literal["fixed", "adults", "unions"] = "fixed"
     later_move: dict[str, float] | None = None
     founders: Literal["independent", "realistic", "coalescent"] = "independent"
@@ -155,7 +165,7 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             raise ValueError("give a density grid or a uniform grid, not both")
         has_map = self.density is not None or self.grid is not None
         if not has_map:
-            for k in ("dispersal", "family_moves", "later_move"):
+            for k in ("dispersal", "family_moves", "dispersal_history", "later_move"):
                 if getattr(self, k) is not None:
                     raise ValueError(f"{k} needs a map (density or grid)")
         elif self.dispersal is None:
@@ -164,6 +174,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             raise ValueError("grid must have exactly nx, ny, cell and origin")
         if self.size_curve is not None:
             self._size_curve()
+        if self.dispersal_history is not None:
+            self._epochs()
         # the parts check themselves
         self.mating()
         self.birth_year_model()
@@ -205,6 +217,37 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             raise ValueError(f"size_curve's history {sc['history']} and the coalescent history "
                              f"{model} must be the same curve")
         return sc
+
+    def _epochs(self) -> list[tuple[int, dict, dict | None]]:
+        """Every epoch of mobility, oldest first, as ``(generations, dispersal, family_moves)``;
+        the last is the profile's own ``dispersal`` and ``family_moves``."""
+        from ...population.structure import Dispersal
+
+        out = []
+        for i, ep in enumerate(self.dispersal_history or ()):
+            bad = set(ep) - {"generations", "dispersal", "family_moves"}
+            if bad:
+                raise ValueError(f"dispersal_history[{i}]: unknown keys {sorted(bad)} "
+                                 "(generations, dispersal, family_moves)")
+            if "generations" not in ep or "dispersal" not in ep:
+                raise ValueError(f"dispersal_history[{i}] needs generations and dispersal")
+            g = ep["generations"]
+            if isinstance(g, bool) or int(g) != g or int(g) < 1:
+                raise ValueError(f"dispersal_history[{i}]: generations must be an integer >= 1, "
+                                 f"got {g!r}")
+            fm = ep.get("family_moves", self.family_moves)
+            Dispersal(**ep["dispersal"])
+            if fm is not None:
+                Dispersal(**fm)
+            out.append((int(g), dict(ep["dispersal"]), None if fm is None else dict(fm)))
+        rest = int(self.generations) - sum(e[0] for e in out)
+        if rest < 1:
+            raise ValueError(f"dispersal_history covers {self.generations - rest} generations; it "
+                             f"must leave at least one of the {self.generations} to the recent "
+                             "epoch (dispersal, family_moves)")
+        out.append((rest, dict(self.dispersal), None if self.family_moves is None
+                    else dict(self.family_moves)))
+        return out
 
     def runin_sizes(self, n_per_generation: int) -> tuple[int, dict[int, int]] | None:
         """``(founders, {generation: size})`` of ``size_curve`` at ``n_per_generation``, or
@@ -274,6 +317,22 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
                              origin=tuple(m["origin"]), births=self.births, family_moves=fm,
                              later_move=lm)
 
+    def structures(self, n_per_generation: int, data: Mapping | None = None):
+        """``[(generations, Structure), ...]``, one per epoch of ``dispersal_history``, oldest
+        first, covering the run; the last is `structure`. The structures differ only in their
+        ``dispersal`` and ``family_moves``. None without a map."""
+        from ...population.structure import Dispersal
+
+        S = self.structure(n_per_generation, data)
+        if S is None:
+            return None
+        out = []
+        for g, d, fm in self._epochs()[:-1]:
+            out.append((g, S.replace(dispersal=Dispersal(**d),
+                                     family_moves=None if fm is None else Dispersal(**fm))))
+        out.append((self._epochs()[-1][0], S))
+        return out
+
     # the family's interface -------------------------------------------------------------------
 
     def apply_post_build(self, pop) -> None:
@@ -322,10 +381,13 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         for k in ("storage", "storage_options", "keep_genotypes"):
             if slots.get(k) is not None:
                 spec[k] = slots[k]
-        S = self.structure(n_per_generation, data)
-        if S is not None:
-            spec["structure"] = S.to_dict()
-            spec["deme_map"] = founder_deme_map(S)
+        eps = self.structures(n_per_generation, data)
+        if eps is not None:
+            # the first epoch's structure is the population's; each later epoch is a phase
+            spec["structure"] = eps[0][1].to_dict()
+            spec["deme_map"] = founder_deme_map(eps[0][1])
+            spec["schedule"] = [{"generations": eps[0][0]}] + [
+                {"generations": g, "structure": S.to_dict()} for g, S in eps[1:]]
         return spec
 
     def slot_aspect(self, slot, aspect, value):
