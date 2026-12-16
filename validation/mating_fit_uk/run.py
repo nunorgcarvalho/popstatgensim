@@ -2217,16 +2217,16 @@ def spacing_report(C) -> list[str]:
     if os.path.exists(out_path(C, "spacing_fit.json")):
         R_ = read(C, "spacing_fit.json")
         for d in R_["design"]:
-            rows.append((f"spacing fit design {d['theta']}", d["cohort"], d["seed_means"]))
+            rows.append((f"spacing fit design { {k: round(v, 3) for k, v in d['theta'].items()} }", d["cohort"], d["seed_means"]))
         if "verified" in R_:
-            rows.append((f"spacing side fit {R_['verified']['theta']} + {R_['verified']['base_point']} "
+            rows.append((f"spacing side fit { {k: round(v, 3) for k, v in R_['verified']['theta'].items()} } + {R_['verified']['base_point']} "
                          f"(seeds {[e['seed'] for e in R_['verified']['evaluations']]})",
                          R_["verified"]["cohort"], R_["verified"]["seed_means"]))
     if len(rows) == 1:
         return L
     L += ["## Full-sibling spacing (cohort FS pairs, whole-year gaps) and counts", "",
           "| source | FS gap mean (seed SD) | SD | median | 0-2 | 3-5 | 6-10 | 11+ | PO | FS | deg2 | deg3 | related | deg2 gap 0-9 / 10-19 / 20+ |",
-          "|---" * 15 + "|"]
+          "|---" * 14 + "|"]
     for n, c, sm in rows:
         L.append(f"| {n} | {_f(c.get('fs_gap_mean'), 2)} ({_f(_seed_sd(sm, 'fs_gap_mean') if sm else None, 2)}) | "
                  + " | ".join(_f(c.get(k), 2 if k in ('fs_gap_sd', 'fs_gap_median') else 3) for k in FS_COLS[1:])
