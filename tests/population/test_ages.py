@@ -235,3 +235,44 @@ def test_forward_limits_t_noise_and_reproducibility():
     gm = a.year[c] - a.year[np.asarray(ind.mother)[c]]
     assert gm.min() >= 14 - 1e-9 or a.n_violations > 0
     assert np.isfinite(a.center[np.asarray(ind.union)[c]]).all()
+
+
+@pytest.mark.parametrize("method", ["joint", "forward"])
+def test_assign_birth_years_generation_slice_census_tail(method):
+    """PSGS-A6: generations= slice solves only the census tail, leaves earlier generations NaN,
+    keeps calibrated age-gap stats exact, and supports cohort sampling."""
+    p = _pop(n=800, generations=16, seed=19)
+    m = BirthYearModel(method=method)
+    by_slice = assign_birth_years(p, m, seed=42, generations=6)
+    ind = p.individuals
+    gen = np.asarray(ind.generation)
+    n_gens = ind.n_generations  # 17 generations (0..16)
+    tail_mask = gen >= n_gens - 6
+    assert np.isnan(by_slice.year[~tail_mask]).all()
+    assert np.isfinite(by_slice.year[tail_mask]).all()
+    assert by_slice.year[gen == n_gens - 1].mean() == pytest.approx(m.latest_mean)
+
+    # age_gap_stats ignores excluded parents cleanly and matches calibrated targets
+    st = age_gap_stats(p)
+    assert st["n_parent_child"] == 5 * 800  # 5 parent-child transitions in 6-gen tail
+    assert st["mother_mean"] == pytest.approx(m.mean_mother, abs=0.05)
+    assert st["father_mean"] == pytest.approx(m.mean_father, abs=0.05)
+    assert st["parent_sd"] == pytest.approx(m.parent_gap("mother")[1], rel=0.01)
+    assert st["sibling_sd"] == pytest.approx(m.sibling_gap_sd(), rel=0.01)
+
+    # Equivalent ways of specifying the same 6-gen slice produce identical years
+    by_sl = assign_birth_years(p, m, seed=42, store=False, generations=slice(-6, None))
+    by_list = assign_birth_years(p, m, seed=42, store=False, generations=list(range(-6, 0)))
+    np.testing.assert_array_equal(by_slice.year, by_sl.year)
+    np.testing.assert_array_equal(by_slice.year, by_list.year)
+
+    # Cohort sampling works directly on the census-tail birth years
+    win = sample_cohort(p, SamplingDesign.sparse_window(fraction=0.3))
+    yob = np.floor(win.cohort.attr("birth_year"))
+    assert win.cohort.n > 0 and yob.min() >= 1940 and yob.max() <= 1969
+    assert (win.cohort.attr("generation") >= n_gens - 6).all()
+
+    with pytest.raises(ValueError):
+        assign_birth_years(p, m, store=False, generations=0)
+    with pytest.raises(IndexError):
+        assign_birth_years(p, m, store=False, generations=[100])

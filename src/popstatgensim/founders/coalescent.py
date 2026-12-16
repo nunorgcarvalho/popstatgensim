@@ -59,19 +59,21 @@ import json
 import os
 import shutil
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
 
 from ..core.errors import require
+from ..genome.founders import FounderHaplotypes, _as_index
 from ..genome.map import GenomeMap
 from . import histories as _hist
 from .base import Founders, FounderSpec
 from .sites import parse_rule, select_sites
 from .treeseq import CACHE_BYTES, TS_BYTES, ChromosomeSource, TreeSequenceHaplotypes, site_counts
 
-__all__ = ["Coalescent", "TreeSequence", "cache_dir", "TS_RECIPE_FORMAT", "DEFAULT_MUTATION_RATE"]
+__all__ = ["Coalescent", "TreeSequence", "AmplifiedCoalescent", "AmplifiedHaplotypes",
+           "amplify_coalescent", "cache_dir", "TS_RECIPE_FORMAT", "DEFAULT_MUTATION_RATE"]
 
 #: Version of the tree-sequence recipe (what the digest covers and how seeds are derived). Bump
 #: it when the same spec and seed would give a different history.
@@ -658,6 +660,19 @@ class Coalescent(FounderSpec, kind="coalescent"):
         raise TypeError("founders.Coalescent supplies its own map: use make(genome_slot, rng) "
                         "(a Population does), with the genome slot a site selection")
 
+    def amplify(self, n_target: int, *, amplify_generations: int = 4,
+                growth: Literal["geometric", "final"] = "geometric",
+                allow_uk_fitted: bool = False) -> "AmplifiedCoalescent":
+        """Wrap this coalescent panel in an `AmplifiedCoalescent` expanding to ``n_target``
+        founders via ``amplify_generations`` generations of panmictic Wright-Fisher."""
+        return AmplifiedCoalescent(
+            base=self,
+            n_target=int(n_target),
+            amplify_generations=int(amplify_generations),
+            growth=growth,
+            allow_uk_fitted=bool(allow_uk_fitted),
+        )
+
     def make(self, genome, rng: np.random.Generator, *, cache_bytes: int = CACHE_BYTES,
              ts_bytes: int = TS_BYTES, search: tuple = (), realization: dict | None = None,
              versions: dict | None = None, **_) -> tuple[GenomeMap, Founders]:
@@ -872,3 +887,209 @@ def copy_tree_sequences(founders: Founders, dest) -> list[str]:
         _write_tsz(src.get(), target)
         out.append(target.name)
     return out
+
+
+# ---------------------------------------------------------------------------------------------
+# AmplifiedCoalescent (opt-in panmictic WF expansion for non-uk_fitted stress tests)
+# ---------------------------------------------------------------------------------------------
+
+class AmplifiedHaplotypes(FounderHaplotypes):
+    """Lazy `FounderHaplotypes` representing ``n_target`` founders amplified from a smaller
+    base founder panel via a composed recombination `Mosaic`."""
+
+    def __init__(self, map: GenomeMap, base: FounderHaplotypes, mosaic,
+                 counts: np.ndarray | None = None) -> None:
+        from ..genome.store import decode_mosaic
+
+        self._map = map
+        self._base = base
+        self._mosaic = mosaic
+        self._n_haps = int(mosaic.n_haps)
+        self._n_sites = int(map.n_sites)
+        self._bits = None
+        self._alleles = None
+        if counts is None:
+            counts = np.zeros(self._n_sites, dtype=np.int64)
+            step = max(64, min(4096, (2**24) // max(1, self._n_haps)))
+            for a in range(0, self._n_sites, step):
+                b = min(self._n_sites, a + step)
+                blk = decode_mosaic(self._map, self._base, self._mosaic,
+                                    sites=np.arange(a, b, dtype=np.int64))
+                counts[a:b] = blk.sum(axis=0, dtype=np.int64)
+        self._counts = np.ascontiguousarray(counts, dtype=np.int64)
+        self.decode_width = getattr(base, "decode_width", 4096)
+
+    @property
+    def packed(self) -> bool:
+        return True
+
+    @property
+    def lazy(self) -> bool:
+        return True
+
+    @property
+    def source(self) -> FounderHaplotypes:
+        return self._base
+
+    @property
+    def mosaic(self):
+        return self._mosaic
+
+    @property
+    def nbytes(self) -> int:
+        return int(self._base.nbytes + self._mosaic.nbytes + self._counts.nbytes)
+
+    def block(self, start: int, stop: int, rows=None) -> np.ndarray:
+        from ..genome.store import decode_mosaic
+
+        start, stop = int(start), int(stop)
+        if not 0 <= start <= stop <= self._n_sites:
+            raise IndexError(f"block [{start}, {stop}) out of range [0, {self._n_sites}]")
+        if rows is not None:
+            rows = _as_index(rows, self._n_haps, "rows")
+            if rows.size == 0 or start == stop:
+                return np.empty((rows.size, stop - start), dtype=np.uint8)
+            mos = self._mosaic.take(rows)
+        else:
+            if start == stop:
+                return np.empty((self._n_haps, 0), dtype=np.uint8)
+            mos = self._mosaic
+        return decode_mosaic(self._map, self._base, mos,
+                             sites=np.arange(start, stop, dtype=np.int64))
+
+    def take(self, sites, rows=None) -> np.ndarray:
+        from ..genome.store import decode_mosaic
+
+        sites = _as_index(sites, self._n_sites, "sites")
+        if rows is not None:
+            rows = _as_index(rows, self._n_haps, "rows")
+            if rows.size == 0 or sites.size == 0:
+                return np.empty((rows.size, sites.size), dtype=np.uint8)
+            mos = self._mosaic.take(rows)
+        else:
+            if sites.size == 0:
+                return np.empty((self._n_haps, 0), dtype=np.uint8)
+            mos = self._mosaic
+        return decode_mosaic(self._map, self._base, mos, sites=sites)
+
+    def allele_freq(self, sites=None) -> np.ndarray:
+        if sites is None:
+            return self._counts / self._n_haps
+        sites = _as_index(sites, self._n_sites, "sites")
+        return self._counts[sites] / self._n_haps
+
+    def __repr__(self) -> str:
+        return (f"AmplifiedHaplotypes(n_haplotypes={self._n_haps}, n_sites={self._n_sites}, "
+                f"base_haplotypes={self._base.n_haplotypes}, segments={self._mosaic.n_segments})")
+
+
+class AmplifiedCoalescent(FounderSpec, kind="amplified_coalescent"):
+    """Opt-in helper expanding a smaller `Coalescent` panel to ``n_target`` founders via
+    ``amplify_generations`` generations of panmictic two-sex Wright-Fisher reproduction.
+
+    Intended for non-``uk_fitted`` stress tests where simulating ``n_target`` coalescent
+    founders directly is unnecessary; reports the exact analytical extra background kinship
+    (approximately ``k / (2 * N_base)`` for constant size ``N_base``).
+    """
+
+    base: Coalescent
+    n_target: int
+    amplify_generations: int = 4
+    growth: Literal["geometric", "final"] = "geometric"
+    allow_uk_fitted: bool = False
+
+    supplies_map = True
+
+    def validate(self):
+        if self.n_target < 2:
+            raise ValueError(f"n_target must be >= 2, got {self.n_target}")
+        if self.amplify_generations < 1:
+            raise ValueError(f"amplify_generations must be >= 1, got {self.amplify_generations}")
+        if self.base.n < 2:
+            raise ValueError(f"base coalescent panel must have >= 2 founders, got {self.base.n}")
+        if len(self.base.samples) != 1:
+            raise ValueError("AmplifiedCoalescent requires a single-deme base Coalescent panel")
+        if (self.base.model is not None and str(self.base.model).startswith("uk_fitted")
+                and not self.allow_uk_fitted):
+            raise ValueError(
+                f"AmplifiedCoalescent is intended for non-uk_fitted stress tests (amplification "
+                f"adds background kinship ~k/(2*N_base) to {self.base.model!r}); pass "
+                "allow_uk_fitted=True to override"
+            )
+
+    @property
+    def n(self) -> int:
+        return int(self.n_target)
+
+    def schedule(self) -> tuple[int, ...]:
+        """Diploid population sizes ``(N_0, N_1, ..., N_k)`` across the ``k`` amplification steps."""
+        n0, nk, k = int(self.base.n), int(self.n_target), int(self.amplify_generations)
+        if self.growth == "final":
+            return (n0,) * k + (nk,)
+        ratio = nk / n0
+        sizes = [n0]
+        for t in range(1, k):
+            sizes.append(max(2, int(round(n0 * (ratio ** (t / k))))))
+        sizes.append(nk)
+        return tuple(sizes)
+
+    def expected_extra_kinship(self) -> float:
+        """Exact analytical extra background kinship between two distinct amplified founders
+        from the two-sex panmictic WF amplification schedule."""
+        theta, F = 0.0, 0.0
+        for n_t in self.schedule()[:-1]:
+            nf = n_t // 2
+            nm = n_t - nf
+            ne = 4.0 * nf * nm / (nf + nm)
+            theta, F = (1.0 + F) / (2.0 * ne) + (1.0 - 1.0 / ne) * theta, theta
+        return float(theta)
+
+    def kinship_report(self) -> dict[str, Any]:
+        """Summary of amplification schedule and analytical extra background kinship."""
+        k = int(self.amplify_generations)
+        n_base = int(self.base.n)
+        return {
+            "n_base": n_base,
+            "n_target": int(self.n_target),
+            "amplify_generations": k,
+            "growth": self.growth,
+            "schedule": list(self.schedule()),
+            "extra_kinship": self.expected_extra_kinship(),
+            "approx_k_over_2n_base": float(k / (2.0 * n_base)),
+        }
+
+    def generate(self, map: GenomeMap, rng: np.random.Generator, *,
+                 packed: bool | None = None) -> Founders:
+        raise TypeError("founders.AmplifiedCoalescent supplies its own map: use make(genome, rng)")
+
+    def make(self, genome, rng: np.random.Generator, **kw) -> tuple[GenomeMap, Founders]:
+        from ..genome.mosaic import Mosaic, compose
+        from ..genome.transmission import draw_transmission
+
+        r_base, r_amp = rng.spawn(2)
+        mp, base_f = self.base.make(genome, r_base, **kw)
+        sched = self.schedule()
+        mosaic = Mosaic.identity(2 * sched[0])
+        for t in range(len(sched) - 1):
+            n_cur, n_nxt = sched[t], sched[t + 1]
+            n_f = n_cur // 2
+            mothers = r_amp.integers(0, n_f, size=n_nxt, dtype=np.int64)
+            fathers = r_amp.integers(n_f, n_cur, size=n_nxt, dtype=np.int64)
+            pog = np.empty(2 * n_nxt, dtype=np.int64)
+            pog[0::2] = mothers
+            pog[1::2] = fathers
+            trans = draw_transmission(mp, 2 * n_nxt, r_amp)
+            mosaic = compose(mosaic, pog, trans)
+        haps = AmplifiedHaplotypes(mp, base_f.haplotypes, mosaic)
+        base_prov = getattr(base_f.haplotypes, "provenance", {}) or {}
+        haps.provenance = {**base_prov, "amplification": self.kinship_report()}
+        deme = np.zeros(self.n_target, dtype=np.int32)
+        return mp, Founders(haps, deme, list(base_f.deme_names), haps.allele_freq())
+
+
+def amplify_coalescent(base: Coalescent, n_target: int, *, amplify_generations: int = 4,
+                       growth: Literal["geometric", "final"] = "geometric",
+                       allow_uk_fitted: bool = False) -> AmplifiedCoalescent:
+    """Convenience constructor for `AmplifiedCoalescent`."""
+    return base.amplify(n_target, amplify_generations=amplify_generations,
+                        growth=growth, allow_uk_fitted=allow_uk_fitted)
