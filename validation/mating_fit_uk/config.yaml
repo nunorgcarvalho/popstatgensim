@@ -71,6 +71,17 @@ cohort_targets:
   MZ: {value: 3.67, tolerance: 1.5, use: check}
   related: {value: 3023.17, tolerance: 150.0, use: check}
 
+# The same with UK Biobank's excess-relatives participants (field 22021 = 10) excluded
+# (targets:ukb_family_counts@2, draft): their pairs are 8.3% of the KING third-degree pairs and
+# mostly spurious. The cohort fit is minimized against both sets and reported against both.
+cohort_targets_corrected:
+  PO: {value: 128.09, tolerance: 12.0}
+  FS: {value: 463.62, tolerance: 25.0}
+  deg2: {value: 227.07, tolerance: 20.0}
+  deg3: {value: 1256.60, tolerance: 70.0}
+  MZ: {value: 3.67, tolerance: 1.5, use: check}
+  related: {value: 3012.70, tolerance: 150.0, use: check}
+
 ways:
   scale: 0.1
   seeds: [1, 2]

@@ -540,13 +540,16 @@ def anchor_for_sd(anchors, sd):
     return a["mean"] + w * (b["mean"] - a["mean"])
 
 
-def cohort_targets(C):
-    return {k: v for k, v in C["cohort_targets"].items()}
+TARGET_SETS = {"v1": "cohort_targets", "v2_corrected": "cohort_targets_corrected"}
 
 
-def cohort_cost(C, stats: dict) -> float:
+def cohort_targets(C, which: str = "v1"):
+    return {k: v for k, v in C[TARGET_SETS[which]].items()}
+
+
+def cohort_cost(C, stats: dict, which: str = "v1") -> float:
     return float(sum(((stats[k] - t["value"]) / t["tolerance"]) ** 2
-                     for k, t in cohort_targets(C).items() if t.get("use", "fit") == "fit"))
+                     for k, t in cohort_targets(C, which).items() if t.get("use", "fit") == "fit"))
 
 
 def design_points(ps) -> list[dict]:
@@ -624,33 +627,43 @@ def stage_cohort(C, a):
         Xp, _ = quad_features(ps, [th])
         return {k: float(Xp[0] @ np.array(list(surf[k]["coef"].values()))) for k in surf}
 
-    def obj(u):
-        return cohort_cost(C, predict({p["name"]: float(v) for p, v in zip(ps, u)}))
-
     bounds = [tuple(p["bounds"]) for p in ps]
-    best = None
-    for d in res["design"]:
-        r = minimize(obj, [d["theta"][p["name"]] for p in ps], bounds=bounds, method="L-BFGS-B")
-        if best is None or r.fun < best.fun:
-            best = r
-    th = {p["name"]: float(v) for p, v in zip(ps, best.x)}
-    base, ov = cohort_model(C, arm, th, ways, base_vals, anchors)
-    say(f"  surface minimum {th}: predicted " + ", ".join(f"{k} {v:.1f}" for k, v in predict(th).items()))
-    fit_rows = []
-    for sd_ in F["seeds"]:
-        fit_rows += cohort_reading(C, run_uk(C, build_model(C, base, ov), F["scale"], sd_), sd_,
-                                   F["draws"], F["scale"])
-    fresh = [int(s) + 500 for s in F["seeds"]] + [int(F["seeds"][-1]) + 501]
-    oos_evs = [evaluate_uk(C, build_model(C, base, ov), F["scale"], s, F["draws"]) for s in fresh]
-    oos_rows = [r for e in oos_evs for r in e["cohorts"]]
-    res["best"] = {"theta": th, "predicted": predict(th), "values": base, "overrides": ov,
-                   "at_fit_seeds": mean_rows(fit_rows), "out_of_seed": mean_rows(oos_rows),
-                   "out_of_seed_seed_means": [e["cohort"] for e in oos_evs],
-                   "out_of_seed_population": [e["population"] for e in oos_evs],
-                   "fresh_seeds": fresh, "cost_out_of_seed": cohort_cost(C, mean_rows(oos_rows))}
+    res.setdefault("best_by_targets", {})
+    for which in TARGET_SETS:
+        if which in res["best_by_targets"]:
+            continue
+
+        def obj(u, which=which):
+            return cohort_cost(C, predict({p["name"]: float(v) for p, v in zip(ps, u)}), which)
+
+        best = None
+        for d in res["design"]:
+            r = minimize(obj, [d["theta"][p["name"]] for p in ps], bounds=bounds, method="L-BFGS-B")
+            if best is None or r.fun < best.fun:
+                best = r
+        th = {p["name"]: float(v) for p, v in zip(ps, best.x)}
+        base, ov = cohort_model(C, arm, th, ways, base_vals, anchors)
+        say(f"  [{which}] surface minimum {th}: predicted "
+            + ", ".join(f"{k} {v:.1f}" for k, v in predict(th).items()))
+        fit_rows = []
+        for sd_ in F["seeds"]:
+            fit_rows += cohort_reading(C, run_uk(C, build_model(C, base, ov), F["scale"], sd_), sd_,
+                                       F["draws"], F["scale"])
+        fresh = [int(s) + 500 for s in F["seeds"]] + [int(F["seeds"][-1]) + 501]
+        oos_evs = [evaluate_uk(C, build_model(C, base, ov), F["scale"], s, F["draws"]) for s in fresh]
+        oos_rows = [r for e in oos_evs for r in e["cohorts"]]
+        res["best_by_targets"][which] = {
+            "targets": which, "theta": th, "predicted": predict(th), "values": base, "overrides": ov,
+            "at_fit_seeds": mean_rows(fit_rows), "out_of_seed": mean_rows(oos_rows),
+            "out_of_seed_seed_means": [e["cohort"] for e in oos_evs],
+            "out_of_seed_population": [e["population"] for e in oos_evs],
+            "fresh_seeds": fresh, "cost_out_of_seed": cohort_cost(C, mean_rows(oos_rows), which),
+            "cost_out_of_seed_other": {w: cohort_cost(C, mean_rows(oos_rows), w) for w in TARGET_SETS}}
+        o = res["best_by_targets"][which]["out_of_seed"]
+        say(f"  arm {arm} [{which}] out of seed: " + ", ".join(f"{k} {o[k]:.1f}" for k in keys))
+        write(C, f"cohort_{arm}.json", res)
+    res["best"] = res["best_by_targets"]["v1"]
     write(C, f"cohort_{arm}.json", res)
-    o = res["best"]["out_of_seed"]
-    say(f"  arm {arm} out of seed: " + ", ".join(f"{k} {o[k]:.1f}" for k in keys))
 
 
 def stage_cohort_both(C, a):
@@ -821,7 +834,9 @@ def stage_report(C, a):
         L += ["## Three ways of meeting the tail's sizes (arm A spread, scale "
               f"{C['ways']['scale']}, seeds {C['ways']['seeds']}, {C['ways']['draws']} cohorts each)", "",
               "| way | " + " | ".join(keys) + " | yield |", "|---" * (len(keys) + 2) + "|",
-              "| UK Biobank | " + " | ".join(_f(T[k]["value"]) for k in keys) + " | |"]
+              "| UK Biobank | " + " | ".join(_f(T[k]["value"]) for k in keys) + " | |",
+              "| UK Biobank, excess-relatives excluded (draft v2) | "
+              + " | ".join(_f(cohort_targets(C, "v2_corrected")[k]["value"]) for k in keys) + " | |"]
         for name, r in W.items():
             c = r["cohort"]
             L.append(f"| {name} | " + " | ".join(f"{_f(c.get(k))} ({_f(c.get(k + '_sd'))})" for k in keys)
@@ -866,8 +881,8 @@ def stage_report(C, a):
         for d in R_["design"]:
             L.append(f"| {', '.join(f'{k}={v:.2f}' for k, v in d['theta'].items())} | "
                      + " | ".join(_f(d["cohort"].get(k)) for k in keys) + f" | {d['cost']:.2f} |")
-        if "best" in R_:
-            b = R_["best"]
+        for which, b in (R_.get("best_by_targets") or {}).items():
+            L.append(f"[fit to {which}]")
             L += ["", f"Best {b['theta']}: predicted " + ", ".join(f"{k} {_f(b['predicted'].get(k))}" for k in keys)
                   + "; at fit seeds " + ", ".join(f"{k} {_f(b['at_fit_seeds'].get(k))}" for k in keys)
                   + "; out of seed " + ", ".join(f"{k} {_f(b['out_of_seed'].get(k))}" for k in keys)
@@ -880,7 +895,9 @@ def stage_report(C, a):
         S = read(C, "compare_summary.json")
         L += [f"## Comparison (scale {C['compare']['scale']}, seeds {C['compare']['seeds']})", "",
               "| model | " + " | ".join(keys) + " | yield | cohort n |", "|---" * (len(keys) + 3) + "|",
-              "| UK Biobank | " + " | ".join(_f(T[k]["value"]) for k in keys) + " | | |"]
+              "| UK Biobank | " + " | ".join(_f(T[k]["value"]) for k in keys) + " | | |",
+              "| UK Biobank, excess-relatives excluded (draft v2) | "
+              + " | ".join(_f(cohort_targets(C, "v2_corrected")[k]["value"]) for k in keys) + " | | |"]
         for name, r in S.items():
             m, sp = r["mean"], r["seed_spread"]
             L.append(f"| {name} | " + " | ".join(f"{_f(m.get(k))} ({_f(sp.get(k))})" for k in keys)
