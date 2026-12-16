@@ -431,3 +431,73 @@ def test_interval_quantile_whole_years():
     a = O.interval_quantile([2.0] * 50 + [3.0] * 50, 0.5, whole_years=True)[0]
     b = O.interval_quantile([2.0] * 49 + [3.0] * 51, 0.5, whole_years=True)[0]
     assert 0 < b - a < 0.05
+
+
+# -- offspring distribution among women who ever mated (the 1946 Family Census check) -----------
+
+def _census_pedigree():
+    """Generation 0: women 0-3, men 4-5. Generation 1: offspring 6-8 (mother 0, 0, 1).
+    Woman 0 formed one pair at 20 (kept), woman 1 one at 30 (separated at 40), woman 2 one
+    childless pair at 21, woman 3 never mated."""
+    mother = [-1] * 6 + [0, 0, 1]
+    father = [-1] * 6 + [4, 4, 5]
+    gen = [0] * 6 + [1] * 3
+    sex = [0, 0, 0, 0, 1, 1] + [0, 1, 0]
+    ped = Pedigree(np.array(mother), np.array(father), np.array(gen), sex=np.array(sex))
+    ped.birth_year = np.array([0, 0, 0, 0, 0, 0, 22, 25, 32], dtype=float)
+    ped.mate_history = MatePairHistory(female=[0, 1, 2], male=[4, 5, 4], formed=[20, 30, 21],
+                                       separated=[np.nan, 40, np.nan])
+    return ped
+
+
+def _nan(x):
+    return x is None or bool(np.isnan(x))
+
+
+def _dist(ped, text):
+    m = Q.measure(ped, text, on={"generation": 0})
+    return dict(zip(m.index["labels"], m.value)), dict(zip(m.index["labels"], m.n_units))
+
+
+def test_offspring_distribution_ever_mated():
+    ped = _census_pedigree()
+    v, _ = _dist(ped, "offspring_distribution(; top=3, se=none)")           # all four women
+    assert (v["0"], v["1"], v["2"], v["mean"]) == pytest.approx((0.5, 0.25, 0.25, 0.75))
+    v, n = _dist(ped, "offspring_distribution(; top=3, mated=ever, se=none)")
+    assert (v["0"], v["1"], v["2"], v["mean"]) == pytest.approx((1 / 3, 1 / 3, 1 / 3, 1.0))
+    assert v["ever_share"] == pytest.approx(0.75) and n["0"] == 3
+    assert v["first_union_year"] == pytest.approx((20 + 30 + 21) / 3)
+    assert v["first_union_age"] == pytest.approx((20 + 30 + 21) / 3)        # women born in year 0
+    # once married and not separated: women 0 and 2
+    v, _ = _dist(ped, "offspring_distribution(; top=3, mated=once_intact, se=none)")
+    assert (v["0"], v["2"], v["mean"]) == pytest.approx((0.5, 0.5, 1.0))
+    assert v["ever_share"] == pytest.approx(0.5)
+    # first spell by calendar year, and by age
+    v, _ = _dist(ped, "offspring_distribution(; top=3, first_union=[20, 25], se=none)")
+    assert (v["0"], v["2"], v["mean"]) == pytest.approx((0.5, 0.5, 1.0))
+    v, _ = _dist(ped, "offspring_distribution(; top=3, first_union_age=[25, 40], se=none)")
+    assert (v["1"], v["mean"]) == pytest.approx((1.0, 1.0)) and v["first_union_year"] == 30
+    v, n = _dist(ped, "offspring_distribution(; top=3, first_union=[100, 110], se=none)")
+    assert n["0"] == 0 and _nan(v["mean"])
+    # births recorded by a census date: woman 0's second birth (year 25) and woman 1's (32) are not
+    v, _ = _dist(ped, "offspring_distribution(; top=3, mated=ever, until=23, se=none)")
+    assert (v["0"], v["1"], v["mean"]) == pytest.approx((2 / 3, 1 / 3, 1 / 3))
+    v, _ = _dist(ped, "offspring_distribution(; top=3, until=23, se=none)")     # no history needed
+    assert v["mean"] == pytest.approx(0.25)
+
+
+def test_offspring_distribution_ever_mated_unavailable_and_options():
+    ped = _census_pedigree()
+    ped.mate_history = None
+    v, n = _dist(ped, "offspring_distribution(; mated=ever)")
+    assert _nan(v["0"]) and _nan(v["ever_share"]) and n["0"] == 0
+    ped = _census_pedigree()
+    with pytest.raises(ValueError):
+        Q.measure(ped, "offspring_distribution(; mated=sometimes)", on={"generation": 0})
+    with pytest.raises(ValueError):
+        Q.measure(ped, "offspring_distribution(; mated=ever, sex=all)", on={"generation": 0})
+    # men: only man 4 has two pairs-worth of offspring; the male members are 4 and 5
+    m = Q.measure(ped, "offspring_distribution(; sex=male, top=3, mated=ever, se=none)",
+                  on={"generation": 0})
+    v = dict(zip(m.index["labels"], m.value))
+    assert v["mean"] == pytest.approx(1.5) and v["first_union_year"] == pytest.approx(25.0)
