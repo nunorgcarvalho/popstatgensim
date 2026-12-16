@@ -318,3 +318,78 @@ def test_map_drops_empty_cells():
     assert S.n_demes == 10 and 0 not in S.sizes
     assert "x0y0" not in S.names and "x1y1" not in S.names and S.names[0] == "x1y0"
     np.testing.assert_allclose(S.coords[0], (7.5, 2.5))
+
+
+@pytest.mark.parametrize("balance", [False, True])
+def test_sparse_dispersal_accuracy_and_override(balance):
+    """PSGS-A5: sparse truncated local dispersal + exact rank-1 jump for D > 500 matches
+    the exact dense matrix within L1 < 1e-5 per row, uses far less memory, and respects
+    exact_dense=True."""
+    rng = np.random.default_rng(19)
+    # 25 x 25 = 625 demes (> 500 threshold), with uneven sizes and a few empty demes
+    sizes = rng.integers(50, 2000, size=625).tolist()
+    sizes[0] = sizes[312] = sizes[624] = 0
+    d_sp = Dispersal(stay=0.5, scale=8.0, long=0.1, balance=balance)
+    d_dn = Dispersal(stay=0.5, scale=8.0, long=0.1, balance=balance, exact_dense=True)
+    assert "exact_dense" not in d_sp.to_dict()
+    assert d_dn.to_dict()["exact_dense"] is True
+    assert Dispersal.from_dict(d_dn.to_dict()) == d_dn
+
+    S_sp = Structure.map(25, 25, sizes, 10.0, d_sp,
+                         family_moves=Dispersal(stay=0.7, scale=6.0, long=0.05, balance=balance))
+    S_dn = Structure.map(25, 25, sizes, 10.0, d_dn,
+                         family_moves=Dispersal(stay=0.7, scale=6.0, long=0.05, balance=balance,
+                                                exact_dense=True))
+
+    sp = S_sp._migration_sparse()
+    M_sp = sp.to_dense()
+    M_dn = S_dn.migration_matrix()
+    np.testing.assert_allclose(M_sp.sum(axis=1), 1.0, atol=1e-12)
+    l1_max = float(np.abs(M_sp - M_dn).sum(axis=1).max())
+    assert l1_max < 1e-5
+    if balance:
+        w = np.asarray(sizes, dtype=np.float64)
+        np.testing.assert_allclose(w @ M_sp, w, rtol=1e-7, atol=1e-7)
+    # No adult moves into empty demes via local or long moves
+    assert M_sp[1:, 0].max() == 0.0 and M_sp[:-1, 624].max() == 0.0
+    # Sparse path never materializes the dense matrix during migrate / move_families
+    birth = rng.integers(0, 625, size=20_000, dtype=np.int32)
+    mating = S_sp.migrate(birth, np.random.default_rng(7))
+    assert "_kernel_cache" not in S_sp.__dict__
+    assert "_migration_sparse_cache" in S_sp.__dict__
+    assert mating.shape == (20_000,) and mating.dtype == np.int32
+    assert not np.isin(mating[birth != 0], [0]).any()
+    # Empirical transition distribution from one deme matches M_sp
+    src = np.full(40_000, 300, dtype=np.int32)
+    dst = S_sp.migrate(src, np.random.default_rng(11))
+    emp = np.bincount(dst, minlength=625) / 40_000.0
+    assert np.abs(emp - M_sp[300]).max() < 0.015
+    assert emp[300] == pytest.approx(M_sp[300, 300], abs=0.015)
+
+    # Family moves with twins also use sparse path
+    union = np.repeat(np.arange(5_000, dtype=np.int64), 4)
+    co = np.full(20_000, -1, dtype=np.int64)
+    co[1::4] = np.arange(2, 20_000, 4)
+    co[2::4] = np.arange(1, 20_000, 4)
+    fm_out = S_sp.move_families(union, birth, co, np.random.default_rng(13))
+    assert "_family_cache" not in S_sp.__dict__
+    assert "_family_sparse_cache" in S_sp.__dict__
+    np.testing.assert_array_equal(fm_out[2::4], fm_out[1::4])
+    # Memory cut vs dense (D, D) matrix + cumsum
+    assert sp.nbytes < M_dn.nbytes
+
+
+def test_sparse_dispersal_handles_isolated_deme():
+    """An isolated deme beyond 16*scale still connects to nearest live demes without NaN."""
+    coords = np.vstack([
+        np.column_stack([np.arange(10, dtype=float), np.zeros(10)]),
+        np.array([[1000.0, 1000.0]]),
+    ])
+    sizes = [100] * 11
+    for bal in (False, True):
+        d = Dispersal(stay=0.5, scale=5.0, long=0.1, balance=bal)
+        sp = d.sparse(coords, sizes)
+        M = sp.to_dense()
+        assert np.isfinite(M).all()
+        np.testing.assert_allclose(M.sum(axis=1), 1.0, atol=1e-12)
+        assert M[10, :10].sum() > 0.0
