@@ -151,4 +151,8 @@ The cohort birth-year deciles match UK Biobank's within about one year for all t
 | rounds | 0.9 s per generation | 1.0 s per generation |
 | yearly | 4.0-4.2 s per generation | 27 s per generation (about n^1.5) |
 
-Peak memory is under 0.5 GB. The full-size numbers are in `report.md`.
+Peak memory is under 0.5 GB at both scales.
+
+At full size (735,294 in the latest generation), rounds takes 4.1 s per generation with a peak
+of 1.4 GB. The yearly model did not finish locally: it was killed after about 33 minutes,
+most likely for lack of memory in the shared 8 GB allocation. Measuring it needs a Slurm job.
