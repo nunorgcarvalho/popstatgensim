@@ -73,7 +73,10 @@ def main():
     pop.run(1)
     for k, f in real.items():
         setattr(K, k, f)
-    gcs = sorted(cap["gc"], key=lambda r: -r[0])[: 2 * a.pools]
+    # proposals come in pairs (females, then males of the same pool): keep the largest pools
+    calls = cap["gc"]
+    by_pool = sorted(range(len(calls) // 2), key=lambda q: -(calls[2 * q][0] + calls[2 * q + 1][0]))
+    gcs = [calls[2 * q + s] for q in sorted(by_pool[: a.pools]) for s in (0, 1)]
     ews = sorted(cap["ew"], key=lambda r: -r[0])[: a.pools]
     solve = [r for r in cap["rep"] if not r[-1]]
     final = [r for r in cap["rep"] if r[-1]][-1]
@@ -87,6 +90,8 @@ def main():
 
     cands = graph_inputs()
     pairs = [(cands[i], cands[i + 1]) for i in range(0, len(cands) - 1, 2)]
+    for cf, cm in pairs:              # each pool's female and male proposals index each other
+        assert cf.max(initial=-1) < cm.shape[0] and cm.max(initial=-1) < cf.shape[0]
 
     def t_gc(mod):
         return [mod._grid_candidates(*args) for _, args in gcs]
