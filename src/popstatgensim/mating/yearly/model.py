@@ -442,9 +442,9 @@ class YearlyMating(Spec, kind="yearly"):
         twin_rate = 0.0 if self.twins is None else float(self.twins.rate)
         goal = (float(n) if target is None else float(target)) / (1.0 + twin_rate)
 
-        def run(nu, seed):
+        def run(nu, seed, collect=True):
             return K._reproduce(e_pair, e_year, pf, pm, pstart, by, phi, float(nu), fa_t, amin,
-                                fd_t, fn_t, int(self.birth_gap), n, int(seed))
+                                fd_t, fn_t, int(self.birth_gap), n, int(seed), collect)
 
         nu = float(self.fertility_level)
         diag: dict = {"target": None, "expected": None, "solve_iterations": 0}
@@ -452,7 +452,8 @@ class YearlyMating(Spec, kind="yearly"):
             seeds = rng.integers(2 ** 31 - 1, size=2)
             expected = 0.0
             for it in range(40):
-                expected = float(np.mean([run(nu, s)[3] for s in seeds]))
+                # the solve reads only the expected number: no birth records (count only)
+                expected = float(np.mean([run(nu, s, False)[3] for s in seeds]))
                 if expected <= 0:
                     break
                 new = nu * goal / expected
@@ -556,7 +557,7 @@ class YearlyMating(Spec, kind="yearly"):
         """
         from ...population.mate_history import MatePairHistory
         from ..context import MatingResult
-        from ..model import _half_male
+        from ..model import _sex_by_deme
 
         g = ctx.generation
         model = self.for_generation(g - 1)
@@ -610,11 +611,7 @@ class YearlyMating(Spec, kind="yearly"):
             co = out.co_twin[order]
             co_twin = np.where(co >= 0, inv[np.maximum(co, 0)], -1).astype(np.int64)
             twin_mz = out.twin_mz[order].astype(np.int8)
-        sex = np.zeros(child_union.size, np.int8)
-        for k in range(ctx.n_demes):
-            sel = np.flatnonzero(deme == k)
-            if sel.size:
-                sex[sel] = _half_male(sel.size, ctx.streams.get("sex", g, k))
+        sex = _sex_by_deme(deme, ctx.n_demes, ctx.streams, g)       # deme is sorted
         if co_twin is not None:
             second = np.flatnonzero((twin_mz == 1) & (co_twin >= 0) & (co_twin < np.arange(co_twin.size)))
             sex[second] = sex[co_twin[second]]
