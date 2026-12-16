@@ -1,6 +1,6 @@
 # UK fit of the yearly mating model (PROVISIONAL)
 
-Task task-20261215-032502 (2026-12-16). A first fit of `mating.YearlyMating` for the UK, to be
+2026-12-16. A first fit of `mating.YearlyMating` for the UK, to be
 rerun after the dispersal refit. Everything is reproduced from `config.yaml` by one command:
 
 ```
@@ -9,7 +9,8 @@ OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py 
 ```
 
 Each stage also runs alone (`baseline`, `anchor`, `ways`, `multimate`, `cohort --arm A|B`,
-`compare`, `costs`, `export`, `report`; `--resume` continues a stopped stage). Outputs are JSON in
+`compare`, `costs`, `export`, `report`; `--resume` continues a stopped stage; `--set key=value`
+overrides a config entry by dotted key, e.g. `--set compare.scale=1.0`). Outputs are JSON in
 the config's `out` (aggregates only); `report` prints the tables and writes `report.md`; `export`
 writes the fitted profile `profiles/data/mating_fits/uk_yearly_provisional.json`
 (`profiles.mating_fit.fitted_model("uk_yearly_provisional", arm="A")`). All results here were
@@ -47,9 +48,12 @@ computed on one core (the user's compute gate of 2026-12-16: local runs only, no
    offspring by two or more mates. Half siblings are degree-2 pairs; UK Biobank's counts cannot
    separate them from other degree-2 pairs, so the data constrain only the total.
 5. **Cohort fit** (`cohort`): UK Biobank's PO, FS, deg2 and deg3 per 10,000 (KING counts,
-   compared on pedigree classes) within `ascertainment:ukb_like@5` cohorts. Parameters: the
-   shares of each tail generation's size change carried by ways (b) and (c) (their calibrated
-   offsets times the share; the fertility level takes the rest), the re-mating factor, and in
+   compared on pedigree classes) within `ascertainment:ukb_like@5` cohorts, against two target
+   sets: `targets:ukb_family_counts@1` as published (all KING pairs) and the corrected `@2`
+   (pairs of the 188 participants with excess relatives, field 22021 = 10, removed: deg3 1370 to
+   1257 per 10,000). Parameters: the share of each tail generation's size change carried by way
+   (b) (its calibrated offsets times the share; the fertility level takes the rest; way (c) was
+   left out to keep the design within one local core), the re-mating factor, and in
    arm B the founders' birth-year spread (range 8-12; arm A fixes it at 6). A central composite
    design at common seeds, a quadratic response surface per statistic, the cost minimized on the
    surface, then the minimizer evaluated at the fit's seeds and at fresh seeds.
