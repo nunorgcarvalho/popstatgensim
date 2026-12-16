@@ -648,9 +648,23 @@ def stage_cohort(C, a):
     path = out_path(C, f"cohort_{arm}.json")
     res = json.load(open(path)) if (a.resume and os.path.exists(path)) else {"design": []}
     keys = [k for k in cohort_targets(C)]
+    shard = getattr(a, "shard", None)
+    if shard:                          # one Slurm job's share of the design (``--shard k/n``)
+        k_, n_ = (int(x) for x in shard.split("/"))
+        path = out_path(C, f"cohort_{arm}.shard{k_}of{n_}.json")
+        res = json.load(open(path)) if os.path.exists(path) else {"design": []}
+    else:                              # merge the shards' design points, if any
+        import glob
+
+        have = {json.dumps(d["theta"], sort_keys=True) for d in res["design"]}
+        for f in sorted(glob.glob(out_path(C, f"cohort_{arm}.shard*of*.json"))):
+            for d in json.load(open(f))["design"]:
+                if json.dumps(d["theta"], sort_keys=True) not in have:
+                    res["design"].append(d)
+                    have.add(json.dumps(d["theta"], sort_keys=True))
     done = {json.dumps(d["theta"], sort_keys=True) for d in res["design"]}
-    for th in design_points(ps):
-        if json.dumps(th, sort_keys=True) in done:
+    for i_, th in enumerate(design_points(ps)):
+        if json.dumps(th, sort_keys=True) in done or (shard and i_ % n_ != k_):
             continue
         base, ov = cohort_model(C, arm, th, ways, base_vals, anchors)
         rows = []
@@ -660,7 +674,9 @@ def stage_cohort(C, a):
         st = mean_rows(rows)
         res["design"].append({"theta": th, "cohort": st, "rows": rows, "cost": cohort_cost(C, st)})
         say(f"  design {th}: " + ", ".join(f"{k} {st[k]:.1f}" for k in keys) + f"; cost {cohort_cost(C, st):.2f}")
-        write(C, f"cohort_{arm}.json", res)
+        write(C, os.path.basename(path), res)
+    if shard:
+        return
     for d in res["design"]:            # (re)summarize from the stored rows
         d["cohort"] = mean_rows(d["rows"])
     thetas = [d["theta"] for d in res["design"]]
@@ -1092,6 +1108,10 @@ def main():
     ap.add_argument("--config", default=os.path.join(HERE, "config.yaml"))
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--arm", default=None)
+    ap.add_argument("--shard", default=None, metavar="K/N",
+                    help="cohort stage: evaluate only design points i with i %% N == K into "
+                         "cohort_<arm>.shardKofN.json (one Slurm job each); a later run without "
+                         "--shard merges them and fits")
     ap.add_argument("--set", action="append", default=[], metavar="KEY=YAML",
                     help="override a config entry by dotted key, e.g. --set compare.scale=1.0 "
                          "--set 'compare.seeds=[101,102,103,104,105,106,107,108]' --set out=/path")
