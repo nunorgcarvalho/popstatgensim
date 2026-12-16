@@ -115,6 +115,40 @@ provenance: {}
 
 The key is `cohort_yield` (the design's sketch says `yield`, a Python keyword).
 
+**Per-generation yields.** One `cohort_yield` assumes every generation the cohort draws from has
+the same size. A population with a size trajectory (version 6's size curve and its England and
+Wales births tail, D-0174) states the yield of each generation instead, in place of
+`cohort_yield` (give one or the other; versions 1-5 keep `cohort_yield`):
+
+```yaml
+generation_yields:
+  values: {0: 0.00078, -1: 0.0240, -2: 0.0036}   # y_g; 0 the latest generation, -1 the one before
+  se: {0: 0.00002, -1: 0.0001, -2: 0.0001}       # standard errors (optional)
+  measured: {n_per_generation: 73530, ...}       # the conditions they were measured under
+```
+
+`y_g` is the fraction of generation `g` that ends up in the cohort: cohort members born in
+generation `g` over that generation's size, measured from simulated cohorts. Generations that
+contribute nothing are left out. **The convention:** `n_per_generation` (the size a population is
+built at, `size.fitted_at`, the build record's `n_per_generation`) is the size of the **latest**
+generation; the other generations follow the population's trajectory, `s_g` = generation `g`'s
+target size over the latest's (`PopulationProfile.relative_sizes(n)`, from the family's
+`generation_sizes`). For `uk_1900_1970@6` the 6 tail generations scale with the latest and the
+generations above the tail follow the size curve's census, which does not scale (the step at the
+join, D-0174); the generations a UK Biobank-like cohort draws from (0, -1, -2) are all in the
+tail, so their `s_g` do not depend on the size. The latest generation's size is
+
+    N_latest = n_cohort / sum_g s_g y_g          (rounded up to an even number)
+
+(`profiles.build.size_from_generation_yields`; solved by fixed-point iteration when `s_g` depends
+on the size). With constant sizes (`s_g = 1`) this is `n_cohort / sum_g y_g`, the old formula.
+`sim.cohort_yield` is then derived, `sum_g s_g y_g` (cohort over the latest generation, for the
+profile's own trajectory), so readers of the single yield keep working; `sim.cohort_split()` is
+the expected share of the cohort from each generation, shown in the profile's card and stored
+in the build record's `size` (`generation_yields`, `relative_sizes`, `expected_split`). Only
+`values` enters the digest. The fit driver records the yields it measures (knob
+`generation_yields`, level `measured`) and writes them into a refit of a profile that has them.
+
 **Fixed and free parameters.** A family field the version's `params` sets is *fixed*; any other
 is *free*. `profile.modify(**changes)` (or keyword arguments to the accessors) sorts the changes:
 a fixed field given a new value is an **override** (the profile is *modified*, label
@@ -242,7 +276,8 @@ profiles.build_record(sc)                     # {"population": {...}, "cohort": 
 `sim.cohort(n, seed)` derives the population and sampling seeds from one seed
 (`profiles.derive_seeds`: the streams `profiles:population` and `profiles:sampling`); either can
 be given instead (`population_seed=`, `sampling_seed=`). The population has
-`size_from_yield(n, cohort_yield)` people per generation (rounded up to an even number).
+`size_from_yield(n, cohort_yield)` people per generation (rounded up to an even number), or, with
+per-generation yields, `size_from_generation_yields` people in the latest generation (above).
 
 An ascertainment profile drawn from a population it was not fitted on is **transported**: the
 same mechanism and knob values (D-0127). The cohort's build record says `mode: transport` and
@@ -327,6 +362,7 @@ Falconer's "20 / 35 / 60%" are exact independent draws per generation, as `gener
 | `ascertainment:ukb_like@1`, `@2` | `window` (section 10) | birth window, fraction, referral of first-degree relatives and mates (a `SamplingDesign`); `@2` adds birth-year deciles |
 | `ascertainment:ukb_like@3`, `@4`, `@5` | `ukb_centers` | reach of the 22 assessment centers at `residence`, participation by center, birth year and sex, referral |
 | `simulation:ukb_like@1..5` | (pairs) | the pairs, with the yields 0.040, 0.0365, 0.0272, 0.0272 and 0.0272 |
+| `simulation:ukb_like@6` (draft) | (pair) | `population:uk_1900_1970@6` (size curve, births tail) with `ascertainment:ukb_like@5`; per-generation yields (`generation_yields`) |
 | `targets:ukb_family_counts@1`, `ukb_geo@1`, `ukb_facts@1` | statistics `cohort_stats`, `geography_stats`, `population_stats`, `cohort_composition` (`cohort/calibration.py`) | UK Biobank's aggregates |
 
 **Crossover mode (D-0158).** No profile sets the store's crossover mode, so every profile

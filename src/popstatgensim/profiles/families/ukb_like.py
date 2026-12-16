@@ -221,6 +221,18 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
                                        tail=int(sc["tail"]), tail_shape=sc["tail_shape"])
         return int(n0), table
 
+    def generation_sizes(self, n_per_generation: int) -> dict[int, int] | None:
+        """Target sizes keyed from the latest generation (0; the founders are ``-generations``)
+        under ``size_curve`` (`runin_sizes`), or None without one. ``n_per_generation`` is the
+        latest generation's size; the tail scales with it, the curve above the tail does not."""
+        sizes = self.runin_sizes(int(n_per_generation))
+        if sizes is None:
+            return None
+        R = int(self.generations)
+        out = {g - R: int(n) for g, n in sizes[1].items()}
+        out[-R] = int(sizes[0])
+        return dict(sorted(out.items(), reverse=True))
+
     def mating(self):
         """The `Mating` (partner and offspring numbers, age matching, twins)."""
         from ...mating import Assortment, Mating, Offspring, Partners, Twins

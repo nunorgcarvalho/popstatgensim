@@ -223,6 +223,28 @@ def _params(prof) -> str:
             f"free: {', '.join(f'`{k}`' for k in free) or 'none'}")
 
 
+def _yield_table(p: SimulationProfile) -> list[str]:
+    """The per-generation yields and the cohort's split across generations (section 2.3)."""
+    fitted = p.population_profile.size.fitted_at
+    n = int(fitted[0]) if fitted else 100_000
+    rel = p.relative_sizes(n) or {}
+    split = p.cohort_split(n)
+    se = p.generation_yields_info.get("se", {})
+    lines = ["", "Per-generation yields (generation counted from the latest, 0; size relative "
+             f"to the latest at {n:,} in the latest generation; the latest generation's size is "
+             "n_cohort / sum of relative size x yield):", "",
+             "| generation | yield | SE | relative size | share of the cohort |",
+             "|---|---|---|---|---|"]
+    for g, y in p.generation_yields.items():
+        s = f"{se[g]:.2g}" if g in se else ""
+        lines.append(f"| {g} | {y:.4g} | {s} | {rel.get(g, 1.0):.3f} | {split[g]:.3f} |")
+    m = p.generation_yields_info.get("measured")
+    if m:
+        lines += ["", "Measured: " + "; ".join(f"{k}: {v}" for k, v in m.items()
+                                              if isinstance(v, (str, int, float)))]
+    return lines
+
+
 def _head(p: Profile) -> list[str]:
     lines = [f"# `{p.label}`", ""]
     if p.description:
@@ -253,9 +275,15 @@ def card(ref) -> str:
     if isinstance(p, SimulationProfile):
         P, A = p.population_profile, p.ascertainment_profile
         lines += [f"- population: `{P.label}` ({P.family_name}); ascertainment: `{A.label}` "
-                  f"({A.family_name})",
-                  f"- cohort yield: {p.cohort_yield:g} members per person of a generation; "
-                  f"export layout: {p.export_layout or 'none'}"]
+                  f"({A.family_name})"]
+        if p.generation_yields is None:
+            lines.append(f"- cohort yield: {p.cohort_yield:g} members per person of a "
+                         f"generation; export layout: {p.export_layout or 'none'}")
+        else:
+            lines += [f"- cohort yield: {p.cohort_yield:.4g} members per person of the latest "
+                      "generation (derived from the per-generation yields and the population's "
+                      f"size trajectory); export layout: {p.export_layout or 'none'}"]
+            lines += _yield_table(p)
     elif isinstance(p, PopulationProfile):
         lines += [f"- family: `{p.family_name}` (behavior {p.behavior}); {_params(p)}",
                   f"- slots: {', '.join(f'`{k}`' for k in p.slots) or 'none'}",
