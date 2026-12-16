@@ -698,13 +698,18 @@ def stage_export(C, a):
                                              b["values"]["founder_birth_year.sd"]],
                      "cohort_out_of_seed": b["out_of_seed"], "fresh_seeds": b["fresh_seeds"],
                      "cohort_yield": b["out_of_seed"].get("yield"),
-                     "surface": d.get("surface")}
+                     "surface": d.get("surface"),
+                     "by_targets": {w: {k: bt.get(k) for k in ("theta", "values", "overrides",
+                                                              "out_of_seed", "cost_out_of_seed")}
+                                    for w, bt in d.get("best_by_targets", {}).items()}}
     doc = {"schema": FITTED_SCHEMA, "name": C["name"], "status": "provisional",
            "date": time.strftime("%Y-%m-%d"),
-           "note": ("PROVISIONAL first UK fit of the yearly model (task 032502): rerun after the "
+           "note": ("PROVISIONAL first UK fit of the yearly model: rerun after the "
                     "dispersal refit with validation/mating_fit_uk/run.py all. Arms A and B differ in "
                     "the founders' birth-year spread, an open user decision; neither is the default "
-                    "by decision, default_arm only names the one a bare call loads."),
+                    "by decision, default_arm only names the one a bare call loads. Each arm's top-level "
+                    "values are the fit to targets:ukb_family_counts@1; by_targets also holds the fit "
+                    "to the corrected @2 (excess-relatives participants' pairs removed)."),
            "default_arm": "A",
            "parametrization": parametrization(C).to_dict(),
            "setup": {"uk": C["uk"], "cohort_targets": C["cohort_targets"],

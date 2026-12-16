@@ -229,3 +229,37 @@ def test_uk_target_set_has_sources():
     t = tilt_pmf(ukb_parents_parity(), 2.0)
     assert fam[:4] == pytest.approx(list(t[:4]), abs=1e-4)
     assert {e.use for e in T} == {"fit", "check"}
+
+
+def test_fitted_profile_loader(tmp_path, monkeypatch):
+    import json
+
+    from popstatgensim.profiles.mating_fit import fitted as FT
+
+    with pytest.raises(KeyError):
+        FT.fitted_profile("no_such_fit")
+    P = MF.Parametrization.default()
+    ov = {"3": {"propensity_first.level": [1.2, 0.0]}}
+    doc = {"schema": FT.FITTED_SCHEMA, "name": "toy", "status": "provisional",
+           "default_arm": "A", "parametrization": P.to_dict(),
+           "arms": {"A": {"values": {}, "overrides": ov}}}
+    monkeypatch.setattr(FT, "FITTED_DIR", str(tmp_path))
+    (tmp_path / "toy.json").write_text(json.dumps(doc))
+    assert FT.fitted_profile("toy")["status"] == "provisional"
+    assert FT.overrides_from_json(ov) == {"3": {"propensity_first.level": (1.2, 0.0)}}
+    assert FT.overrides_from_json({}) is None
+    m0 = FT.fitted_model("toy", with_overrides=False)
+    assert isinstance(m0, YearlyMating) and not m0.overrides
+    (tmp_path / "bad.json").write_text(json.dumps({"schema": "other"}))
+    with pytest.raises(ValueError):
+        FT.fitted_profile("bad")
+
+
+@pytest.mark.skipif(not __import__("os").path.exists(
+    __import__("os").path.join(MF.FITTED_DIR, "uk_yearly_provisional.json")),
+    reason="UK provisional fit not exported")
+def test_shipped_uk_provisional_fit_loads():
+    F = MF.fitted_profile("uk_yearly_provisional")
+    assert F["status"] == "provisional" and set(F["arms"]) <= {"A", "B"}
+    for arm in F["arms"]:
+        assert isinstance(MF.fitted_model("uk_yearly_provisional", arm=arm), YearlyMating)
