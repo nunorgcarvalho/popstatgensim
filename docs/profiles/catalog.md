@@ -1232,19 +1232,19 @@ The sampling statements:
 
 A UK Biobank-like cohort, version 6: population:uk_1900_1970@6 (the fitted population-size curve uk_fitted@2, run-in 30 generations, England and Wales births tail) recruited by ascertainment:ukb_like@5
 
-- status: draft; digest: `eb23cf0d239091d0`
+- status: draft; digest: `401346e7d8545563`
 - population: `population:uk_1900_1970@6` (uk_1900_1970); ascertainment: `ascertainment:ukb_like@5` (ukb_centers)
-- cohort yield: 0.0323 members per person of the latest generation (derived from the per-generation yields and the population's size trajectory); export layout: ukb_like
+- cohort yield: 0.03134 members per person of the latest generation (derived from the per-generation yields and the population's size trajectory); export layout: ukb_like
 
 Per-generation yields (generation counted from the latest, 0; size relative to the latest at 735,296 in the latest generation; the latest generation's size is n_cohort / sum of relative size x yield):
 
 | generation | yield | SE | relative size | share of the cohort |
 |---|---|---|---|---|
-| 0 | 0.0007457 | 2.6e-05 | 1.000 | 0.023 |
-| -1 | 0.0239 | 8.6e-05 | 1.152 | 0.852 |
-| -2 | 0.00375 | 0.00012 | 1.074 | 0.125 |
+| 0 | 0.0008003 | 1.5e-05 | 1.000 | 0.026 |
+| -1 | 0.02322 | 6.1e-05 | 1.152 | 0.853 |
+| -2 | 0.003537 | 5.5e-05 | 1.074 | 0.121 |
 
-Measured: how: validation/cohort_yields/run.py measure (README.md there): cohorts of ascertainment:ukb_like@5 drawn from reduced populations, the last 8 generations of this profile's trajectory with independent founders, pedigree only; trajectory: the births tail (ew_births), this profile's own; n_per_generation: 73530; draws_per_seed: 2; date: 2026-12-16; scale_note: the yields depend on the size (at 20,000 in the latest generation the total was about 0.038 against 0.032 here); sizes far from this one should be checked; flat_tail: measured under a flat tail at the same size: 0.0007344, 0.02425, 0.003621 (sum 0.02860 +- 0.00023); these yields predict 0.02840 there (-0.7%)
+Measured: how: validation/cohort_yields/run.py measure (README.md there): cohorts of ascertainment:ukb_like@5 drawn from reduced populations, the last 8 generations of this profile's trajectory with independent founders, pedigree only; trajectory: the births tail (ew_births), this profile's own; n_per_generation: 300000; draws_per_seed: 2; date: 2026-12-16; scale_note: the yields fall with the size, roughly as a 1/N excess: cohort over latest 0.0383 at 20,000, 0.0323 at 73,530, 0.0313 at 300,000 in the latest generation; small cohorts (a few thousand) come out a few percent above the size asked; flat_tail: under a flat tail at the same size: 0.0007636, 0.02313, 0.003506 (sum 0.02740 +- 0.00009); these yields predict 0.02755 there (+0.6%)
 
 #### Targets
 

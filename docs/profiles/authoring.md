@@ -122,9 +122,9 @@ Wales births tail, D-0174) states the yield of each generation instead, in place
 
 ```yaml
 generation_yields:
-  values: {0: 0.0007457, -1: 0.02390, -2: 0.003750}   # y_g; 0 the latest, -1 the one before
-  se: {0: 0.000026, -1: 0.000086, -2: 0.00012}        # standard errors (optional)
-  measured: {n_per_generation: 73530, ...}       # the conditions they were measured under
+  values: {0: 0.0008003, -1: 0.02322, -2: 0.003537}   # y_g; 0 the latest, -1 the one before
+  se: {0: 0.000015, -1: 0.000061, -2: 0.000055}       # standard errors (optional)
+  measured: {n_per_generation: 300000, ...}            # the conditions they were measured under
 ```
 
 `y_g` is the fraction of generation `g` that ends up in the cohort: cohort members born in
