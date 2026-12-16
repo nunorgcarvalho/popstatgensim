@@ -44,7 +44,7 @@ where = ["src"]
 [tool.setuptools.package-data]
 "popstatgensim.population" = ["data/*.npz"]
 "popstatgensim.founders" = ["data/*.npz"]
-"popstatgensim.profiles" = ["data/*.yaml", "data/*/*.yaml", "data/*/*/*.yaml", "data/*/*/*.json",
+"popstatgensim.profiles" = ["data/*.yaml", "data/*/*.yaml", "data/*/*/*.yaml", "data/*/*.json", "data/*/*/*.json",
                             "data/arrays/*.npz", "data/*/.gitkeep"]
 
 [tool.pytest.ini_options]

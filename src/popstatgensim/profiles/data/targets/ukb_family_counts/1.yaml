@@ -2,6 +2,12 @@
 # counts to third degree, assembled into families (cohort.family_structure.UKB_FAMILY_COUNTS).
 # Use: the targets the UK Biobank-like fits answered to (inner and outer levels); the rest are
 # checks. Aggregates only.
+# Provenance (traced 2026-12-16, task 032502): UK Biobank's released KING file
+# (ukb1404_rel_s488374.dat; Bycroft et al. 2018 cut-offs) for all ancestries, withdrawn
+# participants removed (487,661), classes as KING's bounds (PO by IBS0 < 0.0012). The 188
+# participants UK Biobank flags with excess relatives (field 22021 = 10) were NOT excluded: they
+# carry 5,542 of the 66,798 third-degree pairs (8.3%), mostly spurious (no IBD segments), and
+# under 15 pairs of each other class. Version 2 (draft) excludes them.
 profile:
   kind: targets
   name: ukb_family_counts

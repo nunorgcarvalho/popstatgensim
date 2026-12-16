@@ -293,3 +293,24 @@ gap is set mostly by what the default inputs hold fixed: the minimum spacing bet
 swapped in, target sizes growing by 10% of the founders' size per generation (realized within 0.3% of them), and full
 siblings counted within a `ukb_like` cohort. At 3,000 per generation the `ukb_like` recruitment
 is infeasible (too few people at risk in some birth-year bins).
+
+## Fitted profiles
+
+A fit driver exports its result as a fitted profile: JSON with schema
+`psgs.mating_fit_profile/1`, aggregates only, stored in `profiles/data/mating_fits/`. The
+profile holds:
+- the parametrization;
+- per arm, the input values and the per-generation `overrides`;
+- the setup it was fitted in;
+- the out-of-seed cohort statistics;
+- the baseline record.
+
+`mating_fit.fitted_profile(name)` reads a profile. `mating_fit.fitted_model(name, arm=...)`
+rebuilds the arm's `YearlyMating`.
+
+The first one is `uk_yearly_provisional`, marked `status: provisional`. It is the UK fit from
+`validation/mating_fit_uk/` (see its README), with two arms that differ in the founders'
+birth-year spread. Each arm's top-level values are its fit to the published UK Biobank
+counts. `by_targets` also holds the fits to the corrected counts and the fits with re-mating
+capped at 5% multi-mate mothers. It is not a versioned population profile and changes none of
+v1-v6. It will be rerun after the dispersal refit.

@@ -196,3 +196,70 @@ def test_recovery_small(tmp_path):
     again = MF.fit_mating(prob.replace(settings=MF.FitSettings(seeds=(5,), max_nfev=1, final=False)),
                           start=back, log=None)
     assert len(again.doc["runs"]) == 2
+
+
+def test_age_location_kernel_and_twin_shapes():
+    P = MF.Parametrization({"affinity": {"shape": "age_location_kernel", "width": 2.0,
+                                         "male_offset": 3.0, "location_width": 0.0},
+                            "twins": {"shape": "twin_rates", "mz": 0.0, "dz": 0.0}})
+    f = P.fields()
+    assert len(f["affinity"].terms) == 1 and f["twins"] is None
+    f = P.fields({"affinity.location_width": 7.0, "twins.mz": 0.0063, "twins.dz": 0.0127})
+    on = [t.on for t in f["affinity"].terms]
+    assert ("age",) in on and ("x", "y") in on
+    loc = next(t for t in f["affinity"].terms if t.on == ("x", "y"))
+    assert np.allclose(loc.B, np.eye(2) / 49.0)
+    assert f["twins"].mz == pytest.approx(0.0063) and f["twins"].dz == pytest.approx(0.0127)
+    m = P.build({"affinity.location_width": 7.0, "twins.mz": 0.0063, "twins.dz": 0.0127})
+    assert isinstance(m, YearlyMating)
+    # the parametrization stays data (records rebuild the same model)
+    assert MF.Parametrization.from_dict(P.to_dict()).fields() == P.fields()
+
+
+def test_uk_target_set_has_sources():
+    T = MF.target_set("uk_1900_1940")
+    assert all(e.source for e in T)
+    fam = [T[i].value for i in ("childless", "one_offspring", "two_offspring", "three_offspring",
+                                "four_plus_offspring")]
+    assert sum(fam) == pytest.approx(1.0, abs=1e-3)
+    # tilted to mean 2 (4+ as the published cohorts' geometric tail)
+    from popstatgensim.mating.offspring import tilt_pmf
+    from popstatgensim.mating.presets import ukb_parents_parity
+
+    t = tilt_pmf(ukb_parents_parity(), 2.0)
+    assert fam[:4] == pytest.approx(list(t[:4]), abs=1e-4)
+    assert {e.use for e in T} == {"fit", "check"}
+
+
+def test_fitted_profile_loader(tmp_path, monkeypatch):
+    import json
+
+    from popstatgensim.profiles.mating_fit import fitted as FT
+
+    with pytest.raises(KeyError):
+        FT.fitted_profile("no_such_fit")
+    P = MF.Parametrization.default()
+    ov = {"3": {"propensity_first.level": [1.2, 0.0]}}
+    doc = {"schema": FT.FITTED_SCHEMA, "name": "toy", "status": "provisional",
+           "default_arm": "A", "parametrization": P.to_dict(),
+           "arms": {"A": {"values": {}, "overrides": ov}}}
+    monkeypatch.setattr(FT, "FITTED_DIR", str(tmp_path))
+    (tmp_path / "toy.json").write_text(json.dumps(doc))
+    assert FT.fitted_profile("toy")["status"] == "provisional"
+    assert FT.overrides_from_json(ov) == {"3": {"propensity_first.level": (1.2, 0.0)}}
+    assert FT.overrides_from_json({}) is None
+    m0 = FT.fitted_model("toy", with_overrides=False)
+    assert isinstance(m0, YearlyMating) and not m0.overrides
+    (tmp_path / "bad.json").write_text(json.dumps({"schema": "other"}))
+    with pytest.raises(ValueError):
+        FT.fitted_profile("bad")
+
+
+@pytest.mark.skipif(not __import__("os").path.exists(
+    __import__("os").path.join(MF.FITTED_DIR, "uk_yearly_provisional.json")),
+    reason="UK provisional fit not exported")
+def test_shipped_uk_provisional_fit_loads():
+    F = MF.fitted_profile("uk_yearly_provisional")
+    assert F["status"] == "provisional" and set(F["arms"]) <= {"A", "B"}
+    for arm in F["arms"]:
+        assert isinstance(MF.fitted_model("uk_yearly_provisional", arm=arm), YearlyMating)

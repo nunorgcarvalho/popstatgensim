@@ -1,0 +1,45 @@
+# UK Biobank's family structure as rates per 10,000 participants: version 1's KING counts with
+# the participants UK Biobank flags for excess relatives (field 22021 = 10; Bycroft et al. 2018)
+# and their pairs excluded. DRAFT (task 032502, 2026-12-16). Aggregates only.
+# Computed from UK Biobank's released KING file (ukb1404_rel_s488374.dat), all ancestries, the
+# withdrawal list of 2026-03-10 (this reproduces version 1's counts: PO 6,249, FS 22,614, MZ 179,
+# deg2 11,080, deg3 66,798), less every pair with a flagged member (188 participants: 5,542
+# third-degree pairs, 11 second-degree, 14 full-sibling, 5 parent-offspring) and the flagged
+# participants themselves from the denominator (487,661 - 188 = 487,473). Family-level entries
+# (two-parent ratio, sibling groups, RDR offspring) are version 1's: the exclusion removes 5 PO
+# and 14 FS pairs, below their rounding. Why: the flagged participants' third-degree links are
+# mostly spurious (twice KING near the bottom of the third-degree range, no hap-IBD segments for
+# 97% of them; ukb_data/sibreg/README.md), about 8% of all third-degree pairs.
+profile:
+  kind: targets
+  name: ukb_family_counts
+  version: 2
+  status: draft
+description: UK Biobank's relatives per participant (KING classes to third degree), excess-relatives participants excluded
+level: cohort
+source: "Bycroft et al. 2018 KING file, all ancestries less withdrawals and the 188 participants with field 22021 = 10; family entries from version 1 (IRI pipeline)"
+entries:
+  - {name: "PO", statistic: cohort_stats, key: "PO", value: 128.0891, use: fit,
+     note: "parent-offspring pairs per 10,000 (6,244 of 487,473)"}
+  - {name: "FS", statistic: cohort_stats, key: "FS", value: 463.6154, use: fit,
+     note: "full-sibling pairs per 10,000 (22,600)"}
+  - {name: "deg2", statistic: cohort_stats, key: "deg2", value: 227.0690, use: fit,
+     note: "second-degree pairs per 10,000 (11,069)"}
+  - {name: "deg3", statistic: cohort_stats, key: "deg3", value: 1256.6029, use: check,
+     note: "third-degree pairs per 10,000 (61,256)"}
+  - {name: "deg2+3", statistic: cohort_stats, key: "deg2+3", value: 1483.6719, use: fit,
+     note: "second- and third-degree pairs per 10,000 (72,325)"}
+  - {name: "MZ", statistic: cohort_stats, key: "MZ", value: 3.6720, use: fit,
+     note: "identical-twin pairs per 10,000 (179)"}
+  - {name: "two_parent_ratio", statistic: cohort_stats, key: "two_parent_ratio", value: 0.25728155339805825, use: fit,
+     note: "version 1's (offspring in families with two genotyped parents per offspring with one)"}
+  - {name: "fs_groups", statistic: cohort_stats, key: "fs_groups", value: 412.21258210109073, use: check,
+     note: "version 1's (full-sibling groups per 10,000)"}
+  - {name: "fs_groups_3plus", statistic: cohort_stats, key: "fs_groups_3plus", value: 22.3926046987559, use: check,
+     note: "version 1's"}
+  - {name: "fs_groups_5plus", statistic: cohort_stats, key: "fs_groups_5plus", value: 0.2460725791072077, use: check,
+     note: "version 1's"}
+  - {name: "related", statistic: cohort_stats, key: "related", value: 3012.7002, use: check,
+     note: "related individuals (to third degree) per 10,000 (146,861)"}
+  - {name: "rdr_offspring", statistic: cohort_stats, key: "rdr_offspring", value: 945.9645122328832, use: check,
+     note: "version 1's (offspring in families per 10,000)"}

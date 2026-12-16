@@ -34,6 +34,7 @@ import os
 
 from .evaluate import PopulationSetup, measure, simulate
 from .fit import fit_mating, sensitivity
+from .fitted import FITTED_DIR, fitted_model, fitted_profile
 from .inputs import Input, default_inputs
 from .problem import Deviation, FitPopulation, FitSettings, MatingFitProblem
 from .record import MATING_FIT_SCHEMA, MatingFitRecord
@@ -44,7 +45,7 @@ __all__ = ["PopulationSetup", "measure", "simulate", "fit_mating", "sensitivity"
            "default_inputs", "Deviation", "FitPopulation", "FitSettings", "MatingFitProblem",
            "MATING_FIT_SCHEMA", "MatingFitRecord", "DEFAULT_PARAMETERS", "SHAPES",
            "Parametrization", "shape", "FitTarget", "FitTargetSet", "valid_generations",
-           "target_set", "TARGET_SETS_DIR"]
+           "target_set", "TARGET_SETS_DIR", "fitted_profile", "fitted_model", "FITTED_DIR"]
 
 #: Directory of the target sets shipped with the package.
 TARGET_SETS_DIR = os.path.join(os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
