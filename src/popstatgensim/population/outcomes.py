@@ -26,7 +26,8 @@ from .mate_history import MatePairHistory
 from .pedigree import Pedigree
 
 __all__ = ["KIN_CLASSES", "KIN_PRIMITIVES", "offspring_counts", "parity_shares", "parent_ages",
-           "mate_pairs", "other_parent_counts", "birth_intervals", "sibling_gaps", "kin_counts",
+           "mate_pairs", "other_parent_counts", "birth_intervals", "interval_quantile", "sibling_gaps",
+           "kin_counts",
            "separation_after_birth", "remating_after_separation"]
 
 
@@ -120,6 +121,49 @@ def birth_intervals(ped: Pedigree, ids, birth_year, order: int = 1
     a = start[ok] + k - 1
     return y[a + 1] - y[a], par[a]
 
+
+
+def interval_quantile(x, q: float, *, whole_years: bool = False) -> tuple[float, float]:
+    """The ``q``-quantile of intervals ``x`` and its density there: ``(quantile, density)``.
+
+    ``whole_years=False``: the empirical quantile (linear interpolation) and a Gaussian kernel
+    density estimate at it (Silverman's bandwidth). ``whole_years=True``: ``x`` are differences
+    of whole birth years and each birth is taken as uniform within its year, so an interval of
+    ``k >= 1`` whole years is ``k + U - U'`` (triangular on ``[k - 1, k + 1]``) and one of 0
+    (two ordered births in the same year) is ``|U - U'|`` (density ``2 (1 - u)`` on ``[0, 1]``);
+    the quantile and density are those of that continuous mixture, which is smooth in the
+    intervals (an empirical median of whole years jumps between integers). It is an
+    approximation: it ignores that the positions within the years depend on the interval (off by
+    about a month for intervals of a few years)."""
+    x = np.asarray(x, dtype=np.float64)
+    if x.size == 0:
+        return float("nan"), float("nan")
+    if not whole_years:
+        v = float(np.quantile(x, q))
+        h = 1.06 * max(float(x.std()), 1e-12) * x.size ** -0.2
+        return v, float(np.mean(np.exp(-0.5 * ((v - x) / h) ** 2)) / (h * np.sqrt(2 * np.pi)))
+    k, cnt = np.unique(np.rint(x), return_counts=True)
+    w = cnt / cnt.sum()
+
+    def cdf(t):
+        u = t - k                                    # position relative to each integer interval
+        tri = np.where(u <= -1, 0.0, np.where(u <= 0, 0.5 * (1 + u) ** 2,
+                       np.where(u <= 1, 1 - 0.5 * (1 - u) ** 2, 1.0)))
+        zero = np.where(t <= 0, 0.0, np.where(t <= 1, 1 - (1 - t) ** 2, 1.0))
+        return float(np.sum(w * np.where(k == 0, zero, tri)))
+
+    def pdf(t):
+        u = t - k
+        tri = np.clip(1 - np.abs(u), 0.0, None)
+        zero = np.where((t >= 0) & (t <= 1), 2 * (1 - t), 0.0)
+        return float(np.sum(w * np.where(k == 0, zero, tri)))
+
+    lo, hi = float(max(k.min() - 1, 0.0)), float(k.max() + 1)
+    for _ in range(60):                              # bisection on the monotone CDF
+        mid = 0.5 * (lo + hi)
+        lo, hi = (mid, hi) if cdf(mid) < q else (lo, mid)
+    t = 0.5 * (lo + hi)
+    return t, pdf(t)
 
 def sibling_gaps(ped: Pedigree, ids, birth_year, kind: str = "full"
                  ) -> tuple[np.ndarray, np.ndarray]:
