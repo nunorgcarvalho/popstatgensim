@@ -32,3 +32,16 @@ entries:
     kind: births
     value: null
     missing: "Age at last birth or span of childbearing: not found for these cohorts. ONS publishes cohort age-specific fertility from the 1920 cohort only (and age at first birth not before 1940)."
+  - id: births_at_35plus_40plus_1938_1941
+    cohort: "period 1938-1941 (England and Wales); its ages 35-44 are women born about 1894-1906, the older half of the simulation's generation 5 (born 1894 on average)"
+    kind: births (live births by age of mother; a synthetic-cohort share, not a cohort's own)
+    share_births_35plus: [0.169, 0.173]
+    share_births_40plus: [0.046, 0.048]
+    by_year:
+      1938: {asfr_per_1000: [14.8, 94.1, 114.8, 83.3, 46.8, 17.3], tfr: 1.86, share_35plus: 0.173, share_40plus: 0.047}
+      1939: {asfr_per_1000: [16.0, 92.7, 113.4, 81.4, 46.6, 16.7], tfr: 1.83, share_35plus: 0.173, share_40plus: 0.046}
+      1940: {asfr_per_1000: [15.3, 90.7, 108.4, 75.2, 43.0, 16.1], tfr: 1.74, share_35plus: 0.169, share_40plus: 0.046}
+      1941: {asfr_per_1000: [15.2, 93.8, 105.9, 72.3, 43.2, 16.8], tfr: 1.74, share_35plus: 0.173, share_40plus: 0.048}
+    later_years: "1946-1950: 35+ 0.145-0.175, 40+ 0.035-0.041 (the post-war boom shifts births younger)"
+    source: "ONS, Birth summary tables, England and Wales 2019, Table 2 (live births by age of mother and age-specific fertility rates, 1938 to 2019; age groups under 20, 20-24, ..., 35-39, 40 and over, the last per woman aged 40-44). Shares computed here as the 35-39 and 40+ rates over the sum of the six rates."
+    use: "check on the fitted fertility-by-age midpoint of generations 4-5: the share of their women's births at ages 35+ and 40+ (family_by_generation births_35plus, births_40plus). Cohort shares for women born before 1920 are not computable from this table (their births before 1938 are not in it)."

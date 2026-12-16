@@ -345,6 +345,27 @@ def family_reading(pop) -> dict:
     last = np.full(n, -np.inf)
     np.minimum.at(first, mother[has], age[has])
     np.maximum.at(last, mother[has], age[has])
+    father = np.asarray(ped.father)
+    # birth-year span of each full sibship (same mother and father; 2+ offspring)
+    fs_first, fs_last, fs_n, fs_mother = {}, {}, {}, {}
+    hc = np.flatnonzero(has & (father >= 0))
+    if hc.size:
+        key = mother[hc].astype(np.int64) * (n + 1) + father[hc]
+        uk_, inv = np.unique(key, return_inverse=True)
+        yrs = bym[hc]
+        lo = np.full(uk_.size, np.inf)
+        hi = np.full(uk_.size, -np.inf)
+        np.minimum.at(lo, inv, yrs)
+        np.maximum.at(hi, inv, yrs)
+        cnt = np.bincount(inv, minlength=uk_.size)
+        mom = (uk_ // (n + 1)).astype(np.int64)
+        fs_span_by_gen = {}
+        sel = cnt >= 2
+        for gg in np.unique(gen[mom[sel]]):
+            v = (hi - lo)[sel & (gen[mom] == gg)]
+            fs_span_by_gen[int(gg)] = (float(v.mean()), float(v.std()), int(v.size))
+    else:
+        fs_span_by_gen = {}
     out = {}
     for g in range(int(gen.max())):
         w = np.flatnonzero((gen == g) & (sex == 0))
@@ -366,6 +387,16 @@ def family_reading(pop) -> dict:
             # offspring born to mothers with 5+ offspring (share of the next generation)
             "offspring_in_5plus": float(k[k >= 5].sum() / max(k.sum(), 1)),
             "birth_year_mean": float(by[gen == g].mean())}
+        # ages of the generation's women at their births (one value per birth)
+        b = has & (gen == g + 1)
+        ab = age[b][np.isin(mother[b], w)]
+        if ab.size:
+            out[str(g)].update({"age_birth_mean": float(ab.mean()), "age_birth_sd": float(ab.std()),
+                                "births_35plus": float(np.mean(ab >= 35)),
+                                "births_40plus": float(np.mean(ab >= 40))})
+        if g in fs_span_by_gen:
+            m_, s_, k_ = fs_span_by_gen[g]
+            out[str(g)].update({"fs_span_mean": m_, "fs_span_sd": s_, "fs_sibships_2plus": k_})
     return out
 
 
@@ -517,10 +548,14 @@ WAYS = {
 
 
 def _tr(t, v):
+    if t == "identity":
+        return float(v)
     return math.log(v / (1 - v)) if t == "logit" else math.log(v)
 
 
 def _itr(t, x):
+    if t == "identity":
+        return float(x)
     return 1 / (1 + math.exp(-x)) if t == "logit" else math.exp(x)
 
 
@@ -632,7 +667,7 @@ def cohort_changes(C, arm, theta: dict, ways: dict, base_vals: dict, anchors: di
 # -- family-size shape levers (capped re-mating) ---------------------------------------------------
 
 #: transform of each lever input on which a ``shift`` acts (the rest: log)
-LEVER_TRANSFORMS = {"propensity_first.peak": "logit"}
+LEVER_TRANSFORMS = {"propensity_first.peak": "logit", "fertility_by_age.midpoint": "identity"}
 
 
 def apply_lever(base: dict, changes: dict, lever: dict, weights: dict[int, float]) -> dict:
@@ -1391,7 +1426,33 @@ def fit2_model(C, theta: dict, ctx: tuple):
         x = float(theta[p["name"]])
         lever = {"shift": {k: x * float(v) for k, v in p["shift"].items()}}
         changes = apply_lever(base, changes, lever, {int(t): float(w) for t, w in p["weights"].items()})
-    return base, overrides_for(C, base, changes)
+    ov = overrides_for(C, base, changes)
+    if F.get("reanchor"):
+        base = {**base, "founder_birth_year.mean": reanchored_mean(C, theta, base, ov)}
+    return base, ov
+
+
+def reanchored_mean(C, theta, base, ov) -> float:
+    """Founders' mean birth year that keeps generation ``uk.anchor.generation`` at
+    ``uk.anchor.year`` under a lever that moves ages at birth: one run at ``fit2.reanchor``'s
+    scale and seed, shifted by the miss (cached in ``anchors2.json``)."""
+    R_ = C["fit2"]["reanchor"]
+    path = out_path(C, "anchors2.json")
+    cache = json.load(open(path)) if os.path.exists(path) else {}
+    key = json.dumps({k: round(float(v), 6) for k, v in theta.items()}, sort_keys=True)
+    if key not in cache:
+        A = C["uk"]["anchor"]
+        pop = run_uk(C, build_model(C, base, ov), float(R_["scale"]), int(R_["seed"]))
+        gen = np.asarray(pop.individuals.generation)
+        by = np.asarray(pop.individuals.attrs["birth_year"], dtype=float)
+        got = float(by[gen == int(A["generation"])].mean())
+        m0 = float(base["founder_birth_year.mean"])
+        cache[key] = {"mean": m0 + float(A["year"]) - got, "from": m0, "realized_at_from": got}
+        with open(path, "w") as f:
+            json.dump(cache, f, indent=1)
+        say(f"  re-anchored {theta}: generation {A['generation']} at {got:.2f} -> founders' mean "
+            f"{cache[key]['mean']:.2f}")
+    return float(cache[key]["mean"])
 
 
 def fit2_cost(C, stats: dict) -> float:
@@ -1552,6 +1613,44 @@ def recruit_report(C) -> list[str]:
     return L + [""]
 
 
+def stage_export2(C, a):
+    """Write the capped fit as a fitted profile ``profiles/data/mating_fits/<name>.json`` beside
+    the first provisional one (never over it): arm ``A`` is ``export2.arm`` (a point of
+    ``verify2.json``); every verified point is kept under ``by_targets``."""
+    from popstatgensim.profiles.mating_fit.fitted import FITTED_DIR, FITTED_SCHEMA
+
+    V = read(C, "verify2.json")
+    E = C["export2"]
+    if C["name"] == "uk_yearly_provisional":
+        raise ValueError("export2 would overwrite the first provisional fit; give the config another name")
+
+    def arm(b):
+        return {"theta": b["theta"], "values": b["values"], "overrides": b["overrides"],
+                "founders_birth_year": [b["values"]["founder_birth_year.mean"],
+                                        b["values"]["founder_birth_year.sd"]],
+                "cohort_out_of_seed": b["cohort"], "cohort_out_of_seed_seed_means": b["seed_means"],
+                "fresh_seeds": C["verify2"]["seeds"], "cohort_yield": b["cohort"].get("yield"),
+                "cost_out_of_seed": b["cost"], "cost_out_of_seed_v2": b["cost_v2"],
+                "family_by_generation": [e["population"]["family"] for e in b["evaluations"]],
+                "ne_by_generation": [e["population"]["ne"] for e in b["evaluations"]]}
+
+    fit = read(C, "fit2.json")
+    doc = {"schema": FITTED_SCHEMA, "name": C["name"], "status": "provisional",
+           "date": time.strftime("%Y-%m-%d"), "note": E["note"], "default_arm": "A",
+           "parametrization": parametrization(C).to_dict(),
+           "setup": {"uk": C["uk"], "cohort_targets": C[C["fit2"].get("targets", "cohort_targets_corrected_gap")],
+                     "driver": "validation/mating_fit_uk/run.py", "config": C},
+           "anchor": read(C, "anchor.json"), "arms": {"A": arm(V[E["arm"]])},
+           "by_targets": {k: arm(b) for k, b in V.items()},
+           "fit_surface": fit.get("surface"), "fit_minima": fit.get("minima"),
+           "baseline_record": MF.MatingFitRecord.read(src_path(C, "baseline.json")).to_dict()}
+    os.makedirs(FITTED_DIR, exist_ok=True)
+    p = os.path.join(FITTED_DIR, f"{C['name']}.json")
+    with open(p, "w") as f:
+        json.dump(doc, f, indent=1, default=_json_default)
+    say(f"wrote {p}")
+
+
 def fit2_report(C) -> list[str]:
     L = []
     if os.path.exists(out_path(C, "fit2.json")):
@@ -1611,7 +1710,8 @@ def fit2_report(C) -> list[str]:
 STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_anchor, "ways": stage_ways,
           "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "export": stage_export, "costs": stage_costs, "_cost": stage_cost_one,
           "sensitivity": stage_sensitivity, "report2": stage_report2,
-          "fit2": stage_fit2, "verify2": stage_verify2, "recruit": stage_recruit}
+          "fit2": stage_fit2, "verify2": stage_verify2, "recruit": stage_recruit,
+          "export2": stage_export2, "capped": lambda C, a: stage_capped(C, a)}
 
 
 def main():
@@ -1644,6 +1744,14 @@ def main():
     else:
         STAGES[a.stage](C, a)
     say(f"{a.stage} done in {time.time() - t0:.0f} s, peak {peak_gb():.2f} GB")
+
+
+def stage_capped(C, a):
+    """Every stage of the capped re-mating fit (config_capped.yaml), in order."""
+    for s in ("sensitivity", "fit2", "verify2", "recruit", "export2", "report2"):
+        if s == "recruit" and "recruit" not in C:
+            continue
+        STAGES[s](C, a)
 
 
 ORDER = ["baseline", "anchor", "ways", "multimate", "cohort_both", "compare", "costs", "export", "report"]
