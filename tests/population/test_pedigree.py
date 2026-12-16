@@ -487,3 +487,70 @@ def test_kinship_is_twice_the_rho_zero_prediction(family):
         r = family.relate(a, b)
         pred = predicted_cov(r.label.signature, 1.0, 0.0, 0.0, phenotypic=False)
         assert 2 * family.kinship(a, b) == pytest.approx(pred), (a, b)
+
+
+def test_pedigree_lazy_csr_and_children_of_exact(ped):
+    """Offspring and mate CSR indices are built lazily via counting sort; children_of matches."""
+    p = Pedigree(ped.mother, ped.father, ped.generation, sex=ped.sex)
+    assert "_off_csr" not in p.__dict__
+    assert "_mate_csr_arrays" not in p.__dict__
+    assert not hasattr(p, "_couple_order")
+    assert not hasattr(p, "_couple_sorted")
+    # Trigger offspring CSR and compare children_of against direct scan
+    for u, v in p.mate_edges[:50]:
+        u, v = int(u), int(v)
+        expected = np.flatnonzero(((p.mother == u) & (p.father == v))
+                                  | ((p.mother == v) & (p.father == u)))
+        np.testing.assert_array_equal(p.children_of(u, v), expected)
+        np.testing.assert_array_equal(p.children_of(v, u), expected)
+    assert p.children_of(0, 0).size == 0
+
+
+def test_mating_distance_matches_scipy_shortest_path():
+    """Local bidirectional BFS matches scipy shortest_path on cycles, long chains, and components."""
+    from scipy.sparse.csgraph import shortest_path
+
+    # Chain of length 10 + a 6-cycle + isolated individuals + random edges
+    n = 30
+    gen = np.zeros(n, dtype=np.int32)
+    mo = np.full(n, -1, dtype=np.int64)
+    fa = np.full(n, -1, dtype=np.int64)
+    edges = [(i, i + 1) for i in range(10)]
+    edges += [(12 + i, 12 + (i + 1) % 6) for i in range(6)]
+    edges += [(20, 21), (20, 22), (22, 23)]
+    p = Pedigree(mo, fa, gen, mates=edges)
+    ref = shortest_path(p._mate_adjacency(), directed=False, unweighted=True)
+    ii, jj = np.meshgrid(np.arange(n), np.arange(n), indexing="ij")
+    got = p.mating_distance(ii, jj)
+    np.testing.assert_array_equal(got, ref)
+
+
+def test_inbreeding_ml_matches_dense_oracle_edge_cases():
+    """Meuwissen-Luo inbreeding matches tabular oracle with parent-offspring mating, partial
+    parents, unordered indices, MZ twins, sparse generation labels, and base_generation."""
+    # Unordered individuals with parent-offspring mating, single-parent, and MZ twins
+    # gens: 0=[0,1,2], 5=[3(0,1), 4(0,1) MZ with 3, 5(0,-1)], 12=[6(3,0), 7(4,5)], 5000=[8(6,7)]
+    mo = np.array([-1, -1, -1, 0, 0, 0, 3, 4, 6], dtype=np.int64)
+    fa = np.array([-1, -1, -1, 1, 1, -1, 0, 5, 7], dtype=np.int64)
+    gen = np.array([0, 0, 0, 5, 5, 5, 12, 12, 5000], dtype=np.int32)
+    co = np.array([-1, -1, -1, 4, 3, -1, -1, -1, -1], dtype=np.int64)
+    mz = np.array([-1, -1, -1, 1, 1, -1, -1, -1, -1], dtype=np.int8)
+    # Permute indices to verify topological ordering independence
+    perm = np.array([8, 2, 6, 0, 4, 7, 1, 5, 3], dtype=np.int64)
+    inv = np.empty_like(perm)
+    inv[perm] = np.arange(perm.size)
+    pmo = np.where(mo[perm] >= 0, inv[np.maximum(mo[perm], 0)], -1)
+    pfa = np.where(fa[perm] >= 0, inv[np.maximum(fa[perm], 0)], -1)
+    pco = np.where(co[perm] >= 0, inv[np.maximum(co[perm], 0)], -1)
+    p = Pedigree(pmo, pfa, gen[perm], co_twin=pco, twin_mz=mz[perm])
+    all_idx = np.arange(p.n, dtype=np.int64)
+    for base in (None, 0, 5, 12):
+        got = p.inbreeding(all_idx, base_generation=base)
+        # Compare directly against Pedigree.kinship(mother, father)
+        expected = np.zeros(p.n, dtype=np.float64)
+        ok = (p._kmother >= 0) & (p._kfather >= 0)
+        if base is not None:
+            ok &= p.generation > base
+        if ok.any():
+            expected[ok] = p.kinship(p._kmother[ok], p._kfather[ok], base_generation=base)
+        np.testing.assert_allclose(got, expected, atol=1e-14, rtol=1e-14)

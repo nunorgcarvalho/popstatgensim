@@ -88,6 +88,7 @@ import math
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 import numpy as np
@@ -148,14 +149,17 @@ def _as_index(x: Any, name: str) -> np.ndarray:
     return arr
 
 
+def _pk():
+    from . import _pedigree_kernels
+
+    return _pedigree_kernels
+
+
 def _csr(src: np.ndarray, dst: np.ndarray, n: int) -> tuple[np.ndarray, np.ndarray]:
     """CSR adjacency (indptr, indices) of edges ``src -> dst``; neighbors sorted per row."""
-    order = np.lexsort((dst, src))
-    indices = np.ascontiguousarray(dst[order])
-    counts = np.bincount(src, minlength=n)
-    indptr = np.zeros(n + 1, dtype=np.int64)
-    np.cumsum(counts, out=indptr[1:])
-    return indptr, indices
+    src = np.ascontiguousarray(src, dtype=np.int64)
+    dst = np.ascontiguousarray(dst, dtype=np.int64)
+    return _pk().csr_counting_sort(src, dst, int(n))
 
 
 def _expand_csr(indptr: np.ndarray, indices: np.ndarray,
@@ -464,7 +468,8 @@ class Pedigree:
     """
 
     def __init__(self, mother, father, generation, sex=None, union=None, *,
-                 mates=None, mate_round=None, labels=None, co_twin=None, twin_mz=None) -> None:
+                 mates=None, mate_round=None, labels=None, co_twin=None, twin_mz=None,
+                 _mates_cover_parents: bool = False) -> None:
         mother = _as_index(mother, "mother")
         father = _as_index(father, "father")
         generation = np.ascontiguousarray(np.asarray(generation, dtype=np.int32).ravel())
@@ -513,20 +518,7 @@ class Pedigree:
                     if np.any(same & (par[1:] != par[:-1])):
                         raise ValueError("individuals sharing a union must share both parents.")
         self.union = union
-
-        # offspring index (CSR): parent -> children, children sorted
-        src = np.concatenate([mother[mother >= 0], father[father >= 0]])
-        dst = np.concatenate([np.flatnonzero(mother >= 0), np.flatnonzero(father >= 0)])
-        self._off_indptr, self._off_indices = _csr(src, dst.astype(np.int64), n)
-
-        # couple key per individual (unordered pair of parents), -1 when a parent is unknown
-        lo = np.minimum(mother, father)
-        hi = np.maximum(mother, father)
-        self._couple = np.where(both, lo * n + hi, -1).astype(np.int64)
-        self._couple_order = np.argsort(self._couple, kind="stable")
-        self._couple_sorted = self._couple[self._couple_order]
-
-        self._build_mates(mates, mate_round, lo[both], hi[both])
+        self._validate_mates(mates, mate_round, both, _mates_cover_parents)
 
         if labels is not None:
             labels = tuple(str(x) for x in labels)
@@ -594,58 +586,124 @@ class Pedigree:
             return np.zeros(i.shape, dtype=bool)
         return (self.co_twin[i] == j) & (self.twin_mz[i] == 1)
 
-    def _build_mates(self, mates, mate_round, couple_lo, couple_hi) -> None:
+    def _validate_mates(self, mates, mate_round, both: np.ndarray,
+                        mates_cover_parents: bool) -> None:
         n = self.n
         if mates is None:
             if mate_round is not None:
                 raise ValueError("mate_round requires mates.")
-            a, b = couple_lo, couple_hi
-            rnd = np.zeros(a.size, dtype=np.int32)
+            self._raw_mates = None
+            return
+        m = np.asarray(mates, dtype=np.int64).reshape(-1, 2)
+        if np.any((m < 0) | (m >= n)):
+            raise ValueError(f"mates must hold global indices in [0, {n}).")
+        if np.any(m[:, 0] == m[:, 1]):
+            raise ValueError("an individual cannot mate with itself.")
+        a = np.minimum(m[:, 0], m[:, 1])
+        b = np.maximum(m[:, 0], m[:, 1])
+        if mate_round is None:
+            rnd = None
         else:
-            m = np.asarray(mates, dtype=np.int64).reshape(-1, 2)
-            if np.any((m < 0) | (m >= n)):
-                raise ValueError(f"mates must hold global indices in [0, {n}).")
-            if np.any(m[:, 0] == m[:, 1]):
-                raise ValueError("an individual cannot mate with itself.")
-            a, b = np.minimum(m[:, 0], m[:, 1]), np.maximum(m[:, 0], m[:, 1])
-            if mate_round is None:
-                rnd = np.zeros(a.size, dtype=np.int32)
-            else:
-                rnd = np.asarray(mate_round, dtype=np.int32).ravel()
-                if rnd.size != a.size:
-                    raise ValueError("mate_round must have one entry per row of mates.")
-                if np.any(rnd < 0):
-                    raise ValueError("mate_round must be non-negative.")
-            have = np.isin(couple_lo * n + couple_hi, a * n + b)
-            if not have.all():
-                if mate_round is not None:
+            rnd = np.ascontiguousarray(np.asarray(mate_round, dtype=np.int32).ravel())
+            if rnd.size != a.size:
+                raise ValueError("mate_round must have one entry per row of mates.")
+            if np.any(rnd < 0):
+                raise ValueError("mate_round must be non-negative.")
+            if not mates_cover_parents and both.any():
+                clo = np.minimum(self.mother[both], self.father[both])
+                chi = np.maximum(self.mother[both], self.father[both])
+                if not np.isin(clo * n + chi, a * n + b).all():
                     raise ValueError(
                         "mates must contain every parent couple when mate_round is given "
                         "(the round of a missing couple would be unknown)."
                     )
-                a = np.concatenate([a, couple_lo[~have]])
-                b = np.concatenate([b, couple_hi[~have]])
-                rnd = np.concatenate([rnd, np.zeros((~have).sum(), dtype=np.int32)])
+        self._raw_mates = (a, b, rnd)
+
+    @cached_property
+    def _off_csr(self) -> tuple[np.ndarray, np.ndarray]:
+        mo, fa = self.mother, self.father
+        m_ok, f_ok = mo >= 0, fa >= 0
+        src = np.concatenate([mo[m_ok], fa[f_ok]])
+        dst = np.concatenate([np.flatnonzero(m_ok), np.flatnonzero(f_ok)])
+        return _csr(src, dst.astype(np.int64), self.n)
+
+    @property
+    def _off_indptr(self) -> np.ndarray:
+        return self._off_csr[0]
+
+    @property
+    def _off_indices(self) -> np.ndarray:
+        return self._off_csr[1]
+
+    @cached_property
+    def _couple(self) -> np.ndarray:
+        mo, fa = self.mother, self.father
+        both = (mo >= 0) & (fa >= 0)
+        lo = np.minimum(mo, fa)
+        hi = np.maximum(mo, fa)
+        return np.where(both, lo * self.n + hi, -1).astype(np.int64)
+
+    @cached_property
+    def _mate_table(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+        n = self.n
+        raw = self._raw_mates
+        both = (self.mother >= 0) & (self.father >= 0)
+        couple_lo = np.minimum(self.mother[both], self.father[both])
+        couple_hi = np.maximum(self.mother[both], self.father[both])
+        if raw is None:
+            a, b = couple_lo, couple_hi
+            rnd = np.zeros(a.size, dtype=np.int32)
+        else:
+            a, b, rnd = raw
+            if rnd is None:
+                rnd = np.zeros(a.size, dtype=np.int32)
+                if couple_lo.size:
+                    have = np.isin(couple_lo * n + couple_hi, a * n + b)
+                    if not have.all():
+                        a = np.concatenate([a, couple_lo[~have]])
+                        b = np.concatenate([b, couple_hi[~have]])
+                        rnd = np.concatenate([rnd, np.zeros((~have).sum(), dtype=np.int32)])
         key = a * n + b
         order = np.lexsort((rnd, key))
         key, rnd = key[order], rnd[order]
         first = np.ones(key.size, dtype=bool)
         first[1:] = key[1:] != key[:-1]
-        key, rnd = key[first], rnd[first]
-        self.mate_edges = np.ascontiguousarray(np.column_stack([key // n, key % n]))
-        self.mate_round = np.ascontiguousarray(rnd)
-        self._mate_key = key  # sorted, unique
+        key = np.ascontiguousarray(key[first])
+        rnd = np.ascontiguousarray(rnd[first])
+        edges = np.ascontiguousarray(np.column_stack([key // n, key % n]))
+        self._raw_mates = None
+        return edges, rnd, key
+
+    @property
+    def mate_edges(self) -> np.ndarray:
+        return self._mate_table[0]
+
+    @property
+    def mate_round(self) -> np.ndarray:
+        return self._mate_table[1]
+
+    @property
+    def _mate_key(self) -> np.ndarray:
+        return self._mate_table[2]
+
+    @cached_property
+    def _mate_csr_arrays(self) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
         e = self.mate_edges
-        ids = np.arange(e.shape[0], dtype=np.int64)
-        src = np.concatenate([e[:, 0], e[:, 1]])
-        dst = np.concatenate([e[:, 1], e[:, 0]])
-        eid = np.concatenate([ids, ids])
-        order = np.lexsort((dst, src))
-        self._mate_nbr = np.ascontiguousarray(dst[order])
-        self._mate_eid = np.ascontiguousarray(eid[order])
-        counts = np.bincount(src, minlength=n)
-        self._mate_indptr = np.zeros(n + 1, dtype=np.int64)
-        np.cumsum(counts, out=self._mate_indptr[1:])
+        u = np.ascontiguousarray(e[:, 0], dtype=np.int64)
+        v = np.ascontiguousarray(e[:, 1], dtype=np.int64)
+        return _pk().csr_counting_sort_mates(u, v, self.n)
+
+    @property
+    def _mate_indptr(self) -> np.ndarray:
+        return self._mate_csr_arrays[0]
+
+    @property
+    def _mate_nbr(self) -> np.ndarray:
+        return self._mate_csr_arrays[1]
+
+    @property
+    def _mate_eid(self) -> np.ndarray:
+        return self._mate_csr_arrays[2]
 
     @classmethod
     def from_individuals(cls, individuals: Any, unions: Any = None) -> "Pedigree":
@@ -660,6 +718,7 @@ class Pedigree:
         father = np.asarray(individuals.father)
         union = getattr(individuals, "union", None)
         mates = mate_round = None
+        mates_cover_parents = False
         if unions is not None:
             um = np.asarray(unions.mother, dtype=np.int64)
             uf = np.asarray(unions.father, dtype=np.int64)
@@ -671,13 +730,16 @@ class Pedigree:
                 has = u >= 0
                 if np.any(um[u[has]] != mother[has]) or np.any(uf[u[has]] != father[has]):
                     raise ValueError("individuals' union rows disagree with their parents.")
+                both = (mother >= 0) & (father >= 0)
+                mates_cover_parents = bool(np.all(has[both]))
         co_twin = twin_mz = None
         attrs = getattr(individuals, "attrs", None)
         if attrs is not None and "co_twin" in attrs:
             co_twin, twin_mz = attrs["co_twin"], attrs["twin_mz"]
         return cls(mother, father, individuals.generation,
                    sex=getattr(individuals, "sex", None), union=union,
-                   mates=mates, mate_round=mate_round, co_twin=co_twin, twin_mz=twin_mz)
+                   mates=mates, mate_round=mate_round, co_twin=co_twin, twin_mz=twin_mz,
+                   _mates_cover_parents=mates_cover_parents)
 
     @classmethod
     def from_spec(cls, spec: Mapping) -> "Pedigree":
@@ -837,10 +899,14 @@ class Pedigree:
 
     def children_of(self, a: int, b: int) -> np.ndarray:
         """Children of the couple ``(a, b)`` in either order, sorted."""
-        key = min(a, b) * self.n + max(a, b)
-        lo = np.searchsorted(self._couple_sorted, key, "left")
-        hi = np.searchsorted(self._couple_sorted, key, "right")
-        return np.sort(self._couple_order[lo:hi])
+        a, b = int(a), int(b)
+        if a == b or a < 0 or b < 0 or a >= self.n or b >= self.n:
+            return np.zeros(0, dtype=np.int64)
+        oa = self.offspring(a)
+        ob = self.offspring(b)
+        if oa.size == 0 or ob.size == 0:
+            return np.zeros(0, dtype=np.int64)
+        return np.intersect1d(oa, ob, assume_unique=True)
 
     def couple_key(self, individuals=None) -> np.ndarray:
         """Key of each individual's parent couple (-1 if a parent is unknown); equal keys
@@ -1244,11 +1310,9 @@ class Pedigree:
         if not hasattr(self, "_mate_csr"):
             import scipy.sparse as sp
 
-            e = self.mate_edges
-            data = np.ones(2 * e.shape[0], dtype=np.int8)
-            rows = np.concatenate([e[:, 0], e[:, 1]])
-            cols = np.concatenate([e[:, 1], e[:, 0]])
-            self._mate_csr = sp.csr_matrix((data, (rows, cols)), shape=(self.n, self.n))
+            indptr, nbr = self._mate_indptr, self._mate_nbr
+            data = np.ones(nbr.size, dtype=np.int8)
+            self._mate_csr = sp.csr_matrix((data, nbr, indptr), shape=(self.n, self.n))
         return self._mate_csr
 
     def mating_tree(self) -> np.ndarray:
@@ -1274,22 +1338,11 @@ class Pedigree:
         """
         a, b = np.broadcast_arrays(np.asarray(a, dtype=np.int64), np.asarray(b, dtype=np.int64))
         shape = a.shape
-        a, b = a.ravel(), b.ravel()
-        out = np.full(a.size, np.inf)
-        out[a == b] = 0.0
-        comp = self.mating_tree()
-        todo = np.flatnonzero((a != b) & (comp[a] == comp[b]))
-        if todo.size:
-            from scipy.sparse.csgraph import shortest_path
-
-            G = self._mate_adjacency()
-            src, inv = np.unique(a[todo], return_inverse=True)
-            step = max(1, int(2e7 // max(self.n, 1)))
-            for lo in range(0, src.size, step):
-                d = shortest_path(G, directed=False, unweighted=True, indices=src[lo:lo + step])
-                d = d.reshape(-1, self.n)
-                sel = (inv >= lo) & (inv < lo + step)
-                out[todo[sel]] = d[inv[sel] - lo, b[todo[sel]]]
+        a = np.ascontiguousarray(a.ravel(), dtype=np.int64)
+        b = np.ascontiguousarray(b.ravel(), dtype=np.int64)
+        out = np.empty(a.size, dtype=np.float64)
+        if a.size:
+            _pk().mating_distance_bfs(self._mate_indptr, self._mate_nbr, a, b, out)
         return out.reshape(shape)
 
     def mating_chain(self, a: int, b: int) -> tuple[int, ...] | None:
@@ -1601,17 +1654,47 @@ class Pedigree:
             self._memo_F[base] = np.where(self._inbreedable(base), np.nan, 0.0)
         return self._memo_F[base]
 
+    @cached_property
+    def _gen_buckets(self) -> tuple[np.ndarray, int]:
+        if self.n == 0:
+            return np.zeros(0, dtype=np.int64), 0
+        gmin = int(self.generation.min())
+        gmax = int(self.generation.max())
+        if gmax - gmin <= 4096:
+            return np.ascontiguousarray(self.generation.astype(np.int64) - gmin), gmax - gmin + 1
+        ug, inv = np.unique(self.generation, return_inverse=True)
+        return np.ascontiguousarray(inv.reshape(-1), dtype=np.int64), int(ug.size)
+
+    def _ensure_inbreeding_targets(self, starts: np.ndarray, base: int) -> np.ndarray:
+        """Compute ``F`` (relative to ``base``) for ``starts`` and all their ancestors via
+        compiled generation-bucketed Meuwissen-Luo decomposition."""
+        F = self._inbreeding_memo(base)
+        if starts.size == 0 or self.n == 0:
+            return F
+        gb, nb = self._gen_buckets
+        pk = _pk()
+        ordered = pk.collect_inbreeding_need(
+            np.ascontiguousarray(starts, dtype=np.int64),
+            self._kmother, self._kfather, self.generation, gb, nb, int(base), F,
+        )
+        if ordered.size:
+            pk.compute_inbreeding_ml(
+                ordered, self._kmother, self._kfather, self.generation, gb, nb, int(base), F,
+            )
+        return F
+
     def _ensure_inbreeding(self, members, base: int) -> np.ndarray:
         """Compute ``F`` (relative to ``base``) of every strict ancestor of ``members``, oldest
         generation first, so that each kinship of parents finds the ``F`` it needs."""
-        F = self._inbreeding_memo(base)
-        par = self._strict_ancestors(members, base)
-        need = par[np.isnan(F[par])]
-        gens = self.generation[need]
-        for g in np.unique(gens):
-            grp = need[gens == g]
-            F[grp] = self._kinship_pairs(self._kmother[grp], self._kfather[grp], base)
-        return F
+        m = np.asarray(members, dtype=np.int64).ravel()
+        if m.size == 0:
+            return self._inbreeding_memo(base)
+        live = m[self.generation[m] > base]
+        if live.size == 0:
+            return self._inbreeding_memo(base)
+        par = np.concatenate([self._kmother[live], self._kfather[live]])
+        par = par[par >= 0]
+        return self._ensure_inbreeding_targets(par, base)
 
     def _ind_resid(self, base: int):
         """``r(x) = D_x / 2``, with ``D_x`` the Mendelian-sampling variance: ``1/2`` for a founder,
@@ -2165,15 +2248,11 @@ class Pedigree:
         """Inbreeding coefficient ``F_i = phi(mother_i, father_i)`` (0 when a parent is unknown
         or the individual is at or before ``base_generation``)."""
         ind = _as_index(individuals, "individuals")
-        out = np.zeros(ind.size, dtype=np.float64)
-        mo, fa = self._kmother, self._kfather
-        ok = (mo[ind] >= 0) & (fa[ind] >= 0)
-        if base_generation is not None:
-            base_generation = self._base(base_generation)
-            ok &= self.generation[ind] > base_generation
-        if ok.any():
-            out[ok] = self.kinship(mo[ind[ok]], fa[ind[ok]], base_generation)
-        return out
+        if ind.size == 0:
+            return np.zeros(0, dtype=np.float64)
+        base = self._base(base_generation)
+        F = self._ensure_inbreeding_targets(ind, base)
+        return F[ind].copy()
 
     def kinship_matrix(self, individuals, base_generation: int | None = None):
         """Sparse pedigree kinship matrix among ``individuals``.
