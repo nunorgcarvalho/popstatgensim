@@ -663,8 +663,46 @@ def stage_cohort_both(C, a):
 
 def fitted_arm(C, arm):
     """``(values, overrides)`` of a fitted arm (``cohort_<arm>.json``)."""
+    from popstatgensim.profiles.mating_fit.fitted import overrides_from_json
+
     d = read(C, f"cohort_{arm}.json")
-    return d["best"]["values"], d["best"]["overrides"]
+    return d["best"]["values"], overrides_from_json(d["best"]["overrides"])
+
+
+def stage_export(C, a):
+    """Write the fitted profile (both arms, provisional) into the package's
+    ``profiles/data/mating_fits/<name>.json`` (`mating_fit.fitted_model` loads it)."""
+    from popstatgensim.profiles.mating_fit.fitted import FITTED_DIR, FITTED_SCHEMA
+
+    arms = {}
+    for arm in ("A", "B"):
+        if not os.path.exists(out_path(C, f"cohort_{arm}.json")):
+            continue
+        d = read(C, f"cohort_{arm}.json")
+        b = d["best"]
+        arms[arm] = {"theta": b["theta"], "values": b["values"], "overrides": b["overrides"],
+                     "founders_birth_year": [b["values"]["founder_birth_year.mean"],
+                                             b["values"]["founder_birth_year.sd"]],
+                     "cohort_out_of_seed": b["out_of_seed"], "fresh_seeds": b["fresh_seeds"],
+                     "cohort_yield": b["out_of_seed"].get("yield"),
+                     "surface": d.get("surface")}
+    doc = {"schema": FITTED_SCHEMA, "name": C["name"], "status": "provisional",
+           "date": time.strftime("%Y-%m-%d"),
+           "note": ("PROVISIONAL first UK fit of the yearly model (task 032502): rerun after the "
+                    "dispersal refit with validation/mating_fit_uk/run.py all. Arms A and B differ in "
+                    "the founders' birth-year spread, an open user decision; neither is the default "
+                    "by decision, default_arm only names the one a bare call loads."),
+           "default_arm": "A",
+           "parametrization": parametrization(C).to_dict(),
+           "setup": {"uk": C["uk"], "cohort_targets": C["cohort_targets"],
+                     "driver": "validation/mating_fit_uk/run.py", "config": C},
+           "anchor": read(C, "anchor.json"), "arms": arms,
+           "baseline_record": MF.MatingFitRecord.read(out_path(C, "baseline.json")).to_dict()}
+    os.makedirs(FITTED_DIR, exist_ok=True)
+    p = os.path.join(FITTED_DIR, f"{C['name']}.json")
+    with open(p, "w") as f:
+        json.dump(doc, f, indent=1, default=_json_default)
+    say(f"wrote {p}")
 
 
 def stage_compare(C, a):
@@ -864,7 +902,7 @@ def stage_report(C, a):
 
 
 STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_anchor, "ways": stage_ways,
-          "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "costs": stage_costs, "_cost": stage_cost_one}
+          "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "export": stage_export, "costs": stage_costs, "_cost": stage_cost_one}
 
 
 def main():
@@ -884,7 +922,7 @@ def main():
     say(f"{a.stage} done in {time.time() - t0:.0f} s, peak {peak_gb():.2f} GB")
 
 
-ORDER = ["baseline", "anchor", "ways", "multimate", "cohort_both", "compare", "costs"]
+ORDER = ["baseline", "anchor", "ways", "multimate", "cohort_both", "compare", "costs", "export", "report"]
 
 if __name__ == "__main__":
     main()
