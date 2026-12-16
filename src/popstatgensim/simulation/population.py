@@ -199,6 +199,52 @@ def _move_families(S, res, ctx, rng):
     return dataclasses.replace(res, deme=deme), home
 
 
+def _mating_reads_traits(mating, non_trait_sources: frozenset[str]) -> bool:
+    """Whether ``mating`` reads any trait value from ``TraitValues``."""
+    if type(mating) is not Mating:
+        fn = getattr(mating, "reads_traits", None)
+        return True if fn is None else bool(fn(non_trait_sources))
+    a = mating.assortment
+    if a is not None:
+        for src in (a.female_source, a.male_source):
+            if src is not None:
+                for key in src:
+                    if key not in non_trait_sources:
+                        return True
+    fert = mating.offspring.fertility
+    if fert is not None:
+        src_key, _ = fert
+        if src_key not in non_trait_sources:
+            return True
+    return False
+
+
+def _arch_has_transmission(spec: Architecture) -> bool:
+    """Whether any component reads parents' stored trait values across generations."""
+    return any("parental_value" in c.tags().reads for t in spec.traits for c in t.components)
+
+
+def _arch_freeze_keys(spec: Architecture) -> list[tuple[str, str]]:
+    """``(label, key)`` pairs of parameters frozen on the first valid generation evaluated."""
+    from ..traits.components.base import LIABILITY
+    from ..traits.components.environmental import Group
+    from ..traits.components.relational import Covariate, Interaction
+
+    out: list[tuple[str, str]] = []
+    for t in spec.traits:
+        for c in t.components:
+            label = f"{t.name}.{c.name}"
+            if isinstance(c, Group) and c.corr_with is not None:
+                out.append((label, "loading"))
+            elif isinstance(c, Covariate) and c.standardize:
+                out.append((label, "standardization"))
+            elif isinstance(c, Interaction):
+                out.append((label, "standardization"))
+        if t.link is not None:
+            out.append((f"{t.name}.{LIABILITY}", "threshold"))
+    return out
+
+
 def _show_names(names, limit: int = 12) -> str:
     names = list(names)
     shown = ", ".join(map(str, names[:limit]))
@@ -440,6 +486,9 @@ class Population:
         self.individuals.append(sex=fsex, mother=-1, father=-1, union=-1,
                                 deme=f.deme, attrs=self._founder_attrs(f))
         self.values = TraitValues(self.individuals)
+        self._pending_trait_gens: set[int] = set()
+        self._evaluating_traits = False
+        self.values._resolver = self
         self._ped = None
         self.birth_years = None
         if birth_years is not None:
@@ -455,6 +504,7 @@ class Population:
         if coords is None and self.structure is not None:
             coords = self.structure.coords
         self.architecture = traits.realize(genome, f, self.streams, coords=coords)
+        self.architecture._on_state = lambda: self._ensure_traits_for(None)
         t_realize = time.perf_counter() - t1
         self.log: list[dict] = []
         self._initial = {
@@ -470,7 +520,7 @@ class Population:
         self.schedule: list[dict] = []
         self.added_traits: list[dict] = []
         t2 = time.perf_counter()
-        self._evaluate(0)
+        self._eval_or_defer(0, eager=self._needs_eager_traits())
         self.log.append({
             "generation": 0, "n": f.n,
             "founders": self._founder_log(f),
@@ -884,7 +934,7 @@ class Population:
                 share_twin_years(self.individuals, new)
         t = self._stage("tables", g, t, timing)
         # (4) traits
-        self._evaluate(g)
+        self._eval_or_defer(g, eager=self._needs_eager_traits(recorders))
         t = self._stage("traits", g, t, timing)
         entry = {
             "generation": g, "n": int(new.stop - new.start),
@@ -930,14 +980,87 @@ class Population:
             if n:
                 ind.add_attr(name, 0.5 * (col[res.mother] + col[res.father]), generation=g)
 
-    def _evaluate(self, g: int, traits=None) -> None:
+    def _can_defer_store(self) -> bool:
+        """Whether the genome store retains genotypes so deferred generations can be evaluated later."""
+        return self.storage != "dense" or self.genome.keep_last is None
+
+    def _has_unfrozen_params(self) -> bool:
+        frozen = self.architecture.frozen
+        return any(key not in frozen.get(lab, {})
+                   for lab, key in _arch_freeze_keys(self.architecture.spec))
+
+    def _needs_eager_traits(self, recorders: dict | None = None) -> bool:
+        """Whether traits must be evaluated on every generation as it is created."""
+        if not self.architecture.spec.traits:
+            return False
+        if not self._can_defer_store():
+            return True
+        if recorders:
+            return True
+        non_trait = frozenset({"age"}) if self.birth_years is not None else frozenset()
+        if _mating_reads_traits(self.mating, non_trait):
+            return True
+        if _arch_has_transmission(self.architecture.spec):
+            return True
+        return False
+
+    def _eval_or_defer(self, g: int, *, eager: bool) -> None:
+        """Evaluate generation ``g``'s traits now when required, else defer until read."""
+        if not self.architecture.spec.traits:
+            return
+        if eager:
+            self._evaluate(g, track_sites=True)
+        elif self._has_unfrozen_params():
+            # Freeze parameters in the first valid generation without enabling track_sites or
+            # triggering compose='auto' eager mode on subsequent neutral run-in generations.
+            was_hot = getattr(self.genome, "_hot", False)
+            self._evaluate(g, track_sites=False)
+            if hasattr(self.genome, "_hot"):
+                self.genome._hot = was_hot
+        else:
+            self._pending_trait_gens.add(g)
+
+    def _declared_trait_schema(self) -> dict[str, list[str | None]]:
+        from ..traits.components.base import LIABILITY
+
+        out: dict[str, list[str | None]] = {}
+        for t in self.architecture.spec.traits:
+            comps: list[str | None] = [c.name for c in t.components]
+            if t.link is not None:
+                comps.append(LIABILITY)
+            comps.append(None)
+            out[t.name] = comps
+        return out
+
+    def _ensure_traits_for(self, gens: list[int] | None) -> None:
+        """Materialize pending trait evaluations for ``gens`` (None = all pending generations)."""
+        if not self._pending_trait_gens or self._evaluating_traits:
+            return
+        todo = (sorted(self._pending_trait_gens) if gens is None
+                else sorted(self._pending_trait_gens.intersection(gens)))
+        if not todo:
+            return
+        self._evaluating_traits = True
+        was_hot = getattr(self.genome, "_hot", False)
+        try:
+            for g in todo:
+                self._pending_trait_gens.discard(g)
+                self._evaluate(g, track_sites=False)
+                if g < len(self.log) and isinstance(self.log[g], dict):
+                    self.log[g]["traits"] = self.architecture.diagnostics.get(g, {})
+        finally:
+            if hasattr(self.genome, "_hot"):
+                self.genome._hot = was_hot
+            self._evaluating_traits = False
+
+    def _evaluate(self, g: int, traits=None, *, track_sites: bool = True) -> None:
         from ..traits.engine import TraitContext
 
         if not self.architecture.spec.traits:
             return
         ctx = TraitContext(self.genome, self.individuals, self.values, self.streams, self.p0, g,
                            coords=self._coords[g])
-        self.architecture.evaluate(ctx, self.values, traits=traits)
+        self.architecture.evaluate(ctx, self.values, traits=traits, track_sites=track_sites)
 
     # -- traits after the fact ------------------------------------------------------------------
 
@@ -982,6 +1105,8 @@ class Population:
                                     streams=self.streams, prior_keys=self._prior_draw_keys(),
                                     draw_key=None if draw_key is None else int(draw_key))
         parental = any(isinstance(c, GeneticComponent) and c.needs_parents for c in trait.components)
+        eager = self._needs_eager_traits()
+        can_defer = not eager
         done, skipped = [], []
         for g in range(self.n_generations):
             rows = self.individuals.generation_slice(g)
@@ -990,7 +1115,14 @@ class Population:
                 par = np.unique(self.individuals.parents_of(rows).ravel())
                 ok = self.genome.has_genotypes(par[par >= 0])
             if ok:
-                self._evaluate(g, traits=[name])
+                if g in self._pending_trait_gens:
+                    if not can_defer or self._has_unfrozen_params():
+                        self._pending_trait_gens.discard(g)
+                        self._evaluate(g, track_sites=eager)
+                        if g < len(self.log) and isinstance(self.log[g], dict):
+                            self.log[g]["traits"] = self.architecture.diagnostics.get(g, {})
+                else:
+                    self._evaluate(g, traits=[name], track_sites=eager)
                 done.append(g)
             else:
                 skipped.append(g)
@@ -1275,6 +1407,10 @@ class Population:
         pop.mutation_rate = _mutation_rate(parts["mutation_rate"], pop.map.n_sites)
         pop._stage_hook = None
         pop._ped = None
+        pop._pending_trait_gens = set()
+        pop._evaluating_traits = False
+        pop.values._resolver = pop
+        pop.architecture._on_state = lambda: pop._ensure_traits_for(None)
         pop._deme_names = private["deme_names"]
         pop._numbering = private["numbering"]
         pop._coords = private["coords"]
