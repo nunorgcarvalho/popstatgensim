@@ -126,7 +126,7 @@ Read from the complete spec at 1,000 per generation, default slots.
 Britain-like families: the 1970 birth cohort's partner and family-size numbers, partners matched by age
 
 - status: released; digest: `2cdf100aa49a1915`
-- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `generations`, `offspring`, `partners`; free: `births`, `coalescent`, `density`, `dispersal`, `family_moves`, `founders`, `grid`, `interference_nu`, `later_move`, `min_size`, `mpf_scale`, `size_curve`, `twins`
+- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `generations`, `offspring`, `partners`; free: `births`, `coalescent`, `density`, `dispersal`, `dispersal_history`, `family_moves`, `founders`, `grid`, `interference_nu`, `later_move`, `min_size`, `mpf_scale`, `size_curve`, `twins`
 - slots: `genome`, `traits`, `storage`, `storage_options`, `keep_genotypes`
 - provides: `birth_years`, `sex`, `twins`, `pedigree_depth`
 - size: fitted at 400,000
@@ -164,7 +164,7 @@ Read from the complete spec at 400,000 per generation, default slots.
 Britain-like families of people born about 1900-1945 (the parents of UK Biobank's participants): ONS family sizes of the mothers' cohorts, multi-partner fertility fitted to UK Biobank's second-degree pairs
 
 - status: released; digest: `7013853282488ac1`
-- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `generations`, `mpf_scale`, `offspring`, `partners`; free: `births`, `coalescent`, `density`, `dispersal`, `family_moves`, `founders`, `grid`, `interference_nu`, `later_move`, `min_size`, `size_curve`, `twins`
+- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `generations`, `mpf_scale`, `offspring`, `partners`; free: `births`, `coalescent`, `density`, `dispersal`, `dispersal_history`, `family_moves`, `founders`, `grid`, `interference_nu`, `later_move`, `min_size`, `size_curve`, `twins`
 - slots: `genome`, `traits`, `storage`, `storage_options`, `keep_genotypes`
 - provides: `birth_years`, `sex`, `twins`, `pedigree_depth`
 - size: fitted at 400,000
@@ -202,7 +202,7 @@ Read from the complete spec at 400,000 per generation, default slots.
 Britain-like families born about 1900-1970 on a map of Great Britain (1975 population density): twins, adults settling near their birthplace, families moving between births and a later move
 
 - status: released; digest: `7457138cb5dc1669`
-- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `births`, `density`, `dispersal`, `family_moves`, `generations`, `later_move`, `min_size`, `mpf_scale`, `offspring`, `partners`, `twins`; free: `coalescent`, `founders`, `grid`, `interference_nu`, `size_curve`
+- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `births`, `density`, `dispersal`, `family_moves`, `generations`, `later_move`, `min_size`, `mpf_scale`, `offspring`, `partners`, `twins`; free: `coalescent`, `dispersal_history`, `founders`, `grid`, `interference_nu`, `size_curve`
 - slots: `genome`, `traits`, `storage`, `storage_options`, `keep_genotypes`
 - provides: `birth_years`, `sex`, `twins`, `positions`, `pedigree_depth`
 - size: fitted at 800,000
@@ -241,7 +241,7 @@ Read from the complete spec at 800,000 per generation, default slots.
 Britain-like families born about 1900-1970 on a map of Great Britain (1975 population density), as version 3, with realistic founders: linkage disequilibrium, the UK Biobank array's allele frequency spectrum and a rare-variant overlay
 
 - status: released; digest: `80d0c5e927706e80`
-- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `births`, `density`, `dispersal`, `family_moves`, `founders`, `generations`, `later_move`, `min_size`, `mpf_scale`, `offspring`, `partners`, `twins`; free: `coalescent`, `grid`, `interference_nu`, `size_curve`
+- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `births`, `density`, `dispersal`, `family_moves`, `founders`, `generations`, `later_move`, `min_size`, `mpf_scale`, `offspring`, `partners`, `twins`; free: `coalescent`, `dispersal_history`, `grid`, `interference_nu`, `size_curve`
 - slots: `genome`, `traits`, `storage`, `storage_options`, `keep_genotypes`
 - provides: `birth_years`, `sex`, `twins`, `positions`, `pedigree_depth`
 - size: fitted at 800,000
@@ -280,7 +280,7 @@ Read from the complete spec at 800,000 per generation, default slots.
 Britain-like families born about 1900-1970 on a map of Great Britain (1975 population density), as version 4, with crossover interference in meiosis (gamma model, nu = 4)
 
 - status: released; digest: `568abe7e4a789f94`
-- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `births`, `density`, `dispersal`, `family_moves`, `founders`, `generations`, `interference_nu`, `later_move`, `min_size`, `mpf_scale`, `offspring`, `partners`, `twins`; free: `coalescent`, `grid`, `size_curve`
+- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `births`, `density`, `dispersal`, `family_moves`, `founders`, `generations`, `interference_nu`, `later_move`, `min_size`, `mpf_scale`, `offspring`, `partners`, `twins`; free: `coalescent`, `dispersal_history`, `grid`, `size_curve`
 - slots: `genome`, `traits`, `storage`, `storage_options`, `keep_genotypes`
 - provides: `birth_years`, `sex`, `twins`, `positions`, `pedigree_depth`
 - size: fitted at 800,000
@@ -319,7 +319,7 @@ Read from the complete spec at 800,000 per generation, default slots.
 Britain-like families as version 5, on the fitted population-size curve: coalescent founders from uk_fitted@2 at the hand-off 30 generations before today, the run-in's sizes from the same curve, the last 6 generations shaped by England and Wales births (D-0169, D-0174, D-0175)
 
 - status: draft; digest: `e4239c9702752dab`
-- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `births`, `coalescent`, `density`, `dispersal`, `family_moves`, `founders`, `generations`, `interference_nu`, `later_move`, `min_size`, `mpf_scale`, `offspring`, `partners`, `size_curve`, `twins`; free: `grid`
+- family: `uk_1900_1970` (behavior 1); fixed: `age_assortment`, `birth_years`, `births`, `coalescent`, `density`, `dispersal`, `family_moves`, `founders`, `generations`, `interference_nu`, `later_move`, `min_size`, `mpf_scale`, `offspring`, `partners`, `size_curve`, `twins`; free: `dispersal_history`, `grid`
 - slots: `genome`, `traits`, `storage`, `storage_options`, `keep_genotypes`
 - provides: `birth_years`, `sex`, `twins`, `positions`, `pedigree_depth`
 - size: fitted at 735,296
