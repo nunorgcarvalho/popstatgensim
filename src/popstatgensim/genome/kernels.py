@@ -316,7 +316,7 @@ def compose_fill(p_off, p_left, p_founder, pog, start, t_off, sw, out_off, out_l
 def trace_mark(holder, h0, h1, mark):
     """``mark[h - h0] = 1`` for every pending holder ``h`` in ``[h0, h1)``."""
     for i in range(holder.shape[0]):
-        h = holder[i]
+        h = np.int64(holder[i])
         if h >= h0 and h < h1:
             mark[h - h0] = 1
 
@@ -329,7 +329,7 @@ def _trace_row(p0, p1, lo, holder, h0, h1, founders, amap, r_off, r_left, r_foun
     for i in range(p0, p1):
         a = np.int64(lo[i])
         b = np.int64(lo[i + 1]) if i + 1 < p1 else _BIG
-        h = holder[i]
+        h = np.int64(holder[i])
         if h < 0 or h < h0 or h >= h1:
             # not held in this generation: copied as it is
             if n == 0 or h != last:
@@ -708,6 +708,109 @@ def decode_dosage(off, left, founder, hap_rows, out_rows, ticks, tindex, tshift,
                 if j >= w:
                     break
                 s = _segment_at(left, s + 1, s1, np.int64(ticks[j]))
+
+
+@njit(cache=True, parallel=True)
+def pack_dosages_bed(x, out, out_row0):
+    """Pack ``(n, w)`` uint8 dosages (0/1/2) into SNP-major PLINK .bed bytes
+    ``out[out_row0 : out_row0 + w, :ceil(n/4)]`` (2->00, 1->10, 0->11, padding->00)."""
+    n, w = x.shape
+    nb = out.shape[1]
+    if n == 0 or w == 0:
+        return
+    n_tiles = (nb + 7) >> 3
+    for tile_idx in prange(n_tiles):
+        q0 = tile_idx << 3
+        tq = nb - q0
+        if tq > 8:
+            tq = 8
+        tile = np.empty((tq, w), dtype=np.uint8)
+        for dt in range(tq):
+            q = q0 + dt
+            base_i = q << 2
+            acc = tile[dt]
+            row0 = x[base_i]
+            for j in range(np.uint64(0), np.uint64(w)):
+                d = row0[j]
+                acc[j] = np.uint8((d ^ np.uint8(3)) - (d >> np.uint8(1)))
+            for r in range(1, 4):
+                i = base_i + r
+                if i >= n:
+                    break
+                row_r = x[i]
+                sh = np.uint8(2 * r)
+                for j in range(np.uint64(0), np.uint64(w)):
+                    d = row_r[j]
+                    acc[j] |= np.uint8(((d ^ np.uint8(3)) - (d >> np.uint8(1))) << sh)
+        for j in range(w):
+            dst = out[out_row0 + j]
+            for dt in range(tq):
+                dst[q0 + dt] = tile[dt, j]
+
+
+@njit(cache=True, parallel=True)
+def decode_mosaic_bed(off, left, founder, hap_rows, inv_rows, ticks, tindex, tshift, F, f_col0,
+                      row_of, out, out_row0):
+    """Fused mosaic decode directly to SNP-major 2-bit PLINK .bed bytes in
+    ``out[out_row0 : out_row0 + w, :ceil(n/4)]`` without an intermediate ``(n, w)`` array."""
+    w = ticks.shape[0]
+    n = inv_rows.shape[0]
+    nb = out.shape[1]
+    if w == 0 or n == 0:
+        return
+    t0 = np.int64(ticks[0])
+    fc = np.uint64(f_col0)
+    n_tiles = (nb + 7) >> 3
+    for tile_idx in prange(n_tiles):
+        q0 = tile_idx << 3
+        tq = nb - q0
+        if tq > 8:
+            tq = 8
+        tile = np.empty((tq, w), dtype=np.uint8)
+        dos = np.empty(w, dtype=np.uint8)
+        for dt in range(tq):
+            q = q0 + dt
+            base_i = q << 2
+            acc = tile[dt]
+            for r in range(4):
+                i = base_i + r
+                if i >= n:
+                    break
+                p = inv_rows[i]
+                for k in range(2):
+                    h = hap_rows[p, k]
+                    s1 = off[h + 1]
+                    s = _upper_bound(left, off[h] + 1, s1, t0) - 1
+                    j = 0
+                    while True:
+                        if s + 1 < s1:
+                            jb = _tick_lower_bound(ticks, tindex, tshift, np.int64(left[s + 1]))
+                        else:
+                            jb = w
+                        src = F[row_of[founder[s]]]
+                        if k == 0:
+                            for x in range(np.uint64(j), np.uint64(jb)):
+                                dos[x] = src[fc + x]
+                        else:
+                            for x in range(np.uint64(j), np.uint64(jb)):
+                                dos[x] += src[fc + x]
+                        j = jb
+                        if j >= w:
+                            break
+                        s = _segment_at(left, s + 1, s1, np.int64(ticks[j]))
+                if r == 0:
+                    for x in range(np.uint64(0), np.uint64(w)):
+                        d = dos[x]
+                        acc[x] = np.uint8((d ^ np.uint8(3)) - (d >> np.uint8(1)))
+                else:
+                    sh = np.uint8(2 * r)
+                    for x in range(np.uint64(0), np.uint64(w)):
+                        d = dos[x]
+                        acc[x] |= np.uint8(((d ^ np.uint8(3)) - (d >> np.uint8(1))) << sh)
+        for x in range(w):
+            dst = out[out_row0 + x]
+            for dt in range(tq):
+                dst[q0 + dt] = tile[dt, x]
 
 
 @njit(cache=True, parallel=True)
