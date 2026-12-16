@@ -230,7 +230,43 @@ def run_uk(C, model, scale: float, seed: int):
 
 UKB_YEAR_DECILES = (1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971)
 COHORT_KEYS = ("n", "PO", "FS", "deg2", "deg3", "deg2+3", "MZ", "related", "two_parent_ratio",
-               "fs_groups", "fs_groups_3plus", "rdr_offspring")
+               "fs_groups", "fs_groups_3plus", "rdr_offspring",
+               # degree 2 and 3 by pedigree relationship (per 10,000), and the absolute birth-year
+               # gap of the cohort's degree-2 pairs (mean, SD, shares by bin)
+               "deg2_HS", "deg2_AV", "deg2_GP", "deg2_other", "deg3_1C", "deg3_HAV", "deg3_other",
+               "deg2_gap_mean", "deg2_gap_sd", "deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20_29",
+               "deg2_gap_30p", "deg2_gap_20p")
+DEG2_GAP_BINS = (("deg2_gap_0_9", 0, 10), ("deg2_gap_10_19", 10, 20), ("deg2_gap_20_29", 20, 30),
+                 ("deg2_gap_30p", 30, np.inf), ("deg2_gap_20p", 20, np.inf))
+
+
+def degree_detail(pop, fs, by) -> dict:
+    """Degree-2 and degree-3 cohort pairs by pedigree relationship (per 10,000) and the
+    degree-2 pairs' absolute birth-year gap."""
+    from popstatgensim.cohort.relatedness import pair_types
+
+    r = 1e4 / max(fs.n, 1)
+    pi, pc = np.asarray(fs.pair_index), np.asarray(fs.pair_class)
+    out = {}
+    idx = np.unique(pi) if pi.size else pi
+    gen = np.asarray(pop.individuals.generation)
+    base = int(gen[idx].min()) - 5 if idx.size else None
+    base = base if (base is not None and base >= 0) else None
+    for deg, named in (("deg2", ("HS", "AV", "GP")), ("deg3", ("1C", "HAV"))):
+        sel = pc == deg
+        lab = (np.asarray(pair_types(pop.pedigree, pi[sel, 0], pi[sel, 1], base_generation=base)["label"])
+               .astype(str) if sel.any() else np.zeros(0, str))
+        for nm in named:
+            out[f"{deg}_{nm}"] = float(np.sum(lab == nm)) * r
+        out[f"{deg}_other"] = float(np.sum(~np.isin(lab, named))) * r
+        if deg == "deg2":
+            g = np.abs(by[pi[sel, 0]] - by[pi[sel, 1]])
+            if g.size:
+                out["deg2_gap_mean"] = float(g.mean())
+                out["deg2_gap_sd"] = float(g.std(ddof=1)) if g.size > 1 else float("nan")
+                for k, lo, hi in DEG2_GAP_BINS:
+                    out[k] = float(np.mean((g >= lo) & (g < hi)))
+    return out
 
 
 def cohort_reading(C, pop, seed: int, draws: int, scale: float) -> list[dict]:
@@ -252,6 +288,7 @@ def cohort_reading(C, pop, seed: int, draws: int, scale: float) -> list[dict]:
         idx = np.asarray(sc.cohort.idx)
         row = {q: float(st[q]) for q in COHORT_KEYS if q in st}
         row["yield"] = float(st["n"]) / latest
+        row.update(degree_detail(pop, fs, by))
         row["birth_year_deciles"] = np.quantile(by[idx], np.linspace(0, 1, 11)).round(2).tolist()
         g, c = np.unique(gen[idx], return_counts=True)
         row["by_generation"] = {str(int(a)): int(b) for a, b in zip(g, c)}
@@ -540,7 +577,19 @@ def anchor_for_sd(anchors, sd):
     return a["mean"] + w * (b["mean"] - a["mean"])
 
 
-TARGET_SETS = {"v1": "cohort_targets", "v2_corrected": "cohort_targets_corrected"}
+TARGET_SETS = {"v1": "cohort_targets", "v2_corrected": "cohort_targets_corrected",
+               "v2_gap": "cohort_targets_corrected_gap"}
+# cohort fits reported: (target set, re-mating capped at cohort_fit.cap_share of multi-mate mothers)
+VARIANTS = {"v1": ("v1", False), "v2_corrected": ("v2_corrected", False),
+            "v1_cap5": ("v1", True), "v2_corrected_cap5": ("v2_corrected", True),
+            "v2_gap": ("v2_gap", False)}
+
+
+def remating_cap(C) -> float:
+    """The re-mating factor giving ``cohort_fit.cap_share`` multi-mate mothers (``multimate``)."""
+    share = float(C["cohort_fit"].get("cap_share", 0.05))
+    pts = read(C, "multimate.json")["points"]
+    return float(next(p["k"] for p in pts if abs(p["target_share"] - share) < 1e-9))
 
 
 def cohort_targets(C, which: str = "v1"):
@@ -617,7 +666,9 @@ def stage_cohort(C, a):
     thetas = [d["theta"] for d in res["design"]]
     X, names = quad_features(ps, thetas)
     surf = {}
-    for k in keys + ["yield"]:
+    for k in COHORT_KEYS + ("yield",):
+        if k == "n" or not all(k in d["cohort"] for d in res["design"]):
+            continue
         y = np.array([d["cohort"][k] for d in res["design"]])
         coef, *_ = np.linalg.lstsq(X, y, rcond=None)
         resid = y - X @ coef
@@ -629,40 +680,44 @@ def stage_cohort(C, a):
         Xp, _ = quad_features(ps, [th])
         return {k: float(Xp[0] @ np.array(list(surf[k]["coef"].values()))) for k in surf}
 
-    bounds = [tuple(p["bounds"]) for p in ps]
     res.setdefault("best_by_targets", {})
-    for which in TARGET_SETS:
-        if which in res["best_by_targets"]:
+    cap = remating_cap(C)
+    for variant, (which, capped) in VARIANTS.items():
+        if variant in res["best_by_targets"]:
             continue
+        bounds = [(p["bounds"][0], min(p["bounds"][1], cap)) if (capped and p.get("kind") == "remating")
+                  else tuple(p["bounds"]) for p in ps]
 
         def obj(u, which=which):
             return cohort_cost(C, predict({p["name"]: float(v) for p, v in zip(ps, u)}), which)
 
         best = None
         for d in res["design"]:
-            r = minimize(obj, [d["theta"][p["name"]] for p in ps], bounds=bounds, method="L-BFGS-B")
+            x0 = [min(max(d["theta"][p["name"]], b[0]), b[1]) for p, b in zip(ps, bounds)]
+            r = minimize(obj, x0, bounds=bounds, method="L-BFGS-B")
             if best is None or r.fun < best.fun:
                 best = r
         th = {p["name"]: float(v) for p, v in zip(ps, best.x)}
         base, ov = cohort_model(C, arm, th, ways, base_vals, anchors)
-        say(f"  [{which}] surface minimum {th}: predicted "
-            + ", ".join(f"{k} {v:.1f}" for k, v in predict(th).items()))
+        say(f"  [{variant}] surface minimum {th}: predicted "
+            + ", ".join(f"{k} {predict(th)[k]:.1f}" for k in keys))
         fit_rows = []
-        for sd_ in F["seeds"]:
-            fit_rows += cohort_reading(C, run_uk(C, build_model(C, base, ov), F["scale"], sd_), sd_,
-                                       F["draws"], F["scale"])
+        if F.get("verify_at_fit_seeds", True):
+            for sd_ in F["seeds"]:
+                fit_rows += cohort_reading(C, run_uk(C, build_model(C, base, ov), F["scale"], sd_), sd_,
+                                           F["draws"], F["scale"])
         fresh = [int(s) + 500 for s in F["seeds"]] + [int(F["seeds"][-1]) + 501]
         oos_evs = [evaluate_uk(C, build_model(C, base, ov), F["scale"], s, F["draws"]) for s in fresh]
         oos_rows = [r for e in oos_evs for r in e["cohorts"]]
-        res["best_by_targets"][which] = {
-            "targets": which, "theta": th, "predicted": predict(th), "values": base, "overrides": ov,
+        res["best_by_targets"][variant] = {
+            "targets": which, "remating_capped_at": cap if capped else None, "theta": th, "predicted": predict(th), "values": base, "overrides": ov,
             "at_fit_seeds": mean_rows(fit_rows), "out_of_seed": mean_rows(oos_rows),
             "out_of_seed_seed_means": [e["cohort"] for e in oos_evs],
             "out_of_seed_population": [e["population"] for e in oos_evs],
             "fresh_seeds": fresh, "cost_out_of_seed": cohort_cost(C, mean_rows(oos_rows), which),
             "cost_out_of_seed_other": {w: cohort_cost(C, mean_rows(oos_rows), w) for w in TARGET_SETS}}
-        o = res["best_by_targets"][which]["out_of_seed"]
-        say(f"  arm {arm} [{which}] out of seed: " + ", ".join(f"{k} {o[k]:.1f}" for k in keys))
+        o = res["best_by_targets"][variant]["out_of_seed"]
+        say(f"  arm {arm} [{variant}] out of seed: " + ", ".join(f"{k} {o[k]:.1f}" for k in keys))
         write(C, f"cohort_{arm}.json", res)
     res["best"] = res["best_by_targets"]["v1"]
     write(C, f"cohort_{arm}.json", res)

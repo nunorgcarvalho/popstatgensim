@@ -82,6 +82,24 @@ cohort_targets_corrected:
   MZ: {value: 3.67, tolerance: 1.5, use: check}
   related: {value: 3012.70, tolerance: 150.0, use: check}
 
+# v2 plus the absolute birth-year gap of UK Biobank's degree-2 pairs (excess-relatives pairs
+# removed; n = 10,612 pairs of the SibReg pair set, /n/scratch/users/n/nur479/ukb_data/sibreg/
+# pairs.parquet, aggregates recomputed 2026-12-16: 0-9 years 30.7%, 10-19 43.2%, 20-29 26.1%,
+# 30+ 0.01%; mean 14.31, SD 7.34, median 15.2). Recruitment ages 40-69 (ukb_like's birth window
+# 1937-1970) truncate the gaps near 30 years; the simulated cohort applies the same window.
+cohort_targets_corrected_gap:
+  PO: {value: 128.09, tolerance: 12.0}
+  FS: {value: 463.62, tolerance: 25.0}
+  deg2: {value: 227.07, tolerance: 20.0}
+  deg3: {value: 1256.60, tolerance: 70.0}
+  deg2_gap_0_9: {value: 0.307, tolerance: 0.05}
+  deg2_gap_10_19: {value: 0.432, tolerance: 0.05}
+  deg2_gap_20p: {value: 0.261, tolerance: 0.05}
+  deg2_gap_mean: {value: 14.31, tolerance: 1.5, use: check}
+  deg2_gap_sd: {value: 7.34, tolerance: 1.0, use: check}
+  MZ: {value: 3.67, tolerance: 1.5, use: check}
+  related: {value: 3012.70, tolerance: 150.0, use: check}
+
 ways:
   scale: 0.1
   seeds: [1, 2]
@@ -111,6 +129,10 @@ cohort_fit:
     - {name: remating, kind: remating, bounds: [1.0, 4.0]}
   # arm B: the founders' birth-year spread fitted (start 10, floor 8; the design's range)
   arm_B_sd: {bounds: [8.0, 12.0]}
+  # the capped variants (*_cap5) bound re-mating at the factor giving this share of multi-mate
+  # mothers (multimate.json); the minimizer is verified at fresh seeds only
+  cap_share: 0.05
+  verify_at_fit_seeds: false
 
 compare:
   scale: 0.1                       # about 74,000 per generation (a ~3,000 cohort); one shared core
