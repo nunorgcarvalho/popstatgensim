@@ -514,6 +514,25 @@ class Structure(Spec):
             object.__setattr__(self, "_kernel_cache", M)
         return M
 
+    def _migration_cum(self) -> np.ndarray:
+        C = self.__dict__.get("_migration_cum_cache")
+        if C is None:
+            M = self._kernel_matrix() if self.dispersal is not None else self.migration
+            C = np.cumsum(M, axis=1)
+            C[:, -1] = np.inf  # rows sum to 1 up to rounding; never fall off the end
+            C = np.ascontiguousarray(C, dtype=np.float64)
+            object.__setattr__(self, "_migration_cum_cache", C)
+        return C
+
+    def _family_cum(self) -> np.ndarray:
+        C = self.__dict__.get("_family_cum_cache")
+        if C is None:
+            C = np.cumsum(self._family_matrix(), axis=1)
+            C[:, -1] = np.inf
+            C = np.ascontiguousarray(C, dtype=np.float64)
+            object.__setattr__(self, "_family_cum_cache", C)
+        return C
+
     def move_families(self, union, deme, co_twin, rng: np.random.Generator):
         """Birth demes of a generation's children when families move between births.
 
@@ -536,39 +555,52 @@ class Structure(Spec):
         (n,) int32
             Birth deme of each child. Unchanged when ``family_moves`` is None.
         """
-        deme = np.asarray(deme, dtype=np.int32)
+        from . import _structure_kernels as _sk
+
+        deme = np.ascontiguousarray(deme, dtype=np.int32)
         if self.family_moves is None or deme.size == 0:
             return deme.copy()
         union = np.asarray(union, dtype=np.int64)
         u = rng.random(deme.size)
-        order = np.lexsort((np.arange(union.size), union))     # by union, then position
+        order = np.ascontiguousarray(np.argsort(union, kind="stable"), dtype=np.int64)
         su = union[order]
-        first = np.ones(su.size, bool)
-        first[1:] = su[1:] != su[:-1]
-        start = np.flatnonzero(first)
-        rank = np.arange(su.size) - np.repeat(start, np.diff(np.append(start, su.size)))
-        out = deme.copy()
-        pos_rank = np.empty_like(rank)
-        pos_rank[order] = rank
-        twin_follow = np.zeros(deme.size, bool)
-        co = None
-        if co_twin is not None:
-            co = np.asarray(co_twin, dtype=np.int64)
+        cuts = np.flatnonzero(su[1:] != su[:-1]) + 1
+        starts = np.empty(cuts.size + 2, dtype=np.int64)
+        starts[0] = 0
+        starts[1:-1] = cuts
+        starts[-1] = su.size
+        cum = self._family_cum()
+        has_twins = co_twin is not None
+        if has_twins:
+            co = np.ascontiguousarray(co_twin, dtype=np.int64)
+            start = starts[:-1]
+            rank = np.arange(su.size) - np.repeat(start, np.diff(starts))
+            pos_rank = np.empty_like(rank)
+            pos_rank[order] = rank
             twin_follow = (co >= 0) & (pos_rank > np.where(co >= 0, pos_rank[np.maximum(co, 0)],
                                                            np.iinfo(np.int64).max))
-        cum = np.cumsum(self._family_matrix(), axis=1)
-        cum[:, -1] = np.inf
+            same_union = (not twin_follow.any()
+                          or bool(np.all(union[co[twin_follow]] == union[twin_follow])))
+        else:
+            co = np.zeros(0, dtype=np.int64)
+            twin_follow = np.zeros(0, dtype=np.bool_)
+            same_union = True
+        if same_union:
+            out = np.empty(deme.size, dtype=np.int32)
+            _sk.move_families_by_union(cum, order, starts, deme, u, has_twins, twin_follow, co, out)
+            return out
+        # Fallback when a synthetic co_twin links across unions
+        out = deme.copy()
         for r in range(1, int(rank.max()) + 1 if rank.size else 0):
-            cur = order[rank == r]            # children of rank r (positions)
-            prev = order[np.flatnonzero(rank == r) - 1]
+            idx_r = np.flatnonzero(rank == r)
+            cur = order[idx_r]
+            prev = order[idx_r - 1]
             src = out[prev]
             new = src.copy()
             mv = ~twin_follow[cur]
-            if (~mv).any():                   # a twin is born where its co-twin was
+            if (~mv).any():
                 new[~mv] = out[co[cur[~mv]]]
-            for k in np.unique(src[mv]):
-                sel = mv & (src == k)
-                new[sel] = np.searchsorted(cum[k], u[cur[sel]], side="right")
+            _sk.move_families_step(cum, src, u, cur, mv, new)
             out[cur] = new
         return out
 
@@ -595,6 +627,8 @@ class Structure(Spec):
         (n,) int32
             Mating deme of each adult.
         """
+        from . import _structure_kernels as _sk
+
         birth = np.asarray(birth_deme)
         if birth.ndim != 1 or (birth.size and birth.dtype.kind not in "iu"):
             raise ValueError("birth_deme must be a 1-d integer array")
@@ -604,14 +638,11 @@ class Structure(Spec):
         u = rng.random(birth.size)
         if self.migration is None and self.dispersal is None:
             return birth.astype(np.int32)
-        cum = np.cumsum(self._kernel_matrix() if self.dispersal is not None else self.migration,
-                        axis=1)
-        cum[:, -1] = np.inf  # rows sum to 1 up to rounding; never fall off the end
+        if birth.size == 0:
+            return np.zeros(0, dtype=np.int32)
+        cum = self._migration_cum()
         out = np.empty(birth.size, np.int32)
-        for k in np.unique(birth):
-            sel = birth == k
-            # side="right" skips zero-probability demes (equal consecutive cumulative sums)
-            out[sel] = np.searchsorted(cum[k], u[sel], side="right")
+        _sk.migrate_searchsorted(cum, np.ascontiguousarray(birth, dtype=np.int64), u, out)
         return out
 
 

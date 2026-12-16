@@ -614,6 +614,28 @@ class Population:
             opts["mosaic_cache"] = int(keep)
         return opts
 
+    @staticmethod
+    def _deme_coord_means(deme, x, y, D: int) -> np.ndarray:
+        """Per-deme mean ``(x, y)`` over founders with finite coordinates (NaN for empty demes)."""
+        x = np.asarray(x, dtype=np.float64)
+        y = np.asarray(y, dtype=np.float64)
+        out = np.full((D, 2), np.nan)
+        ok = np.isfinite(x) & np.isfinite(y)
+        if not ok.any():
+            return out
+        dk = np.asarray(deme, dtype=np.int64)[ok]
+        xk, yk = x[ok], y[ok]
+        valid = (dk >= 0) & (dk < D)
+        if not valid.all():
+            dk, xk, yk = dk[valid], xk[valid], yk[valid]
+        if dk.size == 0:
+            return out
+        cnt = np.bincount(dk, minlength=D)
+        has = cnt > 0
+        out[has, 0] = np.bincount(dk, weights=xk, minlength=D)[has] / cnt[has]
+        out[has, 1] = np.bincount(dk, weights=yk, minlength=D)[has] / cnt[has]
+        return out
+
     def _infer_structure(self, f: Founders) -> Structure:
         """The founders' demes as a structure: their counts, no migration, their names and
         (when every deme has them) their coordinates."""
@@ -622,12 +644,7 @@ class Population:
         names = tuple(self._deme_names)
         coords = None
         if "x" in f.attrs and "y" in f.attrs:
-            xy = np.full((D, 2), np.nan)
-            pts = np.column_stack([f.attrs["x"], f.attrs["y"]]).astype(np.float64)
-            for k in range(D):
-                sel = (f.deme == k) & np.all(np.isfinite(pts), axis=1)
-                if sel.any():
-                    xy[k] = pts[sel].mean(axis=0)
+            xy = self._deme_coord_means(f.deme, f.attrs["x"], f.attrs["y"], D)
             coords = xy if np.all(np.isfinite(xy)) else None
         return Structure(sizes=sizes, names=names if len(set(names)) == D else None,
                          coords=coords)
@@ -635,9 +652,21 @@ class Population:
     def _founder_sex(self, f: Founders) -> np.ndarray:
         """Exactly half male per founder deme (stream ``("sex", 0, deme)``)."""
         sex = np.zeros(f.n, np.int8)
-        for k in np.unique(f.deme):
-            sel = np.flatnonzero(f.deme == k)
-            sex[sel] = _half_male(sel.size, self.streams.get("sex", 0, int(k)))
+        if f.n == 0:
+            return sex
+        deme = np.asarray(f.deme)
+        order = np.argsort(deme, kind="stable")
+        sd = deme[order]
+        cuts = np.flatnonzero(sd[1:] != sd[:-1]) + 1
+        starts = np.empty(cuts.size + 1, dtype=np.int64)
+        stops = np.empty(cuts.size + 1, dtype=np.int64)
+        starts[0] = 0
+        starts[1:] = cuts
+        stops[:-1] = cuts
+        stops[-1] = sd.size
+        for a, b in zip(starts.tolist(), stops.tolist()):
+            k = int(sd[a])
+            sex[order[a:b]] = _half_male(b - a, self.streams.get("sex", 0, k))
         return sex
 
     @staticmethod
@@ -658,14 +687,7 @@ class Population:
         if S is not None and S.coords is not None and self._pending_map is None:
             return np.asarray(S.coords, dtype=np.float64)
         if "x" in f.attrs and "y" in f.attrs:
-            D = self._numbering
-            xy = np.column_stack([f.attrs["x"], f.attrs["y"]]).astype(np.float64)
-            out = np.full((D, 2), np.nan)
-            for k in range(D):
-                sel = (f.deme == k) & np.all(np.isfinite(xy), axis=1)
-                if sel.any():
-                    out[k] = xy[sel].mean(axis=0)
-            return out
+            return self._deme_coord_means(f.deme, f.attrs["x"], f.attrs["y"], self._numbering)
         return None
 
     def _check_numbering(self, S: Structure, deme_map, who: str) -> _DemeMap | None:

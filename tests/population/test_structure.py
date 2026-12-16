@@ -118,3 +118,106 @@ def test_presets_name_demes_as_the_founder_generators():
     assert tuple(F.Structured.islands(3, n=2, fst=0.1).generate(m, rng).deme_names) == \
         Structure.islands(3, n=2, m=0.0).names
     assert tuple(F.Independent(n=4).generate(m, rng).deme_names) == Structure.panmictic(4).names
+
+
+def test_migrate_and_move_families_match_numpy_reference_bit_for_bit():
+    from popstatgensim.population.structure import Dispersal
+
+    # Migration with zero-probability entries and cached cum
+    s = Structure(
+        sizes=(10, 10, 10, 10),
+        coords=[[0.0, 0.0], [1.0, 0.0], [0.0, 1.0], [1.0, 1.0]],
+        dispersal=Dispersal(stay=0.4, scale=0.8, long=0.1),
+        family_moves=Dispersal(stay=0.5, scale=1.2, long=0.05),
+    )
+    rng_b = np.random.default_rng(17)
+    birth = rng_b.integers(0, 4, size=500, dtype=np.int32)
+    got_m = s.migrate(birth, np.random.default_rng(101))
+    # Reference numpy searchsorted
+    u_m = np.random.default_rng(101).random(birth.size)
+    cum_m = np.cumsum(s.migration_matrix(), axis=1)
+    cum_m[:, -1] = np.inf
+    ref_m = np.empty(birth.size, dtype=np.int32)
+    for k in np.unique(birth):
+        sel = birth == k
+        ref_m[sel] = np.searchsorted(cum_m[k], u_m[sel], side="right")
+    np.testing.assert_array_equal(got_m, ref_m)
+    assert "_migration_cum_cache" in s.__dict__
+
+    # move_families with shuffled unions and twins
+    union = rng_b.integers(0, 120, size=500, dtype=np.int64)
+    # Place a few twin pairs within the same union
+    co = np.full(500, -1, dtype=np.int64)
+    for u_id in range(15):
+        pos = np.flatnonzero(union == u_id)
+        if pos.size >= 3:
+            co[pos[1]] = pos[2]
+            co[pos[2]] = pos[1]
+    got_f = s.move_families(union, birth, co, np.random.default_rng(202))
+    # Reference loop
+    u_f = np.random.default_rng(202).random(birth.size)
+    order = np.lexsort((np.arange(union.size), union))
+    su = union[order]
+    first = np.ones(su.size, bool)
+    first[1:] = su[1:] != su[:-1]
+    start = np.flatnonzero(first)
+    rank = np.arange(su.size) - np.repeat(start, np.diff(np.append(start, su.size)))
+    ref_f = birth.copy()
+    pos_rank = np.empty_like(rank)
+    pos_rank[order] = rank
+    twin_follow = (co >= 0) & (pos_rank > np.where(co >= 0, pos_rank[np.maximum(co, 0)],
+                                                   np.iinfo(np.int64).max))
+    cum_f = np.cumsum(s._family_matrix(), axis=1)
+    cum_f[:, -1] = np.inf
+    for r in range(1, int(rank.max()) + 1):
+        cur = order[rank == r]
+        prev = order[np.flatnonzero(rank == r) - 1]
+        src = ref_f[prev]
+        new = src.copy()
+        mv = ~twin_follow[cur]
+        if (~mv).any():
+            new[~mv] = ref_f[co[cur[~mv]]]
+        for k in np.unique(src[mv]):
+            sel = mv & (src == k)
+            new[sel] = np.searchsorted(cum_f[k], u_f[cur[sel]], side="right")
+        ref_f[cur] = new
+    np.testing.assert_array_equal(got_f, ref_f)
+    assert "_family_cum_cache" in s.__dict__
+
+
+def test_founder_sex_and_coords_match_reference():
+    import popstatgensim as psg
+    from popstatgensim.founders.base import Founders
+    from popstatgensim.genome.founders import FounderHaplotypes
+    from popstatgensim.simulation.population import _half_male
+
+    rng = np.random.default_rng(7)
+    D, n = 25, 1000
+    deme = rng.integers(0, D, size=n, dtype=np.int32)
+    x = rng.normal(size=n)
+    y = rng.normal(size=n)
+    x[deme == 3] = np.nan
+    y[0] = np.inf
+    mp = psg.GenomeMap.uniform(16)
+    fh = FounderHaplotypes(np.zeros((2 * n, 16), dtype=np.uint8))
+    f = Founders(fh, deme, tuple(f"d{k}" for k in range(D)), np.full(16, 0.5),
+                 attrs={"x": x, "y": y})
+    pop = psg.Population(genome=mp, founders=psg.founders.Independent(n=10), seed=5)
+    pop._numbering = D
+    pop._pending_map = True
+
+    got_sex = pop._founder_sex(f)
+    ref_sex = np.zeros(n, np.int8)
+    for k in np.unique(deme):
+        sel = np.flatnonzero(deme == k)
+        ref_sex[sel] = _half_male(sel.size, pop.streams.get("sex", 0, int(k)))
+    np.testing.assert_array_equal(got_sex, ref_sex)
+
+    got_xy = pop._founder_coords(f)
+    pts = np.column_stack([x, y])
+    ref_xy = np.full((D, 2), np.nan)
+    for k in range(D):
+        sel = (deme == k) & np.all(np.isfinite(pts), axis=1)
+        if sel.any():
+            ref_xy[k] = pts[sel].mean(axis=0)
+    np.testing.assert_allclose(got_xy, ref_xy, equal_nan=True, atol=1e-14)
