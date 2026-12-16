@@ -28,7 +28,8 @@ from .pedigree import Pedigree
 __all__ = ["KIN_CLASSES", "KIN_PRIMITIVES", "offspring_counts", "parity_shares", "parent_ages",
            "mate_pairs", "other_parent_counts", "birth_intervals", "interval_quantile", "sibling_gaps",
            "kin_counts",
-           "separation_after_birth", "remating_after_separation"]
+           "separation_after_birth", "remating_after_separation",
+           "offspring_counts_until", "union_summary", "select_mated"]
 
 
 # -- offspring ---------------------------------------------------------------------------------
@@ -37,6 +38,65 @@ def offspring_counts(ped: Pedigree, ids) -> np.ndarray:
     """Number of offspring (individuals naming them as mother or father) of each of ``ids``."""
     ids = np.asarray(ids, dtype=np.int64)
     return np.diff(ped._off_indptr)[ids]
+
+
+def offspring_counts_until(ped: Pedigree, ids, birth_year, until: float) -> np.ndarray:
+    """Number of offspring of each of ``ids`` born in calendar year ``until`` or earlier (live
+    births recorded by a census date); ``birth_year`` is indexed by global individual."""
+    ids = np.asarray(ids, dtype=np.int64)
+    parent, child = _children(ped, ids)
+    born = np.asarray(birth_year, dtype=np.float64)[child] <= float(until)
+    return np.bincount(parent[born], minlength=ped.n)[ids]
+
+
+def union_summary(history: MatePairHistory, ids, sex: str = "female") -> dict[str, np.ndarray]:
+    """Per member of ``ids`` (as the ``sex`` member of mate pairs): ``first`` (calendar year the
+    first spell formed, NaN if the person never had a spell), ``spells`` (number of spells, a pair
+    that separates and forms again counting twice) and ``separated`` (number of spells that
+    ended in separation)."""
+    ids = np.asarray(ids, dtype=np.int64)
+    person = history.female if sex == "female" else history.male
+    top = int(max(ids.max(initial=0), person.max(initial=0))) + 1
+    first = np.full(top, np.inf)
+    np.minimum.at(first, person, history.formed)
+    spells = np.bincount(person, minlength=top)
+    sep = np.bincount(person[~np.isnan(history.separated)], minlength=top)
+    f = first[ids]
+    return {"first": np.where(np.isfinite(f), f, np.nan), "spells": spells[ids], "separated": sep[ids]}
+
+
+def select_mated(history: MatePairHistory, ids, sex: str = "female", mated: str = "all",
+                 first_union=None, first_age=None, birth_year=None) -> tuple[np.ndarray, dict]:
+    """Members of ``ids`` that satisfy a mate-pair condition, and their union summary.
+
+    ``mated``: ``all`` (no condition), ``ever`` (at least one spell) or ``once_intact`` (exactly
+    one spell and no separation recorded: the census's women married once with the marriage
+    unbroken). ``first_union`` ``(lo, hi)``: the first spell formed in ``lo <= year < hi``;
+    ``first_age`` ``(lo, hi)``: the person's age at the first spell, in ``[lo, hi)`` (needs
+    ``birth_year``, indexed by global individual). Either of the last two implies ``ever``.
+    Returns ``(kept ids, summary of the kept ids)`` (``first`` and ``age`` columns).
+    """
+    ids = np.asarray(ids, dtype=np.int64)
+    u = union_summary(history, ids, sex)
+    if birth_year is not None:
+        u["age"] = u["first"] - np.asarray(birth_year, dtype=np.float64)[ids]
+    keep = np.ones(ids.size, dtype=bool)
+    if mated in ("ever",) or first_union is not None or first_age is not None:
+        keep &= u["spells"] > 0
+    elif mated == "once_intact":
+        keep &= (u["spells"] == 1) & (u["separated"] == 0)
+    elif mated != "all":
+        raise ValueError(f"mated is all, ever or once_intact; got {mated!r}")
+    if mated == "once_intact" and (first_union is not None or first_age is not None):
+        keep &= (u["spells"] == 1) & (u["separated"] == 0)
+    with np.errstate(invalid="ignore"):
+        if first_union is not None:
+            keep &= (u["first"] >= float(first_union[0])) & (u["first"] < float(first_union[1]))
+        if first_age is not None:
+            if "age" not in u:
+                raise ValueError("first_age needs birth_year")
+            keep &= (u["age"] >= float(first_age[0])) & (u["age"] < float(first_age[1]))
+    return ids[keep], {k: v[keep] for k, v in u.items()}
 
 
 def parity_shares(counts, top: int = 4) -> dict[str, float]:

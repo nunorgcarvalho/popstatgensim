@@ -4,7 +4,10 @@
 # Papers vol. VI). Transcriptions, cell by cell: sources/glassgrebenik1954_*.yaml. Notes on scope,
 # limits and options: docs/architecture/mating_targets_sources.md.
 #
-# NO FIT ENTRIES YET. Every statistic in this census is conditional on being married (women in
+# CHECK ONLY, NO FIT ENTRIES (user decision, 2026-12-16): the simulated counterparts are read by the
+# `famcensus` stage of validation/mating_fit_uk/run.py with `offspring_distribution(; mated=ever,
+# first_union=[lo, hi], first_union_age=[lo, hi], until=1946)`; no conversion to all women is applied.
+# (Older note follows.) NO FIT ENTRIES YET. Every statistic in this census is conditional on being married (women in
 # "Group A", believed to be women married once only with the marriage unbroken at the census; the
 # definition is in Part I, not in the scanned Part II, and is still to be verified) and is indexed
 # by year of first marriage, not by birth year. No psgs quantity has either restriction, so

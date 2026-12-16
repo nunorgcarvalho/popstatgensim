@@ -97,17 +97,78 @@ def _sd(x) -> Estimate:
     return Estimate(float(x.std()) if x.size else _NAN, None, "none", int(x.size))
 
 
+def _unavailable_distribution(top: int) -> dict:
+    out = {str(j): UNAVAILABLE for j in range(top)}
+    out.update({f"{top}+": UNAVAILABLE, "mean": UNAVAILABLE, "ever_share": UNAVAILABLE,
+                "first_union_year": UNAVAILABLE, "first_union_age": UNAVAILABLE})
+    return out
+
+
+def _pair(x, name):
+    if x is None:
+        return None
+    x = list(x)
+    if len(x) != 2:
+        raise ValueError(f"{name} is a pair [low, high); got {x!r}")
+    return float(x[0]), float(x[1])
+
+
 @quantity("offspring_distribution", needs=("pedigree",), index="offspring")
-def offspring_distribution(ctx, args, *, sex="female", top=4, se="jackknife"):
+def offspring_distribution(ctx, args, *, sex="female", top=4, mated="all", first_union=None,
+                           first_union_age=None, until=None, se="jackknife"):
     """Share of the cohort's members (of ``sex``: female, male or all) with 0, 1, ...,
     ``top - 1`` and ``top`` or more offspring (labels ``"0"``, ..., ``"4+"``), and the ``mean``
-    number of offspring. Offspring are counted over the whole pedigree."""
+    number of offspring. Offspring are counted over the whole pedigree.
+
+    Mate-pair conditions (they need the population's mate-pair history, else every component is
+    not available, as for ``parental_separation``; the history's calendar is the attribute
+    ``birth_year_mating`` when the population has it, else ``birth_year``):
+
+    * ``mated``: ``all`` (default: every member of the cohort), ``ever`` (members with at least
+      one mate-pair spell; childless pairs count, so childlessness is among ever-mated members) or
+      ``once_intact`` (exactly one spell, no separation: the 1946 Family Census's women married
+      once with the marriage unbroken, as understood).
+    * ``first_union=[lo, hi]``: only members whose first spell formed in the calendar years
+      ``lo <= year < hi`` (year of first marriage); ``first_union_age=[lo, hi]``: only members aged
+      ``lo <= age < hi`` at their first spell (age at marriage). Each implies ``ever``.
+    * ``until``: count only offspring born in that calendar year or earlier (births recorded by
+      a census date), so an incomplete family is read as the census read it.
+
+    With a mate-pair condition the extra components are ``ever_share`` (share of the cohort's
+    members of ``sex`` with at least one spell), ``first_union_year`` and ``first_union_age``
+    (their means over the members kept). The denominator of the shares and of ``mean`` is the
+    members kept."""
     ids = _sex_ids(ctx, sex)
     top = int(top)
-    k = O.offspring_counts(ctx.pedigree, ids)
+    fu, fa = _pair(first_union, "first_union"), _pair(first_union_age, "first_union_age")
+    cond = mated != "all" or fu is not None or fa is not None
+    if cond or until is not None:
+        h = mate_history_of(ctx.source)
+        calendar = None
+        if until is not None or fa is not None or cond:
+            calendar = _birth_years(ctx, "offspring_distribution")
+            try:        # births in the mate-pair history's calendar (YearlyMating)
+                at = np.asarray(ctx.individual_column("birth_year_mating"), dtype=np.float64)
+                calendar = np.where(np.isnan(at), calendar, at)
+            except (MissingDataError, KeyError):
+                pass
+    if cond:
+        if h is None:
+            return _unavailable_distribution(top)
+        sx = "male" if sex in ("male", "m", 1) else "female"
+        if sex in (None, "all", "both"):
+            raise ValueError("a mate-pair condition needs sex female or male")
+        n0 = ids.size
+        ids, u = O.select_mated(h, ids, sx, mated, fu, fa, calendar)
+    k = (O.offspring_counts_until(ctx.pedigree, ids, calendar, float(until))
+         if until is not None else O.offspring_counts(ctx.pedigree, ids))
     out = {str(j): _mean(ctx, k == j, ids, se) for j in range(top)}
     out[f"{top}+"] = _mean(ctx, k >= top, ids, se)
     out["mean"] = _mean(ctx, k, ids, se)
+    if cond:
+        out["ever_share"] = Estimate(float(ids.size / n0) if n0 else _NAN, None, "none", int(n0))
+        out["first_union_year"] = _mean(ctx, u["first"], ids, se)
+        out["first_union_age"] = _mean(ctx, u["age"], ids, se)
     return out
 
 

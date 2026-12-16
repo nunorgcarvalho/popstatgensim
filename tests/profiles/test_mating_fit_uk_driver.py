@@ -78,3 +78,44 @@ def test_ons_childless_target(run):
     assert t == pytest.approx((0.21 + 0.21 + 0.09) / 3)
     assert run.ons_childless_target([1800.0])[1] == 0.0
     assert run.ONS_CHILDLESS[1973] == pytest.approx(0.19) and len(run.ONS_CHILDLESS) == 54
+
+
+def test_famcensus_census_pooling(run):
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, "validation", "mating_fit_uk"))
+    import famcensus as FC
+
+    c = FC.census_by_window()
+    b1 = c["1900-1910"]                                  # Table B.1: one printed table
+    assert b1["women"] == 129223 and b1["mean"] == pytest.approx(3.52)
+    assert b1["childless"] == pytest.approx(13323 / 129223)
+    assert b1["shares"][5] == pytest.approx((129223 - 13323 - 18252 - 23640 - 20193 - 15680) / 129223)
+    assert sum(b1["shares"]) == pytest.approx(1.0)
+    w = c["1910-1915"]                                   # B.2-B.6 pooled, weighted by women
+    assert sum(w["shares"]) == pytest.approx(1.0) and 2.9 < w["mean"] < 3.1
+    a = FC.census_by_age()["1900-09"]
+    assert set(a) == {b for b, _, _ in FC.AGE_BANDS} and a["under20"]["women"] == 18599
+
+
+def test_famcensus_reading_of_a_population(run):
+    import sys
+    sys.path.insert(0, os.path.join(ROOT, "validation", "mating_fit_uk"))
+    import famcensus as FC
+    from popstatgensim import quantities as Q
+    from popstatgensim.profiles import mating_fit as MF
+
+    S = MF.PopulationSetup(n=1500, generations=3)
+    pop = MF.simulate(S, MF.Parametrization.default().build(), 3)
+    if getattr(pop, "mate_history", None) is None:
+        pytest.skip("the default fit model records no mate-pair history")
+    h = pop.mate_history
+    lo, hi = float(np.floor(h.formed.min())), float(np.ceil(h.formed.max()) + 1)
+    r = FC.read_population(pop, windows=[(lo, hi)], age_groups=[])
+    w = r["windows"][f"{lo}-{hi}"]["ever"]
+    # every spell's woman is an ever-mated woman: the window holds them all, in all generations
+    assert w["women"] == np.unique(h.female).size
+    assert sum(w["shares"]) == pytest.approx(1.0)
+    kids = Q.measure(pop, "offspring_distribution(; sex=female, mated=ever, se=none)",
+                     pop.cohort(generations=[0, 1, 2, 3]))
+    assert w["mean"] == pytest.approx(dict(zip(kids.index["labels"], kids.value))["mean"])
+    assert w["women"] >= r["windows"][f"{lo}-{hi}"]["once_intact"]["women"]

@@ -28,8 +28,10 @@ __all__ = ["FITTED_DIR", "FITTED_SCHEMA", "fitted_profile", "fitted_model"]
 
 
 def fitted_profile(name: str) -> dict[str, Any]:
-    """The fitted profile ``name`` (``profiles/data/mating_fits/<name>.json``)."""
-    path = os.path.join(FITTED_DIR, f"{name}.json")
+    """The fitted profile ``name`` (``profiles/data/mating_fits/<name>.json``), or the profile
+    file at ``name`` when that is an existing ``.json`` path (a fit exported elsewhere)."""
+    path = name if (name.endswith(".json") and os.path.isfile(name)) \
+        else os.path.join(FITTED_DIR, f"{name}.json")
     if not os.path.exists(path):
         have = sorted(f[:-5] for f in os.listdir(FITTED_DIR) if f.endswith(".json")) \
             if os.path.isdir(FITTED_DIR) else []
