@@ -2358,6 +2358,36 @@ def recruit_report(C) -> list[str]:
     return L + [""]
 
 
+def generation_yields(C, evs: list[dict], params: dict | None = None) -> dict:
+    """Per-generation cohort yields of a verified point (``profiles.build`` convention:
+    ``y_g`` = cohort members of generation ``g`` / its size, ``g`` = 0 for the latest generation,
+    -1, -2, ...): mean over seeds of each seed's mean over its cohort draws, SE over seeds, and the
+    measurement conditions."""
+    per_seed = []
+    for e in evs:
+        sizes = e["population"]["sizes"]
+        G = len(sizes) - 1
+        ys = {}
+        for r in e["cohorts"]:
+            for g, c in r["by_generation"].items():
+                ys.setdefault(int(g) - G, []).append(c / sizes[int(g)])
+        per_seed.append({g: float(np.mean(v + [0.0] * (len(e["cohorts"]) - len(v)))) for g, v in ys.items()})
+    gens = sorted({g for p_ in per_seed for g in p_}, reverse=True)
+    vals = {g: np.array([p_.get(g, 0.0) for p_ in per_seed]) for g in gens}
+    n = len(per_seed)
+    return {"values": {str(g): float(v.mean()) for g, v in vals.items()},
+            "se": {str(g): (float(v.std(ddof=1) / np.sqrt(n)) if n > 1 else None) for g, v in vals.items()},
+            "sum": float(sum(v.mean() for v in vals.values())),
+            "conditions": {"population": "the reduced UK population (uk section of the setup: last "
+                                         f"{C['uk']['generations']} generations of {C['uk']['profile']}'s "
+                                         "run-in, England and Wales births tail, independent founders)",
+                           "n_latest": int(evs[0]["population"]["sizes"][-1]) if evs else None,
+                           "scale": evs[0].get("scale") if evs else None,
+                           "seeds": [e["seed"] for e in evs], "draws_per_seed": len(evs[0]["cohorts"]) if evs else 0,
+                           "ascertainment": C["uk"]["ascertainment"], "ascertainment_params": params or {},
+                           "se": "over seeds (draws averaged within a seed)"}}
+
+
 def variants(C) -> list[tuple]:
     """The verified variants of the delivered fit: ``(name, point, targets, note)``."""
     out = []
@@ -2397,6 +2427,9 @@ def stage_export2(C, a):
                 "fresh_seeds": C["verify3"]["seeds"], "cohort_yield": b["cohort"].get("yield"),
                 "cost_out_of_seed": b.get("cost"), "cost_out_of_seed_v2_gap": b.get("cost_gap"),
                 "cost_out_of_seed_v1": b.get("cost_v1"), "cost_out_of_seed_counts": b.get("cost_counts"),
+                "generation_yields": generation_yields(C, b["evaluations"],
+                                                       {k: float(b["theta"][k]) for k in RECRUIT_KEYS if b["theta"].get(k)}),
+                "generation_birth_years": [e["population"]["birth_year"] for e in b["evaluations"]],
                 "family_by_generation": [e["population"]["family"] for e in b["evaluations"]],
                 "ne_by_generation": [e["population"]["ne"] for e in b["evaluations"]]}
 
