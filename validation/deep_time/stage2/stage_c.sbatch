@@ -11,6 +11,7 @@ export OPENBLAS_CORETYPE=Haswell   # same OpenBLAS kernels on every node type: r
 module load java/jdk-23.0.1 2>/dev/null || true
 export OMP_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1} NUMBA_NUM_THREADS=${SLURM_CPUS_PER_TASK:-1}
 export PYTHONPATH=${PIN:?}/src POPSTATGENSIM_TS_CACHE=/n/scratch/users/n/nur479/deep_time_stage2/C/ts_cache
+export POPSTATGENSIM_TILE_CACHE=/n/scratch/users/n/nur479/deep_time_stage2/C/tiles; mkdir -p $POPSTATGENSIM_TILE_CACHE
 mkdir -p $POPSTATGENSIM_TS_CACHE
 /usr/bin/time -v python $PIN/validation/deep_time/stage2/stage_c.py \
   --out /n/scratch/users/n/nur479/deep_time_stage2/C "$@"

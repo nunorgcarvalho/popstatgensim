@@ -125,7 +125,10 @@ def build(a):
     d["schedule"] = []
     d["traits"] = TRAITS
     d["target_sizes"] = {"sizes": {str(g): int(n) for g, n in table.items()}}
-    d["storage_options"] = {**(d.get("storage_options") or {}), "lazy_founders": True}
+    so = {**(d.get("storage_options") or {}), "lazy_founders": True}
+    if a.tile_processes:        # decode every founder tile once, in parallel, into a reusable file
+        so["founder_tiles"] = {"dir": a.tile_dir, "processes": int(a.tile_processes)}
+    d["storage_options"] = so
     pop = Population.from_spec(d)
     return sim, pop, ny, n0, table
 
@@ -196,6 +199,9 @@ def main():
     ap.add_argument("--threads", type=int, default=4)
     ap.add_argument("--java-gb", type=int, default=24)
     ap.add_argument("--exact", type=int, default=1, help="also the exact run-in segments")
+    ap.add_argument("--tile-processes", type=int, default=0,
+                    help="founder tile store: decode processes (0: no store)")
+    ap.add_argument("--tile-dir", default=os.environ.get("POPSTATGENSIM_TILE_CACHE"))
     ap.add_argument("--out", required=True)
     a = ap.parse_args()
     a.chroms = [c.strip() for c in str(a.chroms).split(",")]
