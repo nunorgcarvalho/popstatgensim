@@ -8,7 +8,7 @@ set -euo pipefail
 D=${PIN:?}/validation/deep_time/dispersal
 O=/n/scratch/users/n/nur479/dispersal_refit
 mkdir -p $O/logs $O/f2 $O/calib
-sbatch -J dr_f1_pilot -c 4 --mem 48G -t 3:00:00 $D/run.sbatch fit_point.py \
+sbatch -J dr_f1_pilot -c 2 --mem 48G -t 3:00:00 $D/run.sbatch fit_point.py \
   --runin 30 --t-switch 3 --long-e 0.08 --scale-e 25.4 --seed 1 --n-cohort 20000 --out $O/f2
 for c in 21 22; do
   sbatch -J dr_cache_R50_c$c -c 1 --mem 16G -t 9:00:00 $D/run.sbatch calib_point.py \

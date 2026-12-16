@@ -7,7 +7,7 @@
 set -euo pipefail
 D=${PIN:?}/validation/deep_time/dispersal
 O=/n/scratch/users/n/nur479/dispersal_refit
-sbatch -J dr_f2 -c 4 --mem 48G -t 4:00:00 --array=1-9%1 --export=ALL,PIN=$PIN $D/f2_array.sbatch
+sbatch -J dr_f2 -c 2 --mem 48G -t 4:00:00 --array=1-9%1 --export=ALL,PIN=$PIN $D/f2_array.sbatch
 sbatch -J dr_calib_R30 -c 4 --mem 48G -t 2:00:00 $D/run.sbatch calib_point.py \
   --runin 30 --t-switch 3 --long-e 0.08 --scale-e 25.4 --seed 2 --chroms 21,22 \
   --threads 4 --tile-processes 4 --out $O/calib
