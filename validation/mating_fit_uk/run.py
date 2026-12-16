@@ -55,6 +55,7 @@ from popstatgensim.profiles import mating_fit as MF   # noqa: E402
 HERE = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.dirname(HERE))                         # validation/
 sys.path.insert(0, os.path.join(os.path.dirname(HERE), "deep_time", "stage2"))
+sys.path.insert(0, HERE)
 
 
 def say(m):
@@ -2735,12 +2736,99 @@ def fit2_report(C) -> list[str]:
     return L
 
 
+def famcensus_label(C, a) -> tuple[str, str]:
+    """``(label, fit)`` of the famcensus stage: ``--fit`` (a fitted profile name or the path of a
+    profile file; ``rounds`` for the rounds model; default ``famcensus.fit``, else the config's
+    ``name``) with ``--arm`` (default ``famcensus.arm``, else ``A``)."""
+    F = C.get("famcensus", {})
+    fit = getattr(a, "fit", None) or F.get("fit") or C["name"]
+    if fit == "rounds":
+        return "rounds", fit
+    arm = getattr(a, "arm", None) or F.get("arm") or "A"
+    return f"{os.path.splitext(os.path.basename(fit))[0]}:{arm}", fit
+
+
+def famcensus_model(C, a):
+    """The model to run: a `YearlyMating` of a fit record's arm, or None for the rounds model."""
+    from popstatgensim.profiles.mating_fit.fitted import fitted_model
+
+    label, fit = famcensus_label(C, a)
+    if fit == "rounds":
+        return None
+    arm = getattr(a, "arm", None) or C.get("famcensus", {}).get("arm") or "A"
+    return fitted_model(fit, arm=arm)
+
+
+def stage_famcensus(C, a):
+    """Family sizes of ever-mated women against the 1946 Family Census (a check, nothing fitted;
+    `famcensus.py`). Runs the whole UK population (``famcensus.scale``, ``famcensus.seeds``) with
+    the fit's model (``--fit``, ``--arm``; ``--fit rounds`` for the rounds model, which has no
+    mate-pair history, so only the all-women rows by generation) and keeps aggregates in
+    ``famcensus_<label>.json`` (``--resume`` skips finished seeds). Population level only: whole
+    generations, never a recruited cohort."""
+    import famcensus as FC
+
+    K = C["famcensus"]
+    label, _ = famcensus_label(C, a)
+    name = f"famcensus_{label.replace(':', '_')}.json"
+    res = json.load(open(out_path(C, name))) if (a.resume and os.path.exists(out_path(C, name))) else {}
+    res = {"label": label, "fit": famcensus_label(C, a)[1], "scale": K["scale"], "seeds": res.get("seeds", {}),
+           "windows": [list(w) for w in K.get("windows", FC.WINDOWS)]}
+    model = famcensus_model(C, a)
+    windows = [tuple(w) for w in res["windows"]]
+    for s in K["seeds"]:
+        if str(s) in res["seeds"]:
+            continue
+        say(f"famcensus {label} seed {s}")
+        t0 = time.time()
+        pop = run_uk(C, model, K["scale"], s)
+        res["seeds"][str(s)] = FC.read_population(pop, windows)
+        res["seeds"][str(s)]["seconds"] = round(time.time() - t0, 1)
+        write(C, name, res)
+    say(f"famcensus {label}: {len(res['seeds'])} seeds -> {out_path(C, name)}")
+
+
+def stage_famcensus_report(C, a):
+    """Tables of every ``famcensus_*.json`` in the output directory beside the census rows
+    (`famcensus.py`); writes ``famcensus_report.md``."""
+    import glob
+
+    import famcensus as FC
+
+    fits, sds, ns = {}, {}, {}
+    for path in sorted(glob.glob(out_path(C, "famcensus_*.json"))):
+        r = json.load(open(path))
+        seeds = list(r["seeds"].values())
+        if not seeds:
+            continue
+        m, sd = FC.mean_readings([{k: v for k, v in x.items() if k not in ("seconds", "has_history")}
+                                  for x in seeds])
+        fits[r["label"]], sds[r["label"]] = m, sd
+        ns[r["label"]] = (len(seeds), r["scale"])
+    windows = [tuple(w) for w in C["famcensus"].get("windows", FC.WINDOWS)]
+    L = ["# Family sizes of ever-mated women against the 1946 Family Census (check; nothing fitted)", "",
+         "Population level, whole generations pooled by the year of the woman's first mate pair; no recruited "
+         "cohort. The simulated means carry the SD over seeds in brackets. " + "; ".join(f"{k}: {n} seeds at scale {sc}" for k, (n, sc) in ns.items()) + ".", "",
+         "**Caveats.** " + FC.CAVEATS, "",
+         "## By year of first marriage (Tables B.1-B.37, pooled)", ""]
+    L += FC.window_table(FC.census_by_window(windows), {k: v for k, v in fits.items() if v.get("windows")},
+                         sds=sds)
+    L += ["", "## By age at first marriage within marriage groups (Tables C)", ""]
+    L += FC.age_table(FC.census_by_age(), {k: v for k, v in fits.items() if v.get("ages")})
+    L += ["", "## By generation (women of each generation; the latest generation has no offspring yet)", ""]
+    L += FC.generation_table(fits)
+    txt = "\n".join(L) + "\n"
+    with open(out_path(C, "famcensus_report.md"), "w") as f:
+        f.write(txt)
+    print(txt)
+
+
 STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_anchor, "ways": stage_ways,
           "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "export": stage_export, "costs": stage_costs, "_cost": stage_cost_one,
           "sensitivity": stage_sensitivity, "report2": stage_report2,
           "fit2": stage_fit2, "verify2": stage_verify2, "recruit": stage_recruit,
           "export2": stage_export2, "fit3": stage_fit3, "verify3": stage_verify3, "spacing": stage_spacing,
-          "spacing_fit": stage_spacing_fit, "rounds_fs": stage_rounds_fs, "childless": stage_childless, "spacing_baseline": stage_spacing_baseline, "capped": lambda C, a: stage_capped(C, a)}
+          "spacing_fit": stage_spacing_fit, "rounds_fs": stage_rounds_fs, "childless": stage_childless, "spacing_baseline": stage_spacing_baseline, "famcensus": stage_famcensus, "famcensus_report": stage_famcensus_report, "capped": lambda C, a: stage_capped(C, a)}
 
 
 def main():
@@ -2749,6 +2837,8 @@ def main():
     ap.add_argument("--config", default=os.path.join(HERE, "config.yaml"))
     ap.add_argument("--resume", action="store_true")
     ap.add_argument("--arm", default=None)
+    ap.add_argument("--fit", default=None, help="famcensus stage: fitted profile name or path of a profile "
+                    "file (default famcensus.fit), or 'rounds'")
     ap.add_argument("--shard", default=None, metavar="K/N",
                     help="cohort stage: evaluate only design points i with i %% N == K into "
                          "cohort_<arm>.shardKofN.json (one Slurm job each); a later run without "

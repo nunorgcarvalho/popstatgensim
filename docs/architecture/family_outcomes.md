@@ -38,7 +38,7 @@ recruited cohort.
 
 | quantity | options (default) | outputs and exact definition |
 |---|---|---|
-| `offspring_distribution` | `sex` (female; male, all), `top` (4) | `"0"`, ..., `"3"`, `"4+"`: share of egos of `sex` with that many offspring (all of their offspring in the pedigree); `mean` |
+| `offspring_distribution` | `sex` (female; male, all), `top` (4), `mated` (all; ever, once_intact), `first_union` (none; `[lo, hi]`), `first_union_age` (none; `[lo, hi]`), `until` (none) | `"0"`, ..., `"3"`, `"4+"`: share of egos of `sex` with that many offspring (all of their offspring in the pedigree); `mean`. With a mate-pair condition (below) also `ever_share`, `first_union_year`, `first_union_age` |
 | `parent_age` | `sex` (female), `which` (first; all) | `mean`, `sd` of `birth_year[offspring] - birth_year[parent]`: `first`, one value per parent at the earliest birth (mean age at first offspring); `all`, one value per birth (mean age at childbearing) |
 | `mate_age_gap` | `weight` (pair; offspring) | `mean`, `sd` of the father's age minus the mother's, over mate pairs with at least one offspring and at least one member among the egos: once per pair, or once per offspring |
 | `multi_mate_parents` | `sex` (female) | over egos of `sex` with offspring: `share` with offspring by two or more mates (distinct known other parents; multi-partner fertility), `mean_mates` |
@@ -73,6 +73,29 @@ cousins (kinship 1/32) are fourth degree and so not in `degree_3`. Relatives are
 whole pedigree with `among=population` (as a population register counts them; there is no death
 in the simulation, so these are ever-born relatives, while register counts are often of living
 ones), or only among the cohort with `among=cohort` (as a biobank sees them).
+
+## Offspring numbers among women who ever mated
+
+`offspring_distribution` takes conditions on the egos' mate-pair history, for comparison with
+statistics that exist only for married women (the 1946 Family Census, Glass and Grebenik 1954):
+
+* `mated=ever`: egos with at least one spell in the mate-pair history. Childless pairs are in the
+  history, so childlessness is the share of ever-mated women without offspring (the shares
+  and `mean` are over those women). `ever_share` is the share of the egos' `sex` that ever mated.
+* `mated=once_intact`: exactly one spell and no separation (the census's women married once with the
+  marriage unbroken, as understood).
+* `first_union=[lo, hi]`: the first spell formed in the calendar years `lo <= year < hi` (year of
+  first marriage); `first_union_age=[lo, hi]`: aged `lo <= age < hi` at the first spell (age at
+  marriage). Each implies `mated=ever`. The calendar is the history's (`birth_year_mating` when
+  the population has it).
+* `until=Y`: count only offspring born in year `Y` or earlier (births recorded by a census date), so
+  an incomplete family reads as the census read it.
+
+On the cohort of a whole generation this gives the series by generation (`on: {generation: each}`);
+on a cohort of several generations the women are pooled by year of first mate pair, which is how a
+marriage cohort crosses generations. A population without a history (the rounds model) gives "not
+available" (NaN, `n_units = 0`) for any such condition. The check against the census is the
+`famcensus` stage of `validation/mating_fit_uk/run.py` (README, "Family Census check").
 
 ## Standard errors
 
