@@ -34,51 +34,60 @@ OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/cohort_yields/run.py 
 
 ## Results: the rounds model (`ukb_like@6`)
 
-**Yields** at 73,530 in the latest generation (cohorts of about 2,375), 6 seeds x 2 draws; mean
-and standard error over seeds:
+Runs after 2026-12-16 15:00 were small Slurm jobs (one core, `--nice=10000`, from pinned
+detached worktrees), per the user's relaxation of the compute gate for this stream.
 
-| generation | born (mean, SD) | y_g, births tail (stored) | y_g, flat tail |
-|---|---|---|---|
-| 0 | 1985.0, 8.7 | 0.000746 (0.000026) | 0.000734 (0.000036) |
-| -1 | 1955.5, 8.7 | 0.02390 (0.00009) | 0.02425 (0.00022) |
-| -2 | 1926.0, 8.8 | 0.00375 (0.00012) | 0.00362 (0.00006) |
-| cohort / latest | | 0.03230 (0.00012) | 0.02860 (0.00023) |
+**Yields** (births tail, the profile's own; mean and standard error over 6 seeds, 2 draws each):
 
-Earlier generations contribute nothing. The births tail's `y_g` predict 0.02840 under the flat
-tail (-0.7%, about 1 SE): they transfer. Generation -1's yield is 1.5% higher under the flat
-tail (1.5 SE), as expected from the design: participation matches UK Biobank's birth-year
-deciles at a fixed overall rate among those reached, so a generation that is relatively smaller
-gets slightly more of each birth year's places.
+| latest generation | y_0 | y_-1 | y_-2 | cohort / latest |
+|---|---|---|---|---|
+| 20,000 | 0.00101 (0.00009) | 0.02845 (0.00027) | 0.00421 (0.00014) | 0.0383 (0.0004) |
+| 73,530 | 0.000746 (0.000026) | 0.02390 (0.00009) | 0.00375 (0.00012) | 0.0323 (0.0001) |
+| **300,000 (stored)** | **0.0008003 (0.000015)** | **0.02322 (0.00006)** | **0.003537 (0.00006)** | **0.03134 (0.00006)** |
 
-**Requested against realized** (cohort of 2,500 asked, seeds 11-16 not used in the measurement,
-2 draws each; the latest generation sized from the stored `y_g`):
+Generations born about 1985 (0), 1955.5 (-1) and 1926 (-2), each with SD 8.7 years; earlier
+generations contribute nothing (one generation -3 member in the 12 cohorts of
+one check, under 0.01%). **The yields fall with the size**, roughly as an excess
+proportional to 1/N (probably the density map's 50-person floor per cell, which gives small
+populations relatively more people in sparse places; not checked). The stored yields are those
+at 300,000 in the latest generation (cohorts of about 9,400), the largest measured; the large-N
+limit is about 0.031.
 
-| tail | N_latest | realized (SE over seeds) | ratio |
-|---|---|---|---|
-| births (the profile's) | 77,400 | 2,538 (18) | 1.015 |
-| flat | 88,042 | 2,533 (25) | 1.013 |
+**Transfer between trajectories.** Under a flat tail the yields are 0.000734 / 0.02425 / 0.00362
+(sum 0.02860) at 73,530 and 0.000764 / 0.02313 / 0.003506 (sum 0.02740) at 300,000; the births
+tail's yields predict the flat sum within -0.7% and +0.6% (about 1-2 SE). Generation -1's yield
+is up to 1.5% higher under the flat tail at the smaller size, as expected from the design:
+participation matches UK Biobank's birth-year deciles at a fixed overall rate among those
+reached, so a generation that is relatively smaller gets slightly more of each birth year's
+places. The effect on the cohort size is within the seed noise.
 
-Version 5's single yield (0.0272) would have asked for 91,912 in the latest generation and
-given about 2,970 under the births tail (+19%). The remaining 1.3-1.5% is about 2 SE of the
-seed noise of the check combined with that of the measurement (0.35%); it may be noise or a
-small size effect (the yields depend on the size, see below).
+**Requested against realized** with the stored yields (seeds 11-16, not used in the measurement,
+2 draws each; mean and SE over seeds):
 
-**Size dependence.** At 20,000 in the latest generation (one seed, one draw) the cohort over the
-latest generation was 0.038 against 0.032 at 73,530: the yields are measured at the scale of the
-reduced runs and should be rechecked for cohorts far from 2,500 (a 20,000 cohort needs about
-620,000 in the latest generation, beyond the local budget).
+| asked | births tail: N_latest, realized (SE), ratio | flat tail: N_latest, realized (SE), ratio |
+|---|---|---|
+| 10,000 | 319,048; 9,951 (33); 0.995 | 362,882; 9,981 (28); 0.998 |
+| 5,000 | 159,524; 5,038 (21); 1.008 | 181,442; 5,045 (31); 1.009 |
+| 2,500 | 79,764; 2,582 (23); 1.033 | 90,722; 2,617 (16); 1.047 |
+
+The cohort comes out at the size asked within about 1% from 5,000 up, under both trajectories,
+with the same yields; at 2,500 it is 3-5% large (the size effect above). With version 5's single
+yield (0.0272) a 10,000 cohort under the births tail would have come out about 15% large.
+Earlier, with the yields measured at 73,530, a 2,500 cohort came out at 1.015 (births) and 1.013
+(flat), and a 10,000 cohort at 0.974 and 0.970.
 
 **Split across generations and birth years.** Share of the cohort by generation (0 / -1 / -2),
-realized against the share implied by UK Biobank's birth-year deciles (uniform within deciles)
-and who is born in each year in the simulation:
+realized (the 10,000 check) against the share implied by UK Biobank's birth-year deciles (uniform
+within deciles) and who is born in each year in the simulation (the 300,000 measurement):
 
 | tail | realized | implied by UK Biobank's years |
 |---|---|---|
-| births | 0.023 / 0.852 / 0.125 | 0.030 / 0.843 / 0.127 |
-| flat | 0.026 / 0.848 / 0.127 | 0.033 / 0.835 / 0.131 |
+| births | 0.025 / 0.852 / 0.123 | 0.031 / 0.842 / 0.127 |
+| flat | 0.028 / 0.843 / 0.130 | 0.034 / 0.833 / 0.133 |
 
-The cohort's birth-year deciles (births tail) are 1937.0, 1941.0, 1944.1, 1946.2, 1948.3, 1950.4,
-1953.2, 1956.0, 1959.8, 1963.8, 1971.0 against UK Biobank's 1937, 1941, 1944, 1946, 1948, 1950,
-1953, 1956, 1960, 1964, 1971 (flat: within 0.4 years too). Generation 0 supplies slightly less
-than implied (2.3% against 3.0%); probably because its few eligible members (born 1966-1970)
-have fewer recruited relatives to be referred through, not checked.
+The cohort's birth-year deciles (10,000 check, births tail) are 1937.0, 1941.1, 1944.1, 1946.2,
+1948.3, 1950.4, 1953.2, 1956.1, 1959.8, 1963.9, 1971.0 against UK Biobank's 1937, 1941, 1944,
+1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971 (flat tail and every other size: within 0.4
+years too). Generation 0 supplies slightly less than implied (2.5% against 3.1%), probably
+because its few eligible members (born 1966-1970) have fewer recruited relatives to be referred
+through; not checked.
