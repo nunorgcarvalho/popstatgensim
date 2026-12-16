@@ -39,7 +39,9 @@ pair-years.
 the reproduction phase alone, using common random numbers and summing birth probabilities
 rather than births. The solve makes the expected number of children, given the generation's
 mating history, equal the target. The births are then drawn with fresh randomness, so the
-realized size varies around the target and the deviations do not accumulate.
+realized size varies around the target and the deviations do not accumulate. The solve's draws
+record no births: the reproduction kernel's count-only mode makes the same draws in the same
+order. Births are collected only on the final draw.
 `size="exact"` draws births with a fixed total instead: with the same uniforms, `nu` is raised
 until at least the target is born (within 0.1% above it), and the surplus births are removed at
 random (single births first). `size="free"` uses `fertility_level` as given.
@@ -95,6 +97,16 @@ Exact matching costs `O(n^2)` per sweep, and the exact sampler is used only for 
 Cost per year is `O(n k)` per sweep. With one-sided candidate lists (the prototype's
 `fastmatch.py`), first-year mating rates came out up to about 8% above target; the symmetric
 graph removes that.
+
+The work per individual does not depend on how crowded its grid cell is. A proposal reads the
+cumulative member counts of the `3^d` neighboring cells and draws a position; it never scans
+the members. The graph has at most `k` edges per individual (26 to 31 in practice), and the
+proposal and inclusion terms are computed once per individual: each takes one value for a near
+member and one for a far member. Uneven density, such as the UK map with a 7 km location kernel,
+fills cells far beyond `k`: at 150,000 per generation, 73% of individuals are in cells holding
+more than 32 of their pool, and the largest such cell holds about 2,300. Cost still grows about
+in proportion to size (see "Cost" under Validation). `validation/yearly_mating_profile.py`
+times each phase in process time and records the cells' occupancy and the graph's degrees.
 
 ## Choosing a mate for one individual
 
@@ -194,6 +206,20 @@ Results of 2026-12-15 (one core each):
   node gives the same time for every version and either birth-year setting), 1.7 to 2.2 GB
   peak; 55 to 60 s at 200,000 (0.8 GB); 5 to 6 s at 20,000. Almost all of it is matching;
   reproduction, including the size solve, is about 4%.
+* **Cost in the UK setup** (2026-12-16, `validation/yearly_mating_profile.py`; the provisional
+  UK fit's model with 7 km location matching on the map of `population:uk_1900_1970@5`,
+  constant size; one dedicated Broadwell core at 2.1 GHz, wall within 1% of process time):
+  5.2 s per generation at 20,000, 21.8 s at 74,000, 48.9 s at 150,000 and 95.4 s at 300,000;
+  peak memory 0.33, 0.35, 0.50 and 0.78 GB. Each phase grows with a log-log slope of 1.04 to
+  1.13 in size, and the total grows with a slope of 1.08. The extrapolation to 735,000 is about
+  240 s per generation on such a core, and faster nodes are about 1.7 times quicker. The
+  "6.7 times the time for 3.7 times the size" read earlier from the UK fit's `costs` stage came
+  from wall times on a shared core. On a dedicated core the same runs (the reduced UK trajectory
+  at scales 0.0272 and 0.1, per-generation inputs on) take 5.8 and 25.2 s per generation, 4.2
+  times as long for 3.7 times the size. The generic setup above, timed on the same cores, takes
+  8.2, 35.2, 79.4 and 166.8 s at 20,000, 74,000, 150,000 and 300,000 (0.29 to 0.96 GB), a
+  slope of 1.12. Its kinship terms are 16% of the time, and reproduction, whose slope is about
+  1.4 because of random access, is 7% at 300,000.
 
 Birth-year gaps between relatives (generation 10 of the 20,000 runs; directed relations: mean
 and SD of the younger member's year minus the older's; siblings and cousins: mean absolute gap
