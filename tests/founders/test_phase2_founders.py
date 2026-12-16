@@ -85,3 +85,136 @@ def test_amplified_coalescent_expands_panel_and_matches_analytical_kinship(monke
     assert pop.individuals.n == 3 * 800
     g = pop.genome.genotypes(pop.cohort().idx, np.arange(min(20, pop.map.n_sites)))
     assert g.shape == (800, min(20, pop.map.n_sites))
+
+
+def test_split_ancestry_cache_and_mutation_scale_shortfall(monkeypatch, tmp_path):
+    """PSGS-A2: split {anc_digest}.anc.tsz cache lets WGS reuse ancestry without re-running
+    sim_ancestry, and mutation_scale enforces zero MAF/window shortfall (raise or fallback)."""
+    from popstatgensim.founders.sites import ArrayShortfallError
+
+    cache = tmp_path / "tscache"
+    monkeypatch.setenv("POPSTATGENSIM_TS_CACHE", str(cache))
+
+    # 1. Run scaled view first -> populates .anc.tsz and mutated .tsz
+    base = Coalescent(
+        samples={"pop": 150},
+        handoff_size=4000.0,
+        chromosomes=("1",),
+        genetic_map=None,
+        length_bp=2e6,
+        recombination_rate=1e-8,
+        mutation_rate=2.36e-8,
+        recent_model=("dtwf", 20.0),
+        library_size=4,
+        realization=0,
+    )
+    assert "mutation_scale" not in base.to_dict()
+    assert "shortfall_policy" not in base.to_dict()
+    scaled = base.replace(mutation_scale=0.25)
+    assert scaled.to_dict()["mutation_scale"] == 0.25
+    assert scaled.library_seed(0) == base.library_seed(0)
+
+    mp_s, f_s = scaled.make({"kind": "sites", "select": "sequence"}, np.random.default_rng(1))
+    anc_files = list(cache.glob("*.anc.tsz"))
+    assert len(anc_files) == 1
+    assert f_s.haplotypes.provenance["mutation_scale"] == 0.25
+    assert f_s.haplotypes.provenance["ancestry_reused"] == []
+
+    # 2. WGS (mutation_scale=1.0) MUST reuse .anc.tsz without calling simulate_ancestry
+    called = []
+
+    def _forbid_ancestry(self, seed, chrom):
+        called.append((seed, chrom))
+        raise AssertionError("simulate_ancestry must not be called on ancestry cache hit")
+
+    monkeypatch.setattr(Coalescent, "simulate_ancestry", _forbid_ancestry)
+    mp_w, f_w = base.make({"kind": "sites", "select": "sequence"}, np.random.default_rng(1))
+    assert not called
+    assert f_w.haplotypes.provenance["ancestry_reused"] == ["1"]
+    assert mp_w.n_sites > 2.5 * mp_s.n_sites  # ~4x more mutations at full rate
+
+    # 3. Severe mutation_scale=0.005 triggers ArrayShortfallError under default raise policy
+    tiny = base.replace(mutation_scale=0.005)
+    with pytest.raises(ArrayShortfallError, match="shortfall"):
+        tiny.make({"kind": "sites", "select": "array"}, np.random.default_rng(1))
+
+    # 4. shortfall_policy="fallback" falls back to mutation_scale=1.0 reusing ancestry
+    # (on a sufficiently large sample/rate where mutation_scale=1.0 has no shortfall; here
+    #  with n=150 fallback still returns a valid founder set with mutation_scale=1.0)
+    fb = base.replace(mutation_scale=0.005, shortfall_policy="fallback")
+    mp_fb, f_fb = fb.make({"kind": "sites", "select": "array"}, np.random.default_rng(1))
+    assert "mutation_scale" not in f_fb.haplotypes.provenance
+    assert mp_fb.n_sites > 0
+
+
+def test_mutation_scale_array_validation_vs_full_rate(monkeypatch, tmp_path):
+    """PSGS-A2 quantitative validation: array MAF histogram, spacing, LD decay, and mean LD
+    score at mutation_scale=0.25 match mutation_scale=1.0 with zero bin shortfall."""
+    from popstatgensim.founders.spectra import allele_spectrum
+
+    cache = tmp_path / "tscache"
+    monkeypatch.setenv("POPSTATGENSIM_TS_CACHE", str(cache))
+
+    # 3 Mb chromosome, N=3000 diploids (6000 haps so 1/6000 = 1.67e-4 populates bin 0
+    # [0, 0.0002)), Ne=25000, mutation_rate=4e-8 -> zero shortfall in ALL 58 UKB array MAF bins
+    # even at mutation_scale=0.25!
+    full = Coalescent(
+        samples={"pop": 3000},
+        handoff_size=25_000.0,
+        chromosomes=("1",),
+        genetic_map=None,
+        length_bp=3e6,
+        recombination_rate=1e-8,
+        mutation_rate=4e-8,
+        recent_model=("dtwf", 20.0),
+        library_size=2,
+        realization=0,
+    )
+    scaled = full.replace(mutation_scale=0.25)
+
+    mp_f, f_f = full.make({"kind": "sites", "select": "array"}, np.random.default_rng(1))
+    mp_s, f_s = scaled.make({"kind": "sites", "select": "array"}, np.random.default_rng(1))
+    # Zero shortfall asserted inside make() for scaled, and check report explicitly
+    rep_s = f_s.haplotypes.provenance["sites"]["per_chromosome"][0]
+    rep_f = f_f.haplotypes.provenance["sites"]["per_chromosome"][0]
+    assert rep_s["shortfall"] == 0 and rep_s["window_shortfall"] == 0
+    assert rep_f["shortfall"] == 0
+    assert mp_s.n_sites == mp_f.n_sites
+
+    # 1. Exact MAF histogram match
+    sp = allele_spectrum("ukb_array")
+    maf_f = np.minimum(f_f.freq, 1.0 - f_f.freq)
+    maf_s = np.minimum(f_s.freq, 1.0 - f_s.freq)
+    hist_f = np.histogram(maf_f, sp.edges)[0]
+    hist_s = np.histogram(maf_s, sp.edges)[0]
+    np.testing.assert_array_equal(hist_s, hist_f)
+
+    # 2. Inter-site spacing distribution matches
+    sp_f = np.diff(mp_f.pos_bp)
+    sp_s = np.diff(mp_s.pos_bp)
+    assert sp_s.mean() == pytest.approx(sp_f.mean(), rel=0.05)
+
+    # 3. LD decay and mean LD score on a subset of 400 individuals match closely
+    def _ld_summary(mp, fnd):
+        H = fnd.haplotypes.block(0, mp.n_sites, rows=np.arange(800))
+        G = (H[0::2] + H[1::2]).astype(np.float64)
+        mu = G.mean(axis=0)
+        sd = G.std(axis=0)
+        ok = sd > 0
+        Z = np.zeros_like(G)
+        Z[:, ok] = (G[:, ok] - mu[ok]) / sd[ok]
+        R = (Z.T @ Z) / G.shape[0]
+        R2 = R * R
+        mean_ld = float(R2.sum(axis=1).mean())
+        pos = mp.pos_bp
+        d = np.abs(pos[:, None] - pos[None, :])
+        near = float(R2[(d > 0) & (d <= 25_000)].mean())
+        mid = float(R2[(d > 25_000) & (d <= 100_000)].mean())
+        return mean_ld, near, mid
+
+    ld_f, near_f, mid_f = _ld_summary(mp_f, f_f)
+    ld_s, near_s, mid_s = _ld_summary(mp_s, f_s)
+    assert ld_s == pytest.approx(ld_f, rel=0.12)
+    assert near_s == pytest.approx(near_f, rel=0.20)
+    assert mid_s == pytest.approx(mid_f, rel=0.20)
+

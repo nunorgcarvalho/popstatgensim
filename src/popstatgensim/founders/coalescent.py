@@ -56,6 +56,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import logging
 import os
 import shutil
 from pathlib import Path
@@ -69,8 +70,10 @@ from ..genome.founders import FounderHaplotypes, _as_index
 from ..genome.map import GenomeMap
 from . import histories as _hist
 from .base import Founders, FounderSpec
-from .sites import parse_rule, select_sites
+from .sites import ArrayShortfallError, parse_rule, select_sites
 from .treeseq import CACHE_BYTES, TS_BYTES, ChromosomeSource, TreeSequenceHaplotypes, site_counts
+
+log = logging.getLogger(__name__)
 
 __all__ = ["Coalescent", "TreeSequence", "AmplifiedCoalescent", "AmplifiedHaplotypes",
            "amplify_coalescent", "cache_dir", "TS_RECIPE_FORMAT", "DEFAULT_MUTATION_RATE"]
@@ -309,7 +312,8 @@ def _as_sites(genome):
 def _build(names: list[str], loaders: list[_Loader], rate_maps: list, samples: np.ndarray,
            deme: np.ndarray, deme_names: list[str], sites, *, cache_bytes: int, ts_bytes: int,
            keep_loaded: bool, provenance: dict, first=None,
-           meta_cache_dir: Path | None = None) -> tuple[GenomeMap, Founders]:
+           meta_cache_dir: Path | None = None,
+           strict_array: bool = False) -> tuple[GenomeMap, Founders]:
     """Count, select, and wrap: the map and founders of the chromosomes' tree sequences.
     ``first`` is the first chromosome's tree sequence when the caller has loaded it already."""
     rule = parse_rule(sites.select)
@@ -353,7 +357,8 @@ def _build(names: list[str], loaders: list[_Loader], rate_maps: list, samples: n
             held.append(None)
         del ts
     sel = select_sites(rule, counts, samples.shape[0], positions, lengths,
-                       wanted if rule.kind == "positions" else None)
+                       wanted if rule.kind == "positions" else None,
+                       strict_array=strict_array)
     chrom, pos_bp, pos_cm, chrom_cm, cnt, sources = [], [], [], [], [], []
     for c, ids in enumerate(sel.site_ids):
         rm = rate_maps[c]
@@ -459,12 +464,22 @@ class Coalescent(FounderSpec, kind="coalescent"):
     length_bp: float | None = None
     recombination_rate: float | None = None
     mutation_rate: float | None = None
+    mutation_scale: float = 1.0
+    shortfall_policy: Literal["raise", "fallback"] = "raise"
     recent_model: tuple[str, float | str] | None = ("dtwf", "auto")
     library_size: int | None = None
     realization: int | None = None
     runin: float | None = None
 
     supplies_map = True
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        if out.get("mutation_scale") == 1.0:
+            out.pop("mutation_scale", None)
+        if out.get("shortfall_policy") == "raise":
+            out.pop("shortfall_policy", None)
+        return out
 
     def validate(self):
         if not self.samples or any(int(v) < 1 for v in self.samples.values()):
@@ -490,6 +505,11 @@ class Coalescent(FounderSpec, kind="coalescent"):
                              "(genetic_map None)")
         if self.mutation_rate is not None and not self.mutation_rate > 0:
             raise ValueError("mutation_rate must be > 0")
+        if not (np.isfinite(self.mutation_scale) and self.mutation_scale > 0):
+            raise ValueError(f"mutation_scale must be > 0, got {self.mutation_scale}")
+        if self.shortfall_policy not in ("raise", "fallback"):
+            raise ValueError(f"shortfall_policy must be 'raise' or 'fallback', got "
+                             f"{self.shortfall_policy!r}")
         if self.recent_model is not None:
             kind, t = self.recent_model
             if kind != "dtwf" or not (t == "auto" or (not isinstance(t, str) and t > 0)):
@@ -580,6 +600,9 @@ class Coalescent(FounderSpec, kind="coalescent"):
                 return float(r)
         return DEFAULT_MUTATION_RATE
 
+    def _effective_mutation_rate(self) -> float:
+        return self._mutation_rate() * float(self.mutation_scale)
+
     def rate_map(self, chrom: str):
         """The recombination map of chromosome ``chrom`` (msprime.RateMap)."""
         return _rate_map(self.genetic_map, self.species, _chrom_id(chrom), self.length_bp,
@@ -590,10 +613,19 @@ class Coalescent(FounderSpec, kind="coalescent"):
         policy, and not the list of chromosomes (each chromosome's history is keyed by its name,
         so adding a chromosome leaves the others as they were)."""
         d = self.to_dict()
-        for k in ("library_size", "realization", "kind", "chromosomes"):
+        for k in ("library_size", "realization", "kind", "chromosomes", "shortfall_policy"):
             d.pop(k, None)
         if d.get("runin") is None:      # added in stage 1c: older recipes keep their digests
             d.pop("runin", None)
+        if d.get("mutation_scale") == 1.0:
+            d.pop("mutation_scale", None)
+        return d
+
+    def _ancestry_content(self) -> dict:
+        """Ancestry-only content (independent of mutation_rate and mutation_scale)."""
+        d = self._history_content()
+        d.pop("mutation_rate", None)
+        d.pop("mutation_scale", None)
         return d
 
     def dtwf_window(self, demography=None) -> float | None:
@@ -607,6 +639,14 @@ class Coalescent(FounderSpec, kind="coalescent"):
         dem = self.demography_model() if demography is None else demography
         return _hist.dtwf_window(dem, list(self.samples))
 
+    def ancestry_recipe(self, seed: int, chrom: str, versions: dict | None = None) -> dict:
+        """The unmutated ancestry recipe of chromosome ``chrom`` (for ``{anc_digest}.anc.tsz``)."""
+        return {"format": TS_RECIPE_FORMAT, "stage": "ancestry",
+                "history": self._ancestry_content(),
+                "chromosome": _chrom_id(chrom), "seed": int(seed),
+                "versions": versions if versions is not None
+                else _versions(self._uses_stdpopsim())}
+
     def recipe(self, seed: int, chrom: str, versions: dict | None = None) -> dict:
         """The recipe of chromosome ``chrom`` of the realization with ``seed``: what its digest
         covers."""
@@ -616,30 +656,43 @@ class Coalescent(FounderSpec, kind="coalescent"):
                 else _versions(self._uses_stdpopsim())}
 
     def library_seed(self, member: int) -> int:
-        """Seed of library member ``member`` (a function of the spec alone)."""
-        return _derive(_sha({"format": TS_RECIPE_FORMAT, "history": self._history_content()}),
-                       int(member))
+        """Seed of library member ``member`` (a function of the spec alone; independent of
+        ``mutation_scale`` so scaled array views and full WGS runs share ancestry)."""
+        h = self._history_content()
+        h.pop("mutation_scale", None)
+        return _derive(_sha({"format": TS_RECIPE_FORMAT, "history": h}), int(member))
 
-    def simulate(self, seed: int, chrom: str):
-        """Simulate chromosome ``chrom`` of the realization with ``seed``: a tskit.TreeSequence
-        whose samples are the founders (individual ``i`` has nodes ``2 i``, ``2 i + 1``)."""
+    def simulate_ancestry(self, seed: int, chrom: str):
+        """Simulate the unmutated ancestry tree sequence of chromosome ``chrom``."""
         msprime = require("msprime", "coalescent")
         key = _name_key(_chrom_id(chrom))
-        a_seed, m_seed = _derive(seed, key, 0), _derive(seed, key, 1)
+        a_seed = _derive(seed, key, 0)
         dem = self.demography_model()
         window = self.dtwf_window(dem)
         model = None
         if window is not None:
             model = [msprime.DiscreteTimeWrightFisher(duration=window),
                      msprime.StandardCoalescent()]
-        ts = msprime.sim_ancestry(
+        return msprime.sim_ancestry(
             samples={k: int(v) for k, v in self.samples.items()},
             demography=dem, recombination_rate=self.rate_map(chrom),
             model=model, random_seed=a_seed, discrete_genome=True,
             record_provenance=False)       # it would hold the whole genetic map; the recipe is
         #                                  # the provenance
-        return msprime.sim_mutations(ts, rate=self._mutation_rate(), random_seed=m_seed,
-                                     model=msprime.BinaryMutationModel(), discrete_genome=True)
+
+    def mutate_ancestry(self, ts_anc, seed: int, chrom: str):
+        """Overlay binary mutations on an unmutated ancestry tree sequence ``ts_anc``."""
+        msprime = require("msprime", "coalescent")
+        key = _name_key(_chrom_id(chrom))
+        m_seed = _derive(seed, key, 1)
+        return msprime.sim_mutations(ts_anc, rate=self._effective_mutation_rate(),
+                                     random_seed=m_seed, model=msprime.BinaryMutationModel(),
+                                     discrete_genome=True)
+
+    def simulate(self, seed: int, chrom: str):
+        """Simulate chromosome ``chrom`` of the realization with ``seed``: a tskit.TreeSequence
+        whose samples are the founders (individual ``i`` has nodes ``2 i``, ``2 i + 1``)."""
+        return self.mutate_ancestry(self.simulate_ancestry(seed, chrom), seed, chrom)
 
     # -- realization ----------------------------------------------------------------------
 
@@ -690,11 +743,14 @@ class Coalescent(FounderSpec, kind="coalescent"):
         want = cur if versions is None else dict(versions)
         cache = cache_dir()
         names = [_chrom_id(c) for c in self.chromosomes]
-        loaders, rate_maps, digests, simulated = [], [], [], []
+        loaders, rate_maps, digests, anc_digests, simulated, ancestry_reused = [], [], [], [], [], []
         for name in names:
             digest = _sha(self.recipe(real["seed"], name, want))
+            anc_digest = _sha(self.ancestry_recipe(real["seed"], name, want))
             fname = f"{digest}.tsz"
+            anc_fname = f"{anc_digest}.anc.tsz"
             paths = [Path(d) / fname for d in search] + ([cache / fname] if cache else [])
+            anc_paths = [Path(d) / anc_fname for d in search] + ([cache / anc_fname] if cache else [])
             load = _Loader(paths)
             if load.file is None:
                 if want != cur:
@@ -705,7 +761,18 @@ class Coalescent(FounderSpec, kind="coalescent"):
                         f"cached and was simulated with {want}; this installation has {cur}, "
                         "which may simulate a different history. Install those versions, or "
                         "restore the cached tree sequence")
-                ts = self.simulate(real["seed"], name)
+                anc_load = _Loader(anc_paths)
+                if anc_load.file is not None:
+                    ts_anc = anc_load()
+                    ancestry_reused.append(name)
+                else:
+                    ts_anc = self.simulate_ancestry(real["seed"], name)
+                    if cache is not None:
+                        _write_tsz(ts_anc, cache / anc_fname)
+                        with open(cache / f"{anc_digest}.anc.json", "w", encoding="utf-8") as fh:
+                            json.dump(self.ancestry_recipe(real["seed"], name, want), fh, indent=1)
+                ts = self.mutate_ancestry(ts_anc, real["seed"], name)
+                del ts_anc
                 if cache is not None:
                     _write_tsz(ts, cache / fname)
                     with open(cache / f"{digest}.json", "w", encoding="utf-8") as fh:
@@ -718,6 +785,7 @@ class Coalescent(FounderSpec, kind="coalescent"):
                 loaders.append(load)
             rate_maps.append(self.rate_map(name))
             digests.append(digest)
+            anc_digests.append(anc_digest)
         first = None
         meta0 = (None if cache is None or isinstance(loaders[0], _FirstThen)
                  else _read_meta(loaders[0].file))
@@ -733,12 +801,34 @@ class Coalescent(FounderSpec, kind="coalescent"):
         remap = np.array([order.index(n) for n in found], dtype=np.int32)
         deme = remap[deme]
         prov = {"kind": "coalescent", "realization": real, "versions": want,
-                "digests": dict(zip(names, digests)), "simulated": simulated,
+                "digests": dict(zip(names, digests)),
+                "ancestry_digests": dict(zip(names, anc_digests)),
+                "simulated": simulated,
+                "ancestry_reused": ancestry_reused,
                 "dtwf_window": self.dtwf_window()}
-        return _build(names, loaders, rate_maps, samples, deme, order, sites,
-                      cache_bytes=cache_bytes, ts_bytes=ts_bytes,
-                      keep_loaded=cache is None, provenance=prov, first=first,
-                      meta_cache_dir=cache)
+        if self.mutation_scale != 1.0:
+            prov["mutation_scale"] = float(self.mutation_scale)
+        try:
+            return _build(names, loaders, rate_maps, samples, deme, order, sites,
+                          cache_bytes=cache_bytes, ts_bytes=ts_bytes,
+                          keep_loaded=cache is None, provenance=prov, first=first,
+                          meta_cache_dir=cache,
+                          strict_array=(self.mutation_scale != 1.0))
+        except ArrayShortfallError as exc:
+            if self.mutation_scale != 1.0 and self.shortfall_policy == "fallback":
+                log.warning(
+                    "mutation_scale=%g caused array shortfall (%s); falling back to "
+                    "mutation_scale=1.0 (reusing cached ancestry)",
+                    self.mutation_scale, exc,
+                )
+                return self.replace(mutation_scale=1.0).make(
+                    genome, rng, cache_bytes=cache_bytes, ts_bytes=ts_bytes,
+                    search=search, realization=real, versions=versions,
+                )
+            raise ArrayShortfallError(
+                f"mutation_scale={self.mutation_scale:g}: {exc}; increase mutation_scale to 1.0 "
+                "or set shortfall_policy='fallback'"
+            ) from exc
 
 
 class _FirstThen:
