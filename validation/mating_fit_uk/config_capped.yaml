@@ -246,6 +246,7 @@ fit3:
 # between the degree-2 gap shares and the counts; not adopted).
 verify3:
   seeds: [601, 602, 603, 604]
+  seeds_other: [601, 602]   # the other points (shared core, 2026-12-16)
   draws: 4
   extra:
     span_midpoint_+1.5: {share_propensity: delivered, midpoint_shift: 1.5}
@@ -253,6 +254,15 @@ verify3:
 export2:
   arm: delivered
   note: "PROVISIONAL UK fit of the yearly model with re-mating capped at the baseline (user decisions of 2026-12-16: separation about 10% by year 10, founders' birth-year SD 6, targets ukb_family_counts@2 with related; the degree-2 birth-year gap bins are a known mismatch, reported, not fitted). Arm A (delivered): the tail's sizes met by the ever-mating share deviation and the fertility level, the released ascertainment. by_targets also holds the recruitment sensitivity (family_sd fitted) and the span row (not adopted). Rerun after the dispersal refit with validation/mating_fit_uk/run.py capped --config validation/mating_fit_uk/config_capped.yaml. The first provisional fit (uk_yearly_provisional) is kept beside it."
+
+# The delivered fit with the childless share as an ordinary target (user, 2026-12-16): each adults'
+# generation that ONS's completed-childlessness series covers (at least min_coverage of its women
+# born 1920-1973) is pulled, symmetrically, toward ONS's value for those women (ONS, "Childbearing
+# for women born in different years, England and Wales: 2018", Figure 4, completed childlessness
+# by year of birth; run.py ONS_CHILDLESS). Kept as a variant beside the unconstrained fit.
+childless_fit:
+  tolerance: 0.02
+  min_coverage: 0.5
 
 # UK Biobank's full-sibling pairs (user decision of 2026-12-16): the absolute birth-year gap.
 # Aggregates of the SibReg pair set /n/scratch/users/n/nur479/ukb_data/sibreg/pairs.parquet,
@@ -276,6 +286,15 @@ cohort_targets_related_fs_gap:
   fs_gap_6_10: {value: 0.242, tolerance: 0.03}
   fs_gap_11p: {value: 0.070, tolerance: 0.03}
   fs_gap_sd: {value: 3.342, tolerance: 0.4, use: check}
+  # Ni Bhrolchain (1987), Population Studies 41(1):103-125, Table 3: median birth intervals in
+  # months among ever-married women with the next birth within 10 years (England and Wales, period
+  # life tables from the 1971 Census maternity histories), 1951-1966 rows: B12 34.4/31.2/29.0/27.7,
+  # B23 34.9/34.5/32.2/34.7; targets about 31 and 34 months (coordinator, 2026-12-16), in years.
+  # Simulated: intervals whose later birth's recorded year is 1951-1966, capped at 10 years.
+  B12_median: {value: 2.583, tolerance: 0.25}
+  B23_median: {value: 2.833, tolerance: 0.25}
+  B12_iqr: {value: 2.0, tolerance: 0.5, use: check}
+  B23_iqr: {value: 2.74, tolerance: 0.5, use: check}
   deg2_gap_0_9: {value: 0.307, tolerance: 0.05, use: check}
   deg2_gap_10_19: {value: 0.432, tolerance: 0.05, use: check}
   deg2_gap_20p: {value: 0.261, tolerance: 0.05, use: check}
@@ -285,17 +304,42 @@ cohort_targets_related_fs_gap:
 # after a birth (birth_gap: 1 = births at least two calendar years apart, 0 = one), the parity
 # factors, and the pair-duration profile of fertility (fertility_by_pair_age: 1 + boost
 # exp(-years since the pair formed / scale), which front-loads a union's births).
+# One seed per point (four cohort draws): the allocation's single core is shared (2026-12-16).
 spacing:
   remating: 1.0
   scale: 0.1
-  seeds: [1, 2]
+  seeds: [1]
   draws: 4
   reanchor: {scale: 0.03, seed: 1}
   points:
     - {name: reference}
     - {name: birth_gap_0, set: {birth_gap: 0}}
-    - {name: parity_h1_x1.5, shift: {fertility_by_parity.h1: 0.405}}
     - {name: parity_all_x1.5, shift: {fertility_by_parity.h1: 0.405, fertility_by_parity.h2: 0.405, fertility_by_parity.h3: 0.405}}
     - {name: pair_boost_3, set: {fertility_by_pair_age.boost: 3.0}}
     - {name: pair_boost_3_scale_5, set: {fertility_by_pair_age.boost: 3.0, fertility_by_pair_age.scale: 5.0}}
     - {name: birth_gap_0_pair_boost_3, set: {birth_gap: 0, fertility_by_pair_age.boost: 3.0}}
+
+# Side fit of the spacing inputs, every generation, at the delivered fit's way (b) share, to the
+# counts plus UK Biobank's full-sibling gap and the published median birth intervals
+# (cohort_targets_related_fs_gap). A variant beside the delivered fit, not a replacement.
+# Parameters (log-scale shifts): the parity factors (all three together; they also set the
+# progression to the next birth) and the pair-duration boost (front-loads a union's births, the
+# existing input that shortens intervals at a given family size). base_point: birth_gap (integer)
+# from the spacing sensitivity. One seed per design point and two fresh seeds for verification
+# (shared core; more seeds deferred).
+spacing_fit:
+  targets: cohort_targets_related_fs_gap
+  remating: 1.0
+  scale: 0.1
+  seeds: [1]
+  draws: 4
+  verify_seeds: [601, 602]
+  reanchor: {scale: 0.03, seed: 1}
+  base_point: {set: {birth_gap: 0}}
+  parameters:
+    - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-0.4, 0.6]}
+    - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [0.0, 1.6]}
+
+# The rounds model's full-sibling gap and intervals at fresh seeds.
+rounds_fs:
+  seeds: [601, 602]
