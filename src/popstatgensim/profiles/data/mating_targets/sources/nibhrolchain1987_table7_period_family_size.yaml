@@ -1,0 +1,29 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Ni Bhrolchain, M. (1987). Period parity progression ratios and birth intervals in England and Wales, 1941-1971:
+  a synthetic life table analysis. Population Studies 41(1):103-125. DOI 10.1080/0032472031000142556 (JSTOR stable
+  2174328).'
+table: Table 7
+title: Family size distributions among married women implied by the period parity progression ratios, England and
+  Wales, 1951-70/1
+pages: {pdf: p. 21, printed: 122}
+population: Ever-married women (single and ever-married women for the marriage column), England and Wales; marriage
+  and maternity histories of a 1% sample of women aged 16-59 at the 1971 Census (102,547 ever-married women in the
+  birth interval tables). Period (synthetic cohort) life tables by calendar year of the birth, not cohorts. Only
+  legitimate births; records truncated at the woman's 45th birthday; marriages before January 1941 have no marriage
+  date, so marriage-to-first-birth measures start in 1951 (pp. 107-109).
+units: per cent of married women by number of births
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: ['Synthetic (period) completed family size: the distribution a married woman would have if she lived through
+    the year''s parity progression ratios a0-a5; not a cohort''s completed fertility.', Rounded to whole per cent;
+    rows sum to 99-101.]
+verification: 'Read from a 220 dpi page image (the text layer garbles this table); re-read once more: agrees.'
+columns: [year, '0', '1', '2', '3', 4+]
+rows:
+- ['1951', 17, 25, 30, 14, 15]
+- ['1956', 14, 21, 33, 17, 15]
+- ['1961', 11, 17, 33, 18, 21]
+- ['1966', 8, 14, 37, 21, 19]
+- [1970/71, 12, 16, 39, 21, 12]

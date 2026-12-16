@@ -1,0 +1,28 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Glass, D. V. and Grebenik, E. (1954). The Trend and Pattern of Fertility in Great Britain: a report on
+  the Family Census of 1946. Part II: Tables. Papers of the Royal Commission on Population, vol. VI. London: HMSO.
+  Scan: Wellcome Collection, https://wellcomecollection.org/works/ad6svc2j (b19412964_part1.pdf).'
+table: Tables D.1-D.2 (census-date rows only)
+title: Average family size at different durations of marriage, by year of first marriage and age at marriage (all
+  social status categories, Group A)
+pages: {pdf: 93, printed: 82}
+population: 'Great Britain. Women in Group A (the Family Census of 1946; Part II states that all tables except A.104-105
+  relate to Group A women; the definition of Group A is in Part I and is not in these scans: to verify, it is understood
+  to be women married once only whose marriage was unbroken at the census). Married women only, so never-married
+  women are excluded. Live births (liveborn children) of the marriage, not surviving children. Cells are numbers
+  of women (the census sample counts as printed), by number of liveborn children.'
+units: average number of liveborn children
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: ['The scan is 88 pixels per inch (page images 629 x 1024): digits are about 6 pixels high. Every census-date
+    row below sums exactly to its printed total unless a note says otherwise.', Only the census-date rows of D.1
+    (1900-09) and D.2 (1910) were read; D.3-D.36 (1911-1945) were not., D.2 'not known' column is blank at the census
+    date.]
+verification: D.1 agrees with the census-date means of C.1-C.9 and B.1; D.2 'all ages' agrees with B.2.
+columns: [table_year, under_20, 20-22.5, 22.5-25, 25-27.5, 27.5-30, 30-32.5, 32.5-35, 35-40, 40-45, 45_and_over,
+  not_known, all_ages]
+rows:
+- [D.1_1900-09, 5.19, 4.27, 3.41, 2.87, 2.49, 2.19, 1.83, 1.27, 0.69, 1.05, 3.0, 3.52]
+- [D.2_1910, 4.88, 3.88, 3.1, 2.67, 2.32, 2.07, 1.7, 1.13, 0.42, 0.71, null, 3.1]

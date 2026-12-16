@@ -1,0 +1,59 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Ni Bhrolchain, M. (1987). Period parity progression ratios and birth intervals in England and Wales, 1941-1971:
+  a synthetic life table analysis. Population Studies 41(1):103-125. DOI 10.1080/0032472031000142556 (JSTOR stable
+  2174328).'
+table: Table 1
+title: Proportions married by age 30 and parity progression ratios, England and Wales 1941-70/1
+pages: {pdf: NiBhrolchain_1987_PopStudies_41_103.pdf p. 9, printed: 110}
+population: Ever-married women (single and ever-married women for the marriage column), England and Wales; marriage
+  and maternity histories of a 1% sample of women aged 16-59 at the 1971 Census (102,547 ever-married women in the
+  birth interval tables). Period (synthetic cohort) life tables by calendar year of the birth, not cohorts. Only
+  legitimate births; records truncated at the woman's 45th birthday; marriages before January 1941 have no marriage
+  date, so marriage-to-first-birth measures start in 1951 (pp. 107-109).
+units: proportions (0-1)
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: ['marriage: progression to first marriage by exact age 30 (duration from the 16th birthday).', 'a0: proportion
+    going from marriage to a first (legitimate) birth within 10 years; a1: first to second birth within 10 years;
+    a2: second to third; a3: third to fourth; a4: fourth to fifth (p. 108-109).', 'Life-table (period) estimates;
+    censoring handled by the life table, not closed intervals only.', 'a0 is not computed before 1951 (marriage
+    dates before 1941 unavailable); a3 is given from 1947 and a4 from 1954 (age selectivity, standard errors; p.
+    109). The printed a2 column starts in 1944.', 'Absolute standard errors 1951-1970/1 (p. 109): a0 0.5-0.8, a1
+    0.7-0.9, a2 0.9-1.4, a3 1.2-2.3, a4 1.9-3.4 percentage points.', 1970-71 combines 1970 with 1971 up to the census
+    of 25 April 1971.]
+verification: 'Rows 1941-1950 read from the page image (the text layer garbles them); rows 1951-1970/71 from the
+  PDF text layer and re-read against a 220 dpi page image cell by cell: all agree.'
+columns: [year, marriage, a0, a1, a2, a3, a4]
+rows:
+- ['1941', 0.831, null, 0.684, null, null, null]
+- ['1942', 0.827, null, 0.712, null, null, null]
+- ['1943', 0.727, null, 0.71, null, null, null]
+- ['1944', 0.725, null, 0.78, 0.733, null, null]
+- ['1945', 0.841, null, 0.725, 0.652, null, null]
+- ['1946', 0.857, null, 0.82, 0.717, null, null]
+- ['1947', 0.863, null, 0.824, 0.674, 0.713, null]
+- ['1948', 0.872, null, 0.763, 0.617, 0.626, null]
+- ['1949', 0.862, null, 0.725, 0.535, 0.564, null]
+- ['1950', 0.873, null, 0.677, 0.505, 0.549, null]
+- ['1951', 0.873, 0.833, 0.698, 0.492, 0.51, null]
+- ['1952', 0.862, 0.843, 0.677, 0.491, 0.529, null]
+- ['1953', 0.867, 0.849, 0.706, 0.478, 0.462, null]
+- ['1954', 0.874, 0.844, 0.708, 0.479, 0.472, 0.585]
+- ['1955', 0.898, 0.844, 0.713, 0.473, 0.5, 0.465]
+- ['1956', 0.894, 0.857, 0.758, 0.495, 0.463, 0.551]
+- ['1957', 0.896, 0.859, 0.741, 0.485, 0.493, 0.507]
+- ['1958', 0.9, 0.874, 0.769, 0.526, 0.493, 0.499]
+- ['1959', 0.905, 0.868, 0.791, 0.531, 0.493, 0.573]
+- ['1960', 0.915, 0.877, 0.812, 0.538, 0.537, 0.579]
+- ['1961', 0.915, 0.888, 0.808, 0.541, 0.535, 0.577]
+- ['1962', 0.906, 0.902, 0.808, 0.539, 0.526, 0.555]
+- ['1963', 0.903, 0.91, 0.828, 0.549, 0.53, 0.556]
+- ['1964', 0.903, 0.913, 0.85, 0.574, 0.564, 0.542]
+- ['1965', 0.905, 0.914, 0.848, 0.559, 0.51, 0.456]
+- ['1966', 0.917, 0.916, 0.844, 0.523, 0.471, 0.483]
+- ['1967', 0.895, 0.909, 0.84, 0.503, 0.422, 0.457]
+- ['1968', 0.919, 0.909, 0.853, 0.494, 0.409, 0.472]
+- ['1969', 0.921, 0.896, 0.847, 0.479, 0.434, 0.387]
+- [1970-71, 0.864, 0.883, 0.819, 0.463, 0.385, 0.357]

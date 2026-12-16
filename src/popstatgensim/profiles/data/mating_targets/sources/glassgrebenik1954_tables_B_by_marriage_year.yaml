@@ -1,0 +1,417 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Glass, D. V. and Grebenik, E. (1954). The Trend and Pattern of Fertility in Great Britain: a report on
+  the Family Census of 1946. Part II: Tables. Papers of the Royal Commission on Population, vol. VI. London: HMSO.
+  Scan: Wellcome Collection, https://wellcomecollection.org/works/ad6svc2j (b19412964_part1.pdf).'
+table: Tables B.1-B.37
+title: Great Britain. Distribution of families by number of live born children at different durations of marriage
+  by year of first marriage. Women in Group A. All ages at marriage. All social status categories.
+pages:
+  pdf: {B.1-B.3: 63, B.4-B.6: 64, B.7-B.9: 65, B.10-B.12: 66, B.13-B.15: 67, B.16-B.18: 68, B.19-B.21: 69, B.22-B.24: 70,
+    B.25-B.28: 71, B.29-B.33: 72, B.34-B.37: 73}
+  printed: {B.1-B.3: 52, B.4-B.6: 53, B.7-B.9: 54, B.10-B.12: 55, B.13-B.15: 56, B.16-B.18: 57, B.19-B.21: 58, B.22-B.24: 59,
+    B.25-B.28: 60, B.29-B.33: 61, B.34-B.37: 62}
+population: 'Great Britain. Women in Group A (the Family Census of 1946; Part II states that all tables except A.104-105
+  relate to Group A women; the definition of Group A is in Part I and is not in these scans: to verify, it is understood
+  to be women married once only whose marriage was unbroken at the census). Married women only, so never-married
+  women are excluded. Live births (liveborn children) of the marriage, not surviving children. Cells are numbers
+  of women (the census sample counts as printed), by number of liveborn children.'
+units: 'census_date: numbers of women by number of liveborn children (0..14, 15 and over), total, average number
+  of children, per cent childless; by_duration: average number of children and per cent childless at exact durations
+  of marriage in years'
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: ['The scan is 88 pixels per inch (page images 629 x 1024): digits are about 6 pixels high. Every census-date
+    row below sums exactly to its printed total unless a note says otherwise.', 'Transcribed: the census-date row
+    in full, and the ''Average Number of Children'' and ''Per cent Childless'' columns at every printed duration.
+    The counts at durations 1-25 are printed but were transcribed only for B.1 (separate file).', 'Durations: ''at_marriage'',
+    exact durations 1-20, 25, and ''Census Date'' (1946). A duration not printed (beyond the census) is null. For
+    marriages of 1900-09 to about 1920 the census-date row is completed family size (durations of 26-46 years);
+    for later years it is the family size reached by 1946.', 'B.4 (1912), census date: cells for 6 and 10 children
+    read 896 and 176 on a second, zoomed read (first read 898, 178); with them the row sums to the printed total.',
+  'B.32 (1940), census date: as read, the row sums to 40179 against a printed total of 40180; two independent reads
+    agree, so either one cell is misread by 1 or the print is off by 1.', 'B.13 (1921): the total at duration 19
+    is printed 25401 (a misprint for 24401; not transcribed here).', 'B.26 (1934), per cent childless at duration
+    7: printed value read as 22.8 (6704/29334 = 22.85, so 22.8 or 22.9 are both roundings).', Recurring single women
+    with 11-13 children 'at marriage' in some tables are printed so; kept.]
+verification: 'Census-date rows: each sums to the printed total (B.32 off by 1, see notes); per cent childless equals
+  100 x (0 children) / total within rounding for every table; the mean recomputed from the distribution (15 and
+  over counted as 15) matches the printed average within 0.006 for every table. By-duration columns: means non-decreasing
+  and per cent childless non-increasing with duration in every table; per cent childless checked against the printed
+  childless counts at durations 1-15 for most tables while reading. A second read was made of every row whose check
+  failed.'
+census_date_columns: ['0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', 15+, total,
+  mean, pct_childless]
+tables:
+- table: B.1
+  year_of_first_marriage: 1900-09
+  census_date: {'0': 13323, '1': 18252, '2': 23640, '3': 20193, '4': 15680, '5': 11187, '6': 8418, '7': 6176, '8': 4409,
+    '9': 3138, '10': 2219, '11': 1194, '12': 723, '13': 360, '14': 168, 15+: 143, total: 129223, mean: 3.52, pct_childless: 10.3}
+  by_duration:
+    durations: &id001 [at_marriage, '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', '15',
+      '16', '17', '18', '19', '20', '25', census_date]
+    mean: [0.05, 0.4, 0.76, 1.08, 1.35, 1.59, 1.82, 2.02, 2.21, 2.37, 2.52, 2.65, 2.78, 2.9, 3.0, 3.09, 3.17, 3.25,
+      3.31, 3.36, 3.41, 3.51, 3.52]
+    pct_childless: [96.3, 62.8, 33.4, 23.4, 18.8, 16.2, 14.5, 13.5, 12.7, 12.2, 11.8, 11.5, 11.2, 11.0, 10.9, 10.7,
+      10.7, 10.6, 10.6, 10.5, 10.5, 10.4, 10.3]
+- table: B.2
+  year_of_first_marriage: '1910'
+  census_date: {'0': 2003, '1': 2745, '2': 3317, '3': 2806, '4': 1845, '5': 1258, '6': 912, '7': 592, '8': 396,
+    '9': 279, '10': 185, '11': 116, '12': 69, '13': 25, '14': 17, 15+: 8, total: 16573, mean: 3.1, pct_childless: 12.1}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.37, 0.74, 1.03, 1.28, 1.5, 1.7, 1.85, 1.99, 2.12, 2.27, 2.41, 2.52, 2.62, 2.71, 2.78, 2.85, 2.91,
+      2.95, 2.99, 3.02, 3.09, 3.1]
+    pct_childless: [96.7, 64.7, 35.4, 25.5, 20.8, 18.3, 16.7, 15.7, 15.0, 14.5, 13.5, 13.0, 12.8, 12.6, 12.5, 12.4,
+      12.3, 12.3, 12.2, 12.2, 12.2, 12.1, 12.1]
+- table: B.3
+  year_of_first_marriage: '1911'
+  census_date: {'0': 1996, '1': 2802, '2': 3391, '3': 2437, '4': 1796, '5': 1186, '6': 800, '7': 532, '8': 359,
+    '9': 239, '10': 144, '11': 98, '12': 56, '13': 25, '14': 7, 15+: 10, total: 15878, mean: 2.98, pct_childless: 12.6}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.38, 0.73, 1.02, 1.26, 1.46, 1.63, 1.77, 1.91, 2.07, 2.22, 2.34, 2.45, 2.54, 2.63, 2.7, 2.76,
+      2.81, 2.85, 2.89, 2.91, 2.97, 2.98]
+    pct_childless: [96.9, 64.1, 35.4, 25.5, 21.2, 18.6, 17.0, 16.1, 15.4, 14.6, 13.8, 13.4, 13.2, 13.0, 12.8, 12.8,
+      12.7, 12.7, 12.7, 12.6, 12.6, 12.6, 12.6]
+- table: B.4
+  year_of_first_marriage: '1912'
+  census_date: {'0': 2205, '1': 3190, '2': 3621, '3': 2827, '4': 1881, '5': 1239, '6': 896, '7': 609, '8': 387,
+    '9': 256, '10': 176, '11': 87, '12': 53, '13': 21, '14': 18, 15+: 8, total: 17474, mean: 2.96, pct_childless: 12.6}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.39, 0.74, 1.01, 1.23, 1.42, 1.57, 1.71, 1.9, 2.07, 2.2, 2.32, 2.43, 2.52, 2.6, 2.67, 2.73, 2.78,
+      2.83, 2.86, 2.89, 2.95, 2.96]
+    pct_childless: [96.6, 63.3, 35.3, 25.8, 21.5, 19.1, 17.7, 16.6, 15.4, 14.5, 14.0, 13.7, 13.4, 13.2, 13.0, 12.9,
+      12.8, 12.8, 12.8, 12.7, 12.7, 12.6, 12.6]
+- table: B.5
+  year_of_first_marriage: '1913'
+  census_date: {'0': 2081, '1': 3101, '2': 3639, '3': 2830, '4': 1811, '5': 1221, '6': 868, '7': 566, '8': 362,
+    '9': 225, '10': 179, '11': 78, '12': 47, '13': 27, '14': 12, 15+: 10, total: 17057, mean: 2.94, pct_childless: 12.2}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.39, 0.74, 1.0, 1.21, 1.38, 1.55, 1.75, 1.93, 2.09, 2.22, 2.33, 2.44, 2.53, 2.61, 2.67, 2.73,
+      2.78, 2.82, 2.85, 2.88, 2.94, 2.94]
+    pct_childless: [96.6, 63.4, 35.0, 25.8, 21.3, 19.2, 17.7, 15.9, 14.6, 14.0, 13.5, 13.2, 13.0, 12.8, 12.6, 12.6,
+      12.5, 12.4, 12.3, 12.3, 12.3, 12.2, 12.2]
+- table: B.6
+  year_of_first_marriage: '1914'
+  census_date: {'0': 2486, '1': 3318, '2': 4172, '3': 3103, '4': 2083, '5': 1281, '6': 869, '7': 584, '8': 369,
+    '9': 247, '10': 161, '11': 91, '12': 57, '13': 36, '14': 18, 15+: 17, total: 18892, mean: 2.88, pct_childless: 13.2}
+  by_duration:
+    durations: *id001
+    mean: [0.06, 0.4, 0.72, 0.96, 1.14, 1.32, 1.54, 1.74, 1.91, 2.06, 2.19, 2.29, 2.4, 2.48, 2.56, 2.62, 2.68, 2.73,
+      2.77, 2.79, 2.82, 2.88, 2.88]
+    pct_childless: [94.8, 62.5, 36.9, 28.4, 24.5, 21.8, 18.6, 16.7, 15.6, 14.8, 14.4, 14.1, 13.9, 13.7, 13.6, 13.4,
+      13.4, 13.3, 13.3, 13.3, 13.3, 13.2, 13.2]
+- table: B.7
+  year_of_first_marriage: '1915'
+  census_date: {'0': 3049, '1': 4362, '2': 4967, '3': 3435, '4': 2090, '5': 1326, '6': 801, '7': 495, '8': 339,
+    '9': 203, '10': 137, '11': 72, '12': 39, '13': 21, '14': 11, 15+: 4, total: 21351, mean: 2.6, pct_childless: 14.3}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.32, 0.6, 0.8, 0.98, 1.23, 1.44, 1.61, 1.76, 1.89, 2.01, 2.12, 2.2, 2.28, 2.34, 2.39, 2.44, 2.47,
+      2.51, 2.53, 2.55, 2.6, 2.6]
+    pct_childless: [97.0, 69.9, 45.1, 36.7, 31.4, 24.4, 20.2, 18.3, 17.0, 16.2, 15.6, 15.1, 14.9, 14.7, 14.6, 14.5,
+      14.4, 14.4, 14.3, 14.3, 14.3, 14.3, 14.3]
+- table: B.8
+  year_of_first_marriage: '1916'
+  census_date: {'0': 2693, '1': 3594, '2': 4064, '3': 2708, '4': 1665, '5': 1007, '6': 639, '7': 386, '8': 285,
+    '9': 175, '10': 115, '11': 59, '12': 33, '13': 14, '14': 9, 15+: 9, total: 17455, mean: 2.55, pct_childless: 15.4}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.29, 0.55, 0.76, 1.01, 1.25, 1.44, 1.6, 1.74, 1.87, 1.98, 2.08, 2.16, 2.23, 2.29, 2.35, 2.39,
+      2.43, 2.46, 2.48, 2.5, 2.54, 2.55]
+    pct_childless: [96.9, 72.5, 50.4, 40.3, 30.4, 24.0, 20.9, 19.3, 18.1, 17.4, 16.9, 16.6, 16.3, 16.0, 15.9, 15.7,
+      15.6, 15.6, 15.5, 15.5, 15.5, 15.4, 15.4]
+- table: B.9
+  year_of_first_marriage: '1917'
+  census_date: {'0': 2418, '1': 3085, '2': 3633, '3': 2496, '4': 1514, '5': 887, '6': 605, '7': 367, '8': 214, '9': 139,
+    '10': 80, '11': 54, '12': 31, '13': 13, '14': 8, 15+: 6, total: 15550, mean: 2.55, pct_childless: 15.5}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.29, 0.55, 0.85, 1.09, 1.3, 1.49, 1.64, 1.78, 1.9, 2.01, 2.1, 2.18, 2.24, 2.3, 2.35, 2.39, 2.43,
+      2.46, 2.48, 2.5, 2.54, 2.55]
+    pct_childless: [96.9, 73.0, 50.0, 34.1, 25.9, 22.1, 19.9, 18.5, 17.6, 17.0, 16.7, 16.4, 16.1, 15.9, 15.8, 15.7,
+      15.7, 15.6, 15.6, 15.6, 15.6, 15.5, 15.5]
+- table: B.10
+  year_of_first_marriage: '1918'
+  census_date: {'0': 2839, '1': 3863, '2': 4323, '3': 2890, '4': 1846, '5': 1120, '6': 636, '7': 426, '8': 288,
+    '9': 169, '10': 117, '11': 59, '12': 43, '13': 24, '14': 14, 15+: 4, total: 18661, mean: 2.56, pct_childless: 15.2}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.28, 0.64, 0.91, 1.14, 1.33, 1.51, 1.66, 1.8, 1.92, 2.02, 2.11, 2.19, 2.26, 2.32, 2.36, 2.41,
+      2.44, 2.47, 2.49, 2.51, 2.55, 2.56]
+    pct_childless: [96.9, 74.0, 42.7, 30.0, 24.3, 21.4, 19.5, 18.2, 17.3, 16.8, 16.4, 16.0, 15.8, 15.6, 15.5, 15.4,
+      15.4, 15.3, 15.3, 15.3, 15.3, 15.2, 15.2]
+- table: B.11
+  year_of_first_marriage: '1919'
+  census_date: {'0': 3510, '1': 4791, '2': 5486, '3': 3788, '4': 2445, '5': 1519, '6': 942, '7': 636, '8': 426,
+    '9': 239, '10': 180, '11': 99, '12': 55, '13': 28, '14': 16, 15+: 9, total: 24169, mean: 2.67, pct_childless: 14.5}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.39, 0.72, 0.99, 1.21, 1.41, 1.59, 1.75, 1.88, 2.0, 2.11, 2.2, 2.28, 2.35, 2.41, 2.46, 2.5, 2.54,
+      2.57, 2.6, 2.62, 2.66, 2.67]
+    pct_childless: [96.8, 63.7, 36.1, 27.2, 22.8, 20.1, 18.4, 17.3, 16.5, 16.0, 15.6, 15.3, 15.1, 14.9, 14.8, 14.7,
+      14.7, 14.6, 14.6, 14.6, 14.6, 14.5, 14.5]
+- table: B.12
+  year_of_first_marriage: '1920'
+  census_date: {'0': 3976, '1': 5939, '2': 6527, '3': 4485, '4': 2688, '5': 1584, '6': 987, '7': 669, '8': 428,
+    '9': 244, '10': 180, '11': 86, '12': 59, '13': 23, '14': 9, 15+: 10, total: 27894, mean: 2.56, pct_childless: 14.3}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.36, 0.7, 0.96, 1.18, 1.37, 1.54, 1.69, 1.81, 1.92, 2.03, 2.11, 2.19, 2.25, 2.31, 2.36, 2.4, 2.43,
+      2.46, 2.49, 2.51, 2.56, 2.56]
+    pct_childless: [97.0, 65.5, 37.3, 28.0, 23.1, 20.3, 18.6, 17.4, 16.5, 16.0, 15.5, 15.2, 14.9, 14.8, 14.6, 14.5,
+      14.4, 14.4, 14.4, 14.3, 14.3, 14.3, 14.3]
+- table: B.13
+  year_of_first_marriage: '1921'
+  census_date: {'0': 3544, '1': 5517, '2': 5976, '3': 3757, '4': 2203, '5': 1277, '6': 802, '7': 505, '8': 324,
+    '9': 181, '10': 138, '11': 87, '12': 40, '13': 30, '14': 11, 15+: 9, total: 24401, mean: 2.46, pct_childless: 14.5}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.37, 0.69, 0.94, 1.15, 1.33, 1.49, 1.62, 1.75, 1.86, 1.95, 2.04, 2.11, 2.16, 2.22, 2.27, 2.31,
+      2.34, 2.37, 2.39, 2.41, null, 2.46]
+    pct_childless: [96.9, 65.0, 39.2, 29.1, 24.0, 21.0, 19.2, 18.0, 17.0, 16.4, 16.0, 15.5, 15.2, 15.0, 14.9, 14.7,
+      14.7, 14.6, 14.6, 14.6, 14.6, null, 14.5]
+- table: B.14
+  year_of_first_marriage: '1922'
+  census_date: {'0': 3494, '1': 5384, '2': 5721, '3': 3426, '4': 1896, '5': 1128, '6': 683, '7': 400, '8': 271,
+    '9': 184, '10': 112, '11': 61, '12': 37, '13': 22, '14': 8, 15+: 8, total: 22835, mean: 2.36, pct_childless: 15.3}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.34, 0.66, 0.9, 1.09, 1.27, 1.43, 1.56, 1.69, 1.79, 1.88, 1.96, 2.03, 2.08, 2.14, 2.18, 2.22,
+      2.25, 2.28, 2.3, 2.32, null, 2.36]
+    pct_childless: [96.8, 67.5, 40.5, 30.8, 25.7, 23.0, 20.7, 19.2, 18.0, 17.3, 16.8, 16.5, 16.1, 15.9, 15.7, 15.6,
+      15.6, 15.5, 15.4, 15.4, 15.4, null, 15.3]
+- table: B.15
+  year_of_first_marriage: '1923'
+  census_date: {'0': 3652, '1': 5534, '2': 5740, '3': 3334, '4': 1901, '5': 1062, '6': 696, '7': 429, '8': 261,
+    '9': 156, '10': 98, '11': 57, '12': 23, '13': 24, '14': 5, 15+: 3, total: 22975, mean: 2.3, pct_childless: 15.9}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.35, 0.65, 0.88, 1.08, 1.25, 1.4, 1.53, 1.65, 1.75, 1.84, 1.91, 1.98, 2.04, 2.09, 2.13, 2.17,
+      2.2, 2.23, 2.25, 2.27, null, 2.3]
+    pct_childless: [96.7, 67.2, 42.3, 32.5, 27.1, 23.8, 21.5, 20.1, 18.9, 18.2, 17.7, 17.2, 16.8, 16.6, 16.4, 16.2,
+      16.1, 16.1, 16.0, 16.0, 16.0, null, 15.9]
+- table: B.16
+  year_of_first_marriage: '1924'
+  census_date: {'0': 3735, '1': 5761, '2': 5794, '3': 3400, '4': 1968, '5': 1067, '6': 638, '7': 429, '8': 264,
+    '9': 162, '10': 106, '11': 54, '12': 25, '13': 12, '14': 8, 15+: 5, total: 23428, mean: 2.28, pct_childless: 15.9}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.35, 0.65, 0.88, 1.07, 1.24, 1.39, 1.52, 1.64, 1.73, 1.82, 1.9, 1.96, 2.02, 2.07, 2.11, 2.15,
+      2.18, 2.21, 2.24, 2.26, null, 2.28]
+    pct_childless: [96.8, 66.9, 42.3, 32.5, 27.3, 24.0, 21.8, 20.1, 19.0, 18.3, 17.7, 17.2, 16.8, 16.6, 16.4, 16.2,
+      16.1, 16.1, 16.1, 16.0, 16.0, null, 15.9]
+- table: B.17
+  year_of_first_marriage: '1925'
+  census_date: {'0': 4019, '1': 5873, '2': 5945, '3': 3398, '4': 1828, '5': 1077, '6': 660, '7': 443, '8': 238,
+    '9': 141, '10': 98, '11': 33, '12': 12, '13': 10, '14': 3, 15+: 4, total: 23782, mean: 2.21, pct_childless: 16.9}
+  by_duration:
+    durations: *id001
+    mean: [0.05, 0.35, 0.64, 0.86, 1.05, 1.21, 1.36, 1.49, 1.6, 1.69, 1.77, 1.85, 1.91, 1.97, 2.02, 2.06, 2.1, 2.13,
+      2.15, 2.18, 2.2, null, 2.21]
+    pct_childless: [96.5, 67.2, 43.3, 34.0, 28.5, 24.9, 22.6, 21.1, 20.0, 19.2, 18.6, 18.1, 17.7, 17.5, 17.2, 17.2,
+      17.1, 17.0, 16.9, 16.9, 16.9, null, 16.9]
+- table: B.18
+  year_of_first_marriage: '1926'
+  census_date: {'0': 4067, '1': 5742, '2': 5623, '3': 3385, '4': 1786, '5': 1042, '6': 585, '7': 369, '8': 246,
+    '9': 114, '10': 85, '11': 30, '12': 19, '13': 7, '14': 4, 15+: 3, total: 23107, mean: 2.17, pct_childless: 17.6}
+  by_duration:
+    durations: *id001
+    mean: [0.05, 0.35, 0.63, 0.85, 1.03, 1.19, 1.34, 1.46, 1.57, 1.66, 1.75, 1.82, 1.88, 1.94, 1.99, 2.03, 2.07,
+      2.1, 2.13, 2.16, null, null, 2.17]
+    pct_childless: [96.3, 67.7, 44.6, 35.0, 29.6, 25.9, 23.4, 21.9, 20.8, 20.0, 19.4, 18.9, 18.6, 18.3, 18.1, 18.0,
+      17.8, 17.8, 17.7, 17.6, null, null, 17.6]
+- table: B.19
+  year_of_first_marriage: '1927'
+  census_date: {'0': 4202, '1': 6161, '2': 6133, '3': 3506, '4': 1815, '5': 1058, '6': 595, '7': 330, '8': 206,
+    '9': 118, '10': 63, '11': 23, '12': 13, '13': 4, '14': 2, 15+: 4, total: 24233, mean: 2.12, pct_childless: 17.3}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.34, 0.61, 0.82, 1.01, 1.17, 1.3, 1.42, 1.53, 1.63, 1.71, 1.78, 1.85, 1.9, 1.95, 1.99, 2.03, 2.07,
+      2.1, null, null, null, 2.12]
+    pct_childless: [96.8, 68.2, 45.7, 36.1, 30.1, 26.4, 24.0, 22.3, 21.0, 20.1, 19.4, 18.9, 18.5, 18.2, 18.0, 17.9,
+      17.7, 17.6, 17.5, null, null, null, 17.3]
+- table: B.20
+  year_of_first_marriage: '1928'
+  census_date: {'0': 4319, '1': 6356, '2': 6157, '3': 3562, '4': 1900, '5': 1063, '6': 569, '7': 345, '8': 148,
+    '9': 78, '10': 52, '11': 16, '12': 8, '13': 4, '14': 1, 15+: 2, total: 24580, mean: 2.07, pct_childless: 17.6}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.32, 0.62, 0.82, 1.01, 1.16, 1.29, 1.41, 1.52, 1.61, 1.69, 1.77, 1.83, 1.88, 1.93, 1.97, 2.01,
+      2.05, null, null, null, null, 2.07]
+    pct_childless: [96.8, 69.9, 45.4, 35.6, 30.0, 26.4, 24.0, 22.4, 21.1, 20.2, 19.6, 18.9, 18.4, 18.2, 18.0, 17.8,
+      17.7, 17.6, null, null, null, null, 17.6]
+- table: B.21
+  year_of_first_marriage: '1929'
+  census_date: {'0': 4416, '1': 6530, '2': 6682, '3': 3685, '4': 1917, '5': 965, '6': 572, '7': 313, '8': 167, '9': 76,
+    '10': 44, '11': 18, '12': 7, '13': 1, '14': null, 15+: null, total: 25393, mean: 2.04, pct_childless: 17.4}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.33, 0.61, 0.81, 0.99, 1.15, 1.29, 1.41, 1.51, 1.61, 1.69, 1.76, 1.82, 1.87, 1.92, 1.97, 2.02,
+      null, null, null, null, null, 2.04]
+    pct_childless: [97.1, 68.6, 45.7, 36.3, 30.6, 26.9, 24.0, 21.9, 20.7, 19.8, 19.1, 18.6, 18.3, 18.1, 17.8, 17.6,
+      17.4, null, null, null, null, null, 17.4]
+- table: B.22
+  year_of_first_marriage: '1930'
+  census_date: {'0': 4547, '1': 6937, '2': 7085, '3': 3898, '4': 1982, '5': 1055, '6': 590, '7': 306, '8': 153,
+    '9': 61, '10': 37, '11': 11, '12': 5, '13': 1, '14': null, 15+: 1, total: 26669, mean: 2.03, pct_childless: 17.0}
+  by_duration:
+    durations: *id001
+    mean: [0.03, 0.32, 0.61, 0.81, 0.99, 1.15, 1.29, 1.42, 1.53, 1.62, 1.7, 1.77, 1.83, 1.89, 1.94, 2.0, null, null,
+      null, null, null, null, 2.03]
+    pct_childless: [97.3, 69.1, 45.9, 35.7, 29.8, 26.0, 23.5, 21.7, 20.4, 19.4, 18.8, 18.4, 18.0, 17.6, 17.3, 17.2,
+      null, null, null, null, null, null, 17.0]
+- table: B.23
+  year_of_first_marriage: '1931'
+  census_date: {'0': 4312, '1': 6547, '2': 6768, '3': 3658, '4': 1846, '5': 935, '6': 418, '7': 206, '8': 103, '9': 39,
+    '10': 23, '11': 10, '12': 1, '13': null, '14': null, 15+: null, total: 24866, mean: 1.95, pct_childless: 17.3}
+  by_duration:
+    durations: *id001
+    mean: [0.03, 0.32, 0.59, 0.79, 0.97, 1.13, 1.28, 1.4, 1.51, 1.6, 1.67, 1.74, 1.8, 1.87, 1.93, null, null, null,
+      null, null, null, null, 1.95]
+    pct_childless: [97.4, 69.7, 47.1, 37.3, 31.0, 27.1, 23.9, 22.0, 20.7, 19.8, 19.2, 18.7, 18.2, 17.8, 17.4, null,
+      null, null, null, null, null, null, 17.3]
+- table: B.24
+  year_of_first_marriage: '1932'
+  census_date: {'0': 4682, '1': 7051, '2': 7172, '3': 4091, '4': 1852, '5': 856, '6': 440, '7': 199, '8': 83, '9': 26,
+    '10': 14, '11': 3, '12': null, '13': null, '14': null, 15+: null, total: 26469, mean: 1.91, pct_childless: 17.7}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.33, 0.58, 0.79, 0.97, 1.13, 1.26, 1.39, 1.49, 1.57, 1.64, 1.72, 1.8, 1.87, null, null, null,
+      null, null, null, null, null, 1.91]
+    pct_childless: [97.2, 69.2, 47.9, 37.9, 31.6, 27.4, 24.6, 22.5, 21.2, 20.5, 19.7, 19.0, 18.4, 17.8, null, null,
+      null, null, null, null, null, null, 17.7]
+- table: B.25
+  year_of_first_marriage: '1933'
+  census_date: {'0': 4735, '1': 7468, '2': 7313, '3': 3755, '4': 1650, '5': 811, '6': 365, '7': 142, '8': 59, '9': 20,
+    '10': 5, '11': null, '12': null, '13': null, '14': null, 15+: null, total: 26323, mean: 1.82, pct_childless: 18.0}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.31, 0.58, 0.78, 0.95, 1.11, 1.25, 1.37, 1.46, 1.54, 1.62, 1.7, 1.78, null, null, null, null,
+      null, null, null, null, null, 1.82]
+    pct_childless: [96.6, 70.1, 48.0, 37.9, 31.8, 27.8, 24.9, 22.7, 21.7, 20.7, 19.7, 18.9, 18.2, null, null, null,
+      null, null, null, null, null, null, 18.0]
+- table: B.26
+  year_of_first_marriage: '1934'
+  census_date: {'0': 5309, '1': 8476, '2': 8422, '3': 4122, '4': 1813, '5': 743, '6': 280, '7': 120, '8': 33, '9': 11,
+    '10': 3, '11': 2, '12': null, '13': null, '14': null, 15+: null, total: 29334, mean: 1.76, pct_childless: 18.1}
+  by_duration:
+    durations: *id001
+    mean: [0.03, 0.31, 0.57, 0.77, 0.95, 1.11, 1.24, 1.34, 1.43, 1.53, 1.63, 1.72, null, null, null, null, null,
+      null, null, null, null, null, 1.76]
+    pct_childless: [97.3, 70.8, 48.7, 38.2, 31.5, 27.2, 24.3, 22.8, 21.7, 20.5, 19.2, 18.4, null, null, null, null,
+      null, null, null, null, null, null, 18.1]
+- table: B.27
+  year_of_first_marriage: '1935'
+  census_date: {'0': 5794, '1': 9251, '2': 9013, '3': 4180, '4': 1732, '5': 634, '6': 243, '7': 83, '8': 25, '9': 7,
+    '10': null, '11': 1, '12': 2, '13': null, '14': null, 15+: null, total: 30965, mean: 1.69, pct_childless: 18.7}
+  by_duration:
+    durations: *id001
+    mean: [0.03, 0.3, 0.58, 0.76, 0.94, 1.09, 1.2, 1.31, 1.43, 1.54, 1.64, null, null, null, null, null, null, null,
+      null, null, null, null, 1.69]
+    pct_childless: [97.3, 71.6, 49.9, 39.2, 32.1, 28.5, 25.8, 24.0, 22.2, 20.4, 19.2, null, null, null, null, null,
+      null, null, null, null, null, null, 18.7]
+- table: B.28
+  year_of_first_marriage: '1936'
+  census_date: {'0': 6106, '1': 10007, '2': 9093, '3': 3909, '4': 1462, '5': 483, '6': 160, '7': 51, '8': 13, '9': 3,
+    '10': null, '11': null, '12': null, '13': null, '14': null, 15+: null, total: 31287, mean: 1.59, pct_childless: 19.5}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.29, 0.55, 0.75, 0.92, 1.05, 1.17, 1.3, 1.42, 1.53, null, null, null, null, null, null, null,
+      null, null, null, null, null, 1.59]
+    pct_childless: [97.1, 72.3, 51.0, 40.3, 33.6, 30.0, 27.1, 24.2, 21.9, 20.3, null, null, null, null, null, null,
+      null, null, null, null, null, null, 19.5]
+- table: B.29
+  year_of_first_marriage: '1937'
+  census_date: {'0': 6271, '1': 10510, '2': 8902, '3': 3552, '4': 1145, '5': 343, '6': 100, '7': 24, '8': 5, '9': 1,
+    '10': 1, '11': null, '12': null, '13': null, '14': null, 15+: null, total: 30854, mean: 1.49, pct_childless: 20.3}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.28, 0.54, 0.74, 0.89, 1.02, 1.16, 1.3, 1.43, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 1.49]
+    pct_childless: [96.9, 73.4, 51.3, 40.5, 34.5, 30.7, 26.6, 23.5, 21.3, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 20.3]
+- table: B.30
+  year_of_first_marriage: '1938'
+  census_date: {'0': 6785, '1': 11155, '2': 8978, '3': 3249, '4': 869, '5': 250, '6': 47, '7': 10, '8': 3, '9': 3,
+    '10': 1, '11': 1, '12': null, '13': null, '14': null, 15+: null, total: 31351, mean: 1.4, pct_childless: 21.6}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.29, 0.54, 0.73, 0.88, 1.04, 1.2, 1.33, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 1.4]
+    pct_childless: [97.2, 73.0, 51.6, 42.0, 35.4, 30.0, 25.8, 22.9, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 21.6]
+- table: B.31
+  year_of_first_marriage: '1939'
+  census_date: {'0': 9650, '1': 15055, '2': 9909, '3': 2777, '4': 662, '5': 126, '6': 17, '7': 9, '8': 1, '9': null,
+    '10': 1, '11': null, '12': 1, '13': null, '14': null, 15+: null, total: 38208, mean: 1.22, pct_childless: 25.3}
+  by_duration:
+    durations: *id001
+    mean: [0.03, 0.25, 0.48, 0.66, 0.83, 1.0, 1.15, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 1.22]
+    pct_childless: [97.9, 76.3, 56.8, 45.7, 37.3, 31.3, 27.2, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 25.3]
+- table: B.32
+  year_of_first_marriage: '1940'
+  census_date: {'0': 11957, '1': 17111, '2': 8807, '3': 1922, '4': 308, '5': 55, '6': 10, '7': 5, '8': 3, '9': 1,
+    '10': null, '11': null, '12': null, '13': null, '14': null, 15+: null, total: 40180, mean: 1.05, pct_childless: 29.8}
+  by_duration:
+    durations: *id001
+    mean: [0.03, 0.22, 0.44, 0.63, 0.8, 0.96, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 1.05]
+    pct_childless: [97.9, 79.4, 59.5, 46.9, 38.3, 32.5, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 29.8]
+- table: B.33
+  year_of_first_marriage: '1941'
+  census_date: {'0': 11120, '1': 14526, '2': 5849, '3': 1013, '4': 121, '5': 14, '6': 5, '7': 1, '8': null, '9': 1,
+    '10': null, '11': 3, '12': null, '13': null, '14': null, 15+: null, total: 32653, mean: 0.92, pct_childless: 34.1}
+  by_duration:
+    durations: *id001
+    mean: [0.03, 0.22, 0.46, 0.65, 0.82, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 0.92]
+    pct_childless: [97.7, 79.8, 57.8, 45.3, 37.5, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 34.1]
+- table: B.34
+  year_of_first_marriage: '1942'
+  census_date: {'0': 12621, '1': 14248, '2': 4120, '3': 443, '4': 53, '5': 8, '6': 4, '7': 4, '8': 1, '9': null,
+    '10': 1, '11': 1, '12': null, '13': null, '14': null, 15+: null, total: 31504, mean: 0.77, pct_childless: 40.1}
+  by_duration:
+    durations: *id001
+    mean: [0.03, 0.23, 0.47, 0.66, null, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 0.77]
+    pct_childless: [97.6, 78.8, 57.2, 45.2, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 40.1]
+- table: B.35
+  year_of_first_marriage: '1943'
+  census_date: {'0': 10729, '1': 11614, '2': 1889, '3': 138, '4': 18, '5': 6, '6': 2, '7': 1, '8': null, '9': null,
+    '10': 3, '11': null, '12': null, '13': null, '14': null, 15+: null, total: 24400, mean: 0.65, pct_childless: 44.0}
+  by_duration:
+    durations: *id001
+    mean: [0.04, 0.28, 0.53, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 0.65]
+    pct_childless: [96.8, 74.0, 51.7, null, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 44.0]
+- table: B.36
+  year_of_first_marriage: '1944'
+  census_date: {'0': 13517, '1': 9645, '2': 601, '3': 51, '4': 10, '5': 3, '6': 3, '7': 2, '8': 1, '9': null, '10': null,
+    '11': 1, '12': null, '13': null, '14': null, 15+: null, total: 23834, mean: 0.47, pct_childless: 56.7}
+  by_duration:
+    durations: *id001
+    mean: [0.05, 0.29, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 0.47]
+    pct_childless: [95.8, 72.8, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 56.7]
+- table: B.37
+  year_of_first_marriage: '1945'
+  census_date: {'0': 20455, '1': 2866, '2': 173, '3': 32, '4': 10, '5': 6, '6': 7, '7': 4, '8': null, '9': null,
+    '10': null, '11': 1, '12': null, '13': null, '14': null, 15+: null, total: 23554, mean: 0.15, pct_childless: 86.8}
+  by_duration:
+    durations: *id001
+    mean: [0.05, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, 0.15]
+    pct_childless: [96.1, null, null, null, null, null, null, null, null, null, null, null, null, null, null, null,
+      null, null, null, null, null, null, 86.8]

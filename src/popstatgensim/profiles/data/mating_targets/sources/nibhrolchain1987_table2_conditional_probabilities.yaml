@@ -1,0 +1,43 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Ni Bhrolchain, M. (1987). Period parity progression ratios and birth intervals in England and Wales, 1941-1971:
+  a synthetic life table analysis. Population Studies 41(1):103-125. DOI 10.1080/0032472031000142556 (JSTOR stable
+  2174328).'
+table: Table 2
+title: Life table conditional probabilities (nqx) of the first to third birth in specified intervals, selected years,
+  England and Wales, 1951-70/1
+pages: {pdf: p. 12, printed: 113}
+population: Ever-married women (single and ever-married women for the marriage column), England and Wales; marriage
+  and maternity histories of a 1% sample of women aged 16-59 at the 1971 Census (102,547 ever-married women in the
+  birth interval tables). Period (synthetic cohort) life tables by calendar year of the birth, not cohorts. Only
+  legitimate births; records truncated at the woman's 45th birthday; marriages before January 1941 have no marriage
+  date, so marriage-to-first-birth measures start in 1951 (pp. 107-109).
+units: conditional probabilities (0-1); change in the same units; per cent change in per cent
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: [birth_order 1 is timed from marriage; 2 from the first birth; 3 from the second birth., 'months: duration
+    interval since the start of the interval, in months.', Percent change columns printed with a sign; transcribed
+    as signed numbers.]
+verification: 'Text layer re-read against a 200 dpi page image cell by cell: all agree.'
+columns: [birth_order, months, 1951-3, 1963-5, 1969-70/1, change_1951-3_to_1963-5, pct_change_1951-3_to_1963-5,
+  change_1963-5_to_1969-70/1, pct_change_1963-5_to_1969-70/1]
+rows:
+- [1, 0-8, 0.124, 0.207, 0.191, 0.083, 67, -0.016, -8]
+- [1, 9-17, 0.286, 0.325, 0.244, 0.039, 14, -0.081, -25]
+- [1, 18-29, 0.273, 0.306, 0.273, 0.032, 12, -0.034, -11]
+- [1, 30-41, 0.216, 0.288, 0.277, 0.072, 33, -0.011, -4]
+- [1, 42-53, 0.193, 0.241, 0.234, 0.048, 25, -0.008, -3]
+- [1, 54-113, 0.105, 0.146, 0.143, 0.041, 39, -0.003, -2]
+- [2, 0-11, 0.022, 0.024, 0.025, 0.002, 9, 0.001, 1]
+- [2, 12-23, 0.193, 0.293, 0.267, 0.1, 52, -0.026, -9]
+- [2, 24-35, 0.207, 0.349, 0.367, 0.142, 69, 0.018, 5]
+- [2, 36-47, 0.182, 0.305, 0.298, 0.123, 68, -0.007, -2]
+- [2, 48-59, 0.151, 0.211, 0.222, 0.06, 40, 0.011, 5]
+- [2, 60-119, 0.067, 0.085, 0.082, 0.017, 26, -0.003, -4]
+- [3, 0-11, 0.015, 0.021, 0.018, 0.006, 38, -0.003, -14]
+- [3, 12-23, 0.123, 0.159, 0.112, 0.036, 30, -0.047, -30]
+- [3, 24-35, 0.122, 0.154, 0.12, 0.032, 26, -0.034, -22]
+- [3, 36-47, 0.094, 0.114, 0.093, 0.02, 21, -0.021, -18]
+- [3, 48-59, 0.074, 0.096, 0.067, 0.022, 29, -0.029, -30]
+- [3, 60-119, 0.042, 0.049, 0.051, 0.005, 11, 0.002, 3]
