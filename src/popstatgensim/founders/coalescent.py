@@ -156,6 +156,61 @@ def _write_tsz(ts, path: Path) -> None:
             tmp.unlink()
 
 
+_META_FORMAT = 1
+
+
+def _meta_path(tsz_path: Path) -> Path:
+    return tsz_path.with_suffix(".meta.npz")
+
+
+def _read_meta(tsz_path: Path | None) -> dict | None:
+    """Read the lightweight ``{digest}.meta.npz`` sidecar next to a ``.tsz`` file, or None."""
+    if tsz_path is None or tsz_path.suffix != ".tsz":
+        return None
+    p = _meta_path(tsz_path)
+    if not p.is_file():
+        return None
+    try:
+        if p.stat().st_mtime_ns < tsz_path.stat().st_mtime_ns:
+            return None
+        with np.load(p, allow_pickle=False) as z:
+            if int(z["meta_format"]) != _META_FORMAT:
+                return None
+            return {
+                "samples": np.asarray(z["samples"], dtype=np.int32),
+                "counts": np.asarray(z["counts"], dtype=np.int64),
+                "positions": np.asarray(z["positions"], dtype=np.float64),
+                "deme": np.asarray(z["deme"], dtype=np.int32),
+                "deme_names": z["deme_names"].tolist(),
+            }
+    except Exception:
+        return None
+
+
+def _write_meta(tsz_path: Path, samples: np.ndarray, counts: np.ndarray, positions: np.ndarray,
+                deme: np.ndarray, deme_names: list[str]) -> None:
+    """Write ``{digest}.meta.npz`` next to ``tsz_path``, atomically (best-effort)."""
+    if tsz_path.suffix != ".tsz":
+        return
+    path = _meta_path(tsz_path)
+    tmp = path.with_name(f".{path.name}.tmp-{os.getpid()}")
+    try:
+        with open(tmp, "wb") as fh:
+            np.savez(
+                fh,
+                meta_format=np.int32(_META_FORMAT),
+                samples=np.asarray(samples, dtype=np.int32),
+                counts=np.asarray(counts, dtype=np.int64),
+                positions=np.asarray(positions, dtype=np.float64),
+                deme=np.asarray(deme, dtype=np.int32),
+                deme_names=(np.asarray(deme_names, dtype=str) if deme_names
+                            else np.empty(0, dtype="U1")),
+            )
+        os.replace(tmp, path)
+    except OSError:
+        tmp.unlink(missing_ok=True)
+
+
 def _file_sha(path: Path) -> str:
     h = hashlib.sha256()
     with open(path, "rb") as fh:
@@ -251,21 +306,41 @@ def _as_sites(genome):
 
 def _build(names: list[str], loaders: list[_Loader], rate_maps: list, samples: np.ndarray,
            deme: np.ndarray, deme_names: list[str], sites, *, cache_bytes: int, ts_bytes: int,
-           keep_loaded: bool, provenance: dict, first=None) -> tuple[GenomeMap, Founders]:
+           keep_loaded: bool, provenance: dict, first=None,
+           meta_cache_dir: Path | None = None) -> tuple[GenomeMap, Founders]:
     """Count, select, and wrap: the map and founders of the chromosomes' tree sequences.
     ``first`` is the first chromosome's tree sequence when the caller has loaded it already."""
     rule = parse_rule(sites.select)
     counts, positions, lengths, wanted, held = [], [], [], [], []
     budget = 2**62 if keep_loaded else ts_bytes
     for c, (name, load) in enumerate(zip(names, loaders)):
+        ts_file = load.file
+        if not (c == 0 and first is not None) and not keep_loaded and not isinstance(load, _FirstThen):
+            meta = _read_meta(ts_file)
+            if meta is not None and np.array_equal(samples, meta["samples"]):
+                counts.append(meta["counts"])
+                positions.append(meta["positions"])
+                lengths.append(_map_span(rate_maps[c]))
+                if rule.kind == "positions":
+                    wanted.append(sites.positions_on(c))
+                held.append(None)
+                continue
         ts = first if c == 0 and first is not None else load()
         if c == 0:
             first = None
-        if not np.isin(samples, ts.samples()).all():
+        all_samples = ts.samples()
+        all_match = np.array_equal(samples, all_samples)
+        if not (all_match or np.isin(samples, all_samples).all()):
             raise ValueError(f"chromosome {name}: the founder nodes are not samples of its tree "
                              "sequence")
-        counts.append(site_counts(ts, samples))
-        positions.append(np.asarray(ts.tables.sites.position, dtype=np.float64))
+        cnt_c = site_counts(ts, samples)
+        pos_c = np.asarray(ts.tables.sites.position, dtype=np.float64)
+        if (meta_cache_dir is not None and ts_file is not None
+                and ts_file.parent == meta_cache_dir and all_match):
+            d_arr, d_names = _deme_of_samples(ts, all_samples)
+            _write_meta(ts_file, all_samples, cnt_c, pos_c, d_arr, d_names)
+        counts.append(cnt_c)
+        positions.append(pos_c)
         lengths.append(_map_span(rate_maps[c]))
         if rule.kind == "positions":
             wanted.append(sites.positions_on(c))
@@ -302,17 +377,18 @@ def _deme_of_samples(ts, samples: np.ndarray) -> tuple[np.ndarray, list[str]]:
     """Each founder's deme (the population of its first node) and the demes' names, in the order
     they first appear."""
     pops = np.asarray(ts.tables.nodes.population)[samples[0::2]]
-    order: list[int] = []
-    for p in pops.tolist():
-        if p not in order:
-            order.append(p)
+    u, first_idx = np.unique(pops, return_index=True)
+    order = u[np.argsort(first_idx)].tolist()
     names = []
     for p in order:
         md = ts.population(p).metadata if p >= 0 else None
         nm = md.get("name") if isinstance(md, dict) else None
         names.append(str(nm) if nm else f"pop{p}")
-    index = {p: i for i, p in enumerate(order)}
-    return np.array([index[p] for p in pops.tolist()], dtype=np.int32), names
+    # Map sorted unique values u -> appearance rank, then searchsorted on pops.
+    inv_order = np.empty(u.shape[0], dtype=np.int32)
+    inv_order[np.argsort(first_idx)] = np.arange(u.shape[0], dtype=np.int32)
+    deme = inv_order[np.searchsorted(u, pops)] if pops.size else np.empty(0, dtype=np.int32)
+    return deme, names
 
 
 # ---------------------------------------------------------------------------------------------
@@ -627,9 +703,16 @@ class Coalescent(FounderSpec, kind="coalescent"):
                 loaders.append(load)
             rate_maps.append(self.rate_map(name))
             digests.append(digest)
-        first = loaders[0]()
-        samples = np.asarray(first.samples(), dtype=np.int32)
-        deme, found = _deme_of_samples(first, samples)
+        first = None
+        meta0 = (None if cache is None or isinstance(loaders[0], _FirstThen)
+                 else _read_meta(loaders[0].file))
+        if meta0 is not None:
+            samples = meta0["samples"]
+            deme, found = meta0["deme"], meta0["deme_names"]
+        else:
+            first = loaders[0]()
+            samples = np.asarray(first.samples(), dtype=np.int32)
+            deme, found = _deme_of_samples(first, samples)
         order = list(self.samples)
         # founders' demes in the order of ``samples``
         remap = np.array([order.index(n) for n in found], dtype=np.int32)
@@ -639,7 +722,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
                 "dtwf_window": self.dtwf_window()}
         return _build(names, loaders, rate_maps, samples, deme, order, sites,
                       cache_bytes=cache_bytes, ts_bytes=ts_bytes,
-                      keep_loaded=cache is None, provenance=prov, first=first)
+                      keep_loaded=cache is None, provenance=prov, first=first,
+                      meta_cache_dir=cache)
 
 
 class _FirstThen:

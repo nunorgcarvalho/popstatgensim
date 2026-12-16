@@ -1684,29 +1684,46 @@ class MosaicStore(GenomeStore):
         return H
 
     def _build_tracked(self, g: int) -> np.ndarray:
-        """Bits of generation ``g`` at the tracked sites, decoded in blocks of individuals."""
+        """Bits of generation ``g`` at the tracked sites, decoded in site blocks aligned to
+        64-site words (so each founder tile is read once rather than once per individual chunk)."""
         sl = self.generation_slices[g]
         n = sl.stop - sl.start
         m = int(self._tracked.shape[0])
         H = np.zeros((n, 2, self._tracked_words()), dtype=np.uint64)
-        step = max(1, 2**27 // (2 * m))  # about 128 MB of unpacked alleles per block
-        sv = _Sites(self.map, self._tracked)
+        if n == 0 or m == 0:
+            return H
+        # Aim for ~128 MB of unpacked (n, 2, site_step) uint8 alleles per block, aligned to
+        # 64-site uint64 words (and to founder decode_width when it fits the budget).
+        words_per_block = max(1, 2**27 // max(1, 2 * n * 64))
+        dw = getattr(self.founders, "decode_width", None)
+        if dw and dw >= 64 and dw % 64 == 0:
+            w_tile = dw // 64
+            if words_per_block >= w_tile:
+                words_per_block = (words_per_block // w_tile) * w_tile
+        site_step = words_per_block * 64
+        if g == 0:
+            rows = (None if 2 * n == self.founders.n_haplotypes
+                    else np.arange(2 * n, dtype=np.int64))
+            for s0 in range(0, m, site_step):
+                s1 = min(m, s0 + site_step)
+                w0, w1 = s0 >> 6, (s1 + 63) >> 6
+                X = self.founders.take(self._tracked[s0:s1], rows).reshape(n, 2, s1 - s0)
+                _k.pack_haplotype_words(np.ascontiguousarray(X), H[:, :, w0:w1])
+            return H
         rep = None
-        if g and not self._available(g):
+        if not self._available(g):
             # composed once for all blocks; not a read (it is not kept, and not noted for auto)
             rep = self._mosaics_for(np.arange(sl.start, sl.stop, dtype=np.int64), read=False)
-        for i0 in range(0, n, step):
-            i1 = min(n, i0 + step)
-            if g == 0:
-                rows = np.arange(2 * i0, 2 * i1, dtype=np.int64)
-                X = self.founders.take(self._tracked, rows).reshape(i1 - i0, 2, m)
-            else:
-                local = np.arange(i0, i1, dtype=np.int64)
-                src = self._generation_mosaic(g) if rep is None else rep
-                prep = _Prep([(src, _hap_rows(local), np.arange(i1 - i0, dtype=np.int64))], None)
-                prep.resolved = True
-                X = self._decode_mosaics(prep, i1 - i0, sv, "haplotypes")
-            _k.pack_haplotype_words(np.ascontiguousarray(X), H[i0:i1])
+        src = self._generation_mosaic(g) if rep is None else rep
+        local = np.arange(n, dtype=np.int64)
+        prep = _Prep([(src, _hap_rows(local), local)], None)
+        prep.resolved = True
+        for s0 in range(0, m, site_step):
+            s1 = min(m, s0 + site_step)
+            w0, w1 = s0 >> 6, (s1 + 63) >> 6
+            sv = _Sites(self.map, self._tracked[s0:s1])
+            X = self._decode_mosaics(prep, n, sv, "haplotypes")
+            _k.pack_haplotype_words(np.ascontiguousarray(X), H[:, :, w0:w1])
         return H
 
     def _splice_tracked(self, g: int, pog: np.ndarray, t, mut: Mutations | None = None) -> None:

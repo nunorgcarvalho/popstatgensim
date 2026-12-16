@@ -159,12 +159,15 @@ def site_counts(ts, samples: np.ndarray) -> np.ndarray:
     all_samples = ts.samples()
     if samples.shape[0] == 0:
         raise ValueError("Elements of sample_sets cannot be empty.")
-    if np.unique(samples).shape[0] != samples.shape[0]:
-        raise ValueError("Elements of sample_sets must be lists without repeated elements.")
-    member = np.isin(all_samples, samples)
-    if int(member.sum()) != samples.shape[0]:
-        raise ValueError("Not all elements of sample_sets are samples.")
-    W = member.astype(np.float64)[:, None]
+    if np.array_equal(samples, all_samples):
+        W = np.ones((all_samples.shape[0], 1), dtype=np.float64)
+    else:
+        if np.unique(samples).shape[0] != samples.shape[0]:
+            raise ValueError("Elements of sample_sets must be lists without repeated elements.")
+        member = np.isin(all_samples, samples)
+        if int(member.sum()) != samples.shape[0]:
+            raise ValueError("Not all elements of sample_sets are samples.")
+        W = member.astype(np.float64)[:, None]
     c = ts.general_stat(W, lambda x: x, 1, windows="sites", mode="site", polarised=True,
                         span_normalise=False, strict=False)
     return np.rint(c[:, 0]).astype(np.int64)
@@ -507,8 +510,6 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
         if any(f is None for f in files):
             raise ValueError("parallel decoding needs every chromosome's tree sequence in a "
                              "file (the tree-sequence cache is off); use processes=1")
-        step = max(1, -(-T // (4 * P)))
-        chunks = [list(range(s, min(T, s + step))) for s in range(0, T, step)]
         procs, jobs, logs = [], [], []
         # the workers import this same popstatgensim, on one thread each
         src = str(Path(__file__).resolve().parents[2])
@@ -517,7 +518,7 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
                        "PYTHONPATH", "").split(os.pathsep) if p]))
         try:
             for w in range(P):
-                tiles = [t for c in chunks[w::P] for t in c]
+                tiles = list(range((w * T) // P, ((w + 1) * T) // P))
                 job = tmp.with_name(f"{tmp.name}.job{w}")
                 with open(job, "wb") as fh:
                     pickle.dump({"chroms": [(c.name, str(f), np.asarray(c.site_ids))
@@ -577,6 +578,31 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
             out[:, a - start:b - start] = u[:, lo - 8 * b0:]
         return out
 
+    def _take_sites_direct(self, sites: np.ndarray, rows: np.ndarray | None) -> np.ndarray:
+        """Decode ``sites`` directly via ``tskit.Variant.decode`` without building full tiles."""
+        k = self._n_haps if rows is None else rows.shape[0]
+        u_s, inv = np.unique(sites, return_inverse=True)
+        m = u_s.shape[0]
+        if m == 0 or k == 0:
+            return np.empty((k, sites.shape[0]), dtype=np.uint8)
+        # Write row-major per site (contiguous K-byte slices), then transpose.
+        buf = np.empty((m, k), dtype=np.uint8)
+        c = np.searchsorted(self._offsets, u_s, side="right") - 1
+        j = 0
+        while j < m:
+            ch = int(c[j])
+            e = j + int(np.searchsorted(c[j:], ch, side="right"))
+            v = self._variant(ch)
+            ids = self._chroms[ch].site_ids[u_s[j:e] - self._offsets[ch]]
+            for i, sid in enumerate(ids.tolist()):
+                v.decode(sid)
+                g = v.genotypes if rows is None else v.genotypes[rows]
+                buf[j + i] = np.asarray(g, dtype=np.uint8) & np.uint8(1)
+            j = e
+        if m == sites.shape[0] and np.array_equal(inv, np.arange(m)):
+            return buf.T
+        return buf[inv].T
+
     def take(self, sites, rows=None) -> np.ndarray:
         """Alleles at the given sites as (K, len(sites)) uint8 (rows ``rows`` if given)."""
         sites = _as_index(sites, self._n_sites, "sites")
@@ -588,12 +614,21 @@ class TreeSequenceHaplotypes(FounderHaplotypes):
             return out
         W = self._tile
         tiles = sites // W
+        sparse_sel = []
         for t in np.unique(tiles).tolist():
             sel = np.flatnonzero(tiles == t)
+            if self._store is None and t not in self._cache:
+                tile_len = min(self._n_sites, (t + 1) * W) - t * W
+                if sel.size * 4 < tile_len or int(np.unique(sites[sel]).shape[0]) * 4 < tile_len:
+                    sparse_sel.append(sel)
+                    continue
             bits = self._tile_bits(int(t))
             j = sites[sel] - t * W
             src = bits[:, j >> 3] if rows is None else bits[np.ix_(rows, j >> 3)]
             out[:, sel] = (src >> (7 - (j & 7)).astype(np.uint8)) & np.uint8(1)
+        if sparse_sel:
+            all_sel = np.concatenate(sparse_sel) if len(sparse_sel) > 1 else sparse_sel[0]
+            out[:, all_sel] = self._take_sites_direct(sites[all_sel], rows)
         return out
 
     def allele_freq(self, sites=None) -> np.ndarray:
