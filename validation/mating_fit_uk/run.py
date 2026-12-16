@@ -1831,14 +1831,14 @@ def stage_verify3(C, a):
                                                   ("PO", "FS", "deg2", "deg3", "related", "deg2_gap_0_9")))
 
 
-def childless_terms(C, fams: list[dict], shift: dict | None = None) -> dict:
+def childless_terms(C, fams: list[dict], shift: dict | None = None, generations=None) -> dict:
     """Per adults' generation with ONS coverage of at least ``childless_fit.min_coverage``: the
     simulated childless share of the women born in ONS's years (mean over ``fams``, family
     readings of seeds), ONS's value for them, and the cost term ``((sim - ONS) / tolerance)^2``.
     ``shift``: per generation, a value to use in place of the simulated share (a prediction)."""
     K = C["childless_fit"]
     out = {}
-    for g in map(str, K.get("generations", range(9))):
+    for g in map(str, generations if generations is not None else K.get("generations", range(9))):
         rows = [f[g] for f in fams if g in f and f[g].get("childless_ons") is not None]
         if not rows or np.mean([r["ons_coverage"] for r in rows]) < float(K["min_coverage"]):
             continue
@@ -1901,7 +1901,8 @@ def stage_childless(C, a):
     say(f"childless fit: share {x:.3f}; predicted childless " + ", ".join(f"gen {g} {v:.3f} (ONS {terms_v[g]['ons']:.3f})"
                                                                          for g, v in child(x).items())
         + f"; predicted cost {r.fun:.2f} (counts {fit3_cost(C, predict(x)):.2f})")
-    path = out_path(C, "childless_fit.json")
+    fname = f"{K.get('name', 'childless_fit')}.json"
+    path = out_path(C, fname)
     old = json.load(open(path)) if os.path.exists(path) else {}
     th = {"share_propensity": x, "family_sd": 0.0}
     evs = old.get("verified", {}).get("evaluations", []) if old.get("verified", {}).get("theta") == th else []
@@ -1916,44 +1917,60 @@ def stage_childless(C, a):
         res["verified"] = {"theta": th, "values": base, "overrides": ov, "evaluations": evs, "cohort": st,
                            "seed_means": [e["cohort"] for e in evs], "cost_counts": fit3_cost(C, st),
                            "childless": terms, "cost": fit3_cost(C, st) + sum(t["term"] for t in terms.values())}
-        write(C, "childless_fit.json", res)
+        write(C, fname, res)
     v = res["verified"]
     say("  out of seed: " + ", ".join(f"{k} {v['cohort'].get(k, float('nan')):.3g}" for k in
                                      ("PO", "FS", "deg2", "deg3", "related", "deg2_gap_0_9"))
         + "; childless " + ", ".join(f"gen {g} {t['sim']:.3f} (ONS {t['ons']:.3f})" for g, t in v["childless"].items()))
 
 
+def childless_fits(C) -> list[tuple[str, dict]]:
+    """The childless-constrained variants run so far (``childless_fit*.json``)."""
+    import glob
+
+    return [(os.path.basename(f)[:-5], json.load(open(f)))
+            for f in sorted(glob.glob(out_path(C, "childless_fit*.json")))]
+
+
 def childless_report(C) -> list[str]:
-    if not os.path.exists(out_path(C, "childless_fit.json")):
+    fits = [(fn, R_) for fn, R_ in childless_fits(C) if R_.get("verified")]
+    if not fits:
         return []
-    R_ = read(C, "childless_fit.json")
     ver = read(C, "verify3.json")["delivered"]
-    L = ["## Delivered fit with the childless share as a target (variant)", "",
+    gens = [str(g) for g in range(9)
+            if str(g) in childless_terms(C, [e["population"]["family"] for e in ver["evaluations"]], generations=range(9))]
+    K = C["childless_fit"]
+    L = ["## Delivered fit with the childless share as a target (variants)", "",
          f"ONS completed childlessness (2018 bulletin, Figure 4) of each generation's women born in "
-         f"1920-1973, tolerance {R_['tolerance']}; generations with ONS coverage of at least "
-         f"{C['childless_fit']['min_coverage']}: {', '.join(R_['generations'])}. Out of seed, seeds "
-         f"{C['verify3']['seeds'][0]}-{C['verify3']['seeds'][-1]} (seed SD in parentheses).", "",
-         "| variant | share | PO | FS | deg2 | deg3 | related | counts cost | "
-         + " | ".join(f"childless gen {g} (ONS)" for g in R_["generations"]) + " |",
-         "|---" * (8 + len(R_["generations"])) + "|"]
-    seeds_c = [e["seed"] for e in (R_.get("verified") or {}).get("evaluations", [])]
+         f"1920-1973 (the simulated share is over the same women), tolerance {K['tolerance']}, symmetric; "
+         f"generations with ONS coverage of at least {K['min_coverage']}: {', '.join(gens)}. Each variant "
+         "names the generations it targets. Out of seed (seed SD in parentheses).", "",
+         "| variant | targeted generations | share | PO | FS | deg2 | deg3 | related | counts cost | "
+         + " | ".join(f"childless gen {g} (ONS)" for g in gens) + " |",
+         "|---" * (9 + len(gens)) + "|"]
+    seeds_c = sorted({e["seed"] for _, R_ in fits for e in R_["verified"]["evaluations"]})
     evs_p = [e for e in ver["evaluations"] if e["seed"] in seeds_c]
     paired = None
     if evs_p and len(evs_p) < len(ver["evaluations"]):
         rows_p = [r for e in evs_p for r in e["cohorts"]]
         paired = {**ver, "evaluations": evs_p, "cohort": mean_rows(rows_p), "seed_means": [e["cohort"] for e in evs_p]}
-    for name, v, th in (("delivered (unconstrained)", ver, ver["theta"]),
-                        (f"delivered at the variant's seeds {seeds_c}", paired, ver["theta"]),
-                        ("childless-constrained", R_.get("verified"), (R_.get("verified") or {}).get("theta"))):
-        if not v:
-            continue
-        c, sm = v["cohort"], v["seed_means"]
-        terms = childless_terms(C, [e["population"]["family"] for e in v["evaluations"]])
-        L.append(f"| {name} | {th['share_propensity']:.3f} | "
+    entries = [("delivered (unconstrained)", "-", ver)]
+    if paired:
+        entries.append((f"delivered at seeds {seeds_c}", "-", paired))
+    entries += [(fn, ", ".join(R_["generations"]), R_["verified"]) for fn, R_ in fits]
+    for name, tg, v in entries:
+        c, sm, th = v["cohort"], v["seed_means"], v["theta"]
+        terms = childless_terms(C, [e["population"]["family"] for e in v["evaluations"]], generations=gens)
+        L.append(f"| {name} | {tg} | {th['share_propensity']:.3f} | "
                  + " | ".join(f"{_f(c.get(k))} ({_f(_seed_sd(sm, k))})" for k in ("PO", "FS", "deg2", "deg3", "related"))
                  + f" | {fit3_cost(C, c):.2f} | "
-                 + " | ".join(f"{terms[g]['sim']:.3f} ({terms[g]['ons']:.3f})" if g in terms else "-" for g in R_["generations"])
+                 + " | ".join(f"{terms[g]['sim']:.3f} ({terms[g]['ons']:.3f})" if g in terms else "-" for g in gens)
                  + " |")
+    L.append("")
+    for fn, R_ in fits:
+        L.append(f"- {fn}: predicted on fit3's grid: share {R_['minimum']['share_propensity']:.3f}, childless "
+                 + ", ".join(f"gen {g} {v:.3f}" for g, v in R_["minimum"]["predicted_childless"].items())
+                 + f"; predicted cost {R_['minimum']['predicted_cost']:.2f} (counts {R_['minimum']['predicted_cost_counts']:.2f}).")
     L.append("")
     return L
 
@@ -2219,10 +2236,11 @@ def spacing_report(C) -> list[str]:
         for n, r in read(C, "verify3.json").items():
             rows.append((f"{n} (seeds {[e['seed'] for e in r['evaluations']]})", with_intervals(r["cohort"], r["evaluations"]),
                          [with_intervals(e["cohort"], [e]) for e in r["evaluations"]]))
-    if os.path.exists(out_path(C, "childless_fit.json")) and "verified" in read(C, "childless_fit.json"):
-        r = read(C, "childless_fit.json")["verified"]
-        rows.append((f"childless-constrained (seeds {[e['seed'] for e in r['evaluations']]})", with_intervals(r["cohort"], r["evaluations"]),
-                     [with_intervals(e["cohort"], [e]) for e in r["evaluations"]]))
+    for fn, R_ in childless_fits(C):
+        if R_.get("verified"):
+            r = R_["verified"]
+            rows.append((f"{fn} (seeds {[e['seed'] for e in r['evaluations']]})", with_intervals(r["cohort"], r["evaluations"]),
+                         [with_intervals(e["cohort"], [e]) for e in r["evaluations"]]))
     if os.path.exists(out_path(C, "spacing.json")):
         if os.path.exists(out_path(C, "verify3.json")):
             sp = set(C["spacing"]["seeds"])
@@ -2343,14 +2361,13 @@ def recruit_report(C) -> list[str]:
 def variants(C) -> list[tuple]:
     """The verified variants of the delivered fit: ``(name, point, targets, note)``."""
     out = []
-    if os.path.exists(out_path(C, "childless_fit.json")):
-        r = read(C, "childless_fit.json")
+    for fn, r in childless_fits(C):
         if "verified" in r:
-            out.append(("childless_constrained", r["verified"],
+            out.append((fn.replace("childless_fit", "childless_constrained"), r["verified"],
                         {**C[C["fit3"]["targets"]], "childless": {"ons_targets": r["ons_targets"],
                                                                   "tolerance": r["tolerance"]}},
-                        "The delivered fit with each covered generation's childless share pulled toward ONS's "
-                        "completed childlessness (2018 bulletin, Figure 4)."))
+                        f"The delivered fit with the childless share of generations {', '.join(r['generations'])} "
+                        "pulled toward ONS's completed childlessness (2018 bulletin, Figure 4)."))
     for fn, r in spacing_fits(C):
         if "verified" in r:
             v = {**r["verified"], "theta": {**r["verified"]["theta"], "base_point": r["verified"]["base_point"],
