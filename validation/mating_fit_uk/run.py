@@ -253,7 +253,10 @@ DEG2_GAP_BINS = (("deg2_gap_0_9", 0, 10), ("deg2_gap_10_19", 10, 20), ("deg2_gap
 SUB_GAP_BINS = (("0_9", 0, 10), ("10_19", 10, 20), ("20p", 20, np.inf))
 DEG2_SUB_KEYS = tuple(f"deg2_{nm}_gap_{b}" for nm in ("HS", "AV", "GP") for b, _, _ in SUB_GAP_BINS)
 AV_MRCA_KEYS = tuple(f"deg2_AV_mrca_{g}" for g in range(0, 9))
-COHORT_KEYS = COHORT_KEYS + DEG2_SUB_KEYS + AV_MRCA_KEYS
+# the cohort's full-sibling pairs: absolute birth-year gap (whole years), as UK Biobank's FS pairs
+FS_GAP_BINS = (("fs_gap_0_2", 0, 3), ("fs_gap_3_5", 3, 6), ("fs_gap_6_10", 6, 11), ("fs_gap_11p", 11, np.inf))
+FS_GAP_KEYS = ("fs_gap_mean", "fs_gap_sd", "fs_gap_median") + tuple(k for k, _, _ in FS_GAP_BINS)
+COHORT_KEYS = COHORT_KEYS + DEG2_SUB_KEYS + AV_MRCA_KEYS + FS_GAP_KEYS
 
 
 def degree_detail(pop, fs, by) -> dict:
@@ -268,6 +271,14 @@ def degree_detail(pop, fs, by) -> dict:
     gen = np.asarray(pop.individuals.generation)
     base = int(gen[idx].min()) - 5 if idx.size else None
     base = base if (base is not None and base >= 0) else None
+    fsel = pc == "FS"
+    if fsel.any():
+        g = np.abs(by[pi[fsel, 0]] - by[pi[fsel, 1]])
+        out["fs_gap_mean"] = float(g.mean())
+        out["fs_gap_sd"] = float(g.std(ddof=1)) if g.size > 1 else float("nan")
+        out["fs_gap_median"] = float(np.median(g))
+        for k, lo, hi in FS_GAP_BINS:
+            out[k] = float(np.mean((g >= lo) & (g < hi)))
     for deg, named in (("deg2", ("HS", "AV", "GP")), ("deg3", ("1C", "HAV"))):
         sel = pc == deg
         pt = (pair_types(pop.pedigree, pi[sel, 0], pi[sel, 1], base_generation=base)
@@ -323,6 +334,81 @@ def window_reading(pop, window=(1937, 1970)) -> dict:
         out[f"deg2_gap_{b}"] = (sum(out[f"{nm}_gap_{b}"] for nm in ("HS", "AV", "GP")) / d2
                                 if d2 > 0 else None)
     return out
+
+
+#: Completed childlessness (share of women with no live birth by 45) by year of birth, England and
+#: Wales: ONS, "Childbearing for women born in different years, England and Wales: 2018", Figure 4
+#: ("By end of childbearing"; whole percents). Fit target of the childless share (user, 2026-12-16).
+ONS_CHILDLESS = dict(zip(range(1920, 1974), (np.array([
+    21, 18, 18, 16, 17, 17, 16, 16, 15, 15, 13, 14, 14, 13, 11, 12, 12, 12, 11, 12, 11, 11, 11, 12,
+    11, 10, 9, 12, 11, 13, 14, 14, 14, 15, 16, 16, 17, 17, 18, 19, 19, 20, 20, 20, 20, 20, 20, 19,
+    18, 18, 17, 18, 18, 19]) / 100).tolist()))
+#: Published birth intervals: Ni Bhrolchain (1987), Population Studies 41(1):103-125, Tables 3-5
+#: (ever-married women, England and Wales, period life tables from the 1971 Census maternity
+#: histories; intervals among women with the next birth within 10 years).
+NI_BHROLCHAIN = {
+    "median_months": {"B12": {1951: 34.4, 1956: 31.2, 1961: 29.0, 1966: 27.7, 1970.5: 29.1},
+                      "B23": {1951: 34.9, 1956: 34.5, 1961: 32.2, 1966: 34.7, 1970.5: 34.5},
+                      "B34": {1951: 36.4, 1956: 32.8, 1961: 31.7, 1966: 37.4, 1970.5: 33.2}},
+    "iqr_months": {"B12": {1951: 33.6, 1961: 23.9, 1970.5: 20.8}, "B23": {1951: 42.7, 1961: 32.9, 1970.5: 38.1}},
+    "share_60plus_months": {"B12": {1951: 0.211, 1970.5: 0.096}, "B23": {1951: 0.283, 1970.5: 0.258}},
+}
+INTERVAL_PERIOD = (1951, 1966)
+
+
+def ordered_births(pop):
+    """Each birth with a known mother, sorted by mother and year: ``(mother, child, year in the
+    mother's calendar, recorded year)``."""
+    ped = pop.pedigree
+    ind = pop.individuals
+    mother = np.asarray(ped.mother)
+    by = np.asarray(ind.attrs["birth_year"], dtype=float)
+    bym = np.asarray(ind.attrs.get("birth_year_mating", ind.attrs["birth_year"]), dtype=float)
+    c = np.flatnonzero(mother >= 0)
+    o = np.lexsort((bym[c], mother[c]))
+    c = c[o]
+    return mother[c], c, bym[c], by[c]
+
+
+def interval_reading(pop, period=INTERVAL_PERIOD, cap=10.0) -> dict:
+    """Birth intervals by order (B12: first to second birth, B23, B34) of every mother, for the
+    intervals whose later birth's recorded year falls in ``period`` (as a period life table
+    reads them), and at most ``cap`` years: count, mean, median and quartiles (whole-year
+    smoothing, `outcomes.interval_quantile`), and the share of 5+ years (60+ months); the
+    uncapped mean too."""
+    from popstatgensim.population.outcomes import interval_quantile
+
+    mo, _, ym, yr = ordered_births(pop)
+    out = {}
+    if mo.size == 0:
+        return out
+    start = np.r_[0, np.flatnonzero(mo[1:] != mo[:-1]) + 1]
+    size = np.diff(np.r_[start, mo.size])
+    for k, name in ((1, "B12"), (2, "B23"), (3, "B34")):
+        ok = size > k
+        a = start[ok] + k - 1
+        gap = ym[a + 1] - ym[a]
+        inp = (yr[a + 1] >= period[0]) & (yr[a + 1] <= period[1])
+        g_all = gap[inp]
+        g = g_all[g_all <= cap]
+        if not g.size:
+            continue
+        q = [interval_quantile(g, p, whole_years=True)[0] for p in (0.25, 0.5, 0.75)]
+        out[name] = {"n": int(g.size), "mean": float(g.mean()), "median": q[1], "q25": q[0], "q75": q[2],
+                     "iqr": q[2] - q[0], "share_5plus": float(np.mean(g >= 5)),
+                     "mean_uncapped": float(g_all.mean()), "share_capped_out": float(np.mean(g_all > cap))}
+    return out
+
+
+def ons_childless_target(years) -> tuple[float, float]:
+    """The ONS completed childlessness averaged over women born in ``years`` (those in the
+    published range), and the share of ``years`` in that range."""
+    y = np.rint(np.asarray(years, dtype=float)).astype(int)
+    inr = (y >= min(ONS_CHILDLESS)) & (y <= max(ONS_CHILDLESS))
+    if not inr.any():
+        return float("nan"), 0.0
+    v = np.array([ONS_CHILDLESS[int(t)] for t in y[inr]])
+    return float(v.mean()), float(inr.mean())
 
 
 def family_reading(pop) -> dict:
@@ -397,6 +483,32 @@ def family_reading(pop) -> dict:
         if g in fs_span_by_gen:
             m_, s_, k_ = fs_span_by_gen[g]
             out[str(g)].update({"fs_span_mean": m_, "fs_span_sd": s_, "fs_sibships_2plus": k_})
+        # childless share of the women born in the years ONS publishes, and ONS's value for them
+        tgt, cov = ons_childless_target(by[w])
+        if cov > 0:
+            yw = np.rint(by[w])
+            inr = (yw >= min(ONS_CHILDLESS)) & (yw <= max(ONS_CHILDLESS))
+            out[str(g)].update({"childless_ons": float(np.mean(k[inr] == 0)), "ons_childless_target": tgt,
+                                "ons_coverage": cov})
+        out[str(g)]["birth_year_sd"] = float(by[w].std())
+    # birth intervals of each generation's mothers by order (uncapped mean; capped median)
+    from popstatgensim.population.outcomes import interval_quantile
+    mo_, _, ym_, _ = ordered_births(pop)
+    if mo_.size:
+        st_ = np.r_[0, np.flatnonzero(mo_[1:] != mo_[:-1]) + 1]
+        sz_ = np.diff(np.r_[st_, mo_.size])
+        for k_, name in ((1, "B12"), (2, "B23"), (3, "B34")):
+            ok = sz_ > k_
+            a = st_[ok] + k_ - 1
+            gap, gm = ym_[a + 1] - ym_[a], gen[mo_[a]]
+            for g in np.unique(gm):
+                if str(int(g)) not in out:
+                    continue
+                v = gap[gm == g]
+                vc = v[v <= 10]
+                out[str(int(g))][f"{name}_mean"] = float(v.mean())
+                out[str(int(g))][f"{name}_median_cap10"] = (interval_quantile(vc, 0.5, whole_years=True)[0]
+                                                           if vc.size else None)
     return out
 
 
@@ -474,6 +586,7 @@ def pop_reading(C, pop, *, kin: bool = True, gaps: bool = True) -> dict:
     out["ne"] = ne_by_generation(pop)
     out["family"] = family_reading(pop)
     out["window"] = window_reading(pop, tuple(C["uk"].get("window", (1937, 1970))))
+    out["intervals"] = interval_reading(pop)
     logs = []
     for e in pop.log[1:]:
         y = ((e.get("mating") or {}).get("yearly")) or {}
@@ -1404,7 +1517,7 @@ def sensitivity_report(C) -> list[str]:
 
 def stage_report2(C, a):
     """The capped fit's report (``report.md`` in ``out``): sensitivity, fit, verification."""
-    L = fit3_report(C) + sensitivity_report(C) + fit2_report(C) + recruit_report(C)
+    L = fit3_report(C) + spacing_report(C) + sensitivity_report(C) + fit2_report(C) + recruit_report(C)
     txt = "\n".join(L)
     print(txt)
     with open(out_path(C, "report.md"), "w") as f:
@@ -1439,7 +1552,8 @@ def reanchored_mean(C, theta, base, ov, R_=None) -> float:
     R_ = R_ or C["fit2"]["reanchor"]
     path = out_path(C, "anchors2.json")
     cache = json.load(open(path)) if os.path.exists(path) else {}
-    key = json.dumps({k: round(float(v), 6) for k, v in theta.items()}, sort_keys=True)
+    key = json.dumps({k: (round(float(v), 6) if isinstance(v, (int, float)) else v)
+                      for k, v in theta.items()}, sort_keys=True)
     if key not in cache:
         A = C["uk"]["anchor"]
         pop = run_uk(C, build_model(C, base, ov), float(R_["scale"]), int(R_["seed"]))
@@ -1771,6 +1885,208 @@ def fit3_report(C) -> list[str]:
     return L
 
 
+# -- side fit: sibling spacing (a variant beside the delivered fit) ---------------------------------
+
+#: UK Biobank's full-sibling pairs (both EUR, excess-relatives pairs removed, n = 21,781; whole-year
+#: difference of birth years), aggregates of the SibReg pair set (see config_capped.yaml)
+UKB_FS_GAP = {"fs_gap_mean": 4.727, "fs_gap_sd": 3.342, "fs_gap_median": 4.0, "fs_gap_0_2": 0.2904,
+              "fs_gap_3_5": 0.3972, "fs_gap_6_10": 0.2420, "fs_gap_11p": 0.0704}
+ALL_GENERATIONS = tuple(range(0, 8))
+
+
+def delivered_share(C) -> float:
+    return float(read(C, "fit3.json")["minima"]["delivered"]["theta"]["share_propensity"])
+
+
+def spacing_model(C, section: str, theta: dict, point: dict, ctx: tuple):
+    """``(values, overrides)``: the delivered fit's share, then ``point``'s lever (``set`` /
+    ``shift``, every adults' generation unless it names ``generations``) and the section's
+    lever parameters at ``theta``; re-anchored."""
+    ways, anchors, base_vals = ctx
+    F = C[section]
+    th = {"share_propensity": delivered_share(C), "remating": float(F.get("remating", 1.0))}
+    base, changes = cohort_changes(C, "A", th, ways, base_vals, anchors)
+    gens = point.get("generations", F.get("generations", ALL_GENERATIONS))
+    w = {int(t): 1.0 for t in gens}
+    lever = {k: v for k, v in point.items() if k in ("set", "shift")}
+    if lever:
+        changes = apply_lever(base, changes, lever, w)
+    for p in F.get("parameters", []):
+        x = float(theta.get(p["name"], 0.0))
+        if x:
+            changes = apply_lever(base, changes, {"shift": {k: x * float(v) for k, v in p["shift"].items()}}, w)
+    ov = overrides_for(C, base, changes)
+    key = {"section": section, "point": json.dumps(point, sort_keys=True), **theta}
+    base = {**base, "founder_birth_year.mean": reanchored_mean(C, key, base, ov, F["reanchor"])}
+    return base, ov
+
+
+def spacing_cost(C, st: dict) -> float:
+    T = C[C["spacing_fit"]["targets"]]
+    return float(sum(((st[k] - t["value"]) / t["tolerance"]) ** 2
+                     for k, t in T.items() if t.get("use", "fit") == "fit" and st.get(k) is not None))
+
+
+def stage_spacing(C, a):
+    """Sensitivity of the cohort's full-sibling spacing (and counts) to the spacing inputs, at
+    the delivered fit's share, every generation (``spacing.points``)."""
+    S = C["spacing"]
+    ctx = (read(C, "ways.json"), read(C, "anchor.json"), baseline_values(C))
+    path = out_path(C, "spacing.json")
+    res = json.load(open(path)) if os.path.exists(path) else {}
+    for pt in S["points"]:
+        name = pt["name"]
+        spec = {k: v for k, v in pt.items() if k != "name"}
+        old = res.get(name)
+        evs = old["evaluations"] if (old and old.get("spec") == spec) else []
+        if len(evs) >= len(S["seeds"]):
+            continue
+        base, ov = spacing_model(C, "spacing", {}, spec, ctx)
+        for s in S["seeds"][len(evs):]:
+            say(f"spacing {name} seed {s}")
+            evs.append(evaluate_uk(C, build_model(C, base, ov), S["scale"], s, S["draws"], kin=False, gaps=False))
+            rows = [r for e in evs for r in e["cohorts"]]
+            res[name] = {"spec": spec, "overrides": ov, "values": base, "evaluations": evs,
+                         "cohort": mean_rows(rows), "seed_means": [e["cohort"] for e in evs]}
+            write(C, "spacing.json", res)
+        c = res[name]["cohort"]
+        say(f"  {name}: " + ", ".join(f"{k} {c.get(k, float('nan')):.3g}" for k in
+                                      ("PO", "FS", "deg2", "deg3", "fs_gap_mean", "fs_gap_0_2", "fs_gap_11p")))
+
+
+def stage_spacing_fit(C, a):
+    """Side fit of the spacing inputs (``spacing_fit.parameters``, shifts on every generation,
+    on top of ``spacing_fit.base_point``'s fixed settings) to the counts plus UK Biobank's
+    full-sibling gap (``spacing_fit.targets``): central composite design, quadratic surface,
+    minimum."""
+    from scipy.optimize import minimize
+
+    F = C["spacing_fit"]
+    ctx = (read(C, "ways.json"), read(C, "anchor.json"), baseline_values(C))
+    ps = [dict(p) for p in F["parameters"]]
+    point = dict(F.get("base_point") or {})
+    path = out_path(C, "spacing_fit.json")
+    res = json.load(open(path)) if os.path.exists(path) else {"design": []}
+    done = {json.dumps(d["theta"], sort_keys=True) for d in res["design"]}
+    for th in design_points(ps):
+        if json.dumps(th, sort_keys=True) in done:
+            continue
+        base, ov = spacing_model(C, "spacing_fit", th, point, ctx)
+        evs = [evaluate_uk(C, build_model(C, base, ov), F["scale"], s, F["draws"], kin=False, gaps=False)
+               for s in F["seeds"]]
+        rows = [r for e in evs for r in e["cohorts"]]
+        st = mean_rows(rows)
+        res["design"].append({"theta": th, "cohort": st, "seed_means": [e["cohort"] for e in evs],
+                              "family": [e["population"]["family"] for e in evs], "cost": spacing_cost(C, st)})
+        done.add(json.dumps(th, sort_keys=True))
+        say(f"  design {th}: " + ", ".join(f"{k} {st.get(k, float('nan')):.3g}" for k in
+                                          ("PO", "FS", "deg2", "deg3", "fs_gap_mean", "fs_gap_0_2"))
+            + f"; cost {spacing_cost(C, st):.2f}")
+        write(C, "spacing_fit.json", res)
+    X, names = quad_features(ps, [d["theta"] for d in res["design"]])
+    surf = {}
+    for k in COHORT_KEYS:
+        if k == "n" or not all(k in d["cohort"] for d in res["design"]):
+            continue
+        y = np.array([d["cohort"][k] for d in res["design"]])
+        coef, *_ = np.linalg.lstsq(X, y, rcond=None)
+        surf[k] = {"coef": dict(zip(names, coef.tolist())), "rmse": float(np.sqrt(np.mean((y - X @ coef) ** 2)))}
+    res["surface"] = surf
+
+    def predict(th):
+        Xp, _ = quad_features(ps, [th])
+        return {k: float(Xp[0] @ np.array(list(surf[k]["coef"].values()))) for k in surf}
+
+    best = None
+    for d in res["design"]:
+        r = minimize(lambda u: spacing_cost(C, predict({p["name"]: float(v) for p, v in zip(ps, u)})),
+                     [d["theta"][p["name"]] for p in ps], bounds=[tuple(p["bounds"]) for p in ps], method="L-BFGS-B")
+        if best is None or r.fun < best.fun:
+            best = r
+    th = {p["name"]: float(v) for p, v in zip(ps, best.x)}
+    res["minimum"] = {"theta": th, "predicted": predict(th), "predicted_cost": float(best.fun)}
+    say(f"  surface minimum {th}: cost {best.fun:.2f}")
+    # out of seed
+    base, ov = spacing_model(C, "spacing_fit", th, point, ctx)
+    V = C["verify3"]
+    evs = [evaluate_uk(C, build_model(C, base, ov), F["scale"], s, V["draws"], kin=True, gaps=True)
+           for s in V["seeds"]]
+    rows = [r for e in evs for r in e["cohorts"]]
+    st = mean_rows(rows)
+    res["verified"] = {"theta": th, "base_point": point, "values": base, "overrides": ov, "evaluations": evs,
+                       "cohort": st, "seed_means": [e["cohort"] for e in evs], "cost": spacing_cost(C, st),
+                       "cost_counts": fit3_cost(C, st)}
+    write(C, "spacing_fit.json", res)
+    say("  out of seed: " + ", ".join(f"{k} {st.get(k, float('nan')):.3g}" for k in
+                                     ("PO", "FS", "deg2", "deg3", "fs_gap_mean", "fs_gap_0_2", "deg2_gap_0_9")))
+
+
+def stage_rounds_fs(C, a):
+    """The rounds model (``uk.rounds_profile``'s mating) at verify3's seeds, every reading (for
+    the full-sibling gap, which config.yaml's compare stage did not read)."""
+    V = C["verify3"]
+    path = out_path(C, "rounds_verify.json")
+    res = json.load(open(path)) if os.path.exists(path) else {"evaluations": []}
+    for s in V["seeds"][len(res["evaluations"]):]:
+        say(f"rounds seed {s}")
+        res["evaluations"].append(evaluate_uk(C, None, C["fit3"]["scale"], s, V["draws"], kin=True, gaps=True))
+        rows = [r for e in res["evaluations"] for r in e["cohorts"]]
+        res["cohort"] = mean_rows(rows)
+        res["seed_means"] = [e["cohort"] for e in res["evaluations"]]
+        write(C, "rounds_verify.json", res)
+
+
+FS_COLS = ("fs_gap_mean", "fs_gap_sd", "fs_gap_median", "fs_gap_0_2", "fs_gap_3_5", "fs_gap_6_10", "fs_gap_11p")
+
+
+def spacing_report(C) -> list[str]:
+    L = []
+    rows = [("UK Biobank FS pairs (n 21,781)", UKB_FS_GAP, None)]
+    if os.path.exists(out_path(C, "rounds_verify.json")):
+        r = read(C, "rounds_verify.json")
+        rows.append(("rounds @6 (seeds 601-604)", r["cohort"], r["seed_means"]))
+    if os.path.exists(out_path(C, "verify3.json")):
+        for n, r in read(C, "verify3.json").items():
+            rows.append((f"{n} (seeds 601-604)", r["cohort"], r["seed_means"]))
+    if os.path.exists(out_path(C, "spacing.json")):
+        for n, r in read(C, "spacing.json").items():
+            rows.append((f"spacing sensitivity: {n} {r['spec'] or ''}", r["cohort"], r["seed_means"]))
+    if os.path.exists(out_path(C, "spacing_fit.json")):
+        R_ = read(C, "spacing_fit.json")
+        for d in R_["design"]:
+            rows.append((f"spacing fit design {d['theta']}", d["cohort"], d["seed_means"]))
+        if "verified" in R_:
+            rows.append((f"spacing side fit {R_['verified']['theta']} + {R_['verified']['base_point']} (seeds 601-604)",
+                         R_["verified"]["cohort"], R_["verified"]["seed_means"]))
+    if len(rows) == 1:
+        return L
+    L += ["## Full-sibling spacing (cohort FS pairs, whole-year gaps) and counts", "",
+          "| source | FS gap mean (seed SD) | SD | median | 0-2 | 3-5 | 6-10 | 11+ | PO | FS | deg2 | deg3 | related | deg2 gap 0-9 / 10-19 / 20+ |",
+          "|---" * 15 + "|"]
+    for n, c, sm in rows:
+        L.append(f"| {n} | {_f(c.get('fs_gap_mean'), 2)} ({_f(_seed_sd(sm, 'fs_gap_mean') if sm else None, 2)}) | "
+                 + " | ".join(_f(c.get(k), 2 if k in ('fs_gap_sd', 'fs_gap_median') else 3) for k in FS_COLS[1:])
+                 + " | " + " | ".join(_f(c.get(k)) for k in ("PO", "FS", "deg2", "deg3", "related"))
+                 + " | " + " / ".join(_f(c.get(k), 3) for k in ("deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20p")) + " |")
+    L.append("")
+    if os.path.exists(out_path(C, "spacing_fit.json")) and "verified" in read(C, "spacing_fit.json"):
+        R_ = read(C, "spacing_fit.json")
+        v = R_["verified"]
+        pops = [e["population"] for e in v["evaluations"]]
+        L += ["Completed family size of generation 6's women (the baseline's generation; tilted ONS target "
+              "0.192 / 0.207 / 0.291 / 0.167 / 0.143 for 0 / 1 / 2 / 3 / 4+):", ""]
+        src = [("side fit", pops)]
+        if os.path.exists(out_path(C, "verify3.json")):
+            src.insert(0, ("delivered", [e["population"] for e in read(C, "verify3.json")["delivered"]["evaluations"]]))
+        for n, pp in src:
+            f = {k: _pop_mean(pp, ["family", "6", k]) for k in ("childless", "share_1", "share_2", "share_3", "share_4", "share_5p", "mean", "fs_span_mean")}
+            four = (f["share_4"] or 0) + (f["share_5p"] or 0)
+            L.append(f"- {n}: {_f(f['childless'], 3)} / {_f(f['share_1'], 3)} / {_f(f['share_2'], 3)} / "
+                     f"{_f(f['share_3'], 3)} / {four:.3f}; mean {_f(f['mean'], 2)}; full-sibship span {_f(f['fs_span_mean'])}")
+        L.append("")
+    return L
+
+
 def stage_recruit(C, a):
     """Sensitivity of the cohort to how strongly participation is shared within families
     (``recruit.params``: values of the ascertainment's parameters, e.g. ``family_sd``, the SD of
@@ -1924,7 +2240,8 @@ STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_an
           "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "export": stage_export, "costs": stage_costs, "_cost": stage_cost_one,
           "sensitivity": stage_sensitivity, "report2": stage_report2,
           "fit2": stage_fit2, "verify2": stage_verify2, "recruit": stage_recruit,
-          "export2": stage_export2, "fit3": stage_fit3, "verify3": stage_verify3, "capped": lambda C, a: stage_capped(C, a)}
+          "export2": stage_export2, "fit3": stage_fit3, "verify3": stage_verify3, "spacing": stage_spacing,
+          "spacing_fit": stage_spacing_fit, "rounds_fs": stage_rounds_fs, "capped": lambda C, a: stage_capped(C, a)}
 
 
 def main():
