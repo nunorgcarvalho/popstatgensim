@@ -2114,9 +2114,10 @@ def stage_spacing_fit(C, a):
         evs = [evaluate_uk(C, build_model(C, base, ov), F["scale"], s, F["draws"], kin=False, gaps=False)
                for s in F["seeds"]]
         rows = [r for e in evs for r in e["cohorts"]]
-        st = mean_rows(rows)
-        res["design"].append({"theta": th, "cohort": st, "seed_means": [e["cohort"] for e in evs],
-                              "family": [e["population"]["family"] for e in evs], "cost": spacing_cost(C, st)})
+        st = with_intervals(mean_rows(rows), evs)
+        res["design"].append({"theta": th, "cohort": st, "seed_means": [with_intervals(e["cohort"], [e]) for e in evs],
+                              "family": [e["population"]["family"] for e in evs],
+                              "intervals": [e["population"]["intervals"] for e in evs], "cost": spacing_cost(C, st)})
         done.add(json.dumps(th, sort_keys=True))
         say(f"  design {th}: " + ", ".join(f"{k} {st.get(k, float('nan')):.3g}" for k in
                                           ("PO", "FS", "deg2", "deg3", "fs_gap_mean", "fs_gap_0_2",
