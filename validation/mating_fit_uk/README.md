@@ -60,6 +60,95 @@ computed on one core (the user's compute gate of 2026-12-16: local runs only, no
 6. **Comparison** (`compare`, `costs`): the rounds model (`@6`'s mating and birth-year model, same
    reduced population, same seeds) against both arms.
 
-## Results
+## Results (provisional, 2026-12-16)
 
-See `report.md` in the output directory and the task's final report.
+The full tables are in `report.md` in the output directory (`report` rebuilds it). The cohort
+comparisons are at scale 0.1: about 74,000 per generation and a cohort of about 2,500, so the
+seed noise is large (about ±12 on PO and ±50 on deg3 per seed mean). The rates are per 10,000
+pairs on pedigree classes. Stage D's rounds `ped_*` row at 20,000 is PO 124, FS 474, deg2 190,
+deg3 1111.
+
+**Baseline.** All 9 inputs are identified. Out of seed:
+- offspring shares: childless 0.184, one 0.200, two 0.291, three 0.170, 4+ 0.155;
+- mother's age at births 27.6 (SD 5.28); mates' age gap 2.65;
+- multi-mate mothers 1.7%;
+- checks: full siblings per child 2.09 (target 2.23); separated by year 15 0.105.
+
+**Three ways** of meeting the tail's sizes, at 1.6% multi-mate mothers (PO / FS / deg2 / deg3):
+
+| way | PO | FS | deg2 | deg3 |
+|---|---|---|---|---|
+| (a) fertility level | 165 | 403 | 218 | 1024 |
+| (b) share who ever mate | 149 | 406 | 222 | 1240 |
+| (c) parity progression | 139 | 411 | 234 | 858 |
+
+Only (b) raises deg3. It keeps sibships in the shrinking generations, which gives more aunts
+and uncles and so more cousins. It also swings childlessness to 0.36-0.38 in the shrinking
+generations (ONS: 11-21%). Way (b) cannot absorb the +55% generation alone: its offset hits the
+cap and the fertility level rises there.
+
+**Re-mating** along the re-mating path, at constant size:
+
+| re-mating factor | multi-mate mothers | separated by year 15 |
+|---|---|---|
+| x1 | 2.4% | 0.11 |
+| x2 | 5.1% | 0.21 |
+| x4 | 11.5% | 0.38 |
+
+In the cohort, re-mating moves degree 2 from aunts and uncles to half siblings:
+
+| fit | half siblings | aunt/uncle pairs |
+|---|---|---|
+| arm A, re-mating free | about 95 | 140 |
+| arm A, capped at 5% | about 31 | 175 |
+
+Grandparent pairs are absent (the birth window is 1937-1970).
+
+**Cohort fits** (out of seed, 3 fresh seeds). Five variants per arm: the v1 and v2 target sets,
+each with re-mating free and capped at 5% multi-mate mothers, plus v2 with the degree-2
+birth-year gap bins:
+
+| arm | variant | ever-mating share | re-mating | founders' SD | multi-mate | PO | FS | deg2 | deg3 |
+|---|---|---|---|---|---|---|---|---|---|
+| UK Biobank | v1 | | | | | 128 | 464 | 227 | 1370 |
+| UK Biobank | v2 | | | | | 128 | 464 | 227 | 1257 |
+| A | v1 free | 0.85 | x4 (bound) | 6 | 11.6% | 111 | 448 | 236 | 1305 |
+| A | v2 free | 0.22 | x4 (bound) | 6 | 12.4% | 107 | 433 | 245 | 1193 |
+| A | v1 cap 5% | 1.00 | x1.97 | 6 | 5.0% | 118 | 408 | 207 | 1284 |
+| A | v2 cap 5% | 0.88 | x1.60 | 6 | 4.0% | 112 | 394 | 213 | 1269 |
+| A | v2 + gaps | 0.19 | x4 (bound) | 6 | 12.2% | 90 | 420 | 230 | 1145 |
+| B | v1 free | 0.45 | x4 (bound) | 9.4 | 11.3% | 107 | 472 | 197 | 1301 |
+| B | v2 free | 0.15 | x4 (bound) | 9.1 | 11.6% | 107 | 474 | 214 | 1288 |
+| B | v1 cap 5% | 1.00 | x1.30 | 8.0 (floor) | 2.8% | 112 | 442 | 190 | 1368 |
+| B | v2 cap 5% | 0.99 | x1.00 | 8.0 (floor) | 2.0% | 103 | 426 | 176 | 1285 |
+| B | v2 + gaps | 0.00 | x4 (bound) | 8.0 (floor) | 12.1% | 122 | 466 | 216 | 1222 |
+
+**Degree-2 birth-year gaps.** Shares of degree-2 pairs by absolute birth-year gap:
+
+| source | 0-9 years | 10-19 years | 20+ years | mean gap |
+|---|---|---|---|---|
+| UK Biobank (excess-relatives pairs removed, n = 10,612) | 0.31 | 0.43 | 0.26 | 14.3 |
+| rounds | 0.17 | 0.30 | 0.53 | 18.7 |
+| yearly arm A, re-mating free | 0.27 | 0.44 | 0.29 | 15.0 |
+| yearly arm A, capped | 0.21-0.22 | 0.43-0.48 | 0.31-0.35 | 16.0 |
+| yearly arm B, re-mating free | 0.24-0.26 | 0.36 | 0.38-0.40 | 16 |
+| yearly arm B, capped | 0.13 | 0.40 | 0.46 | 18.5 |
+
+**Rounds @6 against the yearly fits** (the v1 fit, 4 seeds, seed SD in brackets):
+
+| model | PO | FS | deg2 | deg3 |
+|---|---|---|---|---|
+| rounds @6 | 130 (12) | 525 (26) | 189 (24) | 1210 (38) |
+| yearly A | 110 (2) | 437 (36) | 231 (4) | 1339 (25) |
+| yearly B | 106 (8) | 484 (29) | 214 (18) | 1395 (55) |
+
+The cohort birth-year deciles match UK Biobank's within about one year for all three models.
+
+**Cost on one core:**
+
+| model | 20,000 per generation | 74,000 per generation |
+|---|---|---|
+| rounds | 0.9 s per generation | 1.0 s per generation |
+| yearly | 4.0-4.2 s per generation | 27 s per generation (about n^1.5) |
+
+Peak memory is under 0.5 GB. The full-size numbers are in `report.md`.
