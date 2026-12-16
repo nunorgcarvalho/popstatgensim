@@ -1525,7 +1525,7 @@ def sensitivity_report(C) -> list[str]:
 
 def stage_report2(C, a):
     """The capped fit's report (``report.md`` in ``out``): sensitivity, fit, verification."""
-    L = spacing_baseline_report(C) + fit3_report(C) + childless_report(C) + spacing_report(C) + sensitivity_report(C) + fit2_report(C) + recruit_report(C)
+    L = spacing_baseline_report(C) + childless_population_report(C) + fit3_report(C) + childless_report(C) + spacing_report(C) + sensitivity_report(C) + fit2_report(C) + recruit_report(C)
     txt = "\n".join(L)
     print(txt)
     with open(out_path(C, "report.md"), "w") as f:
@@ -1971,6 +1971,47 @@ def childless_report(C) -> list[str]:
         L.append(f"- {fn}: predicted on fit3's grid: share {R_['minimum']['share_propensity']:.3f}, childless "
                  + ", ".join(f"gen {g} {v:.3f}" for g, v in R_["minimum"]["predicted_childless"].items())
                  + f"; predicted cost {R_['minimum']['predicted_cost']:.2f} (counts {R_['minimum']['predicted_cost_counts']:.2f}).")
+    L.append("")
+    return L
+
+
+def childless_population_report(C) -> list[str]:
+    """Population level (whole generations, no cohort draw): the childless share of each adults'
+    generation under the size tail, by the way (b) share (fit3's grid populations) and at the
+    verified points, against ONS's completed childlessness."""
+    if not os.path.exists(out_path(C, "fit3.json")):
+        return []
+    fit = read(C, "fit3.json")
+    grid = sorted((e for e in fit["grid"].values() if float(e["theta"]["family_sd"]) == 0.0),
+                  key=lambda e: e["theta"]["share_propensity"])
+    gens = ["3", "4", "5", "6", "7"]
+    L = ["## Population level: childless share by generation under the size tail (whole generations)", "",
+         "Every woman of the adults' generation (no cohort draw). ONS (2018 bulletin, Figure 4) publishes "
+         "completed childlessness for women born 1920-1973: generation 6 (born about 1926, SD 6) is 86% "
+         "covered, generation 7 (about 1956) fully; generations 3-5 (born about 1837-1895) have no "
+         "published value. Mean birth years from the delivered fit.", "",
+         "| point | " + " | ".join(f"gen {g}" for g in gens) + " | gen 6, 7 women born 1920-1973 (ONS) |",
+         "|---" * (len(gens) + 2) + "|"]
+    for e in grid:
+        fams = list(e["family"].values())
+        L.append(f"| grid: way (b) share {e['theta']['share_propensity']:.2f} (seeds {', '.join(e['family'])}) | "
+                 + " | ".join(_f(np.mean([f[g]["childless"] for f in fams if g in f]), 3) for g in gens) + " | |")
+    pts = []
+    if os.path.exists(out_path(C, "verify3.json")):
+        pts.append(("delivered (share 1.00), fresh seeds", read(C, "verify3.json")["delivered"]["evaluations"]))
+    for fn, R_ in childless_fits(C):
+        if R_.get("verified"):
+            pts.append((f"{fn} (share {R_['verified']['theta']['share_propensity']:.2f}), fresh seeds",
+                        R_["verified"]["evaluations"]))
+    for n, evs in pts:
+        fams = [e["population"]["family"] for e in evs]
+        t = childless_terms(C, fams, generations=["6", "7"])
+        L.append(f"| {n} | " + " | ".join(_f(np.mean([f[g]["childless"] for f in fams if g in f]), 3) for g in gens)
+                 + " | " + ", ".join(f"{t[g]['sim']:.3f} ({t[g]['ons']:.3f})" for g in t) + " |")
+    if pts:
+        fams = [e["population"]["family"] for e in pts[0][1]]
+        L.append("| mean birth year | " + " | ".join(_f(np.mean([f[g]["birth_year_mean"] for f in fams if g in f]), 0)
+                                                    for g in gens) + " | |")
     L.append("")
     return L
 
