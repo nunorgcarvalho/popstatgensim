@@ -1,0 +1,37 @@
+# Family Census of 1946 (Great Britain): completed and incomplete family size of married women by
+# year of first marriage and by age at marriage. Source: Glass, D. V. and Grebenik, E. (1954), The
+# Trend and Pattern of Fertility in Great Britain, Part II: Tables (Royal Commission on Population,
+# Papers vol. VI). Transcriptions, cell by cell: sources/glassgrebenik1954_*.yaml. Notes on scope,
+# limits and options: docs/architecture/mating_targets_sources.md.
+#
+# NO FIT ENTRIES YET. Every statistic in this census is conditional on being married (women in
+# "Group A", believed to be women married once only with the marriage unbroken at the census; the
+# definition is in Part I, not in the scanned Part II, and is still to be verified) and is indexed
+# by year of first marriage, not by birth year. No psgs quantity has either restriction, so
+# nothing is forced into an entry. How these numbers should enter a fit (conversion to all women,
+# a new quantity option, or a check only) is for the coordinator and the user to decide.
+#
+# Candidate statistics, as printed (census date, 1946; live births; Great Britain):
+#   year of first marriage   mean live births   % childless   women (Table)
+#   1900-09                  3.52               10.3          129223 (B.1)
+#   1910                     3.10               12.1           16573 (B.2)
+#   1915                     2.60               14.3           21351 (B.7)
+#   1920                     2.56               14.3           27894 (B.12)
+#   1925                     2.21               16.9           23782 (B.17)
+#   (1926-1945: B.18-B.37; incomplete, the women were still bearing children at the census)
+#   By age at marriage, all ages under 45 at marriage (Tables C):
+#   1900-09 3.53 / 10.3; 1910-14 2.98 / 12.2; 1915-19 2.61 / 14.3; 1920-24 2.38 / 14.4.
+#
+# Needs a quantity or option before any of these can be a target:
+#   - offspring_distribution restricted to ever-mated women (and to women whose first union is
+#     intact at the end of the run), with cohorts by year of first mate-pair formation;
+#   - offspring_distribution by age at first union (the C tables);
+#   - mean offspring and childlessness at a given duration since first union (the B tables'
+#     by-duration rows: exact durations 0-20 and 25 years);
+#   (offspring_distribution already takes `top`, so the census's 0-14 and 15+ tail needs nothing new
+#   beyond the restrictions above.)
+schema: psgs.mating_targets/1
+name: uk_family_census_1946
+description: "Great Britain, Family Census of 1946: married women (Group A) by year of first marriage 1900-1945 and age at marriage; no fit entries yet (see header)"
+source: "Glass and Grebenik (1954), Family Census of 1946, Part II: Tables; transcriptions in sources/"
+entries: []

@@ -1,0 +1,65 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Glass, D. V. and Grebenik, E. (1954). The Trend and Pattern of Fertility in Great Britain: a report on
+  the Family Census of 1946. Part II: Tables. Papers of the Royal Commission on Population, vol. VI. London: HMSO.
+  Scan: Wellcome Collection, https://wellcomecollection.org/works/ad6svc2j (b19412964_part1.pdf).'
+table: Table B.1
+title: 'Year of first marriage 1900-09 (all ages at marriage, all social status categories, Group A): distribution
+  of families by number of liveborn children at each exact duration of marriage'
+pages: {pdf: 63, printed: 52}
+population: 'Great Britain. Women in Group A (the Family Census of 1946; Part II states that all tables except A.104-105
+  relate to Group A women; the definition of Group A is in Part I and is not in these scans: to verify, it is understood
+  to be women married once only whose marriage was unbroken at the census). Married women only, so never-married
+  women are excluded. Live births (liveborn children) of the marriage, not surviving children. Cells are numbers
+  of women (the census sample counts as printed), by number of liveborn children.'
+units: numbers of women; average number of children; per cent childless
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: ['The scan is 88 pixels per inch (page images 629 x 1024): digits are about 6 pixels high. Every census-date
+    row below sums exactly to its printed total unless a note says otherwise.', 'Full table. Each row is the distribution
+    of the same 129,223 women at an exact duration of marriage (years), so a row''s shares with k or more children
+    give the timing of births by order for this marriage cohort.', 'Duration 13: as read the row sums to 129243
+    (printed total 129223, +20); a cell is misread (most likely 13066 rather than 13086 for 5 children, or 14210
+    rather than 14230 for none); the scan does not settle it.', 'Duration 14: as read the row sums to 129283 (+60);
+    a cell is misread (most likely 19300 rather than 19360 for 1 child); the scan does not settle it.', 'Duration
+    25, 9 children: read 3183 (row sum exact); an earlier read gave 3180.']
+verification: Every other row sums exactly to 129223; per cent childless and means recomputed (15+ as 15) agree
+  with the printed values within rounding at every duration.
+columns: [duration, '0', '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13', '14', 15+, total,
+  mean, pct_childless]
+rows:
+- [at_marriage, 124389, 4116, 493, 137, 42, 28, 8, 5, 1, 2, null, 1, null, null, null, 1, 129223, 0.05, 96.3]
+- ['1', 81153, 45760, 1875, 313, 63, 33, 11, 9, 2, 2, null, 1, null, null, null, 1, 129223, 0.4, 62.8]
+- ['2', 43130, 75134, 10026, 749, 111, 37, 18, 10, 3, 3, null, 1, null, null, null, 1, 129223, 0.76, 33.4]
+- ['3', 30200, 63130, 32520, 2972, 291, 53, 31, 13, 8, 2, null, 2, null, null, null, 1, 129223, 1.08, 23.4]
+- ['4', 24327, 48682, 44997, 10041, 974, 123, 44, 16, 12, 4, null, 2, null, null, null, 1, 129223, 1.35, 18.8]
+- ['5', 20934, 39290, 44633, 20643, 3216, 383, 74, 24, 17, 5, 1, 2, null, null, null, 1, 129223, 1.59, 16.2]
+- ['6', 18732, 33298, 40470, 27738, 7580, 1116, 218, 25, 34, 6, 3, 2, null, null, null, 1, 129223, 1.82, 14.5]
+- ['7', 17408, 29015, 37153, 28911, 13269, 2840, 485, 74, 51, 10, 4, 2, null, null, null, 1, 129223, 2.02, 13.5]
+- ['8', 16442, 26072, 34444, 27926, 17409, 5447, 1183, 181, 94, 16, 6, 2, null, null, null, 1, 129223, 2.21, 12.7]
+- ['9', 15765, 23956, 32291, 26656, 18879, 8756, 2286, 429, 151, 39, 11, 3, null, null, null, 1, 129223, 2.37, 12.2]
+- ['10', 15275, 22479, 30296, 25725, 19011, 11227, 3911, 939, 263, 67, 24, 5, null, null, null, 1, 129223, 2.52,
+  11.8]
+- ['11', 14813, 21372, 28816, 24877, 18690, 12581, 5759, 1621, 526, 111, 45, 11, null, null, null, 1, 129223, 2.65,
+  11.5]
+- ['12', 14456, 20494, 27632, 24067, 18266, 13029, 7351, 2725, 891, 216, 71, 22, 2, null, null, 1, 129223, 2.78,
+  11.2]
+- ['13', 14230, 19789, 26668, 23278, 17898, 13086, 8484, 3843, 1389, 402, 123, 43, 8, 1, null, 1, 129223, 2.9, 11.0]
+- ['14', 14028, 19360, 25884, 22563, 17513, 12861, 9014, 5010, 2092, 661, 206, 68, 11, 10, 1, 1, 129223, 3.0, 10.9]
+- ['15', 13875, 19024, 25229, 22011, 17217, 12535, 9345, 5715, 2831, 927, 356, 114, 25, 13, 4, 2, 129223, 3.09,
+  10.7]
+- ['16', 13766, 18740, 24747, 21608, 16804, 12433, 9357, 6086, 3518, 1353, 530, 193, 61, 18, 5, 4, 129223, 3.17,
+  10.7]
+- ['17', 13693, 18562, 24394, 21170, 16535, 12212, 9175, 6366, 4076, 1873, 754, 268, 93, 30, 16, 6, 129223, 3.25,
+  10.6]
+- ['18', 13644, 18419, 24153, 20872, 16281, 11979, 9022, 6466, 4394, 2330, 1026, 406, 155, 43, 24, 9, 129223, 3.31,
+  10.6]
+- ['19', 13624, 18307, 23950, 20660, 16123, 11762, 8842, 6427, 4589, 2697, 1386, 497, 229, 84, 31, 15, 129223, 3.36,
+  10.5]
+- ['20', 13589, 18244, 23832, 20468, 16020, 11524, 8780, 6347, 4629, 2955, 1653, 677, 322, 109, 49, 25, 129223,
+  3.41, 10.5]
+- ['25', 13456, 18191, 23641, 20202, 15696, 11205, 8468, 6183, 4420, 3183, 2186, 1157, 682, 320, 128, 105, 129223,
+  3.51, 10.4]
+- [census_date, 13323, 18252, 23640, 20193, 15680, 11187, 8418, 6176, 4409, 3138, 2219, 1194, 723, 360, 168, 143,
+  129223, 3.52, 10.3]

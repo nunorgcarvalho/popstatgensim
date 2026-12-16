@@ -1,0 +1,155 @@
+# Transcription of a published table (aggregates only). Numbers as printed; null = printed dash
+# or empty cell. Nothing is derived, smoothed or imputed. See docs/architecture/mating_targets_sources.md.
+kind: source_transcription
+source: 'Glass, D. V. and Grebenik, E. (1954). The Trend and Pattern of Fertility in Great Britain: a report on
+  the Family Census of 1946. Part II: Tables. Papers of the Royal Commission on Population, vol. VI. London: HMSO.
+  Scan: Wellcome Collection, https://wellcomecollection.org/works/ad6svc2j (b19412964_part1.pdf).'
+table: Tables C.1-C.40
+title: Great Britain. Distribution of families by number of live born children at different durations of marriage,
+  by age at marriage and groups of years of first marriage. Women in Group A. All social status categories.
+pages: {pdf: 75-84, printed: 64-73}
+population: 'Great Britain. Women in Group A (the Family Census of 1946; Part II states that all tables except A.104-105
+  relate to Group A women; the definition of Group A is in Part I and is not in these scans: to verify, it is understood
+  to be women married once only whose marriage was unbroken at the census). Married women only, so never-married
+  women are excluded. Live births (liveborn children) of the marriage, not surviving children. Cells are numbers
+  of women (the census sample counts as printed), by number of liveborn children.'
+units: numbers of women by number of liveborn children; average number; per cent childless
+transcribed: '2026-12-16'
+transcribed_by: worker-popstatgensim-20261216-121900 (thesisMgr task task-20261216-121900)
+notes: ['The scan is 88 pixels per inch (page images 629 x 1024): digits are about 6 pixels high. Every census-date
+    row below sums exactly to its printed total unless a note says otherwise.', 'Only the census-date row of each
+    table is transcribed (the completed or near-completed family size). Marriage groups 1900-09 (C.1-C.10), 1910-14
+    (C.11-C.20), 1915-19 (C.21-C.30), 1920-24 (C.31-C.40); ages at marriage under 20, 20-22.5, 22.5-25, 25-27.5,
+    27.5-30, 30-32.5, 32.5-35, 35-40, 40-45 and ''all under 45'' (the tenth table of each group). Tables C.41-C.80
+    (marriages 1925-45) were not transcribed.', 'Age bands are printed as e.g. ''20-22 1/2 years'', ''22 1/2-25
+    years''.', 'C.21 (1915-19, under 20): the census-date row is printed blank; the duration-25 row is transcribed.',
+  'Census durations: 1900-09 marriages 36-46 years; 1910-14, 31-36; 1915-19, 26-31; 1920-24, 21-26 years.']
+verification: Every transcribed row sums exactly to its printed total; mean recomputed (15+ as 15) within 0.006
+  of the printed average; per cent childless within rounding (four cells, C.11, C.13, C.18 and C.24, print 0.05
+  above the value recomputed from the counts, which falls between .x45 and .x50 in each, as double rounding would
+  give). The census-date means of C.1-C.9 equal the printed census-date row of Table D.1 (age at marriage by column),
+  an independent table.
+columns: [table, year_of_first_marriage, age_at_marriage, row, '0', '1', '2', '3', '4', '5', '6', '7', '8', '9',
+  '10', '11', '12', '13', '14', 15+, total, mean, pct_childless]
+rows:
+- {table: C.1, year_of_first_marriage: 1900-09, age_at_marriage: under20, row: census_date, '0': 761, '1': 1254,
+  '2': 2112, '3': 2380, '4': 2360, '5': 2074, '6': 1732, '7': 1557, '8': 1242, '9': 1056, '10': 850, '11': 520,
+  '12': 331, '13': 185, '14': 99, 15+: 86, total: 18599, mean: 5.19, pct_childless: 4.1}
+- {table: C.2, year_of_first_marriage: 1900-09, age_at_marriage: 20-22.5, row: census_date, '0': 1763, '1': 3069,
+  '2': 4881, '3': 4837, '4': 4147, '5': 3181, '6': 2727, '7': 2058, '8': 1562, '9': 1143, '10': 850, '11': 453,
+  '12': 249, '13': 122, '14': 52, 15+: 41, total: 31135, mean: 4.27, pct_childless: 5.7}
+- {table: C.3, year_of_first_marriage: 1900-09, age_at_marriage: 22.5-25, row: census_date, '0': 2550, '1': 4397,
+  '2': 6094, '3': 5304, '4': 3933, '5': 2777, '6': 2024, '7': 1385, '8': 968, '9': 637, '10': 361, '11': 169, '12': 93,
+  '13': 37, '14': 12, 15+: 9, total: 30750, mean: 3.41, pct_childless: 8.3}
+- {table: C.4, year_of_first_marriage: 1900-09, age_at_marriage: 25-27.5, row: census_date, '0': 2578, '1': 3915,
+  '2': 4911, '3': 3856, '4': 2757, '5': 1733, '6': 1129, '7': 752, '8': 440, '9': 211, '10': 97, '11': 42, '12': 31,
+  '13': 7, '14': 3, 15+: 2, total: 22464, mean: 2.87, pct_childless: 11.5}
+- {table: C.5, year_of_first_marriage: 1900-09, age_at_marriage: 27.5-30, row: census_date, '0': 1980, '1': 2548,
+  '2': 2937, '3': 2078, '4': 1433, '5': 868, '6': 529, '7': 292, '8': 124, '9': 59, '10': 43, '11': 7, '12': 8,
+  '13': 2, '14': 2, 15+: 2, total: 12912, mean: 2.49, pct_childless: 15.3}
+- {table: C.6, year_of_first_marriage: 1900-09, age_at_marriage: 30-32.5, row: census_date, '0': 1307, '1': 1390,
+  '2': 1356, '3': 1024, '4': 675, '5': 362, '6': 209, '7': 89, '8': 39, '9': 17, '10': 10, '11': 1, '12': 2, '13': null,
+  '14': null, 15+: null, total: 6481, mean: 2.19, pct_childless: 20.2}
+- {table: C.7, year_of_first_marriage: 1900-09, age_at_marriage: 32.5-35, row: census_date, '0': 839, '1': 742,
+  '2': 765, '3': 478, '4': 253, '5': 128, '6': 50, '7': 18, '8': 16, '9': 3, '10': 4, '11': 2, '12': 1, '13': 2,
+  '14': 1, 15+: null, total: 3302, mean: 1.83, pct_childless: 25.4}
+- {table: C.8, year_of_first_marriage: 1900-09, age_at_marriage: 35-40, row: census_date, '0': 1025, '1': 711, '2': 507,
+  '3': 216, '4': 100, '5': 45, '6': 17, '7': 15, '8': 8, '9': 7, '10': null, '11': null, '12': 1, '13': null, '14': null,
+  15+: 1, total: 2653, mean: 1.27, pct_childless: 38.6}
+- {table: C.9, year_of_first_marriage: 1900-09, age_at_marriage: 40-45, row: census_date, '0': 476, '1': 128, '2': 53,
+  '3': 15, '4': 11, '5': 4, '6': 7, '7': 3, '8': 2, '9': 2, '10': 2, '11': 1, '12': null, '13': 1, '14': null, 15+: null,
+  total: 705, mean: 0.69, pct_childless: 67.5}
+- {table: C.10, year_of_first_marriage: 1900-09, age_at_marriage: all-under-45, row: census_date, '0': 13279, '1': 18154,
+  '2': 23617, '3': 20188, '4': 15670, '5': 11172, '6': 8424, '7': 6169, '8': 4401, '9': 3135, '10': 2217, '11': 1195,
+  '12': 716, '13': 356, '14': 169, 15+: 141, total: 129003, mean: 3.53, pct_childless: 10.3}
+- {table: C.11, year_of_first_marriage: 1910-14, age_at_marriage: under20, row: census_date, '0': 398, '1': 980,
+  '2': 1601, '3': 1760, '4': 1618, '5': 1242, '6': 1045, '7': 754, '8': 549, '9': 444, '10': 351, '11': 210, '12': 140,
+  '13': 66, '14': 39, 15+: 28, total: 11225, mean: 4.58, pct_childless: 3.6}
+- {table: C.12, year_of_first_marriage: 1910-14, age_at_marriage: 20-22.5, row: census_date, '0': 914, '1': 2120,
+  '2': 3329, '3': 3052, '4': 2338, '5': 1705, '6': 1282, '7': 889, '8': 655, '9': 419, '10': 296, '11': 161, '12': 93,
+  '13': 45, '14': 20, 15+: 16, total: 17334, mean: 3.79, pct_childless: 5.3}
+- {table: C.13, year_of_first_marriage: 1910-14, age_at_marriage: 22.5-25, row: census_date, '0': 1723, '1': 3429,
+  '2': 4494, '3': 3539, '4': 2257, '5': 1422, '6': 1043, '7': 647, '8': 385, '9': 266, '10': 134, '11': 69, '12': 38,
+  '13': 12, '14': 11, 15+: 5, total: 19474, mean: 3.0, pct_childless: 8.9}
+- {table: C.14, year_of_first_marriage: 1910-14, age_at_marriage: 25-27.5, row: census_date, '0': 1901, '1': 3386,
+  '2': 3957, '3': 2710, '4': 1614, '5': 946, '6': 589, '7': 342, '8': 179, '9': 84, '10': 37, '11': 17, '12': 6,
+  '13': 2, '14': null, 15+: 2, total: 15772, mean: 2.5, pct_childless: 12.1}
+- {table: C.15, year_of_first_marriage: 1910-14, age_at_marriage: 27.5-30, row: census_date, '0': 1619, '1': 2176,
+  '2': 2333, '3': 1557, '4': 884, '5': 531, '6': 226, '7': 156, '8': 73, '9': 19, '10': 13, '11': 6, '12': 4, '13': 3,
+  '14': 1, 15+: 1, total: 9602, mean: 2.21, pct_childless: 16.9}
+- {table: C.16, year_of_first_marriage: 1910-14, age_at_marriage: 30-32.5, row: census_date, '0': 1178, '1': 1370,
+  '2': 1301, '3': 791, '4': 420, '5': 233, '6': 110, '7': 65, '8': 24, '9': 7, '10': 7, '11': 6, '12': null, '13': null,
+  '14': 1, 15+: 1, total: 5514, mean: 1.95, pct_childless: 21.4}
+- {table: C.17, year_of_first_marriage: 1910-14, age_at_marriage: 32.5-35, row: census_date, '0': 823, '1': 759,
+  '2': 603, '3': 369, '4': 186, '5': 74, '6': 33, '7': 14, '8': 8, '9': 2, '10': 4, '11': 2, '12': 1, '13': null,
+  '14': null, 15+: null, total: 2878, mean: 1.61, pct_childless: 28.6}
+- {table: C.18, year_of_first_marriage: 1910-14, age_at_marriage: 35-40, row: census_date, '0': 1144, '1': 736,
+  '2': 466, '3': 197, '4': 85, '5': 21, '6': 8, '7': 8, '8': 2, '9': 2, '10': null, '11': null, '12': 1, '13': null,
+  '14': null, 15+: null, total: 2670, mean: 1.07, pct_childless: 42.9}
+- {table: C.19, year_of_first_marriage: 1910-14, age_at_marriage: 40-45, row: census_date, '0': 721, '1': 167, '2': 40,
+  '3': 15, '4': 8, '5': 5, '6': 8, '7': 1, '8': null, '9': 1, '10': null, '11': null, '12': 2, '13': 1, '14': null,
+  15+: null, total: 969, mean: 0.46, pct_childless: 74.4}
+- {table: C.20, year_of_first_marriage: 1910-14, age_at_marriage: all-under-45, row: census_date, '0': 10421, '1': 15123,
+  '2': 18124, '3': 13991, '4': 9410, '5': 6179, '6': 4344, '7': 2876, '8': 1875, '9': 1244, '10': 842, '11': 471,
+  '12': 285, '13': 129, '14': 72, 15+: 53, total: 85439, mean: 2.98, pct_childless: 12.2}
+- {table: C.21, year_of_first_marriage: 1915-19, age_at_marriage: under20, row: duration_25, note: census-date row
+    printed blank; the duration-25 row is given, '0': 530, '1': 1296, '2': 1976, '3': 1837, '4': 1515, '5': 1162,
+  '6': 812, '7': 595, '8': 441, '9': 309, '10': 204, '11': 148, '12': 83, '13': 35, '14': 22, 15+: 17, total: 10982,
+  mean: 3.98, pct_childless: 4.8}
+- {table: C.22, year_of_first_marriage: 1915-19, age_at_marriage: 20-22.5, row: census_date, '0': 1368, '1': 3298,
+  '2': 4608, '3': 3753, '4': 2585, '5': 1705, '6': 1144, '7': 770, '8': 541, '9': 348, '10': 230, '11': 123, '12': 68,
+  '13': 34, '14': 20, 15+: 10, total: 20605, mean: 3.29, pct_childless: 6.6}
+- {table: C.23, year_of_first_marriage: 1915-19, age_at_marriage: 22.5-25, row: census_date, '0': 2185, '1': 4628,
+  '2': 5760, '3': 3981, '4': 2430, '5': 1500, '6': 877, '7': 548, '8': 340, '9': 188, '10': 116, '11': 48, '12': 28,
+  '13': 18, '14': 10, 15+: 1, total: 22658, mean: 2.7, pct_childless: 9.6}
+- {table: C.24, year_of_first_marriage: 1915-19, age_at_marriage: 25-27.5, row: census_date, '0': 2332, '1': 3952,
+  '2': 4459, '3': 2705, '4': 1502, '5': 752, '6': 410, '7': 239, '8': 150, '9': 44, '10': 35, '11': 10, '12': 10,
+  '13': 2, '14': null, 15+: null, total: 16602, mean: 2.23, pct_childless: 14.1}
+- {table: C.25, year_of_first_marriage: 1915-19, age_at_marriage: 27.5-30, row: census_date, '0': 1888, '1': 2701,
+  '2': 2740, '3': 1485, '4': 829, '5': 394, '6': 232, '7': 93, '8': 49, '9': 19, '10': 13, '11': 5, '12': 2, '13': 1,
+  '14': null, 15+: 1, total: 10452, mean: 1.99, pct_childless: 18.1}
+- {table: C.26, year_of_first_marriage: 1915-19, age_at_marriage: 30-32.5, row: census_date, '0': 1460, '1': 1626,
+  '2': 1453, '3': 862, '4': 429, '5': 185, '6': 96, '7': 46, '8': 18, '9': 9, '10': 7, '11': 2, '12': null, '13': null,
+  '14': null, 15+: null, total: 6193, mean: 1.77, pct_childless: 23.6}
+- {table: C.27, year_of_first_marriage: 1915-19, age_at_marriage: 32.5-35, row: census_date, '0': 1121, '1': 999,
+  '2': 782, '3': 432, '4': 177, '5': 92, '6': 31, '7': 14, '8': 11, '9': 5, '10': 3, '11': null, '12': 1, '13': null,
+  '14': null, 15+: null, total: 3668, mean: 1.5, pct_childless: 30.6}
+- {table: C.28, year_of_first_marriage: 1915-19, age_at_marriage: 35-40, row: census_date, '0': 1717, '1': 948,
+  '2': 601, '3': 242, '4': 85, '5': 39, '6': 22, '7': 5, '8': 9, '9': 3, '10': 1, '11': 2, '12': null, '13': null,
+  '14': null, 15+: null, total: 3674, mean: 1.01, pct_childless: 46.7}
+- {table: C.29, year_of_first_marriage: 1915-19, age_at_marriage: 40-45, row: census_date, '0': 1187, '1': 214,
+  '2': 55, '3': 26, '4': 7, '5': 8, '6': 5, '7': 2, '8': 6, '9': null, '10': 2, '11': 2, '12': null, '13': null,
+  '14': null, 15+: null, total: 1514, mean: 0.4, pct_childless: 78.4}
+- {table: C.30, year_of_first_marriage: 1915-19, age_at_marriage: all-under-45, row: census_date, '0': 13789, '1': 19662,
+  '2': 22435, '3': 15323, '4': 9559, '5': 5837, '6': 3629, '7': 2312, '8': 1565, '9': 925, '10': 611, '11': 340,
+  '12': 192, '13': 90, '14': 52, 15+: 29, total: 96350, mean: 2.61, pct_childless: 14.3}
+- {table: C.31, year_of_first_marriage: 1920-24, age_at_marriage: under20, row: census_date, '0': 593, '1': 1948,
+  '2': 2987, '3': 2613, '4': 2011, '5': 1441, '6': 1000, '7': 660, '8': 448, '9': 279, '10': 169, '11': 88, '12': 39,
+  '13': 15, '14': 10, 15+: 6, total: 14307, mean: 3.58, pct_childless: 4.1}
+- {table: C.32, year_of_first_marriage: 1920-24, age_at_marriage: 20-22.5, row: census_date, '0': 1720, '1': 4994,
+  '2': 6723, '3': 4995, '4': 3210, '5': 1874, '6': 1291, '7': 794, '8': 518, '9': 288, '10': 220, '11': 103, '12': 40,
+  '13': 28, '14': 9, 15+: 2, total: 26809, mean: 2.98, pct_childless: 6.4}
+- {table: C.33, year_of_first_marriage: 1920-24, age_at_marriage: 22.5-25, row: census_date, '0': 3025, '1': 7035,
+  '2': 7850, '3': 4796, '4': 2615, '5': 1404, '6': 815, '7': 527, '8': 324, '9': 172, '10': 108, '11': 36, '12': 20,
+  '13': 11, '14': 3, 15+: 2, total: 28743, mean: 2.41, pct_childless: 10.5}
+- {table: C.34, year_of_first_marriage: 1920-24, age_at_marriage: 25-27.5, row: census_date, '0': 3146, '1': 5885,
+  '2': 5719, '3': 3089, '4': 1473, '5': 729, '6': 417, '7': 227, '8': 131, '9': 56, '10': 21, '11': 17, '12': 5,
+  '13': 4, '14': 3, 15+: 1, total: 20923, mean: 2.02, pct_childless: 15.0}
+- {table: C.35, year_of_first_marriage: 1920-24, age_at_marriage: 27.5-30, row: census_date, '0': 2513, '1': 3804,
+  '2': 3463, '3': 1634, '4': 749, '5': 389, '6': 180, '7': 100, '8': 45, '9': 23, '10': 7, '11': 2, '12': 1, '13': 1,
+  '14': null, 15+: null, total: 12911, mean: 1.78, pct_childless: 19.5}
+- {table: C.36, year_of_first_marriage: 1920-24, age_at_marriage: 30-32.5, row: census_date, '0': 1756, '1': 2028,
+  '2': 1654, '3': 798, '4': 353, '5': 164, '6': 78, '7': 29, '8': 19, '9': 7, '10': 2, '11': 2, '12': 1, '13': 1,
+  '14': null, 15+: null, total: 6892, mean: 1.58, pct_childless: 25.5}
+- {table: C.37, year_of_first_marriage: 1920-24, age_at_marriage: 32.5-35, row: census_date, '0': 1305, '1': 1137,
+  '2': 828, '3': 374, '4': 180, '5': 62, '6': 27, '7': 19, '8': 4, '9': 3, '10': 3, '11': null, '12': 1, '13': 1,
+  '14': null, 15+: null, total: 3944, mean: 1.36, pct_childless: 33.1}
+- {table: C.38, year_of_first_marriage: 1920-24, age_at_marriage: 35-40, row: census_date, '0': 1916, '1': 1105,
+  '2': 583, '3': 207, '4': 69, '5': 27, '6': 11, '7': 5, '8': 2, '9': 2, '10': 2, '11': 1, '12': null, '13': null,
+  '14': null, 15+: null, total: 3930, mean: 0.88, pct_childless: 48.8}
+- {table: C.39, year_of_first_marriage: 1920-24, age_at_marriage: 40-45, row: census_date, '0': 1381, '1': 257,
+  '2': 85, '3': 38, '4': 12, '5': 13, '6': 6, '7': 3, '8': 2, '9': null, '10': null, '11': 1, '12': 1, '13': 1,
+  '14': null, 15+: null, total: 1800, mean: 0.42, pct_childless: 76.7}
+- {table: C.40, year_of_first_marriage: 1920-24, age_at_marriage: all-under-45, row: census_date, '0': 17355, '1': 28193,
+  '2': 29892, '3': 18544, '4': 10672, '5': 6103, '6': 3825, '7': 2364, '8': 1493, '9': 830, '10': 532, '11': 250,
+  '12': 108, '13': 62, '14': 25, 15+: 11, total: 120259, mean: 2.38, pct_childless: 14.4}
