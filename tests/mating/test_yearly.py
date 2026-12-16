@@ -427,3 +427,113 @@ def test_stationary_birth_years_hold_the_spread_and_keep_spacing():
     by = np.asarray(pop.individuals.attrs["birth_year"])
     sds = [by[pop.individuals.generation_slice(g)].std() for g in (1, 2, 3)]
     assert max(sds) < 1.08 * min(sds)
+
+
+# -- efficiency changes that must not change output ---------------------------------------------
+
+def test_size_solve_count_only_matches_collecting_draws(monkeypatch):
+    """The size solve draws reproduction without birth records (``collect=False``); the count,
+    the expected number and every later draw are those of collecting calls at the same seeds."""
+    from popstatgensim.mating.yearly import _kernels as K
+
+    N = 2000
+    sex = (np.arange(N) % 2).astype(np.int8)
+    birth = np.rint(np.random.default_rng(8).normal(0, 5, N))
+    model = _baseline(size="target", fertility_level=0.9, birth_gap=1,
+                      fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
+    a = model.simulate(sex, birth, np.random.default_rng(9), target=1500)
+    orig = K._reproduce
+    seen = []
+
+    def always_collect(*args):
+        seen.append(args[-1])
+        full = orig(*args[:-1], True)
+        cnt = orig(*args)
+        assert cnt[2] == full[2] and cnt[3] == full[3]
+        if not args[-1]:
+            assert cnt[0].size == 0 and cnt[1].size == 0
+        return full
+
+    monkeypatch.setattr(K, "_reproduce", always_collect)
+    b = model.simulate(sex, birth, np.random.default_rng(9), target=1500)
+    assert False in seen and seen[-1] is True
+    assert a.diagnostics["fertility_level"] == b.diagnostics["fertility_level"]
+    assert a.diagnostics["solve_iterations"] == b.diagnostics["solve_iterations"]
+    np.testing.assert_array_equal(a.birth_pair, b.birth_pair)
+    np.testing.assert_array_equal(a.birth_year, b.birth_year)
+
+
+def test_sexes_by_deme_slices_match_a_scan_per_deme():
+    """Offspring sexes from slice boundaries of the deme-sorted offspring equal the former scan
+    of every deme (same demes in the same order, same per-deme streams)."""
+    from popstatgensim.mating.model import _deme_bounds, _half_male, _sex_by_deme
+    from popstatgensim.core.rng import Streams
+
+    rng = np.random.default_rng(10)
+    D = 50
+    deme = np.sort(rng.choice(np.r_[0:20, 23:40, 49], 3001)).astype(np.int32)  # empty demes too
+    old = np.zeros(deme.size, np.int8)
+    s1 = Streams(7)
+    for k in range(D):
+        sel = np.flatnonzero(deme == k)
+        if sel.size:
+            old[sel] = _half_male(sel.size, s1.get("sex", 3, k))
+    new = _sex_by_deme(deme, D, Streams(7), 3)
+    np.testing.assert_array_equal(old, new)
+    labels = rng.integers(0, D, 5000).astype(np.int32)
+    order = np.argsort(labels, kind="stable")
+    b = _deme_bounds(labels[order], D)
+    for k in range(D):
+        np.testing.assert_array_equal(order[b[k]:b[k + 1]], np.flatnonzero(labels == k))
+
+
+def test_candidate_cost_is_linear_in_a_crowded_cell():
+    """Candidate matching does O(K) work per individual whatever the occupancy of its grid cell:
+    with nearly everyone in one cell, the graph stays at most 2 K edges per individual and the
+    time grows about linearly with the pool (a step quadratic in a cell's occupancy would make
+    the 4x pool cost about 16x)."""
+    import time
+
+    from popstatgensim.mating.yearly import _kernels as K
+
+    ell = 1.0
+    aff = Affinity.kernel(("x", "y"), ell)
+    B, G, _ = aff.matrices()
+    cand = Candidates(exact_below=0, k=16)
+
+    def pool(n, rng):
+        X = np.zeros((n, 2))
+        far = rng.random(n) < 0.01                       # a few far away make the grid
+        X[far] = rng.random((far.sum(), 2)) * 60 * ell
+        X[~far] += rng.random(((~far).sum(), 2)) * 0.5 * ell
+        return X
+
+    edges = {}
+    orig = K._build_graph
+
+    def spy(cf, cm, nm):
+        out = orig(cf, cm, nm)
+        edges["E"], edges["nodes"] = int(out[0][-1]), cf.shape[0] + nm
+        return out
+
+    def run(n, seed):
+        rng = np.random.default_rng(seed)
+        Xf, Xm = pool(n, rng), pool(n, rng)
+        e = np.full(n, eta_from_rate(0.3))
+        qf = 0.5 * np.einsum("na,ab,nb->n", Xf, G, Xf)
+        qm = 0.5 * np.einsum("na,ab,nb->n", Xm, G, Xm)
+        t = time.process_time()
+        mf, info = sample_matching(e, e, Xf, Xm, B, qf, qm, rng=rng, candidates=cand,
+                                   names=aff.variables, widths=aff.widths())
+        return time.process_time() - t, info
+
+    K._build_graph = spy
+    try:
+        run(500, 0)                                       # compile
+        t_small = min(run(4000, s)[0] for s in (1, 2, 3))
+        t_big, info = min((run(16000, s) for s in (4, 5, 6)), key=lambda r: r[0])
+    finally:
+        K._build_graph = orig
+    assert info["grid"] == ["x", "y"]
+    assert edges["E"] <= 2 * cand.k * edges["nodes"] / 2 + 1
+    assert t_big / t_small < 8.0, (t_small, t_big)

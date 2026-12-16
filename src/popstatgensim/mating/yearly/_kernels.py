@@ -187,6 +187,10 @@ def _grid_candidates(cell_from, cell_to, ncell, K, eps, seed):
                 cnt += 1
         P = nb_cum[cnt]
         pool[i] = P
+        # log(K q) for a far and a near member: two values per individual
+        q = eps / m if P > 0 else 1.0 / m
+        lq_far = np.log(K * q)
+        lq_near = np.log(K * (q + (1.0 - eps) / P)) if P > 0 else lq_far
         for c in range(K):
             if P == 0 or np.random.random() < eps:
                 j = np.random.randint(0, m)
@@ -201,11 +205,24 @@ def _grid_candidates(cell_from, cell_to, ncell, K, eps, seed):
                     if abs(cell_to[j, k] - cell_from[i, k]) > 1:
                         near = False
                         break
-            q = eps / m if P > 0 else 1.0 / m
-            if near:
-                q += (1.0 - eps) / P
-            lq[i, c] = np.log(K * q)
+            lq[i, c] = lq_near if near else lq_far
     return cand, lq, pool
+
+
+@njit(cache=True, inline="always")
+def _sort_in_place(x, a, b):
+    """Sort ``x[a:b]`` ascending in place: insertion sort for the short lists of the candidate
+    graph (about ``2 K`` entries), the library sort for long ones."""
+    if b - a > 64:
+        x[a:b].sort()
+        return
+    for p in range(a + 1, b):
+        v = x[p]
+        q = p - 1
+        while q >= a and x[q] > v:
+            x[q + 1] = x[q]
+            q -= 1
+        x[q + 1] = v
 
 
 @njit(cache=True)
@@ -246,9 +263,10 @@ def _build_graph(cand_f, cand_m, nm):
     out = 0
     for i in range(nf):
         a, b = cnt[i], cnt[i + 1]
-        seg = np.sort(raw[a:b])
+        _sort_in_place(raw, a, b)
         last = -1
-        for x in seg:
+        for p in range(a, b):      # compaction: out <= p, so nothing unread is overwritten
+            x = raw[p]
             if x != last:
                 raw[out] = x
                 out += 1
@@ -273,23 +291,6 @@ def _build_graph(cand_f, cand_m, nm):
     return ptr_f, nbr_f, ptr_m, nbr_m, eid_m
 
 
-@njit(cache=True, inline="always")
-def _q(cell_a, cell_b, P, eps, m):
-    """Proposal probability that an individual with cell ``cell_a`` and pool size ``P`` draws
-    a given member (cell ``cell_b``) as one candidate, among ``m``."""
-    if P == 0:
-        return 1.0 / m
-    near = True
-    for k in range(cell_a.shape[0]):
-        if abs(cell_a[k] - cell_b[k]) > 1:
-            near = False
-            break
-    q = eps / m
-    if near:
-        q += (1.0 - eps) / P
-    return q
-
-
 @njit(cache=True)
 def _edge_rows(ptr_f):
     """Female of every edge of a CSR graph."""
@@ -310,16 +311,45 @@ def _edge_weights(ei, ej, af, am, Zf, BZm, use_rel, rel_f, rel_m, ids, u, lam_f,
     nf, nm = af.shape[0], am.shape[0]
     w = np.zeros(E)
     lnn = np.log(n_norm)
+    # K log(1 - q) of each individual for a near and a far member (`_q` takes two values per
+    # individual), computed once instead of per edge; the same arithmetic, so the same weights
+    lf_near, lf_far = _log_miss(cf.shape[0], Pf, eps, nm, K)
+    lm_near, lm_far = _log_miss(cm.shape[0], Pm, eps, nf, K)
+    d = cf.shape[1]
     for e in range(E):
         i, j = ei[e], ej[e]
         lw = _log_pair(i, j, af, am, Zf, BZm, use_rel, rel_f, rel_m, ids, u, lam_f, lam_m, thr)
         if lw == -np.inf:
             continue
-        qi = _q(cf[i], cm[j], Pf[i], eps, nm)
-        qj = _q(cm[j], cf[i], Pm[j], eps, nf)
-        pi = -np.expm1(K * np.log1p(-min(qi, 1.0 - 1e-15)) + K * np.log1p(-min(qj, 1.0 - 1e-15)))
+        near = True
+        for k in range(d):
+            if abs(cf[i, k] - cm[j, k]) > 1:
+                near = False
+                break
+        if near:
+            pi = -np.expm1(lf_near[i] + lm_near[j])
+        else:
+            pi = -np.expm1(lf_far[i] + lm_far[j])
         w[e] = np.exp(lw - lnn) / pi
     return w
+
+
+@njit(cache=True)
+def _log_miss(n, P, eps, m, K):
+    """``K log(1 - q)`` (`_q`, ``q`` capped below one) for a near and a far member, per
+    individual."""
+    near = np.empty(n)
+    far = np.empty(n)
+    for i in range(n):
+        if P[i] == 0:
+            q = 1.0 / m
+            near[i] = far[i] = K * np.log1p(-min(q, 1.0 - 1e-15))
+            continue
+        q = eps / m
+        far[i] = K * np.log1p(-min(q, 1.0 - 1e-15))
+        q += (1.0 - eps) / P[i]
+        near[i] = K * np.log1p(-min(q, 1.0 - 1e-15))
+    return near, far
 
 
 @njit(cache=True)
@@ -432,20 +462,22 @@ def _scale_pairs(Zf, BZm, qf, qm, a, b):
 
 @njit(cache=True)
 def _reproduce(e_pair, e_year, pf, pm, pstart, birth, phi, nu, fa, amin, fd, fn, gap, n_ind,
-               seed):
+               seed, collect=True):
     """Reproduction over the pair-years (sorted by year), eq:birth-prob.
 
     Returns the pair and year of each birth (first ``nb`` entries), ``nb``, and the sum of the
     yearly birth probabilities along the drawn path (an unbiased estimate of the expected number
-    of births, of lower variance than the count).
+    of births, of lower variance than the count). ``collect=False`` (the size solve) draws the
+    same path with the same random numbers but records no births: the pair and year arrays are
+    then empty, and ``nb`` and the expected number are those of the collecting call.
     """
     np.random.seed(seed)
     E = e_pair.shape[0]
     kids = np.zeros(n_ind, np.int64)
     last = np.full(n_ind, -(1 << 40), np.int64)
     pk = np.zeros(pf.shape[0], np.int64)
-    out_p = np.empty(E, np.int64)
-    out_y = np.empty(E, np.int64)
+    out_p = np.empty(E if collect else 0, np.int64)
+    out_y = np.empty(E if collect else 0, np.int64)
     nb = 0
     expected = 0.0
     La, Ld, Ln = fa.shape[0], fd.shape[0], fn.shape[0]
@@ -467,11 +499,14 @@ def _reproduce(e_pair, e_year, pf, pm, pstart, birth, phi, nu, fa, amin, fd, fn,
             b = 1.0
         expected += b
         if u < b:
-            out_p[nb] = p
-            out_y[nb] = y
+            if collect:
+                out_p[nb] = p
+                out_y[nb] = y
             nb += 1
             kids[f] += 1
             kids[m] += 1
             pk[p] += 1
             last[f] = y
+    if not collect:
+        return out_p, out_y, nb, expected
     return out_p[:nb], out_y[:nb], nb, expected
