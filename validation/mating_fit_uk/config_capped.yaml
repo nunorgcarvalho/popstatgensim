@@ -340,3 +340,23 @@ spacing_fit:
 # The rounds model's full-sibling gap and intervals at fresh seeds.
 rounds_fs:
   seeds: [601, 602, 603, 604]
+
+# Population level (no cohort draw; continues under the 2026-12-16 hold on ascertainment-based
+# fitting): the baseline's two spacing inputs fitted at constant size to the published median
+# birth intervals (Ni Bhrolchain 1987, Table 3, 1951-1966 rows; intervals capped at 10 years),
+# for birth_gap 0 and 1 (an integer input, fixed per run).
+spacing_baseline:
+  n: 20000
+  generations_run: 8
+  generations: [4, 5, 6]          # adults' generations averaged (after the founders' start-up)
+  seeds: [11, 12]
+  verify_seeds: [101, 102, 103]
+  targets:
+    B12_median_cap10: {value: 2.583, tolerance: 0.25}
+    B23_median_cap10: {value: 2.833, tolerance: 0.25}
+  base_points:
+    - {name: birth_gap_0, set: {birth_gap: 0}}
+    - {name: birth_gap_1}
+  parameters:
+    - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-1.0, 0.8]}
+    - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [-2.0, 1.6]}

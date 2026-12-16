@@ -1525,7 +1525,7 @@ def sensitivity_report(C) -> list[str]:
 
 def stage_report2(C, a):
     """The capped fit's report (``report.md`` in ``out``): sensitivity, fit, verification."""
-    L = fit3_report(C) + childless_report(C) + spacing_report(C) + sensitivity_report(C) + fit2_report(C) + recruit_report(C)
+    L = spacing_baseline_report(C) + fit3_report(C) + childless_report(C) + spacing_report(C) + sensitivity_report(C) + fit2_report(C) + recruit_report(C)
     txt = "\n".join(L)
     print(txt)
     with open(out_path(C, "report.md"), "w") as f:
@@ -2304,6 +2304,192 @@ def spacing_report(C) -> list[str]:
     return L
 
 
+# -- population level: the baseline's spacing at constant size -------------------------------------
+
+def population_gaps(pop, g: int) -> dict:
+    """Birth-year gaps in the whole population (no cohort draw): full siblings both in
+    generation ``g`` (absolute whole-year gap: mean, SD, median, shares 0-2 / 3-5 / 6-10 / 11+)
+    and aunts or uncles (full siblings of a parent) with their nieces and nephews in ``g`` (the
+    younger's year minus the older's: mean, SD, shares 0-9 / 10-19 / 20+ of the absolute gap)."""
+    from popstatgensim.population import relatives as R
+
+    by = np.asarray(pop.individuals.attrs["birth_year"], dtype=np.float64)
+    gen = np.asarray(pop.individuals.generation)
+    who = np.flatnonzero((gen >= g - 1) & (gen <= g))
+    out = {}
+    pr = R.full_siblings(pop.pedigree, np.flatnonzero(gen == g))
+    d = np.abs(np.rint(by[pr[:, 1]]) - np.rint(by[pr[:, 0]]))
+    if d.size:
+        out["fs"] = {"n": int(d.size), "mean": float(d.mean()), "sd": float(d.std()), "median": float(np.median(d)),
+                     "0_2": float(np.mean(d <= 2)), "3_5": float(np.mean((d >= 3) & (d <= 5))),
+                     "6_10": float(np.mean((d >= 6) & (d <= 10))), "11p": float(np.mean(d >= 11))}
+    pr = R.avuncular(pop.pedigree, who)
+    pr = pr[gen[pr[:, 1]] == g]
+    d = by[pr[:, 1]] - by[pr[:, 0]]
+    if d.size:
+        a_ = np.abs(d)
+        out["av"] = {"n": int(d.size), "mean": float(d.mean()), "sd": float(d.std()),
+                     "0_9": float(np.mean(a_ < 10)), "10_19": float(np.mean((a_ >= 10) & (a_ < 20))),
+                     "20p": float(np.mean(a_ >= 20))}
+    return out
+
+
+def baseline_spacing_reading(C, pop) -> dict:
+    """The constant-size population's readings for the spacing fit: per adults' generation the
+    family reading (offspring distribution, mother's ages, birth intervals by order), averaged
+    over ``spacing_baseline.generations``, and the population's full-sibling and aunt/uncle gaps
+    among the offspring of the last of them."""
+    SB = C["spacing_baseline"]
+    fam = family_reading(pop)
+    gens = [str(g) for g in SB["generations"] if str(g) in fam]
+    keys = sorted({k for g in gens for k, v in fam[g].items() if isinstance(v, (int, float))})
+    avg = {k: float(np.mean([fam[g][k] for g in gens if fam[g].get(k) is not None]))
+           for k in keys if any(fam[g].get(k) is not None for g in gens)}
+    return {"family": fam, "mean_over_generations": avg, "generations": gens,
+            "gaps": population_gaps(pop, int(gens[-1]) + 1)}
+
+
+def baseline_spacing_cost(C, st: dict) -> float:
+    T = C["spacing_baseline"]["targets"]
+    return float(sum(((st[k] - t["value"]) / t["tolerance"]) ** 2 for k, t in T.items()
+                     if t.get("use", "fit") == "fit" and st.get(k) is not None))
+
+
+def stage_spacing_baseline(C, a):
+    """Population level (no cohort draw): the baseline's two spacing inputs
+    (``spacing_baseline.parameters``: shifts of the parity factors and of the pair-duration
+    boost) fitted at constant size to the published median birth intervals (Ni Bhrolchain 1987,
+    capped at 10 years), for each ``spacing_baseline.base_points`` (birth_gap 0 and 1): central
+    composite design at ``seeds``, quadratic surface, minimum, verified at ``verify_seeds`` with
+    the unchanged baseline at the same seeds as the reference."""
+    from scipy.optimize import minimize
+
+    SB = C["spacing_baseline"]
+    S = MF.PopulationSetup(n=int(SB["n"]), generations=int(SB["generations_run"]))
+    par = parametrization(C).with_values(C["baseline"].get("fixed") or {})
+    base = baseline_values(C)
+    ps = [dict(p) for p in SB["parameters"]]
+    path = out_path(C, "spacing_baseline.json")
+    res = json.load(open(path)) if os.path.exists(path) else {}
+
+    def values_at(point, th):
+        v = dict(base)
+        for k, x in (point.get("set") or {}).items():
+            v[k] = x
+        for p in ps:
+            for k, d in p["shift"].items():
+                tr = LEVER_TRANSFORMS.get(k, "log")
+                v[k] = _itr(tr, _tr(tr, float(v[k])) + float(th[p["name"]]) * float(d))
+        return v
+
+    def evaluate(v, seeds):
+        out = []
+        for sd in seeds:
+            pop = MF.simulate(S, par.build(v), int(sd))
+            out.append({"seed": int(sd), **baseline_spacing_reading(C, pop)})
+        return out
+
+    def summary(evs):
+        ks = evs[0]["mean_over_generations"].keys()
+        st = {k: float(np.mean([e["mean_over_generations"][k] for e in evs if k in e["mean_over_generations"]]))
+              for k in ks}
+        for grp in ("fs", "av"):
+            for k in (evs[0]["gaps"].get(grp) or {}):
+                st[f"{grp}_{k}"] = float(np.mean([e["gaps"][grp][k] for e in evs if grp in e["gaps"]]))
+        return st
+
+    if "reference" not in res or [e["seed"] for e in res["reference"]["evaluations"]] != list(SB["verify_seeds"]):
+        say("spacing_baseline reference (the baseline unchanged)")
+        evs = evaluate(base, SB["verify_seeds"])
+        res["reference"] = {"values": base, "evaluations": evs, "summary": summary(evs)}
+        write(C, "spacing_baseline.json", res)
+    for bp in SB["base_points"]:
+        name = bp["name"]
+        point = {k: v for k, v in bp.items() if k != "name"}
+        R_ = res.setdefault(name, {"point": point, "design": []})
+        done = {json.dumps(d["theta"], sort_keys=True) for d in R_["design"]}
+        for th in design_points(ps):
+            if json.dumps(th, sort_keys=True) in done:
+                continue
+            evs = evaluate(values_at(point, th), SB["seeds"])
+            st = summary(evs)
+            R_["design"].append({"theta": th, "summary": st, "cost": baseline_spacing_cost(C, st)})
+            done.add(json.dumps(th, sort_keys=True))
+            say(f"  {name} design {th}: B12 {12 * st.get('B12_median_cap10', float('nan')):.1f} mo, "
+                f"B23 {12 * st.get('B23_median_cap10', float('nan')):.1f} mo, childless {st.get('childless', float('nan')):.3f}, "
+                f"FS gap {st.get('fs_mean', float('nan')):.2f}; cost {baseline_spacing_cost(C, st):.2f}")
+            write(C, "spacing_baseline.json", res)
+        X, names = quad_features(ps, [d["theta"] for d in R_["design"]])
+        surf = {}
+        for k in [t for t in SB["targets"]]:
+            y = np.array([d["summary"][k] for d in R_["design"]])
+            coef, *_ = np.linalg.lstsq(X, y, rcond=None)
+            surf[k] = coef.tolist()
+
+        def predict(th):
+            Xp, _ = quad_features(ps, [th])
+            return {k: float(Xp[0] @ np.array(c)) for k, c in surf.items()}
+
+        best = None
+        for d in R_["design"]:
+            r = minimize(lambda u: baseline_spacing_cost(C, predict({p["name"]: float(x) for p, x in zip(ps, u)})),
+                         [d["theta"][p["name"]] for p in ps], bounds=[tuple(p["bounds"]) for p in ps], method="L-BFGS-B")
+            if best is None or r.fun < best.fun:
+                best = r
+        th = {p["name"]: float(x) for p, x in zip(ps, best.x)}
+        R_["surface"] = surf
+        R_["minimum"] = {"theta": th, "predicted": predict(th), "predicted_cost": float(best.fun)}
+        if R_.get("verified", {}).get("theta") != th:
+            v = values_at(point, th)
+            evs = evaluate(v, SB["verify_seeds"])
+            st = summary(evs)
+            R_["verified"] = {"theta": th, "values": v, "evaluations": evs, "summary": st,
+                              "cost": baseline_spacing_cost(C, st)}
+        write(C, "spacing_baseline.json", res)
+        st = R_["verified"]["summary"]
+        say(f"  {name} verified {th}: B12 {12 * st['B12_median_cap10']:.1f} mo, B23 {12 * st['B23_median_cap10']:.1f} mo; "
+            f"cost {R_['verified']['cost']:.2f}")
+
+
+def spacing_baseline_report(C) -> list[str]:
+    if not os.path.exists(out_path(C, "spacing_baseline.json")):
+        return []
+    res = read(C, "spacing_baseline.json")
+    SB = C["spacing_baseline"]
+    L = ["## Population level: the baseline's spacing at constant size (no cohort draw)", "",
+         f"Constant size, {SB['n']} per generation, {SB['generations_run']} generations; readings "
+         f"averaged over adults' generations {', '.join(map(str, SB['generations']))}; gaps among the "
+         f"offspring of the last of them. Targets: Ni Bhrolchain (1987) median intervals among mothers "
+         "with the next birth within 10 years, B12 31 and B23 34 months (tolerance 3 months). Fitted: "
+         + "; ".join(f"{p['name']} (shift on the log scale of {', '.join(p['shift'])})" for p in SB["parameters"])
+         + f". Verified at seeds {SB['verify_seeds']} (the reference: the baseline unchanged, same seeds).", "",
+         "| point | inputs | B12 median (mo) | B23 median (mo) | B12 / B23 mean uncapped (y) | childless / 1 / 2 / 3 / 4 / 5+ | mean (var) | "
+         "age at a birth (SD) | first / last birth | FS gap mean (SD), median | FS 0-2 / 3-5 / 6-10 / 11+ | AV gap mean (SD) | AV 0-9 / 10-19 / 20+ | cost |",
+         "|---" * 14 + "|",
+         "| published | | 31 (1951-1966: 27.7-34.4) | 34 (32.2-34.9) | | ONS 1920 cohort: 0.21 / 0.21 / 0.27 / 0.16 / 0.15 (4+) | | | | "
+         "UK Biobank FS: 4.73 (3.34), 4 | 0.290 / 0.397 / 0.242 / 0.070 | | | |"]
+
+    def row(name, inputs, st, cost):
+        f = lambda k, d=3: _f(st.get(k), d)  # noqa: E731
+        return (f"| {name} | {inputs} | {_f(12 * st['B12_median_cap10'], 1)} | {_f(12 * st['B23_median_cap10'], 1)} | "
+                f"{f('B12_mean', 2)} / {f('B23_mean', 2)} | {f('childless')} / {f('share_1')} / {f('share_2')} / {f('share_3')} / "
+                f"{f('share_4')} / {f('share_5p')} | {f('mean', 2)} ({f('var', 2)}) | {f('age_birth_mean', 1)} ({f('age_birth_sd', 1)}) | "
+                f"{f('age_first', 1)} / {f('age_last', 1)} | {f('fs_mean', 2)} ({f('fs_sd', 2)}), {f('fs_median', 1)} | "
+                f"{f('fs_0_2')} / {f('fs_3_5')} / {f('fs_6_10')} / {f('fs_11p')} | {f('av_mean', 1)} ({f('av_sd', 1)}) | "
+                f"{f('av_0_9')} / {f('av_10_19')} / {f('av_20p')} | {_f(cost, 2)} |")
+
+    L.append(row("baseline (unchanged)", "-", res["reference"]["summary"], baseline_spacing_cost(C, res["reference"]["summary"])))
+    for bp in SB["base_points"]:
+        R_ = res.get(bp["name"])
+        if not R_ or "verified" not in R_:
+            continue
+        th = R_["verified"]["theta"]
+        L.append(row(f"fitted, {bp['name']}", f"{R_['point']}; " + ", ".join(f"{k} {v:.3f}" for k, v in th.items()),
+                     R_["verified"]["summary"], R_["verified"]["cost"]))
+    L.append("")
+    return L
+
+
 def stage_recruit(C, a):
     """Sensitivity of the cohort to how strongly participation is shared within families
     (``recruit.params``: values of the ascertainment's parameters, e.g. ``family_sd``, the SD of
@@ -2513,7 +2699,7 @@ STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_an
           "sensitivity": stage_sensitivity, "report2": stage_report2,
           "fit2": stage_fit2, "verify2": stage_verify2, "recruit": stage_recruit,
           "export2": stage_export2, "fit3": stage_fit3, "verify3": stage_verify3, "spacing": stage_spacing,
-          "spacing_fit": stage_spacing_fit, "rounds_fs": stage_rounds_fs, "childless": stage_childless, "capped": lambda C, a: stage_capped(C, a)}
+          "spacing_fit": stage_spacing_fit, "rounds_fs": stage_rounds_fs, "childless": stage_childless, "spacing_baseline": stage_spacing_baseline, "capped": lambda C, a: stage_capped(C, a)}
 
 
 def main():
