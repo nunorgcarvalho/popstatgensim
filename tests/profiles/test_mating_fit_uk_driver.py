@@ -57,3 +57,24 @@ def test_family_and_window_readings(run):
     w = run.window_reading(pop, (by.min(), by.max()))
     assert w["deg2"] == pytest.approx(w["HS"] + w["AV"] + w["GP"])
     assert w["deg2_gap_0_9"] + w["deg2_gap_10_19"] + w["deg2_gap_20p"] == pytest.approx(1.0)
+    # birth intervals by order: the uncapped mean is the mean of each mother's interval
+    mo, _, ym, _ = run.ordered_births(pop)
+    gen = np.asarray(pop.individuals.generation)
+    want = []
+    for m in np.unique(mo):
+        y = ym[mo == m]
+        if gen[m] == 1 and y.size > 1:
+            want.append(y[1] - y[0])
+    assert f["B12_mean"] == pytest.approx(np.mean(want))
+    lo, hi = by.min(), by.max()
+    iv = run.interval_reading(pop, period=(lo, hi), cap=1e9)
+    assert iv["B12"]["n"] >= len(want) and iv["B12"]["share_capped_out"] == 0.0
+    assert iv["B12"]["q25"] <= iv["B12"]["median"] <= iv["B12"]["q75"]
+
+
+def test_ons_childless_target(run):
+    t, cov = run.ons_childless_target([1920, 1920, 1946, 1900])
+    assert cov == pytest.approx(0.75)
+    assert t == pytest.approx((0.21 + 0.21 + 0.09) / 3)
+    assert run.ons_childless_target([1800.0])[1] == 0.0
+    assert run.ONS_CHILDLESS[1973] == pytest.approx(0.19) and len(run.ONS_CHILDLESS) == 54
