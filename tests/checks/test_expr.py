@@ -233,3 +233,17 @@ def test_generation_bounds_are_inclusive_label_ranges():
 def test_sum_contract_violations(bad):
     with pytest.raises(ExprError):
         from_json(bad)
+
+
+def test_align_large_partial_overlap_preserves_order_and_values():
+    """PSGS-E11: hoisted set lookup in `Labeled.align` preserves exact label ordering and values."""
+    la = np.arange(0, 4000, 2)
+    lb = np.arange(1000, 5000, 2)[::-1]
+    a = Labeled(la.astype(np.float64) * 3.0, ("site",), {"site": la})
+    b = Labeled(lb.astype(np.float64) * 5.0, ("site",), {"site": lb})
+    xa, xb, dims, labels = Labeled.align(a, b)
+    want = np.arange(1000, 4000, 2)
+    assert dims == ("site",)
+    assert np.array_equal(labels["site"], want)
+    assert np.array_equal(xa, want * 3.0)
+    assert np.array_equal(xb, want * 5.0)

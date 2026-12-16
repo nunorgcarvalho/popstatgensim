@@ -331,6 +331,41 @@ def _var_h_p(ctx, trait, ids, options):
     return carried_values(ctx, trait, ids)[:, 1]
 
 
+def _cached_g_perp(ctx, pop, t: str, sel: np.ndarray, mo: np.ndarray,
+                   fa: np.ndarray) -> np.ndarray | None:
+    """``g_add[sel] - 0.5 * (g_add[mo] + g_add[fa])`` from stored ``g_add`` when every
+    additive component is unpinned, stored and finite on ``sel``, ``mo``, ``fa``."""
+    from ..traits.components.base import parse_ref
+    from ..traits.truth import additive_parts
+
+    if ctx.values is None or ctx.architecture is None:
+        return None
+    parts = additive_parts(ctx.architecture, t)
+    if not parts:
+        return np.zeros(sel.size, dtype=np.float64)
+    for ref in parts:
+        tr, comp = parse_ref(ref)
+        if getattr(ctx.architecture.component(ref), "pin", False):
+            return None
+        if not ctx.values.has(tr, comp):
+            return None
+    if not getattr(pop, "_pending_trait_gens", None):
+        from .variables import _g_add
+
+        ga = _g_add(ctx, t)
+        val = ga[sel] - 0.5 * (ga[mo] + ga[fa])
+        return val if np.isfinite(val).all() else None
+    u = np.unique(np.concatenate([sel, mo, fa]))
+    ga_u = np.zeros(u.size, dtype=np.float64)
+    for ref, w in parts.items():
+        tr, comp = parse_ref(ref)
+        ga_u += w * ctx.values.get(tr, comp, individuals=u)
+    if not np.isfinite(ga_u).all():
+        return None
+    return (ga_u[np.searchsorted(u, sel)]
+            - 0.5 * (ga_u[np.searchsorted(u, mo)] + ga_u[np.searchsorted(u, fa)]))
+
+
 @variable("g_perp", needs=("transmission", "effects"), per_trait=True, parents=True)
 def _var_g_perp(ctx, trait, ids, options):
     """The genetic segregation residual ``g^perp_i = sum_k beta_k x^perp_ik`` (design 3.2): what
@@ -343,12 +378,18 @@ def _var_g_perp(ctx, trait, ids, options):
     t = ctx.trait(trait)
     pop = _pop(ctx, "g_perp")
     store = pop.genome
-    sites, b = effects(ctx, t)
     out = np.full(ids.size, np.nan)
     ok = store.generation_of(ids) > 0
-    if ok.any() and sites.size:
-        sel = ids[ok]
-        mo, fa = store.parents(sel)
+    if not ok.any():
+        return out
+    sel = ids[ok]
+    mo, fa = store.parents(sel)
+    fast = _cached_g_perp(ctx, pop, t, sel, mo, fa)
+    if fast is not None:
+        out[ok] = fast
+        return out
+    sites, b = effects(ctx, t)
+    if sites.size:
         pop.require_genotypes(np.concatenate([sel, mo, fa]), "g_perp (the parents' genotypes)")
         acc = np.zeros(sel.size)
         w = _width(2 * sel.size)
@@ -356,7 +397,7 @@ def _var_g_perp(ctx, trait, ids, options):
             sb = sites[a0:a0 + w]
             acc += np.asarray(SITE_ACCESSORS["x_perp"](store, sel, sb), dtype=np.float64) @ b[a0:a0 + w]
         out[ok] = acc
-    elif ok.any():
+    else:
         out[ok] = 0.0
     return out
 
@@ -889,23 +930,59 @@ def by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p, out_label
         return reduce_sites(ctx, frame, kind, inner, opts)[:, None]
 
     rows = []
-    # without `where` every site keeps every row, so n_units is the same at every site: count it
-    # once (np.unique per site was half the time of a by=site request at 20,000 individuals)
+    # without `where` every site keeps every row, so n_units and jackknife group codes are the
+    # same at every site: precompute both once outside the per-site loop
     n_all = int(np.unique(frame.unit_id).size) if where is None else None
+    all_group_codes = None
+    gi_all = None
+    G_all = 0
+    if method == "jackknife":
+        _, gi_all = np.unique(frame.groups, return_inverse=True)
+        gi_all = gi_all.reshape(-1)
+        G_all = int(gi_all.max()) + 1 if n else 0
+        n_g_all = (np.bincount(gi_all, minlength=G_all).astype(np.float64) if G_all >= 2
+                   else np.zeros(G_all, dtype=np.float64))
+        all_group_codes = (gi_all, G_all, n_g_all)
     for a0 in range(0, sites.size, _width(n)):
         sb = sites[a0:a0 + _width(n)]
         w = sb.size
         res = _block_resolver(ctx, frame, sites, a0, w, opts, full)
         Zs = [np.broadcast_to(a.evaluate(res, reduce), (n, w)) for a in args]
-        keep = (np.ones((n, w), dtype=bool) if where is None
+        keep = (None if where is None
                 else np.broadcast_to(where.evaluate(res, reduce), (n, w)) != 0)
         for j in range(w):
-            sel = keep[:, j]
-            Zj = np.column_stack([z[sel, j] for z in Zs]) if Zs else np.zeros((int(sel.sum()), 0))
-            vals, ses, meth, G = compute(stat, Zj, se_method=method, groups=frame.groups[sel], p=p)
+            if keep is None:
+                Zj = np.column_stack([z[:, j] for z in Zs]) if Zs else np.zeros((n, 0))
+                vals, ses, meth, G = compute(stat, Zj, se_method=method, p=p,
+                                             group_codes=all_group_codes)
+                n_units = n_all
+            else:
+                sel = keep[:, j]
+                n_sel = int(sel.sum())
+                Zj = np.column_stack([z[sel, j] for z in Zs]) if Zs else np.zeros((n_sel, 0))
+                gc = None
+                if method == "jackknife":
+                    if n_sel == n:
+                        gc = all_group_codes
+                    elif n_sel * 4 >= G_all and G_all > 0:
+                        g_sub = gi_all[sel]
+                        ng = np.bincount(g_sub, minlength=G_all)
+                        present = ng > 0
+                        G_s = int(present.sum())
+                        if G_s == G_all:
+                            gc = (g_sub, G_all, ng.astype(np.float64))
+                        elif G_s >= 2:
+                            remap = np.empty(G_all, dtype=np.intp)
+                            remap[present] = np.arange(G_s, dtype=np.intp)
+                            gc = (remap[g_sub], G_s, ng[present].astype(np.float64))
+                        else:
+                            gc = (np.zeros(n_sel, dtype=np.intp), G_s, ng[present].astype(np.float64))
+                vals, ses, meth, G = compute(stat, Zj, se_method=method,
+                                             groups=None if gc is not None else frame.groups[sel],
+                                             p=p, group_codes=gc)
+                n_units = int(np.unique(frame.unit_id[sel]).size)
             if frame.doubled and stat in ("count", "sum"):
                 vals, ses = vals / 2.0, ses / 2.0
-            n_units = n_all if n_all is not None else int(np.unique(frame.unit_id[sel]).size)
             for k in range(vals.size):
                 lab = prefix + (int(sb[j]),) + ((out_labels[k],) if out_labels else ())
                 rows.append((lab, Estimate(float(vals[k]), float(ses[k]), meth, n_units, G)))

@@ -205,17 +205,22 @@ def _group_sums(x: np.ndarray, g: np.ndarray, G: int) -> np.ndarray:
     return np.bincount(g, weights=x, minlength=G)
 
 
-def _jackknife(stat: str, Z: np.ndarray, groups: np.ndarray) -> tuple[np.ndarray, int]:
+def _jackknife(stat: str, Z: np.ndarray, groups: np.ndarray,
+               group_codes: tuple[np.ndarray, int, np.ndarray] | None = None
+               ) -> tuple[np.ndarray, int]:
     """Delete-one-group jackknife SE from group sums of centered moments."""
     n, k = Z.shape
-    _, g = np.unique(groups, return_inverse=True)
-    g = g.reshape(-1)
-    G = int(g.max()) + 1 if n else 0
+    if group_codes is not None:
+        g, G, n_g = group_codes
+    else:
+        _, g = np.unique(groups, return_inverse=True)
+        g = g.reshape(-1)
+        G = int(g.max()) + 1 if n else 0
+        n_g = np.bincount(g, minlength=G).astype(np.float64) if G >= 2 else None
     if G < 2:
         return np.full(_n_out(stat, Z), np.nan), G
     mu = Z.mean(axis=0) if k else np.zeros(0)
     Zc = Z - mu
-    n_g = np.bincount(g, minlength=G).astype(np.float64)
     s_g = np.stack([_group_sums(Zc[:, a], g, G) for a in range(k)], axis=-1) if k else np.zeros((G, 0))
     S_g = np.zeros((G, k, k))
     for a in range(k):
@@ -281,7 +286,9 @@ def compute_from_group_sums(stat: str, n_g, s_g, S_g, shift, *, se_method: str =
 
 
 def compute(stat: str, Z: np.ndarray, *, se_method: str, groups: np.ndarray | None = None,
-            p: float = 0.5) -> tuple[np.ndarray, np.ndarray, str, int | None]:
+            p: float = 0.5,
+            group_codes: tuple[np.ndarray, int, np.ndarray] | None = None
+            ) -> tuple[np.ndarray, np.ndarray, str, int | None]:
     """``(values, ses, se_method, n_groups)`` of statistic ``stat`` over the rows of ``Z``.
 
     ``se_method`` is the requested method (``analytic``, ``jackknife``, ``exact``, ``none``);
@@ -307,9 +314,10 @@ def compute(stat: str, Z: np.ndarray, *, se_method: str, groups: np.ndarray | No
     if se_method == "jackknife":
         if stat in ("quantile", "max", "min"):
             return value, np.full(value.shape, np.nan), "none", None
-        if groups is None:
+        if groups is None and group_codes is None:
             raise ValueError("the jackknife needs groups")
-        se, G = _jackknife(stat, Z, np.asarray(groups))
+        se, G = _jackknife(stat, Z, np.asarray(groups) if groups is not None else None,
+                           group_codes=group_codes)
         return value, se, "jackknife", G
     if se_method == "analytic":
         if stat in ("max", "min"):

@@ -3558,15 +3558,18 @@ def _stack(lhs: list, rhs: list, scale: list | None):
 
     grid = list(itertools.product(*(common[d] for d in dims)))
 
+    def _label_array(items: list) -> np.ndarray:
+        if items and isinstance(items[0], tuple):
+            a = np.empty(len(items), dtype=object)
+            a[:] = items
+            return a
+        return np.asarray(items)
+
+    common_arr = {d: _label_array(common[d]) for d in dims}
+    shape = tuple(len(common[d]) for d in dims)
+
     def flat(v: ex.Labeled) -> np.ndarray:
-        out = []
-        for lab in grid:
-            x = v
-            for d, l in zip(dims, lab):
-                if d in x.dims:
-                    x = x.sel(d, l)
-            out.append(x.item())
-        return np.asarray(out)
+        return np.broadcast_to(v._expand(dims, common_arr), shape).ravel()
 
     L = np.array([flat(v) for v in lhs])
     R = np.array([flat(v) for v in rhs])
@@ -3590,14 +3593,28 @@ def _pool_within(wses: Sequence[ex.Labeled]) -> ex.Labeled:
 
 
 def _flatten(v: ex.Labeled, dims: Sequence[str], labels: Sequence[Any]) -> np.ndarray:
-    out = []
-    for lab in labels:
-        x = v
-        for d, l in zip(dims, _as_tuple(lab)):
-            if d in x.dims:
-                x = x.sel(d, l)
-        out.append(x.item())
-    return np.asarray(out)
+    if not labels:
+        return np.asarray([], dtype=v.values.dtype)
+    if not v.dims:
+        return np.full(len(labels), v.item())
+    dim_pos = {d: i for i, d in enumerate(dims)}
+    pos_maps = {}
+    for d in v.dims:
+        labs = v.labels[d].tolist()
+        pm = {lab: i for i, lab in enumerate(labs)}
+        if len(pm) != len(labs):
+            raise ex.ExprError(f"duplicate labels in dimension {d!r}")
+        pos_maps[d] = pm
+    tups = [_as_tuple(lab) for lab in labels]
+    idx = []
+    for d in v.dims:
+        p = dim_pos[d]
+        pm = pos_maps[d]
+        try:
+            idx.append(np.array([pm[t[p]] for t in tups], dtype=np.intp))
+        except KeyError as e:
+            raise ex.ExprError(f"label {e.args[0]!r} found 0 times in dimension {d!r}") from None
+    return np.asarray(v.values[tuple(idx)])
 
 
 def _verdict_without(res: Mapping, except_pairs: set[str]) -> str:
