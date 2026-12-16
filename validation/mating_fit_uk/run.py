@@ -858,7 +858,9 @@ def stage_costs(C, a):
             say("cost run: " + key)
             r = subprocess.run(cmd, capture_output=True, text=True)
             line = [x for x in r.stdout.splitlines() if x.startswith("COST ")]
-            out[key] = json.loads(line[-1][5:]) if line else {"error": r.stderr[-2000:]}
+            out[key] = json.loads(line[-1][5:]) if line else {
+                "error": f"exit {r.returncode}" + (" (killed: out of memory?)" if r.returncode in (-9, 137) else "")
+                + ": " + r.stderr[-2000:]}
             write(C, "costs.json", out)
 
 
@@ -1002,7 +1004,7 @@ def stage_report(C, a):
         L += ["## Costs (one core)", "", "| run | s per generation | wall s | peak GB | sizes |", "|---|---|---|---|---|"]
         for k, r in K.items():
             if "error" in r or "skipped" in r:
-                L.append(f"| {k} | {r.get('skipped') or 'error'} | | | |")
+                L.append(f"| {k} | {r.get('skipped') or r.get('error', 'error')[:200]} | | | |")
                 continue
             L.append(f"| {k} | {r['s_per_generation']:.1f} | {r['wall_s']:.0f} | {r['peak_gb']:.2f} | "
                      f"{r['sizes'][0]}-{max(r['sizes'])} |")
