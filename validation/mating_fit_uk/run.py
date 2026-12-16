@@ -822,6 +822,18 @@ def stage_costs(C, a):
                                   if os.path.exists(out_path(C, f"cohort_{x}.json"))]:
             if scale >= 1.0 and name not in C["costs"].get("full_size_models", [name]):
                 continue
+            lim = C["costs"].get("max_local_gb")
+            meas = sorted((float(k.split("@")[1]), v["peak_gb"]) for k, v in out.items()
+                          if k.startswith(name + "@") and "peak_gb" in v)
+            if lim and scale >= 1.0 and len(meas) >= 2:
+                (s0, m0), (s1, m1) = meas[0], meas[-1]
+                pred = m1 + (m1 - m0) / (s1 - s0) * (scale - s1)
+                if pred > float(lim):
+                    out[f"{name}@{scale}"] = {"skipped": f"predicted peak {pred:.1f} GB (linear in "
+                                              f"scale from {s0} and {s1}) over the local limit {lim} GB"}
+                    say(f"cost run {name}@{scale} skipped: predicted {pred:.1f} GB")
+                    write(C, "costs.json", out)
+                    continue
             key = f"{name}@{scale}"
             if key in out:
                 continue
@@ -973,8 +985,8 @@ def stage_report(C, a):
         K = read(C, "costs.json")
         L += ["## Costs (one core)", "", "| run | s per generation | wall s | peak GB | sizes |", "|---|---|---|---|---|"]
         for k, r in K.items():
-            if "error" in r:
-                L.append(f"| {k} | error | | | |")
+            if "error" in r or "skipped" in r:
+                L.append(f"| {k} | {r.get('skipped') or 'error'} | | | |")
                 continue
             L.append(f"| {k} | {r['s_per_generation']:.1f} | {r['wall_s']:.0f} | {r['peak_gb']:.2f} | "
                      f"{r['sizes'][0]}-{max(r['sizes'])} |")

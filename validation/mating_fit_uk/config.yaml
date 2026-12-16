@@ -142,5 +142,6 @@ compare:
   draws: 4
 
 costs:
-  scales: [0.0272, 1.0]            # 20,000 per generation; the full 20,000-cohort size
+  scales: [0.0272, 0.1, 1.0]       # 20,000 per generation; 73,500; the full 20,000-cohort size
+  max_local_gb: 6.5                # skip a full-size run whose predicted peak exceeds the allocation
   full_size_models: [rounds, yearly_A]   # one local run each at scale 1.0
