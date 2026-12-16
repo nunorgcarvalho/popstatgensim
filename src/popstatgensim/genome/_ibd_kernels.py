@@ -57,6 +57,121 @@ def pair_sharing(off, left, founder, rows, total, out):
 
 
 @njit(cache=True)
+def _heapsort_segs(hap, start, end, lo, hi):
+    """In-place heapsort of ``(hap, start, end)[lo:hi]`` ordered by ``start``."""
+    n = hi - lo
+    for s in range(n // 2 - 1, -1, -1):
+        root = s
+        while True:
+            ch = 2 * root + 1
+            if ch >= n:
+                break
+            if ch + 1 < n and start[lo + ch] < start[lo + ch + 1]:
+                ch += 1
+            if start[lo + root] < start[lo + ch]:
+                th, ts, te = hap[lo + root], start[lo + root], end[lo + root]
+                hap[lo + root], start[lo + root], end[lo + root] = (
+                    hap[lo + ch], start[lo + ch], end[lo + ch])
+                hap[lo + ch], start[lo + ch], end[lo + ch] = th, ts, te
+                root = ch
+            else:
+                break
+    for e in range(n - 1, 0, -1):
+        th, ts, te = hap[lo + e], start[lo + e], end[lo + e]
+        hap[lo + e], start[lo + e], end[lo + e] = hap[lo], start[lo], end[lo]
+        hap[lo], start[lo], end[lo] = th, ts, te
+        root = 0
+        while True:
+            ch = 2 * root + 1
+            if ch >= e:
+                break
+            if ch + 1 < e and start[lo + ch] < start[lo + ch + 1]:
+                ch += 1
+            if start[lo + root] < start[lo + ch]:
+                th, ts, te = hap[lo + root], start[lo + root], end[lo + root]
+                hap[lo + root], start[lo + root], end[lo + root] = (
+                    hap[lo + ch], start[lo + ch], end[lo + ch])
+                hap[lo + ch], start[lo + ch], end[lo + ch] = th, ts, te
+                root = ch
+            else:
+                break
+
+
+@njit(cache=True)
+def group_by_founder_and_start(hap, start, end, founder, n_founders):
+    """O(S + F) counting sort of segments by founder (skipping singleton founders with < 2
+    segments), with each surviving founder group sorted by ``start``.
+
+    Returns ``(s_hap, s_start, s_end, group_off)`` keeping the dtypes of ``hap`` and ``start``.
+    """
+    m = founder.shape[0]
+    counts = np.zeros(n_founders, dtype=np.int64)
+    for i in range(m):
+        counts[founder[i]] += 1
+    n_groups = np.int64(0)
+    total_kept = np.int64(0)
+    for f in range(n_founders):
+        c = counts[f]
+        if c >= 2:
+            n_groups += 1
+            total_kept += c
+    group_off = np.empty(n_groups + 1, dtype=np.int64)
+    cursor = np.full(n_founders, -1, dtype=np.int64)
+    g = np.int64(0)
+    acc = np.int64(0)
+    for f in range(n_founders):
+        c = counts[f]
+        if c >= 2:
+            group_off[g] = acc
+            cursor[f] = acc
+            acc += c
+            g += 1
+    group_off[n_groups] = acc
+    s_hap = np.empty(total_kept, dtype=hap.dtype)
+    s_start = np.empty(total_kept, dtype=start.dtype)
+    s_end = np.empty(total_kept, dtype=end.dtype)
+    for i in range(m):
+        f = founder[i]
+        p = cursor[f]
+        if p >= 0:
+            s_hap[p] = hap[i]
+            s_start[p] = start[i]
+            s_end[p] = end[i]
+            cursor[f] = p + 1
+    _sort_groups_by_start(s_hap, s_start, s_end, group_off)
+    return s_hap, s_start, s_end, group_off
+
+
+@njit(cache=True, parallel=True)
+def _sort_groups_by_start(hap, start, end, group_off):
+    for g in prange(group_off.shape[0] - 1):
+        lo = group_off[g]
+        hi = group_off[g + 1]
+        deg = hi - lo
+        if deg <= 1:
+            continue
+        if deg == 2:
+            if start[lo] > start[lo + 1]:
+                th, ts, te = hap[lo], start[lo], end[lo]
+                hap[lo], start[lo], end[lo] = hap[lo + 1], start[lo + 1], end[lo + 1]
+                hap[lo + 1], start[lo + 1], end[lo + 1] = th, ts, te
+        elif deg <= 32:
+            for p in range(lo + 1, hi):
+                vh, vs, ve = hap[p], start[p], end[p]
+                q = p - 1
+                while q >= lo and start[q] > vs:
+                    hap[q + 1] = hap[q]
+                    start[q + 1] = start[q]
+                    end[q + 1] = end[q]
+                    q -= 1
+                hap[q + 1] = vh
+                start[q + 1] = vs
+                end[q + 1] = ve
+        else:
+            _heapsort_segs(hap, start, end, lo, hi)
+
+
+@njit(cache=True)
 def _sweep(hap, start, end, g0, g1, active, emit_a, emit_b, emit_len, w0, write):
     """Overlapping pairs of segments ``g0..g1-1`` (sorted by start, one founder)."""
     na = 0
@@ -73,7 +188,9 @@ def _sweep(hap, start, end, g0, g1, active, emit_a, emit_b, emit_len, w0, write)
                 if write:
                     emit_a[w] = hap[r]
                     emit_b[w] = hap[s]
-                    emit_len[w] = min(end[r], end[s]) - st
+                    er = end[r]
+                    es = end[s]
+                    emit_len[w] = (er if er < es else es) - st
                 w += 1
         na = k
         active[na] = s
@@ -87,8 +204,9 @@ def overlap_count(hap, start, end, group_off, counts):
     for g in prange(group_off.shape[0] - 1):
         g0, g1 = group_off[g], group_off[g + 1]
         active = np.empty(g1 - g0, dtype=np.int64)
-        dummy_i = np.empty(0, dtype=np.int64)
-        counts[g] = _sweep(hap, start, end, g0, g1, active, dummy_i, dummy_i, dummy_i, 0,
+        dummy_h = np.empty(0, dtype=hap.dtype)
+        dummy_s = np.empty(0, dtype=start.dtype)
+        counts[g] = _sweep(hap, start, end, g0, g1, active, dummy_h, dummy_h, dummy_s, 0,
                            False)
 
 
@@ -99,6 +217,165 @@ def overlap_fill(hap, start, end, group_off, out_off, emit_a, emit_b, emit_len):
         g0, g1 = group_off[g], group_off[g + 1]
         active = np.empty(g1 - g0, dtype=np.int64)
         _sweep(hap, start, end, g0, g1, active, emit_a, emit_b, emit_len, out_off[g], True)
+
+
+@njit(cache=True)
+def _sweep_pieces_diff_ind(hap, start, end, g0, g1, active, emit_a, emit_b, emit_s, emit_e,
+                           w0, write):
+    """Overlapping pairs of segments from distinct individuals (skipping same-individual
+    overlaps before emitting and canonicalizing ``emit_a < emit_b``)."""
+    na = 0
+    w = w0
+    for s in range(g0, g1):
+        st = start[s]
+        hs = hap[s]
+        is_ = hs >> 1
+        es = end[s]
+        k = 0
+        for t in range(na):
+            r = active[t]
+            er = end[r]
+            if er > st:
+                active[k] = r
+                k += 1
+                hr = hap[r]
+                if (hr >> 1) != is_:
+                    if write:
+                        if hr < hs:
+                            emit_a[w] = hr
+                            emit_b[w] = hs
+                        else:
+                            emit_a[w] = hs
+                            emit_b[w] = hr
+                        emit_s[w] = st
+                        emit_e[w] = er if er < es else es
+                    w += 1
+        na = k
+        active[na] = s
+        na += 1
+    return w - w0
+
+
+@njit(cache=True, parallel=True)
+def overlap_count_diff_ind(hap, start, end, group_off, counts):
+    """Number of distinct-individual overlapping segment pairs in each founder group."""
+    for g in prange(group_off.shape[0] - 1):
+        g0, g1 = group_off[g], group_off[g + 1]
+        active = np.empty(g1 - g0, dtype=np.int64)
+        dummy_h = np.empty(0, dtype=hap.dtype)
+        dummy_s = np.empty(0, dtype=start.dtype)
+        counts[g] = _sweep_pieces_diff_ind(hap, start, end, g0, g1, active, dummy_h, dummy_h,
+                                           dummy_s, dummy_s, 0, False)
+
+
+@njit(cache=True, parallel=True)
+def overlap_fill_pieces_diff_ind(hap, start, end, group_off, out_off, emit_a, emit_b, emit_s,
+                                 emit_e):
+    """Write distinct-individual overlapping segment pairs with canonicalized ``emit_a < emit_b``."""
+    for g in prange(group_off.shape[0] - 1):
+        g0, g1 = group_off[g], group_off[g + 1]
+        active = np.empty(g1 - g0, dtype=np.int64)
+        _sweep_pieces_diff_ind(hap, start, end, g0, g1, active, emit_a, emit_b, emit_s, emit_e,
+                               out_off[g], True)
+
+
+@njit(cache=True, parallel=True)
+def pair_ibd_totals(group_off, combo, start, end, out_s1, out_s2, out_sc):
+    """Per-pair exact ``(ibd1_ticks, ibd2_ticks, sum_hap_ticks)`` from grouped overlap pieces."""
+    for g in prange(group_off.shape[0] - 1):
+        g0 = group_off[g]
+        g1 = group_off[g + 1]
+        k = g1 - g0
+        if k == 1:
+            ln = np.int64(end[g0]) - np.int64(start[g0])
+            out_s1[g] = ln
+            out_s2[g] = 0
+            out_sc[g] = ln
+            continue
+        pos = np.empty(2 * k, dtype=np.int64)
+        delta = np.empty(2 * k, dtype=np.int8)
+        which = np.empty(2 * k, dtype=np.int8)
+        sc = np.int64(0)
+        for q in range(k):
+            s = np.int64(start[g0 + q])
+            e = np.int64(end[g0 + q])
+            c = combo[g0 + q]
+            sc += e - s
+            pos[2 * q] = s
+            delta[2 * q] = np.int8(1)
+            which[2 * q] = c
+            pos[2 * q + 1] = e
+            delta[2 * q + 1] = np.int8(-1)
+            which[2 * q + 1] = c
+        order = np.argsort(pos, kind="mergesort")
+        cov0 = 0
+        cov1 = 0
+        cov2 = 0
+        cov3 = 0
+        s1 = np.int64(0)
+        s2 = np.int64(0)
+        prev_x = pos[order[0]]
+        e = 0
+        while e < 2 * k:
+            x = pos[order[e]]
+            if x > prev_x:
+                ln = x - prev_x
+                if (cov0 > 0 and cov3 > 0) or (cov1 > 0 and cov2 > 0):
+                    s2 += ln
+                elif cov0 + cov1 + cov2 + cov3 > 0:
+                    s1 += ln
+                prev_x = x
+            while e < 2 * k and pos[order[e]] == x:
+                idx = order[e]
+                c = which[idx]
+                d = delta[idx]
+                if c == 0:
+                    cov0 += d
+                elif c == 1:
+                    cov1 += d
+                elif c == 2:
+                    cov2 += d
+                else:
+                    cov3 += d
+                e += 1
+        out_s1[g] = s1
+        out_s2[g] = s2
+        out_sc[g] = sc
+
+
+@njit(cache=True, parallel=True)
+def king_moments_block(g, pi, pj, n_snp, hh, i0, hi, hj):
+    """Accumulate KING moment counts over one ``(n, w)`` genotype block for pairs ``(pi, pj)``."""
+    w = g.shape[1]
+    for q in prange(pi.shape[0]):
+        row_a = g[pi[q]]
+        row_b = g[pj[q]]
+        cn = np.int64(0)
+        chh = np.int64(0)
+        ci0 = np.int64(0)
+        chi = np.int64(0)
+        chj = np.int64(0)
+        for j in range(w):
+            a = np.int64(row_a[j])
+            b = np.int64(row_b[j])
+            if a >= 0 and b >= 0:
+                cn += 1
+                if a == 1:
+                    chi += 1
+                    if b == 1:
+                        chj += 1
+                        chh += 1
+                elif b == 1:
+                    chj += 1
+                else:
+                    d = a - b
+                    if d == 2 or d == -2:
+                        ci0 += 1
+        n_snp[q] += cn
+        hh[q] += chh
+        i0[q] += ci0
+        hi[q] += chi
+        hj[q] += chj
 
 
 @njit(cache=True)

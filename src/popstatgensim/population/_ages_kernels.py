@@ -8,6 +8,7 @@ as the vectorized numpy round.
 
 from __future__ import annotations
 
+import numpy as np
 from numba import njit
 
 
@@ -50,3 +51,67 @@ def shift_and_limits(yr, c, ym, yp, min_age, max_mother, bad, redrawn):
         redrawn[i] = redrawn[i] or b
         out = out or b
     return out
+
+
+@njit(cache=True)
+def pcg_csr(indptr, indices, data, dinv, rhs, x, rtol, maxiter):
+    """Jacobi-preconditioned conjugate gradients solving ``N x = rhs`` in place on ``x`` for
+    symmetric positive-definite CSR matrix ``(indptr, indices, data)`` to relative residual
+    ``||r||_2 <= rtol * ||rhs||_2``. Returns 0 on convergence, else ``maxiter``."""
+    n = rhs.shape[0]
+    bnorm2 = 0.0
+    for i in range(n):
+        b = rhs[i]
+        bnorm2 += b * b
+    if bnorm2 == 0.0:
+        for i in range(n):
+            x[i] = 0.0
+        return 0
+    tol2 = (rtol * rtol) * bnorm2
+    r = np.empty(n, dtype=rhs.dtype)
+    z = np.empty(n, dtype=rhs.dtype)
+    p = np.empty(n, dtype=rhs.dtype)
+    Ap = np.empty(n, dtype=rhs.dtype)
+    rnorm2 = 0.0
+    rz = 0.0
+    for i in range(n):
+        s = 0.0
+        for k in range(indptr[i], indptr[i + 1]):
+            s += data[k] * x[indices[k]]
+        ri = rhs[i] - s
+        r[i] = ri
+        rnorm2 += ri * ri
+        zi = dinv[i] * ri
+        z[i] = zi
+        p[i] = zi
+        rz += ri * zi
+    if rnorm2 <= tol2:
+        return 0
+    for _ in range(maxiter):
+        pAp = 0.0
+        for i in range(n):
+            s = 0.0
+            for k in range(indptr[i], indptr[i + 1]):
+                s += data[k] * p[indices[k]]
+            Ap[i] = s
+            pAp += p[i] * s
+        if pAp <= 0.0:
+            break
+        alpha = rz / pAp
+        rnorm2 = 0.0
+        rz_new = 0.0
+        for i in range(n):
+            x[i] += alpha * p[i]
+            ri = r[i] - alpha * Ap[i]
+            r[i] = ri
+            rnorm2 += ri * ri
+            zi = dinv[i] * ri
+            z[i] = zi
+            rz_new += ri * zi
+        if rnorm2 <= tol2:
+            return 0
+        beta = rz_new / rz
+        rz = rz_new
+        for i in range(n):
+            p[i] = z[i] + beta * p[i]
+    return maxiter

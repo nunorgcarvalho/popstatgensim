@@ -1304,6 +1304,160 @@ class Pedigree:
         return Relationship(int(a), int(b), tuple(kept), tuple(corrs), label, dominant,
                             cov, cov / V_Y, label.signature.key == dominant.signature.key)
 
+    def _walks_nodes(self, start: int, forced: int, max_mating: int) -> list:
+        """Simple mating-graph walks from ``start`` (1..``max_mating`` edges), as
+        ``(n_mu, end_node, prev_node, tail_frozenset)``."""
+        indptr, nbr = self._mate_indptr, self._mate_nbr
+        stack = [(start, forced)] if forced >= 0 else [(start,)]
+        out = []
+        while stack:
+            nodes = stack.pop()
+            n_mu = len(nodes) - 1
+            if n_mu >= 1:
+                out.append((n_mu, nodes[-1], nodes[-2], frozenset(nodes[1:])))
+            if n_mu >= max_mating:
+                continue
+            v = nodes[-1]
+            lo, hi = int(indptr[v]), int(indptr[v + 1])
+            for idx in range(lo, hi):
+                w = int(nbr[idx])
+                if w not in nodes:
+                    stack.append(nodes + (w,))
+        return out
+
+    def relate_labels(self, a, b, max_depth: int = 4, max_mating: int = 6) -> list[str]:
+        """Parameter-free relationship label ``relate(a[k], b[k]).label_name`` for each pair,
+        computed in batch by caching per-individual lineal ends and mating walks."""
+        a_arr, b_arr = self._pair_args(a, b)
+        k = a_arr.size
+        if k == 0:
+            return []
+        a_list = a_arr.tolist()
+        b_list = b_arr.tolist()
+        ends_cache: dict[int, list] = {}
+        lineal_cache: dict[int, dict[int, int]] = {}
+        attach_cache: dict[int, dict[int, list]] = {}
+        walk_cache: dict[tuple[int, int], list] = {}
+        reach_cache: dict[int, dict[int, list]] = {}
+        sig_cache: dict[tuple, tuple[tuple, str]] = {}
+
+        def sig_info(spec: tuple) -> tuple[tuple, str]:
+            hit = sig_cache.get(spec)
+            if hit is None:
+                ps = PathSignature(*spec)
+                hit = (ps.label_key, signature_name(ps))
+                sig_cache[spec] = hit
+            return hit
+
+        def get_ends(u: int) -> list:
+            res = ends_cache.get(u)
+            if res is None:
+                res = self._ends(u, max_depth)
+                ends_cache[u] = res
+            return res
+
+        def get_lineal(u: int) -> dict[int, int]:
+            res = lineal_cache.get(u)
+            if res is None:
+                res = {}
+                for nodes, steps, _ in get_ends(u):
+                    if steps != 0:
+                        v = nodes[-1]
+                        prev = res.get(v)
+                        if prev is None or abs(steps) < abs(prev):
+                            res[v] = steps
+                lineal_cache[u] = res
+            return res
+
+        def get_attach(u: int) -> dict[int, list]:
+            res = attach_cache.get(u)
+            if res is None:
+                res = {}
+                for nodes, steps, forced in get_ends(u):
+                    abs_s = abs(steps)
+                    case_b = ("terminal_mating" if steps == 0
+                              else ("sink" if steps > 0 else "source"))
+                    res.setdefault(nodes[-1], []).append(
+                        (frozenset(nodes[:-1]), frozenset(nodes), steps, abs_s, forced, case_b)
+                    )
+                attach_cache[u] = res
+            return res
+
+        def get_walks(start: int, forced: int) -> list:
+            ck = (start, forced)
+            res = walk_cache.get(ck)
+            if res is None:
+                res = self._walks_nodes(start, forced, max_mating)
+                walk_cache[ck] = res
+            return res
+
+        def get_reach(u: int) -> dict[int, list]:
+            res = reach_cache.get(u)
+            if res is None:
+                res = {}
+                for nodes_a, steps_a, forced_a in get_ends(u):
+                    if steps_a > 0 and forced_a < 0:
+                        continue
+                    na_set = frozenset(nodes_a)
+                    out_start = steps_a > 0
+                    abs_sa = abs(steps_a)
+                    case_a = ("terminal_mating" if steps_a == 0
+                              else ("sink" if steps_a > 0 else "source"))
+                    for n_mu, end_node, prev_node, ch_tail in get_walks(nodes_a[-1], forced_a):
+                        if na_set.intersection(ch_tail):
+                            continue
+                        res.setdefault(end_node, []).append(
+                            (abs_sa + n_mu, abs_sa, n_mu, out_start, case_a, prev_node,
+                             na_set, na_set | ch_tail)
+                        )
+                reach_cache[u] = res
+            return res
+
+        self_name = sig_info((0, 0, (), "sink", "sink"))[1]
+        out: list[str] = []
+        for ai, bi in zip(a_list, b_list):
+            if ai == bi:
+                out.append(self_name)
+                continue
+            best_key = None
+            best_name = "unrelated"
+            best_steps = 1 << 30
+            lin = get_lineal(ai).get(bi)
+            if lin is not None:
+                ca, cb = ("sink", "source") if lin > 0 else ("source", "sink")
+                best_key, best_name = sig_info((abs(lin), 0, (), ca, cb))
+                best_steps = abs(lin)
+            ra = get_reach(ai)
+            ab = get_attach(bi)
+            if ra and ab:
+                common = (ra.keys() & ab.keys()) if len(ra) <= len(ab) else (ab.keys() & ra.keys())
+                for end_node in common:
+                    b_entries = ab[end_node]
+                    for (a_mu, abs_sa, n_mu, out_start, case_a, prev_node,
+                         na_set, u_set) in ra[end_node]:
+                        if a_mu > best_steps or bi in na_set:
+                            continue
+                        for tail_set, nb_set, steps_b, abs_sb, forced_b, case_b in b_entries:
+                            tot = a_mu + abs_sb
+                            if tot > best_steps:
+                                continue
+                            if ai in nb_set:
+                                continue
+                            if steps_b > 0 and prev_node != forced_b:
+                                continue
+                            n_o = int(out_start) + int(steps_b > 0)
+                            if n_mu == 1 and n_o == 1:
+                                continue
+                            if u_set.intersection(tail_set):
+                                continue
+                            lk, nm = sig_info(
+                                (abs_sa + abs_sb, n_o, ((n_mu, n_o),), case_a, case_b)
+                            )
+                            if best_key is None or lk < best_key:
+                                best_key, best_name, best_steps = lk, nm, tot
+            out.append(best_name)
+        return out
+
     # -- pairwise distances ---------------------------------------------------------------
 
     def _mate_adjacency(self):

@@ -314,6 +314,8 @@ class _System:
                                np.ones(ku), -np.ones(ku), np.ones(kf)])
         self.n_fac, self.n_var = kc + 2 * ku + kf, n + ku
         self.A = sp.csr_matrix((vals, (rows, cols)), shape=(self.n_fac, self.n_var))
+        self._At = self.A.T.tocsr()
+        self._solve_cache = None
         self.u_row = np.full(n_u, -1, dtype=np.int64)
         self.u_row[self.used] = np.arange(ku)
         self.mother = np.asarray(ind.mother)[self.child]
@@ -325,20 +327,33 @@ class _System:
                                np.zeros(kf)])
         sd = np.concatenate([np.full(kc, sd_spacing), np.full(2 * ku, sd_interval),
                              np.full(kf, sd_founders)])
+        sd.setflags(write=False)
         return mean, sd
+
+    def _normal_system(self, sd: np.ndarray):
+        """Cached ``(AtW, N, dinv)`` keyed on ``sd`` (reused across biological-limit redraws)."""
+        cached = self._solve_cache
+        if cached is not None:
+            c_sd, c_copy, AtW, N, dinv = cached
+            if c_sd is sd and (not sd.flags.writeable or np.array_equal(sd, c_copy)):
+                return AtW, N, dinv
+        w = 1.0 / sd ** 2
+        AtW = self._At.multiply(w).tocsr()
+        N = (AtW @ self.A).tocsr()
+        dinv = np.ascontiguousarray(1.0 / N.diagonal(), dtype=np.float64)
+        c_copy = sd.copy() if sd.flags.writeable else None
+        self._solve_cache = (sd, c_copy, AtW, N, dinv)
+        return AtW, N, dinv
 
     def solve(self, target, sd, x0=None) -> np.ndarray:
         """Weighted least squares ``argmin sum(((A x - target) / sd)^2)`` by preconditioned
         conjugate gradients on the normal equations (to 1e-10 relative residual)."""
-        from scipy.sparse.linalg import LinearOperator, cg
+        from . import _ages_kernels as _ak
 
-        w = 1.0 / sd ** 2
-        AtW = self.A.T.multiply(w).tocsr()
-        N = (AtW @ self.A).tocsr()
-        rhs = AtW @ target
-        dinv = 1.0 / N.diagonal()
-        M = LinearOperator(N.shape, matvec=lambda v: dinv * v)
-        x, info = cg(N, rhs, x0=x0, rtol=1e-10, atol=0.0, maxiter=20 * self.n_var, M=M)
+        AtW, N, dinv = self._normal_system(sd)
+        rhs = np.ascontiguousarray(AtW @ target, dtype=np.float64)
+        x = np.zeros(self.n_var, dtype=np.float64) if x0 is None else np.array(x0, dtype=np.float64, copy=True)
+        info = _ak.pcg_csr(N.indptr, N.indices, N.data, dinv, rhs, x, 1e-10, 20 * self.n_var)
         if info != 0:
             raise RuntimeError(f"birth years: the linear solve did not converge ({info})")
         return x
