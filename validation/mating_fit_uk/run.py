@@ -467,8 +467,12 @@ def cohort_model(C, arm, theta: dict, ways: dict, base_vals: dict, anchors: dict
     sd = float(theta.get("founder_sd", 6.0))
     mean = anchors[arm]["mean"] if arm == "A" else anchor_for_sd(anchors, sd)
     base = uk_values(C, base_vals, sd=sd, mean=mean)
+    if "remating" in theta:
+        base = {**base, **remating_values(base_vals, float(theta["remating"]))}
     changes: dict[int, dict] = {}
     for p in C["cohort_fit"]["parameters"]:
+        if p.get("kind") != "way_share":
+            continue
         w = float(theta[p["name"]])
         way = WAYS[p["way"]]
         offs = {int(t): w * float(d) for t, d in ways[p["way"]]["calibration"]["offsets"].items()}
@@ -476,6 +480,56 @@ def cohort_model(C, arm, theta: dict, ways: dict, base_vals: dict, anchors: dict
             changes.setdefault(t, {}).update(ch)
     ov = overrides_for(C, base, changes)
     return base, ov
+
+
+REMATING_INPUTS = ("separation.peak", "separation.long_run", "propensity_again.level")
+
+
+def remating_values(base_vals: dict, k: float) -> dict:
+    """The re-mating path: separation (peak and long-run rate) and the again-mating rate all
+    times ``k`` (``k = 1`` is the baseline)."""
+    return {n: float(base_vals[n]) * float(k) for n in REMATING_INPUTS}
+
+
+def stage_multimate(C, a):
+    """One-dimensional sensitivity of the cohort's rates to the share of mothers with offspring
+    by two or more mates, moved along the re-mating path (``remating_values``): the path's
+    factor for each share in ``multimate.shares`` is found at constant size (generic founders),
+    then the UK cohort is read there."""
+    M = C["multimate"]
+    vals = baseline_values(C)
+    B = C["baseline"]
+    S = MF.PopulationSetup(n=int(B["n"]), generations=int(B["generations"]))
+    T = MF.target_set(B["targets"])
+    probe = {}
+    for k in M["probe"]:
+        v = {**vals, **remating_values(vals, k)}
+        pop = MF.simulate(S, parametrization(C).build(v), int(B["seeds"][0]))
+        r = MF.measure(pop, T.without_trends(), S, seed=int(B["seeds"][0]))
+        probe[str(k)] = r.value
+        say(f"  remating x{k}: multi-mate mothers {r.value['multi_mate_mothers']:.4f}, "
+            f"childless {r.value['childless']:.3f}, separated by 15 {r.value['separated_by_15']:.3f}")
+    ks = np.array([float(k) for k in probe])
+    sh = np.array([probe[k]["multi_mate_mothers"] for k in probe])
+    order = np.argsort(sh)
+    anchors = read(C, "anchor.json")
+    base = uk_values(C, vals, sd=6.0, mean=anchors["A"]["mean"])
+    out = {"probe": probe, "points": []}
+    for share in M["shares"]:
+        k = float(np.interp(math.log(share), np.log(sh[order]), ks[order]))
+        v = {**base, **remating_values(vals, k)}
+        evs = [evaluate_uk(C, build_model(C, v), M["scale"], s, M["draws"], gaps=False)
+               for s in M["seeds"]]
+        rows = [r for e in evs for r in e["cohorts"]]
+        mm = [e["population"]["multi_mate_mothers"].get("share", {}) for e in evs]
+        out["points"].append({"target_share": share, "k": k, "cohort": mean_rows(rows),
+                              "seed_means": [e["cohort"] for e in evs],
+                              "uk_multi_mate_by_generation": mm,
+                              "kin_per_person": [e["population"].get("kin_per_person") for e in evs],
+                              "sibship": [e["population"]["sibship"] for e in evs]})
+        c = mean_rows(rows)
+        say(f"  share {share} (x{k:.2f}): " + ", ".join(f"{q} {c[q]:.1f}" for q in ("PO", "FS", "deg2", "deg3", "related")))
+        write(C, "multimate.json", out)
 
 
 def anchor_for_sd(anchors, sd):
@@ -787,7 +841,7 @@ def stage_report(C, a):
 
 
 STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_anchor, "ways": stage_ways,
-          "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "costs": stage_costs, "_cost": stage_cost_one}
+          "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "costs": stage_costs, "_cost": stage_cost_one}
 
 
 def main():
@@ -807,7 +861,7 @@ def main():
     say(f"{a.stage} done in {time.time() - t0:.0f} s, peak {peak_gb():.2f} GB")
 
 
-ORDER = ["baseline", "anchor", "ways", "cohort_both", "compare", "costs"]
+ORDER = ["baseline", "anchor", "ways", "multimate", "cohort_both", "compare", "costs"]
 
 if __name__ == "__main__":
     main()

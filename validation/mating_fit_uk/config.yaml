@@ -77,6 +77,15 @@ ways:
   draws: 4                         # cohorts drawn per population
   iterations: 4                    # per-generation calibration of (b) and (c)
 
+# Sensitivity of the cohort's rates to multi-partner fertility (half siblings are degree-2
+# pairs): the re-mating path (separation and the again-mating rate times k) at the shares below.
+multimate:
+  probe: [1.0, 2.0, 4.0, 8.0]
+  shares: [0.016, 0.05, 0.10]
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4
+
 cohort_fit:
   scale: 0.1
   seeds: [1, 2]

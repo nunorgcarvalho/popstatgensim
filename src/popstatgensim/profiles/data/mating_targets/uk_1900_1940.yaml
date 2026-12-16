@@ -45,7 +45,9 @@ entries:
   # UK Biobank's KING second-degree pairs) gives 1.6% of parents with offspring by two or more
   # mates (docs/architecture/family_outcomes.md). Consistent with ONS Marriages 2017 Fig 5:
   # 82-85% of marriages in 1950-1969 between two never-married partners.
-  - {id: multi_mate_mothers, quantity: "multi_mate_parents(; sex=female)", component: share, value: 0.016, tolerance: 0.006,
+  # Loose tolerance (coordinator, 2026-12-16): not data, so it only keeps the re-mating inputs in
+  # a plausible range; the cohort-level stage frees them (half siblings are degree-2 pairs).
+  - {id: multi_mate_mothers, quantity: "multi_mate_parents(; sex=female)", component: share, value: 0.016, tolerance: 0.03,
      source: "population:uk_1900_1970@5 (mpf_scale 0.1, fitted to KING deg2): 1.6% of parents; not a demographic source"}
   # Checks (reported, not fitted).
   - {id: full_siblings_per_child, quantity: "sibship()", component: fs_per, value: 2.23, tolerance: 0.15, use: check,
