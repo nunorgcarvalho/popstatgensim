@@ -1899,7 +1899,7 @@ def ascertain(pop, design: Ascertainment | Mapping | str, *, seed: int | None = 
             u = _keyed_uniform(_root(_shared_seed(streams, stream), stream, f"unit:{rkey}"),
                                units.ids)
         elif st.draw is None or not legacy:
-            u = (rng.random(pos.size) if legacy else rng.random(N)[U[pos]])
+            u = rng.random(pos.size) if legacy else _indexed_uniforms(rng, N, U[pos])
         if ev.rel:
             if st.self_referral:   # first pass without referral terms; its members count
                 first = np.zeros(U.size, dtype=bool)
@@ -2017,6 +2017,33 @@ def _intercept(ev):
         return {str(k): (float(np.asarray(beta)[m][0]) if m.any() else None)
                 for (m, _), k in zip(ev.strata, ev.table)}
     return float(beta)
+
+
+def _indexed_uniforms(rng: np.random.Generator, n: int, idx: np.ndarray) -> np.ndarray:
+    """Bit-identical to ``rng.random(n)[idx]`` (including post-call ``rng`` state), advancing
+    PCG64 to ``[idx.min(), idx.max()]`` so only the active span is drawn."""
+    bg = rng.bit_generator
+    can_advance = (isinstance(bg, (np.random.PCG64, np.random.PCG64DXSM))
+                   and not bg.state["has_uint32"])
+    if idx.size == 0:
+        if can_advance:
+            if n:
+                bg.advance(int(n))
+            return np.empty(0, dtype=np.float64)
+        rng.random(n)
+        return np.empty(0, dtype=np.float64)
+    if can_advance:
+        lo = int(idx.min())
+        hi = int(idx.max())
+        if lo > 0 or hi < n - 1:
+            if lo:
+                bg.advance(lo)
+            u = rng.random(hi - lo + 1)[idx - lo]
+            rem = int(n) - 1 - hi
+            if rem:
+                bg.advance(rem)
+            return u
+    return rng.random(n)[idx]
 
 
 def _draw(st: Stage, u, p, w, rng, legacy: bool, k: int, ctx) -> np.ndarray:

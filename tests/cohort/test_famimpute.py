@@ -563,3 +563,47 @@ def test_adapter_on_structured_population_uaf_pop_equals_freq():
     c = p.cohort()
     a, b = c.impute_parental("freq"), c.impute_parental("falconer:uaf_pop")
     np.testing.assert_allclose(b.g_par, a.g_par, atol=1e-5)
+
+
+def test_true_ibd_mosaic_sweep_matches_origin_decode_exactly():
+    """PSGS-E7: `FamImputeInput.true_ibd` mosaic sweep matches site-level `store.origin`
+    run-length encoding identically across full/subset sites, skipped chromosomes, inbred/sib/
+    unrelated/self pairs, and include_ibd0 True/False."""
+    mp = psg.GenomeMap.uniform(300, n_chrom=4, morgans=4.0)
+    p = psg.Population(
+        genome=mp,
+        founders=psg.founders.Independent(n=40),
+        mating=psg.Mating(offspring=psg.Offspring.poisson()),
+        seed=17,
+    )
+    p.run(5)                                  # several generations so inbreeding & crossovers occur
+    c = p.cohort()
+    store = p.genome
+    # Mix of full sibs, self pairs, and arbitrary pairs
+    sibs = c.pairs("full_siblings")[:15]
+    extra = np.array([[0, 0], [0, 1], [1, 2], [2, 3], [0, c.n - 1]], dtype=np.int64)
+    pairs = np.vstack([sibs, extra]) if sibs.size else extra
+    # Test both all sites and a sparse subset skipping chromosome 1 entirely
+    subset = np.sort(np.concatenate([
+        np.arange(0, 75, 7),                  # chrom 0
+        np.arange(150, 225, 11),              # chrom 2 (chrom 1 skipped!)
+        np.arange(225, 300, 9),               # chrom 3
+    ]))
+    for sites in (None, subset):
+        fi = F.fam_impute_input(c, sites=sites)
+        oi = store.origin(c.idx[pairs[:, 0]], fi.sites)
+        oj = store.origin(c.idx[pairs[:, 1]], fi.sites)
+        ref_p, ref_ch, ref_s, ref_e, ref_st = F._runs(F._pair_states(oi, oj), fi.chrom, fi.pos)
+        for include_ibd0 in (True, False):
+            got = fi.true_ibd(pairs, include_ibd0=include_ibd0)
+            if include_ibd0:
+                rp, rch, rs, re_, rst = ref_p, ref_ch, ref_s, ref_e, ref_st
+            else:
+                k = ref_st > 0
+                rp, rch, rs, re_, rst = ref_p[k], ref_ch[k], ref_s[k], ref_e[k], ref_st[k]
+            assert np.array_equal(got.row1, pairs[rp, 0])
+            assert np.array_equal(got.row2, pairs[rp, 1])
+            assert np.array_equal(got.chrom, rch)
+            assert np.array_equal(got.start_bp, rs)
+            assert np.array_equal(got.end_bp, re_)
+            assert np.array_equal(got.state, rst.astype(np.int8))

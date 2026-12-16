@@ -185,3 +185,137 @@ def pair_states(group_off, combo, start, end, out_group, out_s, out_e, out_state
                 cur_state = st
                 run_start = x
     return w
+
+
+@njit(cache=True, inline="always")
+def _lb(arr, lo, hi, val):
+    while lo < hi:
+        mid = (lo + hi) >> 1
+        if arr[mid] < val:
+            lo = mid + 1
+        else:
+            hi = mid
+    return lo
+
+
+@njit(cache=True)
+def _sweep_pair_site_ibd(off, left, founder, r0, r1, r2, r3, total, site_ticks, ch_cuts, chrom,
+                         bp, include_ibd0, write, w0, pair_idx, out_p, out_ch, out_s, out_e,
+                         out_st):
+    """Sweep 4 mosaic haplotypes for one pair, emitting maximal site-level IBD runs cut at
+    chromosome boundaries (exact match to decoding site origins and run-length encoding)."""
+    p0, e0 = off[r0], off[r0 + 1]
+    p1, e1 = off[r1], off[r1 + 1]
+    p2, e2 = off[r2], off[r2 + 1]
+    p3, e3 = off[r3], off[r3 + 1]
+    m = site_ticks.shape[0]
+    j = 0
+    cb = 0
+    has_run = False
+    run_ch = np.int64(-1)
+    run_s = np.int64(0)
+    run_e = np.int64(0)
+    run_st = np.int8(0)
+    w = w0
+    x = np.int64(0)
+    while x < total and j < m:
+        nxt = total
+        if p0 + 1 < e0:
+            t = np.int64(left[p0 + 1])
+            if t < nxt:
+                nxt = t
+        if p1 + 1 < e1:
+            t = np.int64(left[p1 + 1])
+            if t < nxt:
+                nxt = t
+        if p2 + 1 < e2:
+            t = np.int64(left[p2 + 1])
+            if t < nxt:
+                nxt = t
+        if p3 + 1 < e3:
+            t = np.int64(left[p3 + 1])
+            if t < nxt:
+                nxt = t
+        if site_ticks[j] < nxt:
+            f0 = founder[p0]
+            f1 = founder[p1]
+            f2 = founder[p2]
+            f3 = founder[p3]
+            m00 = f0 == f2
+            m01 = f0 == f3
+            m10 = f1 == f2
+            m11 = f1 == f3
+            if (m00 and m11) or (m01 and m10):
+                st = np.int8(2)
+            elif m00 or m01 or m10 or m11:
+                st = np.int8(1)
+            else:
+                st = np.int8(0)
+            j_end = _lb(site_ticks, j, m, nxt)
+            while j < j_end:
+                c_end = ch_cuts[cb + 1]
+                seg_end = j_end if j_end < c_end else c_end
+                ch_id = chrom[j]
+                if has_run and run_ch == ch_id and run_st == st:
+                    run_e = bp[seg_end - 1]
+                else:
+                    if has_run and (include_ibd0 or run_st > 0):
+                        if write:
+                            out_p[w] = pair_idx
+                            out_ch[w] = run_ch
+                            out_s[w] = run_s
+                            out_e[w] = run_e
+                            out_st[w] = run_st
+                        w += 1
+                    has_run = True
+                    run_ch = ch_id
+                    run_s = bp[j]
+                    run_e = bp[seg_end - 1]
+                    run_st = st
+                j = seg_end
+                if j == c_end:
+                    cb += 1
+        if p0 + 1 < e0 and np.int64(left[p0 + 1]) == nxt:
+            p0 += 1
+        if p1 + 1 < e1 and np.int64(left[p1 + 1]) == nxt:
+            p1 += 1
+        if p2 + 1 < e2 and np.int64(left[p2 + 1]) == nxt:
+            p2 += 1
+        if p3 + 1 < e3 and np.int64(left[p3 + 1]) == nxt:
+            p3 += 1
+        x = nxt
+    if has_run and (include_ibd0 or run_st > 0):
+        if write:
+            out_p[w] = pair_idx
+            out_ch[w] = run_ch
+            out_s[w] = run_s
+            out_e[w] = run_e
+            out_st[w] = run_st
+        w += 1
+    return w - w0
+
+
+@njit(cache=True, parallel=True)
+def pair_site_ibd_count(off, left, founder, rows, total, site_ticks, ch_cuts, chrom, bp,
+                        include_ibd0, counts):
+    """Pass 1: count site-level IBD runs for each pair."""
+    dummy_i = np.empty(0, dtype=np.int64)
+    dummy_s = np.empty(0, dtype=np.int8)
+    for q in prange(rows.shape[0]):
+        counts[q] = _sweep_pair_site_ibd(
+            off, left, founder, rows[q, 0], rows[q, 1], rows[q, 2], rows[q, 3], total,
+            site_ticks, ch_cuts, chrom, bp, include_ibd0, False, 0, q,
+            dummy_i, dummy_i, dummy_i, dummy_i, dummy_s,
+        )
+
+
+@njit(cache=True, parallel=True)
+def pair_site_ibd_fill(off, left, founder, rows, total, site_ticks, ch_cuts, chrom, bp,
+                       include_ibd0, out_off, out_p, out_ch, out_s, out_e, out_st):
+    """Pass 2: fill site-level IBD runs counted by `pair_site_ibd_count`."""
+    for q in prange(rows.shape[0]):
+        _sweep_pair_site_ibd(
+            off, left, founder, rows[q, 0], rows[q, 1], rows[q, 2], rows[q, 3], total,
+            site_ticks, ch_cuts, chrom, bp, include_ibd0, True, out_off[q], q,
+            out_p, out_ch, out_s, out_e, out_st,
+        )
