@@ -156,3 +156,111 @@ Peak memory is under 0.5 GB at both scales.
 At full size (735,294 in the latest generation), rounds takes 4.1 s per generation with a peak
 of 1.4 GB. The yearly model did not finish locally: it was killed after about 33 minutes,
 most likely for lack of memory in the shared 8 GB allocation. Measuring it needs a Slurm job.
+
+## Capped re-mating fit (provisional, 2026-12-16; `config_capped.yaml`)
+
+User decisions of 2026-12-16: re-mating at the baseline (separation about 10% by year 10), arm A
+(founders' birth-year SD 6), targets `ukb_family_counts@2` with `related`; only the way (b) share
+and the fertility level move; the degree-2 gap bins are reported as a known mismatch; the longer
+reproductive span is not adopted. Rerun (outputs in `/n/scratch/users/n/nur479/mating_fit_uk/v2`,
+reusing v1's baseline, anchor and ways):
+
+```
+OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py capped \
+    --config validation/mating_fit_uk/config_capped.yaml
+```
+
+Stages: `sensitivity`, `fit3`, `verify3`, `childless`, `rounds_fs`, `spacing`, `spacing_fit`,
+`spacing_baseline`, `export2`, `report2` (each also alone; `report2` writes `report.md` with every
+table). `export2` writes `profiles/data/mating_fits/uk_yearly_capped_provisional.json` beside
+`uk_yearly_provisional.json` (it refuses to overwrite that name). Scale 0.1 (about 73,500 in the
+latest generation, a cohort of about 2,400); every point re-anchored so generation 7 is centered on
+1955.5. Runs: local, then 1-core Slurm jobs from pinned worktrees (user, 2026-12-16).
+
+**Hold (2026-12-16).** Fitting against UK Biobank through its ascertainment is on hold while the
+history of UK Biobank's recruitment is researched. Everything marked *cohort level* below was
+computed before the hold with the ascertainment as in `ukb_like@5/@6` and may change. The
+*population level* results do not depend on the cohort draw.
+
+### Population level
+
+**Birth intervals at constant size** (`spacing_baseline`; 20,000 per generation, readings averaged
+over adults' generations 4-6, seeds 101-103). Targets: Ni Bhrolchain (1987), Population Studies
+41(1):103-125, Table 3, median intervals among mothers with the next birth within 10 years,
+1951-1966: first to second 27.7-34.4 months, second to third 32.2-34.9 (targets 31 and 34, tolerance
+3). Fitted inputs: a common log-scale shift of the three parity factors and of the pair-duration
+boost (`fertility_by_pair_age`: 1 + boost exp(-years since the pair formed / 2)); `birth_gap` is an
+integer and is fixed per run.
+
+| point | B12 / B23 median (months) | childless / 1 / 2 / 3 / 4 / 5+ (variance) | mother's age at a birth (SD) | full-sibling gap mean (SD); 0-2 / 3-5 / 6-10 / 11+ | aunt/uncle to niece/nephew gap mean (SD); 0-9 share |
+|---|---|---|---|---|---|
+| baseline | 36.5 / 43.4 | 0.186 / 0.195 / 0.291 / 0.173 / 0.093 / 0.062 (2.26) | 27.6 (5.3) | 6.55 (4.35); 0.198 / 0.299 / 0.320 / 0.183 | 29.1 (9.5); 0.014 |
+| birth_gap 0, parity x0.79, boost 0.8 to 0.11 (bound) | 30.1 / 35.1 | 0.196 / 0.215 / 0.274 / 0.153 / 0.085 / 0.077 (2.63) | 27.6 (5.1) | 5.84 (4.36); 0.272 / 0.283 / 0.291 / 0.154 | 29.0 (9.0); 0.012 |
+| birth_gap 1, parity x2.23 (bound), boost 0.11 (bound) | 33.3 / 39.4 | 0.271 / 0.146 / 0.231 / 0.155 / 0.103 / 0.094 (3.07) | 28.9 (5.3) | 6.35 (4.19); 0.206 / 0.306 / 0.324 / 0.165 | 30.3 (9.2); 0.009 |
+
+Seed SD of the medians: 0.1-0.7 months. With `birth_gap` 0 the published medians are met; the
+price is a wider family-size distribution (variance 2.26 to 2.63). With `birth_gap` 1 (the
+baseline's value) the second interval cannot come down to 34 months. Mother's ages and the
+aunt/uncle gaps barely move. The population's full-sibling gaps stay too dispersed: the parity
+factors also set progression, so they cannot shorten later intervals at a fixed family size. An
+input that would is a fertility factor by years since the mother's last birth, tabulated like
+`fertility_by_parity` (it generalizes `birth_gap`, which is that factor at 0 for the first
+`birth_gap` years); in the kernel it is one table lookup next to the gap test, a small
+input-level addition (not made).
+
+**Childlessness by generation under the size tail** (whole generations; ONS, "Childbearing for
+women born in different years, England and Wales: 2018", Figure 4, completed childlessness by year
+of birth 1920-1973):
+
+| way (b) share | gen 4 (born ~1867) | gen 5 (~1895) | gen 6 (~1926) | gen 7 (~1955) | gens 6, 7, women born 1920-1973 (ONS) |
+|---|---|---|---|---|---|
+| 0 | 0.192 | 0.280 | 0.209 | 0.250 | 0.158 (0.156), 0.250 (0.162) |
+| 0.5 | 0.141 | 0.306 | 0.192 | 0.270 | |
+| 1 (the delivered fit) | 0.111 | 0.353 | 0.181 | 0.298 | 0.139 (0.155), 0.298 (0.160) |
+
+Generations 4-5 have no published value (missing sources: below). Generation 7 is above ONS at
+every share: its fertility is cut by the shrinking generation 8, and both ways put part of the cut
+into childlessness.
+
+**Birth intervals by period** (later birth recorded in 1951-1966, at most 10 years; scale 0.1,
+4 fresh seeds): delivered fit 38.0 / 43.0 months (B12 / B23), rounds model 30.0 / 22.4, published 31 / 34.
+
+### Cohort level (pre-hold, ascertainment as in `ukb_like@5/@6`)
+
+**Delivered fit**: way (b) share 1.0 (the upper bound), family_sd 0. Out of seed (seeds 601-604,
+4 cohorts each; seed SD):
+
+| point | PO | FS | deg2 | deg3 | related | deg2 gap 0-9 / 10-19 / 20+ | cost |
+|---|---|---|---|---|---|---|---|
+| UK Biobank @2 | 128.1 | 463.6 | 227.1 | 1256.6 | 3012.7 | 0.307 / 0.432 / 0.261 | |
+| delivered | 145 (12) | 404 (26) | 268 (15) | 1143 (54) | 3018 (49) | 0.173 / 0.479 / 0.348 | 14.8 |
+| family_sd 0.61 (recruitment sensitivity) | 169 (7) | 443 (22) | 253 (22) | 1124 (27) | 3078 | 0.197 / 0.470 / 0.333 | 17.7 |
+| midpoint +1.5 years (span row) | 140 (12) | 386 (19) | 270 (9) | 1085 (58) | 2993 | 0.215 / 0.477 / 0.308 | 21.3 |
+| rounds @6 | 126 | 550 | 177 | 1204 | 3131 | 0.163 / 0.272 / 0.565 | |
+
+Degree 2 of the delivered fit: half siblings 13, aunt/uncle pairs 252, all with their most
+recent common ancestors in generation 5. The midpoint row shows the exchange rate: +1.5 years of
+span raises the close-in-age degree-2 share by 0.04 and costs about 18 FS and 57 deg3 per 10,000.
+
+**Childless-constrained variants**: share 0 when generations 6 and 7 are targeted (PO 156, FS 411,
+deg2 230, deg3 1008, related 2863; counts cost 23.5 against 14.8); share 1 (identical to the
+delivered fit) when only generation 6 is.
+
+**Full-sibling spacing** (cohort full-sibling pairs, whole-year gaps): UK Biobank (SibReg pairs,
+both EUR, excess-relatives pairs removed, n 21,781) 4.73 mean, 0.290 / 0.397 / 0.242 / 0.070 in
+0-2 / 3-5 / 6-10 / 11+ years; rounds 3.56, 0.505 / 0.312 / 0.170 / 0.013; delivered 5.88, 0.287 /
+0.305 / 0.245 / 0.164. Side fits (variants, with the gap and the interval medians as targets
+beside the counts; inputs changed in every generation): `birth_gap` 0 gives gap mean 4.77 and
+intervals 28.5 / 34.4 months but 0.432 in 0-2 years (PO 149, FS 478, deg2 271, deg3 1245);
+`birth_gap` 1 gives 5.71, 0.318 and 33.1 / 40.6 months (PO 133, FS 451, deg2 261, deg3 1274).
+
+**Per-generation yields** (exported with each arm and variant; delivered fit): y_0 0.0000017,
+y_-1 0.02346 (SE 0.00023), y_-2 0.00547 (0.00004), sum 0.0289. Generation means 1895.2 / 1926.2 /
+1955.6 / 1986.1 (generations 5-8): the re-anchored founders' mean is in the exported values, so the
+fitted profile run in this setup (founders 8 generations before the latest) puts generation 7 at
+1955.5; the first provisional record was not re-anchored (about 1952).
+
+**Sources.** Found: ONS completed family size and childlessness for women born 1920-1973; ONS
+age-specific fertility 1938-1941 (births at 35+ 0.17, 40+ 0.047); Ni Bhrolchain (1987). Missing:
+family-size distributions of women born or married 1870-1919 (1911 Census Fertility of Marriage;
+Glass and Grebenik 1954) and age at last birth; see `historical_family_size.yaml`.

@@ -1,0 +1,362 @@
+# UK fit of the yearly mating model with re-mating capped (validation/mating_fit_uk/README.md,
+# "Capped re-mating"). User decisions of 2026-12-16: re-mating fixed at the baseline (separation
+# about 10% by year 10, no re-mating factor), founders' birth-year spread 6 (arm A only), cohort
+# targets ukb_family_counts@2. Tests whether a different shape of the offspring-number
+# distribution in the earlier generations (at their fixed means) gives UK Biobank's degree-2
+# pairs. Stages: sensitivity, fit2, verify2, export2, report2 (the baseline, anchor, ways and
+# multimate stages are reused from config.yaml's output, `reuse`):
+#   OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py capped \
+#       --config validation/mating_fit_uk/config_capped.yaml
+name: uk_yearly_capped_provisional
+out: /n/scratch/users/n/nur479/mating_fit_uk/v2
+# stages read from here when not in `out` (baseline, anchor, ways, multimate of config.yaml)
+reuse: /n/scratch/users/n/nur479/mating_fit_uk/v1
+
+# Changes to profiles.mating_fit.DEFAULT_PARAMETERS (the prototype's curves) for the UK.
+parametrization:
+  # ONS Divorces in England and Wales 2021: 10% of 1965 marriages divorced by the 10th
+  # anniversary (the earliest marriage cohorts published; earlier ones lower). This hump gives
+  # a cumulative separation of about 10% by pair age 10. Fixed, not fitted.
+  separation: {shape: hump, peak: 0.01, long_run: 0.0034}
+  # age matching as the default; location matching added in UK runs (uk.location_width)
+  affinity: {shape: age_location_kernel, width: 2.5, male_offset: "@male_age_shift", location_width: 0.0}
+  # population:uk_1900_1970@5's twins (MZ 0.63%, DZ 1.27% of births)
+  twins: {shape: twin_rates, mz: 0.0063, dz: 0.0127}
+
+baseline:
+  targets: uk_1900_1940            # profiles/data/mating_targets/uk_1900_1940.yaml
+  trends: true                     # stability terms at constant size
+  # Exact birth years in the baseline: parent ages are then the mechanism's own, not those the
+  # stationary recording rule gives at a narrow spread (the founders' spread is the open arm
+  # A / arm B question, decided downstream; UK runs use the stationary default).
+  fixed: {birth_years: exact}
+  n: 20000
+  generations: 8
+  seeds: [11]
+  max_nfev: 40
+  final_seeds: [101, 102, 103]
+  final_n: 40000
+  inputs:
+    - {name: propensity_first.peak, transform: logit, bounds: [0.02, 0.6]}
+    - {name: propensity_first.mode, transform: log, bounds: [19.0, 36.0]}
+    - {name: propensity_again.level, transform: logit, bounds: [0.01, 0.6]}
+    - {name: fertility_by_parity.h1, transform: log, bounds: [0.2, 4.0]}
+    - {name: fertility_by_parity.h2, transform: log, bounds: [0.05, 2.0]}
+    - {name: fertility_by_parity.h3, transform: log, bounds: [0.05, 2.0]}
+    - {name: male_age_shift, transform: log, bounds: [0.5, 6.0]}
+    - {name: fecundity_sd, transform: log, bounds: [0.05, 1.5]}
+    - {name: fertility_by_age.midpoint, transform: log, bounds: [30.0, 48.0]}
+
+# The UK population the cohort-level stages run in: the last `generations` of the run-in of
+# population:uk_1900_1970@6 (size_curve uk_fitted@2, R = 30, tail 6 shaped by England and Wales
+# births; D-0174, D-0175) at the cohort size `reference_cohort` (n / yield), scaled by each
+# stage's `scale`; founders (independent) are the generation `generations` before the latest.
+# Geography, ages and places are `profile`'s; its mating is replaced by the yearly model.
+uk:
+  profile: population:uk_1900_1970@5
+  curve: uk_fitted@2
+  runin: 30
+  tail: 6
+  tail_shape: ew_births
+  ne_over_n: 0.82
+  generations: 8
+  reference_cohort: 20000
+  yield: 0.0272                    # simulation:ukb_like@6's (sizes the reference trajectory)
+  location_width: 7.0              # km; mates mostly within the 20 km cell, as the rounds model
+  anchor: {generation: 7, year: 1955.5}   # the cohort's generation on EW births' 1941-1970 center
+  ascertainment: ascertainment:ukb_like@5
+  # UK Biobank's birth-year deciles (ascertainment:ukb_like@5's year_quantiles), for the report
+  ukb_year_quantiles: [1937, 1941, 1944, 1946, 1948, 1950, 1953, 1956, 1960, 1964, 1971]
+  rounds_profile: population:uk_1900_1970@6   # the rounds model compared (its mating, ages)
+
+# The cohort-level targets: UK Biobank's KING counts per 10,000 (targets:ukb_family_counts@1),
+# compared on pedigree classes (user decision).
+cohort_targets:
+  PO: {value: 128.14, tolerance: 12.0}
+  FS: {value: 463.76, tolerance: 25.0}
+  deg2: {value: 227.23, tolerance: 20.0}
+  deg3: {value: 1369.76, tolerance: 70.0}
+  MZ: {value: 3.67, tolerance: 1.5, use: check}
+  related: {value: 3023.17, tolerance: 150.0, use: check}
+
+# The same with UK Biobank's excess-relatives participants (field 22021 = 10) excluded
+# (targets:ukb_family_counts@2, draft): their pairs are 8.3% of the KING third-degree pairs and
+# mostly spurious. The cohort fit is minimized against both sets and reported against both.
+cohort_targets_corrected:
+  PO: {value: 128.09, tolerance: 12.0}
+  FS: {value: 463.62, tolerance: 25.0}
+  deg2: {value: 227.07, tolerance: 20.0}
+  deg3: {value: 1256.60, tolerance: 70.0}
+  MZ: {value: 3.67, tolerance: 1.5, use: check}
+  related: {value: 3012.70, tolerance: 150.0, use: check}
+
+# v2 plus the absolute birth-year gap of UK Biobank's degree-2 pairs (excess-relatives pairs
+# removed; n = 10,612 pairs of the SibReg pair set, /n/scratch/users/n/nur479/ukb_data/sibreg/
+# pairs.parquet, aggregates recomputed 2026-12-16: 0-9 years 30.7%, 10-19 43.2%, 20-29 26.1%,
+# 30+ 0.01%; mean 14.31, SD 7.34, median 15.2). Recruitment ages 40-69 (ukb_like's birth window
+# 1937-1970) truncate the gaps near 30 years; the simulated cohort applies the same window.
+cohort_targets_corrected_gap:
+  PO: {value: 128.09, tolerance: 12.0}
+  FS: {value: 463.62, tolerance: 25.0}
+  deg2: {value: 227.07, tolerance: 20.0}
+  deg3: {value: 1256.60, tolerance: 70.0}
+  deg2_gap_0_9: {value: 0.307, tolerance: 0.05}
+  deg2_gap_10_19: {value: 0.432, tolerance: 0.05}
+  deg2_gap_20p: {value: 0.261, tolerance: 0.05}
+  deg2_gap_mean: {value: 14.31, tolerance: 1.5, use: check}
+  deg2_gap_sd: {value: 7.34, tolerance: 1.0, use: check}
+  MZ: {value: 3.67, tolerance: 1.5, use: check}
+  related: {value: 3012.70, tolerance: 150.0, use: check}
+
+ways:
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4                         # cohorts drawn per population
+  iterations: 4                    # per-generation calibration of (b) and (c)
+
+# Sensitivity of the cohort's rates to multi-partner fertility (half siblings are degree-2
+# pairs): the re-mating path (separation and the again-mating rate times k) at the shares below.
+multimate:
+  probe: [1.0, 2.0, 4.0, 8.0]
+  shares: [0.016, 0.05, 0.10]
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4
+
+cohort_fit:
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4
+  # Shares of each tail generation's size change carried by a way of `ways` (its calibrated
+  # offsets times the share; the fertility level's solve takes the rest).
+  parameters:
+    - {name: share_propensity, kind: way_share, way: b_propensity, bounds: [0.0, 1.0]}
+    # way (c), parity progression, is left out: in `ways` it moves deg3 and deg2 away from both
+    # target sets (and FS no closer), so its share is not supported; re-add it here to fit it
+    # the re-mating path's factor (separation and the again-mating rate times it; multimate)
+    - {name: remating, kind: remating, bounds: [1.0, 4.0]}
+  # arm B: the founders' birth-year spread fitted (start 10, floor 8; the design's range)
+  arm_B_sd: {bounds: [8.0, 12.0]}
+  # the capped variants (*_cap5) bound re-mating at the factor giving this share of multi-mate
+  # mothers (multimate.json); the minimizer is verified at fresh seeds only
+  cap_share: 0.05
+  verify_at_fit_seeds: false
+
+compare:
+  scale: 0.1                       # about 74,000 per generation (a ~3,000 cohort); one shared core
+  seeds: [101, 102, 103, 104]
+  draws: 4
+
+costs:
+  scales: [0.0272, 0.1, 1.0]       # 20,000 per generation; 73,500; the full 20,000-cohort size
+  max_local_gb: 6.5                # skip a full-size run whose predicted peak exceeds the allocation
+  full_size_models: [rounds, yearly_A]   # one local run each at scale 1.0
+
+# Sensitivity of the cohort to the shape of the offspring-number distribution of the adults of
+# `generations` (their means are fixed by the size curve through soft size regulation), with
+# re-mating at the baseline (factor 1) and the tail's sizes met by way (b) at
+# `share_propensity`. Generations are adults' generations: 7 is the cohort's main generation
+# (centered on 1955.5), so 5 are its grandparents (born about 1895) and 4 its
+# great-grandparents. A point's lever: `set` (absolute values) or `shift` (on the transformed
+# scale: logit for propensity_first.peak, log otherwise) of baseline inputs.
+sensitivity:
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4
+  remating: 1.0
+  share_propensity: 1.0
+  generations: [4, 5]
+  points:
+    - {name: reference}
+    - {name: fecundity_sd_1.0, set: {fecundity_sd: 1.0}}
+    - {name: parity_flat, set: {fertility_by_parity.h2: 0.7, fertility_by_parity.h3: 0.7, fertility_by_parity.decay: 0.95}}
+    - {name: ever_mating_-1, shift: {propensity_first.peak: -1.0}}
+    - {name: midpoint_41, set: {fertility_by_age.midpoint: 41.0}}
+    - {name: birth_gap_2, set: {birth_gap: 2}}
+    - {name: combined, set: {fecundity_sd: 1.0, fertility_by_parity.h2: 0.7, fertility_by_parity.h3: 0.7, fertility_by_parity.decay: 0.95, fertility_by_age.midpoint: 41.0}}
+    # diagnostic, not a lever of the fit: exact birth years for the births of the adults of 5
+    # and 6 (the cohort's aunts' and uncles' generation and the cohort's own), so a sibling's
+    # early birth carries fully to its offspring (the stationary rule carries a share s of it)
+    - {name: diag_exact_years_5_6, set: {birth_years: exact}, generations: [5, 6]}
+
+# NOT ADOPTED (user, 2026-12-16: the longer reproductive span's trade-off in counts is not wanted;
+# stopped after 6 of 15 design points, kept as a finding in v2/fit2_span_not_adopted.json).
+# The span fit (`fit2`): re-mating at the baseline, arm A, against UK Biobank @2 plus the
+# degree-2 gap bins (cohort_targets_corrected_gap). Parameters: the way (b) share of the tail's
+# size changes (as in config.yaml's cohort fit) and two deviations of the adults of generations
+# 4 and 5 (the cohort's great-grandparents and grandparents) from the baseline, which holds from
+# generation 6 on: the midpoint of fertility's decline with age (years added; the one lever of
+# the sensitivity design that moves the close-in-age share of degree-2 pairs) and the spread of
+# individual fecundity (log scale; it moves the number of degree-2 pairs, not their gaps). Every
+# point is re-anchored so generation 7 stays centered on 1955.5.
+fit2:
+  targets: cohort_targets_corrected_gap
+  remating: 1.0
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4
+  reanchor: {scale: 0.03, seed: 1}
+  parameters:
+    - {name: share_propensity, kind: way_share, way: b_propensity, bounds: [0.0, 1.0]}
+    - {name: midpoint_shift, kind: lever, shift: {fertility_by_age.midpoint: 1.0}, weights: {4: 1.0, 5: 1.0}, bounds: [0.0, 8.0]}
+    - {name: fecundity_shift, kind: lever, shift: {fecundity_sd: 1.0}, weights: {4: 1.0, 5: 1.0}, bounds: [-0.8, 0.4]}
+
+# Out-of-seed verification of fit2's minima (capped_plus_deviation, capped_baseline) at fresh
+# seeds, plus `extra` points (theta as in fit2).
+verify2:
+  seeds: [601, 602, 603, 604]
+  draws: 4
+  extra: {}
+
+# @2 with `related` fitted too (coordinator, 2026-12-16: relative counts first); the degree-2
+# gap bins are reported, not fitted.
+cohort_targets_corrected_related:
+  PO: {value: 128.09, tolerance: 12.0}
+  FS: {value: 463.62, tolerance: 25.0}
+  deg2: {value: 227.07, tolerance: 20.0}
+  deg3: {value: 1256.60, tolerance: 70.0}
+  related: {value: 3012.70, tolerance: 150.0}
+  deg2_gap_0_9: {value: 0.307, tolerance: 0.05, use: check}
+  deg2_gap_10_19: {value: 0.432, tolerance: 0.05, use: check}
+  deg2_gap_20p: {value: 0.261, tolerance: 0.05, use: check}
+  MZ: {value: 3.67, tolerance: 1.5, use: check}
+
+# The delivered capped fit (user decision of 2026-12-16): re-mating at the baseline, arm A,
+# targets @2 plus related, no historical lever. The tail's sizes are met by the way (b) share
+# (ever-mating offsets) and the fertility level (the rest), as in config.yaml's cohort fit. Each
+# population is read at every family_sd (ascertainment:ukb_like@5's participation effect shared
+# by a nuclear family and center; 0 in the released profile): family_sd = 0 is the delivered fit,
+# family_sd free a recruitment sensitivity. Every point is re-anchored (generation 7 at 1955.5).
+# The lever below is only used by verify3's span row (a sensitivity, not part of the fit).
+fit3:
+  targets: cohort_targets_corrected_related
+  remating: 1.0
+  scale: 0.1
+  seeds: [1, 2, 3]
+  draws: 4
+  reanchor: {scale: 0.03, seed: 1}
+  share_grid: [0.0, 0.25, 0.5, 0.75, 1.0]
+  family_sd_grid: [0.0, 0.5, 1.0]
+  parameters:
+    - {name: share_propensity, kind: way_share, way: b_propensity, bounds: [0.0, 1.0]}
+    - {name: midpoint_shift, kind: lever, shift: {fertility_by_age.midpoint: 1.0}, weights: {4: 1.0, 5: 1.0}, bounds: [0.0, 8.0]}
+
+# Out of seed: fit3's minima (delivered, with_recruitment) and the span row (the delivered share
+# with the fertility-by-age midpoint of generations 4-5 moved 1.5 years later: the exchange rate
+# between the degree-2 gap shares and the counts; not adopted).
+verify3:
+  seeds: [601, 602, 603, 604]
+  draws: 4
+  extra:
+    span_midpoint_+1.5: {share_propensity: delivered, midpoint_shift: 1.5}
+
+export2:
+  arm: delivered
+  note: "PROVISIONAL UK fit of the yearly model with re-mating capped at the baseline (user decisions of 2026-12-16: separation about 10% by year 10, founders' birth-year SD 6, targets ukb_family_counts@2 with related; the degree-2 birth-year gap bins are a known mismatch, reported, not fitted). Arm A (delivered): the tail's sizes met by the ever-mating share deviation and the fertility level, the released ascertainment. by_targets also holds the recruitment sensitivity (family_sd fitted) and the span row (not adopted). Rerun after the dispersal refit with validation/mating_fit_uk/run.py capped --config validation/mating_fit_uk/config_capped.yaml. The first provisional fit (uk_yearly_provisional) is kept beside it. PRE-HOLD: every cohort-level quantity here (the fit itself, the out-of-seed cohort rates, the variants chosen on cohort counts, the per-generation yields) was computed before the 2026-12-16 hold on approximating UK Biobank through its ascertainment, with the ascertainment as in ukb_like@5/@6 (ascertainment:ukb_like@5); it may change when the recruitment model is revisited. Population-level readings (family sizes, childlessness, birth intervals, generation birth years) do not depend on the cohort draw. Variants: childless_constrained (generations 6 and 7) and childless_constrained_gen6; spacing_side_fit (birth_gap 0) and spacing_side_fit_gap1 (birth_gap 1)."
+
+# The delivered fit with the childless share as an ordinary target (user, 2026-12-16): each adults'
+# generation that ONS's completed-childlessness series covers (at least min_coverage of its women
+# born 1920-1973) is pulled, symmetrically, toward ONS's value for those women (ONS, "Childbearing
+# for women born in different years, England and Wales: 2018", Figure 4, completed childlessness
+# by year of birth; run.py ONS_CHILDLESS). Kept as a variant beside the unconstrained fit.
+childless_fit:
+  tolerance: 0.02
+  min_coverage: 0.5
+  seeds: [601, 602, 603, 604]   # verify3's seeds: paired with the delivered runs
+
+# UK Biobank's full-sibling pairs (user decision of 2026-12-16): the absolute birth-year gap.
+# Aggregates of the SibReg pair set /n/scratch/users/n/nur479/ukb_data/sibreg/pairs.parquet,
+# computed 2026-12-16: rel = FS (h2est's QC-passing EUR full-sibling pairs: UK Biobank's released
+# KING kinship in the first-degree band, >= 0.1768 and below the duplicate/MZ cut-off, split from
+# parent-offspring by IBS0 < 0.0012; MZ twins are a separate class, DZ twins are FS), both EUR,
+# excess-relatives pairs (field 22021 = 10) removed: n = 21,781 (12 removed). Whole-year
+# difference of birth years (Data-Field 34), as the simulation records whole years: mean 4.73,
+# SD 3.34, median 4; 0-2 years 29.0%, 3-5 39.7%, 6-10 24.2%, 11+ 7.0%. (Months/12: mean 4.73,
+# SD 3.32, median 3.83. Same birth year and month, a twin proxy: 1.1% of pairs; without them
+# mean 4.78, 0-2 28.2%.) Recruitment ages 40-69 truncate gaps above about 30 years (none here).
+cohort_targets_related_fs_gap:
+  PO: {value: 128.09, tolerance: 12.0}
+  FS: {value: 463.62, tolerance: 25.0}
+  deg2: {value: 227.07, tolerance: 20.0}
+  deg3: {value: 1256.60, tolerance: 70.0}
+  related: {value: 3012.70, tolerance: 150.0}
+  fs_gap_mean: {value: 4.727, tolerance: 0.3}
+  fs_gap_0_2: {value: 0.290, tolerance: 0.03}
+  fs_gap_3_5: {value: 0.397, tolerance: 0.03}
+  fs_gap_6_10: {value: 0.242, tolerance: 0.03}
+  fs_gap_11p: {value: 0.070, tolerance: 0.03}
+  fs_gap_sd: {value: 3.342, tolerance: 0.4, use: check}
+  # Ni Bhrolchain (1987), Population Studies 41(1):103-125, Table 3: median birth intervals in
+  # months among ever-married women with the next birth within 10 years (England and Wales, period
+  # life tables from the 1971 Census maternity histories), 1951-1966 rows: B12 34.4/31.2/29.0/27.7,
+  # B23 34.9/34.5/32.2/34.7; targets about 31 and 34 months (coordinator, 2026-12-16), in years.
+  # Simulated: intervals whose later birth's recorded year is 1951-1966, capped at 10 years.
+  B12_median: {value: 2.583, tolerance: 0.25}
+  B23_median: {value: 2.833, tolerance: 0.25}
+  B12_iqr: {value: 2.0, tolerance: 0.5, use: check}
+  B23_iqr: {value: 2.74, tolerance: 0.5, use: check}
+  deg2_gap_0_9: {value: 0.307, tolerance: 0.05, use: check}
+  deg2_gap_10_19: {value: 0.432, tolerance: 0.05, use: check}
+  deg2_gap_20p: {value: 0.261, tolerance: 0.05, use: check}
+
+# Sensitivity of the cohort's full-sibling spacing to the spacing inputs, changed in every
+# generation (they are baseline inputs), at the delivered fit's way (b) share: the minimum gap
+# after a birth (birth_gap: 1 = births at least two calendar years apart, 0 = one), the parity
+# factors, and the pair-duration profile of fertility (fertility_by_pair_age: 1 + boost
+# exp(-years since the pair formed / scale), which front-loads a union's births).
+# Seeds among verify3's, so each point pairs with the delivered fit's runs at those seeds (the
+# reference).
+spacing:
+  remating: 1.0
+  scale: 0.1
+  seeds: [601, 602]
+  draws: 4
+  reanchor: {scale: 0.03, seed: 1}
+  points:
+    - {name: birth_gap_0, set: {birth_gap: 0}}
+    - {name: pair_boost_3, set: {fertility_by_pair_age.boost: 3.0}}
+
+# Side fit of the spacing inputs, every generation, at the delivered fit's way (b) share, to the
+# counts plus UK Biobank's full-sibling gap and the published median birth intervals
+# (cohort_targets_related_fs_gap). A variant beside the delivered fit, not a replacement.
+# Parameters (log-scale shifts): the parity factors (all three together; they also set the
+# progression to the next birth) and the pair-duration boost (front-loads a union's births, the
+# existing input that shortens intervals at a given family size). base_point: birth_gap (integer)
+# from the spacing sensitivity. Two seeds per design point; three fresh seeds for verification,
+# paired with the delivered fit's.
+spacing_fit:
+  targets: cohort_targets_related_fs_gap
+  remating: 1.0
+  scale: 0.1
+  seeds: [1, 2]
+  draws: 4
+  verify_seeds: [601, 602, 603]
+  reanchor: {scale: 0.03, seed: 1}
+  base_point: {set: {birth_gap: 0}}
+  parameters:
+    - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-0.4, 0.6]}
+    - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [0.0, 1.6]}
+
+# The rounds model's full-sibling gap and intervals at fresh seeds.
+rounds_fs:
+  seeds: [601, 602, 603, 604]
+
+# Population level (no cohort draw; continues under the 2026-12-16 hold on ascertainment-based
+# fitting): the baseline's two spacing inputs fitted at constant size to the published median
+# birth intervals (Ni Bhrolchain 1987, Table 3, 1951-1966 rows; intervals capped at 10 years),
+# for birth_gap 0 and 1 (an integer input, fixed per run).
+spacing_baseline:
+  n: 20000
+  generations_run: 8
+  generations: [4, 5, 6]          # adults' generations averaged (after the founders' start-up)
+  seeds: [11, 12]
+  verify_seeds: [101, 102, 103]
+  targets:
+    B12_median_cap10: {value: 2.583, tolerance: 0.25}
+    B23_median_cap10: {value: 2.833, tolerance: 0.25}
+  base_points:
+    - {name: birth_gap_0, set: {birth_gap: 0}}
+    - {name: birth_gap_1}
+  parameters:
+    - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-1.0, 0.8]}
+    - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [-2.0, 1.6]}

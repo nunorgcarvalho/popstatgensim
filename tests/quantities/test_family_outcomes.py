@@ -394,3 +394,40 @@ def test_population_series_runs_without_genotype_reads():
         assert by["par"][(g, "mean")] * (gen == g).sum() == pytest.approx(2 * (gen == g + 1).sum())
     assert by["sib"][(1, "n")] == (gen == 1).sum()
     assert _missing(by["sep"][(1, "share")])
+
+
+def test_birth_interval_cap_and_quantile():
+    ped = _with_years(_random_pedigree(5))
+    year = ped.birth_year
+    mo, fa = ped.mother, ped.father
+    fem = np.flatnonzero((ped.generation == 1) & (ped.sex == 0))
+    kids = {i: sorted(year[c] for c in range(ped.n) if mo[c] == i or fa[c] == i) for i in fem}
+    want = np.array([k[1] - k[0] for k in kids.values() if len(k) > 1])
+    cap = float(np.median(want))
+    m = Q.measure(ped, f"birth_interval(; cap={cap}, quantile=0.5)", fem)
+    got = dict(zip(m.index["labels"], m.value))
+    kept = want[want <= cap]
+    assert got["mean"] == pytest.approx(kept.mean())
+    assert got["quantile"] == pytest.approx(np.quantile(kept, 0.5))
+    se = dict(zip(m.index["labels"], m.se))["quantile"]
+    assert se is not None and se > 0
+
+
+def test_interval_quantile_whole_years():
+    # one interval of k >= 1 whole years: triangular on [k - 1, k + 1], median k, density 1
+    assert O.interval_quantile([3.0], 0.5, whole_years=True) == pytest.approx((3.0, 1.0))
+    # same-year births: |U - U'|, median 1 - 1/sqrt(2), density 2 (1 - median)
+    med = 1 - 1 / math.sqrt(2)
+    assert O.interval_quantile([0.0], 0.5, whole_years=True) == pytest.approx((med, 2 * (1 - med)))
+    # against simulated births uniform within their years: an approximation (it treats the
+    # positions within the years as independent of the interval), within about a month here
+    rng = np.random.default_rng(1)
+    t0 = rng.uniform(0, 30, 200_000)
+    t1 = t0 + rng.gamma(4.0, 0.8, t0.size)
+    k = np.floor(t1) - np.floor(t0)
+    for q in (0.25, 0.5, 0.75):
+        assert O.interval_quantile(k, q, whole_years=True)[0] == pytest.approx(np.quantile(t1 - t0, q), abs=0.1)
+    # it moves smoothly with the data (the plain median of whole years would not)
+    a = O.interval_quantile([2.0] * 50 + [3.0] * 50, 0.5, whole_years=True)[0]
+    b = O.interval_quantile([2.0] * 49 + [3.0] * 51, 0.5, whole_years=True)[0]
+    assert 0 < b - a < 0.05

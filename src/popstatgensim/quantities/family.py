@@ -157,14 +157,34 @@ def multi_mate_parents(ctx, args, *, sex="female", se="jackknife"):
 
 
 @quantity("birth_interval", needs=("pedigree", "birth_year"), index="moment")
-def birth_interval(ctx, args, *, sex="female", order=1, se="jackknife"):
+def birth_interval(ctx, args, *, sex="female", order=1, cap=None, quantile=None, whole_years=False,
+                   se="jackknife"):
     """Interval in years between the ``order``-th and the next birth of the cohort's members of
     ``sex`` with at least ``order + 1`` offspring (``order=1``: first to second birth), one value
-    per such parent: components ``mean`` and ``sd`` (population SD)."""
+    per such parent: components ``mean`` and ``sd`` (population SD).
+
+    ``cap``: only intervals of at most ``cap`` years (parents with the next birth within ``cap``
+    years, as published life-table medians condition, e.g. 10). ``quantile``: adds the component
+    ``quantile``, that quantile of the intervals (0.5: the median), with the analytic (asymptotic) SE
+    ``sqrt(q (1 - q) / n) / f`` (``f`` the density at the quantile;
+    `population.outcomes.interval_quantile`). ``whole_years``: the birth years are whole years,
+    so the quantile is that of the intervals with each birth uniform within its year (smooth,
+    where the median of whole-year intervals jumps between integers)."""
     ids = _sex_ids(ctx, sex)
     year = _birth_years(ctx, "birth_interval")
     gap, par = O.birth_intervals(ctx.pedigree, ids, year, int(order))
-    return {"mean": _mean(ctx, gap, par, se), "sd": _sd(gap)}
+    if cap is not None:
+        keep = gap <= float(cap)
+        gap, par = gap[keep], par[keep]
+    out = {"mean": _mean(ctx, gap, par, se), "sd": _sd(gap)}
+    if quantile is not None:
+        q = float(quantile)
+        if not 0 < q < 1:
+            raise ValueError(f"quantile is in (0, 1); got {quantile!r}")
+        v, f = O.interval_quantile(gap, q, whole_years=bool(whole_years))
+        s_ = float(np.sqrt(q * (1 - q) / gap.size) / f) if gap.size and f > 0 else None
+        out["quantile"] = Estimate(v, s_, "analytic" if s_ is not None else "none", int(gap.size))
+    return out
 
 
 @quantity("sibling_gap", needs=("pedigree", "birth_year"), index="moment")
