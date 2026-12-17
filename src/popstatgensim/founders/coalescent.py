@@ -467,11 +467,25 @@ class Coalescent(FounderSpec, kind="coalescent"):
     mutation_scale: float = 1.0
     shortfall_policy: Literal["raise", "fallback"] = "raise"
     recent_model: tuple[str, float | str] | None = ("dtwf", "auto")
+    dtwf_threshold: float = _hist.ADAPTIVE_DTWF_THRESHOLD
     library_size: int | None = None
     realization: int | None = None
     runin: float | None = None
 
     supplies_map = True
+
+    @classmethod
+    def from_dict(cls, data, *, _loc=None):
+        if isinstance(data, dict) and "dtwf_window" in data:
+            data = dict(data)
+            w = data.pop("dtwf_window")
+            if "recent_model" in data and data["recent_model"] is not None:
+                raise ValueError("give dtwf_window or recent_model, not both")
+            if w is None or (not isinstance(w, str) and float(w) == 0.0):
+                data["recent_model"] = None
+            else:
+                data["recent_model"] = ("dtwf", w)
+        return super().from_dict(data, _loc=_loc)
 
     def _dump(self, loc: str) -> dict:
         out = super()._dump(loc)
@@ -479,6 +493,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
             out.pop("mutation_scale", None)
         if out.get("shortfall_policy") == "raise":
             out.pop("shortfall_policy", None)
+        if out.get("dtwf_threshold") == _hist.ADAPTIVE_DTWF_THRESHOLD:
+            out.pop("dtwf_threshold", None)
         return out
 
     def validate(self):
@@ -510,10 +526,16 @@ class Coalescent(FounderSpec, kind="coalescent"):
         if self.shortfall_policy not in ("raise", "fallback"):
             raise ValueError(f"shortfall_policy must be 'raise' or 'fallback', got "
                              f"{self.shortfall_policy!r}")
+        if not (np.isfinite(self.dtwf_threshold) and 0.0 < self.dtwf_threshold < 1.0):
+            raise ValueError(f"dtwf_threshold must lie in (0, 1), got {self.dtwf_threshold}")
         if self.recent_model is not None:
             kind, t = self.recent_model
-            if kind != "dtwf" or not (t == "auto" or (not isinstance(t, str) and t > 0)):
-                raise ValueError("recent_model must be ('dtwf', T) with T > 0 or 'auto', or None")
+            if kind != "dtwf" or not (t in ("auto", "short", "adaptive")
+                                      or (not isinstance(t, str) and t > 0)):
+                raise ValueError(
+                    "recent_model must be ('dtwf', T) with T > 0 or one of "
+                    "'auto', 'short', 'adaptive', or None"
+                )
         if self.runin is not None and not self.runin >= 0:
             raise ValueError(f"runin must be >= 0, got {self.runin}")
         if _hist.is_named(self.model):
@@ -521,7 +543,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
             if self.runin is None:
                 raise ValueError(f"history {self.model} is written in time before today: give "
                                  "runin (the run-in's length in generations)")
-            if not self.runin < h.max_runin:
+            ok_runin = self.runin <= h.max_runin if h.allow_exact_handoff else self.runin < h.max_runin
+            if not ok_runin:
                 raise ValueError(f"history {self.model} holds the hand-off size only up to "
                                  f"{h.max_runin:g} generations before today; a run-in of "
                                  f"{self.runin:g} would cut into its fitted epoch")
@@ -583,9 +606,28 @@ class Coalescent(FounderSpec, kind="coalescent"):
             dem[name].initial_size = float(s)
         for name, r in (edits.get("growth_rates") or {}).items():
             dem[name].growth_rate = float(r)
+        preserve_growth = (
+            _hist.is_named(self.model) and _hist.history(self.model).preserve_growth_at_handoff
+        )
         for name, n in self.samples.items():
-            dem[name].initial_size = float(n if self.handoff_size is None else self.handoff_size)
-            dem[name].growth_rate = 0.0
+            if preserve_growth and dem[name].growth_rate != 0.0:
+                if self.handoff_size is not None:
+                    orig_size = float(dem[name].initial_size)
+                    orig_rate = float(dem[name].growth_rate)
+                    target_size = float(self.handoff_size)
+                    if abs(target_size - orig_size) / max(orig_size, 1.0) > 1e-6:
+                        dem.add_population_parameters_change(
+                            time=1.0,
+                            initial_size=orig_size * float(np.exp(-orig_rate)),
+                            growth_rate=orig_rate,
+                            population=name,
+                        )
+                        dem[name].initial_size = target_size
+                        dem[name].growth_rate = 0.0
+                        dem.sort_events()
+            else:
+                dem[name].initial_size = float(n if self.handoff_size is None else self.handoff_size)
+                dem[name].growth_rate = 0.0
         return dem
 
     def _mutation_rate(self) -> float:
@@ -619,6 +661,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
             d.pop("runin", None)
         if d.get("mutation_scale") == 1.0:
             d.pop("mutation_scale", None)
+        if d.get("dtwf_threshold") == _hist.ADAPTIVE_DTWF_THRESHOLD:
+            d.pop("dtwf_threshold", None)
         return d
 
     def _ancestry_content(self) -> dict:
@@ -630,12 +674,27 @@ class Coalescent(FounderSpec, kind="coalescent"):
 
     def dtwf_window(self, demography=None) -> float | None:
         """Generations of the DTWF window above the hand-off (``recent_model``; ``"auto"``
-        resolved by `histories.dtwf_window` on the simulated demography); None: Hudson only."""
+        resolved by `histories.dtwf_window` or the named history's default, ``"short"`` gives
+        30 generations, ``"adaptive"`` stops when ``k_t / (2 N_t) < dtwf_threshold``); None:
+        Hudson only."""
         if self.recent_model is None:
             return None
         t = self.recent_model[1]
+        if t == "short":
+            return float(_hist.DEFAULT_SHORT_DTWF_WINDOW)
+        if t == "adaptive":
+            dem = self.demography_model() if demography is None else demography
+            return _hist.adaptive_dtwf_window(dem, self.samples, threshold=self.dtwf_threshold)
         if t != "auto":
             return float(t)
+        if _hist.is_named(self.model):
+            default_w = _hist.history(self.model).default_dtwf_window
+            if default_w is not None:
+                if default_w == "adaptive":
+                    dem = self.demography_model() if demography is None else demography
+                    return _hist.adaptive_dtwf_window(dem, self.samples,
+                                                      threshold=self.dtwf_threshold)
+                return float(default_w)
         dem = self.demography_model() if demography is None else demography
         return _hist.dtwf_window(dem, list(self.samples))
 

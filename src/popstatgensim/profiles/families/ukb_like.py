@@ -123,6 +123,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     founders: Literal["independent", "realistic", "coalescent"] = "independent"
     interference_nu: float | None = None
     coalescent: dict[str, Any] | None = None
+    panmictic_runin: int = 0
+    founder_n: int | None = None
 
     @classmethod
     def dataset_refs(cls, values):
@@ -131,6 +133,13 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     def validate(self):
         if self.generations < 1:
             raise ValueError(f"generations must be >= 1, got {self.generations}")
+        if self.panmictic_runin < 0 or self.panmictic_runin >= self.generations:
+            raise ValueError(
+                f"panmictic_runin must lie in [0, generations), got {self.panmictic_runin} "
+                f"(generations={self.generations})"
+            )
+        if self.founder_n is not None and self.founder_n < 2:
+            raise ValueError(f"founder_n must be >= 2, got {self.founder_n}")
         if self.interference_nu is not None and not (np.isfinite(self.interference_nu)
                                                      and self.interference_nu > 0):
             raise ValueError(f"interference_nu must be positive, got {self.interference_nu}")
@@ -242,22 +251,51 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         if traits is not None and not isinstance(traits, Mapping):
             traits = traits.to_dict()
         check_genome_slot(self.founders, genome)
-        spec = {
-            "genome": genome,
-            "founders": founder_spec(self.founders, int(n_per_generation), self.coalescent),
-            "mating": self.mating().to_dict(),
-            "birth_years": self.birth_year_model().to_dict(),
-            "schedule": [{"generations": int(self.generations)}],
-        }
+        n_founders = int(self.founder_n) if self.founder_n is not None else int(n_per_generation)
+        S = self.structure(n_per_generation, data)
+        if self.panmictic_runin > 0:
+            from ...mating import Mating
+            from ...population.structure import Structure
+
+            n_geo = int(self.generations) - int(self.panmictic_runin)
+            phase2: dict[str, Any] = {
+                "generations": n_geo,
+                "mating": self.mating().to_dict(),
+            }
+            if S is not None:
+                phase2["structure"] = S.to_dict()
+                phase2["deme_map"] = founder_deme_map(S)
+            elif n_founders != int(n_per_generation):
+                phase2["structure"] = Structure(sizes=(int(n_per_generation),)).to_dict()
+            spec = {
+                "genome": genome,
+                "founders": founder_spec(self.founders, n_founders, self.coalescent),
+                "mating": Mating().to_dict(),
+                "birth_years": self.birth_year_model().to_dict(),
+                "schedule": [{"generations": int(self.panmictic_runin)}, phase2],
+            }
+            if n_founders != int(n_per_generation) and S is None:
+                spec["structure"] = Structure(sizes=(n_founders,)).to_dict()
+        else:
+            spec = {
+                "genome": genome,
+                "founders": founder_spec(self.founders, n_founders, self.coalescent),
+                "mating": self.mating().to_dict(),
+                "birth_years": self.birth_year_model().to_dict(),
+                "schedule": [{"generations": int(self.generations)}],
+            }
+            if S is not None:
+                spec["structure"] = S.to_dict()
+                spec["deme_map"] = founder_deme_map(S)
+            elif n_founders != int(n_per_generation):
+                from ...population.structure import Structure
+
+                spec["structure"] = Structure(sizes=(int(n_per_generation),)).to_dict()
         if traits is not None:
             spec["traits"] = traits
         for k in ("storage", "storage_options", "keep_genotypes"):
             if slots.get(k) is not None:
                 spec[k] = slots[k]
-        S = self.structure(n_per_generation, data)
-        if S is not None:
-            spec["structure"] = S.to_dict()
-            spec["deme_map"] = founder_deme_map(S)
         return spec
 
     def slot_aspect(self, slot, aspect, value):

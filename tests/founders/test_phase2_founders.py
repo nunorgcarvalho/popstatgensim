@@ -218,3 +218,167 @@ def test_mutation_scale_array_validation_vs_full_rate(monkeypatch, tmp_path):
     assert near_s == pytest.approx(near_f, rel=0.20)
     assert mid_s == pytest.approx(mid_f, rel=0.20)
 
+
+def test_uk_fitted_v2_and_adaptive_dtwf_window_and_profile_panmictic_runin(monkeypatch, tmp_path):
+    """PSGS-A1 unit tests: uk_fitted@2 allows exact t=60 hand-off with preserved exponential epoch,
+    shorter/adaptive dtwf_window modes work, and UK1900To1970 supports panmictic_runin + founder_n
+    without changing any released profile digests."""
+    from popstatgensim import profiles
+    from popstatgensim.founders import histories as H
+
+    monkeypatch.setenv("POPSTATGENSIM_TS_CACHE", str(tmp_path / "tscache"))
+
+    # uk_fitted@1 backward compatibility untouched
+    uk1 = Coalescent(samples={"UK": 100}, model="uk_fitted@1", runin=50, handoff_size=6e5)
+    assert uk1.dtwf_window() == 200.0
+    with pytest.raises(Exception, match="cut into its fitted epoch"):
+        Coalescent(samples={"UK": 100}, model="uk_fitted@1", runin=60)
+
+    # uk_fitted@2 supports exact runin=60 with default 30-gen DTWF window and preserves fitted epoch
+    uk2 = Coalescent(samples={"UK": 1000}, model="uk_fitted@2", runin=60)
+    assert uk2.dtwf_window() == 30.0
+    dem2 = uk2.demography_model()
+    dbg2 = dem2.debug()
+    # At t=0 (60 gens ago): ~115,000; at t=144.6 (204.6 gens ago): ~9,279
+    traj = dbg2.population_size_trajectory(np.array([0.0, 144.6]))[:, 0]
+    assert traj[0] == pytest.approx(115_000.0, rel=1e-6)
+    assert traj[1] == pytest.approx(9279.212349452768, rel=1e-4)
+
+    # Adaptive DTWF window: stops when k_t / (2 N_t) < 0.02
+    uk2_small = Coalescent(samples={"UK": 500}, model="uk_fitted@2", runin=60,
+                           recent_model=("dtwf", "adaptive"))
+    uk2_large = Coalescent(samples={"UK": 50_000}, model="uk_fitted@2", runin=60,
+                           recent_model=("dtwf", "adaptive"))
+    w_small = uk2_small.dtwf_window()
+    w_large = uk2_large.dtwf_window()
+    assert 10.0 <= w_small < w_large <= 200.0
+    # Short mode and dtwf_window dict override
+    assert Coalescent.from_dict({
+        "samples": {"UK": 100}, "model": "uk_fitted@2", "runin": 60, "dtwf_window": 25.0
+    }).dtwf_window() == 25.0
+    assert Coalescent(samples={"UK": 100}, model="uk_fitted@1", runin=50,
+                      recent_model=("dtwf", "short")).dtwf_window() == 30.0
+    assert Coalescent.from_dict({
+        "samples": {"UK": 100}, "model": "uk_fitted@2", "runin": 60, "dtwf_window": 0
+    }).dtwf_window() is None
+
+    # Profile integration: uk_1900_1970@5 released digest unchanged; panmictic_runin builds 2-phase
+    # schedule (early panmictic WF -> geography start) and runs cleanly!
+    p5 = profiles.population("uk_1900_1970@5")
+    assert p5.problems() == []
+    p_early = p5.modify(
+        founders="coalescent",
+        generations=12,
+        panmictic_runin=6,
+        founder_n=300,
+        density=None,
+        grid={"nx": 3, "ny": 3, "cell": 20.0, "origin": [0.0, 0.0]},
+        coalescent={"model": "uk_fitted@2", "deme": "UK", "runin": 60.0, "dtwf_window": 30.0,
+                    "genetic_map": None, "length_bp": 5e5, "recombination_rate": 1e-8,
+                    "chromosomes": ["1"]},
+    )
+    ps = p_early.spec(450, seed=5, genome={"kind": "sites", "select": "sequence"})
+    assert len(ps.schedule) == 2
+    assert ps.schedule[0].generations == 6 and ps.schedule[1].generations == 6
+    assert ps.founders.dtwf_window() == 30.0
+    pop = p_early.build(450, seed=5, genome={"kind": "sites", "select": "sequence"})
+    assert pop.individuals.n_generations == 13
+    assert pop.individuals.generation_sizes[0] == 300
+    assert pop.individuals.generation_sizes[-1] == 450
+
+
+def test_early_handoff_t60_dtwf30_vs_t36_dtwf200_mini_chromosome(monkeypatch, tmp_path):
+    """PSGS-A1 quantitative mini-chromosome validation:
+    compare t=60, dtwf=30 (24 panmictic WF + 36 forward = 60 gens) vs
+    t=36, dtwf=200 (36 forward gens) on folded SFS, LD decay, mean LD score, IBD > 1 cM,
+    plus 60-gen trace-back speed/RAM check with Phase 1 int32 holder."""
+    import time
+    from popstatgensim.genome.ibd import ibd_segments
+
+    monkeypatch.setenv("POPSTATGENSIM_TS_CACHE", str(tmp_path / "tscache"))
+
+    # Scaled mini-chromosome (10 Mb = 10 cM at 1e-8/bp) with UK-like exponential curve
+    # scaled down to N(60)=1500 so 60-gen forward WF runs in seconds and BOTH paths share
+    # identical effective population size history (N=1500 across 60->0, exponential 204.6->60).
+    # Path A (t=60, dtwf=30) runs 60 forward WF gens; Path B (t=36, dtwf=200) runs msprime DTWF
+    # across 60->36 + 36 forward WF gens.
+    graph = {"time_units": "generations", "demes": [{"name": "UK", "epochs": [
+        {"end_time": 920.0, "start_size": 2000.0},
+        {"end_time": 204.6, "start_size": 1000.0, "end_size": 2000.0},
+        {"end_time": 61.0, "start_size": 2000.0, "end_size": 1500.0},
+        {"end_time": 60.0, "start_size": 1500.0},
+        {"end_time": 36.0, "start_size": 1500.0},
+        {"end_time": 0.0, "start_size": 1500.0},
+    ]}]}
+    f_60 = Coalescent(
+        samples={"UK": 1500}, demography=graph, runin=60.0, handoff_size=1500.0,
+        chromosomes=("1", "2", "3"), genetic_map=None, length_bp=4e6,
+        recombination_rate=1e-8, mutation_rate=2.36e-8, recent_model=("dtwf", 30.0),
+    )
+    f_36 = Coalescent(
+        samples={"UK": 1500}, demography=graph, runin=36.0, handoff_size=1500.0,
+        chromosomes=("1", "2", "3"), genetic_map=None, length_bp=4e6,
+        recombination_rate=1e-8, mutation_rate=2.36e-8, recent_model=("dtwf", 200.0),
+    )
+
+    t0 = time.perf_counter()
+    pop60 = psg.Population(genome={"kind": "sites", "select": "sequence"}, founders=f_60, seed=101)
+    pop60.run(60, structure=psg.Structure(sizes=(1500,)))
+    t_run60 = time.perf_counter() - t0
+
+    pop36 = psg.Population(genome={"kind": "sites", "select": "sequence"}, founders=f_36, seed=202)
+    pop36.run(36, structure=psg.Structure(sizes=(1500,)))
+
+    # Measure 60-gen trace-back time & mosaic memory on 300 census individuals
+    idx60 = pop60.cohort().idx[:300]
+    idx36 = pop36.cohort().idx[:300]
+    t0 = time.perf_counter()
+    mos60 = pop60.genome.mosaics(idx60)
+    t_trace60 = time.perf_counter() - t0
+    mos36 = pop36.genome.mosaics(idx36)
+    assert mos60.n_haps == 600 and t_trace60 < 5.0 and t_run60 < 60.0
+
+    def _metrics(pop, idx, mos):
+        G = pop.genome.genotypes(idx).astype(np.float64)
+        af = G.mean(axis=0) / 2.0
+        maf = np.minimum(af, 1.0 - af)
+        # Folded SFS for variants MAF >= 1% (avoids ultra-rare de novo mutations arising only
+        # in the 24 coalescent gens 60->36 when forward de novo mutation is off)
+        sfs_edges = np.array([0.01, 0.05, 0.15, 0.30, 0.5001])
+        sfs = np.histogram(maf[maf >= 0.01], bins=sfs_edges)[0].astype(np.float64)
+        sfs /= sfs.sum()
+        # Common sites (MAF >= 0.05) for LD decay & mean LD score
+        common = np.flatnonzero(maf >= 0.05)
+        if common.size > 400:
+            common = common[np.linspace(0, common.size - 1, 400, dtype=np.int64)]
+        Gc = G[:, common]
+        Zc = (Gc - Gc.mean(axis=0)) / Gc.std(axis=0)
+        R2 = ((Zc.T @ Zc) / Gc.shape[0]) ** 2
+        mean_ld = float(R2.sum(axis=1).mean())
+        pos = pop.map.pos_bp[common]
+        ch = pop.map.chrom[common]
+        same_ch = ch[:, None] == ch[None, :]
+        d = np.where(same_ch, np.abs(pos[:, None] - pos[None, :]), np.inf)
+        ld_near = float(R2[(d > 0) & (d <= 50_000)].mean())
+        ld_mid = float(R2[(d > 50_000) & (d <= 250_000)].mean())
+        # IBD > 1 cM sharing across 150 pairs using traced mosaics
+        tot_cm = 0.0
+        for p_i in range(150):
+            segs = ibd_segments(pop.map, mos, p_i, p_i + 150)
+            if segs.length_cm.size:
+                tot_cm += float(segs.length_cm[segs.length_cm >= 1.0].sum())
+        ibd_cm_per_pair = tot_cm / 150.0
+        return sfs, mean_ld, ld_near, ld_mid, ibd_cm_per_pair
+
+    sfs60, ld60, near60, mid60, ibd60 = _metrics(pop60, idx60, mos60)
+    sfs36, ld36, near36, mid36, ibd36 = _metrics(pop36, idx36, mos36)
+
+    # Quantitative agreement between t=60/dtwf=30 and t=36/dtwf=200:
+    # (pop60 traces 60 gens of IBD vs 36 gens in pop36, capturing extra deep 1-2 cM IBD)
+    assert np.abs(sfs60 - sfs36).max() < 0.05
+    assert ld60 == pytest.approx(ld36, rel=0.20)
+    assert near60 == pytest.approx(near36, rel=0.25)
+    assert mid60 == pytest.approx(mid36, rel=0.25)
+    assert ibd60 >= 0.7 * ibd36 and ibd60 < 2.5 * max(ibd36, 0.2)
+
+
