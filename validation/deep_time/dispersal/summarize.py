@@ -11,7 +11,7 @@ The calibration's own exact rates converted this way are checked against its hap
 Uncertainty here is Poisson on the segment counts (within and between treated as independent);
 pair-level clustering is not in it, so seed replicates (F3) give the real noise.
 
-Run: ``python summarize.py --f2 DIR --calib DIR [--out FILE]``.
+Run: ``python summarize.py --f2 DIR [DIR ...] --calib DIR [--out FILE]``.
 """
 from __future__ import annotations
 
@@ -75,7 +75,9 @@ def converted(c: dict, span: float, B: dict) -> dict:
 
 def main():
     ap = argparse.ArgumentParser()
-    ap.add_argument("--f2", default="/n/scratch/users/n/nur479/dispersal_refit/f2")
+    ap.add_argument("--f2", nargs="+", default=["/n/scratch/users/n/nur479/dispersal_refit/f2",
+                                             "/n/scratch/users/n/nur479/dispersal_refit/f3"],
+                    help="directories of fast-path points (F2, F3)")
     ap.add_argument("--calib", default="/n/scratch/users/n/nur479/dispersal_refit/calib")
     ap.add_argument("--targets", default=os.path.join(HERE, "real_targets.json"))
     ap.add_argument("--out", default=None)
@@ -101,7 +103,7 @@ def main():
                 meas.setdefault(grp, {})[band] = {"hapibd": w / b if b else None,
                                                   "predicted": chk[grp][band]["hapibd_equiv"]}
         res["calibration_check"][R] = meas
-    for p in sorted(glob.glob(os.path.join(a.f2, "p_*.json"))):
+    for p in sorted(q for d in a.f2 for q in glob.glob(os.path.join(d, "p_*.json"))):
         r = json.load(open(p))
         if "exact" not in r or int(r["args"]["runin"]) not in cals:
             continue
@@ -128,9 +130,11 @@ def main():
     rb = real["bands"]
     print("real: center " + ", ".join(f"{b} {rb['ukcenter'][b]['ratio']:.3f}" for b in BANDS[1:])
           + "; square " + ", ".join(f"{b} {rb['ukbirth'][b]['ratio']:.3f}" for b in BANDS[1:]))
-    for pt in sorted(res["points"], key=lambda x: (x["runin"], -x["long_e"])):
+    for pt in sorted(res["points"], key=lambda x: (x["runin"], -x["long_e"], x["t_switch"],
+                                                     x["scale_e"], x["seed"])):
         c, s = pt["converted"]["center"], pt["converted"]["square"]
-        print(f"R={pt['runin']} long_e={pt['long_e']:<6g} center " +
+        print(f"R={pt['runin']} long_e={pt['long_e']:<6g} t={pt['t_switch']} s={pt['scale_e']:g} "
+              f"seed={pt['seed']} center " +
               " ".join(f"{b}:{c[b]['hapibd_equiv']:.3f}±{c[b]['se']:.3f}" for b in BANDS) +
               " | square " + " ".join(f"{b}:{s[b]['hapibd_equiv']:.3f}" for b in BANDS))
 
