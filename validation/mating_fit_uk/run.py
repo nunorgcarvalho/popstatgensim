@@ -2823,12 +2823,247 @@ def stage_famcensus_report(C, a):
     print(txt)
 
 
+# -- confirmation and seed spreads of a delivered fit (held items 1 and 2, released 2026-12-16) --
+
+def confirm_label(C, a) -> tuple[str, str, str | None]:
+    """``(label, fit, arm)`` of the confirm stage: ``--fit`` (a fitted profile name or a path;
+    ``rounds`` for the rounds model; default ``confirm.fit``) with ``--arm`` (default
+    ``confirm.arm``, else ``A``)."""
+    K = C.get("confirm", {})
+    fit = getattr(a, "fit", None) or K.get("fit") or C["name"]
+    if fit == "rounds":
+        return "rounds", fit, None
+    arm = getattr(a, "arm", None) or K.get("arm") or "A"
+    return f"{os.path.splitext(os.path.basename(fit))[0]}_{arm}", fit, arm
+
+
+def confirm_file(C, label: str, scale: float, seed: int) -> str:
+    d = out_path(C, "confirm")
+    os.makedirs(d, exist_ok=True)
+    return os.path.join(d, f"{label}_scale{float(scale):g}_seed{int(seed)}.json")
+
+
+def stage_confirm(C, a):
+    """One UK population per seed with a delivered fit (``--fit``, ``--arm``; ``--fit rounds``
+    for the rounds model) at ``confirm.scale`` (1.0: the full 20,000-cohort size), read whole:
+    cost by step (seconds per generation and stage, peak memory after the run and after each
+    reading), the population-level outcomes (`pop_reading`: generation birth years, family
+    sizes, childlessness, birth intervals, relatives' birth-year gaps, multi-mate share; the
+    Family Census rows, `famcensus.read_population`) and the cohort readings of
+    ``uk.ascertainment`` (``confirm.draws`` cohorts; provisional while the recruitment model is
+    on hold, never used for tuning). One JSON per seed in ``out/confirm`` (aggregates only), so
+    seeds run as separate jobs; a finished seed is skipped."""
+    import famcensus as FC
+    from popstatgensim.profiles.mating_fit.fitted import fitted_model
+
+    K = C["confirm"]
+    label, fit, arm = confirm_label(C, a)
+    scale = float(K["scale"])
+    model = None if fit == "rounds" else fitted_model(fit, arm=arm)
+    windows = [tuple(w) for w in C.get("famcensus", {}).get("windows", FC.WINDOWS)]
+    for s in K["seeds"]:
+        path = confirm_file(C, label, scale, s)
+        if os.path.exists(path):
+            say(f"confirm {label} scale {scale:g} seed {s}: done already")
+            continue
+        say(f"confirm {label} scale {scale:g} seed {s}")
+        t0 = time.time()
+        pop = run_uk(C, model, scale, s)
+        t1 = time.time()
+        cost = {"run_s": t1 - t0, "peak_gb_run": peak_gb(), "generations": int(pop.generation),
+                "sizes": [int(x) for x in pop.individuals.generation_sizes],
+                "timing_by_generation": [{k: float(v) for k, v in (e.get("timing") or {}).items()
+                                          if isinstance(v, (int, float))} for e in pop.log]}
+        say(f"  run {cost['run_s']:.0f} s, peak {cost['peak_gb_run']:.2f} GB")
+        rows = cohort_reading(C, pop, s, int(K.get("draws", 4)), scale)
+        t2 = time.time()
+        cost.update({"cohort_s": t2 - t1, "peak_gb_cohort": peak_gb()})
+        say(f"  cohorts {cost['cohort_s']:.0f} s, peak {cost['peak_gb_cohort']:.2f} GB")
+        pr = pop_reading(C, pop, kin=bool(K.get("kin", True)), gaps=bool(K.get("gaps", True)))
+        t3 = time.time()
+        cost.update({"population_s": t3 - t2, "peak_gb_population": peak_gb()})
+        say(f"  population {cost['population_s']:.0f} s, peak {cost['peak_gb_population']:.2f} GB")
+        fc = FC.read_population(pop, windows)
+        t4 = time.time()
+        cost.update({"famcensus_s": t4 - t3, "peak_gb": peak_gb(), "total_s": t4 - t0})
+        say(f"  famcensus {cost['famcensus_s']:.0f} s, peak {cost['peak_gb']:.2f} GB")
+        _atomic_json(path, {"label": label, "fit": fit, "arm": arm, "scale": scale, "seed": int(s),
+                            "cost": cost, "cohorts": rows, "cohort": mean_rows(rows),
+                            "population": pr, "famcensus": fc})
+        del pop
+
+
+#: Population-level quantities of the confirm report: (row label, path into a seed's file).
+CONFIRM_POP_ROWS = (
+    [(f"mean birth year, gen {g}", ("population", "birth_year", g, 0)) for g in range(1, 9)]
+    + [(f"birth-year SD, gen {g}", ("population", "birth_year", g, 1)) for g in (5, 6, 7, 8)]
+    + [(f"women of gen {g}: {lab}", ("population", "family", str(g), k))
+       for g in (4, 5, 6, 7)
+       for lab, k in (("childless", "childless"), ("mean offspring", "mean"), ("variance", "var"),
+                      ("1 offspring", "share_1"), ("2", "share_2"), ("3", "share_3"), ("4", "share_4"),
+                      ("5+", "share_5p"), ("mother's age at a birth", "age_birth_mean"),
+                      ("age at first birth", "age_first"), ("age at last birth", "age_last"),
+                      ("B12 median (years, capped 10)", "B12_median_cap10"),
+                      ("B23 median (years, capped 10)", "B23_median_cap10"),
+                      ("full-sibship span (2+)", "fs_span_mean"))]
+    + [(f"women of gen {g}: childless, born in ONS years", ("population", "family", str(g), "childless_ons"))
+       for g in (6, 7)]
+    + [(f"multi-mate mothers, gen {g}", ("population", "multi_mate_mothers", "share", str(g))) for g in (5, 6, 7)]
+    + [(f"birth intervals 1951-1966: {b} median (years)", ("population", "intervals", b, "median"))
+       for b in ("B12", "B23")]
+    + [(f"gen {g}: {cls} birth-year gap, {st}", ("population", "gaps", str(g), cls, st))
+       for g in (7, 6)
+       for cls, sts in (("full_siblings", ("mean_abs", "sd")), ("half_siblings", ("mean_abs", "sd")),
+                        ("avuncular", ("mean", "sd")), ("first_cousins", ("mean_abs", "sd")),
+                        ("mother_offspring", ("mean", "sd")), ("father_offspring", ("mean", "sd")))
+       for st in sts]
+    + [(f"born 1937-1970: {k} per person", ("population", "window", k))
+       for k in ("FS", "HS", "AV", "deg2", "1C")]
+    + [(f"born 1937-1970: degree-2 gap share {b}", ("population", "window", f"deg2_gap_{b}"))
+       for b in ("0_9", "10_19", "20p")])
+
+
+def _dig(x, path):
+    for k in path:
+        if isinstance(x, dict):
+            x = x.get(k)
+        elif isinstance(x, list) and isinstance(k, int) and -len(x) <= k < len(x):
+            x = x[k]
+        else:
+            return None
+        if x is None:
+            return None
+    return float(x) if isinstance(x, (int, float)) and not isinstance(x, bool) else None
+
+
+def _mean_sd(vals):
+    v = [x for x in vals if x is not None and not (isinstance(x, float) and math.isnan(x))]
+    if not v:
+        return None, None, 0
+    return float(np.mean(v)), (float(np.std(v, ddof=1)) if len(v) > 1 else None), len(v)
+
+
+def confirm_summary(C) -> dict:
+    """Mean and SD over seeds of every reading of ``out/confirm``, by (label, scale)."""
+    import glob
+
+    groups: dict = {}
+    for p in sorted(glob.glob(os.path.join(out_path(C, "confirm"), "*.json"))):
+        r = json.load(open(p))
+        groups.setdefault((r["label"], float(r["scale"])), []).append(r)
+    out = {}
+    for (label, scale), rs in sorted(groups.items()):
+        rs = sorted(rs, key=lambda r: r["seed"])
+        key = f"{label}@{scale:g}"
+        cost = {}
+        for k in ("run_s", "cohort_s", "population_s", "famcensus_s", "total_s", "peak_gb_run",
+                  "peak_gb_cohort", "peak_gb_population", "peak_gb"):
+            m, sd, _ = _mean_sd([r["cost"].get(k) for r in rs])
+            cost[k] = {"mean": m, "sd": sd}
+        G = rs[0]["cost"]["generations"]
+        m, sd, _ = _mean_sd([r["cost"]["run_s"] / max(1, r["cost"]["generations"]) for r in rs])
+        cost["s_per_generation"] = {"mean": m, "sd": sd}
+        cost["sizes"] = rs[0]["cost"]["sizes"]
+        stages = sorted({k for r in rs for e in r["cost"]["timing_by_generation"][1:] for k in e})
+        cost["stage_s_by_generation"] = {
+            st: [_mean_sd([(r["cost"]["timing_by_generation"][g] if g < len(r["cost"]["timing_by_generation"])
+                            else {}).get(st) for r in rs])[0]
+                 for g in range(1, G + 1)] for st in stages}
+        pop = {lab: dict(zip(("mean", "sd", "n"), _mean_sd([_dig(r, path) for r in rs])))
+               for lab, path in CONFIRM_POP_ROWS}
+        seed_means = [r["cohort"] for r in rs]
+        coh = {q: dict(zip(("mean", "sd", "n"), _mean_sd([m.get(q) for m in seed_means])))
+               for q in COHORT_KEYS + ("yield",) if any(q in m for m in seed_means)}
+        dec = np.mean([row["birth_year_deciles"] for r in rs for row in r["cohorts"]], axis=0).tolist()
+        out[key] = {"label": label, "scale": scale, "seeds": [r["seed"] for r in rs], "cost": cost,
+                    "population": pop, "cohort": coh, "cohort_birth_year_deciles": dec}
+    return out
+
+
+def _confirm_digits(lab: str) -> int:
+    """Decimals of a population row: 3 for shares, 2 otherwise."""
+    tail = lab.split(": ")[-1]
+    if any(w in lab for w in ("share", "childless", "multi-mate")) or tail in ("1 offspring", "2", "3", "4", "5+"):
+        return 3
+    return 2
+
+
+def stage_confirm_report(C, a):
+    """Tables of the confirm stage (``out/confirm``): cost, population-level outcomes with the
+    SD over seeds, the Family Census rows by generation, and the cohort readings (labeled
+    provisional). Writes ``confirm_summary.json`` and ``confirm_report.md``."""
+    import glob
+
+    import famcensus as FC
+
+    S = confirm_summary(C)
+    write(C, "confirm_summary.json", S)
+    keys = list(S)
+    hdr = "| | " + " | ".join(f"{k} ({len(S[k]['seeds'])} seeds)" for k in keys) + " |"
+    sep = "|---" * (len(keys) + 1) + "|"
+
+    def cell(d, nd):
+        if d is None or d.get("mean") is None:
+            return ""
+        return f"{d['mean']:.{nd}f}" + (f" ({d['sd']:.{nd}f})" if d.get("sd") is not None else "")
+
+    L = ["# Delivered UK yearly fit beside the rounds model: confirmation, cost and seed spreads", "",
+         "Each column is a model at a scale (1 = the full 20,000-cohort size, 735,294 in the latest "
+         "generation); entries are means over seeds with the SD over seeds in brackets. Aggregates only.", "",
+         "## Cost (one core; seconds, GB)", "", hdr, sep]
+    for k, lab, nd in (("run_s", "run (s)", 0), ("s_per_generation", "run per generation (s)", 1),
+                       ("cohort_s", "cohort draws (s)", 0), ("population_s", "population readings (s)", 0),
+                       ("famcensus_s", "Family Census readings (s)", 0), ("total_s", "total (s)", 0),
+                       ("peak_gb_run", "peak after the run (GB)", 2),
+                       ("peak_gb_cohort", "peak after the cohorts (GB)", 2),
+                       ("peak_gb_population", "peak after population readings (GB)", 2),
+                       ("peak_gb", "peak (GB)", 2)):
+        L.append(f"| {lab} | " + " | ".join(cell(S[x]["cost"][k], nd) for x in keys) + " |")
+    L += ["", "Mean seconds by stage and generation (generations 1 to the latest):", ""]
+    for x in keys:
+        st = S[x]["cost"]["stage_s_by_generation"]
+        L.append(f"- {x}: sizes {S[x]['cost']['sizes']}; " + "; ".join(
+            f"{k} " + ", ".join("" if v is None else f"{v:.1f}" for v in vs) for k, vs in st.items()
+            if any(v is not None and v >= 0.05 for v in vs)))
+    L += ["", "## Population level (no cohort draw)", "", hdr, sep]
+    for lab, _ in CONFIRM_POP_ROWS:
+        cells = [cell(S[x]["population"].get(lab), _confirm_digits(lab)) for x in keys]
+        if any(cells):
+            L.append(f"| {lab} | " + " | ".join(cells) + " |")
+    L += ["", "## Family Census rows by generation (`famcensus.generation_table`; seed means)", ""]
+    fits = {}
+    for x in keys:
+        lab, sc = S[x]["label"], S[x]["scale"]
+        rs = [json.load(open(p))["famcensus"] for p in
+              sorted(glob.glob(os.path.join(out_path(C, "confirm"), f"{lab}_scale{sc:g}_seed*.json")))]
+        fits[x] = FC.mean_readings([{k: v for k, v in r.items() if k != "has_history"} for r in rs])[0]
+    L += FC.generation_table(fits)
+    L += ["", "## Cohort level: provisional, current ukb_like recruitment, not used for tuning", "",
+          f"`{C['uk']['ascertainment']}` as released, {C['confirm'].get('draws', 4)} cohorts per population; "
+          "rates per 10,000 pairs on pedigree classes; SD over seed means. Recorded only: nothing here is "
+          "tuned or refitted against UK Biobank (hold of 2026-12-16).", "", hdr, sep]
+    for q in ("n", "yield", "PO", "FS", "deg2", "deg3", "related", "MZ", "deg2_HS", "deg2_AV", "deg3_1C",
+              "deg2_gap_0_9", "deg2_gap_10_19", "deg2_gap_20p", "deg2_gap_mean", "fs_gap_mean",
+              "fs_gap_0_2", "fs_gap_3_5", "fs_gap_6_10", "fs_gap_11p"):
+        nd = 4 if q == "yield" else (3 if ("gap_" in q and "mean" not in q) else 1)
+        cells = [cell(S[x]["cohort"].get(q), nd) for x in keys]
+        if any(cells):
+            L.append(f"| {q} | " + " | ".join(cells) + " |")
+    L.append("| birth-year q10 / q50 / q90 | " + " | ".join(
+        "{:.1f} / {:.1f} / {:.1f}".format(*(S[x]["cohort_birth_year_deciles"][i] for i in (1, 5, 9)))
+        for x in keys) + " |")
+    txt = "\n".join(L) + "\n"
+    with open(out_path(C, "confirm_report.md"), "w") as f:
+        f.write(txt)
+    print(txt)
+
+
 STAGES = {"report": stage_report, "baseline": stage_baseline, "anchor": stage_anchor, "ways": stage_ways,
           "multimate": stage_multimate, "cohort": stage_cohort, "cohort_both": stage_cohort_both, "compare": stage_compare, "export": stage_export, "costs": stage_costs, "_cost": stage_cost_one,
           "sensitivity": stage_sensitivity, "report2": stage_report2,
           "fit2": stage_fit2, "verify2": stage_verify2, "recruit": stage_recruit,
           "export2": stage_export2, "fit3": stage_fit3, "verify3": stage_verify3, "spacing": stage_spacing,
-          "spacing_fit": stage_spacing_fit, "rounds_fs": stage_rounds_fs, "childless": stage_childless, "spacing_baseline": stage_spacing_baseline, "famcensus": stage_famcensus, "famcensus_report": stage_famcensus_report, "capped": lambda C, a: stage_capped(C, a)}
+          "spacing_fit": stage_spacing_fit, "rounds_fs": stage_rounds_fs, "childless": stage_childless, "spacing_baseline": stage_spacing_baseline, "famcensus": stage_famcensus, "famcensus_report": stage_famcensus_report, "confirm": stage_confirm, "confirm_report": stage_confirm_report, "capped": lambda C, a: stage_capped(C, a)}
 
 
 def main():

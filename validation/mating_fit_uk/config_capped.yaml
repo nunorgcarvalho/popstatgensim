@@ -369,3 +369,17 @@ famcensus:
   arm: A
   scale: 0.0272                  # about 20,000 in the latest generation
   seeds: [1, 2, 3]
+
+# Confirmation of the delivered fit (arm A) with the rounds model beside it, and seed spreads
+# (held items 1 and 2 of the mating-model row, released by the user 2026-12-16): stage `confirm`
+# (one population per seed, --fit <profile | rounds>, --arm; one JSON per seed in out/confirm) and
+# `confirm_report`. Item 1 runs it at scale 1.0 (the full 20,000-cohort size), item 2 at 0.1 with
+# many seeds; set with --set confirm.scale=... --set 'confirm.seeds=[...]'. Fresh seeds (701+).
+# Population-level readings stand; the cohort readings are provisional (current ukb_like
+# recruitment, not used for tuning; hold of 2026-12-16).
+confirm:
+  fit: uk_yearly_capped_provisional
+  arm: A
+  scale: 0.1
+  seeds: [701, 702, 703, 704, 705, 706, 707, 708, 709, 710, 711, 712, 713, 714, 715, 716]
+  draws: 4

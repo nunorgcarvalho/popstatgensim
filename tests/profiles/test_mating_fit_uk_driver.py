@@ -119,3 +119,30 @@ def test_famcensus_reading_of_a_population(run):
                      pop.cohort(generations=[0, 1, 2, 3]))
     assert w["mean"] == pytest.approx(dict(zip(kids.index["labels"], kids.value))["mean"])
     assert w["women"] >= r["windows"][f"{lo}-{hi}"]["once_intact"]["women"]
+
+
+def test_confirm_summary_means_and_seed_spread(run, tmp_path):
+    """confirm_summary groups per-seed files by model and scale: mean and SD over seeds of the
+    cost, population and cohort readings; missing readings stay None."""
+    import json
+
+    C = {"out": str(tmp_path), "uk": {"ascertainment": "ascertainment:ukb_like@5"}, "confirm": {"draws": 1}}
+    for seed, x in ((1, 1.0), (2, 3.0)):
+        rec = {"label": "m", "scale": 0.1, "seed": seed,
+               "cost": {"run_s": 8 * x, "generations": 2, "sizes": [10, 10, 10], "peak_gb": x,
+                        "timing_by_generation": [{}, {"mating": x}, {"mating": 2 * x}]},
+               "cohort": {"PO": 100 * x}, "cohorts": [{"birth_year_deciles": [1950.0] * 11}],
+               "population": {"birth_year": [[1900.0, 5.0], [1930.0, 6.0], [1960.0 + x, 6.0]],
+                              "family": {"4": {"childless": 0.1 * x}}},
+               "famcensus": {"generations": {}}}
+        with open(run.confirm_file(C, "m", 0.1, seed), "w") as f:
+            json.dump(rec, f)
+    S = run.confirm_summary(C)["m@0.1"]
+    assert S["seeds"] == [1, 2]
+    assert S["cost"]["run_s"]["mean"] == pytest.approx(16.0)
+    assert S["cost"]["s_per_generation"]["sd"] == pytest.approx(np.std([4.0, 12.0], ddof=1))
+    assert S["cost"]["stage_s_by_generation"]["mating"] == pytest.approx([2.0, 4.0])
+    assert S["cohort"]["PO"]["mean"] == pytest.approx(200.0)
+    assert S["population"]["women of gen 4: childless"]["mean"] == pytest.approx(0.2)
+    assert S["population"]["mean birth year, gen 2"]["mean"] == pytest.approx(1962.0)
+    assert S["population"]["women of gen 5: childless"]["mean"] is None
