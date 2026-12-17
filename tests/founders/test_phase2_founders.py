@@ -220,7 +220,7 @@ def test_mutation_scale_array_validation_vs_full_rate(monkeypatch, tmp_path):
 
 
 def test_uk_fitted_v2_and_adaptive_dtwf_window_and_profile_panmictic_runin(monkeypatch, tmp_path):
-    """PSGS-A1 unit tests: uk_fitted@2 allows exact t=60 hand-off with preserved exponential epoch,
+    """PSGS-A1 unit tests: uk_handoff60@1 allows exact t=60 hand-off with preserved exponential epoch,
     shorter/adaptive dtwf_window modes work, and UK1900To1970 supports panmictic_runin + founder_n
     without changing any released profile digests."""
     from popstatgensim import profiles
@@ -234,8 +234,8 @@ def test_uk_fitted_v2_and_adaptive_dtwf_window_and_profile_panmictic_runin(monke
     with pytest.raises(Exception, match="cut into its fitted epoch"):
         Coalescent(samples={"UK": 100}, model="uk_fitted@1", runin=60)
 
-    # uk_fitted@2 supports exact runin=60 with default 30-gen DTWF window and preserves fitted epoch
-    uk2 = Coalescent(samples={"UK": 1000}, model="uk_fitted@2", runin=60)
+    # uk_handoff60@1 supports exact runin=60 with default 30-gen DTWF window and preserves fitted epoch
+    uk2 = Coalescent(samples={"UK": 1000}, model="uk_handoff60@1", runin=60)
     assert uk2.dtwf_window() == 30.0
     dem2 = uk2.demography_model()
     dbg2 = dem2.debug()
@@ -245,21 +245,21 @@ def test_uk_fitted_v2_and_adaptive_dtwf_window_and_profile_panmictic_runin(monke
     assert traj[1] == pytest.approx(9279.212349452768, rel=1e-4)
 
     # Adaptive DTWF window: stops when k_t / (2 N_t) < 0.02
-    uk2_small = Coalescent(samples={"UK": 500}, model="uk_fitted@2", runin=60,
+    uk2_small = Coalescent(samples={"UK": 500}, model="uk_handoff60@1", runin=60,
                            recent_model=("dtwf", "adaptive"))
-    uk2_large = Coalescent(samples={"UK": 50_000}, model="uk_fitted@2", runin=60,
+    uk2_large = Coalescent(samples={"UK": 50_000}, model="uk_handoff60@1", runin=60,
                            recent_model=("dtwf", "adaptive"))
     w_small = uk2_small.dtwf_window()
     w_large = uk2_large.dtwf_window()
     assert 10.0 <= w_small < w_large <= 200.0
     # Short mode and dtwf_window dict override
     assert Coalescent.from_dict({
-        "samples": {"UK": 100}, "model": "uk_fitted@2", "runin": 60, "dtwf_window": 25.0
+        "samples": {"UK": 100}, "model": "uk_handoff60@1", "runin": 60, "dtwf_window": 25.0
     }).dtwf_window() == 25.0
     assert Coalescent(samples={"UK": 100}, model="uk_fitted@1", runin=50,
                       recent_model=("dtwf", "short")).dtwf_window() == 30.0
     assert Coalescent.from_dict({
-        "samples": {"UK": 100}, "model": "uk_fitted@2", "runin": 60, "dtwf_window": 0
+        "samples": {"UK": 100}, "model": "uk_handoff60@1", "runin": 60, "dtwf_window": 0
     }).dtwf_window() is None
 
     # Profile integration: uk_1900_1970@5 released digest unchanged; panmictic_runin builds 2-phase
@@ -273,7 +273,7 @@ def test_uk_fitted_v2_and_adaptive_dtwf_window_and_profile_panmictic_runin(monke
         founder_n=300,
         density=None,
         grid={"nx": 3, "ny": 3, "cell": 20.0, "origin": [0.0, 0.0]},
-        coalescent={"model": "uk_fitted@2", "deme": "UK", "runin": 60.0, "dtwf_window": 30.0,
+        coalescent={"model": "uk_handoff60@1", "deme": "UK", "runin": 60.0, "dtwf_window": 30.0,
                     "genetic_map": None, "length_bp": 5e5, "recombination_rate": 1e-8,
                     "chromosomes": ["1"]},
     )

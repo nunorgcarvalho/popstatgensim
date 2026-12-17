@@ -120,8 +120,8 @@ HISTORIES: dict[str, History] = {
                     "valid for cohorts near 20,000 with a 50-generation run-in, pending a size "
                     "trajectory for the short time scale (D-0152)",
         source="validation/deep_time/stage1b_fit.md (section 6); D-0152"),
-    "uk_fitted@2": History(
-        name="uk_fitted@2", deme="UK", graph=uk_graph_v2(115_000.0, 600_000.0, 60.0),
+    "uk_handoff60@1": History(
+        name="uk_handoff60@1", deme="UK", graph=uk_graph_v2(115_000.0, 600_000.0, 60.0),
         mutation_rate=2.36e-8, status="provisional", fitted_runin=60.0, max_runin=60.0,
         description="Tennessen et al.'s European line with earlier coalescent-to-forward hand-off "
                     "at t = 60 generations before today (~115,000 founders; 54 run-in + 6 census) "
