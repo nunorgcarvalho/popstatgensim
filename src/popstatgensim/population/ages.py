@@ -314,6 +314,8 @@ class _System:
                                np.ones(ku), -np.ones(ku), np.ones(kf)])
         self.n_fac, self.n_var = kc + 2 * ku + kf, n + ku
         self.A = sp.csr_matrix((vals, (rows, cols)), shape=(self.n_fac, self.n_var))
+        self._At = self.A.T.tocsr()
+        self._solve_cache = None
         self.u_row = np.full(n_u, -1, dtype=np.int64)
         self.u_row[self.used] = np.arange(ku)
         self.mother = np.asarray(ind.mother)[self.child]
@@ -325,20 +327,33 @@ class _System:
                                np.zeros(kf)])
         sd = np.concatenate([np.full(kc, sd_spacing), np.full(2 * ku, sd_interval),
                              np.full(kf, sd_founders)])
+        sd.setflags(write=False)
         return mean, sd
+
+    def _normal_system(self, sd: np.ndarray):
+        """Cached ``(AtW, N, dinv)`` keyed on ``sd`` (reused across biological-limit redraws)."""
+        cached = self._solve_cache
+        if cached is not None:
+            c_sd, c_copy, AtW, N, dinv = cached
+            if c_sd is sd and (not sd.flags.writeable or np.array_equal(sd, c_copy)):
+                return AtW, N, dinv
+        w = 1.0 / sd ** 2
+        AtW = self._At.multiply(w).tocsr()
+        N = (AtW @ self.A).tocsr()
+        dinv = np.ascontiguousarray(1.0 / N.diagonal(), dtype=np.float64)
+        c_copy = sd.copy() if sd.flags.writeable else None
+        self._solve_cache = (sd, c_copy, AtW, N, dinv)
+        return AtW, N, dinv
 
     def solve(self, target, sd, x0=None) -> np.ndarray:
         """Weighted least squares ``argmin sum(((A x - target) / sd)^2)`` by preconditioned
         conjugate gradients on the normal equations (to 1e-10 relative residual)."""
-        from scipy.sparse.linalg import LinearOperator, cg
+        from . import _ages_kernels as _ak
 
-        w = 1.0 / sd ** 2
-        AtW = self.A.T.multiply(w).tocsr()
-        N = (AtW @ self.A).tocsr()
-        rhs = AtW @ target
-        dinv = 1.0 / N.diagonal()
-        M = LinearOperator(N.shape, matvec=lambda v: dinv * v)
-        x, info = cg(N, rhs, x0=x0, rtol=1e-10, atol=0.0, maxiter=20 * self.n_var, M=M)
+        AtW, N, dinv = self._normal_system(sd)
+        rhs = np.ascontiguousarray(AtW @ target, dtype=np.float64)
+        x = np.zeros(self.n_var, dtype=np.float64) if x0 is None else np.array(x0, dtype=np.float64, copy=True)
+        info = _ak.pcg_csr(N.indptr, N.indices, N.data, dinv, rhs, x, 1e-10, 20 * self.n_var)
         if info != 0:
             raise RuntimeError(f"birth years: the linear solve did not converge ({info})")
         return x
@@ -355,26 +370,24 @@ class _System:
         return np.flatnonzero(bad)
 
 
-def age_gap_stats(pop, year=None) -> dict:
-    """Realized age gaps of a population's pedigree.
-
-    Returns a dict: ``mother_mean``, ``mother_sd``, ``father_mean``, ``father_sd`` (birth year
-    of the child minus the parent's, over every parent-child pair), ``parent_sd`` (both sexes
-    pooled around their own means), ``sibling_sd`` (standard deviation of the difference of two
-    full siblings, from the within-union variance), ``n_parent_child`` and ``n_sibships``.
-
-    ``year`` defaults to the population's ``"birth_year"`` attribute.
-    """
-    ind = pop.individuals
-    if year is None:
-        if BIRTH_YEAR_ATTR not in ind.attrs:
-            raise MissingDataError("no birth years: call assign_birth_years(pop) first")
-        year = np.asarray(ind.attrs[BIRTH_YEAR_ATTR])
+def _age_gap_stats_tables(ind, year: np.ndarray) -> dict:
+    """Realized age gaps computed directly from an individuals table (or generation slice)."""
     year = np.asarray(year, dtype=np.float64)
     union = np.asarray(ind.union)
-    c = np.flatnonzero((union >= 0) & np.isfinite(year))
-    gm = year[c] - year[np.asarray(ind.mother)[c]]
-    gf = year[c] - year[np.asarray(ind.father)[c]]
+    mo = np.asarray(ind.mother)
+    fa = np.asarray(ind.father)
+    has_parents = (union >= 0) & (mo >= 0) & (fa >= 0) & np.isfinite(year)
+    c = np.flatnonzero(has_parents)
+    if c.size:
+        ok = np.isfinite(year[mo[c]]) & np.isfinite(year[fa[c]])
+        c = c[ok]
+    if c.size == 0:
+        return {"mother_mean": float("nan"), "mother_sd": float("nan"),
+                "father_mean": float("nan"), "father_sd": float("nan"),
+                "parent_sd": float("nan"), "sibling_sd": float("nan"),
+                "n_parent_child": 0, "n_sibships": 0}
+    gm = year[c] - year[mo[c]]
+    gf = year[c] - year[fa[c]]
     u = union[c]
     _, inv, cnt = np.unique(u, return_inverse=True, return_counts=True)
     mu = np.bincount(inv, weights=year[c]) / cnt
@@ -385,6 +398,25 @@ def age_gap_stats(pop, year=None) -> dict:
             "father_mean": float(gf.mean()), "father_sd": float(gf.std()),
             "parent_sd": float(np.sqrt(0.5 * (gm.var() + gf.var()))), "sibling_sd": sib,
             "n_parent_child": int(c.size), "n_sibships": int((cnt >= 2).sum())}
+
+
+def age_gap_stats(pop, year=None) -> dict:
+    """Realized age gaps of a population's pedigree.
+
+    Returns a dict: ``mother_mean``, ``mother_sd``, ``father_mean``, ``father_sd`` (birth year
+    of the child minus the parent's, over every parent-child pair with finite birth years),
+    ``parent_sd`` (both sexes pooled around their own means), ``sibling_sd`` (standard deviation
+    of the difference of two full siblings, from the within-union variance), ``n_parent_child``
+    and ``n_sibships``.
+
+    ``year`` defaults to the population's ``"birth_year"`` attribute.
+    """
+    ind = pop.individuals
+    if year is None:
+        if BIRTH_YEAR_ATTR not in ind.attrs:
+            raise MissingDataError("no birth years: call assign_birth_years(pop) first")
+        year = np.asarray(ind.attrs[BIRTH_YEAR_ATTR])
+    return _age_gap_stats_tables(ind, year)
 
 
 def _lineage(model: BirthYearModel, sd_interval: float, sd_spacing: float,
@@ -683,10 +715,110 @@ def _run_generation(ind, model: BirthYearModel, g: int, streams: Streams) -> dic
             "redraw_rounds": rounds, "n_redrawn": int(redrawn.sum()), "n_violations": int(bad.sum())}
 
 
+@dataclass(frozen=True)
+class _SubIndividuals:
+    """Lightweight view of a generation subset of `Individuals`, re-indexed to ``0..n-1``."""
+
+    n: int
+    generation: np.ndarray
+    sex: np.ndarray
+    mother: np.ndarray
+    father: np.ndarray
+    union: np.ndarray
+
+
+@dataclass(frozen=True)
+class _SubUnions:
+    """Lightweight view of unions whose parents and children lie inside `_SubIndividuals`."""
+
+    n: int
+    mother: np.ndarray
+    father: np.ndarray
+
+
+def _resolve_generations(n_generations: int, generations) -> list[int]:
+    """Normalize ``generations`` (int, slice, or sequence of ints) into sorted generation ids."""
+    if isinstance(generations, slice):
+        gens = list(range(n_generations))[generations]
+    elif isinstance(generations, (int, np.integer)):
+        k = int(generations)
+        if k == 0:
+            raise ValueError("generations must be non-zero")
+        count = k if k > 0 else -k
+        gens = list(range(max(0, n_generations - count), n_generations))
+    else:
+        gens = []
+        for g in generations:
+            gi = int(g)
+            if gi < 0:
+                gi += n_generations
+            if not 0 <= gi < n_generations:
+                raise IndexError(f"generation {g} out of range for {n_generations} generations")
+            gens.append(gi)
+        gens = sorted(set(gens))
+    if not gens:
+        raise ValueError("generations selected no generations")
+    return gens
+
+
+def _slice_pedigree(ind, uni, gens: list[int]):
+    """Build ``(_SubIndividuals, _SubUnions, keep_ind, keep_union)`` for generations ``gens``.
+
+    Individuals whose mother or father lies outside ``gens`` become founders (``mother=-1``,
+    ``father=-1``, ``union=-1``) of the sub-pedigree so the solver runs only on ``keep_ind``.
+    """
+    slices = [ind.generation_slice(g) for g in gens]
+    parts = [np.arange(sl.start, sl.stop, dtype=np.int64) for sl in slices]
+    keep_ind = np.concatenate(parts)
+    n_sub = int(keep_ind.size)
+
+    # Fast O(1) mapping when keep_ind is a single contiguous range [lo, hi)
+    contiguous = (len(slices) == 1
+                  or all(slices[k].stop == slices[k + 1].start for k in range(len(slices) - 1)))
+    gen_sub = np.asarray(ind.generation)[keep_ind]
+    sex_sub = np.asarray(ind.sex)[keep_ind]
+    mo_raw = np.asarray(ind.mother, dtype=np.int64)[keep_ind]
+    fa_raw = np.asarray(ind.father, dtype=np.int64)[keep_ind]
+    un_raw = np.asarray(ind.union, dtype=np.int64)[keep_ind]
+
+    if contiguous:
+        lo, hi = int(slices[0].start), int(slices[-1].stop)
+        in_sub = (un_raw >= 0) & (mo_raw >= lo) & (mo_raw < hi) & (fa_raw >= lo) & (fa_raw < hi)
+        mo_sub = np.where(in_sub, mo_raw - lo, -1).astype(np.int64)
+        fa_sub = np.where(in_sub, fa_raw - lo, -1).astype(np.int64)
+    else:
+        g2l = np.full(ind.n, -1, dtype=np.int64)
+        g2l[keep_ind] = np.arange(n_sub, dtype=np.int64)
+        mo_l = np.where(mo_raw >= 0, g2l[np.maximum(mo_raw, 0)], -1)
+        fa_l = np.where(fa_raw >= 0, g2l[np.maximum(fa_raw, 0)], -1)
+        in_sub = (un_raw >= 0) & (mo_l >= 0) & (fa_l >= 0)
+        mo_sub = np.where(in_sub, mo_l, -1).astype(np.int64)
+        fa_sub = np.where(in_sub, fa_l, -1).astype(np.int64)
+
+    keep_union = np.unique(un_raw[in_sub]) if in_sub.any() else np.zeros(0, dtype=np.int64)
+    un_sub = np.full(n_sub, -1, dtype=np.int64)
+    if keep_union.size:
+        un_sub[in_sub] = np.searchsorted(keep_union, un_raw[in_sub])
+        u_mo_raw = np.asarray(uni.mother, dtype=np.int64)[keep_union]
+        u_fa_raw = np.asarray(uni.father, dtype=np.int64)[keep_union]
+        if contiguous:
+            u_mo = u_mo_raw - lo
+            u_fa = u_fa_raw - lo
+        else:
+            u_mo = g2l[u_mo_raw]
+            u_fa = g2l[u_fa_raw]
+    else:
+        u_mo = np.zeros(0, dtype=np.int64)
+        u_fa = np.zeros(0, dtype=np.int64)
+
+    return (_SubIndividuals(n_sub, gen_sub, sex_sub, mo_sub, fa_sub, un_sub),
+            _SubUnions(int(keep_union.size), u_mo, u_fa), keep_ind, keep_union)
+
+
 def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
                        seed: int | None = None, store: bool = True,
-                       calibrate: bool = True) -> BirthYears:
-    """Draw birth years for every individual of ``pop`` from ``model`` (see the module notes).
+                       calibrate: bool = True, generations=None) -> BirthYears:
+    """Draw birth years for individuals of ``pop`` from ``model`` (see the module notes).
 
     Parameters
     ----------
@@ -699,7 +831,8 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
     store : bool
         Store the years as the individual attribute ``"birth_year"`` (`BIRTH_YEAR_ATTR`), so
         ``cohort.attr("birth_year")``, sampling designs and the exporter use them. Individuals
-        added by later generations get NaN until this is called again.
+        added by later generations (or excluded by ``generations``) get NaN until this is
+        called again.
     calibrate : bool
         In a pedigree of discrete generations with random mating, the couple factors share
         their constraints across loops, so the realized gaps are tighter than the factors' own
@@ -709,6 +842,12 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
         full-sibling spread equal the model's (`BirthYearModel.parent_gap`,
         `BirthYearModel.sibling_gap_sd`); without it the model's values are used as factor
         values directly. ``BirthYears.factors`` records the values used.
+    generations : int, slice, or sequence of int, optional
+        Restrict the solve to a subset of generations (e.g. ``generations=8`` or
+        ``generations=slice(-8, None)`` for the last 8 census-tail generations). Excluded
+        generations receive ``NaN`` in ``BirthYears.year`` (and in the stored attribute), and
+        the earliest included generation is treated as the sub-pedigree's founders. None
+        (default) solves the full pedigree.
 
     Returns
     -------
@@ -717,9 +856,22 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
     model = BirthYearModel() if model is None else (
         model if isinstance(model, BirthYearModel) else BirthYearModel.from_dict(model))
     streams = Streams(seed) if seed is not None else pop.streams
-    ind = pop.individuals
-    if ind.n == 0:
+    full_ind = pop.individuals
+    full_uni = pop.unions
+    if full_ind.n == 0:
         raise MissingDataError("the population has no individuals")
+
+    keep_ind: np.ndarray | None = None
+    keep_union: np.ndarray | None = None
+    if generations is not None:
+        gens = _resolve_generations(full_ind.n_generations, generations)
+        if gens != list(range(full_ind.n_generations)):
+            ind, uni, keep_ind, keep_union = _slice_pedigree(full_ind, full_uni, gens)
+        else:
+            ind, uni = full_ind, full_uni
+    else:
+        ind, uni = full_ind, full_uni
+
     forward = model.method == "forward"
     fixed_s = forward and model.lineage_weight is not None   # the parent spread is then not calibrated
     fac = [model.mean_mother, model.mean_father, model.sd_interval, model.sd_spacing]
@@ -732,20 +884,20 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
         S = None
         z_f = _noise(model, streams.get("birth_years", 0), ind.n)
         z_e = _noise(model, streams.get("birth_years", 1), ind.n)
-        z_w = (_noise(model, streams.get("birth_years", 2), pop.unions.n)
+        z_w = (_noise(model, streams.get("birth_years", 2), uni.n)
                if model.couple_sd > 0 else None)
         cache: dict = {}
         has_child = bool((np.asarray(ind.union) >= 0).any())
 
         def realize(f, x0):
-            year, cen, rounds, redrawn, nbad = _forward_years(ind, pop.unions, model, f, z_f, z_e,
+            year, cen, rounds, redrawn, nbad = _forward_years(ind, uni, model, f, z_f, z_e,
                                                               streams, cache, z_w)
             return year, rounds, redrawn, np.zeros(nbad, dtype=np.int64), cen
         x, rounds, redrawn, bad, cen = realize(fac, None)
         n_ind, kc = ind.n, int(has_child)
         gen_arr = np.asarray(ind.generation)
     else:
-        S = _System(ind, pop.unions)
+        S = _System(ind, uni)
         n_ind, kc = S.n, S.kc
         gen_arr = S.gen
         z = _noise(model, streams.get("birth_years", 0), S.n_fac)
@@ -771,7 +923,7 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
         x, rounds, redrawn, bad, cen = realize(fac, None)
     if calibrate and kc:
         for iterations in range(1, 21):
-            st = age_gap_stats(pop, x[:n_ind])
+            st = _age_gap_stats_tables(ind, x[:n_ind])
             r_mid = 0.5 * (st["mother_mean"] + st["father_mean"])
             r_delta = st["father_mean"] - st["mother_mean"]
             if (abs(r_mid - t_mid) < 0.02 and abs(r_delta - t_delta) < 0.02
@@ -786,20 +938,31 @@ def assign_birth_years(pop, model: BirthYearModel | dict | None = None, *,
     if bad.size:
         log.warning("birth years: %d parent-child pairs remain outside the age limits after %d "
                     "redraw rounds", bad.size, rounds)
-    year = x[:n_ind]
+    year_sub = x[:n_ind]
     latest = gen_arr == gen_arr.max()
-    shift = model.latest_mean - float(year[latest].mean())
-    year = year + shift
-    center = np.full(pop.unions.n, np.nan)
+    shift = model.latest_mean - float(year_sub[latest].mean())
+    year_sub = year_sub + shift
+    center_sub = np.full(uni.n, np.nan)
     if forward:
         un = np.asarray(ind.union).astype(np.int64)
         ch = np.flatnonzero(un >= 0)
-        center[un[ch]] = cen[ch] + shift
+        center_sub[un[ch]] = cen[ch] + shift
     else:
-        center[S.used] = x[S.n:] + shift
-    year = _twin_years(ind, year)
+        center_sub[S.used] = x[S.n:] + shift
+
+    if keep_ind is None:
+        year = year_sub
+        center = center_sub
+    else:
+        year = np.full(full_ind.n, np.nan, dtype=np.float64)
+        year[keep_ind] = year_sub
+        center = np.full(full_uni.n, np.nan, dtype=np.float64)
+        if keep_union is not None and keep_union.size:
+            center[keep_union] = center_sub
+
+    year = _twin_years(full_ind, year)
     if store:
-        ind.add_attr(BIRTH_YEAR_ATTR, year)
+        full_ind.add_attr(BIRTH_YEAR_ATTR, year)
     return BirthYears(year=year, center=center, model=model, redraw_rounds=rounds,
                       n_redrawn=int(redrawn.sum()), n_violations=int(bad.size),
                       factors={"mean_mother": float(fac[0]), "mean_father": float(fac[1]),

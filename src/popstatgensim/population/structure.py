@@ -62,18 +62,86 @@ once (`cohort.ascertainment`).
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from typing import Literal
+
 import numpy as np
 from numpy.typing import NDArray
 
-from typing import Literal
-
 from ..core.spec import Spec, field
 
-__all__ = ["Structure", "Dispersal", "LaterMove", "HOME_DEME_ATTR"]
+__all__ = ["Structure", "Dispersal", "SparseDispersal", "LaterMove", "HOME_DEME_ATTR",
+           "SPARSE_DISPERSAL_THRESHOLD", "DISPERSAL_TRUNCATE_SCALES"]
 
 #: Individual attribute: the deme an adult mated in (where it lives), recorded under a structure
 #: with a `Dispersal` kernel; -1 for people who never mated (the latest generation).
 HOME_DEME_ATTR = "home_deme"
+#: Deme count above which `Dispersal` automatically uses the sparse truncated local kernel +
+#: exact rank-1 long-range jump representation (unless ``exact_dense=True``).
+SPARSE_DISPERSAL_THRESHOLD = 500
+#: Cutoff radius for sparse local dispersal, in units of ``Dispersal.scale``
+#: (``exp(-16) = 1.13e-7``; 2D tail integral ``(1 + 16) exp(-16) = 1.91e-6``, guaranteeing
+#: row ``L_1`` error ``< 1e-5`` even under balanced Sinkhorn with uneven deme weights).
+DISPERSAL_TRUNCATE_SCALES = 16.0
+
+
+@dataclass(frozen=True)
+class SparseDispersal:
+    """Sparse representation of a `Dispersal` transition kernel: stay + exact rank-1 long-range
+    jump + CSR truncated local moves (``exp(-d / scale)`` truncated beyond ``14 * scale``).
+
+    Sampling draws one uniform ``u in [0, 1)`` per individual and partitions ``[0, 1)`` into
+    ``[0, stay_end)``, ``[stay_end, long_end)`` (rank-1 binary search over ``long_cum``), and
+    ``[long_end, 1)`` (CSR row binary search over ``local_cum``).
+    """
+
+    n_demes: int
+    stay_prob: np.ndarray
+    stay_end: np.ndarray
+    long_end: np.ndarray
+    long_prob: float
+    long_pi: np.ndarray
+    long_cum: np.ndarray
+    indptr: np.ndarray
+    indices: np.ndarray
+    local_cum: np.ndarray
+
+    @property
+    def nnz(self) -> int:
+        """Number of stored local move entries."""
+        return int(self.indices.size)
+
+    @property
+    def nbytes(self) -> int:
+        """Memory footprint in bytes of all stored arrays."""
+        return int(
+            self.stay_prob.nbytes + self.stay_end.nbytes + self.long_end.nbytes
+            + self.long_pi.nbytes + self.long_cum.nbytes + self.indptr.nbytes
+            + self.indices.nbytes + self.local_cum.nbytes
+        )
+
+    def to_dense(self) -> np.ndarray:
+        """Materialize the ``(D, D)`` float64 transition matrix represented by this sparse kernel."""
+        D = self.n_demes
+        M = np.zeros((D, D), dtype=np.float64)
+        if self.long_prob > 0.0 and self.long_pi.size == D:
+            M += self.long_prob * self.long_pi[None, :]
+        diag = np.arange(D)
+        M[diag, diag] += self.stay_prob
+        indptr = self.indptr
+        indices = self.indices
+        lcum = self.local_cum
+        for r in range(D):
+            s, e = int(indptr[r]), int(indptr[r + 1])
+            if s >= e:
+                continue
+            prev = float(self.stay_prob[r] + self.long_prob)
+            for j in range(s, e - 1):
+                c = float(lcum[j])
+                M[r, int(indices[j])] += c - prev
+                prev = c
+            M[r, int(indices[e - 1])] += max(0.0, 1.0 - prev)
+        return M
 
 
 class Dispersal(Spec):
@@ -96,6 +164,11 @@ class Dispersal(Spec):
     density). Without it (the default) a large deme sends more local movers to a small
     neighbor than it receives from it.
 
+    For large maps (``D > SPARSE_DISPERSAL_THRESHOLD``, 500 demes), local moves beyond
+    ``16 * scale`` (``exp(-16) = 1.13e-7``, 2D tail ``< 2e-6``) are truncated and combined with
+    the exact rank-1 long-range jump (`SparseDispersal`), avoiding ``O(D^2)`` memory and dense
+    Sinkhorn; set ``exact_dense=True`` to force the dense ``(D, D)`` path at any ``D``.
+
     Parameters
     ----------
     stay, long : float
@@ -104,12 +177,21 @@ class Dispersal(Spec):
         Length scale of local moves, in the units of the structure's coordinates (> 0).
     balance : bool
         Local moves weighted by destination size and balanced (above).
+    exact_dense : bool
+        If True, always use the exact dense ``(D, D)`` matrix even when ``D > 500``.
     """
 
     stay: float = 0.5
     scale: float = 10.0
     long: float = 0.1
     balance: bool = False
+    exact_dense: bool = False
+
+    def _dump(self, loc: str) -> dict:
+        out = super()._dump(loc)
+        if not out.get("exact_dense", False):
+            out.pop("exact_dense", None)
+        return out
 
     def validate(self):
         if not (0.0 <= self.stay <= 1.0 and 0.0 <= self.long <= 1.0
@@ -119,10 +201,79 @@ class Dispersal(Spec):
         if not (np.isfinite(self.scale) and self.scale > 0):
             raise ValueError(f"scale must be > 0, got {self.scale}")
 
-    def matrix(self, coords: np.ndarray, sizes) -> np.ndarray:
+    def _use_sparse(self, n_demes: int, exact_dense: bool | None = None) -> bool:
+        dense = self.exact_dense if exact_dense is None else bool(exact_dense)
+        return (not dense) and n_demes > SPARSE_DISPERSAL_THRESHOLD
+
+    def sparse(self, coords: np.ndarray, sizes, *,
+               truncate_scales: float = DISPERSAL_TRUNCATE_SCALES) -> SparseDispersal:
+        """Build the `SparseDispersal` representation (stay + rank-1 jump + CSR local moves)."""
+        from . import _structure_kernels as _sk
+
+        xy = np.asarray(coords, dtype=np.float64)
+        D = xy.shape[0]
+        w = np.asarray(sizes, dtype=np.float64)
+        w_sum = float(w.sum())
+        local = max(0.0, 1.0 - self.stay - self.long)
+        live = w > 0 if w_sum > 0 else np.ones(D, dtype=bool)
+        if w_sum > 0 and self.long > 0.0:
+            long_prob = float(self.long)
+            long_pi = np.ascontiguousarray(w / w_sum, dtype=np.float64)
+            long_cum = np.ascontiguousarray(np.cumsum(long_pi), dtype=np.float64)
+            last_live = int(np.flatnonzero(w > 0)[-1])
+            long_cum[last_live:] = np.inf
+            extra_stay = 0.0
+        else:
+            long_prob = 0.0
+            long_pi = np.zeros(0, dtype=np.float64)
+            long_cum = np.zeros(0, dtype=np.float64)
+            extra_stay = float(self.long) if w_sum <= 0 else 0.0
+
+        stay_prob = np.full(D, float(self.stay) + extra_stay, dtype=np.float64)
+        if D > 1 and local > 0.0 and int(live.sum()) > 1:
+            P_sp, stuck = _sparse_local_csr(xy, w, live, float(self.scale), self.balance,
+                                            float(truncate_scales))
+            if stuck.any():
+                stay_prob[stuck] += local
+            indptr = np.ascontiguousarray(P_sp.indptr, dtype=np.int64)
+            indices = np.ascontiguousarray(P_sp.indices, dtype=np.int32)
+            probs = np.ascontiguousarray(P_sp.data, dtype=np.float64)
+        else:
+            stay_prob += local
+            indptr = np.zeros(D + 1, dtype=np.int64)
+            indices = np.zeros(0, dtype=np.int32)
+            probs = np.zeros(0, dtype=np.float64)
+
+        stay_end = stay_prob.copy()
+        long_end = stay_prob + long_prob
+        empty_row = np.diff(indptr) == 0
+        if empty_row.any():
+            if long_prob > 0.0:
+                long_end[empty_row] = np.inf
+            else:
+                stay_end[empty_row] = np.inf
+        local_cum = np.empty(probs.size, dtype=np.float64)
+        if probs.size > 0:
+            _sk.build_sparse_local_cum(indptr, probs, long_end, local, local_cum)
+        return SparseDispersal(
+            n_demes=D,
+            stay_prob=stay_prob,
+            stay_end=stay_end,
+            long_end=long_end,
+            long_prob=long_prob,
+            long_pi=long_pi,
+            long_cum=long_cum,
+            indptr=indptr,
+            indices=indices,
+            local_cum=local_cum,
+        )
+
+    def matrix(self, coords: np.ndarray, sizes, *, exact_dense: bool | None = None) -> np.ndarray:
         """(D, D) migration matrix on demes at ``coords`` with ``sizes``."""
         xy = np.asarray(coords, dtype=np.float64)
         D = xy.shape[0]
+        if self._use_sparse(D, exact_dense=exact_dense):
+            return self.sparse(xy, sizes).to_dense()
         w = np.asarray(sizes, dtype=np.float64)
         M = np.zeros((D, D))
         if w.sum() > 0:
@@ -148,6 +299,112 @@ class Dispersal(Spec):
         if w.sum() <= 0:
             M[np.arange(D), np.arange(D)] += self.long
         return M
+
+
+def _sparse_local_csr(xy: np.ndarray, w: np.ndarray, live: np.ndarray, scale: float,
+                      balance: bool, truncate_scales: float):
+    """Build CSR local transition matrix ``P_sp`` (rows sum to 1, except stuck rows with nnz=0)
+    and boolean ``stuck`` mask, truncating ``exp(-d / scale)`` beyond ``truncate_scales * scale``.
+    """
+    import scipy.sparse as sp
+    from scipy.spatial import cKDTree
+
+    D = xy.shape[0]
+    radius = truncate_scales * scale
+    tree = cKDTree(xy)
+    pairs = tree.query_pairs(r=radius, output_type="ndarray")
+    i = pairs[:, 0] if pairs.size else np.zeros(0, dtype=np.int64)
+    j = pairs[:, 1] if pairs.size else np.zeros(0, dtype=np.int64)
+    live_idx = np.flatnonzero(live)
+
+    if balance:
+        m = live[i] & live[j]
+        i, j = i[m], j[m]
+        deg = np.bincount(i, minlength=D) + np.bincount(j, minlength=D)
+        iso = np.flatnonzero(live & (deg == 0))
+        if iso.size > 0 and live_idx.size > 1:
+            live_tree = cKDTree(xy[live_idx])
+            k_nn = min(9, int(live_idx.size))
+            _, nbrs = live_tree.query(xy[iso], k=k_nn)
+            nbrs = np.atleast_2d(nbrs)
+            extra_i, extra_j = [], []
+            for row_k, dsts in zip(iso.tolist(), nbrs):
+                for idx_l in np.atleast_1d(dsts).tolist():
+                    col_l = int(live_idx[idx_l])
+                    if col_l != row_k:
+                        u, v = (row_k, col_l) if row_k < col_l else (col_l, row_k)
+                        extra_i.append(u)
+                        extra_j.append(v)
+            if extra_i:
+                ei = np.asarray(extra_i, dtype=np.int64)
+                ej = np.asarray(extra_j, dtype=np.int64)
+                keys = np.concatenate([i * D + j, ei * D + ej])
+                keys = np.unique(keys)
+                i, j = keys // D, keys % D
+        d = np.hypot(xy[i, 0] - xy[j, 0], xy[i, 1] - xy[j, 1])
+        k_val = np.exp(-d / scale)
+        rows = np.concatenate([i, j])
+        cols = np.concatenate([j, i])
+        data = np.concatenate([k_val, k_val])
+        K_sp = sp.csr_matrix((data, (rows, cols)), shape=(D, D), dtype=np.float64)
+        K_sp.sort_indices()
+        return _balanced_local_sparse(K_sp, np.where(live, w, 0.0))
+
+    # Unbalanced: directed edges into live demes only
+    m_ij = live[j]
+    m_ji = live[i]
+    rows = np.concatenate([i[m_ij], j[m_ji]])
+    cols = np.concatenate([j[m_ij], i[m_ji]])
+    deg = np.bincount(rows, minlength=D)
+    has_other = live_idx.size > live.astype(np.int64)
+    iso = np.flatnonzero((deg == 0) & has_other)
+    if iso.size > 0 and live_idx.size > 0:
+        live_tree = cKDTree(xy[live_idx])
+        k_nn = min(9, int(live_idx.size))
+        _, nbrs = live_tree.query(xy[iso], k=k_nn)
+        nbrs = np.atleast_2d(nbrs)
+        er, ec = [], []
+        for row_k, dsts in zip(iso.tolist(), nbrs):
+            for idx_l in np.atleast_1d(dsts).tolist():
+                col_l = int(live_idx[idx_l])
+                if col_l != row_k:
+                    er.append(row_k)
+                    ec.append(col_l)
+        if er:
+            rows = np.concatenate([rows, np.asarray(er, dtype=np.int64)])
+            cols = np.concatenate([cols, np.asarray(ec, dtype=np.int64)])
+    d = np.hypot(xy[rows, 0] - xy[cols, 0], xy[rows, 1] - xy[cols, 1])
+    data = np.exp(-d / scale)
+    P_sp = sp.csr_matrix((data, (rows, cols)), shape=(D, D), dtype=np.float64)
+    P_sp.sort_indices()
+    rs = np.asarray(P_sp.sum(axis=1)).ravel()
+    pos = rs > 0
+    row_id = np.repeat(np.arange(D, dtype=np.int64), np.diff(P_sp.indptr))
+    inv_rs = np.divide(1.0, rs, out=np.zeros_like(rs), where=pos)
+    P_sp.data *= inv_rs[row_id]
+    return P_sp, ~pos
+
+
+def _balanced_local_sparse(K_sp, w: np.ndarray, iters: int = 2000, tol: float = 1e-12):
+    """Sparse symmetric Sinkhorn scaling of CSR ``K_sp`` (``P_kl = a_k a_l w_l K_kl``)."""
+    D = K_sp.shape[0]
+    live = w > 0
+    G = K_sp.copy()
+    G.data *= w[G.indices]
+    a = np.where(live, 1.0, 0.0)
+    for _ in range(iters):
+        r = a * G.dot(a)
+        ok = live & (r > 0)
+        if np.max(np.abs(r[ok] - 1.0), initial=0.0) < tol:
+            break
+        a[ok] = a[ok] / np.sqrt(r[ok])
+    row_id = np.repeat(np.arange(D, dtype=np.int64), np.diff(G.indptr))
+    G.data *= a[row_id] * a[G.indices]
+    rs = np.asarray(G.sum(axis=1)).ravel()
+    pos = rs > 0
+    inv_rs = np.divide(1.0, rs, out=np.zeros_like(rs), where=pos)
+    G.data *= inv_rs[row_id]
+    return G, ~pos
 
 
 def _balanced_local(K: np.ndarray, w: np.ndarray, iters: int = 2000,
@@ -510,9 +767,45 @@ class Structure(Spec):
     def _kernel_matrix(self) -> np.ndarray:
         M = self.__dict__.get("_kernel_cache")
         if M is None:
-            M = self.dispersal.matrix(self.coords, self.sizes)
+            if self.dispersal._use_sparse(self.n_demes):
+                M = self._migration_sparse().to_dense()
+            else:
+                M = self.dispersal.matrix(self.coords, self.sizes)
             object.__setattr__(self, "_kernel_cache", M)
         return M
+
+    def _migration_sparse(self) -> SparseDispersal:
+        S = self.__dict__.get("_migration_sparse_cache")
+        if S is None:
+            S = self.dispersal.sparse(self.coords, self.sizes)
+            object.__setattr__(self, "_migration_sparse_cache", S)
+        return S
+
+    def _family_sparse(self) -> SparseDispersal:
+        S = self.__dict__.get("_family_sparse_cache")
+        if S is None:
+            S = self.family_moves.sparse(self.coords, self.sizes)
+            object.__setattr__(self, "_family_sparse_cache", S)
+        return S
+
+    def _migration_cum(self) -> np.ndarray:
+        C = self.__dict__.get("_migration_cum_cache")
+        if C is None:
+            M = self._kernel_matrix() if self.dispersal is not None else self.migration
+            C = np.cumsum(M, axis=1)
+            C[:, -1] = np.inf  # rows sum to 1 up to rounding; never fall off the end
+            C = np.ascontiguousarray(C, dtype=np.float64)
+            object.__setattr__(self, "_migration_cum_cache", C)
+        return C
+
+    def _family_cum(self) -> np.ndarray:
+        C = self.__dict__.get("_family_cum_cache")
+        if C is None:
+            C = np.cumsum(self._family_matrix(), axis=1)
+            C[:, -1] = np.inf
+            C = np.ascontiguousarray(C, dtype=np.float64)
+            object.__setattr__(self, "_family_cum_cache", C)
+        return C
 
     def move_families(self, union, deme, co_twin, rng: np.random.Generator):
         """Birth demes of a generation's children when families move between births.
@@ -536,46 +829,78 @@ class Structure(Spec):
         (n,) int32
             Birth deme of each child. Unchanged when ``family_moves`` is None.
         """
-        deme = np.asarray(deme, dtype=np.int32)
+        from . import _structure_kernels as _sk
+
+        deme = np.ascontiguousarray(deme, dtype=np.int32)
         if self.family_moves is None or deme.size == 0:
             return deme.copy()
         union = np.asarray(union, dtype=np.int64)
         u = rng.random(deme.size)
-        order = np.lexsort((np.arange(union.size), union))     # by union, then position
+        order = np.ascontiguousarray(np.argsort(union, kind="stable"), dtype=np.int64)
         su = union[order]
-        first = np.ones(su.size, bool)
-        first[1:] = su[1:] != su[:-1]
-        start = np.flatnonzero(first)
-        rank = np.arange(su.size) - np.repeat(start, np.diff(np.append(start, su.size)))
-        out = deme.copy()
-        pos_rank = np.empty_like(rank)
-        pos_rank[order] = rank
-        twin_follow = np.zeros(deme.size, bool)
-        co = None
-        if co_twin is not None:
-            co = np.asarray(co_twin, dtype=np.int64)
+        cuts = np.flatnonzero(su[1:] != su[:-1]) + 1
+        starts = np.empty(cuts.size + 2, dtype=np.int64)
+        starts[0] = 0
+        starts[1:-1] = cuts
+        starts[-1] = su.size
+        use_sparse = self.family_moves._use_sparse(self.n_demes)
+        sp = self._family_sparse() if use_sparse else None
+        cum = None if use_sparse else self._family_cum()
+        has_twins = co_twin is not None
+        if has_twins:
+            co = np.ascontiguousarray(co_twin, dtype=np.int64)
+            start = starts[:-1]
+            rank = np.arange(su.size) - np.repeat(start, np.diff(starts))
+            pos_rank = np.empty_like(rank)
+            pos_rank[order] = rank
             twin_follow = (co >= 0) & (pos_rank > np.where(co >= 0, pos_rank[np.maximum(co, 0)],
                                                            np.iinfo(np.int64).max))
-        cum = np.cumsum(self._family_matrix(), axis=1)
-        cum[:, -1] = np.inf
+            same_union = (not twin_follow.any()
+                          or bool(np.all(union[co[twin_follow]] == union[twin_follow])))
+        else:
+            co = np.zeros(0, dtype=np.int64)
+            twin_follow = np.zeros(0, dtype=np.bool_)
+            same_union = True
+        if same_union:
+            out = np.empty(deme.size, dtype=np.int32)
+            if use_sparse:
+                _sk.move_families_by_union_sparse(
+                    order, starts, deme, u, has_twins, twin_follow, co,
+                    sp.stay_end, sp.long_end, sp.long_prob, sp.long_cum,
+                    sp.indptr, sp.indices, sp.local_cum, out,
+                )
+            else:
+                _sk.move_families_by_union(cum, order, starts, deme, u, has_twins, twin_follow,
+                                           co, out)
+            return out
+        # Fallback when a synthetic co_twin links across unions
+        out = deme.copy()
         for r in range(1, int(rank.max()) + 1 if rank.size else 0):
-            cur = order[rank == r]            # children of rank r (positions)
-            prev = order[np.flatnonzero(rank == r) - 1]
+            idx_r = np.flatnonzero(rank == r)
+            cur = order[idx_r]
+            prev = order[idx_r - 1]
             src = out[prev]
             new = src.copy()
             mv = ~twin_follow[cur]
-            if (~mv).any():                   # a twin is born where its co-twin was
+            if (~mv).any():
                 new[~mv] = out[co[cur[~mv]]]
-            for k in np.unique(src[mv]):
-                sel = mv & (src == k)
-                new[sel] = np.searchsorted(cum[k], u[cur[sel]], side="right")
+            if use_sparse:
+                _sk.move_families_step_sparse(
+                    src, u, cur, mv, sp.stay_end, sp.long_end, sp.long_prob, sp.long_cum,
+                    sp.indptr, sp.indices, sp.local_cum, new,
+                )
+            else:
+                _sk.move_families_step(cum, src, u, cur, mv, new)
             out[cur] = new
         return out
 
     def _family_matrix(self) -> np.ndarray:
         M = self.__dict__.get("_family_cache")
         if M is None:
-            M = self.family_moves.matrix(self.coords, self.sizes)
+            if self.family_moves._use_sparse(self.n_demes):
+                M = self._family_sparse().to_dense()
+            else:
+                M = self.family_moves.matrix(self.coords, self.sizes)
             object.__setattr__(self, "_family_cache", M)
         return M
 
@@ -595,6 +920,8 @@ class Structure(Spec):
         (n,) int32
             Mating deme of each adult.
         """
+        from . import _structure_kernels as _sk
+
         birth = np.asarray(birth_deme)
         if birth.ndim != 1 or (birth.size and birth.dtype.kind not in "iu"):
             raise ValueError("birth_deme must be a 1-d integer array")
@@ -604,14 +931,19 @@ class Structure(Spec):
         u = rng.random(birth.size)
         if self.migration is None and self.dispersal is None:
             return birth.astype(np.int32)
-        cum = np.cumsum(self._kernel_matrix() if self.dispersal is not None else self.migration,
-                        axis=1)
-        cum[:, -1] = np.inf  # rows sum to 1 up to rounding; never fall off the end
+        if birth.size == 0:
+            return np.zeros(0, dtype=np.int32)
         out = np.empty(birth.size, np.int32)
-        for k in np.unique(birth):
-            sel = birth == k
-            # side="right" skips zero-probability demes (equal consecutive cumulative sums)
-            out[sel] = np.searchsorted(cum[k], u[sel], side="right")
+        if self.dispersal is not None and self.dispersal._use_sparse(D):
+            sp = self._migration_sparse()
+            _sk.migrate_sparse(
+                np.ascontiguousarray(birth, dtype=np.int64), u,
+                sp.stay_end, sp.long_end, sp.long_prob, sp.long_cum,
+                sp.indptr, sp.indices, sp.local_cum, out,
+            )
+            return out
+        cum = self._migration_cum()
+        _sk.migrate_searchsorted(cum, np.ascontiguousarray(birth, dtype=np.int64), u, out)
         return out
 
 

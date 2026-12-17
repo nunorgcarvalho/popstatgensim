@@ -29,6 +29,29 @@ class TraitValues:
     def __init__(self, individuals: Individuals) -> None:
         self._ind = individuals
         self._cols: dict[str, dict[str | None, np.ndarray]] = {}
+        self._resolver = None
+
+    def _resolve_gens(self, individuals=None, relation: str | None = None) -> None:
+        res = self._resolver
+        if res is None or not res._pending_trait_gens:
+            return
+        if individuals is None:
+            res._ensure_traits_for(None)
+            return
+        idx = _as_index(individuals, self._ind.n)
+        if idx.size == 0:
+            return
+        if relation is None:
+            gens = np.unique(np.asarray(self._ind.generation)[idx]).tolist()
+        else:
+            if relation not in _RELATIONS:
+                raise ValueError(f"relation must be one of {_RELATIONS} or None, got {relation!r}")
+            par = self._ind.parents_of(idx)
+            p = par[par >= 0]
+            if p.size == 0:
+                return
+            gens = np.unique(np.asarray(self._ind.generation)[p]).tolist()
+        res._ensure_traits_for(gens)
 
     def _buffer(self, trait: str, component: str | None, create: bool = False) -> np.ndarray:
         comps = self._cols.get(trait)
@@ -101,6 +124,15 @@ class TraitValues:
         -------
         (k,) float64 array
         """
+        self._resolve_gens(individuals, relation)
+        if trait not in self._cols or component not in self._cols[trait]:
+            res = self._resolver
+            if (res is not None and res._pending_trait_gens
+                    and component in res._declared_trait_schema().get(trait, ())):
+                if relation is not None and relation not in _RELATIONS:
+                    raise ValueError(f"relation must be one of {_RELATIONS} or None, got {relation!r}")
+                idx = _as_index(individuals, self._ind.n)
+                return np.full(idx.size, np.nan, dtype=np.float64)
         buf, n = self._buffer(trait, component), self._ind.n
         if relation is None:
             if individuals is None:
@@ -121,17 +153,33 @@ class TraitValues:
 
     def traits(self) -> list[str]:
         """Traits with at least one stored column, in the order they were first set."""
-        return list(self._cols)
+        names = list(self._cols)
+        res = self._resolver
+        if res is not None and res._pending_trait_gens:
+            for t in res._declared_trait_schema():
+                if t not in self._cols:
+                    names.append(t)
+        return names
 
     def components(self, trait: str) -> list[str]:
         """Named components of ``trait`` with stored values (the observed value is not listed)."""
-        if trait not in self._cols:
-            raise MissingDataError(f"no values for trait {trait!r}; traits with values: {self.traits()}")
-        return [c for c in self._cols[trait] if c is not None]
+        if trait in self._cols:
+            return [c for c in self._cols[trait] if c is not None]
+        res = self._resolver
+        if res is not None and res._pending_trait_gens:
+            schema = res._declared_trait_schema()
+            if trait in schema:
+                return [c for c in schema[trait] if c is not None]
+        raise MissingDataError(f"no values for trait {trait!r}; traits with values: {self.traits()}")
 
     def has(self, trait: str, component: str | None = None) -> bool:
         """Whether values were stored for (trait, component)."""
-        return component in self._cols.get(trait, {})
+        if component in self._cols.get(trait, {}):
+            return True
+        res = self._resolver
+        if res is not None and res._pending_trait_gens:
+            return component in res._declared_trait_schema().get(trait, ())
+        return False
 
     def __repr__(self) -> str:
         return f"TraitValues(n={self._ind.n}, traits={self.traits()})"

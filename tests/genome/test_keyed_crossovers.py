@@ -304,7 +304,7 @@ def test_population_keyed_is_reproducible_and_lazy():
 
 
 def test_population_with_traits_falls_back_clearly():
-    p = _pop("keyed")
+    p = _pop("keyed", mating=psg.Mating(assortment=psg.Assortment(on="y", r=0.3)))
     p.add_trait("y", psg.Additive(var=0.5, n_causal=30), psg.Noise(var=0.5))
     with pytest.warns(KeyedFullDraw):
         p.run(3)
@@ -349,7 +349,112 @@ def test_keyed_is_the_population_default_and_the_mode_is_recorded(tmp_path):
 
 
 def test_the_fallback_warning_says_why():
-    p = _pop("keyed")
+    p = _pop("keyed", mating=psg.Mating(assortment=psg.Assortment(on="y", r=0.3)))
     p.add_trait("y", psg.Additive(var=0.5, n_causal=30), psg.Noise(var=0.5))
     with pytest.warns(KeyedFullDraw, match="feed back into mating.*'crossover_draw': 'stream'"):
         p.run(1)
+
+
+def test_deferred_traits_preserve_keyed_and_match_eager_bit_for_bit(tmp_path):
+    """PSGS-E4: traits attached to a neutral run-in do not call `track_sites` or trigger
+    `KeyedFullDraw`, deferring evaluation until requested while matching eager evaluation
+    bit-for-bit across cohorts, earlier generations, frozen parameters, save/load, age mating,
+    two-phase AM transitions, and empty/founder lookups."""
+    from helpers.populations import same_population
+
+    arch = psg.Architecture()
+    arch.trait(
+        "y",
+        psg.Additive(var=0.4, n_causal=40),
+        psg.ParentalGenetic(var=0.1, n_causal=40),
+        psg.Group(by="sibship", var=0.1),
+        psg.Noise(var=0.4),
+    )
+    arch.correlate("y.additive", "y.parental_genetic", r=0.4)
+
+    # 1. Neutral run-in stays keyed with zero warnings and no tracked_sites
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", KeyedFullDraw)
+        lazy = _pop("keyed", seed=17, traits=arch)
+        lazy.run(4)
+    assert lazy.genome.keyed_full_draws == []
+    assert lazy.genome.tracked_sites is None
+    assert lazy._pending_trait_gens == {0, 1, 2, 3, 4}
+    assert lazy.values.traits() == ["y"]
+    assert lazy.values.has("y", "additive") and lazy.values.has("y", None)
+
+    # Eager reference (forced via a no-op recorder so every gen evaluates eagerly)
+    eager = _pop("keyed", seed=17, traits=arch)
+    eager._ensure_traits_for(None)
+    eager.run(4, recorders={"noop": lambda pop, g: None})
+
+    # Empty cohort and founder parents_mean on fully pending population
+    assert psg.Cohort(lazy, []).phenotype("y").shape == (0,)
+    assert np.isnan(lazy.values.get("y", None, individuals=lazy.individuals.generation_slice(0),
+                                    relation="parents_mean")).all()
+    assert lazy._pending_trait_gens == {0, 1, 2, 3, 4}
+
+    # Reading ONLY gen 4 materializes ONLY gen 4 and matches eager bit-for-bit
+    np.testing.assert_array_equal(lazy.cohort(generation=4).phenotype("y"),
+                                  eager.cohort(generation=4).phenotype("y"))
+    assert lazy._pending_trait_gens == {0, 1, 2, 3}
+    # Reading an earlier generation (gen 2) matches bit-for-bit
+    np.testing.assert_array_equal(lazy.cohort(generation=2).phenotype("y"),
+                                  eager.cohort(generation=2).phenotype("y"))
+    assert lazy._pending_trait_gens == {0, 1, 3}
+    # Full values / save / load round-trip matches eager bit-for-bit
+    p_save = lazy.save(tmp_path / "lazy_pop")
+    assert lazy._pending_trait_gens == set()
+    same_population(lazy, eager)
+    same_population(psg.Population.load(p_save), eager)
+
+    # 2. Frozen-parameter traits (Threshold + Covariate standardize + Interaction) freeze at
+    #    the exact first valid generation without enabling track_sites or KeyedFullDraw
+    farch = psg.Architecture()
+    farch.trait(
+        "d",
+        psg.Additive(var=0.5, n_causal=30),
+        psg.Group(by="sibship", var=0.1),
+        psg.Covariate(attr="sex", coef=0.2, standardize=True),
+        psg.Interaction(a="d.group_sibship", b="d.additive", coef=0.15),
+        psg.Noise(var=0.25),
+        link=psg.Threshold(prevalence=0.2),
+    )
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", KeyedFullDraw)
+        flazy = _pop("keyed", seed=19, traits=farch)
+        flazy.run(4)
+    assert flazy.genome.keyed_full_draws == []
+    assert flazy.genome.tracked_sites is None
+    assert flazy._pending_trait_gens == {2, 3, 4}      # gen 0 & gen 1 froze parameters cleanly
+    feager = _pop("keyed", seed=19, traits=farch)
+    feager._ensure_traits_for(None)
+    feager.run(4, recorders={"noop": lambda pop, g: None})
+    assert flazy.architecture.frozen == feager.architecture.frozen
+    same_population(flazy, feager)
+
+    # 3. Two-phase run: neutral run-in (lazy) -> assortative mating (eager) matches eager
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", KeyedFullDraw)
+        two = _pop("keyed", seed=23, traits=arch)
+        two.run(2)
+    assert two.genome.keyed_full_draws == []
+    with pytest.warns(KeyedFullDraw):
+        two.run(2, mating=psg.Mating(assortment=psg.Assortment(on="y", r=0.4)))
+    ref = _pop("keyed", seed=23, traits=arch)
+    ref._ensure_traits_for(None)
+    ref.run(2, recorders={"noop": lambda pop, g: None})
+    ref.run(2, mating=psg.Mating(assortment=psg.Assortment(on="y", r=0.4)))
+    same_population(two, ref)
+
+    # 4. Age-assortative mating (reading non-trait source "age") stays lazy
+    from popstatgensim.population.ages import BirthYearModel
+
+    by_model = BirthYearModel(method="forward")
+    age_am = psg.Mating(assortment=psg.Assortment(on="age", r=0.5))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error", KeyedFullDraw)
+        ap = _pop("keyed", seed=29, traits=arch, mating=age_am, birth_years=by_model)
+        ap.run(3)
+    assert ap.genome.keyed_full_draws == []
+    assert ap.genome.tracked_sites is None

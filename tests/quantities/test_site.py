@@ -483,3 +483,48 @@ def test_by_site_n_units_with_a_where_still_counts_per_site(pop, cohort):
     m = Q.measure(pop, "mean(G; by=site, sites=[3, 7, 9], where=G > 0)", cohort)
     G = pop.genome.haplotypes(ids).astype(float).sum(1)
     assert m.n_units == [int((G[:, k] > 0).sum()) for k in (3, 7, 9)]
+
+
+def test_g_perp_uses_cached_g_add_and_falls_back_when_pinned(pop, cohort, monkeypatch):
+    """PSGS-E12: `_var_g_perp` subtracts cached `g_add` without decoding causal haplotypes when
+    additive components are unpinned, and falls back to `x_perp @ beta` when `pin=True`."""
+    ids = np.asarray(cohort.idx)
+    ref = Q.values(pop, "sum_sites(beta*x_perp)", ids)
+    # Fail if haplotypes() is called on the unpinned population
+    monkeypatch.setattr(pop.genome, "haplotypes", lambda *a, **kw: (_ for _ in ()).throw(
+        AssertionError("g_perp should not decode haplotypes when g_add is cached")))
+    gp = Q.values(pop, "g_perp", ids)
+    np.testing.assert_allclose(gp, ref, atol=1e-12)
+    # Pinned Additive component must fall back to x_perp @ beta (not subtract rescaled g_add)
+    arch = psg.Architecture()
+    arch.trait("p", psg.Additive(var=0.5, n_causal=20, pin=True), psg.Noise(var=0.5))
+    pp = psg.Population(genome=psg.GenomeMap.uniform(60, n_chrom=2, morgans=2.0),
+                        founders=psg.founders.Independent(n=80), traits=arch, seed=11).run(2)
+    c = pp.cohort()
+    np.testing.assert_allclose(Q.values(pp, "g_perp", c.idx),
+                               Q.values(pp, "sum_sites(beta*x_perp)", c.idx), atol=1e-12)
+
+
+def test_by_site_hoisted_jackknife_matches_per_site_unique(pop, cohort):
+    """PSGS-E12: hoisted jackknife group codes in `by_site_rows` produce bit-identical values,
+    SEs, and group counts both without `where` and with a `where` dropping partial/full groups."""
+    from popstatgensim.quantities.context import QuantityContext
+    from popstatgensim.quantities.statistics import compute
+
+    sites = [0, 3, 7, 15, 22]
+    ids = np.asarray(cohort.idx)
+    groups = QuantityContext(pop, cohort).birth_group(ids)
+    G = pop.genome.genotypes(ids, sites).astype(np.float64)
+    for where_clause, mask_fn in [("", lambda col: np.ones(col.size, bool)),
+                                  (", where=G > 0", lambda col: col > 0)]:
+        m = Q.measure(pop, f"mean(G; by=site, sites={sites}, se=jackknife{where_clause})", cohort)
+        for j in range(len(sites)):
+            sel = mask_fn(G[:, j])
+            val, se, _, n_grp = compute("mean", G[sel, j:j + 1], se_method="jackknife",
+                                        groups=groups[sel])
+            assert m.value[j] == pytest.approx(float(val[0]), rel=0, abs=1e-15)
+            if np.isnan(se[0]):
+                assert np.isnan(m.se[j])
+            else:
+                assert m.se[j] == pytest.approx(float(se[0]), rel=0, abs=1e-15)
+            assert m.n_groups[j] == n_grp

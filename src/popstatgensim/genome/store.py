@@ -226,12 +226,14 @@ class _Prep(list):
 
     A `MosaicStore` resolves it when mosaics are first decoded (``resolved``)."""
 
-    __slots__ = ("ind", "resolved")
+    __slots__ = ("ind", "resolved", "_scratch", "_bed_inv")
 
     def __init__(self, parts: list, ind: np.ndarray) -> None:
         super().__init__(parts)
         self.ind = ind
         self.resolved = False
+        self._scratch: tuple[np.ndarray, np.ndarray] | None = None
+        self._bed_inv: np.ndarray | None = None
 
 
 def _in_sorted(x: np.ndarray, ref: np.ndarray) -> np.ndarray:
@@ -778,6 +780,18 @@ class GenotypeReader:
         """(n, 2, m) int32 founder haplotype id copied at each site."""
         return self._get(sites, "origin")
 
+    def packed_bed_into(self, sites, out: np.ndarray, out_row0: int) -> None:
+        """Decode ``sites`` directly into SNP-major PLINK .bed bytes ``out[out_row0:...]``."""
+        sv = _Sites(self.store.map, sites)
+        if sv.m == 0 or self.n == 0:
+            return
+        fn = getattr(self.store, "_decode_bed_into", None)
+        if fn is not None:
+            fn(self._prep, self.n, sv, out, out_row0)
+            return
+        x = self.store._decode(self._prep, self.n, sv, "genotypes")
+        _k.pack_dosages_bed(np.ascontiguousarray(x, dtype=np.uint8), out, out_row0)
+
     def __repr__(self) -> str:
         return f"GenotypeReader(n={self.n}, store={type(self.store).__name__})"
 
@@ -787,7 +801,8 @@ class GenotypeReader:
 # ---------------------------------------------------------------------------------------------
 
 def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: str,
-                  founder_block_bytes: int, ident_rows: np.ndarray) -> np.ndarray:
+                  founder_block_bytes: int, ident_rows: np.ndarray,
+                  scratch: tuple[np.ndarray, np.ndarray] | None = None) -> np.ndarray:
     """Decode ``what`` ('haplotypes', 'genotypes' or 'origin') for ``n`` output rows.
 
     ``parts`` lists ``(mosaic, hap_rows (p, 2) int64, out_rows (p,) int64)``: output row
@@ -817,8 +832,11 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
         f_all = fh.block(0, fh.n_sites)
         width = DECODE_BLOCK
     else:
-        mark = np.zeros(k, dtype=np.uint8)
-        row_of = np.full(k, -1, dtype=np.int32)
+        if scratch is not None:
+            mark, row_of = scratch
+        else:
+            mark = np.zeros(k, dtype=np.uint8)
+            row_of = np.full(k, -1, dtype=np.int32)
         bound = max(8, (founder_block_bytes // max(1, k)) // 8 * 8)
         # founders drawn on demand pay for every (row, stream block) a window reads: they ask
         # for narrower windows, so each window needs fewer rows
@@ -840,29 +858,82 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
             else:
                 rmap = row_of
                 row_of[need] = np.arange(need.shape[0], dtype=np.int32)
-            if sv.is_range:
-                f_block = fh.block(sv.start + c0, sv.start + c1, need)
-            else:
-                f_block = fh.take(sv.idx[c0:c1], need)
-            f_block, f_col0 = _readonly_c(f_block), 0
-        for mos, rows, sel in parts:
-            kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
-                 f_col0, rmap, out, c0)
-        if flips:
-            cols = (np.arange(sv.start + c0, sv.start + c1, dtype=np.int64) if sv.is_range
-                    else np.ascontiguousarray(sv.idx[c0:c1]))
-            for mos, rows, sel in parts:
-                if not mos.has_flips:
-                    continue
-                if dosage:
-                    _k.apply_flips_dosage(mos.offsets, mos.left, mos.founder, mos.flip_offsets,
-                                          mos.flip_sites, rows, sel, cols, ticks, f_block,
-                                          f_col0, rmap, out, c0)
+        try:
+            if not direct:
+                if sv.is_range:
+                    f_block = fh.block(sv.start + c0, sv.start + c1, need)
                 else:
-                    _k.apply_flips(mos.flip_offsets, mos.flip_sites, rows, sel, cols, out, c0)
-        if need is not None:
-            row_of[need] = -1
+                    f_block = fh.take(sv.idx[c0:c1], need)
+                f_block, f_col0 = _readonly_c(f_block), 0
+            for mos, rows, sel in parts:
+                kern(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, f_block,
+                     f_col0, rmap, out, c0)
+            if flips:
+                cols = (np.arange(sv.start + c0, sv.start + c1, dtype=np.int64) if sv.is_range
+                        else np.ascontiguousarray(sv.idx[c0:c1]))
+                for mos, rows, sel in parts:
+                    if not mos.has_flips:
+                        continue
+                    if dosage:
+                        _k.apply_flips_dosage(mos.offsets, mos.left, mos.founder, mos.flip_offsets,
+                                              mos.flip_sites, rows, sel, cols, ticks, f_block,
+                                              f_col0, rmap, out, c0)
+                    else:
+                        _k.apply_flips(mos.flip_offsets, mos.flip_sites, rows, sel, cols, out, c0)
+        finally:
+            if need is not None:
+                row_of[need] = -1
     return out
+
+
+def _decode_bed_part(fh: FounderHaplotypes, mos: Mosaic, rows: np.ndarray, inv_rows: np.ndarray,
+                     sv: _Sites, founder_block_bytes: int, ident_rows: np.ndarray,
+                     out: np.ndarray, out_row0: int,
+                     scratch: tuple[np.ndarray, np.ndarray] | None = None) -> None:
+    """Fused mosaic decode directly to PLINK .bed bytes for a single unflipped mosaic part."""
+    if sv.m == 0 or inv_rows.shape[0] == 0:
+        return
+    k = fh.n_haplotypes
+    direct = not fh.packed and sv.is_range
+    if direct:
+        f_all = fh.block(0, fh.n_sites)
+        width = DECODE_BLOCK
+    else:
+        if scratch is not None:
+            mark, row_of = scratch
+        else:
+            mark = np.zeros(k, dtype=np.uint8)
+            row_of = np.full(k, -1, dtype=np.int32)
+        bound = max(8, (founder_block_bytes // max(1, k)) // 8 * 8)
+        width = min(DECODE_BLOCK, bound, int(getattr(fh, "decode_width", DECODE_BLOCK)))
+    for c0, c1 in sv.blocks(width):
+        ticks = sv.ticks[c0:c1]
+        tix, tsh = _tick_index(ticks)
+        need = None
+        if direct:
+            f_block, f_col0, rmap = f_all, sv.start + c0, ident_rows
+        else:
+            t_lo, t_hi = int(ticks[0]), int(ticks[-1])
+            _k.mark_founders(mos.offsets, mos.left, mos.founder, rows, t_lo, t_hi, mark)
+            need = np.flatnonzero(mark)
+            mark[need] = 0
+            if 2 * need.shape[0] > k:
+                need, rmap = None, ident_rows
+            else:
+                rmap = row_of
+                row_of[need] = np.arange(need.shape[0], dtype=np.int32)
+        try:
+            if not direct:
+                if sv.is_range:
+                    f_block = fh.block(sv.start + c0, sv.start + c1, need)
+                else:
+                    f_block = fh.take(sv.idx[c0:c1], need)
+                f_block, f_col0 = _readonly_c(f_block), 0
+            _k.decode_mosaic_bed(mos.offsets, mos.left, mos.founder, rows, inv_rows, ticks,
+                                 tix, tsh, f_block, f_col0, rmap, out, out_row0 + c0)
+        finally:
+            if need is not None:
+                row_of[need] = -1
 
 
 def decode_mosaic(map: GenomeMap, founders: FounderHaplotypes, mosaic: Mosaic, sites=None,
@@ -917,6 +988,7 @@ def _trace_step(args, rows: int, exact: bool = False):
     step is redone exactly (count, then fill). ``exact`` counts first (for a step that reaches
     mosaics at hand, where one piece may become many)."""
     p_off = args[0]
+    h_dtype = args[2].dtype
     if exact:
         return _trace_exact(args, rows)
     blocks = np.append(np.arange(0, rows, _TRACE_BLOCK, dtype=np.int64), np.int64(rows))
@@ -925,7 +997,7 @@ def _trace_step(args, rows: int, exact: bool = False):
     cap_off = np.zeros(blocks.shape[0], dtype=np.int64)
     np.cumsum(cap, out=cap_off[1:])
     buf_lo = np.empty(int(cap_off[-1]), dtype=np.uint32)
-    buf_holder = np.empty(int(cap_off[-1]), dtype=np.int64)
+    buf_holder = np.empty(int(cap_off[-1]), dtype=h_dtype)
     rstart = np.zeros(rows, dtype=np.int64)
     counts = np.zeros(rows, dtype=np.int64)
     overflow = np.zeros(blocks.shape[0] - 1, dtype=np.uint8)
@@ -936,19 +1008,20 @@ def _trace_step(args, rows: int, exact: bool = False):
     off = np.zeros(rows + 1, dtype=np.int64)
     np.cumsum(counts, out=off[1:])
     out_lo = np.empty(int(off[-1]), dtype=np.uint32)
-    out_holder = np.empty(int(off[-1]), dtype=np.int64)
+    out_holder = np.empty(int(off[-1]), dtype=h_dtype)
     _k.trace_gather(rstart, counts, buf_lo, buf_holder, off, out_lo, out_holder)
     return off, out_lo, out_holder
 
 
 def _trace_exact(args, rows: int):
     """A trace step in two passes: count each row's pieces, then write them."""
+    h_dtype = args[2].dtype
     cnt = np.empty(rows, dtype=np.int64)
     _k.trace_count(*args, cnt)
     off = np.zeros(rows + 1, dtype=np.int64)
     np.cumsum(cnt, out=off[1:])
     out_lo = np.empty(int(off[-1]), dtype=np.uint32)
-    out_holder = np.empty(int(off[-1]), dtype=np.int64)
+    out_holder = np.empty(int(off[-1]), dtype=h_dtype)
     _k.trace_fill(*args, off, out_lo, out_holder)
     return off, out_lo, out_holder
 
@@ -1392,10 +1465,10 @@ class MosaicStore(GenomeStore):
         n = ids.shape[0]
         p_off = np.arange(2 * n + 1, dtype=np.int64)
         lo = np.zeros(2 * n, dtype=np.uint32)
-        holder = _hap_rows(ids).reshape(-1)
+        h_dtype = np.int32 if 2 * self.n_individuals < (1 << 31) else np.int64
+        holder = _hap_rows(ids).reshape(-1).astype(h_dtype, copy=False)
         e_i64, e_u32, e_i32 = (np.zeros(0, dtype=np.int64), np.zeros(0, dtype=np.uint32),
                                np.zeros(0, dtype=np.int32))
-        e_u8 = np.zeros(0, dtype=np.uint8)
         top = int(np.searchsorted(self._starts, ids[-1], side="right") - 1)
         for g in range(top, -1, -1):
             s0 = int(self._starts[g])
@@ -1425,10 +1498,16 @@ class MosaicStore(GenomeStore):
                     r_off, r_left, r_founder = rep.offsets, rep.left, rep.founder
                 if lh.shape[0]:
                     t = self._meiosis_records(g, lh)
-                    par = self._meiosis_parents(g, lh >> 1)
+                    li = lh >> 1
+                    pat = (lh & 1).astype(bool)
+                    p_id = np.empty(lh.shape[0], dtype=np.int64)
+                    if (~pat).any():
+                        p_id[~pat] = self._mother[g][li[~pat]]
+                    if pat.any():
+                        p_id[pat] = self._father[g][li[pat]]
                     # one row per holder: parent's first haplotype, first strand, switch range
                     tab = np.full((h1 - h0, 4), -1, dtype=np.int64)
-                    tab[lh, 0] = 2 * par[2 * np.arange(lh.shape[0]) + (lh & 1)]
+                    tab[lh, 0] = 2 * p_id
                     tab[lh, 1] = t.start
                     tab[lh, 2] = t.offsets[:-1]
                     tab[lh, 3] = t.offsets[1:]
@@ -1438,7 +1517,11 @@ class MosaicStore(GenomeStore):
                     r_left, r_founder, tab, sw)
             p_off, lo, holder = _trace_step(args, 2 * n, exact=amap.shape[0] > 0)
             del args
-        return Mosaic(p_off, lo, (-(holder + 1)).astype(np.int32))
+        if holder.dtype == np.int32:
+            f_out = -(holder + np.int32(1))
+        else:
+            f_out = (-(holder + 1)).astype(np.int32)
+        return Mosaic(p_off, lo, f_out)
 
     def _parents_of(self, pog: np.ndarray, built: dict):
         """``(parents, pidx)`` for `_compose` from parent-of-gamete global ids: read in place
@@ -1570,12 +1653,48 @@ class MosaicStore(GenomeStore):
                 return out
         return self._decode_mosaics(prep, n, sv, what)
 
+    def _prep_scratch(self, prep, sv: _Sites) -> tuple[np.ndarray, np.ndarray] | None:
+        if not isinstance(prep, _Prep) or (not self.founders.packed and sv.is_range):
+            return None
+        if prep._scratch is None:
+            k = self.founders.n_haplotypes
+            prep._scratch = (np.zeros(k, dtype=np.uint8), np.full(k, -1, dtype=np.int32))
+        return prep._scratch
+
     def _decode_mosaics(self, prep: list, n: int, sv: _Sites, what: str) -> np.ndarray:
         prep = self._resolve(prep)
         if self._site:
             return self._decode_labels(prep, n, sv, what)
+        scratch = self._prep_scratch(prep, sv) if what != "origin" else None
         return _decode_parts(self.founders, prep, n, sv, what, self.founder_block_bytes,
-                             self._ident_rows)
+                             self._ident_rows, scratch=scratch)
+
+    def _decode_bed_into(self, prep: list, n: int, sv: _Sites, out: np.ndarray,
+                         out_row0: int) -> None:
+        """Decode genotypes directly into PLINK .bed bytes ``out[out_row0 : out_row0 + sv.m]``."""
+        if self._tracked is not None and isinstance(prep, _Prep):
+            x = self._decode_tracked(prep.ind, n, sv, "genotypes")
+            if x is not None:
+                _k.pack_dosages_bed(x, out, out_row0)
+                return
+        prep = self._resolve(prep)
+        if not self._site and len(prep) == 1 and not prep[0][0].has_flips:
+            mos, rows, sel = prep[0]
+            if isinstance(prep, _Prep):
+                if prep._bed_inv is None:
+                    inv = np.empty(n, dtype=np.int64)
+                    inv[sel] = np.arange(sel.shape[0], dtype=np.int64)
+                    prep._bed_inv = inv
+                inv_rows = prep._bed_inv
+            else:
+                inv_rows = np.empty(n, dtype=np.int64)
+                inv_rows[sel] = np.arange(sel.shape[0], dtype=np.int64)
+            scratch = self._prep_scratch(prep, sv)
+            _decode_bed_part(self.founders, mos, rows, inv_rows, sv, self.founder_block_bytes,
+                             self._ident_rows, out, out_row0, scratch=scratch)
+            return
+        x = self._decode_mosaics(prep, n, sv, "genotypes")
+        _k.pack_dosages_bed(x, out, out_row0)
 
     def _decode_labels(self, parts: list, n: int, sv: _Sites, what: str) -> np.ndarray:
         """`_decode` at site resolution: founder labels read at the sites, in blocks."""
@@ -1684,29 +1803,46 @@ class MosaicStore(GenomeStore):
         return H
 
     def _build_tracked(self, g: int) -> np.ndarray:
-        """Bits of generation ``g`` at the tracked sites, decoded in blocks of individuals."""
+        """Bits of generation ``g`` at the tracked sites, decoded in site blocks aligned to
+        64-site words (so each founder tile is read once rather than once per individual chunk)."""
         sl = self.generation_slices[g]
         n = sl.stop - sl.start
         m = int(self._tracked.shape[0])
         H = np.zeros((n, 2, self._tracked_words()), dtype=np.uint64)
-        step = max(1, 2**27 // (2 * m))  # about 128 MB of unpacked alleles per block
-        sv = _Sites(self.map, self._tracked)
+        if n == 0 or m == 0:
+            return H
+        # Aim for ~128 MB of unpacked (n, 2, site_step) uint8 alleles per block, aligned to
+        # 64-site uint64 words (and to founder decode_width when it fits the budget).
+        words_per_block = max(1, 2**27 // max(1, 2 * n * 64))
+        dw = getattr(self.founders, "decode_width", None)
+        if dw and dw >= 64 and dw % 64 == 0:
+            w_tile = dw // 64
+            if words_per_block >= w_tile:
+                words_per_block = (words_per_block // w_tile) * w_tile
+        site_step = words_per_block * 64
+        if g == 0:
+            rows = (None if 2 * n == self.founders.n_haplotypes
+                    else np.arange(2 * n, dtype=np.int64))
+            for s0 in range(0, m, site_step):
+                s1 = min(m, s0 + site_step)
+                w0, w1 = s0 >> 6, (s1 + 63) >> 6
+                X = self.founders.take(self._tracked[s0:s1], rows).reshape(n, 2, s1 - s0)
+                _k.pack_haplotype_words(np.ascontiguousarray(X), H[:, :, w0:w1])
+            return H
         rep = None
-        if g and not self._available(g):
+        if not self._available(g):
             # composed once for all blocks; not a read (it is not kept, and not noted for auto)
             rep = self._mosaics_for(np.arange(sl.start, sl.stop, dtype=np.int64), read=False)
-        for i0 in range(0, n, step):
-            i1 = min(n, i0 + step)
-            if g == 0:
-                rows = np.arange(2 * i0, 2 * i1, dtype=np.int64)
-                X = self.founders.take(self._tracked, rows).reshape(i1 - i0, 2, m)
-            else:
-                local = np.arange(i0, i1, dtype=np.int64)
-                src = self._generation_mosaic(g) if rep is None else rep
-                prep = _Prep([(src, _hap_rows(local), np.arange(i1 - i0, dtype=np.int64))], None)
-                prep.resolved = True
-                X = self._decode_mosaics(prep, i1 - i0, sv, "haplotypes")
-            _k.pack_haplotype_words(np.ascontiguousarray(X), H[i0:i1])
+        src = self._generation_mosaic(g) if rep is None else rep
+        local = np.arange(n, dtype=np.int64)
+        prep = _Prep([(src, _hap_rows(local), local)], None)
+        prep.resolved = True
+        for s0 in range(0, m, site_step):
+            s1 = min(m, s0 + site_step)
+            w0, w1 = s0 >> 6, (s1 + 63) >> 6
+            sv = _Sites(self.map, self._tracked[s0:s1])
+            X = self._decode_mosaics(prep, n, sv, "haplotypes")
+            _k.pack_haplotype_words(np.ascontiguousarray(X), H[:, :, w0:w1])
         return H
 
     def _splice_tracked(self, g: int, pog: np.ndarray, t, mut: Mutations | None = None) -> None:

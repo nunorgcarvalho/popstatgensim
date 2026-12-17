@@ -35,7 +35,7 @@ from .map import GenomeMap
 from .mosaic import Mosaic
 
 __all__ = ["IBDSegments", "IBDSharing", "haplotype_ibd", "ibd_segments", "ibd_sharing",
-           "ibd_kinship", "sharing_ticks"]
+           "ibd_kinship", "ibd_sharing_all", "sharing_ticks"]
 
 
 def _kern():
@@ -217,6 +217,39 @@ def ibd_sharing(map: GenomeMap, mosaic: Mosaic, pairs, labels=None) -> IBDSharin
                       shared_cm=_cm(map, t[:, 0] + t[:, 1]))
 
 
+def _group_segments_by_founder(mosaic: Mosaic, total: int):
+    """Group all segments of ``mosaic`` by founder haplotype (skipping singleton founders),
+    sorted by start within each group, using compact int32/uint32 arrays when safe."""
+    n_seg = int(mosaic.left.shape[0])
+    hap_dtype = np.int32 if mosaic.n_haps < (1 << 31) else np.int64
+    tick_dtype = np.uint32 if total < (1 << 32) else np.int64
+    if n_seg == 0:
+        return (np.zeros(0, dtype=hap_dtype), np.zeros(0, dtype=tick_dtype),
+                np.zeros(0, dtype=tick_dtype), np.zeros(1, dtype=np.int64))
+    off = mosaic.offsets
+    hap = np.repeat(np.arange(mosaic.n_haps, dtype=hap_dtype), np.diff(off))
+    start = mosaic.left.astype(tick_dtype, copy=False)
+    end = np.empty(n_seg, dtype=tick_dtype)
+    end[:-1] = start[1:]
+    end[off[1:] - 1] = total
+    founder = mosaic.founder
+    f_max = int(founder.max())
+    if f_max >= 0 and f_max < max(2_000_000, 4 * n_seg):
+        return _kern().group_by_founder_and_start(hap, start, end, founder, f_max + 1)
+    # Fallback for extremely sparse/large founder ids: packed 64-bit sort if it fits
+    wf = f_max.bit_length() if f_max >= 0 else 64
+    ws = int(total).bit_length()
+    if f_max >= 0 and wf + ws <= 63:
+        packed = (founder.astype(np.int64) << ws) | start.astype(np.int64)
+        order = np.argsort(packed, kind="stable")
+    else:
+        order = np.lexsort((start, founder))
+    hap, start, end, founder = hap[order], start[order], end[order], founder[order]
+    cut = np.flatnonzero(founder[1:] != founder[:-1]) + 1
+    group_off = np.concatenate([[0], cut, [founder.size]]).astype(np.int64)
+    return hap, start, end, group_off
+
+
 def ibd_kinship(map: GenomeMap, mosaic: Mosaic):
     """Sparse realized kinship matrix of the individuals of ``mosaic``.
 
@@ -236,38 +269,105 @@ def ibd_kinship(map: GenomeMap, mosaic: Mosaic):
     import scipy.sparse as sp
 
     n = mosaic.n_haps // 2
-    total = np.int64(map.total_ticks)
-    off = mosaic.offsets
-    hap = np.repeat(np.arange(mosaic.n_haps, dtype=np.int64), np.diff(off))
-    start = mosaic.left.astype(np.int64)
-    end = np.empty_like(start)
-    if start.size:
-        end[:-1] = start[1:]
-        end[off[1:] - 1] = total
-    founder = mosaic.founder
-    order = np.lexsort((start, founder))
-    hap, start, end, founder = hap[order], start[order], end[order], founder[order]
-    cut = np.flatnonzero(founder[1:] != founder[:-1]) + 1
-    group_off = np.concatenate([[0], cut, [founder.size]]).astype(np.int64)
+    total = int(map.total_ticks)
+    hap, start, end, group_off = _group_segments_by_founder(mosaic, total)
     k = _kern()
-    counts = np.zeros(group_off.size - 1, dtype=np.int64)
+    counts = np.zeros(max(group_off.size - 1, 0), dtype=np.int64)
     if counts.size:
         k.overlap_count(hap, start, end, group_off, counts)
     out_off = np.zeros(counts.size + 1, dtype=np.int64)
     np.cumsum(counts, out=out_off[1:])
     n_pairs = int(out_off[-1])
-    ea = np.empty(n_pairs, dtype=np.int64)
-    eb = np.empty(n_pairs, dtype=np.int64)
-    el = np.empty(n_pairs, dtype=np.int64)
+    ea = np.empty(n_pairs, dtype=hap.dtype)
+    eb = np.empty(n_pairs, dtype=hap.dtype)
+    el = np.empty(n_pairs, dtype=start.dtype)
     if n_pairs:
         k.overlap_fill(hap, start, end, group_off, out_off[:-1].copy(), ea, eb, el)
-    ia, ib = ea // 2, eb // 2
+    ia, ib = ea >> 1, eb >> 1
     w = el.astype(np.float64) / (4.0 * float(total))
     # every haplotype pair is emitted once: mirror it (a within-individual pair adds 2x to
     # the diagonal, as both orders count); the diagonal's own pairs (a, a) give 1/2
-    rows = np.concatenate([ia, ib, np.arange(n, dtype=np.int64)])
-    cols = np.concatenate([ib, ia, np.arange(n, dtype=np.int64)])
+    diag = np.arange(n, dtype=ia.dtype)
+    rows = np.concatenate([ia, ib, diag])
+    cols = np.concatenate([ib, ia, diag])
     vals = np.concatenate([w, w, np.full(n, 0.5)])
     phi = sp.csr_matrix((vals, (rows, cols)), shape=(n, n))
     phi.sum_duplicates()
     return phi
+
+
+def ibd_sharing_all(map: GenomeMap, mosaic: Mosaic, min_kinship: float = 0.0
+                    ) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Single-sweep exact IBD sharing for all distinct pairs ``(r < s)`` with realized kinship
+    strictly above ``min_kinship``.
+
+    Returns ``(r, s, kinship, ibd1, ibd2, shared_cm)``, with ``r, s`` individual rows of
+    ``mosaic`` (``r < s``). Matches `ibd_kinship` + `ibd_sharing` exactly in one sweep.
+    """
+    n = mosaic.n_haps // 2
+    total = int(map.total_ticks)
+    hap, start, end, group_off = _group_segments_by_founder(mosaic, total)
+    k = _kern()
+    counts = np.zeros(max(group_off.size - 1, 0), dtype=np.int64)
+    if counts.size:
+        k.overlap_count_diff_ind(hap, start, end, group_off, counts)
+    out_off = np.zeros(counts.size + 1, dtype=np.int64)
+    np.cumsum(counts, out=out_off[1:])
+    m = int(out_off[-1])
+    if m == 0:
+        z_i = np.zeros(0, dtype=np.int64)
+        z_f = np.zeros(0, dtype=np.float64)
+        return z_i, z_i, z_f, z_f, z_f, z_f
+    ea = np.empty(m, dtype=hap.dtype)
+    eb = np.empty(m, dtype=hap.dtype)
+    es = np.empty(m, dtype=start.dtype)
+    ee = np.empty(m, dtype=start.dtype)
+    k.overlap_fill_pieces_diff_ind(hap, start, end, group_off, out_off[:-1].copy(), ea, eb, es, ee)
+    # ea < eb and (ea >> 1) < (eb >> 1) because distinct individuals have disjoint [2i, 2i+1]
+    ia = ea >> 1
+    ib = eb >> 1
+    combo = (((ea & 1) << 1) | (eb & 1)).astype(np.int8)
+    del ea, eb
+    # Group overlap pieces by individual pair (ia, ib)
+    if n < (1 << 31):
+        key = ia.astype(np.int64) * np.int64(n) + ib.astype(np.int64)
+        order = np.argsort(key, kind="stable")
+        skey = key[order]
+        del key
+        cuts = np.flatnonzero(skey[1:] != skey[:-1]) + 1
+        first = np.empty(cuts.size + 1, dtype=np.int64)
+        first[0] = 0
+        first[1:] = cuts
+        pair_off = np.empty(cuts.size + 2, dtype=np.int64)
+        pair_off[:-1] = first
+        pair_off[-1] = skey.size
+        pr = skey[first] // np.int64(n)
+        ps = skey[first] % np.int64(n)
+        del skey
+    else:
+        order = np.lexsort((ib, ia))
+        sia, sib = ia[order], ib[order]
+        cuts = np.flatnonzero((sia[1:] != sia[:-1]) | (sib[1:] != sib[:-1])) + 1
+        first = np.empty(cuts.size + 1, dtype=np.int64)
+        first[0] = 0
+        first[1:] = cuts
+        pair_off = np.empty(cuts.size + 2, dtype=np.int64)
+        pair_off[:-1] = first
+        pair_off[-1] = sia.size
+        pr, ps = sia[first].astype(np.int64), sib[first].astype(np.int64)
+        del sia, sib
+    combo, es, ee = combo[order], es[order], ee[order]
+    del order, ia, ib
+    n_pairs = pr.shape[0]
+    s1 = np.empty(n_pairs, dtype=np.int64)
+    s2 = np.empty(n_pairs, dtype=np.int64)
+    sc = np.empty(n_pairs, dtype=np.int64)
+    k.pair_ibd_totals(pair_off, combo, es, ee, s1, s2, sc)
+    tot_f = float(total)
+    kin = sc.astype(np.float64) / (4.0 * tot_f)
+    keep = kin > min_kinship
+    if not keep.all():
+        pr, ps, kin, s1, s2 = pr[keep], ps[keep], kin[keep], s1[keep], s2[keep]
+    s1f = s1.astype(np.float64)
+    s2f = s2.astype(np.float64)
+    return pr, ps, kin, s1f / tot_f, s2f / tot_f, _cm(map, s1f + s2f)

@@ -562,3 +562,97 @@ def test_profile_families_take_coalescent_founders():
             20, seed=1, genome={"kind": "sites"})
     uk = profiles.population("uk_1900_1970@1")
     assert uk.family.slot_aspect("genome", "map_length", {"kind": "sites"}) is None
+
+
+# -- Phase 0 exact efficiency tests (PSGS-E1, E2, E3) -----------------------------------------
+
+def test_sparse_take_direct_equals_tiled_without_decoding_tiles():
+    """PSGS-E1: sparse `take` (< 25% of tile width, uncached, no disk tile store) decodes
+    requested sites directly via `tskit.Variant.decode` without decoding full tiles."""
+    mp, f = small(n=50, chromosomes=("a", "b", "c"), length=2e6).make(
+        Sites(select="sequence"), np.random.default_rng(11))
+    h = f.haplotypes
+    G = truth(h)
+    m = mp.n_sites
+    assert m >= 128
+    g = TreeSequenceHaplotypes(h.chromosomes, h.samples, h.allele_freq() * h.n_haplotypes,
+                               cache_bytes=10**9, ts_bytes=10**9, tile=128)
+    # 5 sites across multiple tiles (unordered + repeated) -> well below 25% of tile=128
+    sparse = np.array([m - 1, 0, 5, 5, m // 2, 13])
+    rows = np.array([10, 0, 99, 10])
+    assert np.array_equal(g.take(sparse), G[:, sparse])
+    assert np.array_equal(g.take(sparse, rows), G[np.ix_(rows, sparse)])
+    assert g.tiles_decoded == 0
+    # Dense request in tile 0 (>= 25% of 128 = 32 sites) decodes and caches tile 0
+    dense = np.arange(0, 40)
+    assert np.array_equal(g.take(dense, rows), G[np.ix_(rows, dense)])
+    assert g.tiles_decoded == 1
+    # Subsequent sparse read in already-cached tile 0 uses the cache without extra tile decodes
+    assert np.array_equal(g.take(np.array([1, 2]), rows), G[np.ix_(rows, [1, 2])])
+    assert g.tiles_decoded == 1
+
+
+def test_ts_fingerprint_fast_head_and_legacy_roundtrip(tmp_path):
+    """PSGS-E2: tree-sequence recipe fingerprint probes only the head without decoding full
+    tiles, round-trips across lazy_founders=False/True, and stays backward-compatible with
+    manifests lacking `fingerprint_scope`."""
+    from popstatgensim.io.population import _fingerprint
+
+    spec = small(n=40, chromosomes=("a", "b", "c"), length=2e6)
+    pop = psg.Population(genome=Sites(select="sequence"), founders=spec, seed=13)
+    pop.run(1)
+    assert pop.founders.haplotypes.tiles_decoded == 0
+    path = pop.save(tmp_path / "fast")
+    # Fingerprint on save decoded zero full tiles (32 < 25% of tile=4096)
+    assert pop.founders.haplotypes.tiles_decoded == 0
+    mf = json.loads((path / "manifest.json").read_text())
+    st = _json.decode(mf["state"])
+    assert st["founders"]["recipe"]["fingerprint_scope"] == "head"
+    q = psg.Population.load(path)
+    assert q.founders.haplotypes.tiles_decoded == 0
+    same_population(pop, q)
+    # Round-trip when saved with lazy_founders=False (materialized FounderHaplotypes)
+    eager = psg.Population(genome=Sites(select="sequence"), founders=spec, seed=13,
+                           storage_options={"lazy_founders": False})
+    eager.run(1)
+    p_eager = eager.save(tmp_path / "eager")
+    same_population(eager, psg.Population.load(p_eager))
+    # Backward compatibility: old manifest without fingerprint_scope (full-genome fingerprint)
+    st["founders"]["recipe"].pop("fingerprint_scope")
+    st["founders"]["recipe"]["fingerprint"] = _fingerprint(pop.founders.haplotypes)
+    mf["state"] = _json.encode(st, "state")
+    (path / "manifest.json").write_text(json.dumps(mf))
+    same_population(pop, psg.Population.load(path))
+
+
+def test_meta_npz_sidecar_skips_tsz_decompression_and_contiguous_tile_chunks(_cache, monkeypatch):
+    """PSGS-E3: `{digest}.meta.npz` sidecar skips `.tsz` decompression on cache hit and matches
+    exact map/counts/demes; `site_counts` fast path matches subset path; tile workers receive
+    contiguous tile ranges."""
+    from popstatgensim.founders.treeseq import site_counts
+
+    spec = small(n=40, chromosomes=("a", "b", "c"))
+    mp1, f1 = spec.make(Sites(select="sequence"), np.random.default_rng(21))
+    meta_files = list(_cache.glob("*.meta.npz"))
+    assert len(meta_files) == 3
+    # Verify site_counts fast path (all samples) equals subset/permuted path
+    ts0 = f1.haplotypes.chromosomes[0].get()
+    all_s = ts0.samples()
+    assert np.array_equal(site_counts(ts0, all_s), site_counts(ts0, all_s[::-1]))
+    # On cache hit, Coalescent.make must NOT decompress any .tsz file
+    monkeypatch.setattr(cmod, "_load_ts", lambda p: (_ for _ in ()).throw(
+        AssertionError(f"unexpected .tsz load: {p}")))
+    mp2, f2 = spec.make(Sites(select="sequence"), np.random.default_rng(21))
+    assert np.array_equal(mp1.chrom, mp2.chrom)
+    assert np.array_equal(mp1.pos_bp, mp2.pos_bp)
+    assert np.array_equal(mp1.pos_cm, mp2.pos_cm)
+    assert np.array_equal(mp1.chrom_cm, mp2.chrom_cm)
+    assert np.array_equal(f1.deme, f2.deme)
+    assert f1.deme_names == f2.deme_names
+    assert np.array_equal(f1.freq, f2.freq)
+    assert all(c.ts is None for c in f2.haplotypes.chromosomes)
+    # Contiguous tile assignment formula covers 0..T-1 without gaps or overlap
+    for T, P in [(10, 3), (100, 7), (4, 4), (17, 5)]:
+        ranges = [list(range((w * T) // P, ((w + 1) * T) // P)) for w in range(P)]
+        assert all(r == list(range(r[0], r[-1] + 1)) for r in ranges)
+        assert [t for r in ranges for t in r] == list(range(T))

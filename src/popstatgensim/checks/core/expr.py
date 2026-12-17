@@ -956,7 +956,8 @@ class Labeled:
                 if la.shape == lb.shape and np.array_equal(la, lb):
                     labels[d] = la
                 else:
-                    common = np.array([x for x in la if x in set(lb.tolist())])
+                    lb_set = set(lb.tolist())
+                    common = np.array([x for x in la.tolist() if x in lb_set])
                     if common.size == 0:
                         raise ExprError(f"dimension {d!r}: the operands share no labels")
                     labels[d] = common

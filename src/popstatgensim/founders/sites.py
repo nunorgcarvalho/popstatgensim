@@ -45,7 +45,12 @@ from dataclasses import dataclass, field
 
 import numpy as np
 
-__all__ = ["SiteRule", "parse_rule", "select_sites", "ARRAY_RULES", "SiteSelection"]
+__all__ = ["SiteRule", "parse_rule", "select_sites", "select_array_sites",
+           "ArrayShortfallError", "ARRAY_RULES", "SiteSelection"]
+
+
+class ArrayShortfallError(ValueError):
+    """Raised when strict array site selection encounters MAF or spatial window shortfall."""
 
 #: The array rules by version: density (sites per bp) and the spectrum's name.
 ARRAY_RULES: dict[int, dict] = {
@@ -130,7 +135,27 @@ def _shares(total: int, probs: np.ndarray) -> np.ndarray:
     return base
 
 
-def _array_select(maf: np.ndarray, length_bp: float, version: int) -> tuple[np.ndarray, dict]:
+def select_array_sites(maf: np.ndarray, length_bp: float, version: int = ARRAY_VERSION, *,
+                       positions: np.ndarray | None = None, strict: bool = False,
+                       window_bp: float = 1_000_000.0) -> tuple[np.ndarray, dict]:
+    """Select ascertained array sites matching ``ARRAY_RULES[version]`` MAF spectrum and density.
+
+    Parameters
+    ----------
+    maf : (S,) float array
+        Minor allele frequencies of polymorphic candidate sites (in position order).
+    length_bp : float
+        Chromosome span in base pairs.
+    version : int
+        Version of `ARRAY_RULES`.
+    positions : (S,) float array, optional
+        Base-pair positions of candidate sites (for spatial window shortfall checks).
+    strict : bool
+        If True, raise `ArrayShortfallError` if any MAF bin or spatial window has shortfall.
+    window_bp : float
+        Spatial window width in bp used to verify uniform spatial coverage when ``positions``
+        is provided (default 1 Mb).
+    """
     from .spectra import allele_spectrum
 
     rule = ARRAY_RULES[version]
@@ -142,22 +167,67 @@ def _array_select(maf: np.ndarray, length_bp: float, version: int) -> tuple[np.n
     b[maf == edges[-1]] = edges.size - 2                  # the last bin is closed
     keep = []
     short = 0
+    bin_shortfalls: dict[int, int] = {}
     for j in range(want.shape[0]):
         cand = np.flatnonzero(b == j)
         k = int(want[j])
-        if k == 0 or cand.size == 0:
+        if k == 0:
+            continue
+        if cand.size == 0:
             short += k
+            bin_shortfalls[j] = k
             continue
         if cand.size < k:
-            short += k - cand.size
+            deficit = k - int(cand.size)
+            short += deficit
+            bin_shortfalls[j] = deficit
         keep.append(cand[_spread(cand.size, k)])
     ids = np.unique(np.concatenate(keep)) if keep else np.zeros(0, np.int64)
-    return ids, {"target": target, "shortfall": int(short)}
+
+    window_shortfall = 0
+    if positions is not None and positions.size > 0 and target > 0:
+        pos = np.asarray(positions, dtype=np.float64)
+        span = float(pos[-1] - pos[0])
+        if span >= 2.0 * window_bp:
+            n_win = max(1, int(round(span / window_bp)))
+            exp_per_win = target / n_win
+            if exp_per_win >= 5.0:
+                w_edges = np.linspace(pos[0], pos[-1], n_win + 1)
+                kept_pos = pos[ids] if ids.size else np.empty(0, dtype=np.float64)
+                kept_win = np.histogram(kept_pos, bins=w_edges)[0]
+                cand_win = np.histogram(pos, bins=w_edges)[0]
+                # A window with expected >= 5 sites is short if it got 0 kept sites
+                # (skip multi-Mb unsequenced gaps like centromeres where cand_win == 0 only
+                # when adjacent windows are also empty; on continuous regions every window
+                # should have sites).
+                max_gap = float(np.diff(pos).max()) if pos.size > 1 else 0.0
+                if max_gap < 3.0 * window_bp:
+                    window_shortfall = int((kept_win == 0).sum())
+                else:
+                    window_shortfall = int(((cand_win > 0) & (kept_win == 0)).sum())
+
+    report = {"target": target, "shortfall": int(short),
+              "window_shortfall": int(window_shortfall)}
+    if bin_shortfalls:
+        report["bin_shortfalls"] = bin_shortfalls
+    if strict and (short > 0 or window_shortfall > 0):
+        raise ArrayShortfallError(
+            f"array site selection shortfall: {short} MAF-bin sites short "
+            f"(bins {sorted(bin_shortfalls)}), {window_shortfall} empty spatial windows "
+            f"(target={target}, kept={ids.size})"
+        )
+    return ids, report
+
+
+def _array_select(maf: np.ndarray, length_bp: float, version: int, *,
+                  positions: np.ndarray | None = None, strict: bool = False) -> tuple[np.ndarray, dict]:
+    return select_array_sites(maf, length_bp, version, positions=positions, strict=strict)
 
 
 def select_sites(rule: SiteRule, counts: list[np.ndarray], n_haplotypes: int,
                  positions: list[np.ndarray], lengths: list[float],
-                 wanted: list[np.ndarray] | None = None) -> SiteSelection:
+                 wanted: list[np.ndarray] | None = None, *,
+                 strict_array: bool = False) -> SiteSelection:
     """Apply ``rule`` chromosome by chromosome.
 
     Parameters
@@ -171,6 +241,9 @@ def select_sites(rule: SiteRule, counts: list[np.ndarray], n_haplotypes: int,
         Each chromosome's length in bp (the span of its genetic map), for the array density.
     wanted : list of int arrays, optional
         For ``"positions"``: the base-pair positions wanted on each chromosome.
+    strict_array : bool
+        If True and ``rule.kind == "array"``, raise `ArrayShortfallError` on any MAF or
+        spatial window bin shortfall.
     """
     ids, rep = [], {"rule": rule.label, "per_chromosome": []}
     for c, cnt in enumerate(counts):
@@ -185,7 +258,8 @@ def select_sites(rule: SiteRule, counts: list[np.ndarray], n_haplotypes: int,
             sel = np.flatnonzero(poly & (maf >= rule.maf - 1e-12))
         elif rule.kind == "array":
             cand = np.flatnonzero(poly)
-            sub, extra = _array_select(maf[cand], lengths[c], rule.version)
+            sub, extra = _array_select(maf[cand], lengths[c], rule.version,
+                                       positions=positions[c][cand], strict=strict_array)
             sel = cand[sub]
             info.update(extra)
         else:

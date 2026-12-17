@@ -64,7 +64,7 @@ def add_designed_generations(pop, ped) -> None:
         coords = pop._coords[-1]
         pop._coords.append(coords)
         pop._offspring_attrs(g, new, res, coords)
-        pop._evaluate(g)
+        pop._eval_or_defer(g, eager=pop._needs_eager_traits())
         pop.log.append({"generation": g, "n": int(new.stop - new.start), "structure": None,
                         "deme_map": None, "migration": None, "mating": res.diagnostics,
                         "traits": pop.architecture.diagnostics.get(g, {}), "recorders": {},
@@ -154,7 +154,7 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
                                union=ind0.union[rows], deme=ind0.deme[rows],
                                attrs={k: np.asarray(v)[rows] for k, v in attrs.items()})
         new._coords.append(old._coords[g])
-        new._evaluate(g)
+        new._eval_or_defer(g, eager=new._needs_eager_traits())
     if "role" in attrs:                       # the founders' roles (a new column starts at -1)
         new.individuals.add_attr("role", np.asarray(attrs["role"])[:n0], generation=0)
     if getattr(old, "birth_years", None) is not None:   # years drawn during the run
