@@ -11,5 +11,5 @@ export_layout: ukb_like
 overrides: {}
 targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
 provenance:
-  doc: validation/deep_time/dispersal/ (results/f4c_R30.json)
+  doc: "validation/deep_time/dispersal/ (results/f4c_R30.json)"
   from: "simulation:ukb_like@6 on population:uk_1900_1970@7 (D-0176, D-0178); no fit record yet"

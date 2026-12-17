@@ -47,5 +47,5 @@ provides:
 size: {unit: per_generation, fitted_at: [735296]}
 targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
 provenance:
-  doc: validation/deep_time/dispersal/ (the dispersal refit: fit_f4.py, results/f4c_R30.json; D-0176, D-0178)
+  doc: "validation/deep_time/dispersal/ (the dispersal refit, fit_f4.py and results/f4c_R30.json; D-0176, D-0178)"
   from: "population:uk_1900_1970@6 with dispersal_history (task-20261216-060000); everything else unchanged"
