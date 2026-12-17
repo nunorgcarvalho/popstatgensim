@@ -48,6 +48,43 @@ def fit_u(coef, real, var, keys, lo, hi):
     return grid[i], float(sse[i])
 
 
+def f5_correction(a, u, y, keys):
+    """Factors c_gb = (hap-IBD ratio - 1) / (fast-path ratio - 1) at the F5 point(s): the stage C
+    pipeline (coalescent founders, array sites, hap-IBD on chr21/22) against the fast path's
+    hap-IBD-equivalent curve there. Seeds are averaged; the factor's SE is from their spread
+    (Poisson when only one)."""
+    import glob
+
+    from summarize import rates
+
+    recs = []
+    for p in sorted(glob.glob(os.path.join(a.f5, "c_*.json"))):
+        r = json.load(open(p))
+        ar = r["args"]
+        if ("hapibd" in r and int(ar["runin"]) == a.runin and ar["t_switch"] == BASE["t_switch"]
+                and abs(ar["scale_e"] - BASE["scale_e"]) < 1e-9 and ar["long_e"] != 0.08):
+            recs.append(r)
+    if not recs:
+        return None
+    out = {"points": sorted({r["args"]["long_e"] for r in recs}), "n_runs": len(recs),
+           "factor": {}, "factor_se": {}, "hapibd": {}}
+    for g, b in keys:
+        f, fs = [], []
+        for r in recs:
+            run = "min2" if b == "2-4" else "min4"
+            w, bb, sw, sb = rates(r["hapibd"][run], g, b, r["hapibd"]["span_cm"])
+            h = w / bb
+            fast = np.polyval(curve_fit(u, y[(g, b)]), np.log(r["args"]["long_e"]))
+            f.append((h - 1.0) / (fast - 1.0))
+            fs.append(h * np.hypot(sw / w, sb / bb) / (fast - 1.0))
+        k = f"{g}|{b}"
+        out["factor"][k] = float(np.mean(f))
+        out["factor_se"][k] = float(np.std(f, ddof=1) / np.sqrt(len(f)) if len(f) > 1
+                                    else fs[0])
+        out["factor_se"][k] = max(out["factor_se"][k], float(np.mean(fs)) / np.sqrt(len(f)))
+    return out
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("--summary", default="/n/scratch/users/n/nur479/dispersal_refit/summary.json")
@@ -57,6 +94,9 @@ def main():
     ap.add_argument("--groups", nargs="+", default=["center", "square"])
     ap.add_argument("--boot", type=int, default=2000)
     ap.add_argument("--seed", type=int, default=7)
+    ap.add_argument("--f5", default=None,
+                    help="directory of F5 calibration runs (calib_point.py) at this R: rescale the "
+                         "fast-path curves so that ratio - 1 matches their hap-IBD ratios there")
     ap.add_argument("--out", default=None)
     a = ap.parse_args()
     S = json.load(open(a.summary))
@@ -89,6 +129,14 @@ def main():
             real[(g, b)] = real_all[GROUPS[g]][b]["ratio"]
             s2_real[(g, b)] = real_all[GROUPS[g]][b]["ratio_se"] ** 2
     fit_keys = [(g, b) for g in a.groups for b in a.fit_bands]
+    corr = f5_correction(a, u, y, keys) if a.f5 else None
+    if corr:
+        for k in keys:
+            c = corr["factor"][f"{k[0]}|{k[1]}"]
+            y[k] = 1.0 + c * (y[k] - 1.0)
+            pois[k] = pois[k] * c
+            s2_sim[k] = s2_sim[k] * c * c + (corr["factor_se"][f"{k[0]}|{k[1]}"] *
+                                             float(np.mean(y[k] - 1.0)) / c) ** 2
     var = {k: s2_sim[k] + s2_real[k] for k in fit_keys}
     lo, hi = u.min() - 0.5, u.max() + 0.5     # a little extrapolation, flagged below
 
@@ -124,6 +172,7 @@ def main():
                                       base_pt["converted"][g][b]["hapibd_equiv"] for b in BANDS}
                                   for g in GROUPS}})
     res = {"runin": a.runin, "base": BASE, "fit_bands": a.fit_bands, "groups": a.groups,
+           "f5_correction": corr,
            "scan_long_e": [p["long_e"] for p in scan],
            "long_e": float(np.exp(u_hat)), "log_long_e": float(u_hat),
            "log_long_e_se": float(np.std(boot_u, ddof=1)),
@@ -147,6 +196,10 @@ def main():
         print(f"  {g}: " + "; ".join(
             f"{b} {v['fitted']:.3f}±{v['se']:.3f} (real {v['real']:.3f})" if v["real"] else
             f"{b} {v['fitted']:.3f}±{v['se']:.3f}" for b, v in fitted[g].items()))
+    if corr:
+        print("  F5 factors (ratio - 1, stage C / fast path): " + "; ".join(
+            f"{k} {v:.3f}±{corr['factor_se'][k]:.3f}" for k, v in corr["factor"].items()
+            if k.split("|")[1] != "2-4"))
     for e in effects:
         print(f"  F3 t={e['t_switch']} s={e['scale_e']:g} seed={e['seed']}: " + "; ".join(
             f"{g} " + " ".join(f"{b}:{d:+.3f}" for b, d in e["delta"][g].items()) for g in GROUPS))
