@@ -327,7 +327,7 @@ on a Broadwell E5-2683 v4):
 
 | | rounds, scale 0.1 | rounds, full | yearly A, scale 0.1 | yearly A, full |
 |---|---|---|---|---|
-| run per generation | 0.8 | 2.7 | 20.8 | 175-179 (Platinum), 268 (Broadwell) |
+| run per generation | 0.8 | 2.7 | 20.8 | 171-179 (Platinum), 268 (Broadwell) |
 | run, 8 generations | 6 | 22 | 166 | 1,366-1,433 (Platinum), 2,146 (Broadwell) |
 | cohort draws (4 cohorts) | 8 | 87 | 11 | 100 |
 | population readings | 44 | 470 | 47 | 453 |
