@@ -1042,14 +1042,63 @@ def copy_tree_sequences(founders: Founders, dest) -> list[str]:
 # AmplifiedCoalescent (opt-in panmictic WF expansion for non-uk_fitted stress tests)
 # ---------------------------------------------------------------------------------------------
 
+def _mosaic_allele_counts(mp: GenomeMap, base: FounderHaplotypes, mosaic) -> np.ndarray:
+    """Exact allele-1 count across all amplified haplotypes of ``mosaic`` at every site of ``mp``,
+    sweeping copy weights over the smaller ``base`` panel instead of decoding all target rows."""
+    M = int(mp.n_sites)
+    K_base = int(base.n_haplotypes)
+    ticks = np.asarray(mp.ticks, dtype=np.int64)
+    offsets = np.asarray(mosaic.offsets, dtype=np.int64)
+    left = np.asarray(mosaic.left, dtype=np.int64)
+    founder = np.asarray(mosaic.founder, dtype=np.int32)
+    n_seg = left.size
+    if n_seg == 0 or M == 0:
+        return np.zeros(M, dtype=np.int64)
+    s0 = np.searchsorted(ticks, left, side="left")
+    s1 = np.empty(n_seg, dtype=np.int64)
+    s1[:-1] = s0[1:]
+    s1[offsets[1:] - 1] = M
+    valid = s0 < s1
+    s0_v, s1_v, f_v = s0[valid], s1[valid], founder[valid]
+    ev_site = np.concatenate([s0_v, s1_v])
+    ev_fnd = np.concatenate([f_v, f_v])
+    ev_delta = np.concatenate([np.ones(s0_v.size, dtype=np.int32),
+                               -np.ones(s1_v.size, dtype=np.int32)])
+    in_range = ev_site < M
+    ev_site, ev_fnd, ev_delta = ev_site[in_range], ev_fnd[in_range], ev_delta[in_range]
+    order = np.argsort(ev_site, kind="stable")
+    ev_site, ev_fnd, ev_delta = ev_site[order], ev_fnd[order], ev_delta[order]
+
+    counts = np.zeros(M, dtype=np.int64)
+    w_cur = np.zeros(K_base, dtype=np.int64)
+    ev_ptr = 0
+    step = max(64, min(4096, (2**24) // max(1, K_base)))
+    for a in range(0, M, step):
+        b = min(M, a + step)
+        blk = base.block(a, b)
+        ev_end = int(np.searchsorted(ev_site, b, side="left"))
+        pos = a
+        while ev_ptr < ev_end:
+            s_ev = int(ev_site[ev_ptr])
+            if s_ev > pos:
+                counts[pos:s_ev] = w_cur @ blk[:, pos - a:s_ev - a]
+                pos = s_ev
+            j = ev_ptr
+            while j < ev_end and ev_site[j] == s_ev:
+                w_cur[ev_fnd[j]] += ev_delta[j]
+                j += 1
+            ev_ptr = j
+        if pos < b:
+            counts[pos:b] = w_cur @ blk[:, pos - a:b - a]
+    return counts
+
+
 class AmplifiedHaplotypes(FounderHaplotypes):
     """Lazy `FounderHaplotypes` representing ``n_target`` founders amplified from a smaller
     base founder panel via a composed recombination `Mosaic`."""
 
     def __init__(self, map: GenomeMap, base: FounderHaplotypes, mosaic,
                  counts: np.ndarray | None = None) -> None:
-        from ..genome.store import decode_mosaic
-
         self._map = map
         self._base = base
         self._mosaic = mosaic
@@ -1058,13 +1107,7 @@ class AmplifiedHaplotypes(FounderHaplotypes):
         self._bits = None
         self._alleles = None
         if counts is None:
-            counts = np.zeros(self._n_sites, dtype=np.int64)
-            step = max(64, min(4096, (2**24) // max(1, self._n_haps)))
-            for a in range(0, self._n_sites, step):
-                b = min(self._n_sites, a + step)
-                blk = decode_mosaic(self._map, self._base, self._mosaic,
-                                    sites=np.arange(a, b, dtype=np.int64))
-                counts[a:b] = blk.sum(axis=0, dtype=np.int64)
+            counts = _mosaic_allele_counts(self._map, self._base, self._mosaic)
         self._counts = np.ascontiguousarray(counts, dtype=np.int64)
         self.decode_width = getattr(base, "decode_width", 4096)
 
@@ -1086,7 +1129,9 @@ class AmplifiedHaplotypes(FounderHaplotypes):
 
     @property
     def nbytes(self) -> int:
-        return int(self._base.nbytes + self._mosaic.nbytes + self._counts.nbytes)
+        m = self._mosaic
+        mos_bytes = m.offsets.nbytes + m.left.nbytes + m.founder.nbytes
+        return int(self._base.nbytes + mos_bytes + self._counts.nbytes)
 
     def block(self, start: int, stop: int, rows=None) -> np.ndarray:
         from ..genome.store import decode_mosaic
