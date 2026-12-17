@@ -90,7 +90,7 @@ from .statistics import MOMENT_STATISTICS, compute, compute_from_group_sums
 from .variables import VARIABLES, resolve_individual, variable
 
 __all__ = ["MAX_BLOCK_CELLS", "MAX_MATRIX_ENTRIES", "SITE_MASKS", "site_mask", "resolve_sites",
-           "effects", "carried_values"]
+           "stratified_site_subsample", "effects", "carried_values"]
 
 #: Largest number of cells (individuals x sites) of one decoded block.
 MAX_BLOCK_CELLS = 2 ** 22
@@ -193,6 +193,53 @@ def _mask_polymorphic(ctx, trait, options):
 
 def is_sample(spec) -> bool:
     return isinstance(spec, str) and spec.startswith("sample(")
+
+
+def stratified_site_subsample(ctx, sites: np.ndarray, max_sites: int, *,
+                              seed_key: int = 0,
+                              maf_edges: tuple[float, ...] = (0.0, 0.01, 0.05, 0.10, 0.20, 0.35, 0.5001)
+                              ) -> np.ndarray:
+    """Subsample ``sites`` down to at most ``max_sites`` stratified proportionally by
+    ``(chromosome, MAF bin)`` using largest-remainder allocation and seeded sampling.
+
+    Preserves chromosome proportions and the minor allele frequency spectrum so pooled
+    ``by=site`` claims retain unbiased, low-variance estimates without iterating over every site.
+    """
+    sites = np.asarray(sites, dtype=np.int64)
+    k_max = int(max_sites)
+    if k_max < 1:
+        raise ValueError(f"max_sites must be >= 1, got {max_sites}")
+    if sites.size <= k_max:
+        return sites
+    p = p0(ctx)[sites]
+    maf = np.minimum(p, 1.0 - p)
+    edges = np.asarray(maf_edges, dtype=np.float64)
+    maf_bin = np.clip(np.searchsorted(edges, maf, side="right") - 1, 0, edges.size - 2)
+    pop = _pop(ctx, "stratified_site_subsample")
+    chrom = np.asarray(pop.map.chrom, dtype=np.int64)[sites]
+    n_maf = edges.size - 1
+    strata = chrom * n_maf + maf_bin
+    uniq, inv, cnts = np.unique(strata, return_inverse=True, return_counts=True)
+    # Largest-remainder apportionment proportional to stratum sizes
+    raw = k_max * (cnts.astype(np.float64) / float(sites.size))
+    alloc = np.floor(raw).astype(np.int64)
+    rem = int(k_max - alloc.sum())
+    if rem > 0:
+        order = np.argsort(-(raw - alloc), kind="stable")
+        alloc[order[:rem]] += 1
+    rng = ctx.stream("quantities:stratified_sites", int(seed_key))
+    picked = []
+    for s_idx in range(uniq.size):
+        take_n = int(alloc[s_idx])
+        if take_n <= 0:
+            continue
+        members = np.flatnonzero(inv == s_idx)
+        if take_n >= members.size:
+            picked.append(sites[members])
+        else:
+            sel = rng.choice(members, size=take_n, replace=False)
+            picked.append(sites[sel])
+    return np.sort(np.concatenate(picked)).astype(np.int64) if picked else np.zeros(0, dtype=np.int64)
 
 
 def resolve_sites(ctx, trait, spec, options) -> np.ndarray:
@@ -713,15 +760,80 @@ def effect_kurtosis(ctx, args, *, sites="causal", seed_key=0, trait=None):
                     "none" if is_sample(sites) else "exact", int(s.size))
 
 
+def _ld_hutchinson(ctx, rows: np.ndarray, n_probes: int = 100,
+                   seed_key: int = 0) -> tuple[float, float, np.ndarray]:
+    """Hutchinson randomized trace estimator for ``mean_ld_score`` over ``rows`` against all sites.
+
+    Uses ``n_probes`` independent Rademacher probes ``V in {-1, +1}^{M x B}`` in two O(n M B)
+    streaming passes without ever forming an M x M matrix:
+    ``U = Z @ V`` (n x B), then ``W_S = (Z_S.T @ U) / n`` (|S| x B), giving per-probe estimates
+    ``ell_bar^(b) = mean_k W_{k,b}^2`` (unbiased for ``(1/|S|) sum_{k in S} sum_{k'} r^2_{kk'}``).
+    Returns ``(mean_ld_score, se_mc, per_site_est)``.
+    """
+    ids = ctx.ids
+    n = ids.size
+    if n < 2:
+        raise ValueError("ld_score needs at least two individuals")
+    B = int(n_probes)
+    if B < 2:
+        raise ValueError(f"n_probes must be >= 2 for Hutchinson LD score, got {n_probes}")
+    M = p0(ctx).size
+    if rows.size == 0 or M == 0:
+        return float("nan"), float("nan"), np.zeros(rows.size, dtype=np.float64)
+    rng = ctx.stream("quantities:hutchinson_ld", int(seed_key))
+    allsites = np.arange(M, dtype=np.int64)
+    # Pass 1: stream all M sites in blocks, standardize each block in place, accumulate U = Z @ V
+    U = np.zeros((n, B), dtype=np.float64)
+    for sl, g in _stream(ctx, ids, allsites, "genotypes"):
+        mu = g.mean(axis=0)
+        sd = g.std(axis=0)
+        c = g - mu
+        Z = np.divide(c, sd, out=np.zeros_like(c), where=sd > 0)
+        # Draw Rademacher block V_b in {-1.0, +1.0}
+        w_blk = Z.shape[1]
+        V_b = np.where(rng.integers(0, 2, size=(w_blk, B)), 1.0, -1.0)
+        U += Z @ V_b
+    # Pass 2: stream target rows, compute W_r = (Z_r.T @ U) / n, accumulate probe totals & per-site
+    probe_sums = np.zeros(B, dtype=np.float64)
+    per_site = np.empty(rows.size, dtype=np.float64)
+    wr = max(1, min(rows.size, MAX_BLOCK_CELLS // max(1, n)))
+    inv_n = 1.0 / float(n)
+    for r0 in range(0, rows.size, wr):
+        rb = rows[r0:r0 + wr]
+        g = _decode(ctx, ids, rb, "genotypes")
+        mu = g.mean(axis=0)
+        sd = g.std(axis=0)
+        c = g - mu
+        Zr = np.divide(c, sd, out=np.zeros_like(c), where=sd > 0)
+        W = (Zr.T @ U) * inv_n
+        W2 = W * W
+        probe_sums += W2.sum(axis=0)
+        per_site[r0:r0 + wr] = W2.mean(axis=1)
+    probe_means = probe_sums / float(rows.size)
+    est = float(probe_means.mean())
+    se = float(probe_means.std(ddof=1) / math.sqrt(B))
+    return est, se, per_site
+
+
 @quantity("mean_ld_score", needs=("genotypes",), cost="heavy")
-def mean_ld_score(ctx, args, *, sites=None, seed_key=0, trait=None):
+def mean_ld_score(ctx, args, *, sites=None, seed_key=0, trait=None,
+                  ld_method="exact", n_probes=100):
     """The mean LD score ``(1/M) sum_k sum_k' Corr[x_k, x_k']^2`` over all pairs of sites
     (psgw ``\\bar\\ell``, inventory G12), where ``k`` runs over ``sites`` (default all; with
     ``sites=sample(n)`` an unbiased estimate of the genome-wide value) and ``k'`` over every
-    site. Realized correlations: each ``r^2`` carries the usual 1/n bias."""
+    site. Realized correlations: each ``r^2`` carries the usual 1/n bias.
+
+    Pass ``ld_method="hutchinson"`` (with ``n_probes=100``) for an O(n M B) unbiased
+    randomized Hutchinson trace estimator (~1% Monte Carlo SE) with its Monte Carlo SE.
+    """
     s = resolve_sites(ctx, trait, sites, {"seed_key": seed_key})
-    ell = ctx.cached(("site_var", "ld_score", None, s.tobytes()), lambda: _ld_rows(ctx, s))
-    return Estimate(float(ell.mean()), None, "none", int(ctx.ids.size))
+    if ld_method == "exact":
+        ell = ctx.cached(("site_var", "ld_score", None, s.tobytes()), lambda: _ld_rows(ctx, s))
+        return Estimate(float(ell.mean()), None, "none", int(ctx.ids.size))
+    if ld_method == "hutchinson":
+        est, se, _ = _ld_hutchinson(ctx, s, n_probes=int(n_probes), seed_key=int(seed_key))
+        return Estimate(est, se, "analytic", int(ctx.ids.size))
+    raise ValueError(f"unknown ld_method {ld_method!r}; use 'exact' or 'hutchinson'")
 
 
 @quantity("D_matrix", needs=("haplotypes",), index="site_pair")
@@ -779,6 +891,9 @@ def over_sites(ctx, stat, args, where, by, opts, out_labels, p):
         if k in opts:
             raise ValueError(f"option {k!r} does not apply to over=sites")
     sites = resolve_sites(ctx, opts.get("trait"), opts.get("sites"), opts)
+    if opts.get("max_sites") is not None:
+        sites = stratified_site_subsample(ctx, sites, int(opts["max_sites"]),
+                                          seed_key=int(opts.get("seed_key", 0)))
     m = sites.size
     cache: dict = {}
 
@@ -921,9 +1036,14 @@ def by_site_rows(ctx, frame, stat, args, where, refs, opts, method, p, out_label
     """Statistic ``stat`` of a frame's rows (individuals or pairs) once per site of ``sites``.
 
     ``frame`` is the evaluator's built frame (rows, roles, jackknife groups); returns the
-    ``(labels, Estimate)`` rows, the site's global index being the label at the ``site`` level."""
+    ``(labels, Estimate)`` rows, the site's global index being the label at the ``site`` level.
+    If ``opts["max_sites"]`` is set and fewer than ``sites.size``, sites are subsampled via
+    `stratified_site_subsample` (proportional across chromosomes and MAF bins)."""
     n = frame.n_rows
     sites = resolve_sites(ctx, opts.get("trait"), opts.get("sites"), opts)
+    if opts.get("max_sites") is not None:
+        sites = stratified_site_subsample(ctx, sites, int(opts["max_sites"]),
+                                          seed_key=int(opts.get("seed_key", 0)))
     full: dict = {}
 
     def reduce(kind, inner):

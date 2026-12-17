@@ -102,7 +102,7 @@ OPTIONS = {
     "pairs": "pairs", "pool": "bool", "members": "name", "symmetrize": "bool", "by": "expr", "where": "expr",
     "trait": "name", "se": "name", "p": "number", "base_generation": "base",
     "n_pairs": "int", "depth": "int", "seed_key": "int", "over": "name", "sites": "any",
-    "component": "label",
+    "max_sites": "int", "component": "label",
 }
 _OPTION_ORDER = list(OPTIONS)
 
