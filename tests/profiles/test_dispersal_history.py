@@ -101,3 +101,16 @@ def test_early_epoch_is_in_force_while_it_runs():
     kids = np.flatnonzero((gen >= 1) & (gen <= 3))
     mom = np.asarray(ind.mother)[kids]
     assert np.all(birth[kids] == home[mom])
+
+
+def test_version_7_carries_the_refitted_history():
+    p = profiles.population("uk_1900_1970@7")
+    eps = p.family.structures(10_000)
+    assert [g for g, _ in eps] == [27, 3]
+    early, recent = eps[0][1], eps[1][1]
+    assert recent.dispersal.long == 0.08 and recent.family_moves.long == 0.06
+    assert early.dispersal.long == pytest.approx(0.0187)
+    # the family moves' long share is scaled by the adults' factor
+    assert early.family_moves.long / 0.06 == pytest.approx(early.dispersal.long / 0.08)
+    assert early.coords is recent.coords or np.array_equal(early.coords, recent.coords)
+    assert profiles.simulation("ukb_like@7").population_profile.label == p.label

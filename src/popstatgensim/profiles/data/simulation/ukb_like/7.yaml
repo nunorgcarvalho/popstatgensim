@@ -1,0 +1,15 @@
+profile:
+  kind: simulation
+  name: ukb_like
+  version: 7
+  status: draft
+  description: "A UK Biobank-like cohort, version 7: population:uk_1900_1970@7 (version 6 with the refitted dispersal history) recruited by ascertainment:ukb_like@5"
+population: population:uk_1900_1970@7
+ascertainment: ascertainment:ukb_like@5
+cohort_yield: 0.0272             # version 5's, not refit: under the births tail stage 2's stage D realized 0.031-0.032 (cohorts about 15% above the size asked; validation/deep_time/stage2.md)
+export_layout: ukb_like
+overrides: {}
+targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
+provenance:
+  doc: validation/deep_time/dispersal/REPORT.md
+  from: "simulation:ukb_like@6 on population:uk_1900_1970@7 (D-0176, D-0178); no fit record yet"

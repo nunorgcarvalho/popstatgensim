@@ -1,0 +1,51 @@
+profile:
+  kind: population
+  name: uk_1900_1970
+  version: 7
+  status: draft
+  description: "Britain-like families as version 6, with a dispersal history (D-0176, D-0178): before the last 3 generations, long moves are rarer (adults 1.87% per generation against 8% today), fitted to the real within-place excess of 6-10 cM hap-IBD by assessment center and birth square"
+family: uk_1900_1970
+behavior: 1
+params:
+  partners: ukb_parents
+  offspring: ukb_parents
+  mpf_scale: 0.1                  # version 5's fit (at constant size); the refit under the curve is task 032502's
+  age_assortment: 0.9
+  birth_years: {method: forward, couple_sd: 4.3}
+  generations: 30                 # the run-in R (D-0175)
+  twins: {mz: 0.0063, dz: 0.0127}
+  density: gb_1975_20km
+  min_size: 50
+  dispersal: {stay: 0.85, scale: 25.4, long: 0.08, balance: true}
+  family_moves: {stay: 0.90, scale: 25.4, long: 0.06, balance: true}
+  # D-0176, D-0178: the first 27 of the 30 run-in generations; the last 3 keep the kernels above
+  # (fitted to relatives' birthplaces). long fitted to 6-10 cM place ratios (by center and by birth
+  # square, stage C hap-IBD): 0.0187 (95% 0.0181-0.0193; 0.014-0.025 with the center/square
+  # disagreement); family moves' long scaled by the same factor (0.06 x 0.0187 / 0.08).
+  dispersal_history:
+    - generations: 27
+      dispersal: {stay: 0.85, scale: 25.4, long: 0.0187, balance: true}
+      family_moves: {stay: 0.90, scale: 25.4, long: 0.014025, balance: true}
+  births: fixed
+  later_move: {prob: 0.04946, mean: 80.0}
+  founders: coalescent            # the whole population at the hand-off, from uk_fitted@2
+  coalescent: {model: uk_fitted@2, deme: UK}
+  size_curve: {history: uk_fitted@2, ne_over_n: 0.82, tail: 6, tail_shape: ew_births}   # D-0169, D-0174
+  interference_nu: 4.0
+slots:
+  genome: {default: {kind: sites, select: array}, fit_relevant: [map_length]}
+  traits: {default: null}
+  storage: {default: null}
+  storage_options: {default: null}
+  keep_genotypes: {default: null}
+provides:
+  birth_years: {range: [1100, 2000]}
+  sex: true
+  twins: true
+  positions: {frame: bng_km, at: [birth, home, residence]}
+  pedigree_depth: 6
+size: {unit: per_generation, fitted_at: [735296]}
+targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
+provenance:
+  doc: validation/deep_time/dispersal/REPORT.md (the dispersal refit)
+  from: "population:uk_1900_1970@6 with dispersal_history (task-20261216-060000); everything else unchanged"
