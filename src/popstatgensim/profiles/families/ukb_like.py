@@ -135,6 +135,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     interference_nu: float | None = None
     coalescent: dict[str, Any] | None = None
     size_curve: dict[str, Any] | None = None
+    panmictic_runin: int = 0
+    founder_n: int | None = None
 
     @classmethod
     def dataset_refs(cls, values):
@@ -143,6 +145,13 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     def validate(self):
         if self.generations < 1:
             raise ValueError(f"generations must be >= 1, got {self.generations}")
+        if self.panmictic_runin < 0 or self.panmictic_runin >= self.generations:
+            raise ValueError(
+                f"panmictic_runin must lie in [0, generations), got {self.panmictic_runin} "
+                f"(generations={self.generations})"
+            )
+        if self.founder_n is not None and self.founder_n < 2:
+            raise ValueError(f"founder_n must be >= 2, got {self.founder_n}")
         if self.interference_nu is not None and not (np.isfinite(self.interference_nu)
                                                      and self.interference_nu > 0):
             raise ValueError(f"interference_nu must be positive, got {self.interference_nu}")
@@ -316,17 +325,60 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             traits = traits.to_dict()
         check_genome_slot(self.founders, genome)
         sizes = self.runin_sizes(int(n_per_generation))
-        n_founders = int(n_per_generation) if sizes is None else sizes[0]
+        if sizes is not None and self.founder_n is not None:
+            raise ValueError("give founder_n or size_curve, not both: the size curve sets the "
+                             "founders (the census at the hand-off)")
+        if sizes is not None:
+            n_founders = int(sizes[0])
+        elif self.founder_n is not None:
+            n_founders = int(self.founder_n)
+        else:
+            n_founders = int(n_per_generation)
         co = self.coalescent
         if sizes is not None:
             co = {**(co or {}), "model": self.size_curve["history"]}
-        spec = {
-            "genome": genome,
-            "founders": founder_spec(self.founders, n_founders, co),
-            "mating": self.mating().to_dict(),
-            "birth_years": self.birth_year_model().to_dict(),
-            "schedule": [{"generations": int(self.generations)}],
-        }
+        # founder_n alone needs a resize to n_per_generation after the founders; a size curve
+        # sizes every generation itself (target_sizes)
+        resize = sizes is None and n_founders != int(n_per_generation)
+        S = self.structure(n_per_generation, data)
+        if self.panmictic_runin > 0:
+            from ...mating import Mating
+            from ...population.structure import Structure
+
+            n_geo = int(self.generations) - int(self.panmictic_runin)
+            phase2: dict[str, Any] = {
+                "generations": n_geo,
+                "mating": self.mating().to_dict(),
+            }
+            if S is not None:
+                phase2["structure"] = S.to_dict()
+                phase2["deme_map"] = founder_deme_map(S)
+            elif resize:
+                phase2["structure"] = Structure(sizes=(int(n_per_generation),)).to_dict()
+            spec = {
+                "genome": genome,
+                "founders": founder_spec(self.founders, n_founders, co),
+                "mating": Mating().to_dict(),
+                "birth_years": self.birth_year_model().to_dict(),
+                "schedule": [{"generations": int(self.panmictic_runin)}, phase2],
+            }
+            if resize and S is None:
+                spec["structure"] = Structure(sizes=(n_founders,)).to_dict()
+        else:
+            spec = {
+                "genome": genome,
+                "founders": founder_spec(self.founders, n_founders, co),
+                "mating": self.mating().to_dict(),
+                "birth_years": self.birth_year_model().to_dict(),
+                "schedule": [{"generations": int(self.generations)}],
+            }
+            if S is not None:
+                spec["structure"] = S.to_dict()
+                spec["deme_map"] = founder_deme_map(S)
+            elif resize:
+                from ...population.structure import Structure
+
+                spec["structure"] = Structure(sizes=(int(n_per_generation),)).to_dict()
         if sizes is not None:
             spec["target_sizes"] = {"sizes": {str(g): int(n) for g, n in sizes[1].items()}}
         if traits is not None:
@@ -334,10 +386,6 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         for k in ("storage", "storage_options", "keep_genotypes"):
             if slots.get(k) is not None:
                 spec[k] = slots[k]
-        S = self.structure(n_per_generation, data)
-        if S is not None:
-            spec["structure"] = S.to_dict()
-            spec["deme_map"] = founder_deme_map(S)
         return spec
 
     def slot_aspect(self, slot, aspect, value):

@@ -545,12 +545,14 @@ def _rid(request: dict, on: Mapping) -> str:
 class Engine:
     """Plan, execute and judge one compiled plan at one scale (see the module notes)."""
 
-    def __init__(self, plan: Mapping[str, Any] | Plan, scale: str = "toy") -> None:
+    def __init__(self, plan: Mapping[str, Any] | Plan, scale: str = "toy", *,
+                 crn_sweeps: bool = False) -> None:
         if isinstance(plan, Plan):
             plan = plan.to_dict()
         self.raw = dict(plan)
         self.plan = Plan.from_dict(self.raw)
         self.scale = scale
+        self.crn_sweeps = bool(crn_sweeps)
         self.policy = J.tolerance_policy(self.plan.tolerance)
         self.z = float(self.policy["z"])
         self.conventions = {**DEFAULT_CONVENTIONS, **(self.plan.conventions or {})}
@@ -566,6 +568,7 @@ class Engine:
         self._origins: dict[str, int] = {}
         self._respec: dict[tuple, Check] = {}         # checks lowered again for a study's spec
         self._site_modes: dict[str, set] = {}         # per check: which per-site fit decided (5.8)
+        self.sequential_summary: dict[str, Any] | None = None
         self._build()
 
     @property
@@ -1626,26 +1629,68 @@ class Engine:
                     add(at(r), Role(s, r) if draws is None else Role(s, r, draws=draws))
         for sw in self.sweeps:
             try:
-                values, paths = self._sweep_values(sw.block)
+                values, _ = self._sweep_values(sw.block)
             except EngineError:
                 continue                       # reported when judged
-            targets = self._targets(sw.block, sw.scenario)
-            drv = self._driver(sw.block, sw.scenario)
-            base = self.scenario_spec(sw.scenario)
-            R = int(sw.block.get("replicates") or self._replicates(sw.scenario))
-            for k in range(len(values)):
-                spec = copy.deepcopy(base)
-                for p in paths:
-                    set_path(spec, p, sw.block["parameter"][p][k])
-                # each value's requests from its own spec (a spec value inlined in a request)
-                reqs = [r for c in targets for r in self._for_spec(c, spec).requests()]
-                if drv is not None:
-                    reqs += drv.requests()
-                if R < 1:
-                    continue
-                at = replicator(spec, reqs)
-                for r in range(R):
-                    add(at(r), Role(sw.scenario, r, {"check": sw.name, "value": values[k]}))
+            for st in self._sweep_studies_for_indices(sw, range(len(values)),
+                                                      per_replicate=per_replicate):
+                existing = studies.setdefault(st.digest, Study(st.digest, st.spec))
+                for role in st.roles:
+                    if role not in existing.roles:
+                        existing.roles.append(role)
+        return list(studies.values())
+
+    def _crn_replicator(self, spec: dict, reqs: list, base: dict) -> Callable[[int], tuple[str, dict]]:
+        """Common Random Numbers (CRN) replicator: pins every sweep value at replicate ``r``
+        to the exact integer seed value derived from the base scenario's population digest."""
+        from ..study import digest
+        from ..study.complete import derive_seed, seed_digest
+
+        spec0 = self._study(spec, reqs, 0)[1]
+        base_seed = base["population"].get("seed")
+        base_pd = seed_digest(base["population"])
+        project = base_seed.get("project", 0) if isinstance(base_seed, Mapping) else int(base_seed or 0)
+
+        def at(replicate: int) -> tuple[str, dict]:
+            out = copy.deepcopy(spec0)
+            val = derive_seed(int(project), int(replicate), base_pd)
+            out["population"]["seed"] = {"project": None, "replicate": None, "value": int(val)}
+            return digest(out), out
+
+        return at
+
+    def _sweep_studies_for_indices(self, sw: Sweep, indices: Sequence[int], *,
+                                   crn: bool | None = None,
+                                   per_replicate: bool = False) -> list[Study]:
+        """Build `Study` entries for the given value indices of sweep ``sw``."""
+        values, paths = self._sweep_values(sw.block)
+        targets = self._targets(sw.block, sw.scenario)
+        drv = self._driver(sw.block, sw.scenario)
+        base = self.scenario_spec(sw.scenario)
+        R = int(sw.block.get("replicates") or self._replicates(sw.scenario))
+        use_crn = bool(sw.block.get("crn", self.crn_sweeps)) if crn is None else bool(crn)
+        studies: dict[str, Study] = {}
+        if R < 1:
+            return []
+        for k in indices:
+            spec = copy.deepcopy(base)
+            for p in paths:
+                set_path(spec, p, sw.block["parameter"][p][k])
+            reqs = [r for c in targets for r in self._for_spec(c, spec).requests()]
+            if drv is not None:
+                reqs += drv.requests()
+            if use_crn:
+                at = self._crn_replicator(spec, reqs, base)
+            elif per_replicate:
+                at = lambda r, _s=spec, _q=reqs: self._study(_s, _q, r)
+            else:
+                at = self._replicator(spec, reqs)
+            for r in range(R):
+                sid, sspec = at(r)
+                st = studies.setdefault(sid, Study(sid, sspec))
+                role = Role(sw.scenario, r, {"check": sw.name, "value": values[k]})
+                if role not in st.roles:
+                    st.roles.append(role)
         return list(studies.values())
 
     def _sweep_values(self, block: Mapping) -> tuple[list, list[str]]:
@@ -1682,13 +1727,281 @@ class Engine:
 
     # -- execution ---------------------------------------------------------------------------
 
-    def run(self, executor: Any = None) -> list[CheckResult]:
-        """Requirements, executor (default: `LocalExecutor`), judge."""
+    def run(self, executor: Any = None, *, sequential: bool = False,
+            **sequential_kwargs) -> list[CheckResult]:
+        """Requirements, executor (default: `LocalExecutor`), judge.
+
+        Pass ``sequential=True`` to delegate to `run_sequential` (group-sequential replicate
+        stopping with alpha spending).
+        """
+        if sequential:
+            return self.run_sequential(executor=executor, **sequential_kwargs)
         executor = executor if executor is not None else _executors.LocalExecutor()
         studies = self.requirements()
         out = executor.run([s.spec for s in studies])
         self.measurements = out.records
         return self.judge(out, studies)
+
+    def run_sequential(self, executor: Any = None, *, batch_size: int | None = None,
+                       max_looks: int = 4, spending: str = "obf",
+                       min_replicates: int = 2) -> list[CheckResult]:
+        """Execute replicates in interim batches with group-sequential alpha-spending stopping.
+
+        Uses O'Brien-Fleming (``spending="obf"``) or Pocock (``spending="pocock"``) boundaries
+        from `checks.core.judge.group_sequential_z` so early stopping preserves overall two-sided
+        Type I error. Stops early as soon as every simulation check reaches a decisive verdict
+        (no ``"inconclusive"`` verdicts remain).
+        """
+        executor = executor if executor is not None else _executors.LocalExecutor()
+        studies = self.requirements()
+        main_studies = [st for st in studies if any(r.sweep is None for r in st.roles)]
+        sweep_studies = [st for st in studies if all(r.sweep is not None for r in st.roles)]
+        reps = sorted({r.replicate for st in main_studies for r in st.roles if r.sweep is None})
+        if not reps:
+            return self.run(executor=executor)
+        R_max = len(reps)
+        min_r = max(1, min(int(min_replicates), R_max))
+        if batch_size is not None:
+            b = max(1, int(batch_size))
+            looks = list(range(min_r, R_max, b)) + [R_max]
+        else:
+            k_looks = max(1, min(int(max_looks), R_max - min_r + 1))
+            if k_looks == 1:
+                looks = [R_max]
+            else:
+                pts = np.linspace(min_r, R_max, k_looks)
+                looks = sorted({max(min_r, min(R_max, int(round(x)))) for x in pts})
+                if looks[-1] != R_max:
+                    looks.append(R_max)
+        n_looks = len(looks)
+
+        all_records: list = []
+        all_errors: list = []
+        executed: dict[str, Study] = {}
+        prev_r = 0
+        base_z = self.z
+        final_results: list[CheckResult] = []
+        stopped_early = False
+        used_look = n_looks
+        used_z = base_z
+        try:
+            for look_idx, r_target in enumerate(looks, start=1):
+                batch_reps = set(reps[prev_r:r_target])
+                batch_studies = [
+                    st for st in main_studies
+                    if st.digest not in executed
+                    and any(r.sweep is None and r.replicate in batch_reps for r in st.roles)
+                ]
+                if batch_studies:
+                    out = executor.run([s.spec for s in batch_studies])
+                    all_records.extend(out.records)
+                    all_errors.extend(out.errors)
+                    for st in batch_studies:
+                        executed[st.digest] = st
+                # Also include sweep studies only at the final look (or if already needed)
+                if look_idx == n_looks and sweep_studies:
+                    rem_sw = [st for st in sweep_studies if st.digest not in executed]
+                    if rem_sw:
+                        out_sw = executor.run([s.spec for s in rem_sw])
+                        all_records.extend(out_sw.records)
+                        all_errors.extend(out_sw.errors)
+                        for st in rem_sw:
+                            executed[st.digest] = st
+                z_k = J.group_sequential_z(
+                    base_z, look_idx, n_looks,
+                    info_fraction=r_target / float(R_max),
+                    prev_info_fraction=prev_r / float(R_max),
+                    spending=spending,
+                )
+                self.z = z_k
+                cur_results = self.judge(all_records, list(executed.values()), errors=all_errors)
+                sim_verdicts = [
+                    rec.verdict.value for rec in cur_results
+                    if rec.check.value in ("derived",) and rec.method == "simulation"
+                ]
+                decisive = bool(sim_verdicts) and all(v != "inconclusive" for v in sim_verdicts)
+                final_results = cur_results
+                used_look = look_idx
+                used_z = z_k
+                prev_r = r_target
+                if decisive and r_target < R_max:
+                    stopped_early = True
+                    # Run any pending sweeps before returning if plan has sweeps
+                    if sweep_studies:
+                        rem_sw = [st for st in sweep_studies if st.digest not in executed]
+                        if rem_sw:
+                            out_sw = executor.run([s.spec for s in rem_sw])
+                            all_records.extend(out_sw.records)
+                            all_errors.extend(out_sw.errors)
+                            for st in rem_sw:
+                                executed[st.digest] = st
+                            final_results = self.judge(all_records, list(executed.values()),
+                                                       errors=all_errors)
+                    break
+        finally:
+            self.z = base_z
+
+        self.measurements = all_records
+        summary = {
+            "stopped_early": stopped_early,
+            "replicates_run": prev_r,
+            "replicates_planned": R_max,
+            "look": used_look,
+            "n_looks": n_looks,
+            "spending": spending,
+            "z_boundary": used_z,
+        }
+        self.sequential_summary = summary
+        for rec in final_results:
+            rec.provenance["sequential"] = dict(summary)
+        return final_results
+
+    def run_sweep_bracketed(self, sweep: int | str = 0, executor: Any = None, *,
+                            coarse_points: int = 4, refine_points: int | None = None,
+                            crn: bool = True) -> tuple[CheckResult, dict[str, Any]]:
+        """Run a sensitivity sweep in two stages: (1) a coarse grid across the full range,
+        then (2) refinement only inside the bracket(s) where targets trip, using Common Random
+        Numbers (``crn=True``) to reduce across-point noise.
+
+        Returns ``(CheckResult, summary_dict)``.
+        """
+        executor = executor if executor is not None else _executors.LocalExecutor()
+        if isinstance(sweep, int):
+            sw = self.sweeps[sweep]
+        else:
+            matches = [s for s in self.sweeps if s.name == sweep or s.aid == sweep]
+            if not matches:
+                raise EngineError(f"no sweep matching {sweep!r}")
+            sw = matches[0]
+        values, paths = self._sweep_values(sw.block)
+        M = len(values)
+        if M == 0:
+            raise EngineError(f"sweep {sw.name!r} has no values")
+
+        # Main scenario studies (for own_verdict)
+        all_reqs = self.requirements()
+        main_studies = [st for st in all_reqs
+                        if any(r.sweep is None and r.scenario == sw.scenario for r in st.roles)]
+        executed: dict[str, Study] = {}
+        all_records: list = []
+        all_errors: list = []
+
+        def _exec(study_list: Sequence[Study]) -> None:
+            todo = [st for st in study_list if st.digest not in executed]
+            if not todo:
+                return
+            out = executor.run([s.spec for s in todo])
+            all_records.extend(out.records)
+            all_errors.extend(out.errors)
+            for st in todo:
+                executed[st.digest] = st
+
+        _exec(main_studies)
+
+        # Stage 1: coarse subset (always includes endpoints 0 and M - 1)
+        c_n = max(2, min(int(coarse_points), M))
+        coarse_idx = sorted({int(round(x)) for x in np.linspace(0, M - 1, c_n)})
+        st1 = self._sweep_studies_for_indices(sw, coarse_idx, crn=crn)
+        _exec(st1)
+
+        # Judge Stage 1 on the coarse subset to identify brackets
+        numeric = all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in values)
+        coarse_block = copy.deepcopy(sw.block)
+        coarse_block["parameter"] = {p: [sw.block["parameter"][p][k] for k in coarse_idx]
+                                     for p in paths}
+        coarse_sw = Sweep(sw.aid, coarse_block, sw.scenario, sw.name)
+
+        def _collect_runs(sw_obj: Sweep, studies_used: Sequence[Study]):
+            by_study: dict[str, dict[str, Measurement]] = {}
+            for m in all_records:
+                m_obj = m if isinstance(m, Measurement) else Measurement.from_dict(m)
+                by_study.setdefault((m_obj.provenance or {}).get("study"), {})[m_obj.id] = m_obj
+            self._by_study = by_study
+            self._errors = {}
+            for e in all_errors:
+                ed = e.to_dict() if isinstance(e, MeasurementError) else e
+                self._errors[(ed.get("study"), ed.get("id"))] = ed.get("error")
+            sw_vals = self._sweep_values(sw_obj.block)[0]
+            main_r: list[_Run] = []
+            swept_r: dict[int, list[_Run]] = {}
+            for st in studies_used:
+                for role in st.roles:
+                    run = _Run(st.digest, st.spec, role.replicate, dict(role.draws or {}))
+                    if role.sweep is None and role.scenario == sw_obj.scenario and not role.draws:
+                        main_r.append(run)
+                    elif role.sweep is not None and role.sweep["check"] == sw_obj.name \
+                            and role.scenario == sw_obj.scenario:
+                        if role.sweep["value"] in sw_vals:
+                            k = sw_vals.index(role.sweep["value"])
+                            swept_r.setdefault(k, []).append(run)
+            main_r.sort(key=lambda r: r.replicate)
+            for lst in swept_r.values():
+                lst.sort(key=lambda r: r.replicate)
+            return main_r, swept_r
+
+        main_r, swept1 = _collect_runs(coarse_sw, list(executed.values()))
+        rec1 = self._judge_sweep(coarse_sw, main_r, swept1)
+
+        # Find brackets from Stage 1
+        brackets = [c["trips_between"] for c in (rec1.sweep or {}).get("targets", [])
+                    if c.get("trips_between") is not None]
+        stage2_idx: list[int] = []
+        extra_values: list[dict[str, Any]] = []
+        if brackets and numeric:
+            coarse_set = set(coarse_idx)
+            for a, b in brackets:
+                lo, hi = min(float(a), float(b)), max(float(a), float(b))
+                inside = [k for k in range(M) if k not in coarse_set and lo < float(values[k]) < hi]
+                stage2_idx.extend(inside)
+            stage2_idx = sorted(set(stage2_idx))
+            # If fine grid had no interior points inside bracket and refine_points > 0, interpolate
+            if not stage2_idx and refine_points and len(paths) == 1:
+                p0 = paths[0]
+                for a, b in brackets:
+                    lo, hi = min(float(a), float(b)), max(float(a), float(b))
+                    if lo > 0 and hi > 0:
+                        pts = np.geomspace(lo, hi, int(refine_points) + 2)[1:-1]
+                    else:
+                        pts = np.linspace(lo, hi, int(refine_points) + 2)[1:-1]
+                    for v in pts:
+                        extra_values.append({p0: float(v)})
+
+        if stage2_idx:
+            st2 = self._sweep_studies_for_indices(sw, stage2_idx, crn=crn)
+            _exec(st2)
+
+        final_idx = sorted(set(coarse_idx) | set(stage2_idx))
+        final_block = copy.deepcopy(sw.block)
+        final_param = {p: [sw.block["parameter"][p][k] for k in final_idx] for p in paths}
+        if extra_values and len(paths) == 1:
+            p0 = paths[0]
+            for ev in extra_values:
+                final_param[p0].append(ev[p0])
+            order = sorted(range(len(final_param[p0])), key=lambda i: final_param[p0][i])
+            final_param[p0] = [final_param[p0][i] for i in order]
+            final_block["parameter"] = final_param
+            aug_sw = Sweep(sw.aid, final_block, sw.scenario, sw.name)
+            extra_vals_set = {ev[p0] for ev in extra_values}
+            aug_idx = [i for i, v in enumerate(final_param[p0]) if v in extra_vals_set]
+            _exec(self._sweep_studies_for_indices(aug_sw, aug_idx, crn=crn))
+        else:
+            final_block["parameter"] = final_param
+            aug_sw = Sweep(sw.aid, final_block, sw.scenario, sw.name)
+
+        main_r, swept_all = _collect_runs(aug_sw, list(executed.values()))
+        rec_final = self._judge_sweep(aug_sw, main_r, swept_all)
+        summary = {
+            "sweep": sw.name,
+            "crn": bool(crn),
+            "full_grid_points": M,
+            "stage1_points": len(coarse_idx),
+            "stage2_points": len(stage2_idx) + len(extra_values),
+            "total_points_run": len(final_idx) + len(extra_values),
+            "brackets": brackets,
+        }
+        rec_final.provenance["bracketed_sweep"] = summary
+        self.measurements = all_records
+        return rec_final, summary
 
     # -- judging -----------------------------------------------------------------------------
 
@@ -3558,15 +3871,18 @@ def _stack(lhs: list, rhs: list, scale: list | None):
 
     grid = list(itertools.product(*(common[d] for d in dims)))
 
+    def _label_array(items: list) -> np.ndarray:
+        if items and isinstance(items[0], tuple):
+            a = np.empty(len(items), dtype=object)
+            a[:] = items
+            return a
+        return np.asarray(items)
+
+    common_arr = {d: _label_array(common[d]) for d in dims}
+    shape = tuple(len(common[d]) for d in dims)
+
     def flat(v: ex.Labeled) -> np.ndarray:
-        out = []
-        for lab in grid:
-            x = v
-            for d, l in zip(dims, lab):
-                if d in x.dims:
-                    x = x.sel(d, l)
-            out.append(x.item())
-        return np.asarray(out)
+        return np.broadcast_to(v._expand(dims, common_arr), shape).ravel()
 
     L = np.array([flat(v) for v in lhs])
     R = np.array([flat(v) for v in rhs])
@@ -3590,14 +3906,28 @@ def _pool_within(wses: Sequence[ex.Labeled]) -> ex.Labeled:
 
 
 def _flatten(v: ex.Labeled, dims: Sequence[str], labels: Sequence[Any]) -> np.ndarray:
-    out = []
-    for lab in labels:
-        x = v
-        for d, l in zip(dims, _as_tuple(lab)):
-            if d in x.dims:
-                x = x.sel(d, l)
-        out.append(x.item())
-    return np.asarray(out)
+    if not labels:
+        return np.asarray([], dtype=v.values.dtype)
+    if not v.dims:
+        return np.full(len(labels), v.item())
+    dim_pos = {d: i for i, d in enumerate(dims)}
+    pos_maps = {}
+    for d in v.dims:
+        labs = v.labels[d].tolist()
+        pm = {lab: i for i, lab in enumerate(labs)}
+        if len(pm) != len(labs):
+            raise ex.ExprError(f"duplicate labels in dimension {d!r}")
+        pos_maps[d] = pm
+    tups = [_as_tuple(lab) for lab in labels]
+    idx = []
+    for d in v.dims:
+        p = dim_pos[d]
+        pm = pos_maps[d]
+        try:
+            idx.append(np.array([pm[t[p]] for t in tups], dtype=np.intp))
+        except KeyError as e:
+            raise ex.ExprError(f"label {e.args[0]!r} found 0 times in dimension {d!r}") from None
+    return np.asarray(v.values[tuple(idx)])
 
 
 def _verdict_without(res: Mapping, except_pairs: set[str]) -> str:

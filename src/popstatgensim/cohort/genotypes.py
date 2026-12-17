@@ -32,9 +32,6 @@ BLOCK_BYTES = 2**27
 #: Bounds on the default block width in sites.
 MIN_BLOCK, MAX_BLOCK = 64, 8192
 
-#: PLINK .bed 2-bit code of each dosage of A1 (0, 1, 2): hom A2 = 11, het = 10, hom A1 = 00.
-_BED_CODE = np.array([3, 2, 0], dtype=np.uint8)
-
 
 def default_block_size(n: int, itemsize: int = 4) -> int:
     """Default number of sites per block for ``n`` individuals.
@@ -369,27 +366,43 @@ class GenotypeView:
         individual ``i`` of a site occupies bits ``2*(i % 4)`` and ``2*(i % 4)+1`` of byte
         ``i // 4``; padding individuals in the last byte are ``00``. There are no missing calls.
         Prepend ``b"\\x6c\\x1b\\x01"`` to write a .bed file. Built by streaming over site blocks
-        (``block_size`` sites, default 256, small enough for the working arrays to stay in cache):
-        each block is coded and packed along the individuals while still ``(n, w)``, and only the
-        four-times smaller packed block is transposed.
+        aligned to founder tile width (``decode_width`` when larger than 256, capped at 4096) and
+        fusing mosaic decoding directly into 2-bit PLINK .bed bytes.
         """
         n, m = self.n, self.m
         nb = (n + 3) // 4
         out = np.empty((m, nb), dtype=np.uint8)
-        w = 256 if block_size is None else int(block_size)
+        if block_size is None:
+            dw = int(getattr(self.store.founders, "decode_width", 0) or 0)
+            w = min(max(256, dw), 4096)
+        else:
+            w = int(block_size)
+        reader = self.reader
         for a in range(0, m, w):
             b = min(m, a + w)
-            x = self._decode(a, b)
-            code = np.zeros((4 * nb, b - a), dtype=np.uint8)
-            c = code[:n]
-            np.bitwise_xor(x, 3, out=c)              # 0, 1, 2 -> 3, 2, 1 ...
-            c -= x == 2                              # ... and 2 -> 0 (the .bed code of A1 A1)
-            c = code.reshape(nb, 4, b - a)
-            p = c[:, 0] | (c[:, 1] << 2)
-            p |= c[:, 2] << 4
-            p |= c[:, 3] << 6
-            out[a:b] = p.T
+            g = self.sites[a:b]
+            if g.shape[0] and int(g[-1]) - int(g[0]) == g.shape[0] - 1:
+                g = slice(int(g[0]), int(g[-1]) + 1)
+            reader.packed_bed_into(g, out, a)
         return out
+
+
+def _pack_bed_block(dosage: np.ndarray, missing: int | None = None) -> np.ndarray:
+    """Pack one (people, sites) block of A1 dosages in SNP-major BED order."""
+    n, w = dosage.shape
+    nb = (n + 3) // 4
+    code = np.zeros((4 * nb, w), dtype=np.uint8)  # padding codes stay 00
+    calls = code[:n]
+    calls[:] = dosage
+    calls ^= 3                                  # 0, 1, 2 -> 3, 2, 1
+    calls -= dosage == 2                        # A1/A1 uses 00
+    if missing is not None:
+        calls[dosage == missing] = 1
+    c = code.reshape(nb, 4, w)
+    packed = c[:, 0] | (c[:, 1] << 2)
+    packed |= c[:, 2] << 4
+    packed |= c[:, 3] << 6
+    return packed.T
 
 
 def unpack_bed(packed: np.ndarray, n: int) -> np.ndarray:

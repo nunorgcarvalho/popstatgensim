@@ -96,7 +96,8 @@ from .plan import DEFAULT_TOLERANCE
 __all__ = [
     "DEFAULT_POLICY", "JudgeError", "Judgement", "tolerance_policy", "default_tolerance",
     "resolve_tolerance", "band",
-    "bonferroni_z", "student_quantile", "deviation", "judge_interval", "judge_indexed", "judge_coefficients",
+    "bonferroni_z", "student_quantile", "alpha_spending", "group_sequential_z",
+    "judge_sequential", "deviation", "judge_interval", "judge_indexed", "judge_coefficients",
     "regression_coefficients", "tripping_point", "assumption_status", "structural_measured_conflict",
     "diagnose", "worst",
     "SEVERITY", "INEQUALITIES",
@@ -212,6 +213,105 @@ def bonferroni_z(z: float, n: int) -> float:
         return float(z)
     alpha = 2.0 * (1.0 - NormalDist().cdf(z))
     return float(NormalDist().inv_cdf(1.0 - alpha / (2.0 * n)))
+
+
+def alpha_spending(info_fraction: float, alpha: float, spending: str = "obf") -> float:
+    """Cumulative two-sided alpha spent by information fraction ``t in [0, 1]``.
+
+    Parameters
+    ----------
+    info_fraction : float
+        Information fraction ``t = R / R_max`` in ``[0, 1]``.
+    alpha : float
+        Overall two-sided Type I error level in ``(0, 1)``.
+    spending : {"obf", "pocock"}
+        ``"obf"`` (default): Lan-DeMets O'Brien-Fleming spending
+        ``2 * (1 - Phi(z_{alpha/2} / sqrt(t)))``.
+        ``"pocock"``: Lan-DeMets Pocock spending ``alpha * ln(1 + (e - 1) * t)``.
+    """
+    from scipy.special import ndtr, ndtri
+
+    t = float(info_fraction)
+    a = float(alpha)
+    if not (0.0 <= t <= 1.0 + 1e-12):
+        raise JudgeError(f"info_fraction must lie in [0, 1], got {info_fraction}")
+    if not (0.0 < a < 1.0):
+        raise JudgeError(f"alpha must lie in (0, 1), got {alpha}")
+    if t <= 0.0:
+        return 0.0
+    if t >= 1.0:
+        return a
+    if spending == "obf":
+        z_a = -float(ndtri(0.5 * a))
+        return float(2.0 * ndtr(-z_a / math.sqrt(t)))
+    if spending == "pocock":
+        return float(a * math.log(1.0 + (math.e - 1.0) * t))
+    raise JudgeError(f"unknown alpha spending function {spending!r}; use 'obf' or 'pocock'")
+
+
+def group_sequential_z(z: float, look: int, n_looks: int, *,
+                       info_fraction: float | None = None,
+                       prev_info_fraction: float | None = None,
+                       spending: str = "obf") -> float:
+    """Two-sided critical z boundary for interim look ``look`` of ``n_looks``.
+
+    Spends incremental alpha ``alpha*(t_k) - alpha*(t_{k-1})`` under ``spending``
+    (``"obf"`` O'Brien-Fleming or ``"pocock"``) so that the union bound across all looks
+    strictly preserves overall two-sided error ``<= erfc(z / sqrt(2))``.
+    """
+    from scipy.special import ndtri
+
+    z = float(z)
+    if not (math.isfinite(z) and z > 0.0):
+        raise JudgeError(f"z must be positive and finite, got {z}")
+    if n_looks < 1 or not (1 <= look <= n_looks):
+        raise JudgeError(f"look must satisfy 1 <= look <= n_looks, got {look}/{n_looks}")
+    if n_looks == 1:
+        return z
+    alpha = math.erfc(z / math.sqrt(2.0))
+    if alpha <= 0.0:
+        return z
+    t_cur = float(look / n_looks) if info_fraction is None else float(info_fraction)
+    t_prev = float((look - 1) / n_looks) if prev_info_fraction is None else float(prev_info_fraction)
+    if t_cur <= t_prev:
+        raise JudgeError(f"info_fraction must increase across looks, got {t_prev} -> {t_cur}")
+    d_alpha = alpha_spending(t_cur, alpha, spending) - alpha_spending(t_prev, alpha, spending)
+    d_alpha = max(d_alpha, 1e-300)
+    return float(-ndtri(0.5 * d_alpha))
+
+
+def judge_sequential(lhs: Any, rhs: Any, tol: float, z: float, *,
+                     max_replicates: int, look: int, n_looks: int,
+                     prev_replicates: int = 0, relation: str = "=",
+                     minimum: float = 0.0, spending: str = "obf",
+                     within_se: float | None = None) -> dict[str, Any]:
+    """Judge a scalar deviation at an interim group-sequential look.
+
+    Returns ``{"stopped": bool, "look": int, "n_looks": int, "info_fraction": float,
+    "z_boundary": float, "judgement": Judgement}``. ``stopped`` is True when the verdict at
+    the alpha-spent boundary is decisive (``"holds"`` or ``"violated"``) or at the final look.
+    """
+    d, s, R = deviation(lhs, rhs, within_se)
+    if max_replicates < R:
+        raise JudgeError(f"max_replicates ({max_replicates}) < current replicates ({R})")
+    t_cur = R / float(max_replicates)
+    t_prev = prev_replicates / float(max_replicates)
+    z_k = group_sequential_z(z, look, n_looks, info_fraction=t_cur,
+                             prev_info_fraction=t_prev, spending=spending)
+    j = judge_interval(d, s, tol, z_k, relation, minimum=minimum, replicates=R)
+    stopped = j.verdict in ("holds", "violated") or look >= n_looks
+    return {
+        "stopped": bool(stopped),
+        "stopped_early": bool(j.verdict in ("holds", "violated") and R < max_replicates),
+        "look": int(look),
+        "n_looks": int(n_looks),
+        "replicates": int(R),
+        "max_replicates": int(max_replicates),
+        "info_fraction": float(t_cur),
+        "z_boundary": float(z_k),
+        "spending": spending,
+        "judgement": j,
+    }
 
 
 def _betainc(a: float, b: float, x: float) -> float:

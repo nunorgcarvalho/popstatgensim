@@ -130,7 +130,8 @@ def test_falconer_randomized_converges_where_native_defaults_do_not(structured):
     np.testing.assert_allclose(res.vectors[:, :2], aligned(res.vectors, U)[:, :2], atol=1e-6)
     np.testing.assert_allclose(res.trace, tr, rtol=1e-12)
     again = pca(view, 6, method="randomized", tol=1e-8, max_iter=60, rng=np.random.default_rng(3))
-    np.testing.assert_array_equal(again.vectors, res.vectors)
+    # same seed, same result up to multithreaded BLAS summation order (falconer backend)
+    np.testing.assert_allclose(again.vectors, res.vectors, rtol=0, atol=1e-8)
 
 
 @needs_falconer

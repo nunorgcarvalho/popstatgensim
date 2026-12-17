@@ -31,10 +31,11 @@ import dataclasses
 import math
 from typing import Any
 
-__all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "curve_graph", "shift_graph",
-           "runin_census", "runin_target_sizes", "handoff_founders",
+__all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "uk_graph_v2", "curve_graph",
+           "shift_graph", "runin_census", "runin_target_sizes", "handoff_founders",
            "EW_BIRTHS_PER_GENERATION", "ew_births_shape", "UK_FITTED_2_KNOTS",
-           "dtwf_window", "STEEP_RATE", "DTWF_STEP"]
+           "dtwf_window", "adaptive_dtwf_window",
+           "STEEP_RATE", "DTWF_STEP", "DEFAULT_SHORT_DTWF_WINDOW", "ADAPTIVE_DTWF_THRESHOLD"]
 
 #: A size change is steep when its log-ratio is at least this times its age above the hand-off:
 #: an exponential epoch at a rate of at least 1% per generation, or a step by a factor ``f`` at
@@ -42,6 +43,10 @@ __all__ = ["History", "HISTORIES", "history", "is_named", "uk_graph", "curve_gra
 STEEP_RATE = 0.01
 #: The window is rounded up past the last steep change to a multiple of this many generations.
 DTWF_STEP = 50.0
+#: Default short DTWF window (generations above the hand-off) for early-handoff histories.
+DEFAULT_SHORT_DTWF_WINDOW = 30.0
+#: Default lineage-density threshold ``k_t / (2 N_t) < threshold`` for adaptive DTWF stopping.
+ADAPTIVE_DTWF_THRESHOLD = 0.02
 
 # Tennessen et al. (2012), stdpopsim OutOfAfrica_2T12, European line (generations before today)
 _T_EUR_GROWTH = 204.6
@@ -61,6 +66,9 @@ class History:
     max_runin: float
     description: str
     source: str
+    allow_exact_handoff: bool = False
+    default_dtwf_window: float | str | None = None
+    preserve_growth_at_handoff: bool = False
     #: ``"placeholder"``: the epoch just above the hand-off is a stand-in that `Coalescent`
     #: overwrites with the hand-off size (D-0142, version 1). ``"curve"``: one effective-size
     #: curve over the whole time axis, read by both time scales (D-0169): `Coalescent` keeps it
@@ -114,6 +122,23 @@ def uk_graph(n1: float, bridge: float, runin: float = 50.0,
         {"end_time": 0.0, "start_size": float(placeholder)}]}]}
 
 
+def uk_graph_v2(n_60: float = 115_000.0, n_0: float = 600_000.0,
+                t_handoff: float = 60.0) -> dict:
+    """UK-fitted history for earlier coalescent-to-forward hand-off at ``t_handoff`` (60)
+    generations before today (~115k effective size), with exponential growth from ``n_60`` at
+    ``t_handoff`` to ``n_0`` at time 0 so any run-in ``<= t_handoff`` (including exact
+    ``runin = 60``) is supported cleanly."""
+    if not 0 < t_handoff < _T_EUR_GROWTH:
+        raise ValueError(f"t_handoff must lie in (0, {_T_EUR_GROWTH}), got {t_handoff}")
+    return {"time_units": "generations", "demes": [{"name": "UK", "epochs": [
+        {"end_time": 5920.0, "start_size": 7310.0},
+        {"end_time": 2040.0, "start_size": 14474.0},
+        {"end_time": 920.0, "start_size": 1861.0},
+        {"end_time": _T_EUR_GROWTH, "start_size": 1032.0, "end_size": _N_EUR_GROWTH},
+        {"end_time": float(t_handoff), "start_size": _N_EUR_GROWTH, "end_size": float(n_60)},
+        {"end_time": 0.0, "start_size": float(n_60), "end_size": float(n_0)}]}]}
+
+
 HISTORIES: dict[str, History] = {
     "uk_fitted@1": History(
         name="uk_fitted@1", deme="UK", graph=uk_graph(115_000.0, 10.0, 50.0),
@@ -123,6 +148,16 @@ HISTORIES: dict[str, History] = {
                     "valid for cohorts near 20,000 with a 50-generation run-in, pending a size "
                     "trajectory for the short time scale (D-0152)",
         source="validation/deep_time/stage1b_fit.md (section 6); D-0152"),
+    "uk_handoff60@1": History(
+        name="uk_handoff60@1", deme="UK", graph=uk_graph_v2(115_000.0, 600_000.0, 60.0),
+        mutation_rate=2.36e-8, status="provisional", fitted_runin=60.0, max_runin=60.0,
+        description="Tennessen et al.'s European line with earlier coalescent-to-forward hand-off "
+                    "at t = 60 generations before today (~115,000 founders; 54 run-in + 6 census) "
+                    "and default 30-generation DTWF window",
+        source="PSGS-A1; stage1b_fit.md (section 6)",
+        allow_exact_handoff=True,
+        default_dtwf_window=DEFAULT_SHORT_DTWF_WINDOW,
+        preserve_growth_at_handoff=True),
 }
 
 
@@ -353,10 +388,58 @@ def last_steep_change(demography, demes_sampled) -> float:
     return last
 
 
-def dtwf_window(demography, demes_sampled) -> float:
-    """The DTWF window (generations above the hand-off) by D-0152's rule: past the last steep
-    size change of the sampled demes (`last_steep_change`), rounded up to the next multiple of
-    `DTWF_STEP` (so at least `DTWF_STEP`). 200 for ``uk_fitted@1`` with a 50-generation run-in
-    (the fitted epoch ends 154.6 generations above the hand-off)."""
+def adaptive_dtwf_window(demography, samples: dict[str, int], *,
+                         threshold: float = ADAPTIVE_DTWF_THRESHOLD,
+                         min_window: float = 10.0, max_window: float = 200.0) -> float:
+    """Smallest generation ``t`` in ``[min_window, max_window]`` at which the expected DTWF
+    surviving-lineage density ``k_t / (2 N_t) < threshold`` across every sampled deme.
+
+    Tracks the exact discrete-time Wright-Fisher expected lineage count
+    ``k_{t+1} = 2 N_t (1 - (1 - 1 / (2 N_t))^{k_t})`` along ``demography``'s population-size
+    trajectory.
+    """
+    import numpy as np
+
+    if not (0.0 < threshold < 1.0):
+        raise ValueError(f"threshold must lie in (0, 1), got {threshold}")
+    t_max = max(1, int(math.ceil(max_window)))
+    t_min = max(1, int(math.ceil(min_window)))
+    dbg = demography.debug()
+    steps = np.arange(0, t_max + 1, dtype=np.float64)
+    traj = dbg.population_size_trajectory(steps)
+    demes = [(demography[name].id, 2.0 * float(n)) for name, n in samples.items()]
+    k = {pid: k0 for pid, k0 in demes}
+    for t in range(t_max + 1):
+        max_ratio = 0.0
+        for pid, _ in demes:
+            two_n = max(2.0 * float(traj[t, pid]), 1.0)
+            max_ratio = max(max_ratio, k[pid] / two_n)
+        if t >= t_min and max_ratio < threshold:
+            return float(t)
+        for pid, _ in demes:
+            two_n = max(2.0 * float(traj[t, pid]), 1.0)
+            k[pid] = two_n * (-math.expm1(k[pid] * math.log1p(-1.0 / two_n)))
+    return float(max_window)
+
+
+def dtwf_window(demography, demes_sampled, *, mode: str = "auto",
+                samples: dict[str, int] | None = None,
+                threshold: float = ADAPTIVE_DTWF_THRESHOLD) -> float:
+    """The DTWF window (generations above the hand-off):
+
+    * ``mode="auto"`` (default): D-0152's rule — past the last steep size change of the sampled
+      demes (`last_steep_change`), rounded up to the next multiple of `DTWF_STEP` (200 for
+      ``uk_fitted@1`` with a 50-generation run-in).
+    * ``mode="short"``: `DEFAULT_SHORT_DTWF_WINDOW` (30 generations).
+    * ``mode="adaptive"``: `adaptive_dtwf_window` stopping when ``k_t / (2 N_t) < threshold``.
+    """
+    if mode == "short":
+        return float(DEFAULT_SHORT_DTWF_WINDOW)
+    if mode == "adaptive":
+        if samples is None:
+            raise ValueError("adaptive dtwf_window requires samples={deme: n}")
+        return adaptive_dtwf_window(demography, samples, threshold=threshold)
+    if mode != "auto":
+        raise ValueError(f"unknown dtwf_window mode {mode!r}; one of 'auto', 'short', 'adaptive'")
     t = last_steep_change(demography, demes_sampled)
     return (math.floor(t / DTWF_STEP) + 1) * DTWF_STEP

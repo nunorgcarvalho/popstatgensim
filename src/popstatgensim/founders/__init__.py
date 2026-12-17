@@ -23,7 +23,8 @@ is the entry point a population uses: it returns the map with the founders.
 
 from .base import Founders, FounderSpec
 from .copying import Copying, expected_ld_score, expected_r2
-from .coalescent import Coalescent, TreeSequence
+from .coalescent import (AmplifiedCoalescent, AmplifiedHaplotypes, Coalescent, TreeSequence,
+                         amplify_coalescent)
 from .external import FromArrays
 from ._realistic import REALISTIC, realistic
 from .spectra import ALLELE_SPECTRA, AlleleSpectrum, allele_spectrum
@@ -39,6 +40,9 @@ __all__ = [
     "FromArrays",
     "Coalescent",
     "TreeSequence",
+    "AmplifiedCoalescent",
+    "AmplifiedHaplotypes",
+    "amplify_coalescent",
     "expected_r2",
     "expected_ld_score",
     "realistic",

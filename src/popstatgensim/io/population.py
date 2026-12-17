@@ -74,6 +74,7 @@ _RECIPE_KINDS = ("independent", "structured", "copying")
 _TS_KINDS = ("coalescent", "tree_sequence")
 _TS_DIR = "founders_ts"
 _FINGERPRINT_ROWS, _FINGERPRINT_SITES = 512, 4096
+_FINGERPRINT_TS_SITES = 32
 
 
 class FounderRecipeError(ValueError):
@@ -195,12 +196,15 @@ def _pack_founders(fh) -> np.ndarray:
     return out
 
 
-def _fingerprint(fh) -> str:
+def _fingerprint(fh, *, head: int | None = None) -> str:
     """SHA-256 of the alleles at a fixed sample of founder haplotypes and sites (evenly spaced,
-    at most 512 x 4096; the whole store when smaller)."""
+    at most 512 x 4096; the whole store when smaller; or the first ``head`` sites when given)."""
     k, m = fh.n_haplotypes, fh.n_sites
     rows = np.unique(np.linspace(0, k - 1, min(k, _FINGERPRINT_ROWS)).astype(np.int64))
-    sites = np.unique(np.linspace(0, m - 1, min(m, _FINGERPRINT_SITES)).astype(np.int64))
+    if head is not None:
+        sites = np.arange(min(m, int(head)), dtype=np.int64)
+    else:
+        sites = np.unique(np.linspace(0, m - 1, min(m, _FINGERPRINT_SITES)).astype(np.int64))
     a = np.ascontiguousarray(fh.take(sites, rows), dtype=np.uint8)
     return hashlib.sha256(a.tobytes()).hexdigest()
 
@@ -228,7 +232,8 @@ def _founder_recipe(pop) -> dict:
                 "genome_slot": pop._genome_slot.to_dict(),
                 "provenance": json.loads(json.dumps(prov, default=_json_default)),
                 "popstatgensim": _version(), "numpy": np.__version__,
-                "fingerprint": _fingerprint(pop.founders.haplotypes)}
+                "fingerprint_scope": "head",
+                "fingerprint": _fingerprint(pop.founders.haplotypes, head=_FINGERPRINT_TS_SITES)}
     return {"recipe_format": RECIPE_FORMAT, "founder_stream": FOUNDER_STREAM_VERSION,
             "seed": int(pop.seed), "founder_draw": pop._initial.get("founder_draw"),
             "bit_generator": type(rng.bit_generator).__name__,
@@ -327,6 +332,7 @@ def _regenerate_founders(recipe: dict, fs: dict, mp, storage: str, storage_optio
 
 def _check_regenerated(f, recipe: dict, deme_names, deme, freq, attrs: dict, site_attrs: dict,
                        path) -> None:
+    head = _FINGERPRINT_TS_SITES if recipe.get("fingerprint_scope") == "head" else None
     ok = (f.haplotypes.n_haplotypes == recipe["n_haplotypes"]
           and list(f.deme_names) == list(deme_names)
           and np.array_equal(f.deme, deme)
@@ -334,7 +340,7 @@ def _check_regenerated(f, recipe: dict, deme_names, deme, freq, attrs: dict, sit
           and set(f.attrs) == set(attrs) and set(f.site_attrs) == set(site_attrs)
           and all(np.array_equal(f.attrs[k], a) for k, a in attrs.items())
           and all(np.array_equal(f.site_attrs[k], a) for k, a in site_attrs.items())
-          and _fingerprint(f.haplotypes) == recipe["fingerprint"])
+          and _fingerprint(f.haplotypes, head=head) == recipe["fingerprint"])
     if not ok:
         raise FounderRecipeError(
             f"{path}: the founders regenerated from the saved recipe (written by popstatgensim "

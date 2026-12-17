@@ -1182,3 +1182,43 @@ def test_an_expression_binding_uses_the_symbols_on_for_its_generation_dimension(
     leaf = next(iter(eng.checks_in("sc")[0].leaves.values()))
     assert leaf.kind == "expr" and {x.on.get("generation") for x in leaf.parts.values()} == {"each"}
     assert all(x.dims == {"generation": "t"} for x in leaf.parts.values())
+
+
+def test_stack_and_flatten_vectorized_match_sel_reference():
+    """PSGS-E11: vectorized `_stack` and `_flatten` match per-label `x.sel()` exactly across
+    reordered dims, broadcast dims, scalars, and NaN-filtered subsets."""
+    from popstatgensim.checks.core import expr as ex
+
+    rng = np.random.default_rng(7)
+    sites_a = np.arange(100)
+    sites_b = np.arange(20, 120)[::-1]
+    rels = np.array(["mates", "sibs", "po"])
+    lhs = [
+        ex.Labeled(rng.normal(size=(3, 100)), ("rel", "site"), {"rel": rels, "site": sites_a}),
+        ex.Labeled(rng.normal(size=(100, 3)), ("site", "rel"), {"site": sites_a[::-1], "rel": rels[::-1]}),
+    ]
+    rhs = [
+        ex.Labeled(rng.normal(size=(100,)), ("site",), {"site": sites_b}),     # broadcasts over rel
+        ex.Labeled(rng.normal(size=(100,)), ("site",), {"site": sites_b}),
+    ]
+    lhs[0].values[1, 35] = np.nan                                              # filtered out
+    dims, labels, L, R, S = E._stack(lhs, rhs, None)
+    assert S is None and dims == ["rel", "site"] and len(labels) == 3 * 80 - 1
+    # Reference per-label x.sel() check
+    def ref_flat(v, dims_, labs_):
+        out = []
+        for lab in labs_:
+            x = v
+            for d, l in zip(dims_, E._as_tuple(lab)):
+                if d in x.dims:
+                    x = x.sel(d, l)
+            out.append(x.item())
+        return np.asarray(out)
+
+    for r in range(2):
+        assert np.array_equal(L[r], ref_flat(lhs[r], dims, labels))
+        assert np.array_equal(R[r], ref_flat(rhs[r], dims, labels))
+        assert np.array_equal(E._flatten(lhs[r], dims, labels), L[r])
+        assert np.array_equal(E._flatten(rhs[r], dims, labels), R[r])
+    scalar = ex.Labeled(np.array(3.25), (), {})
+    assert np.array_equal(E._flatten(scalar, dims, labels), np.full(len(labels), 3.25))

@@ -127,15 +127,14 @@ def test_packed_bed_round_trip(pop):
 
 def test_packed_bed_plink_codes():
     # one site, five individuals with dosages 2, 1, 0, 2, 1 -> codes 00, 10, 11, 00 | 10 + pad
-    from popstatgensim.cohort.genotypes import _BED_CODE
-
-    d = np.array([2, 1, 0, 2, 1])
-    c = _BED_CODE[d]
-    assert list(c) == [0, 2, 3, 0, 2]
-    byte0 = c[0] | c[1] << 2 | c[2] << 4 | c[3] << 6
-    assert byte0 == 0b00111000
     # Falconer's convention (falconer.geno.Bed.from_dosage): code = [3, 2, 0][copies of A1]
-    assert list(_BED_CODE) == [3, 2, 0]
+    from popstatgensim.cohort.genotypes import _pack_bed_block
+
+    d = np.array([[2], [1], [0], [2], [1]], dtype=np.uint8)
+    packed = _pack_bed_block(d)
+    assert packed.shape == (1, 2)
+    assert packed[0, 0] == 0b00111000
+    assert packed[0, 1] == 0b00000010          # het, then 00 padding
 
 
 def test_validation(pop):

@@ -39,6 +39,14 @@ def coalescent_spec(n: int, coalescent: Mapping[str, Any] | None) -> dict:
     ratio = kw.pop("handoff_ratio", None)
     if histories.is_named(kw.get("model")) and histories.history(kw["model"]).handoff == "curve":
         ratio = None            # a curve history sets the hand-off size itself (D-0169)
+    if "dtwf_window" in kw:
+        w = kw.pop("dtwf_window")
+        if "recent_model" in kw and kw["recent_model"] is not None:
+            raise ValueError("give coalescent dtwf_window or recent_model, not both")
+        if w is None or (not isinstance(w, str) and float(w) == 0.0):
+            kw["recent_model"] = None
+        else:
+            kw["recent_model"] = ("dtwf", w)
     if ratio is not None:
         if "handoff_size" in kw and kw["handoff_size"] is not None:
             raise ValueError("give coalescent handoff_ratio or handoff_size, not both")

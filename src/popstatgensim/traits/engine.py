@@ -463,6 +463,7 @@ class RealizedArchitecture:
         self.frozen: dict[str, dict] = {}
         self.diagnostics: dict[int, dict] = {}
         self._label_draws: dict[str, dict[int, float]] = {}
+        self._on_state = None
         self.sets = spec.correlated_sets()
         self._plan()
 
@@ -507,13 +508,15 @@ class RealizedArchitecture:
 
     # --- evaluation ----------------------------------------------------------------------------
 
-    def _term_dots(self, ctx: TraitContext, traits: set | None = None) -> dict[str, np.ndarray]:
+    def _term_dots(self, ctx: TraitContext, traits: set | None = None, *,
+                   track_sites: bool = True) -> dict[str, np.ndarray]:
         """``sum_j T_ij b_j`` of every genetic component (of ``traits``, default all) for the
         generation's individuals."""
         k = _kernels()
-        track = getattr(ctx.store, "track_sites", None)
-        if track is not None:  # the store carries the causal sites through meiosis as bits
-            track(self.sites())
+        if track_sites:
+            track = getattr(ctx.store, "track_sites", None)
+            if track is not None:  # the store carries the causal sites through meiosis as bits
+                track(self.sites())
         out: dict[str, np.ndarray] = {}
         plans = [(self._own, False), (self._par, True)]
         if traits is not None:
@@ -547,7 +550,8 @@ class RealizedArchitecture:
                     out[label] = np.ascontiguousarray(acc[term][:, j])
         return out
 
-    def evaluate(self, ctx: TraitContext, values=None, traits=None) -> None:
+    def evaluate(self, ctx: TraitContext, values=None, traits=None, *,
+                 track_sites: bool = True) -> None:
         """Fill the values of every trait and component for ``ctx``'s generation.
 
         Traits and components are evaluated in declaration order; each component's values are
@@ -571,7 +575,7 @@ class RealizedArchitecture:
                 raise KeyError(f"no trait {sorted(unknown)}; traits: {self.spec.trait_names}")
         diag = {"generation": g, "n": ctx.n, "no_parents": {}, "missing_parent_values": {},
                 "unlabeled": {}, "new_labels": {}, "pinned": {}, "frozen": {}, "deferred": {}}
-        dots = self._term_dots(ctx, scope)
+        dots = self._term_dots(ctx, scope, track_sites=track_sites)
         for t in self.spec.traits:
             if scope is not None and t.name not in scope:
                 continue
@@ -662,6 +666,8 @@ class RealizedArchitecture:
         draw}}``, the stored persistent group draws). Arrays and dicts are the live objects; do
         not modify them. `from_state` is the inverse.
         """
+        if self._on_state is not None:
+            self._on_state()
         return {"spec": self.spec, "p0": self.p0, "coords": self.coords,
                 "effects": dict(self._effects), "fields": dict(self._fields),
                 "frozen": self.frozen, "diagnostics": self.diagnostics,

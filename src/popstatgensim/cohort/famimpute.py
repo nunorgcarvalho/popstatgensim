@@ -498,6 +498,12 @@ class FamImputeInput:
         store = c.pop.genome
         chrom, bp = self.chrom, self.pos
         m = self.view.m
+        if m == 0:
+            return TrueIBD(empty, empty, empty, empty, empty, np.zeros(0, dtype=np.int8))
+        from ..genome.store import MosaicStore
+
+        if isinstance(store, MosaicStore) and store.resolution == "tick":
+            return self._true_ibd_mosaic(store, pr, chrom, bp, include_ibd0)
         step = (max(1, int(8e6 // max(m, 1))) if max_pairs_per_chunk is None
                 else int(max_pairs_per_chunk))
         parts = []
@@ -513,6 +519,44 @@ class FamImputeInput:
             p, ch, s, e, st = p[k], ch[k], s[k], e[k], st[k]
         return TrueIBD(row1=pr[p, 0], row2=pr[p, 1], chrom=ch, start_bp=s, end_bp=e,
                        state=st.astype(np.int8))
+
+    def _true_ibd_mosaic(self, store, pr: np.ndarray, chrom: np.ndarray, bp: np.ndarray,
+                         include_ibd0: bool) -> TrueIBD:
+        """Sweep MosaicStore segments directly without decoding site-level origins."""
+        from ..genome import _ibd_kernels as K
+
+        c = self.cohort
+        m = chrom.shape[0]
+        chrom64 = np.ascontiguousarray(chrom, dtype=np.int64)
+        bp64 = np.ascontiguousarray(bp, dtype=np.int64)
+        site_ticks = np.ascontiguousarray(store.map.ticks[self.sites], dtype=np.int64)
+        ch_cuts = np.concatenate([[0], np.flatnonzero(chrom64[1:] != chrom64[:-1]) + 1,
+                                  [m]]).astype(np.int64)
+        uids, inv = np.unique(c.idx[pr], return_inverse=True)
+        pair_u = inv.reshape(-1, 2)
+        mos = store.mosaics(uids)
+        rows = np.empty((pr.shape[0], 4), dtype=np.int64)
+        rows[:, 0] = 2 * pair_u[:, 0]
+        rows[:, 1] = 2 * pair_u[:, 0] + 1
+        rows[:, 2] = 2 * pair_u[:, 1]
+        rows[:, 3] = 2 * pair_u[:, 1] + 1
+        total = np.int64(store.map.total_ticks)
+        counts = np.zeros(pr.shape[0], dtype=np.int64)
+        K.pair_site_ibd_count(mos.offsets, mos.left, mos.founder, rows, total, site_ticks,
+                              ch_cuts, chrom64, bp64, bool(include_ibd0), counts)
+        out_off = np.zeros(pr.shape[0] + 1, dtype=np.int64)
+        np.cumsum(counts, out=out_off[1:])
+        n_seg = int(out_off[-1])
+        p = np.empty(n_seg, dtype=np.int64)
+        ch = np.empty(n_seg, dtype=np.int64)
+        s = np.empty(n_seg, dtype=np.int64)
+        e = np.empty(n_seg, dtype=np.int64)
+        st = np.empty(n_seg, dtype=np.int8)
+        if n_seg:
+            K.pair_site_ibd_fill(mos.offsets, mos.left, mos.founder, rows, total, site_ticks,
+                                 ch_cuts, chrom64, bp64, bool(include_ibd0), out_off,
+                                 p, ch, s, e, st)
+        return TrueIBD(row1=pr[p, 0], row2=pr[p, 1], chrom=ch, start_bp=s, end_bp=e, state=st)
 
 
 def fam_impute_input(cohort, sites=None, *, window: int | None = 3) -> FamImputeInput:

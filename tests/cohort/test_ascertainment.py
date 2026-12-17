@@ -383,3 +383,36 @@ def test_a_stage_with_nobody_at_risk_draws_nobody(pop1):
         sample_cohort(pop1, d.replace(n=5), seed=1)
     with pytest.raises(ValueError, match="inside"):     # people at risk, none in the target
         sample_cohort(pop1, d.replace(birth_window=(1900, 1920)), seed=1)
+
+
+def test_indexed_uniforms_bit_identical_to_full_draw():
+    """PSGS-E8: `_indexed_uniforms` is bit-identical to `rng.random(N)[idx]` (including post-call
+    bit-generator state) across PCG64/PCG64DXSM/Philox/MT19937, empty/boundary/duplicate/sparse
+    indices, and buffered uint32 state."""
+    from popstatgensim.cohort.ascertainment import _indexed_uniforms
+
+    N = 10_000
+    cases = [
+        np.array([], dtype=np.int64),
+        np.array([0], dtype=np.int64),
+        np.array([N - 1], dtype=np.int64),
+        np.array([7500, 7501, 8000, 7500, 9123], dtype=np.int64),
+        np.array([0, 5000, N - 1], dtype=np.int64),
+        np.arange(9000, N, dtype=np.int64),
+    ]
+    for bg_cls in (np.random.PCG64, np.random.PCG64DXSM, np.random.Philox, np.random.MT19937):
+        for idx in cases:
+            r1 = np.random.Generator(bg_cls(42))
+            r2 = np.random.Generator(bg_cls(42))
+            ref = r1.random(N)[idx]
+            got = _indexed_uniforms(r2, N, idx)
+            assert np.array_equal(got, ref)
+            assert np.array_equal(r2.random(8), r1.random(8))
+    # Buffered has_uint32=1 on PCG64 preserves exact post-call integers too
+    r1 = np.random.Generator(np.random.PCG64(99))
+    r2 = np.random.Generator(np.random.PCG64(99))
+    _ = r1.integers(0, 100, dtype=np.int32)
+    _ = r2.integers(0, 100, dtype=np.int32)
+    idx = np.array([3000, 4500, 6000], dtype=np.int64)
+    assert np.array_equal(_indexed_uniforms(r2, N, idx), r1.random(N)[idx])
+    assert r2.integers(0, 100, dtype=np.int32) == r1.integers(0, 100, dtype=np.int32)

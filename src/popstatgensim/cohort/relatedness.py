@@ -225,40 +225,30 @@ def ibd_segments_among(pop, idx, min_cm: float = 0.0) -> HaplotypeSegments:
     min_cm : float
         Minimum segment length (cM), as a caller's detection threshold.
     """
+    from ..genome.ibd import _group_segments_by_founder
+
     store = _store(pop)
     mp = store.map
     idx = np.asarray(idx, dtype=np.int64)
     if np.unique(idx).size != idx.size:
         raise ValueError("idx must be distinct")
     mosaic = store.mosaics(idx)
-    total = np.int64(mp.total_ticks)
-    off = mosaic.offsets
-    hap = np.repeat(np.arange(mosaic.n_haps, dtype=np.int64), np.diff(off))
-    start = mosaic.left.astype(np.int64)
-    end = np.empty_like(start)
-    if start.size:
-        end[:-1] = start[1:]
-        end[off[1:] - 1] = total
-    founder = mosaic.founder
-    order = _packed_order(founder, start)
-    hap, start, end, founder = hap[order], start[order], end[order], founder[order]
-    cut = np.flatnonzero(founder[1:] != founder[:-1]) + 1
-    group_off = np.concatenate([[0], cut, [founder.size]]).astype(np.int64)
+    total = int(mp.total_ticks)
+    hap, start, end, group_off = _group_segments_by_founder(mosaic, total)
     k = _kern()
     counts = np.zeros(max(group_off.size - 1, 0), dtype=np.int64)
     if counts.size:
-        k.overlap_count(hap, start, end, group_off, counts)
+        k.overlap_count_diff_ind(hap, start, end, group_off, counts)
     out_off = np.zeros(counts.size + 1, dtype=np.int64)
     np.cumsum(counts, out=out_off[1:])
     m = int(out_off[-1])
-    ea, eb = np.empty(m, np.int64), np.empty(m, np.int64)
-    es, ee = np.empty(m, np.int64), np.empty(m, np.int64)
+    ea = np.empty(m, dtype=hap.dtype)
+    eb = np.empty(m, dtype=hap.dtype)
+    es = np.empty(m, dtype=start.dtype)
+    ee = np.empty(m, dtype=start.dtype)
     if m:
-        k.overlap_fill_pieces(hap, start, end, group_off, out_off[:-1].copy(), ea, eb, es, ee)
-    keep = (ea // 2) != (eb // 2)
-    ea, eb, es, ee = ea[keep], eb[keep], es[keep], ee[keep]
-    swap = ea > eb
-    ea, eb = np.where(swap, eb, ea), np.where(swap, ea, eb)
+        k.overlap_fill_pieces_diff_ind(hap, start, end, group_off, out_off[:-1].copy(),
+                                       ea, eb, es, ee)
     order = _packed_order(ea, eb, es)
     ea, eb, es, ee = ea[order], eb[order], es[order], ee[order]
     if ea.size:
@@ -267,14 +257,15 @@ def ibd_segments_among(pop, idx, min_cm: float = 0.0) -> HaplotypeSegments:
         first = np.flatnonzero(brk)
         last = np.append(first[1:], ea.size) - 1
         ea, eb, es, ee = ea[first], eb[first], es[first], ee[last]
-    chrom, st, en, ea, eb = _cut_chromosomes(mp, es, ee, ea, eb)
+    chrom, st, en, ea, eb = _cut_chromosomes(mp, es.astype(np.int64, copy=False),
+                                             ee.astype(np.int64, copy=False), ea, eb)
     scm, ecm = _cm(mp, chrom, st), _cm(mp, chrom, en)
     ok = (ecm - scm) >= min_cm
     ea, eb, chrom, st, en, scm, ecm = (x[ok] for x in (ea, eb, chrom, st, en, scm, ecm))
-    order = _packed_order(ea // 2, eb // 2, chrom, st)
+    order = _packed_order(ea >> 1, eb >> 1, chrom, st)
     ea, eb, chrom, st, en, scm, ecm = (x[order] for x in (ea, eb, chrom, st, en, scm, ecm))
-    return HaplotypeSegments(i=idx[ea // 2], j=idx[eb // 2], hap_i=(ea % 2).astype(np.int8),
-                             hap_j=(eb % 2).astype(np.int8), chrom=chrom, start_tick=st,
+    return HaplotypeSegments(i=idx[ea >> 1], j=idx[eb >> 1], hap_i=(ea & 1).astype(np.int8),
+                             hap_j=(eb & 1).astype(np.int8), chrom=chrom, start_tick=st,
                              end_tick=en, start_cm=scm, end_cm=ecm)
 
 
@@ -419,28 +410,20 @@ def king_moments(blocks, pi, pj, *, max_cells: int = 20_000_000) -> dict:
         heterozygote counts over the jointly called variants) and ``Kinship_within`` (the
         within-family form, ``(N_HetHet - 2 N_IBS0) / (h_i + h_j)``).
     """
-    pi = np.asarray(pi, dtype=np.int64)
-    pj = np.asarray(pj, dtype=np.int64)
+    pi = np.ascontiguousarray(pi, dtype=np.int64)
+    pj = np.ascontiguousarray(pj, dtype=np.int64)
     k = pi.size
     n = np.zeros(k, np.int64)
     hh = np.zeros(k, np.int64)
     i0 = np.zeros(k, np.int64)
     hi = np.zeros(k, np.int64)
     hj = np.zeros(k, np.int64)
+    kern = _kern().king_moments_block
     for g in blocks:
-        g = np.asarray(g)
-        w = max(g.shape[1], 1)
-        step = max(1, max_cells // w)
-        for a in range(0, k, step):
-            b = min(k, a + step)
-            x, y = g[pi[a:b]].astype(np.int8), g[pj[a:b]].astype(np.int8)
-            ok = (x >= 0) & (y >= 0)
-            hx, hy = ok & (x == 1), ok & (y == 1)
-            n[a:b] += ok.sum(axis=1)
-            hh[a:b] += (hx & hy).sum(axis=1)
-            i0[a:b] += (ok & (np.abs(x - y) == 2)).sum(axis=1)
-            hi[a:b] += hx.sum(axis=1)
-            hj[a:b] += hy.sum(axis=1)
+        g = np.ascontiguousarray(g)
+        if k == 0 or g.shape[1] == 0:
+            continue
+        kern(g, pi, pj, n, hh, i0, hi, hj)
     with np.errstate(divide="ignore", invalid="ignore"):
         hmin = np.minimum(hi, hj).astype(np.float64)
         kin = 0.5 - (hi + hj - 2 * hh + 4 * i0) / (4.0 * hmin)

@@ -280,7 +280,10 @@ def _algebra(ctx, q: dict, origin: dict | None = None) -> _Result:
     if "pairs" in opts:
         unit_sets, rel_level = pair_units(ctx, opts["pairs"], opts)
     else:
-        for k in ("pool", "members", "symmetrize", "n_pairs", "depth", "seed_key"):
+        pair_only = ("pool", "members", "symmetrize", "n_pairs", "depth")
+        if "sites" not in opts and "max_sites" not in opts:
+            pair_only = (*pair_only, "seed_key")
+        for k in pair_only:
             if k in opts:
                 raise ValueError(f"option {k!r} applies to pair statistics (pairs=...)")
         unit_sets, rel_level = [individual_units(ctx)], False
