@@ -289,6 +289,13 @@ birth 26.4, mate age gap 1.80, the separation and remating shares one to two tol
 gap is set mostly by what the default inputs hold fixed: the minimum spacing between births
 (`birth_gap`) and the shape of fertility by age.
 
+These checks ran with the former integer `birth_gap` (the minimum calendar years between a
+mother's births, default 1). Since 2026-12-18 it is replaced by the birth-spacing factor
+(`fertility_next_year`, `fertility_interval_decay`; `docs/architecture/yearly_mating.md`, "Birth
+spacing"); `birth_gap` 1 is `fertility_next_year` 0 and 0 is 1, both with
+`fertility_interval_decay` 0, with identical output. `validation/mating_fit.py spacing` now probes
+the two spacing inputs instead.
+
 **UK setup smoke test** (`smoke`, 20,000 x 4): the `uk_1900_1970` spec with the yearly model
 swapped in, target sizes growing by 10% of the founders' size per generation (realized within 0.3% of them), and full
 siblings counted within a `ukb_like` cohort. At 3,000 per generation the `ukb_like` recruitment
