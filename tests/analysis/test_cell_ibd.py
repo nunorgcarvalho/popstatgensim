@@ -73,3 +73,17 @@ def test_statistics_match_brute_force():
     assert out["pairs_same_cell"] == P_same
     assert out["pairs_between_cells"] == P_betw
     assert out["bands"]["2-6"]["cell_self"]
+
+
+def test_cell_order_matches_structure_map_demes():
+    """The region map's cells (Part B) are `Structure.map(..., drop_empty=True)`'s demes on the
+    full grid; `cell_grid` must list the same cells in the same order."""
+    from popstatgensim.population.maps import population_grid
+    from popstatgensim.population.structure import Dispersal, Structure
+
+    g = population_grid("gb_1975_20km")
+    S = Structure.map(g.nx, g.ny, g.population.ravel(), g.cell,
+                      Dispersal(stay=0.85, scale=25.4, long=0.08), origin=g.origin, drop_empty=True)
+    cg = CI.cell_grid("gb_1975_20km")
+    assert S.n_demes == cg.n_cells
+    assert np.allclose(np.asarray(S.coords), cg.centers)

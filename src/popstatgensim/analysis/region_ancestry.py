@@ -253,7 +253,7 @@ def within_between_ratio(E, N) -> np.ndarray:
     E = np.asarray(E, dtype=np.float64)
     N = np.asarray(N, dtype=np.float64)
     iu = np.triu_indices(N.shape[0], 1)
-    w = np.trace(E, axis1=1, axis2=2) / np.trace(N)
-    bt = E[:, iu[0], iu[1]].sum(-1) / N[iu].sum()
     with np.errstate(invalid="ignore", divide="ignore"):
+        w = np.trace(E, axis1=1, axis2=2) / np.trace(N)
+        bt = E[:, iu[0], iu[1]].sum(-1) / N[iu].sum()
         return w / bt

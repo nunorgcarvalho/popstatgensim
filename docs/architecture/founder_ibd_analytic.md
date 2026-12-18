@@ -132,12 +132,29 @@ adds to it (`notes/structure_by_depth.md`).
 - **Region map** (Part B): int array of length n_cells, cell -> region 0..K-1, plus metadata.
   Here cells are the grid's populated cells in row-major order (iy * nx + ix ascending), which is
   the order of `cell_ibd.cell_grid(...)` and of `Structure.map(..., drop_empty=True)` on the full
-  grid. If Part B numbers cells differently, a permutation is needed at the merge.
+  grid. Part B's `population.regions.RegionMap` uses that order (confirmed 2026-12-18;
+  `tests/analysis/test_cell_ibd.py` asserts `cell_grid` equals the map structure's demes).
 - **Founder region labels** (Part A): an int per founder (generation 0, index order), or a
   (n_founders, K) proportion matrix; `founder_labels_from_cells` covers the case where only the
-  founders' cells are known.
+  founders' cells are known. Part A's founders come in region order with deme = region
+  (`region_deme_map`, K x n_cells), so generation 0's `individuals.deme` are the labels.
 - **History**: any msprime `Demography` (or demes graph) whose sampled demes, in order, are the K
-  regions. Part A's multi-region histories plug in directly.
+  regions. Part A's `RegionalHistory.demography(R)` samples the K regions in order and plugs in
+  directly.
+
+## 3a. The fast-path script
+
+`validation/deep_time/structured/fast_point.py` runs one point of the dispersal refit's fast path
+and adds the region shares, the cell statistics of the exact run-in segments, the analytic
+background (`--demes`, offset R) and their sum, and founder-side F_ST and background ratios by
+each person's main region. Founder labels are the founders' demes when there are K of them
+(Part A), else the founders' home cells at the first mating through the region map (today's
+placeless founders), with `--region-map` or a stub `--stub-regions K`. Smoke run (R = 10,
+cohort 2,000, curve x 0.02, 4 northing bands, a 4-deme island history of 2,000 per deme with
+migration 0.002; 57 s, 0.63 GB): founders 3,579-3,799 per region; a cohort member's main region
+holds 0.47-0.61 of their ancestry after 10 generations; same-cell ratio of the background alone
+1.22 / 1.30 / 1.34 / 1.38 at 2-4 / 4-6 / 6-10 / 10+ cM, and of background plus run-in 1.26 /
+1.47 / 1.82 / 3.71. These are plumbing checks, not results.
 
 ## 4. IBD by birth cell (`analysis.cell_ibd`)
 
