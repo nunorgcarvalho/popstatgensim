@@ -5,9 +5,10 @@ Extends the dispersal refit's fast path (``../dispersal/fit_point.py``: same pop
 and mobility arguments) with:
 
 * **region shares** a_i(r) of the cohort, carried down the pedigree from founder region labels.
-  The labels are the founders' cells through a region map (``--region-map``: a ``.npy`` int array
-  over the grid's populated cells, Part B's interface), or, until Part B's partition lands, a stub
-  of ``--stub-regions K`` bands of northing with roughly equal population;
+  The labels are the founders' cells through a region map: Part B's partition of the grid
+  (``--regions K``, `population.regions.gb_regions`, plus its two isolates with ``--isolates``),
+  or a saved `RegionMap` (``--region-map``: the JSON of `RegionMap.to_dict`, or a ``.npy`` int
+  array over the grid's populated cells);
 * **IBD by 20 km birth cell** (exact run-in segments): same-cell ratio, distance profile and
   per-cell self ratios, as the real 20 km targets;
 * **the analytic founder background** for a multi-region history (``--demes``: a demes YAML whose
@@ -17,7 +18,7 @@ and mobility arguments) with:
   alone and their sum.
 
 Aggregates only; every component is saved. Run (smoke size):
-``python fast_point.py --long-e 0.02 --n-cohort 2000 --curve-scale 0.02 --stub-regions 4
+``python fast_point.py --long-e 0.02 --n-cohort 2000 --curve-scale 0.02 --regions 4
 --demes history.yaml --out DIR``.
 """
 from __future__ import annotations
@@ -38,14 +39,19 @@ BANDS = ((2.0, 4.0), (4.0, 6.0), (6.0, 10.0), (10.0, np.inf))
 BAND_NAMES = ("2-4", "4-6", "6-10", "10+")
 
 
-def stub_region_map(grid, K: int) -> np.ndarray:
-    """K bands of northing with roughly equal 1975 population (a stand-in for Part B's
-    partition, for tests and smoke runs only)."""
-    order = np.argsort(grid.centers[:, 1], kind="stable")
-    cum = np.cumsum(grid.population[order]) / grid.population.sum()
-    rm = np.empty(grid.n_cells, dtype=np.int64)
-    rm[order] = np.minimum((cum * K).astype(np.int64), K - 1)
-    return rm
+def load_region_map(path, grid):
+    """A saved region map: the JSON of `RegionMap.to_dict`, or a ``.npy`` int array of region ids
+    over the grid's populated cells (names ``region0``, ...)."""
+    from popstatgensim.population.regions import RegionMap
+
+    if str(path).endswith(".json"):
+        with open(path) as fh:
+            return RegionMap.from_dict(json.load(fh))
+    lab = np.load(path).astype(np.int64)
+    return RegionMap.from_labels(lab, tuple(f"region{r}" for r in range(int(lab.max()) + 1)),
+                                 population_by_cell=grid.population if lab.size == grid.n_cells
+                                 else None, coords=grid.centers if lab.size == grid.n_cells
+                                 else None)
 
 
 def founder_cells(pop, grid, structure) -> np.ndarray:
@@ -96,8 +102,12 @@ def main():
     ap.add_argument("--sites", type=int, default=3000)
     ap.add_argument("--n-chrom", type=int, default=4)
     ap.add_argument("--curve-scale", type=float, default=1.0, help="smoke tests only")
-    ap.add_argument("--region-map", help=".npy int array over the grid's populated cells")
-    ap.add_argument("--stub-regions", type=int, default=0, help="stub partition with K regions")
+    ap.add_argument("--region-map", help="RegionMap JSON (to_dict), or a .npy int array over "
+                    "the grid's populated cells")
+    ap.add_argument("--regions", type=int, default=0,
+                    help="K: Part B's population split of the grid (gb_regions)")
+    ap.add_argument("--isolates", action="store_true",
+                    help="with --regions: add the two GB isolates as regions of their own")
     ap.add_argument("--demes", help="demes YAML of the founders' multi-region history")
     ap.add_argument("--min-n", type=int, default=100)
     ap.add_argument("--out", required=True)
@@ -122,15 +132,18 @@ def main():
     grid = CI.cell_grid("gb_1975_20km")
     sim, pop, ny, n0, table, eps, ep = FP.build(a)
     if a.region_map:
-        rm = np.load(a.region_map).astype(np.int64)
+        rm = load_region_map(a.region_map, grid)
         rec["region_map"] = {"source": a.region_map}
-    elif a.stub_regions:
-        rm = stub_region_map(grid, a.stub_regions)
-        rec["region_map"] = {"source": f"stub: {a.stub_regions} northing bands"}
+    elif a.regions:
+        from popstatgensim.population.regions import gb_regions
+
+        rm = gb_regions(a.regions, isolates=a.isolates, grid=grid.name)
+        rec["region_map"] = {"source": f"gb_regions(k={a.regions}, isolates={a.isolates})",
+                             "regions": rm.summary()}
     else:
         rm = None
-    if rm is not None and rm.size != grid.n_cells:
-        raise ValueError(f"region map has {rm.size} cells, the grid {grid.n_cells}")
+    if rm is not None and rm.n_cells != grid.n_cells:
+        raise ValueError(f"region map has {rm.n_cells} cells, the grid {grid.n_cells}")
     first_structure = eps[0][1]
     tm = RP.trait_mating(pop.mating)
     (g1, _), rest = eps[0], eps[1:]
@@ -159,9 +172,10 @@ def main():
     save()
 
     if rm is not None:
-        K = int(rm.max()) + 1
+        K = rm.k
         labels, how = founder_labels(pop, grid, first_structure, rm, K)
-        rec["region_map"].update(cells_per_region=np.bincount(rm, minlength=K).tolist(),
+        rec["region_map"].update(names=list(rm.names),
+                                 cells_per_region=np.bincount(rm.region, minlength=K).tolist(),
                                  founder_labels_from=how)
         rec["founders_per_region"] = np.bincount(labels, minlength=K).tolist()
         A = RA.region_shares_of(pop, labels, K, keep=idx)

@@ -149,8 +149,10 @@ and adds the region shares, the cell statistics of the exact run-in segments, th
 background (`--demes`, offset R) and their sum, and founder-side F_ST and background ratios by
 each person's main region. Founder labels are the founders' demes when there are K of them
 (Part A), else the founders' home cells at the first mating through the region map (today's
-placeless founders), with `--region-map` or a stub `--stub-regions K`. Smoke run (R = 10,
-cohort 2,000, curve x 0.02, 4 northing bands, a 4-deme island history of 2,000 per deme with
+placeless founders), with Part B's partition `--regions K` (`population.regions.gb_regions`,
+`--isolates` to add its two isolates) or a saved `--region-map` (a `RegionMap` JSON or a `.npy`
+of labels). The smoke run below predates the merge and used a stub of northing bands in place of
+Part B's partition (removed). Smoke run (R = 10, cohort 2,000, curve x 0.02, 4 northing bands, a 4-deme island history of 2,000 per deme with
 migration 0.002; 57 s, 0.63 GB): founders 3,579-3,799 per region; a cohort member's main region
 holds 0.47-0.61 of their ancestry after 10 generations; same-cell ratio of the background alone
 1.22 / 1.30 / 1.34 / 1.38 at 2-4 / 4-6 / 6-10 / 10+ cM, and of background plus run-in 1.26 /

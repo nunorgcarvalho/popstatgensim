@@ -15,7 +15,11 @@ is a `RegionMap`:
 * ``population``: (K,) the population of each region under the map it was built from.
 
 `RegionMap.deme_map` gives the (K, n_cells) founders' deme map: row r is the population of r's
-cells, normalized to sum to 1, zero elsewhere.
+cells, normalized to sum to 1, zero elsewhere. `RegionMap.from_labels` builds a map from labels
+alone (no coordinates or adjacency), and `RegionMap.to_dict` / `RegionMap.from_dict` write it as
+JSON (a profile's ``structured_founders: {regions: ...}``). This is the one region map class:
+``founders.RegionMap`` is the same class, and the founders' placement functions
+(`founders.regional`) and the analysis (`analysis.region_ancestry`) take it.
 
 **How the split is made** (`partition_regions`). Isolates (optional) are taken out first, each by
 a boolean mask over the cells. The other cells are split by recursive population bisection: a set
@@ -73,27 +77,111 @@ class RegionMap:
     isolate: np.ndarray
     adjacency: np.ndarray
     population: np.ndarray
-    coords: np.ndarray = field(repr=False)
+    coords: np.ndarray | None = field(default=None, repr=False)
     population_by_cell: np.ndarray | None = field(default=None, repr=False)
 
     def __post_init__(self):
-        K = len(self.names)
+        names = tuple(str(s) for s in self.names)
+        K = len(names)
+        if K < 1:
+            raise ValueError("a region map needs at least one region")
         r = np.asarray(self.region)
-        if r.ndim != 1 or (r.size and (r.min() < 0 or r.max() >= K)):
+        if r.ndim != 1 or r.size == 0 or r.dtype.kind not in "iu":
+            raise ValueError("region must be a non-empty 1-d integer array (one region per cell)")
+        if r.min() < 0 or r.max() >= K:
             raise ValueError(f"region must be a 1-d array of ids in 0..{K - 1}")
         if np.bincount(r, minlength=K).min() == 0:
             raise ValueError("every region must hold at least one cell")
-        if len(set(self.names)) != K:
+        if len(set(names)) != K:
             raise ValueError("region names must be unique")
+        iso = np.asarray(self.isolate, dtype=bool)
+        if iso.shape != (K,):
+            raise ValueError(f"isolate must have one flag per region ({K})")
         A = np.asarray(self.adjacency, dtype=bool)
         if A.shape != (K, K) or not (A == A.T).all() or A.diagonal().any():
             raise ValueError("adjacency must be a symmetric (K, K) bool array, False on the "
                              "diagonal")
+        pop = np.asarray(self.population, dtype=np.float64)
+        if pop.shape != (K,):
+            raise ValueError(f"population must have one entry per region ({K})")
+        if self.coords is not None and np.shape(self.coords) != (r.size, 2):
+            raise ValueError(f"coords must be ({r.size}, 2)")
+        if self.population_by_cell is not None and np.shape(self.population_by_cell) != (r.size,):
+            raise ValueError(f"population_by_cell must have {r.size} entries")
+        object.__setattr__(self, "names", names)
+
+    @classmethod
+    def from_labels(cls, region, names, isolate=None, *, population_by_cell=None,
+                    adjacency=None, coords=None) -> "RegionMap":
+        """A region map from each cell's region id alone. ``isolate`` defaults to all False;
+        ``adjacency`` to no neighbors (unknown); ``population`` is the sum of
+        ``population_by_cell`` over each region's cells, or NaN when it is not given."""
+        r = np.asarray(region)
+        if r.dtype.kind not in "iu":
+            raise ValueError("region must be integer region ids")
+        r = r.astype(np.int64)
+        K = len(tuple(names))
+        iso = np.zeros(K, dtype=bool) if isolate is None or len(isolate) == 0 \
+            else np.asarray(isolate, dtype=bool)
+        A = np.zeros((K, K), dtype=bool) if adjacency is None else np.asarray(adjacency, bool)
+        if population_by_cell is None:
+            pop, wc = np.full(K, np.nan), None
+        else:
+            wc = np.asarray(population_by_cell, dtype=np.float64)
+            if wc.shape != r.shape:
+                raise ValueError(f"population_by_cell must have {r.size} entries")
+            pop = np.bincount(r, weights=wc, minlength=K) if r.size and r.min() >= 0 \
+                else np.full(K, np.nan)
+        xy = None if coords is None else np.asarray(coords, dtype=np.float64)
+        for a in (r, iso, A, pop, wc, xy):
+            if a is not None:
+                a.flags.writeable = False
+        return cls(region=r, names=tuple(names), isolate=iso, adjacency=A, population=pop,
+                   coords=xy, population_by_cell=wc)
+
+    def to_dict(self) -> dict:
+        """The map as JSON: ``region``, ``names``, ``isolate``, ``adjacency``, ``population`` and,
+        when known, ``coords`` and ``population_by_cell``."""
+        out = {"region": np.asarray(self.region).tolist(), "names": list(self.names),
+               "isolate": np.asarray(self.isolate, dtype=bool).tolist(),
+               "adjacency": np.asarray(self.adjacency, dtype=bool).tolist(),
+               "population": [None if not np.isfinite(x) else float(x)
+                              for x in np.asarray(self.population, dtype=np.float64)]}
+        if self.coords is not None:
+            out["coords"] = np.asarray(self.coords).tolist()
+        if self.population_by_cell is not None:
+            out["population_by_cell"] = np.asarray(self.population_by_cell).tolist()
+        return out
+
+    @classmethod
+    def from_dict(cls, d) -> "RegionMap":
+        """The inverse of `to_dict`; only ``region`` and ``names`` are required
+        (`from_labels` fills the rest)."""
+        bad = set(d) - {"region", "names", "isolate", "adjacency", "population", "coords",
+                        "population_by_cell"}
+        if bad:
+            raise ValueError(f"region map: unknown keys {sorted(bad)}")
+        if "region" not in d or "names" not in d:
+            raise ValueError("a region map needs region and names")
+        rm = cls.from_labels(np.asarray(d["region"], dtype=np.int64), tuple(d["names"]),
+                             d.get("isolate"), population_by_cell=d.get("population_by_cell"),
+                             adjacency=d.get("adjacency"), coords=d.get("coords"))
+        if d.get("population") is not None and d.get("population_by_cell") is None:
+            pop = np.array([np.nan if x is None else float(x) for x in d["population"]])
+            pop.flags.writeable = False
+            rm = cls(region=rm.region, names=rm.names, isolate=rm.isolate,
+                     adjacency=rm.adjacency, population=pop, coords=rm.coords)
+        return rm
 
     @property
     def k(self) -> int:
         """Number of regions."""
         return len(self.names)
+
+    @property
+    def K(self) -> int:
+        """Number of regions (the founders' modules' name for `k`)."""
+        return self.k
 
     @property
     def n_cells(self) -> int:
@@ -107,6 +195,8 @@ class RegionMap:
         """(K, n_cells) float64: row r is the population of r's cells (``population``, or the one
         the map was built from), normalized to sum to 1; zero outside r. A region with no
         population is spread evenly over its cells."""
+        if population is None and self.population_by_cell is None:
+            raise ValueError("this region map has no cell populations; pass population")
         w = (np.asarray(self.population_by_cell, dtype=np.float64) if population is None
              else np.asarray(population, dtype=np.float64))
         if w.shape != (self.n_cells,):
@@ -120,19 +210,21 @@ class RegionMap:
 
     def summary(self) -> list[dict]:
         """One dict per region: name, isolate, cells, population, share, bounding box (km) of
-        the cell centers, neighbors."""
+        the cell centers (when the map has coordinates), neighbors."""
         tot = float(np.sum(self.population))
         out = []
         for r in range(self.k):
-            xy = self.coords[self.cells(r)]
-            out.append({
+            row = {
                 "name": self.names[r], "isolate": bool(self.isolate[r]),
                 "cells": int(self.cells(r).size), "population": float(self.population[r]),
                 "share": float(self.population[r]) / tot if tot > 0 else float("nan"),
-                "x_range": (float(xy[:, 0].min()), float(xy[:, 0].max())),
-                "y_range": (float(xy[:, 1].min()), float(xy[:, 1].max())),
-                "neighbors": [self.names[s] for s in np.flatnonzero(self.adjacency[r])],
-            })
+            }
+            if self.coords is not None:
+                xy = np.asarray(self.coords)[self.cells(r)]
+                row["x_range"] = (float(xy[:, 0].min()), float(xy[:, 0].max()))
+                row["y_range"] = (float(xy[:, 1].min()), float(xy[:, 1].max()))
+            row["neighbors"] = [self.names[s] for s in np.flatnonzero(self.adjacency[r])]
+            out.append(row)
         return out
 
 

@@ -15,7 +15,7 @@ from, and how to draw their genomes. It returns a `FounderDraw`:
 - ``extras``: anything else a source records per founder or per site (for shortcut founders, the
   copied ancestral label tracked as the IBD label).
 
-Placement on the map is shared: `FounderSource.deme_map` turns a `founders.regional.RegionMap` and
+Placement on the map is shared: `FounderSource.deme_map` turns a region map (`population.regions.RegionMap`) and
 cell sizes into the (K, n_cells) ``deme_map`` a `Population` uses, and `FounderDraw.place` draws
 cells explicitly. `founders.regional.check_panmictic_runin` refuses a panmictic run-in with a
 structured source (D-0198).

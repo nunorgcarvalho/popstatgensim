@@ -40,7 +40,7 @@ UNIFORM = {"chromosomes": ("x",), "genetic_map": None, "length_bp": 2e5,
 
 
 def _rm():
-    return RegionMap(labels=LABELS, names=NAMES, isolates=(False, False, True))
+    return RegionMap.from_labels(LABELS, NAMES, (False, False, True))
 
 
 def _hist(**kw):
@@ -51,14 +51,22 @@ def _hist(**kw):
 # -- region map, counts and placement -----------------------------------------------------------
 
 def test_region_map_validation():
-    with pytest.raises(ValueError, match="no cells"):
-        RegionMap(labels=np.array([0, 0, 2]), names=("a", "b", "c"))
-    with pytest.raises(ValueError, match="lie in"):
-        RegionMap(labels=np.array([0, 3]), names=("a", "b"))
-    with pytest.raises(ValueError, match="isolates"):
-        RegionMap(labels=np.array([0, 1]), names=("a", "b"), isolates=(True,))
+    with pytest.raises(ValueError, match="at least one cell"):
+        RegionMap.from_labels(np.array([0, 0, 2]), ("a", "b", "c"))
+    with pytest.raises(ValueError, match="ids in"):
+        RegionMap.from_labels(np.array([0, 3]), ("a", "b"))
+    with pytest.raises(ValueError, match="isolate"):
+        RegionMap.from_labels(np.array([0, 1]), ("a", "b"), (True,))
     rm = _rm()
-    assert rm.K == 3 and rm.n_cells == 12 and rm.isolates == (False, False, True)
+    assert rm.K == rm.k == 3 and rm.n_cells == 12
+    assert rm.isolate.tolist() == [False, False, True]
+    # one class: the founders' name is the region partition's class, and it round-trips as JSON
+    from popstatgensim.population.regions import RegionMap as PartitionRegionMap
+
+    assert RegionMap is PartitionRegionMap
+    back = RegionMap.from_dict(rm.to_dict())
+    assert np.array_equal(back.region, rm.region) and back.names == rm.names
+    assert np.array_equal(back.isolate, rm.isolate)
     with pytest.raises(ValueError, match="no population"):
         region_weights(rm, np.where(LABELS == 2, 0.0, 1.0))
 
@@ -222,7 +230,7 @@ def test_msprime_source_draw():
     cells = d.place(_rm(), SIZES, np.random.default_rng(1))
     assert np.array_equal(LABELS[cells], d.region)
     np.testing.assert_allclose(src.deme_map(_rm(), SIZES), region_deme_map(_rm(), SIZES))
-    other = RegionMap(labels=LABELS, names=("x", "y", "z"))
+    other = RegionMap.from_labels(LABELS, ("x", "y", "z"))
     with pytest.raises(ValueError, match="region map"):
         src.deme_map(other, SIZES)
     with pytest.raises(SpecError, match="may not set"):
@@ -262,7 +270,7 @@ def test_pedigree_only_population_uses_the_layout_without_msprime(_cache):
     src = _src(60)
     S = _structure()
     w = np.asarray(S.sizes, dtype=float)
-    rm = RegionMap(labels=LABELS, names=NAMES)
+    rm = RegionMap.from_labels(LABELS, NAMES)
     src = src.replace(history=RegionalHistory.from_region_map(rm, w, migration=0.01,
                                                               t_merge=40.0))
     pop = psg.Population(genome=None, founders=src.spec, structure=S,

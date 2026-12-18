@@ -3,9 +3,9 @@ minimal multi-deme coalescent history (design: thesisMgr ``notes/uk_structured_f
 sections 3-4; decisions D-0198 to D-0204; scaled back on 2026-12-18 to a few regions, K about
 4-8, with shortcut founders as the main use).
 
-**Region map** (the interface shared with the region partition): an int array of length
-``n_cells`` giving each map cell's region id ``0..K-1``, plus the regions' names and isolate
-flags (`RegionMap`). Founders are counted per region in proportion to the region's population
+**Region map**: `population.regions.RegionMap`, the region partition's own class (re-exported as
+``founders.RegionMap``): each map cell's region id ``0..K-1`` (``region``), the regions' names and
+isolate flags, adjacency and populations (`RegionMap.from_labels` builds one from labels alone). Founders are counted per region in proportion to the region's population
 (`founder_counts`) and placed on the cells of their region in proportion to the cells' sizes
 (`region_deme_map` for a `Population`'s ``deme_map``; `place_founders` for an explicit draw).
 
@@ -29,7 +29,6 @@ continental deme split off the curve's deme. See ``docs/architecture/structured_
 
 from __future__ import annotations
 
-import dataclasses
 import keyword
 import math
 import re
@@ -39,6 +38,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from ..core.spec import Spec
+from ..population.regions import RegionMap
 from . import histories as _hist
 
 __all__ = ["RegionMap", "region_weights", "founder_counts", "region_deme_map", "place_founders",
@@ -48,48 +48,6 @@ __all__ = ["RegionMap", "region_weights", "founder_counts", "region_deme_map", "
 # ---------------------------------------------------------------------------------------------
 # The region map and placement
 # ---------------------------------------------------------------------------------------------
-
-@dataclasses.dataclass(frozen=True)
-class RegionMap:
-    """Each map cell's region: ``labels`` (n_cells,) ints in ``0..K-1``; ``names`` and
-    ``isolates`` (K,) the regions' names and isolate flags (metadata; isolates are the regions
-    the full design would treat as peripheral)."""
-
-    labels: np.ndarray
-    names: tuple[str, ...]
-    isolates: tuple[bool, ...] = ()
-
-    def __post_init__(self) -> None:
-        lab = np.asarray(self.labels)
-        if lab.ndim != 1 or lab.size == 0 or lab.dtype.kind not in "iu":
-            raise ValueError("labels must be a non-empty 1-d integer array (one region per cell)")
-        names = tuple(str(s) for s in self.names)
-        K = len(names)
-        if K < 1 or len(set(names)) != K:
-            raise ValueError("names must be K >= 1 distinct region names")
-        if lab.min() < 0 or lab.max() >= K:
-            raise ValueError(f"labels must lie in 0..{K - 1}")
-        missing = sorted(set(range(K)) - set(np.unique(lab).tolist()))
-        if missing:
-            raise ValueError(f"regions {missing} have no cells")
-        iso = tuple(bool(b) for b in self.isolates) or (False,) * K
-        if len(iso) != K:
-            raise ValueError(f"isolates must have one flag per region ({K})")
-        lab = lab.astype(np.int32)
-        lab.flags.writeable = False
-        object.__setattr__(self, "labels", lab)
-        object.__setattr__(self, "names", names)
-        object.__setattr__(self, "isolates", iso)
-
-    @property
-    def K(self) -> int:
-        """Number of regions."""
-        return len(self.names)
-
-    @property
-    def n_cells(self) -> int:
-        return int(self.labels.shape[0])
-
 
 def _cell_sizes(region_map: RegionMap, cell_sizes) -> np.ndarray:
     w = np.asarray(cell_sizes, dtype=np.float64)
@@ -104,7 +62,7 @@ def _cell_sizes(region_map: RegionMap, cell_sizes) -> np.ndarray:
 def region_weights(region_map: RegionMap, cell_sizes) -> np.ndarray:
     """The region population vector: the sum of ``cell_sizes`` over each region's cells, (K,)."""
     w = _cell_sizes(region_map, cell_sizes)
-    out = np.bincount(region_map.labels, weights=w, minlength=region_map.K)
+    out = np.bincount(region_map.region, weights=w, minlength=region_map.k)
     empty = np.flatnonzero(out <= 0)
     if empty.size:
         raise ValueError(f"regions {[region_map.names[i] for i in empty]} have no population")
@@ -136,8 +94,8 @@ def region_deme_map(region_map: RegionMap, cell_sizes) -> np.ndarray:
     the cell's size, independently."""
     w = _cell_sizes(region_map, cell_sizes)
     tot = region_weights(region_map, w)
-    out = np.zeros((region_map.K, region_map.n_cells))
-    out[region_map.labels, np.arange(region_map.n_cells)] = w / tot[region_map.labels]
+    out = np.zeros((region_map.k, region_map.n_cells))
+    out[region_map.region, np.arange(region_map.n_cells)] = w / tot[region_map.region]
     return out
 
 
@@ -151,11 +109,11 @@ def place_founders(region, region_map: RegionMap, cell_sizes, rng: np.random.Gen
     founders and shuffles them among the founders, so the counts per cell have no sampling noise.
     """
     region = np.asarray(region)
-    if region.ndim != 1 or (region.size and (region.min() < 0 or region.max() >= region_map.K)):
-        raise ValueError(f"region must be a 1-d array of region ids in 0..{region_map.K - 1}")
+    if region.ndim != 1 or (region.size and (region.min() < 0 or region.max() >= region_map.k)):
+        raise ValueError(f"region must be a 1-d array of region ids in 0..{region_map.k - 1}")
     P = region_deme_map(region_map, cell_sizes)
     out = np.empty(region.shape[0], dtype=np.int32)
-    for r in range(region_map.K):
+    for r in range(region_map.k):
         who = np.flatnonzero(region == r)
         if who.size == 0:
             continue
@@ -463,6 +421,9 @@ class RegionalHistory(Spec):
 
     @classmethod
     def from_region_map(cls, region_map: RegionMap, cell_sizes, **kw) -> "RegionalHistory":
-        """A history whose regions are those of ``region_map``, weighted by ``cell_sizes``."""
+        """A history whose regions are those of ``region_map``, weighted by ``cell_sizes``. A
+        stepping-stone layout takes the map's adjacency unless ``adjacency`` is given."""
+        if kw.get("layout") == "stepping_stone" and kw.get("adjacency") is None:
+            kw["adjacency"] = np.asarray(region_map.adjacency, dtype=np.float64)
         return cls(weights=region_weights(region_map, cell_sizes), names=region_map.names,
-                   isolates=region_map.isolates, **kw)
+                   isolates=tuple(bool(b) for b in region_map.isolate), **kw)

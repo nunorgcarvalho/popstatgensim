@@ -33,9 +33,10 @@ __all__ = ["founder_labels_from_cells", "region_shares", "region_shares_of", "Pl
 
 
 def founder_labels_from_cells(founder_cell, region_map) -> np.ndarray:
-    """Region label of each founder from its cell (index into ``region_map``; -1 is an error)."""
+    """Region label of each founder from its cell (index into ``region_map``; -1 is an error).
+    ``region_map`` is a `population.regions.RegionMap` or its ``region`` array (n_cells,)."""
     c = np.asarray(founder_cell, dtype=np.int64)
-    rm = np.asarray(region_map, dtype=np.int64)
+    rm = np.asarray(getattr(region_map, "region", region_map), dtype=np.int64)
     if c.size and (c.min() < 0 or c.max() >= rm.size):
         raise ValueError(f"founder cells must be in 0..{rm.size - 1}")
     return rm[c]
