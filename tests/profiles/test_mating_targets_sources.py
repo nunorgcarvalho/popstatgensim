@@ -103,3 +103,25 @@ def test_birth_interval_tables_shape():
     family_size = _load("nibhrolchain1987_table7_period_family_size.yaml")
     for row in family_size["rows"]:
         assert 99 <= sum(row[1:]) <= 101, row[0]
+
+
+def test_birth_interval_targets_follow_the_transcriptions():
+    """Each entry of uk_birth_intervals_1941_1971 is the stated average of the transcribed rows:
+    Table 3 medians over 1951-1966 (months to years), Table 5 bins over 1951, 1956, 1961, 1966."""
+    import numpy as np
+
+    T = {e.id: e for e in MF.target_set("uk_birth_intervals_1941_1971")}
+    t3 = yaml.safe_load((SOURCES / "nibhrolchain1987_table3_median_intervals.yaml").read_text())
+    t5 = yaml.safe_load((SOURCES / "nibhrolchain1987_table5_interval_distributions.yaml").read_text())
+    for name in ("B12", "B23"):
+        i = t3["columns"].index(name)
+        rows = [r[i] for r in t3["rows"] if str(r[0]).isdigit() and 1951 <= int(r[0]) <= 1966]
+        assert len(rows) == 16
+        assert T[f"{name}_median"].value == pytest.approx(np.mean(rows) / 12, abs=1e-4)
+    years = [t5["columns"].index(y) for y in ("1951", "1956", "1961", "1966")]
+    for name, birth in (("B12", "birth_2"), ("B23", "birth_3")):
+        rows = t5["rows"][birth]
+        share = lambda bins: np.mean([sum(r[j] for r in rows if r[0] in bins) / 100 for j in years])  # noqa: E731
+        assert T[f"{name}_under_24m"].value == pytest.approx(share({"0-11", "12-23"}), abs=1e-4)
+        assert T[f"{name}_under_12m"].value == pytest.approx(share({"0-11"}), abs=1e-4)
+        assert T[f"{name}_under_60m"].value == pytest.approx(1 - share({"60+"}), abs=1e-4)

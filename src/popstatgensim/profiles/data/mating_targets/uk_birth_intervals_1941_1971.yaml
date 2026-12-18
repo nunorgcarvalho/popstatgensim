@@ -1,39 +1,66 @@
 # Period parity progression and birth intervals, England and Wales 1941-1970/71. Source:
 # Ni Bhrolchain, M. (1987), Period parity progression ratios and birth intervals in England and
-# Wales, 1941-1971: a synthetic life table analysis, Population Studies 41(1):103-125.
-# Transcriptions, cell by cell: sources/nibhrolchain1987_*.yaml. Notes on scope, limits and options:
-# docs/architecture/mating_targets_sources.md.
+# Wales, 1941-1971: a synthetic life table analysis, Population Studies 41(1):103-125
+# ([[NiBhrolchain1987]]). Transcriptions, cell by cell: sources/nibhrolchain1987_*.yaml. Notes on
+# scope, limits and options: docs/architecture/mating_targets_sources.md.
 #
-# NO FIT ENTRIES YET. The published intervals are medians (and interquartile ranges) in months of
-# period synthetic life tables by calendar year, among ever-married women who have the next birth
-# within ten years, counting legitimate births only. psgs's birth_interval gives the mean and sd in
-# whole years over all births of a cohort, with no ten-year cap, so nothing matches exactly and
-# nothing is forced into an entry. How these numbers should enter a fit is for the coordinator and
-# the user to decide.
+# Entries (2026-12-18, the birth-spacing fit of D-0226/D-0227): first-to-second (B12) and
+# second-to-third (B23) birth intervals of the period 1951-1966, the years the existing interval
+# readings use (validation/mating_fit_uk/run.py, INTERVAL_PERIOD):
+#   - medians: Table 3, the mean of the 16 printed rows 1951-1966 (B12 27.0-34.4 months, mean 30.24;
+#     B23 31.0-36.7, mean 33.57), in years;
+#   - share of intervals under 24 months: Table 5, bins 0-11 plus 12-23 months, the mean of its
+#     four columns in the period (1951, 1956, 1961, 1966; B12 0.284 / 0.323 / 0.350 / 0.368, B23
+#     0.275 / 0.302 / 0.307 / 0.278). The quartiles themselves are not printed (Table 4 gives only
+#     the interquartile range), so the short-interval share stands in for the lower quartile;
+#   - checks: the share under 12 months (Table 5, bin 0-11) and the share under 60 months (one
+#     minus Table 5's 60+ bin, which is 60-119 months).
+# How they are read in a simulation: the mother's intervals between her births of that order, at
+# most 10 years (cap=10: the tables condition on the next birth within ten years), with whole
+# birth years smoothed by taking each birth as uniform within its year (whole_years=true,
+# population.outcomes.interval_quantile and interval_share_below; an interval of one calendar
+# year then lies in 0-24 months, of two in 12-36). The published numbers are period life-table
+# values for ever-married women and legitimate births; the yearly model at constant size reads
+# whole generations of all mothers. Tolerances: 3 months for the medians (as the first spacing
+# fit), 0.03 for the shares (about the spread of the four years).
 #
-# Candidate statistics, as printed (Table 3; medians in months):
+# Not entered: marriage to first birth (Bm1; needs order 0 from the first mate-pair formation),
+# the interquartile ranges (Table 4; no quartile pair in one entry), the parity progression
+# ratios (Table 1; no quantity yet), and period (calendar-year) restrictions.
+#
+# Printed medians for reference (Table 3; months):
 #   year      Bm1    B12    B23    B34    B45
 #   1951      19.5   34.4   34.9   36.4   -
 #   1956      19.0   31.2   34.5   32.8   33.9
 #   1961      18.5   29.0   32.2   31.7   31.2
 #   1966      17.3   27.7   34.7   37.4   38.2
 #   1970/71   22.0   29.1   34.5   33.2   35.6
-#   (Bm1 marriage to first birth, B12 first to second, and so on; all years 1941-1970/71 in
-#   sources/nibhrolchain1987_table3_median_intervals.yaml; IQRs in Table 4; the binned interval
-#   distributions in Table 5; parity progression ratios within ten years in Table 1.)
-#
-# Needs a quantity or option before any of these can be a target:
-#   - birth_interval components "median" and quantiles ("q25", "q75"), or a binned distribution;
-#   - birth_interval option `within` (years): only intervals closed within that many years;
-#   - birth_interval order 0 measured from the first mate-pair formation (marriage to first birth);
-#   - sub-year time resolution, or a documented rounding rule (the yearly model's birth years are
-#     integers, so a 30-month median cannot be resolved beyond whole years);
-#   - a parity progression ratio quantity (share of women at parity k who reach k+1, optionally
-#     within a window);
-#   - period (calendar-year) measures rather than cohort measures, and restriction to ever-mated
-#     women.
 schema: psgs.mating_targets/1
 name: uk_birth_intervals_1941_1971
-description: "England and Wales 1941-1970/71, period life tables of ever-married women: parity progression and median birth intervals; no fit entries yet (see header)"
+description: "England and Wales 1951-1966, period life tables of ever-married women: B12 and B23 birth intervals (medians, share under 24 months) within ten years"
 source: "Ni Bhrolchain (1987), Population Studies 41(1):103-125; transcriptions in sources/"
-entries: []
+entries:
+  - {id: B12_median, quantity: "birth_interval(; sex=female, order=1, cap=10, quantile=0.5, whole_years=true)", component: quantile,
+     value: 2.5198, tolerance: 0.25,
+     source: "Ni Bhrolchain 1987 Table 3, B12 median, mean of the rows 1951-1966 (30.24 months)"}
+  - {id: B23_median, quantity: "birth_interval(; sex=female, order=2, cap=10, quantile=0.5, whole_years=true)", component: quantile,
+     value: 2.7974, tolerance: 0.25,
+     source: "Ni Bhrolchain 1987 Table 3, B23 median, mean of the rows 1951-1966 (33.57 months)"}
+  - {id: B12_under_24m, quantity: "birth_interval(; sex=female, order=1, cap=10, below=2, whole_years=true)", component: share_below,
+     value: 0.3312, tolerance: 0.03,
+     source: "Ni Bhrolchain 1987 Table 5, birth 2, bins 0-11 and 12-23 months, mean of 1951, 1956, 1961, 1966"}
+  - {id: B23_under_24m, quantity: "birth_interval(; sex=female, order=2, cap=10, below=2, whole_years=true)", component: share_below,
+     value: 0.2905, tolerance: 0.03,
+     source: "Ni Bhrolchain 1987 Table 5, birth 3, bins 0-11 and 12-23 months, mean of 1951, 1956, 1961, 1966"}
+  - {id: B12_under_12m, quantity: "birth_interval(; sex=female, order=1, cap=10, below=1, whole_years=true)", component: share_below,
+     value: 0.0315, tolerance: 0.02, use: check,
+     source: "Ni Bhrolchain 1987 Table 5, birth 2, bin 0-11 months, mean of 1951, 1956, 1961, 1966"}
+  - {id: B23_under_12m, quantity: "birth_interval(; sex=female, order=2, cap=10, below=1, whole_years=true)", component: share_below,
+     value: 0.0337, tolerance: 0.02, use: check,
+     source: "Ni Bhrolchain 1987 Table 5, birth 3, bin 0-11 months, mean of 1951, 1956, 1961, 1966"}
+  - {id: B12_under_60m, quantity: "birth_interval(; sex=female, order=1, cap=10, below=5, whole_years=true)", component: share_below,
+     value: 0.8603, tolerance: 0.05, use: check,
+     source: "Ni Bhrolchain 1987 Table 5, birth 2, one minus the 60+ (60-119 months) bin, mean of 1951, 1956, 1961, 1966"}
+  - {id: B23_under_60m, quantity: "birth_interval(; sex=female, order=2, cap=10, below=5, whole_years=true)", component: share_below,
+     value: 0.7563, tolerance: 0.05, use: check,
+     source: "Ni Bhrolchain 1987 Table 5, birth 3, one minus the 60+ (60-119 months) bin, mean of 1951, 1956, 1961, 1966"}
