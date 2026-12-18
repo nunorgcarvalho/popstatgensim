@@ -263,3 +263,35 @@ def test_shipped_uk_provisional_fit_loads():
     assert F["status"] == "provisional" and set(F["arms"]) <= {"A", "B"}
     for arm in F["arms"]:
         assert isinstance(MF.fitted_model("uk_yearly_provisional", arm=arm), YearlyMating)
+
+
+def _small_problem(workers):
+    P = MF.Parametrization.default()
+    S = MF.PopulationSetup(n=400, generations=2)
+    T0 = MF.FitTargetSet([
+        dict(id="sep", quantity="parental_separation(; within=15)", component="share", tolerance=0.02),
+        dict(id="c0", quantity="offspring_distribution(; sex=female)", component="0", tolerance=0.02)])
+    r = MF.measure(MF.simulate(S, P.build({"separation.long_run": 0.02}), 3), T0, S, seed=3)
+    T = MF.FitTargetSet([dict(e.to_dict(), value=r.value[e.id]) for e in T0])
+    inputs = [MF.Input("separation.long_run", "logit", (0.0005, 0.1), start=0.006),
+              MF.Input("propensity_first.peak", "logit", (0.02, 0.6), start=0.12)]
+    return MF.MatingFitProblem(P, inputs, [MF.FitPopulation("a", S, T)],
+                               settings=MF.FitSettings(seeds=(5, 6), max_nfev=1, final=False,
+                                                       workers=workers))
+
+
+@pytest.mark.parametrize("workers", [1, 2])
+def test_fit_leaves_the_parents_numba_threads_alone(workers):
+    """The harness limits Numba to one thread in its pool workers only: after a fit the parent's
+    environment and thread count are as before (a changed NUMBA_NUM_THREADS would make Numba
+    refuse a later config reload with 'threads already launched')."""
+    import os
+
+    import numba
+
+    before_env = os.environ.get("NUMBA_NUM_THREADS")
+    before_threads = numba.get_num_threads()
+    MF.fit_mating(_small_problem(workers), log=None)
+    assert os.environ.get("NUMBA_NUM_THREADS") == before_env
+    assert numba.get_num_threads() == before_threads
+    numba.config.reload_config()  # raises if the environment now disagrees with the launched threads

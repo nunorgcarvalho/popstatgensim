@@ -33,7 +33,6 @@ from __future__ import annotations
 
 import datetime
 import math
-import os
 import time
 from typing import Callable, Mapping
 
@@ -52,9 +51,24 @@ _PROBLEM: MatingFitProblem | None = None
 
 
 def _init_worker(problem):
+    """Make ``problem`` the one `_task` evaluates (in this process only)."""
     global _PROBLEM
     _PROBLEM = problem
-    os.environ.setdefault("NUMBA_NUM_THREADS", "1")
+
+
+def _init_pool_worker(problem):
+    """Pool-worker initializer: `_init_worker`, and one Numba thread in this worker process.
+
+    The workers are forked from a process that has already imported Numba, so writing
+    ``NUMBA_NUM_THREADS`` into the environment would not reach them; ``numba.set_num_threads``
+    does, and acts on this worker only. Nothing here touches the parent's environment or thread
+    count: a changed ``NUMBA_NUM_THREADS`` makes Numba refuse a later reload in a process whose
+    threads are already running ("Cannot set NUMBA_NUM_THREADS ... threads already launched").
+    """
+    _init_worker(problem)
+    import numba
+
+    numba.set_num_threads(1)
 
 
 def _task(args):
@@ -102,7 +116,7 @@ class Evaluator:
             from concurrent.futures import ProcessPoolExecutor
 
             self.pool = ProcessPoolExecutor(max_workers=w, mp_context=mp.get_context("fork"),
-                                            initializer=_init_worker, initargs=(problem,))
+                                            initializer=_init_pool_worker, initargs=(problem,))
         _init_worker(problem)
 
     def close(self):
