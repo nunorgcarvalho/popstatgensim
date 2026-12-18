@@ -268,36 +268,51 @@ class NestedLabels:
         return (np.asarray(owner, dtype=np.int64)[idx], st, en,
                 np.asarray(hap, dtype=np.int64)[idx], chrom.astype(np.int64))
 
-    def compose(self, owner, start, end, hap, *, upto: int | None = None, chunk: int = 1 << 20):
+    def _compose_chunk(self, o, s, e, i, c, upto):
+        k = _kern()
+        reg = self.region_of(0, i)
+        for lvl in range(upto):
+            span = float((e - s).sum()) / self.ticks_per_morgan
+            cap = int(1.3 * (o.size + span * self._lam[lvl]) + 1024)
+            while True:
+                bufs = (np.empty(cap, np.int64), np.empty(cap, np.int64),
+                        np.empty(cap, np.int64), np.empty(cap, np.int64))
+                n = k.compose_level(np.uint64(self._seed), lvl, o, s, e, i, reg, c,
+                                    self.chrom_ticks, *self._args(), *bufs)
+                if n >= 0:
+                    break
+                cap *= 2
+            o, s, e, i = (b[:n] for b in bufs)
+            c = np.searchsorted(self.chrom_ticks, s, side="right") - 1
+            reg = self.region_of(lvl + 1, i)
+        return o, s, e, i
+
+    def compose(self, owner, start, end, hap, *, upto: int | None = None,
+                chunk: int = 1 << 18, n_threads: int | None = None):
         """Labels over query intervals: each ``[start, end)`` (ticks) of founder haplotype
         ``hap`` (owner ``owner``) becomes the pieces of its level-``upto`` ancestors (default
         ``J``: the labels). Queries are cut at chromosome bounds. Returns ``(owner, start, end,
         label)`` int64 arrays in query order, touching pieces of one owner with the same label
-        merged (queries of one owner must be given in order of position)."""
+        merged (queries of one owner must be given in order of position). Chunks of ``chunk``
+        queries run on ``n_threads`` threads (default: numba's thread count); the result does
+        not depend on either."""
+        import numba
+
         k = _kern()
         upto = self.J if upto is None else int(upto)
         qo, qs, qe, qid, qc = self._split_chrom(owner, start, end, hap)
         keep = qe > qs
         qo, qs, qe, qid, qc = qo[keep], qs[keep], qe[keep], qid[keep], qc[keep]
-        parts = []
-        for a in range(0, qo.size, chunk):
-            o, s, e, i, c = (x[a:a + chunk] for x in (qo, qs, qe, qid, qc))
-            reg = self.region_of(0, i)
-            for lvl in range(upto):
-                span = float((e - s).sum()) / self.ticks_per_morgan
-                cap = int(1.3 * (o.size + span * self._lam[lvl]) + 1024)
-                while True:
-                    bufs = (np.empty(cap, np.int64), np.empty(cap, np.int64),
-                            np.empty(cap, np.int64), np.empty(cap, np.int64))
-                    n = k.compose_level(np.uint64(self._seed), lvl, o, s, e, i, reg, c,
-                                        self.chrom_ticks, *self._args(), *bufs)
-                    if n >= 0:
-                        break
-                    cap *= 2
-                o, s, e, i = (b[:n] for b in bufs)
-                c = np.searchsorted(self.chrom_ticks, s, side="right") - 1
-                reg = self.region_of(lvl + 1, i)
-            parts.append((o, s, e, i))
+        jobs = [tuple(x[a:a + chunk] for x in (qo, qs, qe, qid, qc))
+                for a in range(0, qo.size, chunk)]
+        nt = int(numba.get_num_threads()) if n_threads is None else max(1, int(n_threads))
+        if nt > 1 and len(jobs) > 1:
+            from concurrent.futures import ThreadPoolExecutor
+
+            with ThreadPoolExecutor(min(nt, len(jobs))) as ex:
+                parts = list(ex.map(lambda j: self._compose_chunk(*j, upto), jobs))
+        else:
+            parts = [self._compose_chunk(*j, upto) for j in jobs]
         if not parts:
             z = np.zeros(0, np.int64)
             return z, z, z, z

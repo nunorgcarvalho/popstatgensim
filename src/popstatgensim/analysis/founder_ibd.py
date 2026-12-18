@@ -187,6 +187,16 @@ def _pair_chain_densities(dem, names, edges, nodes: int, t_max: float) -> Coales
     the chain is solved by matrix exponentials; the density at a node is the probability of
     being in a same-deme pair times that deme's coalescence rate ``1 / (2 N)``.
     """
+    try:            # tiny matrices: BLAS threads only add overhead (100x on a busy node)
+        from threadpoolctl import threadpool_limits
+
+        with threadpool_limits(1):
+            return _pair_chain_run(dem, names, edges, nodes, t_max)
+    except ImportError:
+        return _pair_chain_run(dem, names, edges, nodes, t_max)
+
+
+def _pair_chain_run(dem, names, edges, nodes: int, t_max: float) -> CoalescenceDensities:
     from scipy.linalg import expm
 
     dbg = dem.debug()

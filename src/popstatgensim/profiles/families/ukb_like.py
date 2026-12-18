@@ -127,9 +127,10 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         `population.regions.RegionMap.to_dict`, one region per cell of the map); ``isolates``
         (with an int K: add the two Great Britain isolates, `population.regions.GB_ISOLATES`;
         default False); ``source`` (``"msprime"``, the default: a `founders.RegionalHistory`
-        simulated by msprime, `founders.MsprimeFounders`; ``"shortcut"``: the slot for shortcut
-        founders, `founders.ShortcutFounders`: accepted, with any ``founders`` model and with a
-        ``size_curve``, but refused at build until they are implemented); ``history`` (`founders.RegionalHistory` keywords:
+        simulated by msprime, `founders.MsprimeFounders`; ``"shortcut"``: generator D, shortcut
+        founders, `founders.ShortcutFounders` (nested label panels calibrated to the regional history,
+        `founders.shortcut`), with ``founders`` ``independent`` or ``realistic`` (the sites'
+        model frequencies, D-0213) and with or without a ``size_curve``); ``history`` (`founders.RegionalHistory` keywords:
         ``curve``, ``migration``, ``layout``, ``t_merge``; a stepping-stone layout uses the
         region map's adjacency; the curve defaults to the coalescent's or size curve's history,
         which must then be a curve). Each founder comes from a region, in proportion to the
@@ -358,12 +359,26 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         sf = self._structured_founders()
         rm = self.region_map(n_per_generation, data)
         sizes = np.asarray(self.structure(n_per_generation, data).sizes, dtype=np.float64)
-        if sf["source"] == "shortcut":
-            return ShortcutFounders(n_founders=int(n_founders), weights=region_weights(rm, sizes),
-                                    names=rm.names), rm
         co = dict(coalescent or {})
         hist = dict(sf["history"])
         model = co.pop("model", None)
+        if sf["source"] == "shortcut":
+            # generator D: the founders' alleles take the sites' model frequencies from the
+            # profile's founder model (D-0213); the labels are calibrated to the history
+            if self.founders == "coalescent":
+                raise ValueError("structured_founders with source 'shortcut' draws its own "
+                                 "founders: give founders 'independent' or 'realistic' (the "
+                                 "sites' model frequencies), not 'coalescent'")
+            if "curve" not in hist and histories.is_named(model) and \
+                    histories.history(model).handoff == "curve":
+                hist["curve"] = model
+            from ._founders import founder_spec
+
+            base = founder_spec(self.founders, int(n_founders))
+            h = RegionalHistory.from_region_map(rm, sizes, **hist)
+            return ShortcutFounders(n_founders=int(n_founders), weights=region_weights(rm, sizes),
+                                    names=rm.names, history=h, runin=float(self.generations),
+                                    base=base), rm
         if co.get("demography") is not None:
             raise ValueError("structured_founders: the regional history replaces the coalescent "
                              "demography; leave coalescent demography unset")
@@ -543,10 +558,6 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
 
             src, rm = self.founder_source(n_founders, n_per_generation, co, data)
             check_panmictic_runin(src, P)
-            if self._structured_founders()["source"] == "shortcut":
-                raise NotImplementedError(
-                    "structured_founders: shortcut founders are not built yet (design in "
-                    "progress, task-20261218-061649); use source 'msprime'")
             founders_d = src.spec.to_dict()
             # every epoch has the same cells and sizes; only the kernels change
             founder_deme = src.deme_map(rm, eps[0][1].sizes).tolist()

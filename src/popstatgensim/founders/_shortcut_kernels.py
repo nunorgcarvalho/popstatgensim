@@ -126,7 +126,7 @@ def _ptr_at(seed, lvl, ident, region, chrom, c0, c1, x, lam, width, tpm, alpha, 
     return _draw_ptr(a, bb, region, lvl, alpha, pooled, cum, P, off)
 
 
-@nb.njit(cache=True)
+@nb.njit(cache=True, nogil=True)
 def compose_level(seed, lvl, qh, qs, qe, qid, qreg, qchrom, bounds, lam, width, tpm, alpha,
                   pooled, cum, P, off, oh, os_, oe, oid):
     """Pieces of the level-(lvl+1) mosaic over the query intervals ``[qs, qe)`` of haplotypes
@@ -183,7 +183,7 @@ def compose_level(seed, lvl, qh, qs, qe, qid, qreg, qchrom, bounds, lam, width, 
     return n
 
 
-@nb.njit(cache=True)
+@nb.njit(cache=True, nogil=True)
 def ptr_at_points(seed, lvl, ident, region, chrom, x, bounds, lam, width, tpm, alpha, pooled,
                   cum, P, off, out):
     """`_ptr_at` for many points."""
