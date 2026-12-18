@@ -115,7 +115,8 @@ class CoalescenceDensities:
 
 def coalescence_densities(history, populations=None, *, t_max: float | None = None,
                           min_length_cm: float = 1.0, dt: float = 1.0, dt_far: float = 10.0,
-                          nodes: int = 4, validate_steps: bool = False) -> CoalescenceDensities:
+                          nodes: int = 4, validate_steps: bool = False,
+                          method: str = "debugger") -> CoalescenceDensities:
     """Coalescence-time densities f_rs(t) for every pair of sampled demes, from msprime's
     demography debugger.
 
@@ -136,6 +137,14 @@ def coalescence_densities(history, populations=None, *, t_max: float | None = No
         Gauss-Legendre nodes per step.
     validate_steps : bool
         msprime's double-step check (four times the work).
+    method : {"debugger", "pair_chain"}
+        ``"debugger"``: msprime's ``coalescence_rate_trajectory``, whose state space grows as
+        ``3^D`` with ``D`` demes (minutes per pair at nine demes). ``"pair_chain"``: the same
+        continuous-time model as a chain on the ordered pairs of demes of two lineages (``D^2``
+        states; `_pair_chain_densities`), with sizes held at each step's midpoint; seconds at
+        any number of demes. The debugger holds each step's starting rate, so under fast
+        growth and in the wide steps past 200 generations it is off by up to about 1 percent;
+        the pair chain is within 1e-4 of itself at half the step.
     """
     dem = _demography(history)
     names = _sampled_populations(dem, populations)
@@ -143,6 +152,10 @@ def coalescence_densities(history, populations=None, *, t_max: float | None = No
     if t_max is None:
         t_max = 30.0 / (2.0 * min_length_cm / 100.0)
     edges = _time_grid(float(t_max), dt, dt_far)
+    if method == "pair_chain":
+        return _pair_chain_densities(dem, names, edges, nodes, float(t_max))
+    if method != "debugger":
+        raise ValueError(f"method must be 'debugger' or 'pair_chain', got {method!r}")
     dbg = dem.debug()
     x, w = np.polynomial.legendre.leggauss(nodes)
     lo, hi = edges[:-1], edges[1:]
@@ -163,6 +176,102 @@ def coalescence_densities(history, populations=None, *, t_max: float | None = No
             f_w[a, b] = f_w[b, a] = (dens * wq).ravel()
             unco[a, b] = unco[b, a] = p[-1]
     return CoalescenceDensities(names, tau.ravel(), f_w, unco, float(t_max))
+
+
+def _pair_chain_densities(dem, names, edges, nodes: int, t_max: float) -> CoalescenceDensities:
+    """Pair coalescence densities from the two-lineage chain over ordered pairs of demes.
+
+    Epochs come from msprime's demography debugger (sizes, growth rates, migration matrices);
+    at each epoch's start, population splits and mass migrations move lineages. Within a step
+    of the time grid (epoch starts added to it), every size is held at the step's midpoint and
+    the chain is solved by matrix exponentials; the density at a node is the probability of
+    being in a same-deme pair times that deme's coalescence rate ``1 / (2 N)``.
+    """
+    from scipy.linalg import expm
+
+    dbg = dem.debug()
+    pops = [p.name for p in dem.populations]
+    D = len(pops)
+    idx = {n: k for k, n in enumerate(pops)}
+    starts = [e.start_time for e in dbg.epochs if 0 < e.start_time < t_max]
+    edges = np.unique(np.concatenate([edges, starts]))
+    x, w = np.polynomial.legendre.leggauss(nodes)
+    S = D * D
+
+    def epoch_at(t):
+        for e in dbg.epochs:
+            if e.start_time <= t < e.end_time:
+                return e
+        return dbg.epochs[-1]
+
+    def event_matrix(e):
+        """(D, D) lineage move at an epoch's start."""
+        T = np.eye(D)
+        for ev in e.events:
+            kind = type(ev).__name__
+            if kind == "PopulationSplit":
+                a = idx[dem[ev.ancestral].name]
+                for d in ev.derived:
+                    k = idx[dem[d].name]
+                    T[k] = 0.0
+                    T[k, a] = 1.0
+            elif kind == "MassMigration":
+                k, a = idx[dem[ev.source].name], idx[dem[ev.dest].name]
+                row = T[k].copy()
+                T[k] = row * (1 - ev.proportion)
+                T[k, a] += ev.proportion
+            elif kind in ("PopulationParametersChange", "MigrationRateChange",
+                          "SymmetricMigrationRateChange", "InstantaneousBottleneck"):
+                if kind == "InstantaneousBottleneck":
+                    raise NotImplementedError("instantaneous bottlenecks in the pair chain")
+            else:
+                raise NotImplementedError(f"demographic event {kind} in the pair chain")
+        return T
+
+    def sizes(e, t):
+        out = np.full(D, np.inf)
+        for k, p in enumerate(e.populations):
+            if p.start_size > 0:
+                out[k] = p.start_size * np.exp(-p.growth_rate * (t - e.start_time))
+        return out
+
+    I = np.eye(D)
+    same = np.array([k * D + k for k in range(D)])
+    K = len(names)
+    start_states = np.array([idx[names[a]] * D + idx[names[b]] for a in range(K)
+                             for b in range(K)])
+    prob = np.zeros((start_states.size, S))
+    prob[np.arange(start_states.size), start_states] = 1.0
+    lo_all, hi_all = edges[:-1], edges[1:]
+    f_list, t_list = [], []
+    cur_epoch = None
+    for lo, hi in zip(lo_all, hi_all):
+        e = epoch_at(lo)
+        if e is not cur_epoch:
+            if cur_epoch is not None or e.start_time > 0:
+                T = event_matrix(e)
+                if not np.allclose(T, I):
+                    prob = prob @ np.kron(T, T)
+            cur_epoch = e
+        N = sizes(e, 0.5 * (lo + hi))
+        M = np.asarray(e.migration_matrix, dtype=np.float64).copy()
+        np.fill_diagonal(M, 0.0)
+        M -= np.diag(M.sum(1))
+        Q = np.kron(M, I) + np.kron(I, M)
+        c = np.zeros(S)
+        c[same] = 1.0 / (2.0 * N)
+        Q -= np.diag(c)
+        tau = lo + 0.5 * (hi - lo) * (x + 1.0)
+        for tn, wn in zip(tau, w):
+            pn = prob @ expm(Q * (tn - lo))
+            f_list.append((pn @ c) * 0.5 * (hi - lo) * wn)
+            t_list.append(tn)
+        prob = prob @ expm(Q * (hi - lo))
+    f = np.stack(f_list, axis=-1).reshape(K, K, -1)
+    f = 0.5 * (f + f.transpose(1, 0, 2))
+    unco = prob.sum(1).reshape(K, K)
+    unco = 0.5 * (unco + unco.T)
+    return CoalescenceDensities(list(names), np.asarray(t_list), f, unco, float(t_max))
 
 
 def _bands_morgans(bands_cm) -> np.ndarray:
