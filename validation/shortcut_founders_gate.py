@@ -218,13 +218,25 @@ def cluster_stats(ids):
     return np.array([np.sum(c * (c - 1) / 2), np.sum(c * (c - 1) * (c - 2) / 6)], float)
 
 
-def per_hap(seg, n):
+def per_hap(seg, n, region=None, isolate=None):
+    """Mean, SD and CV of each haplotype's segment count by band: over all haplotypes, and over
+    the main regions' haplotypes counting segments with main-region partners only."""
     out = {}
-    for lo, hi in ((1.0, 2.0), (2.0, 5.0)):
-        sel = (seg["length"] >= lo / 100) & (seg["length"] < hi / 100)
-        c = (np.bincount(seg["i"][sel], minlength=n) + np.bincount(seg["j"][sel], minlength=n))
-        out[f"{lo:g}-{hi:g}"] = {"mean": float(c.mean()), "sd": float(c.std()),
-                                 "cv": float(c.std() / c.mean()) if c.mean() > 0 else None}
+    groups = [("all", None)]
+    if region is not None and isolate is not None and isolate.any():
+        groups.append(("main", ~isolate[region]))
+    for gname, keep in groups:
+        for lo, hi in ((1.0, 2.0), (2.0, 5.0)):
+            sel = (seg["length"] >= lo / 100) & (seg["length"] < hi / 100)
+            if keep is not None:
+                sel &= keep[seg["i"]] & keep[seg["j"]]
+            c = (np.bincount(seg["i"][sel], minlength=n)
+                 + np.bincount(seg["j"][sel], minlength=n))
+            if keep is not None:
+                c = c[keep]
+            out[f"{gname} {lo:g}-{hi:g}"] = {
+                "mean": float(c.mean()), "sd": float(c.std()),
+                "cv": float(c.std() / c.mean()) if c.mean() > 0 else None}
     return out
 
 
@@ -370,14 +382,27 @@ def main():
                 mwM[c] += cluster_stats(msprime_clusters_at(ts, x, c, n))
         sets = [list(range(r * a.n_per_region, (r + 1) * a.n_per_region)) for r in range(K)]
         idx = [(r, q) for r in range(K) for q in range(r + 1, K)]
-        fv = ts.Fst(sets, indexes=idx, mode="branch")
+        # Hudson's F_ST = 1 - (pi_r + pi_s) / (2 d_rs) (tskit's Fst is another definition)
+        pi = np.atleast_1d(ts.diversity(sets, mode="branch"))
+        dv = np.atleast_1d(ts.divergence(sets, indexes=idx, mode="branch"))
         fst_M = np.zeros((K, K))
-        for (r, q), v in zip(idx, np.atleast_1d(fv)):
-            fst_M[r, q] = fst_M[q, r] = v
+        for (r, q), v in zip(idx, dv):
+            fst_M[r, q] = fst_M[q, r] = 1.0 - (pi[r] + pi[q]) / (2.0 * v)
 
     # --- targets
     tgt_cut, tgt_full = target_matrix(hist, a.runin, L_cm, tau_max)
     fst_an = analytic_fst(hist, a.runin)
+    # D's own expected F_ST from its calibrated levels (labels to tau_max, alleles independent
+    # per label): (F_w - F_b) / (1 - F_b) with F the model's coalescence probabilities
+    Fm = np.sum([np.asarray(d["F_model"]) for d in levels], axis=0)
+    Ft = np.sum([np.asarray(d["F"]) for d in levels], axis=0)
+    fst_D_model = np.zeros((K, K))
+    fst_target_cut = np.zeros((K, K))
+    for r in range(K):
+        for q in range(r + 1, K):
+            for M_, out in ((Fm, fst_D_model), (Ft, fst_target_cut)):
+                fw = 0.5 * (M_[r, r] + M_[q, q])
+                out[r, q] = out[q, r] = (fw - M_[r, q]) / (1 - M_[r, q])
 
     matD, cntD, pairs = band_matrix(segD, region, K, a.morgans)
     res = {"settings": vars(a), "regions": list(hist.names), "isolate": isolate.tolist(),
@@ -389,8 +414,10 @@ def main():
     res["target_all_depths"] = grouped(tgt_full, np.zeros((K, K, len(BANDS)), int), pairs,
                                        isolate)
     res["D"] = grouped(matD, cntD, pairs, isolate)
-    res["D_per_hap"] = per_hap(segD, n)
+    res["D_per_hap"] = per_hap(segD, n, region, isolate)
     res["fst"] = {"analytic_all_depths": summarize_fst(fst_an, isolate),
+                  "analytic_to_tau_max": summarize_fst(fst_target_cut, isolate),
+                  "D_model": summarize_fst(fst_D_model, isolate),
                   "D_labels": summarize_fst(fst_D_labels, isolate),
                   "D_alleles": summarize_fst(fst_D_alleles, isolate)}
     res["D_realized_freq_rms_z"] = realized_dev
@@ -408,12 +435,14 @@ def main():
     if segM is not None:
         matM, cntM, _ = band_matrix(segM, region, K, a.morgans)
         res["msprime"] = grouped(matM, cntM, pairs, isolate)
-        res["msprime_per_hap"] = per_hap(segM, n)
+        res["msprime_per_hap"] = per_hap(segM, n, region, isolate)
         res["fst"]["msprime_branch"] = summarize_fst(fst_M, isolate)
         np.save(os.path.join(a.out, "bands_msprime.npy"), matM)
     np.save(os.path.join(a.out, "bands_D.npy"), matD)
     np.save(os.path.join(a.out, "bands_target.npy"), tgt_cut)
-    res["fst_matrices"] = {"analytic": fst_an.tolist(), "D_labels": fst_D_labels.tolist(),
+    res["fst_matrices"] = {"analytic": fst_an.tolist(), "D_model": fst_D_model.tolist(),
+                           "analytic_to_tau_max": fst_target_cut.tolist(),
+                           "D_labels": fst_D_labels.tolist(),
                            "D_alleles": fst_D_alleles.tolist()}
     if segM is not None:
         res["fst_matrices"]["msprime_branch"] = fst_M.tolist()
