@@ -2401,7 +2401,7 @@ def stage_spacing_baseline(C, a):
     """Population level (no cohort draw): the baseline's two spacing inputs
     (``spacing_baseline.parameters``: shifts of the parity factors and of the pair-duration
     boost) fitted at constant size to the published median birth intervals (Ni Bhrolchain 1987,
-    capped at 10 years), for each ``spacing_baseline.base_points`` (birth_gap 0 and 1): central
+    capped at 10 years), for each ``spacing_baseline.base_points`` (the former birth_gap 0 and 1): central
     composite design at ``seeds``, quadratic surface, minimum, verified at ``verify_seeds`` with
     the unchanged baseline at the same seeds as the reference."""
     from scipy.optimize import minimize

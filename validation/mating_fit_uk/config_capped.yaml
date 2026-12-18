@@ -172,7 +172,8 @@ sensitivity:
     - {name: parity_flat, set: {fertility_by_parity.h2: 0.7, fertility_by_parity.h3: 0.7, fertility_by_parity.decay: 0.95}}
     - {name: ever_mating_-1, shift: {propensity_first.peak: -1.0}}
     - {name: midpoint_41, set: {fertility_by_age.midpoint: 41.0}}
-    - {name: birth_gap_2, set: {birth_gap: 2}}
+    # birth_gap_2 (a hard minimum of three calendar years between births) was run here with the
+    # former integer input, which the spacing factor replaced (2026-12-18); it has no equivalent.
     - {name: combined, set: {fecundity_sd: 1.0, fertility_by_parity.h2: 0.7, fertility_by_parity.h3: 0.7, fertility_by_parity.decay: 0.95, fertility_by_age.midpoint: 41.0}}
     # diagnostic, not a lever of the fit: exact birth years for the births of the adults of 5
     # and 6 (the cohort's aunts' and uncles' generation and the cohort's own), so a sibling's
@@ -301,7 +302,8 @@ cohort_targets_related_fs_gap:
 
 # Sensitivity of the cohort's full-sibling spacing to the spacing inputs, changed in every
 # generation (they are baseline inputs), at the delivered fit's way (b) share: the minimum gap
-# after a birth (birth_gap: 1 = births at least two calendar years apart, 0 = one), the parity
+# after a birth (the former birth_gap 1, births at least two calendar years apart, is
+# fertility_next_year 0; birth_gap 0, one year, is fertility_next_year 1), the parity
 # factors, and the pair-duration profile of fertility (fertility_by_pair_age: 1 + boost
 # exp(-years since the pair formed / scale), which front-loads a union's births).
 # Seeds among verify3's, so each point pairs with the delivered fit's runs at those seeds (the
@@ -313,7 +315,7 @@ spacing:
   draws: 4
   reanchor: {scale: 0.03, seed: 1}
   points:
-    - {name: birth_gap_0, set: {birth_gap: 0}}
+    - {name: birth_gap_0, set: {fertility_next_year: 1.0}}
     - {name: pair_boost_3, set: {fertility_by_pair_age.boost: 3.0}}
 
 # Side fit of the spacing inputs, every generation, at the delivered fit's way (b) share, to the
@@ -321,7 +323,7 @@ spacing:
 # (cohort_targets_related_fs_gap). A variant beside the delivered fit, not a replacement.
 # Parameters (log-scale shifts): the parity factors (all three together; they also set the
 # progression to the next birth) and the pair-duration boost (front-loads a union's births, the
-# existing input that shortens intervals at a given family size). base_point: birth_gap (integer)
+# existing input that shortens intervals at a given family size). base_point: the former birth_gap 0
 # from the spacing sensitivity. Two seeds per design point; three fresh seeds for verification,
 # paired with the delivered fit's.
 spacing_fit:
@@ -332,7 +334,7 @@ spacing_fit:
   draws: 4
   verify_seeds: [601, 602, 603]
   reanchor: {scale: 0.03, seed: 1}
-  base_point: {set: {birth_gap: 0}}
+  base_point: {set: {fertility_next_year: 1.0}}
   parameters:
     - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-0.4, 0.6]}
     - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [0.0, 1.6]}
@@ -344,7 +346,7 @@ rounds_fs:
 # Population level (no cohort draw; continues under the 2026-12-16 hold on ascertainment-based
 # fitting): the baseline's two spacing inputs fitted at constant size to the published median
 # birth intervals (Ni Bhrolchain 1987, Table 3, 1951-1966 rows; intervals capped at 10 years),
-# for birth_gap 0 and 1 (an integer input, fixed per run).
+# for the former birth_gap 0 and 1 (fertility_next_year 1 and 0, fixed per run).
 spacing_baseline:
   n: 20000
   generations_run: 8
@@ -355,7 +357,7 @@ spacing_baseline:
     B12_median_cap10: {value: 2.583, tolerance: 0.25}
     B23_median_cap10: {value: 2.833, tolerance: 0.25}
   base_points:
-    - {name: birth_gap_0, set: {birth_gap: 0}}
+    - {name: birth_gap_0, set: {fertility_next_year: 1.0}}
     - {name: birth_gap_1}
   parameters:
     - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-1.0, 0.8]}
