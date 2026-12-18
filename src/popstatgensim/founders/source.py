@@ -12,8 +12,9 @@ from, and how to draw their genomes. It returns a `FounderDraw`:
   follow region populations, so the pool is population-weighted. Regional frequencies are
   diagnostics only (`FounderDraw.regional_freq`). For copying-type shortcut founders it is the
   base model's frequency (D-0101), to be fixed by their design;
-- ``extras``: anything else a source records per founder or per site (for shortcut founders, the
-  copied ancestral label tracked as the IBD label).
+- ``extras``: anything else a source records per founder or per site, open-ended and never
+  type-checked (for shortcut founders, the copied ancestral labels tracked for IBD: for example a
+  lazy mosaic object, not necessarily an int array).
 
 Placement on the map is shared: `FounderSource.deme_map` turns a region map (`population.regions.RegionMap`) and
 cell sizes into the (K, n_cells) ``deme_map`` a `Population` uses, and `FounderDraw.place` draws
@@ -217,8 +218,9 @@ class ShortcutFounders(FounderSource, kind="shortcut"):
       `FounderDraw` with founders in region order (`layout`), ``founders.deme`` = region;
     - ``p0`` per D-0101 (the base model's root frequency for copying founders), unless the
       design settles otherwise with the user;
-    - the ancestral labels go in ``extras["ibd_label"]`` (per founder haplotype and site, or as
-      segments), and the calibrated parameters in ``params`` and the provenance.
+    - the ancestral labels go in ``extras["ibd_label"]`` in whatever form the design needs (per
+      founder haplotype and site, segments, or a lazy mosaic object; ``extras`` is not
+      type-checked), and the calibrated parameters in ``params`` and the provenance.
 
     Today `layout` (regions only, for the pedigree-only fast path) works; `draw` raises.
     """

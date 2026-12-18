@@ -111,7 +111,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         births per generation; None: flat). The founders are the census at the hand-off,
         ``generations`` before today (`founders.histories.handoff_founders`), and the run-in's
         sizes are `founders.histories.runin_census` (the population's ``target_sizes``). Needs
-        ``founders: coalescent``, whose history defaults to the curve's. None (the default):
+        ``founders: coalescent``, whose history defaults to the curve's, or structured shortcut
+        founders (``structured_founders: {source: shortcut}``). None (the default):
         every generation has ``n_per_generation``, as before.
     interference_nu : float, optional
         Crossover interference of the meioses: the gamma-renewal model of shape ``nu``
@@ -127,12 +128,14 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         (with an int K: add the two Great Britain isolates, `population.regions.GB_ISOLATES`;
         default False); ``source`` (``"msprime"``, the default: a `founders.RegionalHistory`
         simulated by msprime, `founders.MsprimeFounders`; ``"shortcut"``: the slot for shortcut
-        founders, which cannot build yet); ``history`` (`founders.RegionalHistory` keywords:
+        founders, `founders.ShortcutFounders`: accepted, with any ``founders`` model and with a
+        ``size_curve``, but refused at build until they are implemented); ``history`` (`founders.RegionalHistory` keywords:
         ``curve``, ``migration``, ``layout``, ``t_merge``; a stepping-stone layout uses the
         region map's adjacency; the curve defaults to the coalescent's or size curve's history,
         which must then be a curve). Each founder comes from a region, in proportion to the
         regions' populations, and is placed on a cell of its region in proportion to the cells'
-        sizes (the population's ``deme_map``). Needs a map and ``founders: coalescent``; the
+        sizes (the population's ``deme_map``). Needs a map; source ``msprime`` needs ``founders:
+        coalescent``; the
         family's ``coalescent`` keywords other than the history (chromosomes, genetic map, DTWF
         window, library ...) go to the regional history's `founders.Coalescent`. A panmictic
         run-in is refused with more than one region (`founders.check_panmictic_runin`). None
@@ -241,9 +244,12 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             raise ValueError(f"size_curve: tail must lie in 0..generations ({self.generations})")
         if sc["tail_shape"] not in (None, "ew_births"):
             raise ValueError("size_curve: tail_shape must be 'ew_births' or None")
-        if self.founders != "coalescent":
+        shortcut = (self.structured_founders is not None
+                    and (self.structured_founders.get("source") or "msprime") == "shortcut")
+        if self.founders != "coalescent" and not shortcut:
             raise ValueError("size_curve needs founders: coalescent (the founders are the "
-                             "curve's census at the hand-off)")
+                             "curve's census at the hand-off), or structured_founders with "
+                             "source 'shortcut'")
         model = (self.coalescent or {}).get("model")
         if model is not None and model != sc["history"]:
             raise ValueError(f"size_curve's history {sc['history']} and the coalescent history "

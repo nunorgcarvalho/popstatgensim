@@ -110,3 +110,32 @@ def test_refusals():
     # a coalescent history that is not a size curve needs history.curve
     with pytest.raises(ValueError, match="not a size curve"):
         _small(structured_founders={"regions": 3}).spec(3000, seed=1, genome=SITES)
+
+
+def test_shortcut_source_is_accepted_with_any_founders_and_a_size_curve():
+    sc = {"regions": 3, "source": "shortcut"}
+    curve = {"history": "uk_fitted@2", "ne_over_n": 0.82}
+    p = profiles.population("uk_1900_1970@3", generations=2, structured_founders=sc,
+                            size_curve=curve)
+    assert p.family.founders == "independent"
+    src, rm = p.family.founder_source(1000, 3000)
+    assert src.kind == "shortcut" and src.K == rm.k == 3
+    assert src.layout().region.size == 1000
+    with pytest.raises(NotImplementedError, match="not built yet"):
+        p.spec(3000, seed=1)
+    # a size curve still needs coalescent founders otherwise
+    for sf in (None, {"regions": 3}):
+        with pytest.raises(ValueError, match="size_curve needs founders"):
+            profiles.population("uk_1900_1970@3", generations=2, structured_founders=sf,
+                                size_curve=curve)
+
+
+def test_founder_draw_extras_are_open_ended():
+    from popstatgensim.founders import FounderDraw
+
+    class Mosaic:
+        pass
+
+    d = FounderDraw(region=np.array([0, 1]), region_names=["a", "b"],
+                    extras={"ibd_label": Mosaic()})
+    assert isinstance(d.extras["ibd_label"], Mosaic)

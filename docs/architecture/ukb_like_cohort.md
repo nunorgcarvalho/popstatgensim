@@ -1204,7 +1204,8 @@ structured_founders:
   regions: 6            # K: split the map's cells into K regions of about equal population;
                         # or a region map, RegionMap.to_dict() (one region per cell of the map)
   isolates: false       # with an int K: add the two isolates as regions of their own
-  source: msprime       # or shortcut (refused at build until it exists)
+  source: msprime       # or shortcut: accepted with any founders model and with a
+                        # size_curve, refused at build until shortcut founders exist
   history:              # RegionalHistory keywords
     curve: uk_fitted@2  # default: the coalescent's (or size curve's) history, if it is a curve
     migration: 0.001
@@ -1212,7 +1213,7 @@ structured_founders:
     t_merge: 100
 ```
 
-It needs a map and `founders: coalescent`. The founders, as many as before, are split among the
+It needs a map; source `msprime` needs `founders: coalescent`. The founders, as many as before, are split among the
 regions in proportion to their populations; each region's founders are placed on its cells in
 proportion to the cells' sizes (the population's `deme_map`, K x cells). The family's
 `coalescent` keywords other than the history (chromosomes, genetic map, DTWF window, library)
