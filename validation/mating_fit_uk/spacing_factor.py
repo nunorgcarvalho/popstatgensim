@@ -292,28 +292,37 @@ def profile_surface(R, C, la: dict) -> dict:
 
 
 def stage_spacing_factor_export(R, C, a):
-    """The delivered profile's arm A with the main fit's a, b and parity factors: a provisional
-    profile file in ``out`` (not registered), for the Family Census check and item 5."""
+    """The delivered profile's arm A with each spacing fit's a, b and parity factors: provisional
+    profile files in ``out`` (not registered), for the Family Census check and item 5:
+    ``spacing_factor_profile_<fit>.json`` for every fit, and ``spacing_factor_profile.json`` for
+    the first (main) fit."""
     F = C["spacing_factor"]
-    main = F["fits"][0]["name"]
-    vals = fit_values(R, C, main)
-    d = MF.fitted_profile(F.get("profile", C["name"]))
-    d = copy.deepcopy(d)
-    d["name"] = f"{d['name']}_spacing_{main}"
-    d["note"] = (f"PROVISIONAL, NOT REGISTERED: {F.get('profile', C['name'])} arm A with the birth-spacing fit "
-                 f"'{main}' (D-0226/D-0227; validation/mating_fit_uk/spacing_factor.py) substituted: "
-                 + ", ".join(f"{k} {v:.4g}" for k, v in vals.items() if k in SPACING + PARITY)
-                 + ". Per-generation overrides unchanged. For population-level checks only.")
-    d["arms"] = {"A": copy.deepcopy(d["arms"]["A"])}
-    for k in SPACING + PARITY:
-        if k in vals:
-            d["arms"]["A"]["values"][k] = float(vals[k])
-    for key in ("by_targets", "variants", "fit_surface", "fit_minima"):
-        d.pop(key, None)
-    path = R.out_path(C, "spacing_factor_profile.json")
-    with open(path, "w") as f:
-        json.dump(d, f, indent=1)
-    R.say(f"spacing_factor_export: {path}")
+    base = F.get("profile", C["name"])
+    for i, fit in enumerate(F["fits"]):
+        name = fit["name"]
+        rec = R.out_path(C, f"spacing_factor_{name}.json")
+        if not os.path.exists(rec):
+            R.say(f"spacing_factor_export: no record for fit '{name}', skipped")
+            continue
+        vals = fit_values(R, C, name)
+        d = copy.deepcopy(MF.fitted_profile(base))
+        d["name"] = f"{d['name']}_spacing_{name}"
+        d["note"] = (f"PROVISIONAL, NOT REGISTERED: {base} arm A with the birth-spacing fit "
+                     f"'{name}' (D-0226/D-0227; validation/mating_fit_uk/spacing_factor.py) substituted: "
+                     + ", ".join(f"{k} {v:.4g}" for k, v in vals.items() if k in SPACING + PARITY)
+                     + ". Per-generation overrides unchanged. For population-level checks only.")
+        d["arms"] = {"A": copy.deepcopy(d["arms"]["A"])}
+        for k in SPACING + PARITY:
+            if k in vals:
+                d["arms"]["A"]["values"][k] = float(vals[k])
+        for key in ("by_targets", "variants", "fit_surface", "fit_minima"):
+            d.pop(key, None)
+        names = [f"spacing_factor_profile_{name}.json"] + (["spacing_factor_profile.json"] if i == 0 else [])
+        for fn in names:
+            path = R.out_path(C, fn)
+            with open(path, "w") as f:
+                json.dump(d, f, indent=1)
+            R.say(f"spacing_factor_export: {path}")
 
 
 def _f(x, d=3):
