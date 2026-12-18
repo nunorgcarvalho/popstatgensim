@@ -391,6 +391,14 @@ spacing_factor:
     - {name: main, inputs: [fertility_next_year, fertility_interval_decay, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
     - {name: a0, fixed: {fertility_next_year: 0.0}, inputs: [fertility_interval_decay, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
   profile: uk_yearly_capped_provisional
+  # identifiability at the main fit: forward steps (a, b in their units; parity factors and the
+  # young-pair boost on the log scale, the boost a central step) and the (a, b) grid of the fit
+  # surface, parity factors at the main fit (profiled out to first order in the report)
+  local_steps: {fertility_next_year: 0.1, fertility_interval_decay: 0.05, fertility_by_parity.h1: 0.1,
+                fertility_by_parity.h2: 0.1, fertility_by_parity.h3: 0.1, fertility_by_pair_age.boost: 0.3}
+  surface:
+    a: [0.0, 0.1, 0.2, 0.3, 0.45, 0.6]
+    b: [0.0, 0.05, 0.1, 0.15, 0.2, 0.3]
 
 # The size tail's last step from completed family size (D-0230, D-0231; validation/mating_fit_uk/
 # last_step.py): a check at reduced scale, whole generations, no recruited cohort. Each model under
