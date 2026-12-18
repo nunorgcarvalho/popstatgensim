@@ -152,9 +152,17 @@ def stage_baseline(C, a):
 
 
 def baseline_values(C) -> dict:
-    """Fitted baseline inputs (natural units)."""
+    """Fitted baseline inputs (natural units). A record written before the birth-spacing input
+    (2026-12-18) carries the former integer ``birth_gap``; it is read as the equivalent spacing
+    inputs (1: ``fertility_next_year`` 0, 0: 1; ``fertility_interval_decay`` 0)."""
     rec = MF.MatingFitRecord.read(src_path(C, "baseline.json"))
-    return dict(rec.fitted(0))
+    v = dict(rec.fitted(0))
+    if "birth_gap" in v:
+        gap = int(v.pop("birth_gap"))
+        if gap not in (0, 1):
+            raise ValueError(f"baseline.json: birth_gap {gap} has no equivalent spacing inputs")
+        v.update(fertility_next_year=1.0 if gap == 0 else 0.0, fertility_interval_decay=0.0)
+    return v
 
 
 # -- the UK population ---------------------------------------------------------------------------
@@ -501,7 +509,7 @@ def family_reading(pop) -> dict:
                                 "ons_coverage": cov})
         out[str(g)]["birth_year_sd"] = float(by[w].std())
     # birth intervals of each generation's mothers by order (uncapped mean; capped median)
-    from popstatgensim.population.outcomes import interval_quantile
+    from popstatgensim.population.outcomes import interval_quantile, interval_share_below
     mo_, _, ym_, _ = ordered_births(pop)
     if mo_.size:
         st_ = np.r_[0, np.flatnonzero(mo_[1:] != mo_[:-1]) + 1]
@@ -518,6 +526,14 @@ def family_reading(pop) -> dict:
                 out[str(int(g))][f"{name}_mean"] = float(v.mean())
                 out[str(int(g))][f"{name}_median_cap10"] = (interval_quantile(vc, 0.5, whole_years=True)[0]
                                                            if vc.size else None)
+                # quartiles and shares under 1, 2 and 5 years (12, 24, 60 months) of the same
+                # capped, whole-year-smoothed intervals (Ni Bhrolchain 1987 Tables 4 and 5)
+                if vc.size:
+                    for q_, lab in ((0.25, "q25"), (0.75, "q75")):
+                        out[str(int(g))][f"{name}_{lab}_cap10"] = interval_quantile(vc, q_, whole_years=True)[0]
+                    for t_ in (1, 2, 5):
+                        out[str(int(g))][f"{name}_under{t_}_cap10"] = interval_share_below(vc, t_, whole_years=True)
+                    out[str(int(g))][f"{name}_n_cap10"] = int(vc.size)
     return out
 
 
@@ -3098,6 +3114,18 @@ def main():
     else:
         STAGES[a.stage](C, a)
     say(f"{a.stage} done in {time.time() - t0:.0f} s, peak {peak_gb():.2f} GB")
+
+
+def _spacing_factor_stage(name):
+    def run(C, a):
+        import spacing_factor as SF
+
+        return getattr(SF, f"stage_{name}")(sys.modules[__name__], C, a)
+    return run
+
+
+STAGES.update({n: _spacing_factor_stage(n) for n in ("spacing_factor", "spacing_factor_export",
+                                                      "spacing_factor_report")})
 
 
 def stage_capped(C, a):
