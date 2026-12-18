@@ -14,6 +14,9 @@ A generator is a spec (`FounderSpec`) whose ``generate(map, rng)`` returns `Foun
   and are read from the tree sequences on demand (`founders.treeseq`, `founders.sites`); the
   package's named histories (``uk_fitted@1``), the run-in time offset and the DTWF window rule
   are in `founders.histories`;
+- `regional` and `source`: structured founders by region (a region map, founder counts and
+  placement on cells, a minimal regional coalescent history `RegionalHistory`) and the pluggable
+  founder layer (`FounderSource`: `MsprimeFounders`, the `ShortcutFounders` slot), D-0198-D-0204;
 - `realistic`: `Copying` over a frequency model with a real array's spectrum
   (``afs=("spectrum", name)``, `spectra`) and the panel and switch rate of `REALISTIC` (D-0134).
 
@@ -29,6 +32,9 @@ from .external import FromArrays
 from ._realistic import REALISTIC, realistic
 from .spectra import ALLELE_SPECTRA, AlleleSpectrum, allele_spectrum
 from .structured import Independent, Node, Structured
+from .regional import (RegionalHistory, RegionMap, check_panmictic_runin, founder_counts,
+                       place_founders, region_deme_map, region_weights)
+from .source import FounderDraw, FounderSource, MsprimeFounders, ShortcutFounders
 
 __all__ = [
     "Founders",
@@ -50,4 +56,15 @@ __all__ = [
     "ALLELE_SPECTRA",
     "AlleleSpectrum",
     "allele_spectrum",
+    "RegionMap",
+    "RegionalHistory",
+    "region_weights",
+    "founder_counts",
+    "region_deme_map",
+    "place_founders",
+    "check_panmictic_runin",
+    "FounderSource",
+    "FounderDraw",
+    "MsprimeFounders",
+    "ShortcutFounders",
 ]
