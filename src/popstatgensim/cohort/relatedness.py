@@ -33,9 +33,10 @@ import numpy as np
 
 from ..core.errors import MissingDataError
 
-__all__ = ["HaplotypeSegments", "StateSegments", "PairIBD", "ibd_segments_among",
-           "ibd_states", "pair_ibd_summary", "king_moments", "king_seg_stats",
-           "king_infer_type", "pair_types", "related_pairs", "ticks_to_bp", "TYPE_LABELS"]
+__all__ = ["HaplotypeSegments", "IBDBandKinship", "StateSegments", "PairIBD",
+           "ibd_segments_among", "ibd_band_kinship", "ibd_states", "pair_ibd_summary",
+           "king_moments", "king_seg_stats", "king_infer_type", "pair_types", "related_pairs",
+           "ticks_to_bp", "TYPE_LABELS"]
 
 
 def _kern():
@@ -89,6 +90,36 @@ class HaplotypeSegments:
     @property
     def length_cm(self) -> np.ndarray:
         return self.end_cm - self.start_cm
+
+
+@dataclass(frozen=True)
+class IBDBandKinship:
+    """Exact length-banded IBD relatedness matrices and optional thresholded segments.
+
+    Attributes
+    ----------
+    K_all : (n, n) ndarray
+        Total realized relatedness ``2 * Phi`` (absolute IBD-share units, diagonal
+        ``1 + F_i``), matching ``2 * ibd_kinship(map, mosaics).toarray()``.
+    bands : dict[tuple[float, float], np.ndarray]
+        Mapping ``(lo, hi) -> (n, n)`` symmetric zero-diagonal relatedness matrix for each
+        band ``(0.0, edges[0])``, ``(edges[0], edges[1])``, ..., ``(edges[-1], inf)`` in
+        absolute IBD-share units ``sum_ticks / (2 * total_ticks)``. Sums identically to
+        off-diagonal ``K_all``.
+    segments : HaplotypeSegments | None
+        All merged haplotype IBD segments with ``length_cm >= min_cm`` (ready for MRCA
+        tracing), or ``None`` when ``return_segments=False``.
+    edges : tuple[float, ...]
+        Ascending positive cut points in cM.
+    L_cm : float
+        Total genetic length of the map in cM (``sum(map.chrom_cm)``).
+    """
+
+    K_all: np.ndarray
+    bands: dict[tuple[float, float], np.ndarray]
+    segments: HaplotypeSegments | None
+    edges: tuple[float, ...]
+    L_cm: float
 
 
 @dataclass(frozen=True)
@@ -205,16 +236,152 @@ def _packed_order(*keys) -> np.ndarray:
     return np.argsort(packed, kind="stable")
 
 
-def ibd_segments_among(pop, idx, min_cm: float = 0.0) -> HaplotypeSegments:
+def _empty_haplotype_segments() -> HaplotypeSegments:
+    z = np.zeros(0, dtype=np.int64)
+    return HaplotypeSegments(
+        i=z, j=z, hap_i=z.astype(np.int8), hap_j=z.astype(np.int8),
+        chrom=z.astype(np.int32), start_tick=z, end_tick=z,
+        start_cm=z.astype(np.float64), end_cm=z.astype(np.float64),
+    )
+
+
+def _build_stripes(per_ind: np.ndarray, max_chunk_overlaps: int) -> list[tuple[int, int, int]]:
+    """Partition individuals into contiguous stripes ``(i0, i1, m_stripe)`` whose overlap counts
+    sum to at most ``max_chunk_overlaps`` (unless a single individual exceeds it)."""
+    n = int(per_ind.shape[0])
+    stripes: list[tuple[int, int, int]] = []
+    i0 = -1
+    last_nz = -1
+    acc = 0
+    for i in range(n):
+        ci = int(per_ind[i])
+        if ci == 0:
+            continue
+        if acc > 0 and acc + ci > max_chunk_overlaps:
+            stripes.append((i0, last_nz + 1, acc))
+            i0 = i
+            last_nz = i
+            acc = ci
+        else:
+            if acc == 0:
+                i0 = i
+            last_nz = i
+            acc += ci
+    if acc > 0:
+        stripes.append((i0, last_nz + 1, acc))
+    return stripes
+
+
+def _iter_chrom_stripes(mp, mosaic, n: int, max_chunk_overlaps: int, *,
+                        collect_diag: bool = False):
+    """Stream distinct-individual raw overlap pieces one chromosome and one individual stripe
+    at a time so each emitted chunk has at most ``max_chunk_overlaps`` overlaps.
+
+    Yields ``(chrom, c_start, ea, eb, es, ee)``. If ``collect_diag`` is True, ``diag_ticks``
+    (passed back as the final item or updated in-place via the returned array) accumulates
+    same-individual autozygosity ticks across all chromosomes.
+    """
+    import numba
+
+    from ..genome.ibd import _group_segments_by_founder_arrays
+
+    k = _kern()
+    bounds = np.asarray(mp.chrom_ticks, dtype=np.int64)
+    total = int(mp.total_ticks)
+    n_haps = int(mosaic.n_haps)
+    hap_dtype = np.int32 if n_haps < (1 << 31) else np.int64
+    tick_dtype = np.uint32 if total < (1 << 32) else np.int64
+    cur = np.asarray(mosaic.offsets[:-1], dtype=np.int64).copy()
+    start_p = np.empty(n_haps, dtype=np.int64)
+    cnt_p = np.empty(n_haps, dtype=np.int64)
+    per_ind = np.zeros(n, dtype=np.int64)
+    diag_ticks = np.zeros(n if collect_diag else 1, dtype=np.int64)
+    n_threads = max(1, int(numba.get_num_threads()))
+
+    def _gen():
+        for c in range(mp.n_chrom):
+            c_start = int(bounds[c])
+            c_end = int(bounds[c + 1])
+            n_seg_c = int(k.slice_mosaic_chrom_count(
+                mosaic.offsets, mosaic.left, cur, c_start, c_end, start_p, cnt_p
+            ))
+            if n_seg_c == 0:
+                continue
+            c_hap = np.empty(n_seg_c, dtype=hap_dtype)
+            c_s = np.empty(n_seg_c, dtype=tick_dtype)
+            c_e = np.empty(n_seg_c, dtype=tick_dtype)
+            c_f = np.empty(n_seg_c, dtype=mosaic.founder.dtype)
+            k.slice_mosaic_chrom_fill(
+                mosaic.offsets, mosaic.left, mosaic.founder, start_p, cnt_p,
+                c_start, c_end, total, c_hap, c_s, c_e, c_f,
+            )
+            hap, start, end, group_off = _group_segments_by_founder_arrays(
+                c_hap, c_s, c_e, c_f, total
+            )
+            del c_hap, c_s, c_e, c_f
+            if group_off.size <= 1:
+                continue
+            per_ind.fill(0)
+            k.overlap_count_per_ind_chrom(
+                hap, start, end, group_off, n, n_threads, collect_diag, per_ind, diag_ticks
+            )
+            m_chr = int(per_ind.sum())
+            if m_chr == 0:
+                continue
+            if m_chr <= max_chunk_overlaps:
+                stripes = [(0, n, m_chr)]
+            else:
+                stripes = _build_stripes(per_ind, max_chunk_overlaps)
+            for i0, i1, m_stripe in stripes:
+                h0, h1 = 2 * i0, 2 * i1
+                ea = np.empty(m_stripe, dtype=hap_dtype)
+                eb = np.empty(m_stripe, dtype=hap_dtype)
+                es = np.empty(m_stripe, dtype=tick_dtype)
+                ee = np.empty(m_stripe, dtype=tick_dtype)
+                if n_threads == 1:
+                    k.overlap_fill_stripe_seq(hap, start, end, group_off, h0, h1, ea, eb, es, ee)
+                else:
+                    counts = np.zeros(group_off.size - 1, dtype=np.int64)
+                    k.overlap_count_stripe_par(hap, start, end, group_off, h0, h1, counts)
+                    out_off = np.zeros(counts.size + 1, dtype=np.int64)
+                    np.cumsum(counts, out=out_off[1:])
+                    k.overlap_fill_stripe_par(hap, start, end, group_off, h0, h1,
+                                              out_off[:-1], ea, eb, es, ee)
+                yield c, c_start, h0, h1, ea, eb, es, ee
+
+    return _gen(), diag_ticks
+
+
+def _assemble_haplotype_segments(mp, idx: np.ndarray, parts: list) -> HaplotypeSegments:
+    """Concatenate surviving chunk segments and apply final canonical ordering."""
+    if not parts:
+        return _empty_haplotype_segments()
+    ea = np.concatenate([p[0] for p in parts])
+    eb = np.concatenate([p[1] for p in parts])
+    chrom = np.concatenate([p[2] for p in parts])
+    st = np.concatenate([p[3] for p in parts])
+    en = np.concatenate([p[4] for p in parts])
+    scm = _cm(mp, chrom, st)
+    ecm = _cm(mp, chrom, en)
+    order = _packed_order(ea >> 1, eb >> 1, chrom, st)
+    ea, eb, chrom, st, en, scm, ecm = (x[order] for x in (ea, eb, chrom, st, en, scm, ecm))
+    return HaplotypeSegments(
+        i=idx[ea >> 1], j=idx[eb >> 1], hap_i=(ea & 1).astype(np.int8),
+        hap_j=(eb & 1).astype(np.int8), chrom=chrom, start_tick=st,
+        end_tick=en, start_cm=scm, end_cm=ecm,
+    )
+
+
+def ibd_segments_among(pop, idx, min_cm: float = 0.0, *,
+                       max_chunk_overlaps: int = 4_000_000) -> HaplotypeSegments:
     """Exact IBD segments of length at least ``min_cm`` between the haplotypes of every pair of
     the individuals ``idx`` (global indices).
 
-    Segments are found by grouping all haplotypes' founder segments by founder haplotype and
-    sweeping each group for overlaps (time linear in the founder segments plus the overlaps,
-    like `genome.ibd.ibd_kinship`). Consecutive overlaps of one haplotype pair that touch (the
-    two haplotypes switch founder at the same point, i.e. they inherited the same crossover from
-    a shared ancestor) are merged into one segment; segments are cut at chromosome ends. Within
-    an individual (its own two haplotypes) nothing is reported.
+    Segments are streamed one chromosome at a time (and in individual ``ea``-stripes when a
+    chromosome's raw overlaps exceed ``max_chunk_overlaps``). Within each chunk, touching
+    pieces of the same haplotype pair are merged and segments shorter than ``min_cm`` are
+    discarded immediately, keeping transient memory strictly bounded even for large cohorts.
+    Within an individual (its own two haplotypes) nothing is reported.
 
     Parameters
     ----------
@@ -224,49 +391,211 @@ def ibd_segments_among(pop, idx, min_cm: float = 0.0) -> HaplotypeSegments:
         Distinct global indices; ``i`` of each segment is the one earlier in ``idx``.
     min_cm : float
         Minimum segment length (cM), as a caller's detection threshold.
+    max_chunk_overlaps : int, default 4_000_000
+        Maximum raw overlaps processed per chromosome/stripe chunk.
     """
-    from ..genome.ibd import _group_segments_by_founder
+    store = _store(pop)
+    mp = store.map
+    idx = np.asarray(idx, dtype=np.int64)
+    if np.unique(idx).size != idx.size:
+        raise ValueError("idx must be distinct")
+    max_chunk_overlaps = int(max_chunk_overlaps)
+    if max_chunk_overlaps < 1:
+        raise ValueError("max_chunk_overlaps must be at least 1")
+    n = int(idx.size)
+    if n < 2:
+        return _empty_haplotype_segments()
+
+    mosaic = store.mosaics(idx)
+    k = _kern()
+    cm_per_tick = 100.0 / float(mp.ticks_per_morgan)
+    min_cm_f = float(min_cm)
+    parts = []
+
+    gen, _ = _iter_chrom_stripes(mp, mosaic, n, max_chunk_overlaps, collect_diag=False)
+    for c, c_start, h0, h1, ea, eb, es, ee in gen:
+        b_eb, b_es, b_ee, ea_off = k.bucket_overlaps_by_ea(ea, eb, es, ee, h0, h1)
+        hap_dtype = ea.dtype
+        del ea, eb, es, ee
+        k.sort_ea_buckets(b_eb, b_es, b_ee, ea_off)
+        keep_cnt = np.empty(h1 - h0, dtype=np.int64)
+        k.merge_ea_buckets_count(b_eb, b_es, b_ee, ea_off, c_start, cm_per_tick, min_cm_f,
+                                 keep_cnt)
+        keep_off = np.zeros(keep_cnt.size + 1, dtype=np.int64)
+        np.cumsum(keep_cnt, out=keep_off[1:])
+        n_keep = int(keep_off[-1])
+        if n_keep > 0:
+            o_ea = np.empty(n_keep, dtype=hap_dtype)
+            o_eb = np.empty(n_keep, dtype=hap_dtype)
+            o_st = np.empty(n_keep, dtype=np.int64)
+            o_en = np.empty(n_keep, dtype=np.int64)
+            k.merge_ea_buckets_fill(
+                b_eb, b_es, b_ee, ea_off, h0, c_start, cm_per_tick, min_cm_f,
+                keep_off, o_ea, o_eb, o_st, o_en,
+            )
+            parts.append((o_ea, o_eb, np.full(n_keep, c, dtype=np.int32), o_st, o_en))
+        del b_eb, b_es, b_ee, ea_off, keep_cnt, keep_off
+
+    return _assemble_haplotype_segments(mp, idx, parts)
+
+
+def ibd_band_kinship(
+    pop,
+    idx,
+    edges,
+    *,
+    min_cm: float | None = None,
+    return_segments: bool = True,
+    dtype=np.float64,
+    max_chunk_overlaps: int = 4_000_000,
+) -> IBDBandKinship:
+    """Fused one-pass exact length-banded IBD relatedness matrices and thresholded segments.
+
+    Streams the mosaic one chromosome and individual stripe at a time, merging touching
+    founder pieces per haplotype pair, accumulating each merged segment's exact ``int64`` tick
+    length into its length band ``(lo, hi)`` (including the remainder band ``(0.0, edges[0])``),
+    accumulating within-individual autozygosity for ``K_all``'s diagonal, and optionally
+    collecting all merged segments of length at least ``min_cm``.
+
+    Parameters
+    ----------
+    pop : Population
+        With a mosaic store.
+    idx : (n,) int
+        Distinct global indices of the cohort.
+    edges : sequence of float
+        Strictly increasing positive cut points in cM (e.g. ``[2, 5, 13, 35, 100]``). Produces
+        ``len(edges) + 1`` bands: ``(0.0, edges[0])``, ``(edges[0], edges[1])``, ...,
+        ``(edges[-1], inf)``.
+    min_cm : float, optional
+        Minimum length (cM) for returned ``segments``. Defaults to ``edges[0]`` (or ``0.0``
+        when ``edges`` is empty).
+    return_segments : bool, default True
+        When True, collect and return `HaplotypeSegments` for segments ``>= min_cm``.
+    dtype : numpy dtype, default np.float64
+        Floating-point dtype of ``K_all`` and the band matrices (``np.float64`` or
+        ``np.float32``).
+    max_chunk_overlaps : int, default 4_000_000
+        Maximum raw overlaps held per chromosome/stripe chunk.
+
+    Returns
+    -------
+    IBDBandKinship
+    """
+    from numba.typed import List as NumbaList
 
     store = _store(pop)
     mp = store.map
     idx = np.asarray(idx, dtype=np.int64)
     if np.unique(idx).size != idx.size:
         raise ValueError("idx must be distinct")
+    out_dtype = np.dtype(dtype)
+    if out_dtype.kind != "f":
+        raise ValueError(f"dtype must be a floating-point dtype, got {dtype!r}")
+    max_chunk_overlaps = int(max_chunk_overlaps)
+    if max_chunk_overlaps < 1:
+        raise ValueError("max_chunk_overlaps must be at least 1")
+
+    edges_arr = np.asarray(edges, dtype=np.float64).reshape(-1)
+    if not np.all(np.isfinite(edges_arr)) or np.any(edges_arr <= 0.0):
+        raise ValueError("edges must be finite and strictly positive")
+    if edges_arr.size > 1 and np.any(np.diff(edges_arr) <= 0.0):
+        raise ValueError("edges must be strictly increasing")
+    edges_tuple = tuple(float(e) for e in edges_arr.tolist())
+    bounds_cm = [0.0] + list(edges_tuple) + [np.inf]
+    band_keys = list(zip(bounds_cm[:-1], bounds_cm[1:]))
+    n_bands = len(band_keys)
+    seg_min_cm = (edges_tuple[0] if edges_tuple else 0.0) if min_cm is None else float(min_cm)
+    L_cm = float(np.sum(np.asarray(mp.chrom_cm, dtype=np.float64)))
+
+    n = int(idx.size)
+    if n == 0:
+        return IBDBandKinship(
+            K_all=np.zeros((0, 0), dtype=out_dtype),
+            bands={bk: np.zeros((0, 0), dtype=out_dtype) for bk in band_keys},
+            segments=_empty_haplotype_segments() if return_segments else None,
+            edges=edges_tuple,
+            L_cm=L_cm,
+        )
+
     mosaic = store.mosaics(idx)
     total = int(mp.total_ticks)
-    hap, start, end, group_off = _group_segments_by_founder(mosaic, total)
+    cm_per_tick = 100.0 / float(mp.ticks_per_morgan)
     k = _kern()
-    counts = np.zeros(max(group_off.size - 1, 0), dtype=np.int64)
-    if counts.size:
-        k.overlap_count_diff_ind(hap, start, end, group_off, counts)
-    out_off = np.zeros(counts.size + 1, dtype=np.int64)
-    np.cumsum(counts, out=out_off[1:])
-    m = int(out_off[-1])
-    ea = np.empty(m, dtype=hap.dtype)
-    eb = np.empty(m, dtype=hap.dtype)
-    es = np.empty(m, dtype=start.dtype)
-    ee = np.empty(m, dtype=start.dtype)
-    if m:
-        k.overlap_fill_pieces_diff_ind(hap, start, end, group_off, out_off[:-1].copy(),
-                                       ea, eb, es, ee)
-    order = _packed_order(ea, eb, es)
-    ea, eb, es, ee = ea[order], eb[order], es[order], ee[order]
-    if ea.size:
-        brk = np.ones(ea.size, dtype=bool)
-        brk[1:] = (ea[1:] != ea[:-1]) | (eb[1:] != eb[:-1]) | (es[1:] != ee[:-1])
-        first = np.flatnonzero(brk)
-        last = np.append(first[1:], ea.size) - 1
-        ea, eb, es, ee = ea[first], eb[first], es[first], ee[last]
-    chrom, st, en, ea, eb = _cut_chromosomes(mp, es.astype(np.int64, copy=False),
-                                             ee.astype(np.int64, copy=False), ea, eb)
-    scm, ecm = _cm(mp, chrom, st), _cm(mp, chrom, en)
-    ok = (ecm - scm) >= min_cm
-    ea, eb, chrom, st, en, scm, ecm = (x[ok] for x in (ea, eb, chrom, st, en, scm, ecm))
-    order = _packed_order(ea >> 1, eb >> 1, chrom, st)
-    ea, eb, chrom, st, en, scm, ecm = (x[order] for x in (ea, eb, chrom, st, en, scm, ecm))
-    return HaplotypeSegments(i=idx[ea >> 1], j=idx[eb >> 1], hap_i=(ea & 1).astype(np.int8),
-                             hap_j=(eb & 1).astype(np.int8), chrom=chrom, start_tick=st,
-                             end_tick=en, start_cm=scm, end_cm=ecm)
+    want_segs = bool(return_segments)
+    use_full = out_dtype == np.float64
+
+    if use_full:
+        band_acc = NumbaList()
+        for _ in range(n_bands):
+            band_acc.append(np.zeros((n, n), dtype=np.int64))
+    else:
+        n_tri = n * (n - 1) // 2
+        band_tri = NumbaList()
+        for _ in range(n_bands):
+            band_tri.append(np.zeros(n_tri, dtype=np.int64))
+        r_idx = np.arange(n, dtype=np.int64)
+        row_off = r_idx * n - (r_idx * (r_idx + 1)) // 2 - (r_idx + 1)
+
+    parts = []
+    gen, diag_ticks = _iter_chrom_stripes(mp, mosaic, n, max_chunk_overlaps, collect_diag=True)
+    for c, c_start, h0, h1, ea, eb, es, ee in gen:
+        b_eb, b_es, b_ee, ea_off = k.bucket_overlaps_by_ea(ea, eb, es, ee, h0, h1)
+        hap_dtype = ea.dtype
+        del ea, eb, es, ee
+        k.sort_ea_buckets(b_eb, b_es, b_ee, ea_off)
+        keep_cnt = np.empty(h1 - h0, dtype=np.int64)
+        if use_full:
+            k.merge_ea_buckets_bands_full(
+                b_eb, b_es, b_ee, ea_off, h0, c_start, cm_per_tick, edges_arr,
+                seg_min_cm, want_segs, band_acc, keep_cnt,
+            )
+        else:
+            k.merge_ea_buckets_bands_tri(
+                b_eb, b_es, b_ee, ea_off, h0, c_start, cm_per_tick, edges_arr,
+                seg_min_cm, want_segs, row_off, band_tri, keep_cnt,
+            )
+        if want_segs:
+            keep_off = np.zeros(keep_cnt.size + 1, dtype=np.int64)
+            np.cumsum(keep_cnt, out=keep_off[1:])
+            n_keep = int(keep_off[-1])
+            if n_keep > 0:
+                o_ea = np.empty(n_keep, dtype=hap_dtype)
+                o_eb = np.empty(n_keep, dtype=hap_dtype)
+                o_st = np.empty(n_keep, dtype=np.int64)
+                o_en = np.empty(n_keep, dtype=np.int64)
+                k.merge_ea_buckets_fill(
+                    b_eb, b_es, b_ee, ea_off, h0, c_start, cm_per_tick, seg_min_cm,
+                    keep_off, o_ea, o_eb, o_st, o_en,
+                )
+                parts.append((o_ea, o_eb, np.full(n_keep, c, dtype=np.int32), o_st, o_en))
+            del keep_off
+        del b_eb, b_es, b_ee, ea_off, keep_cnt
+
+    K_all = np.empty((n, n), dtype=out_dtype)
+    if use_full:
+        k.sum_bands_full_to_k_all(band_acc, diag_ticks, total, K_all)
+        bands = {}
+        for b, bk in enumerate(band_keys):
+            arr_i64 = band_acc[b]
+            arr_f64 = arr_i64.view(np.float64)
+            k.finalize_band_full_inplace(arr_i64, arr_f64, total)
+            bands[bk] = arr_f64
+        del band_acc
+    else:
+        k.sum_bands_tri_to_k_all(band_tri, diag_ticks, n, total, K_all)
+        tri_list = [band_tri[b] for b in range(n_bands)]
+        del band_tri
+        bands = {}
+        for b, bk in enumerate(band_keys):
+            mat = np.empty((n, n), dtype=out_dtype)
+            k.unpack_strict_tri_band(tri_list[b], n, total, mat)
+            tri_list[b] = None
+            bands[bk] = mat
+
+    segments = _assemble_haplotype_segments(mp, idx, parts) if want_segs else None
+    return IBDBandKinship(K_all=K_all, bands=bands, segments=segments,
+                          edges=edges_tuple, L_cm=L_cm)
 
 
 def ibd_states(pop, segments: HaplotypeSegments) -> StateSegments:

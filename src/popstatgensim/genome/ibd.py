@@ -217,22 +217,20 @@ def ibd_sharing(map: GenomeMap, mosaic: Mosaic, pairs, labels=None) -> IBDSharin
                       shared_cm=_cm(map, t[:, 0] + t[:, 1]))
 
 
-def _group_segments_by_founder(mosaic: Mosaic, total: int):
-    """Group all segments of ``mosaic`` by founder haplotype (skipping singleton founders),
-    sorted by start within each group, using compact int32/uint32 arrays when safe."""
-    n_seg = int(mosaic.left.shape[0])
-    hap_dtype = np.int32 if mosaic.n_haps < (1 << 31) else np.int64
-    tick_dtype = np.uint32 if total < (1 << 32) else np.int64
+_DIRECT_CSR_MAX_N = 4096
+_DIRECT_CSR_OVERFLOW_MAX_N = 5600
+_TILE_BLOCK_SIZE = 512
+_DIRECT_DENSE_F64_MAX_N = 2048
+
+
+def _group_segments_by_founder_arrays(hap: np.ndarray, start: np.ndarray, end: np.ndarray,
+                                      founder: np.ndarray, total: int):
+    """Group pre-extracted segment arrays ``(hap, start, end, founder)`` by founder haplotype
+    (skipping singleton founders), sorted by ``start`` within each group."""
+    n_seg = int(start.shape[0])
     if n_seg == 0:
-        return (np.zeros(0, dtype=hap_dtype), np.zeros(0, dtype=tick_dtype),
-                np.zeros(0, dtype=tick_dtype), np.zeros(1, dtype=np.int64))
-    off = mosaic.offsets
-    hap = np.repeat(np.arange(mosaic.n_haps, dtype=hap_dtype), np.diff(off))
-    start = mosaic.left.astype(tick_dtype, copy=False)
-    end = np.empty(n_seg, dtype=tick_dtype)
-    end[:-1] = start[1:]
-    end[off[1:] - 1] = total
-    founder = mosaic.founder
+        return (np.zeros(0, dtype=hap.dtype), np.zeros(0, dtype=start.dtype),
+                np.zeros(0, dtype=end.dtype), np.zeros(1, dtype=np.int64))
     f_max = int(founder.max())
     if f_max >= 0 and f_max < max(2_000_000, 4 * n_seg):
         return _kern().group_by_founder_and_start(hap, start, end, founder, f_max + 1)
@@ -250,50 +248,217 @@ def _group_segments_by_founder(mosaic: Mosaic, total: int):
     return hap, start, end, group_off
 
 
-def ibd_kinship(map: GenomeMap, mosaic: Mosaic):
-    """Sparse realized kinship matrix of the individuals of ``mosaic``.
+def _group_segments_by_founder(mosaic: Mosaic, total: int):
+    """Group all segments of ``mosaic`` by founder haplotype (skipping singleton founders),
+    sorted by start within each group, using compact int32/uint32 arrays when safe."""
+    n_seg = int(mosaic.left.shape[0])
+    hap_dtype = np.int32 if mosaic.n_haps < (1 << 31) else np.int64
+    tick_dtype = np.uint32 if total < (1 << 32) else np.int64
+    if n_seg == 0:
+        return (np.zeros(0, dtype=hap_dtype), np.zeros(0, dtype=tick_dtype),
+                np.zeros(0, dtype=tick_dtype), np.zeros(1, dtype=np.int64))
+    off = mosaic.offsets
+    hap = np.repeat(np.arange(mosaic.n_haps, dtype=hap_dtype), np.diff(off))
+    start = mosaic.left.astype(tick_dtype, copy=False)
+    end = np.empty(n_seg, dtype=tick_dtype)
+    end[:-1] = start[1:]
+    end[off[1:] - 1] = total
+    return _group_segments_by_founder_arrays(hap, start, end, mosaic.founder, total)
+
+
+def _ibd_kinship_csr_chunked(hap, start, end, group_off, n: int, total: int,
+                             dtype: np.dtype, chunk_overlaps: int):
+    """Memory-bounded chunked CSR kinship for huge sparse cohorts."""
+    import scipy.sparse as sp
+
+    k = _kern()
+    cap = int(chunk_overlaps)
+    ind_dtype = np.int32 if n < (1 << 31) else np.int64
+    max_deg = int(np.diff(group_off).max()) if group_off.size > 1 else 0
+    active = np.empty(max(max_deg, 1), dtype=np.int64)
+    state = np.array([0, -1, 0, 0, 0], dtype=np.int64)
+    out_ir = np.empty(cap, dtype=ind_dtype)
+    out_is = np.empty(cap, dtype=ind_dtype)
+    out_ln = np.empty(cap, dtype=start.dtype)
+
+    n_groups = group_off.shape[0] - 1
+    use_key = n < (1 << 31)
+    n64 = np.int64(n)
+    stack = []
+
+    while state[0] < n_groups:
+        w = int(k.sweep_chunk_ind_pairs(hap, start, end, group_off, active, state,
+                                        out_ir, out_is, out_ln))
+        if w == 0:
+            break
+        ir = out_ir[:w]
+        is_ = out_is[:w]
+        ln = out_ln[:w]
+        if use_key:
+            key = ir.astype(np.int64) * n64 + is_.astype(np.int64)
+            order = np.argsort(key)
+            skey = key[order]
+            del key
+            brk = np.empty(w, dtype=bool)
+            brk[0] = True
+            brk[1:] = skey[1:] != skey[:-1]
+            first = np.flatnonzero(brk)
+            vals = np.add.reduceat(ln[order].astype(np.int64), first)
+            ur = (skey[first] // n64).astype(ind_dtype)
+            us = (skey[first] % n64).astype(ind_dtype)
+            del skey, order, brk, first
+        else:
+            order = np.lexsort((is_, ir))
+            sir, sis = ir[order], is_[order]
+            brk = np.empty(w, dtype=bool)
+            brk[0] = True
+            brk[1:] = (sir[1:] != sir[:-1]) | (sis[1:] != sis[:-1])
+            first = np.flatnonzero(brk)
+            vals = np.add.reduceat(ln[order].astype(np.int64), first)
+            ur, us = sir[first], sis[first]
+            del sir, sis, order, brk, first
+        same = ur == us
+        if same.any():
+            vals[same] *= 2
+        off = ~same
+        if off.any():
+            rows = np.concatenate([ur, us[off]])
+            cols = np.concatenate([us, ur[off]])
+            data = np.concatenate([vals, vals[off]])
+        else:
+            rows, cols, data = ur, us, vals
+        batch = sp.csr_matrix((data, (rows, cols)), shape=(n, n))
+        batch.sum_duplicates()
+        del ur, us, vals, rows, cols, data
+        while stack and stack[-1].nnz <= batch.nnz:
+            batch = (stack.pop() + batch).tocsr()
+        stack.append(batch)
+
+    if not stack:
+        return sp.diags(np.full(n, 0.5, dtype=dtype), format="csr")
+    ticks_csr = stack.pop()
+    while stack:
+        ticks_csr = (stack.pop() + ticks_csr).tocsr()
+    phi = ticks_csr.astype(np.float64)
+    phi.data /= 4.0 * float(total)
+    phi = (phi + sp.diags(np.full(n, 0.5, dtype=np.float64), format="csr")).tocsr()
+    if dtype != np.float64:
+        phi = phi.astype(dtype)
+    phi.sort_indices()
+    return phi
+
+
+def ibd_kinship(map: GenomeMap, mosaic: Mosaic, *, dense: bool = False, dtype=np.float64,
+                chunk_overlaps: int = 4_000_000):
+    """Exact realized kinship matrix of the individuals of ``mosaic``.
 
     Only pairs of haplotypes that copy a common founder haplotype somewhere are visited: the
     segments of all haplotypes are grouped by founder haplotype and, within a group, swept in
-    order of start to emit the overlapping pairs. Cost is linear in the segments plus the
-    number of overlapping segment pairs (which bounds the number of stored entries); unrelated
-    pairs are never looked at.
+    order of start. Overlaps are accumulated directly in exact ``int64`` ticks (packed upper
+    triangle or L2-cache-tiled blocks) without materializing raw COO arrays; for huge sparse
+    cohorts with ``dense=False``, founder overlaps are streamed in chunks of at most
+    ``chunk_overlaps`` so transient memory remains strictly bounded.
+
+    Parameters
+    ----------
+    map : GenomeMap (linked)
+    mosaic : Mosaic
+        Rows ``2r, 2r+1`` are individual ``r``.
+    dense : bool, default False
+        When False, return a ``scipy.sparse.csr_matrix`` (zero entries omitted). When True,
+        return a symmetric dense ``(n, n)`` ``np.ndarray`` of ``dtype``.
+    dtype : numpy dtype, default np.float64
+        Floating-point dtype of the returned matrix (e.g. ``np.float64`` or ``np.float32``).
+    chunk_overlaps : int, default 4_000_000
+        Maximum raw overlaps held per chunk in the sparse chunked CSR fallback.
 
     Returns
     -------
-    scipy.sparse.csr_matrix, (n, n) float64
+    scipy.sparse.csr_matrix or np.ndarray, (n, n) of ``dtype``
         ``Phi[r, s]`` = realized kinship of individuals ``r`` and ``s`` (rows ``2r, 2r+1`` of
-        the mosaic); ``Phi[r, r] = (1 + F_r)/2`` with ``F_r`` the realized autozygosity. Zero
-        entries are not stored.
+        the mosaic); ``Phi[r, r] = (1 + F_r)/2`` with ``F_r`` the realized autozygosity.
     """
     import scipy.sparse as sp
 
+    out_dtype = np.dtype(dtype)
+    if out_dtype.kind != "f":
+        raise ValueError(f"dtype must be a floating-point dtype, got {dtype!r}")
+    chunk_overlaps = int(chunk_overlaps)
+    if chunk_overlaps < 1:
+        raise ValueError("chunk_overlaps must be at least 1")
+
     n = mosaic.n_haps // 2
     total = int(map.total_ticks)
+    if n == 0:
+        return np.zeros((0, 0), dtype=out_dtype) if dense else sp.csr_matrix((0, 0), dtype=out_dtype)
+
     hap, start, end, group_off = _group_segments_by_founder(mosaic, total)
+    if group_off.size <= 1:
+        if dense:
+            out = np.zeros((n, n), dtype=out_dtype)
+            out.flat[::n + 1] = 0.5
+            return out
+        return sp.diags(np.full(n, 0.5, dtype=out_dtype), format="csr")
+
     k = _kern()
-    counts = np.zeros(max(group_off.size - 1, 0), dtype=np.int64)
-    if counts.size:
+    if dense:
+        if n <= _TILE_BLOCK_SIZE:
+            tri = np.zeros(n * (n + 1) // 2, dtype=np.int64)
+            k.kinship_sweep_upper_tri(hap, start, end, group_off, n, tri)
+            del hap, start, end, group_off
+            out = np.empty((n, n), dtype=out_dtype)
+            k.upper_tri_to_dense(tri, n, total, out)
+            return out
+        if out_dtype == np.float64 and n <= _DIRECT_DENSE_F64_MAX_N:
+            out = np.zeros((n, n), dtype=np.float64)
+            acc = out.view(np.int64)
+            k.kinship_sweep_dense_i64(hap, start, end, group_off, acc)
+            del hap, start, end, group_off
+            k.finalize_dense_i64_to_f64(acc, out, total)
+            return out
+        # L2-cache-tiled exact int64 accumulation directly into (n, n) output (float64 or float32)
+        b_ind, b_start, b_end, b_gid, b_goff, blk_grp_off, blk_max_deg = (
+            k.partition_groups_to_blocks(hap, start, end, group_off, n, _TILE_BLOCK_SIZE)
+        )
+        del hap, start, end, group_off
+        n_blocks = int(blk_grp_off.shape[0]) - 1
+        bi_list, bj_list = [], []
+        for bi in range(n_blocks):
+            for bj in range(bi, n_blocks):
+                bi_list.append(bi)
+                bj_list.append(bj)
+        tile_bi = np.asarray(bi_list, dtype=np.int64)
+        tile_bj = np.asarray(bj_list, dtype=np.int64)
+        out = np.empty((n, n), dtype=out_dtype)
+        k.kinship_tiled_dense(b_ind, b_start, b_end, b_gid, b_goff, blk_grp_off, blk_max_deg,
+                              tile_bi, tile_bj, n, _TILE_BLOCK_SIZE, total, out)
+        return out
+
+    # dense=False (CSR contract)
+    use_direct = n <= _DIRECT_CSR_MAX_N
+    if not use_direct and n <= _DIRECT_CSR_OVERFLOW_MAX_N:
+        counts = np.zeros(group_off.size - 1, dtype=np.int64)
         k.overlap_count(hap, start, end, group_off, counts)
-    out_off = np.zeros(counts.size + 1, dtype=np.int64)
-    np.cumsum(counts, out=out_off[1:])
-    n_pairs = int(out_off[-1])
-    ea = np.empty(n_pairs, dtype=hap.dtype)
-    eb = np.empty(n_pairs, dtype=hap.dtype)
-    el = np.empty(n_pairs, dtype=start.dtype)
-    if n_pairs:
-        k.overlap_fill(hap, start, end, group_off, out_off[:-1].copy(), ea, eb, el)
-    ia, ib = ea >> 1, eb >> 1
-    w = el.astype(np.float64) / (4.0 * float(total))
-    # every haplotype pair is emitted once: mirror it (a within-individual pair adds 2x to
-    # the diagonal, as both orders count); the diagonal's own pairs (a, a) give 1/2
-    diag = np.arange(n, dtype=ia.dtype)
-    rows = np.concatenate([ia, ib, diag])
-    cols = np.concatenate([ib, ia, diag])
-    vals = np.concatenate([w, w, np.full(n, 0.5)])
-    phi = sp.csr_matrix((vals, (rows, cols)), shape=(n, n))
-    phi.sum_duplicates()
-    return phi
+        if int(counts.sum()) > chunk_overlaps:
+            use_direct = True
+
+    if use_direct:
+        tri = np.zeros(n * (n + 1) // 2, dtype=np.int64)
+        k.kinship_sweep_upper_tri(hap, start, end, group_off, n, tri)
+        del hap, start, end, group_off
+        indptr = k.upper_tri_csr_indptr(tri, n)
+        nnz = int(indptr[-1])
+        idx_dtype = np.int32 if n < (1 << 31) and nnz < (1 << 31) else np.int64
+        indices = np.empty(nnz, dtype=idx_dtype)
+        data = np.empty(nnz, dtype=out_dtype)
+        k.upper_tri_csr_fill(tri, n, total, indptr, indices, data)
+        del tri
+        phi = sp.csr_matrix((data, indices, indptr.astype(idx_dtype, copy=False)),
+                            shape=(n, n), copy=False)
+        phi.has_canonical_format = True
+        return phi
+
+    return _ibd_kinship_csr_chunked(hap, start, end, group_off, n, total, out_dtype, chunk_overlaps)
 
 
 def ibd_sharing_all(map: GenomeMap, mosaic: Mosaic, min_kinship: float = 0.0

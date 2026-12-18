@@ -1924,15 +1924,18 @@ class MosaicStore(GenomeStore):
         uids, inv = np.unique(pairs, return_inverse=True)
         return ibd_sharing(self.map, self.mosaics(uids), inv.reshape(-1, 2), labels=uids)
 
-    def ibd_kinship(self, individuals):
-        """Sparse realized kinship matrix (CSR, rows in the order of ``individuals``), visiting
-        only pairs that share a founder haplotype: `ibd.ibd_kinship`."""
+    def ibd_kinship(self, individuals, *, dense: bool = False, dtype=np.float64,
+                    chunk_overlaps: int = 4_000_000):
+        """Realized kinship matrix (CSR by default, or dense ``(n, n)`` when ``dense=True``;
+        rows in the order of ``individuals``), visiting only pairs that share a founder
+        haplotype: `ibd.ibd_kinship`."""
         from .ibd import ibd_kinship
 
         ind = self._as_individuals(individuals)
         if np.unique(ind).shape[0] != ind.shape[0]:
             raise ValueError("individuals must be distinct")
-        return ibd_kinship(self.map, self.mosaics(ind))
+        return ibd_kinship(self.map, self.mosaics(ind), dense=dense, dtype=dtype,
+                           chunk_overlaps=chunk_overlaps)
 
     def retain(self, generations) -> None:
         """Drop cached mosaics (and tracked-site bits) outside ``generations``; records are kept,

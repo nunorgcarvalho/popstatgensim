@@ -621,14 +621,16 @@ class Cohort:
             return self.phenotype(trait, comp or None), name, "continuous", None
         return v, name, None, None
 
-    def ibd_kinship(self):
-        """(n, n) sparse realized kinship since the founders, from the mosaics (CSR, cohort
-        order); needs a mosaic store."""
+    def ibd_kinship(self, *, dense: bool = False, dtype=np.float64,
+                    chunk_overlaps: int = 4_000_000):
+        """(n, n) realized kinship since the founders, from the mosaics (CSR by default, or
+        dense ``(n, n)`` when ``dense=True``; cohort order); needs a mosaic store."""
         store = self.pop.genome
         if not hasattr(store, "ibd_kinship"):
             raise MissingDataError("exact IBD needs the mosaic store (storage='mosaic' on a "
                                    "linked map); this population keeps dense genotypes")
-        return store.ibd_kinship(self.idx)
+        return store.ibd_kinship(self.idx, dense=dense, dtype=dtype,
+                                 chunk_overlaps=chunk_overlaps)
 
     def pedigree_kinship(self, base_generation: int | None = None):
         """(n, n) sparse expected (pedigree) kinship (CSR, cohort order), relative to the

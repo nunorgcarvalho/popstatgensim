@@ -242,3 +242,85 @@ def test_kinship_against_pedigree_larger():
             _mean_ok(ibd[iu][sel], level)
             checked.append(level)
     assert len(checked) >= 3          # sibs, cousins and more distant classes
+
+
+def test_ibd_kinship_dense_tiled_and_chunked_csr_parity(pop, monkeypatch):
+    """Exact parity across direct CSR, forced chunked CSR, direct dense, and L2-tiled dense
+    in float64 and float32 on an inbred multi-generation population."""
+    from popstatgensim.genome import Mosaic
+    from popstatgensim.genome import ibd as ibd_mod
+
+    ind = np.concatenate([pop.last(2), np.arange(5)])
+    mos = pop.store.mosaics(ind)
+    ref = ref_kinship(mosaic_lists(mos), pop.map.total_ticks, ind.size)
+    # confirm fixture actually has autozygous individuals (F > 0)
+    assert np.any(np.diag(ref) > 0.5 + 1e-6)
+
+    # 1. Direct packed upper-triangle CSR (default)
+    phi_direct = ibd_kinship(pop.map, mos)
+    assert sp.issparse(phi_direct) and phi_direct.dtype == np.float64
+    assert phi_direct.has_canonical_format
+    assert phi_direct.nnz == np.count_nonzero(ref)
+    np.testing.assert_allclose(phi_direct.toarray(), ref, atol=1e-15)
+
+    # 2. Forced tiny-chunk CSR (splits inside single founder groups)
+    with monkeypatch.context() as mp:
+        mp.setattr(ibd_mod, "_DIRECT_CSR_MAX_N", 0)
+        mp.setattr(ibd_mod, "_DIRECT_CSR_OVERFLOW_MAX_N", 0)
+        phi_chunked = ibd_kinship(pop.map, mos, chunk_overlaps=19)
+        phi_chunked_f32 = ibd_kinship(pop.map, mos, dtype=np.float32, chunk_overlaps=19)
+    assert sp.issparse(phi_chunked) and phi_chunked.dtype == np.float64
+    assert phi_chunked.nnz == np.count_nonzero(ref)
+    np.testing.assert_allclose(phi_chunked.toarray(), ref, atol=1e-15)
+    assert sp.issparse(phi_chunked_f32) and phi_chunked_f32.dtype == np.float32
+    np.testing.assert_allclose(phi_chunked_f32.toarray(), ref, atol=1e-6)
+
+    # 3. Direct dense upper-tri (n <= _TILE_BLOCK_SIZE), float64 and float32
+    d64 = ibd_kinship(pop.map, mos, dense=True, dtype=np.float64)
+    d32 = ibd_kinship(pop.map, mos, dense=True, dtype=np.float32)
+    assert isinstance(d64, np.ndarray) and d64.dtype == np.float64
+    assert isinstance(d32, np.ndarray) and d32.dtype == np.float32
+    np.testing.assert_allclose(d64, ref, atol=1e-15)
+    np.testing.assert_allclose(d32, ref, atol=1e-6)
+
+    # 4. Direct dense in-place float64 path (n > _TILE_BLOCK_SIZE, n <= _DIRECT_DENSE_F64_MAX_N)
+    with monkeypatch.context() as mp:
+        mp.setattr(ibd_mod, "_TILE_BLOCK_SIZE", 5)
+        mp.setattr(ibd_mod, "_DIRECT_DENSE_F64_MAX_N", 1000)
+        d64_inplace = ibd_kinship(pop.map, mos, dense=True, dtype=np.float64)
+    np.testing.assert_allclose(d64_inplace, ref, atol=1e-15)
+
+    # 5. L2-cache-tiled dense path (both float64 and float32) with uneven tail block
+    with monkeypatch.context() as mp:
+        mp.setattr(ibd_mod, "_TILE_BLOCK_SIZE", 7)
+        mp.setattr(ibd_mod, "_DIRECT_DENSE_F64_MAX_N", 0)
+        t64 = ibd_kinship(pop.map, mos, dense=True, dtype=np.float64)
+        t32 = ibd_kinship(pop.map, mos, dense=True, dtype=np.float32)
+    assert t64.dtype == np.float64 and t32.dtype == np.float32
+    np.testing.assert_allclose(t64, ref, atol=1e-15)
+    np.testing.assert_allclose(t32, ref, atol=1e-6)
+
+    # 6. Store forwarding
+    np.testing.assert_allclose(pop.store.ibd_kinship(ind, dense=True, dtype=np.float32),
+                               ref, atol=1e-6)
+
+    # 7. Edge cases: n=0, n=1 autozygous (F=1 => Phi=1.0), unrelated founders (0 overlaps)
+    empty_mos = Mosaic(np.zeros(1, dtype=np.int64), np.zeros(0, dtype=np.uint32),
+                       np.zeros(0, dtype=np.int32))
+    assert ibd_kinship(pop.map, empty_mos).shape == (0, 0)
+    assert ibd_kinship(pop.map, empty_mos, dense=True, dtype=np.float32).shape == (0, 0)
+
+    auto_mos = Mosaic(np.array([0, 1, 2], dtype=np.int64),
+                      np.array([0, 0], dtype=np.uint32),
+                      np.array([3, 3], dtype=np.int32))
+    np.testing.assert_allclose(ibd_kinship(pop.map, auto_mos, dense=True), [[1.0]], atol=1e-15)
+    np.testing.assert_allclose(ibd_kinship(pop.map, auto_mos).toarray(), [[1.0]], atol=1e-15)
+
+    unrel_mos = Mosaic.identity(10)
+    np.testing.assert_array_equal(ibd_kinship(pop.map, unrel_mos, dense=True), 0.5 * np.eye(5))
+    np.testing.assert_array_equal(ibd_kinship(pop.map, unrel_mos).toarray(), 0.5 * np.eye(5))
+
+    with pytest.raises(ValueError, match="floating-point"):
+        ibd_kinship(pop.map, mos, dtype=np.int64)
+    with pytest.raises(ValueError, match="chunk_overlaps"):
+        ibd_kinship(pop.map, mos, chunk_overlaps=0)
