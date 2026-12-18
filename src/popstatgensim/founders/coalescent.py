@@ -471,6 +471,7 @@ class Coalescent(FounderSpec, kind="coalescent"):
     library_size: int | None = None
     realization: int | None = None
     runin: float | None = None
+    handoff_curve: bool = False
 
     supplies_map = True
 
@@ -495,6 +496,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
             out.pop("shortfall_policy", None)
         if out.get("dtwf_threshold") == _hist.ADAPTIVE_DTWF_THRESHOLD:
             out.pop("dtwf_threshold", None)
+        if not out.get("handoff_curve"):
+            out.pop("handoff_curve", None)
         return out
 
     def validate(self):
@@ -538,6 +541,13 @@ class Coalescent(FounderSpec, kind="coalescent"):
                 )
         if self.runin is not None and not self.runin >= 0:
             raise ValueError(f"runin must be >= 0, got {self.runin}")
+        if self.handoff_curve:
+            if self.demography is None:
+                raise ValueError("handoff_curve is for a demes graph (demography) that gives the "
+                                 "sizes at the hand-off itself")
+            if self.handoff_size is not None:
+                raise ValueError("handoff_curve: the graph gives the size at the hand-off "
+                                 "(D-0169); leave handoff_size unset")
         if _hist.is_named(self.model):
             h = _hist.history(self.model)
             if self.runin is None:
@@ -610,7 +620,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
             dem[name].initial_size = float(s)
         for name, r in (edits.get("growth_rates") or {}).items():
             dem[name].growth_rate = float(r)
-        if _hist.is_named(self.model) and _hist.history(self.model).handoff == "curve":
+        if self.handoff_curve or (_hist.is_named(self.model)
+                                  and _hist.history(self.model).handoff == "curve"):
             return dem      # the curve's own size at the hand-off (D-0169)
         preserve_growth = (
             _hist.is_named(self.model) and _hist.history(self.model).preserve_growth_at_handoff
@@ -665,6 +676,8 @@ class Coalescent(FounderSpec, kind="coalescent"):
             d.pop(k, None)
         if d.get("runin") is None:      # added in stage 1c: older recipes keep their digests
             d.pop("runin", None)
+        if not d.get("handoff_curve"):  # added with regional histories: same reason
+            d.pop("handoff_curve", None)
         if d.get("mutation_scale") == 1.0:
             d.pop("mutation_scale", None)
         if d.get("dtwf_threshold") == _hist.ADAPTIVE_DTWF_THRESHOLD:
@@ -774,15 +787,15 @@ class Coalescent(FounderSpec, kind="coalescent"):
                 "seed": int(rng.integers(1, _SEED_MAX + 1))}
 
     def layout(self, rng: np.random.Generator) -> Founders | None:
-        """The founders without alleles (`FounderSpec.layout`), with no history simulated: one
-        deme named as the sampled deme, when one deme is sampled. Founders sampled from several
-        demes are listed in the tree sequence's order, which needs the history: None then."""
-        if len(self.samples) != 1:
-            return None
+        """The founders without alleles (`FounderSpec.layout`), with no history simulated.
+        msprime lists the sampled individuals deme by deme in the order of ``samples``, so
+        founder ``i``'s deme is known without the history (checked against `make` in the
+        tests): deme ``k`` holds the next ``samples[k]`` founders."""
         from .base import NoAlleles
 
-        (name, n), = self.samples.items()
-        return Founders(NoAlleles(2 * int(n)), np.zeros(int(n), np.int32), [str(name)],
+        counts = [int(v) for v in self.samples.values()]
+        deme = np.repeat(np.arange(len(counts), dtype=np.int32), counts)
+        return Founders(NoAlleles(2 * int(sum(counts))), deme, [str(k) for k in self.samples],
                         np.zeros(0))
 
     def generate(self, map: GenomeMap, rng: np.random.Generator, *,
