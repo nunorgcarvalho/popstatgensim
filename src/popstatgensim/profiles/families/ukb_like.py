@@ -118,6 +118,25 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         (`GenomeMap.with_interference`), set on the genome slot's map. None (the default):
         Haldane's meiosis. Version 5's is 4 (D-0145). Meioses draw from their own random
         stream, so the genealogy is the same either way for a seed; only the genomes differ.
+    structured_founders : dict, optional
+        Founders from K regions of the map instead of one deme (opt-in; D-0198 to D-0204,
+        ``docs/architecture/structured_founders.md``). Keys: ``regions`` (an int K: the map's
+        cells split into K contiguous regions of roughly equal population,
+        `population.regions.regions_for_structure`; or a region map as
+        `population.regions.RegionMap.to_dict`, one region per cell of the map); ``isolates``
+        (with an int K: add the two Great Britain isolates, `population.regions.GB_ISOLATES`;
+        default False); ``source`` (``"msprime"``, the default: a `founders.RegionalHistory`
+        simulated by msprime, `founders.MsprimeFounders`; ``"shortcut"``: the slot for shortcut
+        founders, which cannot build yet); ``history`` (`founders.RegionalHistory` keywords:
+        ``curve``, ``migration``, ``layout``, ``t_merge``; a stepping-stone layout uses the
+        region map's adjacency; the curve defaults to the coalescent's or size curve's history,
+        which must then be a curve). Each founder comes from a region, in proportion to the
+        regions' populations, and is placed on a cell of its region in proportion to the cells'
+        sizes (the population's ``deme_map``). Needs a map and ``founders: coalescent``; the
+        family's ``coalescent`` keywords other than the history (chromosomes, genetic map, DTWF
+        window, library ...) go to the regional history's `founders.Coalescent`. A panmictic
+        run-in is refused with more than one region (`founders.check_panmictic_runin`). None
+        (the default): one founder deme, as before.
     """
 
     behavior = 1
@@ -148,6 +167,7 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     size_curve: dict[str, Any] | None = None
     panmictic_runin: int = 0
     founder_n: int | None = None
+    structured_founders: dict[str, Any] | None = None
 
     @classmethod
     def dataset_refs(cls, values):
@@ -186,6 +206,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             self._size_curve()
         if self.dispersal_history is not None:
             self._epochs()
+        if self.structured_founders is not None:
+            self._structured_founders()
         # the parts check themselves
         self.mating()
         self.birth_year_model()
@@ -258,6 +280,110 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         out.append((rest, dict(self.dispersal), None if self.family_moves is None
                     else dict(self.family_moves)))
         return out
+
+    def _structured_founders(self) -> dict:
+        """``structured_founders`` completed and checked: ``{regions, isolates, source,
+        history}`` (see the parameter)."""
+        sf = dict(self.structured_founders)
+        bad = set(sf) - {"regions", "isolates", "source", "history"}
+        if bad:
+            raise ValueError(f"structured_founders: unknown keys {sorted(bad)} (regions, "
+                             "isolates, source, history)")
+        if "regions" not in sf:
+            raise ValueError("structured_founders needs regions (an int K or a region map)")
+        reg = sf["regions"]
+        if isinstance(reg, Mapping):
+            from ...population.regions import RegionMap
+
+            RegionMap.from_dict(reg)
+            if sf.get("isolates"):
+                raise ValueError("structured_founders: isolates go with an int number of "
+                                 "regions; a region map carries its own")
+        elif isinstance(reg, bool) or not isinstance(reg, (int, np.integer)) or int(reg) < 1:
+            raise ValueError(f"structured_founders: regions must be an int >= 1 or a region "
+                             f"map, got {reg!r}")
+        sf["isolates"] = bool(sf.get("isolates", False))
+        sf.setdefault("source", "msprime")
+        if sf["source"] not in ("msprime", "shortcut"):
+            raise ValueError(f"structured_founders: source must be 'msprime' or 'shortcut', got "
+                             f"{sf['source']!r}")
+        hist = dict(sf.get("history") or {})
+        badh = set(hist) - {"curve", "migration", "layout", "t_merge"}
+        if badh:
+            raise ValueError(f"structured_founders.history: unknown keys {sorted(badh)} (curve, "
+                             "migration, layout, t_merge)")
+        sf["history"] = hist
+        if self.density is None and self.grid is None:
+            raise ValueError("structured_founders needs a map (density or grid)")
+        if sf["source"] == "msprime" and self.founders != "coalescent":
+            raise ValueError("structured_founders with source 'msprime' needs founders: "
+                             "coalescent")
+        return sf
+
+    def region_map(self, n_per_generation: int, data: Mapping | None = None):
+        """The `population.regions.RegionMap` of ``structured_founders`` over the map's cells at
+        ``n_per_generation`` (its cells are the map structure's demes), or None without it."""
+        if self.structured_founders is None:
+            return None
+        from ...population.regions import RegionMap, regions_for_structure
+
+        sf = self._structured_founders()
+        S = self.structure(n_per_generation, data)
+        reg = sf["regions"]
+        if isinstance(reg, Mapping):
+            rm = RegionMap.from_dict(reg)
+            if rm.n_cells != len(S.sizes):
+                raise ValueError(f"structured_founders: the region map has {rm.n_cells} cells, "
+                                 f"the map {len(S.sizes)}")
+            return rm
+        return regions_for_structure(S, int(reg), gb_isolates=sf["isolates"])
+
+    def founder_source(self, n_founders: int, n_per_generation: int,
+                       coalescent: Mapping[str, Any] | None = None,
+                       data: Mapping | None = None):
+        """``(source, region_map)`` of ``structured_founders`` for ``n_founders`` founders: a
+        `founders.FounderSource` (`MsprimeFounders` or `ShortcutFounders`) and the region map.
+        ``coalescent`` is the completed ``coalescent`` parameter (the profile fills it at
+        build); its history and run-in are replaced by the regional history's."""
+        from ...founders import histories
+        from ...founders.regional import RegionalHistory, region_weights
+        from ...founders.source import MsprimeFounders, ShortcutFounders
+
+        sf = self._structured_founders()
+        rm = self.region_map(n_per_generation, data)
+        sizes = np.asarray(self.structure(n_per_generation, data).sizes, dtype=np.float64)
+        if sf["source"] == "shortcut":
+            return ShortcutFounders(n_founders=int(n_founders), weights=region_weights(rm, sizes),
+                                    names=rm.names), rm
+        co = dict(coalescent or {})
+        hist = dict(sf["history"])
+        model = co.pop("model", None)
+        if co.get("demography") is not None:
+            raise ValueError("structured_founders: the regional history replaces the coalescent "
+                             "demography; leave coalescent demography unset")
+        model_curve = (model if histories.is_named(model)
+                       and histories.history(model).handoff == "curve" else None)
+        if "curve" in hist:
+            if model_curve is not None and model_curve != hist["curve"]:
+                raise ValueError(f"structured_founders: history curve {hist['curve']} and the "
+                                 f"coalescent history {model_curve} must be the same curve")
+        elif model_curve is not None:
+            hist["curve"] = model_curve
+        else:
+            raise ValueError(f"structured_founders: the coalescent history {model} is not a size "
+                             "curve; set structured_founders.history.curve (e.g. uk_fitted@2)")
+        for k in ("deme", "runin", "handoff_ratio", "handoff_size", "handoff_curve", "samples",
+                  "demography"):
+            co.pop(k, None)
+        if "dtwf_window" in co:
+            w = co.pop("dtwf_window")
+            if co.get("recent_model") is not None:
+                raise ValueError("give coalescent dtwf_window or recent_model, not both")
+            co["recent_model"] = (None if w is None or (not isinstance(w, str) and float(w) == 0.0)
+                                  else ("dtwf", w))
+        h = RegionalHistory.from_region_map(rm, sizes, **hist)
+        return MsprimeFounders(history=h, n_founders=int(n_founders),
+                               runin=float(self.generations), coalescent=co), rm
 
     def runin_sizes(self, n_per_generation: int) -> tuple[int, dict[int, int]] | None:
         """``(founders, {generation: size})`` of ``size_curve`` at ``n_per_generation``, or
@@ -405,6 +531,19 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         # of the oldest epochs, and an epoch it covers entirely is dropped
         eps = self.structures(n_per_generation, data)
         P = int(self.panmictic_runin)
+        founders_d = founder_deme = None          # structured founders (opt-in)
+        if self.structured_founders is not None:
+            from ...founders.regional import check_panmictic_runin
+
+            src, rm = self.founder_source(n_founders, n_per_generation, co, data)
+            check_panmictic_runin(src, P)
+            if self._structured_founders()["source"] == "shortcut":
+                raise NotImplementedError(
+                    "structured_founders: shortcut founders are not built yet (design in "
+                    "progress, task-20261218-061649); use source 'msprime'")
+            founders_d = src.spec.to_dict()
+            # every epoch has the same cells and sizes; only the kernels change
+            founder_deme = src.deme_map(rm, eps[0][1].sizes).tolist()
         if eps is not None and P > 0:
             left, trimmed = P, []
             for g, S_ep in eps:
@@ -424,12 +563,14 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             }
             if eps is not None:
                 phase2["structure"] = eps[0][1].to_dict()
-                phase2["deme_map"] = founder_deme_map(eps[0][1])
+                phase2["deme_map"] = (founder_deme_map(eps[0][1]) if founder_deme is None
+                                      else founder_deme)
             elif resize:
                 phase2["structure"] = Structure(sizes=(int(n_per_generation),)).to_dict()
             spec = {
                 "genome": genome,
-                "founders": founder_spec(self.founders, n_founders, co),
+                "founders": (founder_spec(self.founders, n_founders, co) if founders_d is None
+                             else founders_d),
                 "mating": Mating().to_dict(),
                 "birth_years": self.birth_year_model().to_dict(),
                 "schedule": [{"generations": P}, phase2],
@@ -439,7 +580,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         else:
             spec = {
                 "genome": genome,
-                "founders": founder_spec(self.founders, n_founders, co),
+                "founders": (founder_spec(self.founders, n_founders, co) if founders_d is None
+                             else founders_d),
                 "mating": self.mating().to_dict(),
                 "birth_years": self.birth_year_model().to_dict(),
                 "schedule": [{"generations": int(self.generations) if eps is None
@@ -448,7 +590,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             if eps is not None:
                 # the first epoch's structure is the population's
                 spec["structure"] = eps[0][1].to_dict()
-                spec["deme_map"] = founder_deme_map(eps[0][1])
+                spec["deme_map"] = (founder_deme_map(eps[0][1]) if founder_deme is None
+                                    else founder_deme)
             elif resize:
                 from ...population.structure import Structure
 

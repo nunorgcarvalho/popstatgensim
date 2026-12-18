@@ -1165,3 +1165,61 @@ meiosis on this map) on one thread, against a Poisson count per chromosome and o
 crossover for Haldane: 9.6 s per 1.6 million meioses against 3.2 s on one core (8.7 s against
 2.3 s on four; job 62574853). A cohort of 20,000 (10 generations of about 735,000, 2,000 sites,
 two cores) took 141 s against 84 s to build, and the same 12 GB.
+
+## Structured founders (opt-in, any version with a map)
+
+Founders can come from a few regions of the map instead of one deme (D-0198 to D-0204; the
+"good-enough" structure of 2026-12-18, D-0208). It is a free option of the population family,
+`structured_founders`, off by default: with it off every registered version builds exactly as
+before (same digests and specs), and no version sets it. Making it part of a version is a
+decision for the user. The parts are documented in three places:
+
+- `docs/architecture/regions.md`: the region map (`population.regions.RegionMap`) and how the
+  map's cells are split into regions (Part B);
+- `docs/architecture/structured_founders.md`: founder counts and placement by region, the
+  minimal regional history and the founder sources (Part A);
+- `docs/architecture/founder_ibd_analytic.md`: analytic founder IBD by region pair, region shares
+  down the pedigree and IBD by birth cell (Part C).
+
+**Glossary.**
+
+- **Cell**: one deme of the map (`Structure.map`; 20 km squares).
+- **Region**: a group of cells; one deme of the founders' history. K regions.
+- **Region map**: each cell's region, with the regions' names, isolate flags, adjacency and
+  populations (`RegionMap`).
+- **Isolate**: a region cut out by a fixed rule (Orkney and Shetland; the Hebrides and the far
+  northwest), not by the population split.
+- **Hand-off**: the generation where the founders' history stops and the forward run-in starts,
+  `generations` before today.
+- **Regional history**: K regional demes sharing an effective-size curve, joined by migration,
+  merging into the curve's deme `t_merge` generations above the hand-off (`RegionalHistory`).
+- **Founder source**: what says which region each founder comes from and draws their genomes:
+  msprime on the regional history (`MsprimeFounders`), or shortcut founders (`ShortcutFounders`,
+  a slot that cannot build yet).
+
+**The option.**
+
+```yaml
+structured_founders:
+  regions: 6            # K: split the map's cells into K regions of about equal population;
+                        # or a region map, RegionMap.to_dict() (one region per cell of the map)
+  isolates: false       # with an int K: add the two isolates as regions of their own
+  source: msprime       # or shortcut (refused at build until it exists)
+  history:              # RegionalHistory keywords
+    curve: uk_fitted@2  # default: the coalescent's (or size curve's) history, if it is a curve
+    migration: 0.001
+    layout: islands     # or stepping_stone (neighbors from the region map's adjacency)
+    t_merge: 100
+```
+
+It needs a map and `founders: coalescent`. The founders, as many as before, are split among the
+regions in proportion to their populations; each region's founders are placed on its cells in
+proportion to the cells' sizes (the population's `deme_map`, K x cells). The family's
+`coalescent` keywords other than the history (chromosomes, genetic map, DTWF window, library)
+go to the regional history's `founders.Coalescent`, with `runin = generations` and the curve's
+size kept at the hand-off. A panmictic run-in is refused with more than one region
+(`founders.check_panmictic_runin`). With an int K the regions are made on the map's populated
+cells at the build's size (`regions_for_structure`), so they follow `min_size`; the family's
+`region_map(n)` and `founder_source(...)` return them. Usage:
+`profiles.population("uk_1900_1970@7", structured_founders={"regions": 4})`; a pedigree-only
+build (`skip="pedigree_only"`) reads the founders' regions without running msprime.

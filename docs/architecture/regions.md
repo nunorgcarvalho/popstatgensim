@@ -12,7 +12,8 @@ of the `@7` dispersal unchanged.
 
 - **Cell**: one square of the forward map (20 km on `gb_1975_20km`), one deme of `Structure.map`.
 - **Region**: a group of cells; one deme of the founders' history.
-- **Region map**: the `RegionMap` object below; the interface the founder side reads.
+- **Region map**: the `RegionMap` object below; the interface the founder side reads. It is the
+  only region map class: `founders.RegionMap` is the same class (merged 2026-12-18).
 - **Isolate**: a region cut out by a fixed rule (islands, the far northwest), not by the
   population split.
 - **Split regions**: the regions made by the population split; they are contiguous.
@@ -30,10 +31,10 @@ of the `@7` dispersal unchanged.
 | `isolate` | (K,) bool | True for isolates |
 | `adjacency` | (K, K) bool | symmetric, False on the diagonal; regions with connected cells |
 | `population` | (K,) float | population of each region under the map used |
-| `coords` | (n_cells, 2) | cell centers, km |
+| `coords` | (n_cells, 2) or None | cell centers, km (None for a map built from labels alone) |
 | `population_by_cell` | (n_cells,) | the map used |
 
-Methods: `k`, `n_cells`, `cells(r)`, `deme_map(population=None)` (a (K, n_cells) founders' deme
+Methods: `k` (and its alias `K`), `n_cells`, `cells(r)`, `deme_map(population=None)` (a (K, n_cells) founders' deme
 map: row r is the population of r's cells normalized to 1, zero elsewhere; the form `Population`
 accepts as `deme_map`), `summary()`.
 
@@ -43,8 +44,14 @@ Constructors:
 - `regions_for_structure(structure, k, gb_isolates=False)`: on the demes of any map
   `Structure` (use this when `min_size` dropped cells, so the cell order always matches).
 - `partition_regions(coords, population, k, cell=..., isolates=None)`: the general form.
+- `RegionMap.from_labels(region, names, isolate=None, population_by_cell=None, adjacency=None,
+  coords=None)`: from labels alone (no neighbors and NaN populations unless given).
+- `RegionMap.to_dict()` / `RegionMap.from_dict(d)`: JSON, for a profile's
+  `structured_founders: {regions: ...}`.
 
-All arrays are read-only. Nothing is wired into `profiles/families/ukb_like.py` yet.
+All arrays are read-only. The UK-like population family uses it through the opt-in
+`structured_founders` (`regions_for_structure` on the map, or a given map;
+`docs/architecture/ukb_like_cohort.md`, "Structured founders").
 
 ## Parameters
 

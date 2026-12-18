@@ -129,7 +129,8 @@ adds to it (`notes/structure_by_depth.md`).
 
 ## 3. Interfaces with Parts A and B
 
-- **Region map** (Part B): int array of length n_cells, cell -> region 0..K-1, plus metadata.
+- **Region map** (Part B): `population.regions.RegionMap` (its `region` is cell -> region
+  0..K-1); `founder_labels_from_cells` takes the map or its `region` array.
   Here cells are the grid's populated cells in row-major order (iy * nx + ix ascending), which is
   the order of `cell_ibd.cell_grid(...)` and of `Structure.map(..., drop_empty=True)` on the full
   grid. Part B's `population.regions.RegionMap` uses that order (confirmed 2026-12-18;

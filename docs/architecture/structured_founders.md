@@ -14,8 +14,10 @@ founders**, on top of the `@7` run-in unchanged. This module is built for that.
   and popstatgensim's forward generations (the **run-in**) start; `R` generations before today.
 - **Cell**: one deme of the forward model's map (for `ukb_like`, the 789 cells of 20 km).
 - **Region**: a group of cells; one deme of the regional history. K regions.
-- **Region map**: an int array of length n_cells giving each cell's region id `0..K-1`, with the
-  regions' names and isolate flags (`RegionMap`). The region partition produces it.
+- **Region map**: `population.regions.RegionMap`, the region partition's class (re-exported as
+  `founders.RegionMap`; one class since the merge of 2026-12-18): each cell's region id `0..K-1`
+  (`region`), the regions' names, isolate flags, adjacency and populations
+  (`docs/architecture/regions.md`).
 - **Region weights / shares**: the region population vector `W_r` (the sum of its cells' sizes)
   and `s_r = W_r / sum W`.
 - **Founder source**: an object that says which region each founder comes from and draws their
@@ -32,7 +34,7 @@ founders**, on top of the `@7` run-in unchanged. This module is built for that.
 
 | name | where | meaning | default |
 |---|---|---|---|
-| `labels`, `names`, `isolates` | `RegionMap` | each cell's region; region names; isolate flags | isolates all False |
+| `region`, `names`, `isolate` | `RegionMap` | each cell's region; region names; isolate flags | `from_labels`: isolates all False |
 | `cell_sizes` | functions | each cell's population (the density map) | none |
 | `weights` | `RegionalHistory`, `ShortcutFounders` | region populations `W_r` | none |
 | `curve` | `RegionalHistory` | named size curve (`handoff="curve"`) split among regions | `uk_fitted@2` |
@@ -80,7 +82,8 @@ with the user.
 **No panmictic run-in.** `check_panmictic_runin(founders, P)` raises when `P > 0` and the founders
 are structured (a source or history with K > 1, or a `Coalescent` sampling several demes): one
 generation of random mating across the map erases the link between ancestry and place (D-0198).
-The profile calls it once it is wired (follow-up after the merge).
+The UK-like profile calls it when `structured_founders` is set (`docs/architecture/ukb_like_cohort.md`,
+"Structured founders").
 
 ## The interface others use
 
@@ -90,7 +93,7 @@ from popstatgensim.founders import (RegionMap, RegionalHistory, MsprimeFounders,
                                     region_weights, founder_counts, region_deme_map,
                                     place_founders, check_panmictic_runin)
 
-rm = RegionMap(labels=labels, names=names, isolates=isolates)   # from the region partition
+rm = regions_for_structure(S, k)          # population.regions; or RegionMap.from_labels(...)
 hist = RegionalHistory.from_region_map(rm, cell_sizes, migration=1e-3, t_merge=100.0)
 src = MsprimeFounders(history=hist, n_founders=n, runin=R, coalescent={...})
 
