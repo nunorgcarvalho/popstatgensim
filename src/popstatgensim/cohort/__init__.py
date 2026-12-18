@@ -27,6 +27,7 @@ from .ld import ld_blocks
 from .measure import TheoryComparison, TrajectoryComparison, compare_to_theory, compare_trajectory
 from .pca import PCAResult, pca
 from . import relatedness
+from .relatedness import IBDBandKinship, ibd_band_kinship
 from . import ascertainment
 from .ascertainment_record import AscertainmentRecord
 from .ascertainment import Ascertainment, AscertainmentResult, AtRisk, Stage, ascertain
@@ -39,6 +40,7 @@ __all__ = ["Cohort", "rdr_grms", "rdr_operators", "grm_partition", "GRMPartition
            "PCAResult", "dgrm", "ParentalImputation", "impute_parental", "matrix_error",
            "TheoryComparison", "TrajectoryComparison", "compare_to_theory", "compare_trajectory",
            "SamplingDesign", "SampledCohort", "sample_cohort", "DESIGNS", "relatedness",
+           "IBDBandKinship", "ibd_band_kinship",
            "ascertainment", "Ascertainment", "AscertainmentResult", "AtRisk", "Stage",
            "ascertain", "as_ascertainment", "AscertainmentRecord",
            "FamilyStructure", "family_structure"]
