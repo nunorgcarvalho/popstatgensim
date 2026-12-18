@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import numpy as np
 import pytest
+from numba import njit
 
 import popstatgensim as psg
 from popstatgensim.mating import Mating, YearlyMating
@@ -165,7 +166,7 @@ def _baseline(**kw):
     m = 0.2
     base = dict(age_window=(18, 45), propensity_first=(eta_from_rate(m),),
                 propensity_again=(eta_from_rate(m),), separation=(0.03,), fertility_level=0.25,
-                birth_gap=0, size="free")
+                fertility_next_year=1.0, size="free")
     base.update(kw)
     return YearlyMating(**base)
 
@@ -189,7 +190,7 @@ def test_spells_and_births_are_consistent():
     rng = np.random.default_rng(5)
     sex = (np.arange(N) % 2).astype(np.int8)
     birth = np.rint(rng.normal(0, 5, N))
-    model = _baseline(birth_gap=1, fertility_level=0.4, separation=(0.05,))
+    model = _baseline(fertility_next_year=0.0, fertility_level=0.4, separation=(0.05,))
     out = model.simulate(sex, birth, rng)
     # nobody is in two spells at once
     for who in (out.pair_female, out.pair_male):
@@ -207,12 +208,144 @@ def test_spells_and_births_are_consistent():
     assert out.pair_separated.sum() == out.diagnostics["separations"] > 0
 
 
+@njit(cache=False)
+def _reproduce_with_gap(e_pair, e_year, pf, pm, pstart, birth, phi, nu, fa, amin, fd, fn, gap, n_ind,
+                        seed):
+    """The reproduction kernel as it was with the integer ``birth_gap`` (before D-0226), kept
+    here as the reference for the exact-reproduction test."""
+    np.random.seed(seed)
+    E = e_pair.shape[0]
+    kids = np.zeros(n_ind, np.int64)
+    last = np.full(n_ind, -(1 << 40), np.int64)
+    pk = np.zeros(pf.shape[0], np.int64)
+    out_p = np.empty(E, np.int64)
+    out_y = np.empty(E, np.int64)
+    nb = 0
+    expected = 0.0
+    La, Ld, Ln = fa.shape[0], fd.shape[0], fn.shape[0]
+    for e in range(E):
+        p = e_pair[e]
+        y = e_year[e]
+        f = pf[p]
+        m = pm[p]
+        u = np.random.random()
+        if y - last[f] <= gap:
+            continue
+        ai = y - birth[f] - amin
+        if ai < 0 or ai >= La:
+            continue
+        di = min(y - pstart[p], Ld - 1)
+        ni = min(kids[f] + kids[m] - pk[p], Ln - 1)
+        b = nu * phi[f] * phi[m] * fa[ai] * fd[di] * fn[ni]
+        if b > 1.0:
+            b = 1.0
+        expected += b
+        if u < b:
+            out_p[nb] = p
+            out_y[nb] = y
+            nb += 1
+            kids[f] += 1
+            kids[m] += 1
+            pk[p] += 1
+            last[f] = y
+    return out_p[:nb], out_y[:nb], nb, expected
+
+
+def _pair_years(seed, n=1200):
+    """Random mate-pair spells (one at a time per individual) as the reproduction kernel takes
+    them: pair-years sorted by year."""
+    rng = np.random.default_rng(seed)
+    birth = rng.integers(-5, 6, n).astype(np.int64)
+    males = np.arange(1, n, 2)
+    pf, pm, ps, pe = [], [], [], []
+    for f in range(0, n, 2):
+        y = birth[f] + 18 + rng.integers(0, 6)
+        while y < birth[f] + 45:
+            pf.append(f)
+            pm.append(int(rng.choice(males)))
+            ps.append(y)
+            pe.append(min(y + int(rng.integers(1, 20)), birth[f] + 46))
+            y = pe[-1] + int(rng.integers(0, 3))
+    pf, pm, ps, pe = (np.asarray(v, np.int64) for v in (pf, pm, ps, pe))
+    lengths = pe - ps
+    e_pair = np.repeat(np.arange(pf.size), lengths)
+    e_year = np.repeat(ps, lengths) + (np.arange(lengths.sum())
+                                       - np.repeat(np.cumsum(lengths) - lengths, lengths))
+    o = np.argsort(e_year, kind="stable")
+    phi = np.exp(rng.normal(-0.045, 0.3, n))
+    return e_pair[o], e_year[o], pf, pm, ps, birth, phi
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_spacing_reproduces_the_integer_birth_gap_exactly(seed):
+    """a = 0, b = 0 is the former birth_gap = 1 and a = 1, b = 0 the former birth_gap = 0: same
+    births, same years, same expected number, for the same seed (bit for bit)."""
+    from popstatgensim.mating.yearly import _kernels as K
+
+    e_pair, e_year, pf, pm, ps, birth, phi = _pair_years(seed)
+    fa = np.linspace(1.0, 0.2, 28)
+    fd = 1.0 + 0.8 * np.exp(-np.arange(40) / 2.0)
+    fn = np.array([1.0, 1.2, 0.35, 0.25, 0.2])
+    n = birth.size
+    for gap, a in ((1, 0.0), (0, 1.0)):
+        fs = YearlyMating(fertility_next_year=a, fertility_interval_decay=0.0).spacing_factor(27)
+        for nu in (0.3, 0.9):
+            old = _reproduce_with_gap(e_pair, e_year, pf, pm, ps, birth, phi, nu, fa, 18, fd, fn, gap,
+                                      n, seed)
+            new = K._reproduce(e_pair, e_year, pf, pm, ps, birth, phi, nu, fa, 18, fd, fn, fs, n, seed,
+                               True)
+            assert old[2] == new[2] > 0
+            np.testing.assert_array_equal(old[0], new[0])
+            np.testing.assert_array_equal(old[1], new[1])
+            assert old[3] == new[3]
+            cnt = K._reproduce(e_pair, e_year, pf, pm, ps, birth, phi, nu, fa, 18, fd, fn, fs, n, seed,
+                               False)
+            assert cnt[2] == new[2] and cnt[3] == new[3]
+
+
+def test_spacing_factor_table_and_validation():
+    f = YearlyMating(fertility_next_year=0.3, fertility_interval_decay=0.5).spacing_factor(10)
+    assert f.size == 11 and f[0] == 0.0 and f[1] == 0.3 and f[2] == 1.0
+    np.testing.assert_allclose(f[2:], np.exp(-0.5 * np.arange(9)))
+    f0 = YearlyMating().spacing_factor(34)
+    assert f0[1] == 0.0 and (f0[2:] == 1.0).all()
+    for bad in ({"fertility_next_year": -0.1}, {"fertility_next_year": 1.5},
+                {"fertility_interval_decay": -0.2}, {"fertility_interval_decay": float("inf")}):
+        with pytest.raises(ValueError):
+            YearlyMating(**bad)
+
+
+def test_spacing_moves_births_as_the_factor_says():
+    """a > 0 allows births in the calendar year right after a birth; b > 0 makes long intervals
+    rarer; neither changes when a mother's first birth happens."""
+    N = 4000
+    sex = (np.arange(N) % 2).astype(np.int8)
+
+    def run(**kw):
+        rng = np.random.default_rng(21)
+        birth = np.rint(rng.normal(0, 5, N))
+        out = _baseline(fertility_level=0.3, separation=(0.02,), **kw).simulate(sex, birth, rng)
+        o = np.lexsort((out.birth_year, out.mother))
+        same = out.mother[o][1:] == out.mother[o][:-1]
+        first = {int(m): int(y) for m, y in zip(out.mother[o][::-1], out.birth_year[o][::-1])}
+        return np.diff(out.birth_year[o])[same], first
+
+    d0, first0 = run(fertility_next_year=0.0)
+    d1, _ = run(fertility_next_year=1.0)
+    da, _ = run(fertility_next_year=0.5)
+    db, firstb = run(fertility_next_year=0.0, fertility_interval_decay=0.4)
+    assert (d0 >= 2).all() and (db >= 2).all()
+    assert 0 < np.mean(da == 1) < np.mean(d1 == 1)
+    assert np.mean(db >= 6) < 0.6 * np.mean(d0 >= 6)
+    assert first0 == firstb          # same pair-years and uniforms: first births unchanged
+
+
 def test_soft_size_regulation_targets_the_expected_size():
     N = 2000
     sex = (np.arange(N) % 2).astype(np.int8)
     rng = np.random.default_rng(6)
     birth = np.rint(rng.normal(0, 5, N))
-    model = _baseline(size="target", fertility_level=0.9, birth_gap=1,
+    model = _baseline(size="target", fertility_level=0.9, fertility_next_year=0.0,
                       fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
     out = model.simulate(sex, birth, rng, target=1500)
     d = out.diagnostics
@@ -227,7 +360,7 @@ def test_exact_size_draws_births_with_a_fixed_total():
     for seed in (6, 7):
         rng = np.random.default_rng(seed)
         birth = np.rint(rng.normal(0, 5, N))
-        model = _baseline(size="exact", fertility_level=0.9, birth_gap=1,
+        model = _baseline(size="exact", fertility_level=0.9, fertility_next_year=0.0,
                           fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
         out = model.simulate(sex, birth, rng, target=1500)
         assert out.n_births == 1500
@@ -439,7 +572,7 @@ def test_size_solve_count_only_matches_collecting_draws(monkeypatch):
     N = 2000
     sex = (np.arange(N) % 2).astype(np.int8)
     birth = np.rint(np.random.default_rng(8).normal(0, 5, N))
-    model = _baseline(size="target", fertility_level=0.9, birth_gap=1,
+    model = _baseline(size="target", fertility_level=0.9, fertility_next_year=0.0,
                       fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
     a = model.simulate(sex, birth, np.random.default_rng(9), target=1500)
     orig = K._reproduce
