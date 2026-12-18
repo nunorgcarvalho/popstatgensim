@@ -1,0 +1,23 @@
+{
+ "sbd": "/n/scratch/users/n/nur479/dispersal_refit/f6/structure_by_depth_5678360.py",
+ "sim": "simulation:ukb_like@4",
+ "generations": 50,
+ "t_switch": 3,
+ "dispersal_history": [
+  {
+   "generations": 47,
+   "dispersal": {
+    "stay": 0.85,
+    "scale": 25.4,
+    "long": 0.0187,
+    "balance": true
+   },
+   "family_moves": {
+    "stay": 0.9,
+    "scale": 25.4,
+    "long": 0.014025000000000001,
+    "balance": true
+   }
+  }
+ ]
+}
