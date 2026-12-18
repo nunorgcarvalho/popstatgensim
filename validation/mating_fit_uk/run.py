@@ -179,11 +179,16 @@ def uk_sizes(C, scale: float) -> tuple[int, dict[str, int], dict]:
                          handoff_ratio=float(U["ne_over_n"]), tail=int(U["tail"]),
                          tail_shape=U["tail_shape"])
     R, G = int(U["runin"]), int(U["generations"])
+    if U.get("last_step") is not None:
+        # the tail's last step set directly (D-0230, D-0231: N_last / N_previous = k_ONS / 2, the
+        # 1955 generation's completed family size over 2); every earlier size as before
+        tab = dict(tab)
+        tab[R] = max(1, int(round(tab[R - 1] * float(U["last_step"]))))
     gens = list(range(R - G, R + 1))
     sizes = {str(g - gens[0]): max(2, int(round(tab[g] * scale))) for g in gens if g > R - G}
     n0 = max(2, int(round(tab[R - G] * scale)))
     info = {"reference_n_per_generation": ny, "runin_generations": gens,
-            "first_tail_generation": G - int(U["tail"]) + 1}
+            "first_tail_generation": G - int(U["tail"]) + 1, "last_step": U.get("last_step")}
     return n0, sizes, info
 
 
@@ -360,6 +365,28 @@ ONS_CHILDLESS = dict(zip(range(1920, 1974), (np.array([
     21, 18, 18, 16, 17, 17, 16, 16, 15, 15, 13, 14, 14, 13, 11, 12, 12, 12, 11, 12, 11, 11, 11, 12,
     11, 10, 9, 12, 11, 13, 14, 14, 14, 15, 16, 16, 17, 17, 18, 19, 19, 20, 20, 20, 20, 20, 20, 19,
     18, 18, 17, 18, 18, 19]) / 100).tolist()))
+#: Completed family size (average live-born children per woman, births after the 45th birthday up
+#: to 2018 included) by year of birth, England and Wales, 1920-1973: ONS, "Childbearing for women
+#: born in different years, England and Wales: 2018" (published 4 December 2019; the release of
+#: ONS_CHILDLESS, whose values are one minus its Table 2 at age 45), reference tables
+#: cohortfertility2018final.xlsx, Table 1, column "Final" (copy in /n/groups/price/nuno/mating_sources/
+#: ons_childbearing_cohortfertility2018final.xlsx). Sets the UK size tail's last step (D-0230, D-0231).
+ONS_COMPLETED_FAMILY_SIZE = dict(zip(range(1920, 1974), [
+    2.00, 2.05, 2.05, 2.10, 2.11, 2.12, 2.18, 2.20, 2.24, 2.26, 2.35, 2.34,
+    2.34, 2.39, 2.42, 2.42, 2.40, 2.39, 2.39, 2.36, 2.36, 2.34, 2.29, 2.24,
+    2.21, 2.19, 2.19, 2.08, 2.11, 2.08, 2.07, 2.04, 2.05, 2.05, 2.02, 2.02,
+    2.02, 2.01, 1.99, 1.98, 1.98, 1.96, 1.94, 1.93, 1.92, 1.91, 1.91, 1.91,
+    1.92, 1.91, 1.91, 1.90, 1.89, 1.89,
+]))
+#: The completed distribution, percent of women with 0 / 1 / 2 / 3 / 4+ live-born children: the
+#: same workbook, Table 3, block "45" (completion of childbearing), printed every fifth year of birth
+#: and for 1973 (rows may not add to 100: rounding).
+ONS_COMPLETED_DISTRIBUTION = {
+    1920: (21, 21, 27, 16, 15), 1925: (17, 22, 28, 17, 16), 1930: (13, 18, 30, 19, 20),
+    1935: (12, 15, 32, 21, 20), 1940: (11, 13, 36, 22, 18), 1945: (10, 14, 43, 21, 12),
+    1950: (14, 13, 44, 20, 10), 1955: (16, 13, 41, 19, 11), 1960: (19, 12, 38, 20, 11),
+    1965: (20, 13, 38, 19, 10), 1970: (17, 18, 37, 17, 10), 1973: (19, 18, 37, 16, 10),
+}
 #: Published birth intervals: Ni Bhrolchain (1987), Population Studies 41(1):103-125, Tables 3-5
 #: (ever-married women, England and Wales, period life tables from the 1971 Census maternity
 #: histories; intervals among women with the next birth within 10 years).
@@ -3126,6 +3153,17 @@ def _spacing_factor_stage(name):
 
 STAGES.update({n: _spacing_factor_stage(n) for n in ("spacing_factor", "spacing_factor_export",
                                                       "spacing_factor_report")})
+
+
+def _last_step_stage(name):
+    def run(C, a):
+        import last_step as LS
+
+        return getattr(LS, f"stage_{name}")(sys.modules[__name__], C, a)
+    return run
+
+
+STAGES.update({n: _last_step_stage(n) for n in ("last_step", "last_step_report")})
 
 
 def stage_capped(C, a):

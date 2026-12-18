@@ -392,6 +392,22 @@ spacing_factor:
     - {name: a0, fixed: {fertility_next_year: 0.0}, inputs: [fertility_interval_decay, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
   profile: uk_yearly_capped_provisional
 
+# The size tail's last step from completed family size (D-0230, D-0231; validation/mating_fit_uk/
+# last_step.py): a check at reduced scale, whole generations, no recruited cohort. Each model under
+# the current tail and with uk.last_step = k_ONS / 2 (k_ONS read on the 1955 generation, `generation`).
+# The second model is the spacing fit's provisional profile (--set 'last_step.models=[...]' with its path).
+last_step:
+  scale: 0.0272                  # about 20,000 in the latest generation
+  seeds: [1, 2, 3]
+  generation: 7                  # born about 1955
+  report_generations: [6, 7]     # born about 1926 and 1955
+  models:
+    - {name: delivered, fit: uk_yearly_capped_provisional}
+    - {name: spacing_fit, fit: null}
+  # (iii) the new step with generation 7's ever-mating override recalibrated by the delivered fit's
+  # rule (solved fertility level at the mean of the adults' generations 0-1, before the tail)
+  recalibrate: {ref_generations: 2, seed: 1, iterations: 4}
+
 # Check against the 1946 Family Census (stage famcensus, then famcensus_report; nothing fitted).
 # Population level only: whole generations of the UK run, never a recruited cohort. The stage
 # takes any fit record or arm: --fit <profile name | path to a profile .json | rounds> --arm A.
