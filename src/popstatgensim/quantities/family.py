@@ -218,8 +218,8 @@ def multi_mate_parents(ctx, args, *, sex="female", se="jackknife"):
 
 
 @quantity("birth_interval", needs=("pedigree", "birth_year"), index="moment")
-def birth_interval(ctx, args, *, sex="female", order=1, cap=None, quantile=None, whole_years=False,
-                   se="jackknife"):
+def birth_interval(ctx, args, *, sex="female", order=1, cap=None, quantile=None, below=None,
+                   whole_years=False, se="jackknife"):
     """Interval in years between the ``order``-th and the next birth of the cohort's members of
     ``sex`` with at least ``order + 1`` offspring (``order=1``: first to second birth), one value
     per such parent: components ``mean`` and ``sd`` (population SD).
@@ -230,7 +230,10 @@ def birth_interval(ctx, args, *, sex="female", order=1, cap=None, quantile=None,
     ``sqrt(q (1 - q) / n) / f`` (``f`` the density at the quantile;
     `population.outcomes.interval_quantile`). ``whole_years``: the birth years are whole years,
     so the quantile is that of the intervals with each birth uniform within its year (smooth,
-    where the median of whole-year intervals jumps between integers)."""
+    where the median of whole-year intervals jumps between integers). ``below``: adds the component
+    ``share_below``, the share of the intervals shorter than ``below`` years (with ``whole_years``,
+    of the smoothed intervals: `population.outcomes.interval_share_below`; a published share under
+    24 months is ``below=2``), with the binomial SE ``sqrt(p (1 - p) / n)``."""
     ids = _sex_ids(ctx, sex)
     year = _birth_years(ctx, "birth_interval")
     gap, par = O.birth_intervals(ctx.pedigree, ids, year, int(order))
@@ -245,6 +248,10 @@ def birth_interval(ctx, args, *, sex="female", order=1, cap=None, quantile=None,
         v, f = O.interval_quantile(gap, q, whole_years=bool(whole_years))
         s_ = float(np.sqrt(q * (1 - q) / gap.size) / f) if gap.size and f > 0 else None
         out["quantile"] = Estimate(v, s_, "analytic" if s_ is not None else "none", int(gap.size))
+    if below is not None:
+        p_ = O.interval_share_below(gap, float(below), whole_years=bool(whole_years))
+        s_ = float(np.sqrt(p_ * (1 - p_) / gap.size)) if gap.size else None
+        out["share_below"] = Estimate(p_, s_, "analytic" if s_ is not None else "none", int(gap.size))
     return out
 
 

@@ -433,6 +433,28 @@ def test_interval_quantile_whole_years():
     assert 0 < b - a < 0.05
 
 
+def test_interval_share_below_whole_years():
+    # whole-year intervals: a one-year interval is all under 2 years, a two-year one half, three none
+    assert O.interval_share_below([1.0, 2.0, 3.0, 3.0], 2.0, whole_years=True) == pytest.approx(0.375)
+    assert O.interval_share_below([2.0], 1.5, whole_years=True) == pytest.approx(0.125)
+    assert O.interval_share_below([1.0, 4.0], 2.0) == pytest.approx(0.5)
+    assert math.isnan(O.interval_share_below([], 2.0))
+    # against births uniform within their years
+    rng = np.random.default_rng(2)
+    t0 = rng.uniform(0, 30, 200_000)
+    t1 = t0 + rng.gamma(4.0, 0.7, t0.size)
+    k = np.floor(t1) - np.floor(t0)
+    assert O.interval_share_below(k, 2.0, whole_years=True) == pytest.approx(np.mean(t1 - t0 < 2), abs=0.01)
+    # the quantity's component, consistent with the quantile at the same point
+    ped = _with_years(_random_pedigree(5))
+    fem = np.flatnonzero((ped.generation == 1) & (ped.sex == 0))
+    m = Q.measure(ped, "birth_interval(; cap=10, quantile=0.5, below=4, whole_years=true)", fem)
+    got = dict(zip(m.index["labels"], m.value))
+    m2 = Q.measure(ped, f"birth_interval(; cap=10, below={got['quantile']}, whole_years=true)", fem)
+    assert dict(zip(m2.index["labels"], m2.value))["share_below"] == pytest.approx(0.5, abs=1e-6)
+    assert 0 <= got["share_below"] <= 1
+
+
 # -- offspring distribution among women who ever mated (the 1946 Family Census check) -----------
 
 def _census_pedigree():

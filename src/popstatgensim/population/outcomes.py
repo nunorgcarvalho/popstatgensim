@@ -26,7 +26,7 @@ from .mate_history import MatePairHistory
 from .pedigree import Pedigree
 
 __all__ = ["KIN_CLASSES", "KIN_PRIMITIVES", "offspring_counts", "parity_shares", "parent_ages",
-           "mate_pairs", "other_parent_counts", "birth_intervals", "interval_quantile", "sibling_gaps",
+           "mate_pairs", "other_parent_counts", "birth_intervals", "interval_quantile", "interval_share_below", "sibling_gaps",
            "kin_counts",
            "separation_after_birth", "remating_after_separation",
            "offspring_counts_until", "union_summary", "select_mated"]
@@ -183,6 +183,31 @@ def birth_intervals(ped: Pedigree, ids, birth_year, order: int = 1
 
 
 
+def _whole_year_cdf(k, w, t: float) -> float:
+    """CDF at ``t`` of whole-year intervals ``k`` (weights ``w``) with each birth uniform within
+    its year (`interval_quantile`)."""
+    u = t - k                                        # position relative to each integer interval
+    tri = np.where(u <= -1, 0.0, np.where(u <= 0, 0.5 * (1 + u) ** 2,
+                   np.where(u <= 1, 1 - 0.5 * (1 - u) ** 2, 1.0)))
+    zero = np.where(t <= 0, 0.0, np.where(t <= 1, 1 - (1 - t) ** 2, 1.0))
+    return float(np.sum(w * np.where(k == 0, zero, tri)))
+
+
+def interval_share_below(x, t: float, *, whole_years: bool = False) -> float:
+    """Share of intervals ``x`` shorter than ``t`` years. ``whole_years=True``: ``x`` are
+    differences of whole birth years, each birth uniform within its year, as in
+    `interval_quantile` (an interval of ``k >= 1`` whole years is triangular on ``[k - 1, k + 1]``),
+    so a published share of intervals under 24 months reads as all one-year intervals plus half of
+    the two-year ones."""
+    x = np.asarray(x, dtype=np.float64)
+    if x.size == 0:
+        return float("nan")
+    if not whole_years:
+        return float(np.mean(x < t))
+    k, cnt = np.unique(np.rint(x), return_counts=True)
+    return _whole_year_cdf(k, cnt / cnt.sum(), float(t))
+
+
 def interval_quantile(x, q: float, *, whole_years: bool = False) -> tuple[float, float]:
     """The ``q``-quantile of intervals ``x`` and its density there: ``(quantile, density)``.
 
@@ -206,11 +231,7 @@ def interval_quantile(x, q: float, *, whole_years: bool = False) -> tuple[float,
     w = cnt / cnt.sum()
 
     def cdf(t):
-        u = t - k                                    # position relative to each integer interval
-        tri = np.where(u <= -1, 0.0, np.where(u <= 0, 0.5 * (1 + u) ** 2,
-                       np.where(u <= 1, 1 - 0.5 * (1 - u) ** 2, 1.0)))
-        zero = np.where(t <= 0, 0.0, np.where(t <= 1, 1 - (1 - t) ** 2, 1.0))
-        return float(np.sum(w * np.where(k == 0, zero, tri)))
+        return _whole_year_cdf(k, w, t)
 
     def pdf(t):
         u = t - k
