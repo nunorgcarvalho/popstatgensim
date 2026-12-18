@@ -406,7 +406,7 @@ def ibd_segments_among(pop, idx, min_cm: float = 0.0, *,
     if n < 2:
         return _empty_haplotype_segments()
 
-    mosaic = store.mosaics(idx)
+    mosaic = store.ibd_mosaics(idx)
     k = _kern()
     cm_per_tick = 100.0 / float(mp.ticks_per_morgan)
     min_cm_f = float(min_cm)
@@ -518,7 +518,7 @@ def ibd_band_kinship(
             L_cm=L_cm,
         )
 
-    mosaic = store.mosaics(idx)
+    mosaic = store.ibd_mosaics(idx)
     total = int(mp.total_ticks)
     cm_per_tick = 100.0 / float(mp.ticks_per_morgan)
     k = _kern()

@@ -1304,6 +1304,20 @@ class MosaicStore(GenomeStore):
         rep = self._mosaics_for(uids)
         return self._as_mosaic(rep, _hap_rows(inv.reshape(-1).astype(np.int64)).reshape(-1))
 
+    def ibd_mosaics(self, individuals) -> Mosaic:
+        """`mosaics` for exact IBD: the same mosaic, unless the founders carry ancestral labels
+        (shortcut founders, `founders.shortcut`; ``founders.ibd_labels``). Then each founder
+        piece is replaced by the label mosaic of the founder haplotype over it, so two haplotypes
+        are IBD where their labels agree: pedigree IBD (same founder haplotype) and the
+        background IBD the founders carry. Without labels the result is `mosaics` itself."""
+        mos = self.mosaics(individuals)
+        labels = getattr(self.founders, "ibd_labels", None)
+        if labels is None:
+            return mos
+        from ..founders.shortcut import compose_mosaic
+
+        return compose_mosaic(mos, labels, self.map.total_ticks)
+
     # What composing a generation looks up about its meioses. Composition reads records only
     # through these two methods (a seam for records computed on lookup).
 
@@ -1912,7 +1926,7 @@ class MosaicStore(GenomeStore):
         from .ibd import ibd_segments
 
         ind = self._as_individuals(np.array([i, j]))
-        return ibd_segments(self.map, self.mosaics(ind), 0, 1)
+        return ibd_segments(self.map, self.ibd_mosaics(ind), 0, 1)
 
     def ibd_sharing(self, i, j=None):
         """IBD0/1/2 proportions, realized kinship and shared cM of pairs ``(i[k], j[k])`` of
@@ -1922,7 +1936,7 @@ class MosaicStore(GenomeStore):
         pairs = np.asarray(i) if j is None else np.column_stack(np.broadcast_arrays(i, j))
         pairs = self._as_individuals(pairs.reshape(-1)).reshape(-1, 2)
         uids, inv = np.unique(pairs, return_inverse=True)
-        return ibd_sharing(self.map, self.mosaics(uids), inv.reshape(-1, 2), labels=uids)
+        return ibd_sharing(self.map, self.ibd_mosaics(uids), inv.reshape(-1, 2), labels=uids)
 
     def ibd_kinship(self, individuals, *, dense: bool = False, dtype=np.float64,
                     chunk_overlaps: int = 4_000_000):
@@ -1934,7 +1948,7 @@ class MosaicStore(GenomeStore):
         ind = self._as_individuals(individuals)
         if np.unique(ind).shape[0] != ind.shape[0]:
             raise ValueError("individuals must be distinct")
-        return ibd_kinship(self.map, self.mosaics(ind), dense=dense, dtype=dtype,
+        return ibd_kinship(self.map, self.ibd_mosaics(ind), dense=dense, dtype=dtype,
                            chunk_overlaps=chunk_overlaps)
 
     def retain(self, generations) -> None:

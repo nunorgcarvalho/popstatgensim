@@ -239,11 +239,14 @@ def test_msprime_source_draw():
 
 def test_shortcut_slot():
     sc = ShortcutFounders(n_founders=10, weights=np.array([3., 1.]), names=("a", "b"),
-                          params={"switch_rate": 1.0})
+                          params={"edges": (0.0, 10.0, 50.0)})
     assert FounderSource.from_dict(sc.to_dict()) == sc
     assert sc.layout().region.tolist() == [0] * 8 + [1] * 2
-    with pytest.raises(NotImplementedError, match="not built yet"):
+    with pytest.raises(ValueError, match="RegionalHistory"):
         sc.draw(None, np.random.default_rng(0))
+    with pytest.raises(ValueError, match="unknown keys"):
+        ShortcutFounders(n_founders=10, weights=np.array([3., 1.]), names=("a", "b"),
+                         params={"switch_rate": 1.0})
 
 
 def test_panmictic_runin_is_refused_with_structured_founders():

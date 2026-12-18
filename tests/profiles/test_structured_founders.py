@@ -99,7 +99,7 @@ def test_an_explicit_region_map():
 def test_refusals():
     with pytest.raises(ValueError, match="D-0198"):
         _small(generations=4, panmictic_runin=2).spec(3000, seed=1, genome=SITES)
-    with pytest.raises(NotImplementedError, match="not built yet"):
+    with pytest.raises(ValueError, match="not 'coalescent'"):
         _small(structured_founders={"regions": 3, "source": "shortcut"}).spec(3000, seed=1, genome=SITES)
     for sf in ({"regions": 3, "extra": 1}, {"regions": 0}, {"regions": 3, "source": "x"},
                {"history": {}}, {"regions": 3, "history": {"weights": [1, 2, 3]}}):
@@ -112,7 +112,7 @@ def test_refusals():
         _small(structured_founders={"regions": 3}).spec(3000, seed=1, genome=SITES)
 
 
-def test_shortcut_source_is_accepted_with_any_founders_and_a_size_curve():
+def test_shortcut_source_builds_with_a_size_curve():
     sc = {"regions": 3, "source": "shortcut"}
     curve = {"history": "uk_fitted@2", "ne_over_n": 0.82}
     p = profiles.population("uk_1900_1970@3", generations=2, structured_founders=sc,
@@ -121,8 +121,13 @@ def test_shortcut_source_is_accepted_with_any_founders_and_a_size_curve():
     src, rm = p.family.founder_source(1000, 3000)
     assert src.kind == "shortcut" and src.K == rm.k == 3
     assert src.layout().region.size == 1000
-    with pytest.raises(NotImplementedError, match="not built yet"):
-        p.spec(3000, seed=1)
+    assert src.history is not None and src.history.curve == "uk_fitted@2"
+    assert src.runin == 2.0 and src.base == {"kind": "independent", "n": 1000}
+    spec = p.spec(3000, seed=1).to_dict()
+    f = spec["founders"]
+    assert f["kind"] == "shortcut" and f["runin"] == 2.0
+    assert f["history"]["names"] == list(rm.names)
+    assert len(spec["deme_map"]) == 3
     # a size curve still needs coalescent founders otherwise
     for sf in (None, {"regions": 3}):
         with pytest.raises(ValueError, match="size_curve needs founders"):
