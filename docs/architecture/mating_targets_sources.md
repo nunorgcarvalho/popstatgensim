@@ -8,9 +8,13 @@ sets built on them:
   smoothed or imputed. A printed dash or empty cell is `null`.
 - `src/popstatgensim/profiles/data/mating_targets/uk_family_census_1946.yaml` and
   `uk_birth_intervals_1941_1971.yaml`: target sets in the `psgs.mating_targets/1` schema. Both
-  load through `mating_fit.target_set`, and both have **no fit entries yet**, because no
-  published statistic matches an existing psgs quantity (see "Needs a quantity or option"). Each
-  file's header lists the candidate statistics and what they would need.
+  load through `mating_fit.target_set`. The Family Census set has no fit entries (it is read by
+  the `famcensus` check). The interval set has entries since the birth-spacing fit (2026-12-18,
+  D-0226/D-0227): the B12 and B23 medians (Table 3) and shares under 24 months (Table 5) are fit
+  targets, and the shares under 12 and 60 months (Table 5) are checks. All are capped at ten years
+  and read with the whole-year convention (`birth_interval(...; cap=10, whole_years=true)`, with
+  `quantile=0.5` or `below=<years>`). Table 4 prints only the interquartile range, so no quartile
+  is a target. The file's header gives the table, rows and arithmetic of each entry.
 - `tests/profiles/test_mating_targets_sources.py`: loads both sets and every transcription, and
   checks the printed distributions against their printed totals, means and per cent childless.
 
@@ -193,8 +197,8 @@ one would need the following:
 
 | Statistic | Needs |
 |---|---|
-| Median and quartile intervals (NB Tables 3, 4) | `birth_interval` components `median`, `q25`, `q75` |
-| Intervals closed within ten years (NB Tables 1, 3-5) | a `birth_interval` option `within` (years) |
+| Median and quartile intervals (NB Tables 3, 4) | done: `birth_interval` `quantile=`, `cap=`, `whole_years=` (B12, B23 medians are fit targets) |
+| Share of intervals under a length (NB Table 5) | done: `birth_interval` `below=` (component `share_below`) |
 | Marriage to first birth (NB Bm1, a0) | `birth_interval` order 0, measured from first mate-pair formation |
 | Intervals in months, binned distributions (NB Tables 3-5) | sub-year time resolution, or a stated rounding rule (birth years are integers) |
 | Parity progression ratios (NB Table 1) | a parity-progression quantity, optionally within a window |
