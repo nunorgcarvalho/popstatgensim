@@ -86,11 +86,27 @@ class PolygenicScore:
             raise ValueError("some requested sites are not in the score")
         return PolygenicScore(self.site[pos], self.weights[pos], self.method, dict(self.info), self.result)
 
+    def _view_positions(self, view: Any) -> np.ndarray:
+        """Positions in ``view`` (a ``GenotypeView``: ``dosages`` takes view positions) of the
+        score's global sites; every site must be in the view."""
+        vs = np.asarray(view.sites, dtype=np.int64)
+        pos = np.searchsorted(vs, self.site)
+        found = (pos < vs.size) & (vs[np.minimum(pos, max(vs.size - 1, 0))] == self.site) \
+            if vs.size else np.zeros(self.m, dtype=bool)
+        if not found.all():
+            raise ValueError(f"{int((~found).sum())} of the score's sites are not in the genotype "
+                             "view; subset the score to the view's sites first")
+        return pos
+
     def _dosages(self, genotypes: Any) -> np.ndarray:
+        view = None
         if hasattr(genotypes, "dosages"):
-            D = genotypes.dosages(self.site)
+            view = genotypes
         elif hasattr(genotypes, "genotypes") and hasattr(genotypes.genotypes, "dosages"):
-            D = genotypes.genotypes.dosages(self.site)
+            view = genotypes.genotypes
+        if view is not None:
+            # the score's sites are global; a view's dosages take view positions
+            D = view.dosages(self._view_positions(view) if hasattr(view, "sites") else self.site)
         else:
             D = np.asarray(genotypes)
         if D.ndim != 2 or D.shape[1] != self.m:
