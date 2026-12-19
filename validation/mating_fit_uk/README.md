@@ -506,7 +506,9 @@ to show any trade-off between them. Fits run in parallel with `--set 'spacing_fa
 | first fit (`main`) | 0.234 | 0.100 | 0.919 / 0.424 / 0.341 | 35.8 / 2.5 (held) | 2.17 (9 targets) |
 | `age` | 0.233 (SE 0.094) | 0.140 (SE 0.032) | 1.126 / 0.494 / 0.375 | 39.4 / 1.92 | 2.71 (13 targets) |
 
-Every fitted target of `age` is within its tolerance out of seed: mother's age 27.63 / 5.29,
+The numbers in this section are pre-merge (before integration 7eee7bb); for the merged rerun,
+see the next subsection. Every fitted target of `age` is within its tolerance out of seed:
+mother's age 27.63 / 5.29,
 medians 28.7 / 35.5 months (published 30.2 / 33.6), interquartile ranges 25.9 / 35.0 (25.8 /
 35.2), shares under 24 months 0.362 / 0.271 (0.331 / 0.291), family-size shares within 0.01.
 With the interquartile ranges, $a$ and $b$ separate: their correlation is $+0.06$ (it was
@@ -526,3 +528,95 @@ half of every one-calendar-year interval under 12 months.
 Side effects against the baseline ($a = b = 0$): full-sibling gap mean 6.55 to 5.78 years,
 aunt/uncle gap SD 9.5 to 8.9, mother's age at first birth 24.4 to 25.1 and at last birth 31.0 to
 30.3, births at 35+ 0.118 to 0.125, family-size variance 2.26 to 2.39.
+
+### Rerun after merging integration 7eee7bb (2026-12-19)
+
+The merge of integration 7eee7bb into `mating-spacing` changed the yearly model's output, through
+two fixes:
+- A pair's first year at risk of separation now takes the first entry of the separation schedule (audit #21).
+- The relatedness term of the parents' kin is $1 - (1 + F)/4$ (audit #13).
+
+Rounds output did not change: same digest of the pedigree and birth years at the same seed.
+
+`age` and `drop` were refitted on the merged code. Each restarted from its pre-merge values
+(`--set spacing_factor.start_dir=<earlier output>`). Output is in
+`/n/scratch/users/n/nur479/mating_fit_uk/v6_merged/`.
+- `spacing_factor_report.md` and `records/spacing_factor_{age,drop}.json` (with their
+  `local_analysis`) are the merged run.
+- `main` was not refitted. The `main` column of the report is its pre-merge values read on the
+  merged code.
+- `a0`, `age_no_*` and both rise-and-fall fits are pre-merge only. They are comparisons, not
+  results.
+- The pre-merge records and reports are kept in `records/pre_merge_7eee7bb/`.
+
+Every change is well inside the standard errors:
+
+| fit | $a$ | $b$ | parity | midpoint / scale | cost |
+|---|---|---|---|---|---|
+| `age`, pre-merge | 0.233 | 0.140 | 1.126 / 0.494 / 0.375 | 39.37 / 1.92 | 2.71 |
+| `age`, merged | 0.218 (SE 0.081) | 0.139 (SE 0.056) | 1.156 / 0.498 / 0.382 | 39.39 / 1.84 | 2.28 |
+| `drop`, pre-merge | 0.243 | 0.116 | $c$ 0.318, $s$ 3.26 | 37.87 / 1.80 | 4.93 |
+| `drop`, merged | 0.240 (SE 0.099) | 0.111 (SE 0.042) | $c$ 0.326, $s$ 3.58 | 37.58 / 1.81 | 3.98 |
+
+What the merged run shows:
+- Out of seed, every fitted target of `age` is within $0.8$ tolerance.
+- Every fitted target of `drop` is within one tolerance, except the mother's mean age at a birth
+  (27.31, $z = -1.09$).
+- The profiled $(a, b)$ surface still has one valley, now at $(0.2, 0.15)$ with cost 1.7.
+  $a = 0$ costs at least 7.2.
+- The local correlation of $a$ and $b$ at `age` is $-0.58$ (it was $+0.06$ pre-merge). This
+  Jacobian is taken on two seeds, so the correlation is not precise.
+
+## Family size by a curve over the number of earlier offspring (2026-12-18/19, PROVISIONAL)
+
+The free parity factors $h_1$-$h_3$ can be replaced by a two-parameter curve over the number $k$
+of earlier offspring. Each curve is a `shape` of `fertility_by_parity` (`profiles.mating_fit.shapes`;
+the free table stays, and a profile's parametrization states which one it uses). The coefficient
+names are proposals.
+- **`parity_drop`** (`floor` $c$, `sharpness` $s$): $h_k = c + (1-c)/(1+e^{s(k-1.5)})$, divided by
+  $h_0$, so the table starts at 1. The solved fertility level absorbs the constant.
+- **`parity_rise_fall`** (`rise` $\alpha$, `fall` $\beta$): $h_k = (k+1)^{\alpha} e^{-\beta k}$.
+
+Each curve is fitted in `spacing_factor`, with $a$, $b$ and the age schedule, to the 13 targets
+of `age`.
+
+**At constant size** (`spacing_factor_report.md`, merged run), the drop curve reproduces the
+targets and the rise-and-fall curve does not:
+- **Drop** (fit `drop`): cost 3.98 (free factors 2.28). Its table is
+  $1 / 0.89 / 0.43 / 0.33$; it cannot put $h_1$ above $h_0$. Family-size variance is 2.52; the
+  full-sibling count per child is 2.23 (a check; target 2.23).
+- **Rise-and-fall** (fit `rise_fall`, pre-merge): cost 14.4, with $\alpha = 2.10$ and
+  $\beta = 1.38$.
+  - The share with two offspring is 0.236 (target 0.291, $z = -2.8$). The share with three is
+    0.215 (target 0.167, $z = +2.4$).
+  - One curve of this form cannot match $h_1$ and $h_2$ and still keep $h_3$ near 0.4:
+    matching them forces $h_3 \approx 0.15$.
+  - A second start (`rise_fall_b`: rise 3.3, fall 2.15) was stopped at cost 25.5.
+- Figure: `/n/groups/price/nuno/mating_fit_uk_figures/parity_curves_1955.png`
+  (`plot_parity_curves.py`).
+
+**The generation born about 1955** (`curve_1955.py`; stage `curve_1955`, then `curve_1955_report`;
+`curve_1955_report.md`; `records/curve_1955.json`):
+- The setup is the UK run with the merged drop profile (arm A), the new last step 1.013, at scale
+  0.0272.
+- Adults' generation 7 gets its own `floor` and `sharpness` and an ever-mating shift (the logit of
+  `propensity_first.peak`).
+- They are fitted to ONS childlessness and the shares with 1 / 2 / 3 / 4+ offspring (tolerance
+  0.01). The fit's rule is a penalty (tolerance 1%) that keeps the generation's solved fertility
+  level at the mean of adults' generations 0-1.
+- Starts: the baseline curve, and two near-step starts (`extra_starts`).
+- Generation 6 (born about 1926) is identical between all fits at every seed.
+
+| generation 7 | rule only | own curve, best start | ONS |
+|---|---|---|---|
+| floor / sharpness / shift | 0.327 / 3.58 / 0.31 | 0.295 / step (348) / 1.05 | |
+| mean | 2.03 | 2.04 | 2.05 |
+| childless | 0.202 | 0.174 | 0.149 |
+| 1 / 2 / 3 / 4+ | 0.198 / 0.271 / 0.167 / 0.162 | 0.178 / 0.348 / 0.159 / 0.141 | 0.131 / 0.415 / 0.198 / 0.109 |
+| cost | 0.001 (rule only) | 100.5 | |
+
+The drop curve cannot reproduce the 1955 distribution:
+- Its best fit is the step limit: $h_k = (1, 1, c, c, \dots)$, with sharpness at no bound.
+- Even there, the share with two offspring stays 0.07 short of 0.415.
+- One offspring and 4+ stay about 0.04 too high, and the rule is off by 3%.
+- The pre-merge run gave the same picture (best cost 80, share with two 0.358).
