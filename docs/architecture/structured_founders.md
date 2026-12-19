@@ -23,8 +23,8 @@ founders**, on top of the `@7` run-in unchanged. This module is built for that.
 - **Founder source**: an object that says which region each founder comes from and draws their
   genomes (`FounderSource`); msprime founders and shortcut founders are two kinds.
 - **Shortcut founders**: founders built cheaply as mosaics or copies of shared ancestral labels,
-  with switch rates calibrated to analytic IBD targets ([M52-peeling], task-20261218-061649;
-  design in progress). Only the slot exists here.
+  calibrated to analytic IBD targets: generator D, nested label panels
+  (`docs/architecture/shortcut_founders.md`).
 - **f_rs(t)**: the density of the coalescence time of two lineages sampled at the hand-off in
   regions r and s, t generations above it. The analytic target for shortcut founders.
 - **IICR**: inverse instantaneous coalescence rate, `1 / (2 x rate)`, of two random lineages.
@@ -45,7 +45,8 @@ founders**, on top of the `@7` run-in unchanged. This module is built for that.
 | `n_founders` | sources | founders in all, split by `founder_counts` | none |
 | `runin` | `MsprimeFounders` | `R`, generations from the hand-off to today | none |
 | `coalescent` | `MsprimeFounders` | further `founders.Coalescent` fields (chromosomes, map, DTWF window, library) | `{}` |
-| `params` | `ShortcutFounders` | calibrated parameters of the shortcut (to be defined) | `{}` |
+| `history`, `runin`, `base` | `ShortcutFounders` | the history the labels are calibrated to, the run-in, the sites' frequency model | none, 0, `Independent` |
+| `params` | `ShortcutFounders` | further `founders.shortcut.Shortcut` fields (`edges`) | `{}` |
 
 ## The model
 
@@ -76,8 +77,7 @@ builds it.
 **p0.** For msprime founders, p0 is the realized frequency pooled over every founder of every
 region (D-0204); founder counts follow region populations, so the pool is population-weighted.
 Regional frequencies (`FounderDraw.regional_freq`) are diagnostics only. For copying-type
-shortcut founders, p0 is the base model's frequency (D-0101) unless their design settles otherwise
-with the user.
+shortcut founders, p0 is the model frequency of the labels' alleles (D-0213, D-0101's rule).
 
 **No panmictic run-in.** `check_panmictic_runin(founders, P)` raises when `P > 0` and the founders
 are structured (a source or history with K > 1, or a `Coalescent` sampling several demes): one
@@ -112,8 +112,8 @@ The founders' `deme` is their region, in region order, so `deme_map` rows line u
 
 A shortcut implementation subclasses `FounderSource` (or fills `ShortcutFounders`): it gives
 `region_weights()`, `region_names()`, `n_total` and `draw(map, rng)` returning a `FounderDraw` in
-region order; `layout`, `counts`, `deme_map` and the refusal come for free. Today
-`ShortcutFounders.layout()` works (the pedigree-only fast path) and `draw` raises.
+region order; `layout`, `counts`, `deme_map` and the refusal come for free.
+`ShortcutFounders` is generator D (`docs/architecture/shortcut_founders.md`).
 
 ## Changes to `founders.Coalescent`
 

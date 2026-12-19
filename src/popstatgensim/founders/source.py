@@ -10,11 +10,11 @@ from, and how to draw their genomes. It returns a `FounderDraw`:
 - ``p0``: the reference allele frequency used to center and scale. For msprime founders it is the
   realized frequency pooled over all founders of every region (D-0204, D-0144); founder counts
   follow region populations, so the pool is population-weighted. Regional frequencies are
-  diagnostics only (`FounderDraw.regional_freq`). For copying-type shortcut founders it is the
-  base model's frequency (D-0101), to be fixed by their design;
+  diagnostics only (`FounderDraw.regional_freq`). For shortcut founders it is the model
+  frequency of the top-level labels' alleles (D-0213, D-0101's rule);
 - ``extras``: anything else a source records per founder or per site, open-ended and never
-  type-checked (for shortcut founders, the copied ancestral labels tracked for IBD: for example a
-  lazy mosaic object, not necessarily an int array).
+  type-checked (for shortcut founders, ``ibd_label``: the lazy label mosaics,
+  `founders.shortcut.NestedLabels`).
 
 Placement on the map is shared: `FounderSource.deme_map` turns a region map (`population.regions.RegionMap`) and
 cell sizes into the (K, n_cells) ``deme_map`` a `Population` uses, and `FounderDraw.place` draws
@@ -25,8 +25,9 @@ Sources:
 
 - `MsprimeFounders`: a `founders.regional.RegionalHistory` simulated by `founders.Coalescent`.
   `spec` is that `Coalescent`, ready for a population spec's ``founders`` slot.
-- `ShortcutFounders`: the slot for [M52-peeling]'s calibrated mosaic/copying founders (design in
-  progress, task-20261218-061649). Its layout works today; `draw` raises until it is built.
+- `ShortcutFounders`: [M52-peeling]'s generator D (nested label panels, `founders.shortcut`),
+  calibrated to the pair coalescence densities of a `RegionalHistory`; `spec` is the
+  `founders.shortcut.Shortcut` founder spec.
 """
 
 from __future__ import annotations
@@ -39,7 +40,7 @@ from numpy.typing import NDArray
 
 from ..core.spec import Spec, field
 from ..genome.map import GenomeMap
-from .base import Founders
+from .base import Founders, FounderSpec
 from .regional import (RegionalHistory, RegionMap, deme_names, founder_counts, place_founders,
                        region_deme_map)
 
@@ -207,27 +208,39 @@ class MsprimeFounders(FounderSource, kind="msprime"):
 
 
 class ShortcutFounders(FounderSource, kind="shortcut"):
-    """The slot for shortcut founders ([M52-peeling], task-20261218-061649): founders built cheaply
-    as mosaics or copies of shared ancestral labels, with the copied label tracked as the IBD
-    label and switch rates calibrated to analytic IBD targets (for example the pair coalescence
-    densities ``f_rs(t)`` of a `RegionalHistory`).
+    """Shortcut founders, generator D ([M52-peeling]'s design; D-0212): founders whose
+    haplotypes are mosaics of ancestral labels from nested panels, calibrated level by level to
+    the pair coalescence densities ``f_rs(t)`` of a `RegionalHistory` (`founders.shortcut`).
 
-    Contract for the implementation:
+    - ``draw(map, rng)`` fills a given linked `GenomeMap` and returns a `FounderDraw` with the
+      founders in region order (`layout`), ``founders.deme`` = region;
+    - ``p0`` is the model frequency of the top-level labels' alleles (D-0213, D-0101's rule):
+      the root frequency of ``base``; the realized pooled frequency is a diagnostic;
+    - ``extras["ibd_label"]`` holds the lazy label mosaics (`founders.shortcut.NestedLabels`),
+      which the exact-IBD functions compose with the cohort's founder pieces
+      (`genome.store.GenomeStore.ibd_mosaics`); ``extras["levels"]`` the calibrated levels.
 
-    - ``draw(map, rng)`` fills a given `GenomeMap` (like `founders.Copying`) and returns a
-      `FounderDraw` with founders in region order (`layout`), ``founders.deme`` = region;
-    - ``p0`` per D-0101 (the base model's root frequency for copying founders), unless the
-      design settles otherwise with the user;
-    - the ancestral labels go in ``extras["ibd_label"]`` in whatever form the design needs (per
-      founder haplotype and site, segments, or a lazy mosaic object; ``extras`` is not
-      type-checked), and the calibrated parameters in ``params`` and the provenance.
-
-    Today `layout` (regions only, for the pedigree-only fast path) works; `draw` raises.
+    Parameters
+    ----------
+    n_founders : int
+    weights, names : region populations and names (as the region map's)
+    history : RegionalHistory, optional
+        The regional history the labels are calibrated to; its weights and names must be
+        ``weights`` and ``names``. Needed by `draw` and `spec` (not by `layout`).
+    runin : float
+        Generations from the hand-off to today.
+    base : FounderSpec, optional
+        Frequency model of the sites' model frequencies (`founders.shortcut.Shortcut`).
+    params : dict
+        Further `founders.shortcut.Shortcut` fields (``edges``).
     """
 
     n_founders: int
     weights: NDArray[np.float64]
     names: tuple[str, ...]
+    history: RegionalHistory | None = None
+    runin: float = 0.0
+    base: Any = None
     params: dict[str, Any] = field(default_factory=dict)
 
     def validate(self):
@@ -235,6 +248,16 @@ class ShortcutFounders(FounderSource, kind="shortcut"):
             raise ValueError("n_founders must be >= 1")
         if np.asarray(self.weights).shape != (len(self.names),):
             raise ValueError("weights must have one entry per region name")
+        if self.runin < 0:
+            raise ValueError("runin must be >= 0")
+        if self.history is not None:
+            if tuple(self.history.names) != tuple(self.names) or not np.allclose(
+                    np.asarray(self.history.weights, float) / np.sum(self.history.weights),
+                    np.asarray(self.weights, float) / np.sum(self.weights)):
+                raise ValueError("the history's regions and weights must be the source's")
+        bad = set(self.params) - {"edges"}
+        if bad:
+            raise ValueError(f"params: unknown keys {sorted(bad)} (edges)")
 
     def region_weights(self) -> np.ndarray:
         return np.asarray(self.weights, dtype=np.float64)
@@ -246,7 +269,28 @@ class ShortcutFounders(FounderSource, kind="shortcut"):
     def n_total(self) -> int:
         return int(self.n_founders)
 
+    @property
+    def spec(self):
+        """The `founders.shortcut.Shortcut` founder spec (a population's ``founders`` slot)."""
+        from .shortcut import Shortcut
+
+        if self.history is None:
+            raise ValueError("shortcut founders need a RegionalHistory to calibrate to")
+        base = self.base
+        if isinstance(base, dict):
+            base = FounderSpec.from_dict(base)
+        return Shortcut(history=self.history, n_founders=int(self.n_founders),
+                        runin=float(self.runin), base=base, **dict(self.params))
+
     def draw(self, genome, rng: np.random.Generator, **kw) -> FounderDraw:
-        raise NotImplementedError("shortcut founders are not built yet (design in progress, "
-                                  "task-20261218-061649); use layout() for the pedigree only, or "
-                                  "MsprimeFounders for genomes")
+        """Draw the founders on ``genome`` (a linked `GenomeMap`)."""
+        sp = self.spec
+        mp, f = sp.make(genome, rng)
+        lay = self.layout()
+        if not np.array_equal(f.deme, lay.region):
+            raise RuntimeError("shortcut founders are not in region order")
+        lab = f.haplotypes.ibd_labels
+        return FounderDraw(region=f.deme, region_names=f.deme_names, founders=f, map=mp,
+                           p0=f.freq,
+                           provenance={"kind": self.kind, **dict(f.haplotypes.provenance or {})},
+                           extras={"ibd_label": lab, "levels": sp.calibration()[1]})
