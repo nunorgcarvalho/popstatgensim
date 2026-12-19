@@ -401,3 +401,10 @@ def test_the_average_is_the_mean():
     knots = [(np.array([1, 10]), np.array([0.0, 1.0]))]
     with pytest.raises(ValueError):
         GenomeMap.from_genetic_maps(knots, knots, knots, n_sites=3)
+
+
+def test_with_sex_ratios_refuses_an_unlinked_map():
+    """Audit batch 5, #32: it returned a linked map of length 0 (unlinked was dropped)."""
+    m = GenomeMap.unlinked_sites(10)
+    with pytest.raises(ValueError, match="unlinked"):
+        m.with_sex_ratios(np.ones(10))

@@ -139,7 +139,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         simulated by msprime, `founders.MsprimeFounders`; ``"shortcut"``: generator D, shortcut
         founders, `founders.ShortcutFounders` (nested label panels calibrated to the regional history,
         `founders.shortcut`), with ``founders`` ``independent`` or ``realistic`` (the sites'
-        model frequencies, D-0213) and with or without a ``size_curve``); ``history`` (`founders.RegionalHistory` keywords:
+        model frequencies, D-0213) and with or without a ``size_curve``; with more than one
+        region it needs an explicit ``history`` ``migration`` and ``t_merge``); ``history`` (`founders.RegionalHistory` keywords:
         ``curve``, ``migration``, ``layout``, ``t_merge``; a stepping-stone layout uses the
         region map's adjacency; the curve defaults to the coalescent's or size curve's history,
         which must then be a curve). Each founder comes from a region, in proportion to the
@@ -332,6 +333,21 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
             raise ValueError(f"structured_founders.history: unknown keys {sorted(badh)} (curve, "
                              "migration, layout, t_merge)")
         sf["history"] = hist
+        if sf["source"] == "shortcut":
+            # the shortcut's labels are calibrated to the regional history, so its migration
+            # and merge time are model choices: never fall back to RegionalHistory's defaults
+            if isinstance(reg, Mapping):
+                from ...population.regions import RegionMap
+
+                k = RegionMap.from_dict(reg).k
+            else:
+                k = int(reg) + (2 if sf["isolates"] else 0)
+            missing = [key for key in ("migration", "t_merge") if key not in hist]
+            if k > 1 and missing:
+                raise ValueError("structured_founders with source 'shortcut' needs an explicit "
+                                 f"regional history: set history {' and '.join(missing)} (the "
+                                 "backward migration rate m and the merge time T in generations); "
+                                 "RegionalHistory's defaults are placeholders, not calibrated")
         if self.density is None and self.grid is None:
             raise ValueError("structured_founders needs a map (density or grid)")
         if sf["source"] == "msprime" and self.founders != "coalescent":

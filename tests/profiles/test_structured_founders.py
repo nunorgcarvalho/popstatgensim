@@ -19,6 +19,7 @@ from popstatgensim.profiles.families.ukb_like import UK1900To1970  # noqa: E402
 
 SITES = {"kind": "sites", "select": "array"}
 STILL = {"stay": 1.0, "scale": 25.4, "long": 0.0}
+SHORTCUT_HISTORY = {"migration": 1e-3, "t_merge": 100.0}
 
 
 @pytest.fixture(autouse=True)
@@ -100,7 +101,8 @@ def test_refusals():
     with pytest.raises(ValueError, match="D-0198"):
         _small(generations=4, panmictic_runin=2).spec(3000, seed=1, genome=SITES)
     with pytest.raises(ValueError, match="not 'coalescent'"):
-        _small(structured_founders={"regions": 3, "source": "shortcut"}).spec(3000, seed=1, genome=SITES)
+        _small(structured_founders={"regions": 3, "source": "shortcut",
+                                    "history": SHORTCUT_HISTORY}).spec(3000, seed=1, genome=SITES)
     for sf in ({"regions": 3, "extra": 1}, {"regions": 0}, {"regions": 3, "source": "x"},
                {"history": {}}, {"regions": 3, "history": {"weights": [1, 2, 3]}}):
         with pytest.raises(ValueError):
@@ -113,7 +115,7 @@ def test_refusals():
 
 
 def test_shortcut_source_builds_with_a_size_curve():
-    sc = {"regions": 3, "source": "shortcut"}
+    sc = {"regions": 3, "source": "shortcut", "history": SHORTCUT_HISTORY}
     curve = {"history": "uk_fitted@2", "ne_over_n": 0.82}
     p = profiles.population("uk_1900_1970@3", generations=2, structured_founders=sc,
                             size_curve=curve)
@@ -133,6 +135,30 @@ def test_shortcut_source_builds_with_a_size_curve():
         with pytest.raises(ValueError, match="size_curve needs founders"):
             profiles.population("uk_1900_1970@3", generations=2, structured_founders=sf,
                                 size_curve=curve)
+
+
+def test_shortcut_source_refuses_an_unset_regional_history():
+    """Shortcut founders never fall back to RegionalHistory's placeholder m and T."""
+    curve = {"history": "uk_fitted@2", "ne_over_n": 0.82}
+    for hist, missing in (({}, "migration and t_merge"), ({"migration": 1e-3}, "t_merge"),
+                          ({"t_merge": 100.0}, "migration")):
+        with pytest.raises(ValueError, match=f"explicit regional history: set history {missing}"):
+            profiles.population("uk_1900_1970@3", generations=2, size_curve=curve,
+                                structured_founders={"regions": 3, "source": "shortcut",
+                                                     "history": hist})
+    # isolates make two more regions, so one region plus isolates still needs them
+    with pytest.raises(ValueError, match="explicit regional history"):
+        profiles.population("uk_1900_1970@3", generations=2, size_curve=curve,
+                            structured_founders={"regions": 1, "isolates": True,
+                                                 "source": "shortcut"})
+    # one region has no migration or merge to set
+    profiles.population("uk_1900_1970@3", generations=2, size_curve=curve,
+                        structured_founders={"regions": 1, "source": "shortcut"})
+    p = profiles.population("uk_1900_1970@3", generations=2, size_curve=curve,
+                            structured_founders={"regions": 3, "source": "shortcut",
+                                                 "history": {"migration": 2e-3, "t_merge": 50.0}})
+    src, _ = p.family.founder_source(1000, 3000)
+    assert src.history.migration == 2e-3 and src.history.t_merge == 50.0
 
 
 def test_founder_draw_extras_are_open_ended():

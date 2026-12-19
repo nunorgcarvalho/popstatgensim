@@ -112,13 +112,16 @@ def test_pedigree_depth_bounds_the_ancestry_traced():
     pop = psg.Population(genome=psg.GenomeMap.uniform(200), founders=psg.founders.Independent(n=60),
                          traits=None, seed=2).run(6)
     c = pop.cohort()
-    assert pedigree_base(c, 3) == 2 and pedigree_base(c, 6) is None and pedigree_base(c, 5) == 0
+    # audit batch 5, #27: depth d traces d generations (generation 6 cohort: depth 1 stops at
+    # the parents in generation 5, so they are the base)
+    assert pedigree_base(c, 1) == 5 and pedigree_base(c, 3) == 3 and pedigree_base(c, 5) == 1
+    assert pedigree_base(c, 6) is None and pedigree_base(c, 7) is None
     with pytest.raises(ValueError, match="depth"):
         pedigree_base(c, 0)
     pop.add_trait("y", psg.Additive(var=0.5, n_causal=50), psg.Noise(var=0.5))
     _, _, (shallow,), _, _, _, _ = cohort_inputs(c, "y", "pedigree")
     _, _, (deep,), _, _, _, _ = cohort_inputs(c, "y", "pedigree", depth=6)
-    np.testing.assert_allclose(shallow.K, 2 * c.pedigree_kinship(base_generation=2).toarray())
+    np.testing.assert_allclose(shallow.K, 2 * c.pedigree_kinship(base_generation=3).toarray())
     np.testing.assert_allclose(deep.K, 2 * c.pedigree_kinship().toarray())
     assert np.count_nonzero(shallow.K) < np.count_nonzero(deep.K)    # deeper ties set to zero
     fs = c.pairs("full_siblings")
@@ -127,3 +130,22 @@ def test_pedigree_depth_bounds_the_ancestry_traced():
     assert r.diagnostics["pedigree_depth"] == 2 and "pedigree_depth" not in he(c, "y").diagnostics
     with pytest.raises(TypeError, match="depth"):
         he(c.phenotype("y"), c.grm(), depth=2)
+
+
+def test_rdr_truth_leaves_out_parental_terms_reached_through_causal():
+    """Audit batch 5, #28: a trait whose parental effects come in through a Causal component
+    (another trait's ParentalGenetic) has no p and op truth (it reported 0 for both)."""
+    from popstatgensim.estimators._cohort import cohort_truth
+
+    arch = psg.Architecture()
+    arch.trait("u", psg.Additive(var=0.3, n_causal=50), psg.ParentalGenetic(var=0.3, n_causal=50),
+               psg.Noise(var=0.4))
+    arch.trait("z", psg.Additive(var=0.3, n_causal=50), psg.Causal(source="u", coef=1.0),
+               psg.Noise(var=0.4))
+    pop = psg.Population(genome=psg.GenomeMap.uniform(300), founders=psg.founders.Independent(n=200),
+                         traits=arch, seed=3).run(2)
+    c = pop.cohort(generations=[-1])
+    t = cohort_truth(c, "z", ("rdr",), ["o", "p", "op"])
+    assert "var[o]" in t and "var[p]" not in t and "var[op]" not in t
+    u = cohort_truth(c, "u", ("rdr",), ["o", "p", "op"])
+    assert u["var[p]"] > 0

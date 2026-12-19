@@ -274,9 +274,16 @@ def spans_generations(spec) -> bool:
     """Whether the members of a relation (a name or a `PathSignature`) are in different
     generations: the pairs of such a relation are dated by their younger member (design 3.5), so
     its default membership is ``anchored``. A signature spans generations when its two probands
-    sit at different places of the chain digraph (one a sink, the other a source or on a mating)."""
+    sit at different places of the chain digraph (one a sink, the other a source or on a mating),
+    or when, both sinks, the path has an odd number of lineal meioses: going up ``a`` and down
+    ``b`` generations, the probands are ``a - b`` apart, which has the parity of ``a + b``
+    (avuncular, first cousins once removed; audit batch 5, #33). A signature does not record
+    ``a`` and ``b`` apart, so one with an even total and probands at different depths (great-
+    avuncular) reads as not spanning: give its name or the membership explicitly."""
     if isinstance(spec, PathSignature):
-        return spec.proband_A_case != spec.proband_B_case
+        if spec.proband_A_case != spec.proband_B_case:
+            return True
+        return spec.proband_A_case == "sink" and spec.sum_N_lin % 2 == 1
     return get_relation(spec).name in _LAG and _LAG[get_relation(spec).name] > 0     # not all_pairs
 
 

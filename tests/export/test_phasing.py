@@ -91,9 +91,26 @@ def test_switch_per_mb_depends_on_distance(cohort, tmp_path):
             idx = np.flatnonzero(het[i, s])
             d = np.diff(pos[s][idx])
             ch = sw[i, s][idx][1:] != sw[i, s][idx][:-1]
-            exp_pairs += (-np.expm1(-rate * d)).sum()
+            exp_pairs += (-0.5 * np.expm1(-2.0 * rate * d)).sum()
             short += ch.sum()
     assert abs(short - exp_pairs) < 6 * np.sqrt(exp_pairs)
+
+
+def test_switch_per_mb_saturates_at_one_half(cohort, tmp_path):
+    """Audit batch 5, #8: far apart, the phase of two heterozygous sites is random (an odd
+    number of switches has probability 1/2), not almost surely switched."""
+    ctx = _ctx(cohort, tmp_path, switch_per_mb=1e5)
+    obs = _observed(ctx)
+    sw, het = _swap_state(ctx, obs)
+    toggles = pairs = 0
+    for c in ctx.chromosomes():
+        s = ctx.variants.slice_of(c)
+        for i in range(ctx.n):
+            idx = np.flatnonzero(het[i, s])
+            toggles += int((sw[i, s][idx][1:] != sw[i, s][idx][:-1]).sum())
+            pairs += max(idx.size - 1, 0)
+    assert pairs > 100
+    assert abs(toggles / pairs - 0.5) < 6 * np.sqrt(0.25 / pairs)
 
 
 def test_flip_rate(cohort, tmp_path):

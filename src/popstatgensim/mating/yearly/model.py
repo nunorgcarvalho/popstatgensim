@@ -152,7 +152,9 @@ class YearlyMating(Spec, kind="yearly"):
     male_age_shift : float
         Males follow the propensity tables of a female this many years younger.
     separation : tuple of float
-        Yearly probability that a mate pair separates, by the age of the pair (``f_delta``).
+        Yearly probability that a mate pair separates, by the age of the pair (``f_delta``):
+        ``separation[0]`` in the pair's first year at risk (the year after it formed), the last
+        entry from then on.
     fertility_level : float
         ``nu``; the starting value of the solve under ``size="target"`` and ``"exact"``, the
         value used under ``size="free"``.
@@ -385,7 +387,9 @@ class YearlyMating(Spec, kind="yearly"):
                 p = cur[fa]
                 ma = P.raw("male")[p]
                 out_w = ~fertile[fa] | ~fertile[ma]
-                dur = np.minimum(y - P.raw("formed")[p], sep_t.size - 1)
+                # a pair is at risk from the year after it formed (separation runs before
+                # matching): its first year at risk takes separation[0] (audit batch 5, #21)
+                dur = np.minimum(y - P.raw("formed")[p] - 1, sep_t.size - 1)
                 sep = (rng.random(fa.size) < sep_t[dur]) & ~out_w
                 out = sep | out_w
                 P.raw("ended")[p[out]] = y

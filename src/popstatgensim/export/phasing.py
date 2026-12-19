@@ -12,9 +12,10 @@ no phase):
 
 * **switch**: at every heterozygous site after the sample's first one on the chromosome the
   haplotype assignment toggles, from there on, with probability ``p``. With
-  ``switch_per_het`` that is a constant; with ``switch_per_mb`` it is ``1 - exp(-rate * d)``
-  with ``d`` the distance in Mb to the previous heterozygous site of the sample (a switch
-  process of that rate along the chromosome, observed only at heterozygous sites).
+  ``switch_per_het`` that is a constant; with ``switch_per_mb`` it is
+  ``(1 - exp(-2 rate d)) / 2``, with ``d`` the distance in Mb to the previous heterozygous site
+  of the sample: the probability of an odd number of switches of a Poisson switch process of
+  that rate along the chromosome, observed only at heterozygous sites.
 * **flip**: independently at every heterozygous site, with probability ``flip_rate``, that one
   site is reported with its two alleles exchanged.
 
@@ -44,8 +45,9 @@ class PhaseErrors(Spec):
         Probability of a switch between a heterozygous site and the previous one of the
         sample, constant in distance.
     switch_per_mb : float
-        Switch rate per megabase: the probability is ``1 - exp(-rate * d)`` over the ``d`` Mb
-        to the previous heterozygous site. Not combined with ``switch_per_het``.
+        Switch rate per megabase of a Poisson switch process: the phase toggles between two
+        heterozygous sites ``d`` Mb apart with the probability of an odd number of switches,
+        ``(1 - exp(-2 rate d)) / 2``. Not combined with ``switch_per_het``.
     flip_rate : float
         Probability that a heterozygous site is reported with its alleles exchanged (this site
         only).
@@ -132,7 +134,8 @@ def _apply(ctx, cfg, h, a, b, chrom_start, carry_par, carry_pos, stats):
     prev = np.concatenate([carry_pos[:, None], last[:, :-1]], axis=1)
     has_prev = np.isfinite(prev)
     if cfg.switch_per_mb:
-        p = -np.expm1(-cfg.switch_per_mb * np.where(has_prev, posmb[None, :] - prev, 0.0))
+        # an odd number of switches of the Poisson process (audit batch 5, #8)
+        p = -0.5 * np.expm1(-2.0 * cfg.switch_per_mb * np.where(has_prev, posmb[None, :] - prev, 0.0))
     else:
         p = np.full(het.shape, cfg.switch_per_het)
     sw = het & has_prev & (_uniform(ctx, "phase_switch", a, b) < p) if (

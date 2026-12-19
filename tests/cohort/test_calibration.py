@@ -191,3 +191,43 @@ def test_ukb_parents_presets_are_the_derivation():
                                Offspring.preset("ukb_parents").f, rtol=1e-12)
     m = _family(2).mating()
     assert m.partners.q == P.UKB_PARENTS_Q
+
+
+def test_evaluate_averages_a_statistic_over_the_seeds_where_it_is_defined(monkeypatch):
+    """Audit batch 5, #24: a statistic NaN in some seeds is averaged over the others (it was
+    divided by the cohort sizes of every seed, biased toward 0)."""
+    from popstatgensim.cohort import calibration as C
+
+    vals = {1: float("nan"), 2: 0.5}
+
+    class _SC:
+        def __init__(self, seed):
+            self.seed, self.result, self.cohort = seed, None, seed
+
+    monkeypatch.setattr(C, "sample_cohort", lambda pop, d, seed: _SC(seed))
+    monkeypatch.setattr(C, "require_per_person", lambda res, what: None)
+    monkeypatch.setattr(C, "family_structure", lambda c, **kw: c)
+    monkeypatch.setattr(C, "cohort_stats", lambda seed: {"n": 100, "x": vals[seed], "y": 1.0 * seed})
+    out = C._evaluate(None, V2, {}, (1, 2), "pedigree", None)
+    assert out["x"] == pytest.approx(0.5)
+    assert out["y"] == pytest.approx(1.5)
+    assert out["n"] == 100
+
+
+def test_jacobian_steps_backward_at_the_upper_bound(monkeypatch):
+    """Audit batch 5, #25: the finite-difference step stays inside the bounds (a forward step
+    from the upper bound made an invalid design)."""
+    from popstatgensim.cohort import calibration as C
+
+    seen = []
+
+    def fake(pop, design, x, seeds, classify, base_generation, extra_stats=None):
+        design.replace(**x)                          # validates the knobs, as the real one does
+        seen.append(dict(x))
+        return {"deg2+3": 1.0 + x["fraction"], "n": 100}
+
+    monkeypatch.setattr(C, "_evaluate", fake)
+    d = V2.replace(fraction=1.0)
+    C.calibrate_design(None, d, {"fraction": "deg2+3"}, targets={"deg2+3": 1.5}, seeds=(1,),
+                       iters=1, log=None)
+    assert all(0.0 < s["fraction"] <= 1.0 for s in seen)

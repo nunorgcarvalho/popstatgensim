@@ -491,14 +491,15 @@ def _pair_site_theta(ctx, a, b, sites, options):
     ``j`` are IBD at the site (since the founders, or since ``base_generation``), else 0. The
     letters ``u`` and ``v`` are enumerated over ``m`` and ``p`` by the request (labels
     ``origin_u`` and ``origin_v``); its site average is ``Theta_mm`` ... ``Theta_pp``."""
-    from .transmission import allele_origin
+    from .transmission import allele_origin, mz_alias
 
     u, v = _origin_letters(options, "Theta_uv")
     pop = _pop(ctx, "Theta_uv")
     pop.require_genotypes(np.concatenate([a, b]), "kinship from genomes")
     uid, inv = np.unique(np.concatenate([a, b]), return_inverse=True)
     inv = inv.reshape(-1)
-    o = allele_origin(pop.genome, uid, sites, int(options.get("base_generation") or 0))
+    base = int(options.get("base_generation") or 0)
+    o = allele_origin(pop.genome, uid, sites, base, mz_alias(ctx, base))
     return (o[inv[:a.size], u] == o[inv[a.size:], v]).astype(np.float64)
 
 

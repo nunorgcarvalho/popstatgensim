@@ -123,7 +123,8 @@ def test_structure_persists_and_stratifies_a_gwas():
         r = ind.generation_slice(g)
         idx, d = np.arange(r.start, r.stop), ind.deme[r]
         p = [pop.genome.allele_freq(idx[d == j]) for j in range(k)]
-        return np.mean([psg.theory.fst(p[a], p[b], "hudson", n1=n, n2=n)
+        # every member of each deme: population frequencies, so no finite-sample term
+        return np.mean([psg.theory.fst(p[a], p[b], "hudson")
                         for a in range(k) for b in range(a + 1, k)])
 
     f = [fst(g) for g in range(4)]

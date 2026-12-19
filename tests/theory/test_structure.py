@@ -21,7 +21,8 @@ def test_hudson_is_the_default_and_needs_no_sample_sizes():
 
 def test_hudson_direct_values():
     p1, p2 = np.array([0.6]), np.array([0.4])
-    num = 0.04 - 0.24 / 99 - 0.24 / 199
+    # diploid sample sizes: 2n haplotypes, so the finite-sample terms divide by 2n - 1
+    num = 0.04 - 0.24 / 199 - 0.24 / 399
     assert fst(p1, p2, "hudson", 100, 200) == pytest.approx(num / 0.52)
 
 
@@ -64,7 +65,7 @@ def test_errors():
     with pytest.raises(ValueError, match="n1"):
         fst(a, a, "hudson", n2=10)
     with pytest.raises(ValueError):
-        fst(a, a, "hudson", 1, 10)
+        fst(a, a, "hudson", 0, 10)
     with pytest.raises(ValueError):
         fst(a, a[:1])
     with pytest.raises(ValueError):
@@ -75,3 +76,16 @@ def test_errors():
         fst(np.array([np.nan]), np.array([0.5]))
     with pytest.raises(ValueError, match="informative"):
         fst(np.zeros(3), np.zeros(3))
+
+
+def test_hudson_finite_sample_term_is_unbiased_for_diploid_samples():
+    """Audit batch 5, #10: with F_ST = 0, samples of n diploid individuals (2n haplotypes) give
+    an expected Hudson numerator of 0 with the 2n - 1 denominator (n - 1 left a bias of about
+    -1/(2n))."""
+    rng = np.random.default_rng(1)
+    n, m = 50, 200_000
+    p = rng.uniform(0.05, 0.95, m)
+    p1 = rng.binomial(2 * n, p) / (2 * n)
+    p2 = rng.binomial(2 * n, p) / (2 * n)
+    assert abs(fst(p1, p2, "hudson", n, n)) < 1e-3
+    assert fst(np.array([0.5]), np.array([0.5]), "hudson", 1, 1) == pytest.approx(-0.5 / 0.5)

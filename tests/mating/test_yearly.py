@@ -578,3 +578,52 @@ def test_yearly_output_does_not_depend_on_the_string_hash_seed():
                            text=True, check=True)
         out.append([x for x in r.stdout.splitlines() if x.startswith("H ")][-1])
     assert out[0] == out[1]
+
+
+def test_ancestor_table_with_one_known_parent():
+    """Audit batch 5, #13: an ancestor with one known parent has Mendelian-sampling variance
+    3/4 - F/4, so half sibs through her have relatedness 1/4 (it gave 0.1875)."""
+    from popstatgensim.population.pedigree import Pedigree
+
+    # 0: founder (F); 1: daughter of 0 with an unknown father; 4, 5: founder men;
+    # 2, 3: children of 1 with 4 and with 5 (maternal half sibs)
+    mo = [-1, 0, 1, 1, -1, -1]
+    fa = [-1, -1, 4, 5, -1, -1]
+    gen = [0, 1, 2, 2, 1, 1]
+    sex = [0, 0, 0, 1, 1, 1]
+    ped = Pedigree(mo, fa, gen, sex)
+    ind = np.array([2, 3])
+    tab = ancestor_table(ped, ind, depth=2)
+    got = tab.relatedness(np.array([0]), np.array([1]))
+    np.testing.assert_allclose(got, [0.25])
+    np.testing.assert_allclose(got, 2 * ped.kinship(np.array([2]), np.array([3])))
+
+
+def test_ancestor_table_follows_identical_twins():
+    """Audit batch 5, #14: children of two identical twins are genetic half sibs (pi = 1/4)."""
+    from popstatgensim.population.pedigree import Pedigree
+
+    ped = Pedigree([-1, -1, 0, 0, -1, 4, 7, -1], [-1, -1, 1, 1, -1, 2, 3, -1],
+                   [0, 0, 1, 1, 1, 2, 2, 1],
+                   [0, 1, 1, 1, 0, 0, 1, 0], co_twin=[-1, -1, 3, 2, -1, -1, -1, -1],
+                   twin_mz=[-1, -1, 1, 1, -1, -1, -1, -1])
+    tab = ancestor_table(ped, np.array([5, 6]), depth=2)
+    got = tab.relatedness(np.array([0]), np.array([1]))
+    np.testing.assert_allclose(got, [0.25])
+    np.testing.assert_allclose(got, 2 * ped.kinship(np.array([5]), np.array([6])))
+
+
+def test_first_year_at_risk_uses_the_first_separation_entry():
+    """Audit batch 5, #21: separation runs before matching, so a pair is first at risk in the
+    year after it formed; that year takes separation[0] (it took separation[1], and entry 0 was
+    never used)."""
+    N = 3000
+    sex = (np.arange(N) % 2).astype(np.int8)
+    rng = np.random.default_rng(9)
+    birth = np.rint(rng.normal(0, 3, N))
+    model = _baseline(separation=(1.0, 0.0), fertility_level=0.1)
+    out = model.simulate(sex, birth, rng)
+    sep = out.pair_separated
+    assert sep.any()
+    # every separated pair separates in its first year at risk, and only then
+    np.testing.assert_array_equal((out.pair_ended - out.pair_formed)[sep], 1)

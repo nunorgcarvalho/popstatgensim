@@ -356,7 +356,9 @@ def _finish(res, method_name, labels, diag, y, truth, theta_perp) -> EstimateRes
         tp = np.asarray(theta_perp, dtype=np.float64).reshape(-1)
         if tp.shape != y.shape:
             raise ValueError(f"theta_perp must have one entry per individual ({len(y)})")
-        tp = tp[~np.isnan(y)]                       # the individuals the fit used
+        rows = getattr(res, "individuals", None)
+        # the rows the fit used: a phenotype, every covariate and every PC (audit #29)
+        tp = tp[np.asarray(rows, dtype=np.int64)] if rows is not None else tp[~np.isnan(y)]
     neff = rdr_neff(tp, len(labels), res)
     if neff is not None:
         out.diagnostics["neff"] = neff

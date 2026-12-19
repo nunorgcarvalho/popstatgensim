@@ -233,9 +233,10 @@ class CalibrationResult:
 def _evaluate(pop, design, x: Mapping[str, float], seeds: Sequence[int],
               classify: str, base_generation, extra_stats=None) -> dict:
     """`cohort_stats` (and ``extra_stats``) pooled over ``seeds`` (counts summed, then rated;
-    extra statistics weighted by cohort size)."""
+    extra statistics weighted by cohort size, over the seeds where they are not NaN)."""
     d = design.replace(**x)
     tot: dict = {}
+    wsum: dict = {}
     for sd in seeds:
         sc = sample_cohort(pop, d, seed=sd)
         require_per_person(sc.result, "calibrate_design")
@@ -253,9 +254,11 @@ def _evaluate(pop, design, x: Mapping[str, float], seeds: Sequence[int],
                 tot["_off2"] = tot.get("_off2", 0) + _fam_offspring(fam, 2)
             elif not np.isnan(v):
                 tot[k] = tot.get(k, 0.0) + v * w
+                wsum[k] = wsum.get(k, 0.0) + w
     n = tot.pop("n")
     off1, off2 = tot.pop("_off1", 0), tot.pop("_off2", 0)
-    out = {k: v / n for k, v in tot.items()}
+    # each statistic over the seeds where it is defined (audit batch 5, #24)
+    out = {k: v / wsum[k] for k, v in tot.items()}
     out["n"] = n / len(seeds)
     out["two_parent_ratio"] = off2 / off1 if off1 else float("nan")
     return out
@@ -358,6 +361,8 @@ def calibrate_design(pop, design, knobs: Mapping[str, str], *,
             J = np.zeros((len(names), len(names)))
             for j in range(len(names)):
                 h = max(abs(x[j]) * rel_step, 1e-3 if names[j] != "fraction" else 1e-4)
+                if x[j] + h > hi[j]:
+                    h = -h          # a backward step at the upper bound (audit batch 5, #25)
                 xh = x.copy()
                 xh[j] += h
                 J[:, j] = (vec(stats_at(xh)) / tvec - m / tvec) / h

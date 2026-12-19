@@ -460,8 +460,10 @@ class Pedigree:
     :meth:`kinship_matrix`, :meth:`inbreeding`, :meth:`kinship_within`,
     :meth:`kinship_matrix_within`) treats the second twin of a pair (the larger index) as the
     first: their kinship is ``(1 + F)/2``, as with oneself, and a twin's child has kinship 1/4
-    with the co-twin, as with its parent. :attr:`mz_alias` maps each individual to the one whose
-    genome it carries.
+    with the co-twin, as with its parent. The coalescence paths of alleles
+    (:meth:`coalescence_paths`, :meth:`coalescence_tally`, :meth:`coalescence_tally_pairs`) are
+    genetic too: a second twin's alleles are its co-twin's. :attr:`mz_alias` maps each
+    individual to the one whose genome it carries.
 
     A couple mated more than once (two union rows) is one mate edge, keeping its earliest
     round. Memory is O(n + u).
@@ -1597,9 +1599,10 @@ class Pedigree:
                 return self.generation, self._kmother, self._kfather
             return self.generation, self.mother, self.father
         if self._allele_graph is None:
+            # alleles are genetic: a second identical twin's alleles come through its co-twin
             par = np.empty(2 * self.n, dtype=np.int64)
-            par[0::2] = self.mother
-            par[1::2] = self.father
+            par[0::2] = self._kmother
+            par[1::2] = self._kfather
             self._allele_graph = (np.repeat(self.generation, 2),
                                   np.where(par >= 0, 2 * par, -1),
                                   np.where(par >= 0, 2 * par + 1, -1))
@@ -2133,9 +2136,9 @@ class Pedigree:
     def _transmission_chains(self, i: int, side: str, base: int, cap: int) -> dict:
         """Every possible transmission chain ending at allele ``(i, side)``, grouped by source
         allele; each chain is a tuple of alleles from the source down to ``(i, side)``."""
-        gen, mo, fa = self.generation, self.mother, self.father
+        gen, mo, fa = self.generation, self._kmother, self._kfather
         out: dict = {}
-        stack = [((int(i), side),)]
+        stack = [((int(self._genetic(i)), side),)]
         count = 0
         while stack:
             up = stack.pop()                       # alleles from the sink up to the source
@@ -2191,7 +2194,7 @@ class Pedigree:
         for x, y in pairs:
             if x not in _SIDES or y not in _SIDES:
                 raise ValueError(f"sides are 'm' or 'p', got {x!r}, {y!r}")
-        a, b = int(a), int(b)
+        a, b = int(self._genetic(a)), int(self._genetic(b))
         base = self._base(base_generation)
         chains: dict = {}
 
@@ -2247,8 +2250,8 @@ class Pedigree:
         for ``z = 1/2`` (weights) and ``-1 - 2 S_p`` for ``z = 1`` (path counts)."""
         gen = self.generation
         par_of = np.empty(2 * self.n, dtype=np.int64)
-        par_of[0::2] = self.mother
-        par_of[1::2] = self.father
+        par_of[0::2] = self._kmother          # genetic parents, as the F and S memos use
+        par_of[1::2] = self._kfather
         memo = self._path_count_memo(base) if count else self._inbreeding_memo(base)
 
         def resid(al):
@@ -2316,6 +2319,7 @@ class Pedigree:
         the two members' allele ancestries, not of the number of paths.
         """
         a, b = self._pair_args(a, b)
+        a, b = self._genetic(a), self._genetic(b)
         base = self._base(base_generation)
         out = np.zeros((a.size, 4, 2), dtype=np.float64)
         if not a.size:
@@ -2337,7 +2341,7 @@ class Pedigree:
         """Per side pair ``(u, v)``, the number of possible coalescence paths and the sum of
         ``2^-|C|`` over them (``\\widehat\\Theta^{(uv)}_{ab}``), computed without listing the
         paths (see :meth:`coalescence_tally_pairs`)."""
-        a, b = int(a), int(b)
+        a, b = int(self._genetic(a)), int(self._genetic(b))
         base = self._base(base_generation)
         self._ensure_inbreeding(np.array([a, b]), base)
         self._ensure_path_counts(np.array([a, b]), base)
