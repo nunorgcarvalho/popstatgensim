@@ -21,6 +21,10 @@ the rule (the reference: what the new step and the rule give without a curve of 
 generation's own). Both are read at ``verify_seeds``; the generation before (born about 1926) is
 read too and must not move. Whole generations, no recruited cohort, population level only.
 
+For comparison, an ``extra_starts`` entry with ``free_table: true`` gives the generation its own
+free table instead (h1-h3, h3 times ``free_decay`` per further offspring), fitted with the shift
+to the same targets and rule.
+
 Stage ``curve_1955`` (``run.py curve_1955 --config config_capped.yaml --set
 curve_1955.fit=<profile .json>``) writes ``curve_1955.json`` (every fitted value, the residuals,
 the Jacobian, a linearized seed spread and the readings per seed); ``curve_1955_report`` writes
@@ -38,6 +42,12 @@ import numpy as np
 from popstatgensim.profiles import mating_fit as MF
 
 FIELD = "fertility_by_parity"
+FREE = [f"{FIELD}.h1", f"{FIELD}.h2", f"{FIELD}.h3"]
+
+
+def _free(curve) -> bool:
+    """Whether ``curve`` gives the free table's factors (h1-h3) instead of the curve's two."""
+    return bool(curve) and all(n in curve for n in FREE)
 
 
 def _curve(C):
@@ -74,8 +84,16 @@ def model(R, C, curve: dict | None, shift: float):
     K = C["curve_1955"]
     F, _, _ = _curve(C)
     A = F["arms"]["A"]
-    par = MF.Parametrization(F["parametrization"])
+    spec = dict(F["parametrization"])
     vals = dict(A["values"])
+    if _free(curve):
+        # the generation's own free table: h1-h3, then h3 times decay per further offspring
+        # (``free_decay``, held: the constant-size free fit's), in place of the curve
+        spec[FIELD] = {"shape": "parity", "h1": 1.0, "h2": 0.5, "h3": 0.4,
+                       "decay": float(K.get("free_decay", 0.8)), "length": int(vals.get(f"{FIELD}.length", 12))}
+        vals = {k: v for k, v in vals.items() if not k.startswith(FIELD + ".")}
+        vals.update({f"{FIELD}.decay": spec[FIELD]["decay"], f"{FIELD}.length": spec[FIELD]["length"]})
+    par = MF.Parametrization(spec)
     p = float(vals["propensity_first.peak"])
     v = 1.0 / (1.0 + np.exp(-(np.log(p / (1 - p)) + float(shift))))
     ch = {**vals, "propensity_first.peak": v, **(curve or {})}
@@ -138,13 +156,16 @@ def _run(R, C, curve, shift, seed):
 
 def fit(R, C, label: str, res: dict, *, curve_free: bool, start: dict | None = None) -> dict:
     """Least squares on the fit seed: the two curve parameters and the shift (``curve_free``), or
-    the shift alone to the rule."""
+    the shift alone to the rule. A start with ``free_table`` fits the free table's h1-h3 and the
+    shift instead of the curve (its ``curve`` gives h1-h3)."""
     from scipy.optimize import least_squares
 
     K = C["curve_1955"]
     F, shp, names = _curve(C)
-    trs = _transforms(C, names)
     base = {n: float(F["arms"]["A"]["values"][n]) for n in names}
+    if (start or {}).get("free_table"):
+        shp, names, base = "parity", list(FREE), {}
+    trs = _transforms(C, names)
     hist = []
 
     def unpack(x):
@@ -165,6 +186,8 @@ def fit(R, C, label: str, res: dict, *, curve_free: bool, start: dict | None = N
 
     st = dict(start or {})
     c0 = {**base, **(st.get("curve") or {})}
+    if st.get("free_table") and not _free(c0):
+        raise ValueError(f"curve_1955 {label}: a free-table start gives h1, h2 and h3")
     x0 = ([_to_x(c0[n], t) for n, t in zip(names, trs)] if curve_free else []) \
         + [float(st.get("shift", K["start_shift"]))]
     ls = least_squares(fun, np.array(x0), method="trf", diff_step=float(K["diff_step"]),
@@ -236,7 +259,10 @@ def stage_curve_1955_report(R, C, a):
          "(childlessness: `ONS_CHILDLESS` weighted by birth year; shares: `ONS_COMPLETED_DISTRIBUTION`, nearest "
          "printed year).", ""]
     for label, f in res["fits"].items():
-        L += [f"## Fit `{label}` ({'ever-mating shift alone, curve at the baseline' if label == 'rule_only' else 'curve and ever-mating shift'})", "",
+        what = ("ever-mating shift alone, curve at the baseline" if label == "rule_only" else
+                f"own free table (h3 decay {K.get('free_decay', 0.8)} per further offspring, held) and ever-mating shift"
+                if f["shape"] == "parity" else "curve and ever-mating shift")
+        L += [f"## Fit `{label}` ({what})", "",
               f"Cost {f['cost']:.3f} (status {f['status']}, {f['nfev']} runs).", "",
               "| number | value | SE (fitted scale) | seed SD (fitted scale) | baseline |", "|---|---|---|---|---|"]
         ss = f.get("seed_spread_x", {}).get("sd_one_seed", [None] * len(f["names"]))

@@ -495,6 +495,9 @@ curve_1955:
   start_shift: 0.2
   diff_step: 0.1
   max_nfev: 40
+  # a free-table start (extra_starts entry with free_table: true) fits h1-h3; h3 times free_decay
+  # per further offspring, held at the constant-size free fit's value
+  free_decay: 0.8
 
 # Check against the 1946 Family Census (stage famcensus, then famcensus_report; nothing fitted).
 # Population level only: whole generations of the UK run, never a recruited cohort. The stage
