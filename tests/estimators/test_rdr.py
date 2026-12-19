@@ -381,3 +381,27 @@ def test_rdr_records_take_pc_fit(trios):
         by_id = {r.id: r for r in rows}
         for row in direct.table():
             assert by_id[f"r:{row.name}"].value == pytest.approx(row.estimate, rel=1e-8)
+
+
+def test_neff_theta_perp_follows_the_rows_the_fit_used(trios, monkeypatch):
+    """Audit batch 5, #29: a row dropped for a missing covariate is dropped from theta_perp too
+    (it was subset by the phenotype only, misaligning or mis-sizing the N_eff input)."""
+    from popstatgensim.estimators import _neff
+
+    _, kept, mats = trios
+    y = kept.phenotype("z")
+    X = np.random.default_rng(0).normal(size=(len(y), 1))
+    X[:5, 0] = np.nan
+    tp = np.linspace(0.5, 1.0, len(y))
+    seen = {}
+    real = _neff.rdr_neff
+
+    def spy(theta_perp, n_components, fit=None):
+        seen["tp"] = None if theta_perp is None else np.array(theta_perp)
+        return real(theta_perp, n_components, fit)
+
+    monkeypatch.setattr(_neff, "rdr_neff", spy)
+    res = rdr(y, mats, method="he", covariates=X, theta_perp=tp, n_threads=1)
+    used = np.asarray(res.raw.individuals)
+    assert used.size == len(y) - 5
+    np.testing.assert_array_equal(seen["tp"], tp[used])
