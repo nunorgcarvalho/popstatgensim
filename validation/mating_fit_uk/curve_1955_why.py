@@ -11,7 +11,8 @@ bound), one UK run per seed, as in `curve_1955._run`, and for the women of adult
 - the rest: in a continuing union, first birth before 35, and still no second birth (the
   parity factor, the spacing factor and the fecundity spread).
 
-Also the shares 0 / 1 / 2 / 3 / 4+ at each point. Aggregates only.
+Also the shares 0 / 1 / 2 / 3 / 4+ at each point, and childlessness split into women never in a
+union and women in a union without a birth. Aggregates only.
 
     python curve_1955_why.py --config config_capped.yaml --set out=<dir with curve_1955.json> \\
         --set curve_1955.fit=<profile .json> --fit <label> [--seeds 1 2 3]
@@ -72,6 +73,11 @@ def routes(pop, generation: int) -> dict:
     k = kids[w]
     out = {"women": int(w.size),
            "shares": [float(np.mean(k == j)) for j in range(4)] + [float(np.mean(k >= 4))]}
+    # childlessness: never in a union, or in a union without a birth
+    in_union = np.isfinite(last_formed[w])
+    out["never_in_union"] = float(np.mean(~in_union))
+    out["childless_if_in_union"] = float(np.mean(k[in_union] == 0)) if np.any(in_union) else None
+    out["childless_from_union_without_birth"] = float(np.mean(in_union & (k == 0)))
     mothers = w[k >= 1]
     fi = first_idx[mothers]
     fy = bym[fi]

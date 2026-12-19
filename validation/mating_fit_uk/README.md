@@ -620,3 +620,53 @@ The drop curve cannot reproduce the 1955 distribution:
 - Even there, the share with two offspring stays 0.07 short of 0.415.
 - One offspring and 4+ stay about 0.04 too high, and the rule is off by 3%.
 - The pre-merge run gave the same picture (best cost 80, share with two 0.358).
+
+**The same generation with its own free table** (2026-12-19). For comparison, generation 7 gets
+its own $h_1$, $h_2$, $h_3$, with $h_3$ times 0.8 for each further offspring (`free_decay`, held at
+the constant-size free fit's value), and the ever-mating shift. These are fitted to the same targets
+and rule (`extra_starts` with `free_table: true`). Two starts:
+- `free_step`, from the drop curve's step solution;
+- `free_high_h1`, from $h = (1.6, 0.3, 0.35)$ with shift 0.45.
+
+Costs are on the fit seed, with the mean over the read seeds in brackets. Shares are means over
+seeds 1-3.
+
+| generation 7 | drop curve, step | own free table (`free_step`) | ONS |
+|---|---|---|---|
+| fitted | $c$ 0.295, shift 1.05 | $h$ 1.64 / 0.286 / 0.224 (SE on log scale 0.07 / 0.08 / 0.09), shift 1.03 (SE 0.17) | |
+| cost | 100.5 (107.5) | 16.0 (32.4) | |
+| mean | 2.04 | 2.03 | 2.05 |
+| childless | 0.174 | 0.177 | 0.149 |
+| 1 / 2 / 3 / 4+ | 0.178 / 0.348 / 0.159 / 0.141 | 0.111 / 0.398 / 0.191 / 0.123 | 0.131 / 0.415 / 0.198 / 0.109 |
+
+`free_high_h1` stopped at a worse point: cost 65.5, shift 0.36, childless 0.200. Generation 6 is
+identical between all fits at every seed. The rule's seed noise is large: at seed 3 every fit is
+about 6% off, so the read-seed costs carry several units from the rule alone.
+
+The free table gets close, but it does not reach the two-offspring share (0.398 against 0.415).
+It overshoots the one-offspring share (0.111 against 0.131). The parity table can reach either
+share alone; the probes in `curve_1955_why.py` (records `curve_1955_why_*.json`) show it:
+- $h_1$ at its bound 4 gives one offspring 0.049 and two 0.453;
+- $h_2$ at its bound 0.05 gives two offspring 0.633.
+
+The probes hold the shift and let the rule go. What the fit cannot do is match the ONS
+childlessness together with the rule.
+- Childlessness has two parts: women never in a union (0.105 at the free fit) and women in a union
+  without a birth (0.080 of those in a union).
+- The second part is set by the first-birth chance. Under the rule, that chance is the generation's
+  fertility level (pinned to the earlier generations') times the age schedule and the fecundity
+  spread, and $h_0 = 1$.
+- This part stays between 0.078 and 0.087 in every fit that keeps the rule. It falls (0.039) only
+  in a probe where the level is free to rise.
+- So the ever-mating shift is the only lever on childlessness, and it trades against the rule and
+  the mean.
+
+Separation and the age schedule play a smaller part. Of the mothers who stop at one offspring at
+the free fit:
+- 62% are in a continuing union with a first birth before 35;
+- 21% saw that union end;
+- 17% had the first birth at 35 or later.
+
+Only 3.6% of mothers see the union of their first birth end before a second birth. These come from
+one start that reached cost 16, and the objective is noisy. A better joint optimum is not ruled
+out.

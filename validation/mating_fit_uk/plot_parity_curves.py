@@ -37,7 +37,10 @@ series = [("free factors (age)", v6["age"]["summary"]), ("drop curve", v6["drop"
           ("rise-and-fall curve (pre-merge)", v5["rise_fall"]["summary"])]
 
 c55 = json.load(open(f"{V6}/curve_drop/curve_1955.json"))
-best = min((k for k in c55["fits"] if k != "rule_only"), key=lambda k: c55["fits"][k]["cost"])
+fits = c55["fits"]
+best = min((k for k in fits if k != "rule_only" and fits[k]["shape"] != "parity"), key=lambda k: fits[k]["cost"])
+free = [k for k in fits if fits[k]["shape"] == "parity"]
+best_free = min(free, key=lambda k: fits[k]["cost"]) if free else None
 
 
 def gen7(fit):
@@ -55,10 +58,13 @@ for i, (name, s) in enumerate(series):
 ax[0].set_title("Constant size: family-size shares (verify seeds 101-103)", fontsize=10)
 r_m, r_s, ons = gen7("rule_only")
 b_m, b_s, _ = gen7(best)
-w2 = 0.27
-ax[1].bar(x - w2, ons, w2 * 0.9, color=GRAY, label="ONS, women born 1955")
-ax[1].bar(x, r_m, w2 * 0.9, yerr=r_s, color=C[0], label="baseline drop curve, ever-mating rule only")
-ax[1].bar(x + w2, b_m, w2 * 0.9, yerr=b_s, color=C[1], label="own drop curve, best fit (a step: sharpness at its limit)")
+w2 = 0.2
+ax[1].bar(x - 1.5 * w2, ons, w2 * 0.9, color=GRAY, label="ONS, women born 1955")
+ax[1].bar(x - 0.5 * w2, r_m, w2 * 0.9, yerr=r_s, color=C[0], label="baseline drop curve, ever-mating rule only")
+ax[1].bar(x + 0.5 * w2, b_m, w2 * 0.9, yerr=b_s, color=C[1], label="own drop curve, best fit (a step: sharpness at its limit)")
+if best_free:
+    f_m, f_s, _ = gen7(best_free)
+    ax[1].bar(x + 1.5 * w2, f_m, w2 * 0.9, yerr=f_s, color=C[2], label="own free table, best fit")
 ax[1].set_title("UK run, generation born about 1955 (seeds 1-3)", fontsize=10)
 for a in ax:
     a.set_xticks(x, labels)
@@ -73,4 +79,4 @@ ax[0].set_ylabel("share of women")
 ax[0].set_ylim(0, 0.56)
 fig.tight_layout()
 fig.savefig(out, dpi=150)
-print(out, best)
+print(out, best, best_free)

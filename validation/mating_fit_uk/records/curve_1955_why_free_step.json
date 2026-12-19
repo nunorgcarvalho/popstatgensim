@@ -1,0 +1,522 @@
+{
+ "fit": "free_step",
+ "generation": 7,
+ "points": {
+  "fit": {
+   "curve": {
+    "fertility_by_parity.h1": 1.6363242533633522,
+    "fertility_by_parity.h2": 0.2857466049102463,
+    "fertility_by_parity.h3": 0.22415865468143534
+   },
+   "shift": 1.0262837862533625,
+   "seeds": {
+    "1": {
+     "women": 11449,
+     "shares": [
+      0.17215477334265,
+      0.11040265525373395,
+      0.3998602498034763,
+      0.19250589571141585,
+      0.12507642588872392
+     ],
+     "never_in_union": 0.10455061577430343,
+     "childless_if_in_union": 0.07549746390948107,
+     "childless_from_union_without_birth": 0.06760415756834658,
+     "mothers": 9478,
+     "p_second": 0.8666385313357249,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.23760286980375606,
+       "p_second": 0.9578152753108348
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.4631778856298797,
+       "p_second": 0.9195899772209567
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.18790884152774848,
+       "p_second": 0.8231330713082537
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.08124076809453472,
+       "p_second": 0.625974025974026
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.03006963494408103,
+       "p_second": 0.25263157894736843
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.037033129352184,
+      "p_second_if_separated": 0.1396011396011396,
+      "p_second_if_not": 0.8945984441766188
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.1685126582278481,
+      "union_separated_after_first_birth": 0.22468354430379747,
+      "continuing_union_first_birth_under_35": 0.6068037974683544
+     },
+     "one_offspring_with_later_union": 0.06566455696202532,
+     "mean_age_first_birth": 24.394175986495043
+    },
+    "2": {
+     "women": 11492,
+     "shares": [
+      0.1784719805081796,
+      0.10938043856595893,
+      0.39705882352941174,
+      0.19387399930386356,
+      0.12121475809258615
+     ],
+     "never_in_union": 0.10694396101635921,
+     "childless_if_in_union": 0.08009353990061385,
+     "childless_from_union_without_birth": 0.0715280194918204,
+     "mothers": 9441,
+     "p_second": 0.8668573244359707,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.23302616248278785,
+       "p_second": 0.9563636363636364
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.46382798432369454,
+       "p_second": 0.9241836035624572
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.18938671750873848,
+       "p_second": 0.8355704697986577
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.08198284080076262,
+       "p_second": 0.599483204134367
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.03177629488401652,
+       "p_second": 0.25
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.03590721321893867,
+      "p_second_if_separated": 0.17994100294985252,
+      "p_second_if_not": 0.8924412217095143
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.17899761336515513,
+      "union_separated_after_first_birth": 0.20684168655529037,
+      "continuing_union_first_birth_under_35": 0.6141607000795545
+     },
+     "one_offspring_with_later_union": 0.06762132060461416,
+     "mean_age_first_birth": 24.470606927232286
+    },
+    "3": {
+     "women": 11569,
+     "shares": [
+      0.17875356556314287,
+      0.11435733425533753,
+      0.39735500043218946,
+      0.1861007865848388,
+      0.12343331316449131
+     ],
+     "never_in_union": 0.1035525974587259,
+     "childless_if_in_union": 0.08388776395718832,
+     "childless_from_union_without_birth": 0.07520096810441698,
+     "mothers": 9501,
+     "p_second": 0.8607514998421218,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.22723923797495,
+       "p_second": 0.9546086150995832
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.4792127144511104,
+       "p_second": 0.9169778168240721
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.18871697716029892,
+       "p_second": 0.807585052983826
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.07620250499947374,
+       "p_second": 0.6077348066298343
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.028628565414166928,
+       "p_second": 0.19852941176470587
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.03515419429533733,
+      "p_second_if_separated": 0.17065868263473055,
+      "p_second_if_not": 0.8858950583615142
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.16477702191987906,
+      "union_separated_after_first_birth": 0.20256991685563114,
+      "continuing_union_first_birth_under_35": 0.6326530612244898
+     },
+     "one_offspring_with_later_union": 0.05895691609977324,
+     "mean_age_first_birth": 24.39059046416167
+    }
+   }
+  },
+  "h1_at_bound": {
+   "curve": {
+    "fertility_by_parity.h1": 4.0,
+    "fertility_by_parity.h2": 0.2857466049102463,
+    "fertility_by_parity.h3": 0.22415865468143534
+   },
+   "shift": 1.0262837862533625,
+   "seeds": {
+    "1": {
+     "women": 11449,
+     "shares": [
+      0.18665385623198533,
+      0.05249366756922002,
+      0.45479954581186127,
+      0.19372870993099833,
+      0.11232422045593501
+     ],
+     "never_in_union": 0.10455061577430343,
+     "childless_if_in_union": 0.09168942645337495,
+     "childless_from_union_without_birth": 0.0821032404576819,
+     "mothers": 9312,
+     "p_second": 0.9354596219931272,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.2268041237113402,
+       "p_second": 0.9872159090909091
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.453393470790378,
+       "p_second": 0.9744197063003316
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.19705756013745704,
+       "p_second": 0.9340599455040872
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.08870274914089347,
+       "p_second": 0.8135593220338984
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.03404209621993127,
+       "p_second": 0.39747634069400634
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.022014604810996565,
+      "p_second_if_separated": 0.17073170731707318,
+      "p_second_if_not": 0.952673767431646
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.3178036605657238,
+      "union_separated_after_first_birth": 0.2579034941763727,
+      "continuing_union_first_birth_under_35": 0.4242928452579035
+     },
+     "one_offspring_with_later_union": 0.06821963394342762,
+     "mean_age_first_birth": 24.605777491408936
+    },
+    "2": {
+     "women": 11492,
+     "shares": [
+      0.1944831186912635,
+      0.046032022276366165,
+      0.4499651931778629,
+      0.2000522102332057,
+      0.10946745562130178
+     ],
+     "never_in_union": 0.10694396101635921,
+     "childless_if_in_union": 0.09802202085160285,
+     "childless_from_union_without_birth": 0.08753915767490428,
+     "mothers": 9257,
+     "p_second": 0.942854056389759,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.21907745489899536,
+       "p_second": 0.9916173570019724
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.4545749162795722,
+       "p_second": 0.9812262357414449
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.20038889489035325,
+       "p_second": 0.9514824797843666
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.09160635194987576,
+       "p_second": 0.8136792452830188
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.03435238198120341,
+       "p_second": 0.41823899371069184
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.01944474451766231,
+      "p_second_if_separated": 0.23333333333333334,
+      "p_second_if_not": 0.9569240938636113
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.3497164461247637,
+      "union_separated_after_first_birth": 0.23251417769376181,
+      "continuing_union_first_birth_under_35": 0.41776937618147447
+     },
+     "one_offspring_with_later_union": 0.06994328922495274,
+     "mean_age_first_birth": 24.687587771416226
+    },
+    "3": {
+     "women": 11569,
+     "shares": [
+      0.19310225602904313,
+      0.04771371769383698,
+      0.4544904486126718,
+      0.19388019707839918,
+      0.11081338058604892
+     ],
+     "never_in_union": 0.1035525974587259,
+     "childless_if_in_union": 0.09989393501108862,
+     "childless_from_union_without_birth": 0.08954965857031723,
+     "mothers": 9335,
+     "p_second": 0.9408677021960364,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.21381896089983932,
+       "p_second": 0.9854709418837675
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.47070166041778255,
+       "p_second": 0.9781520254893036
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.19892876272094268,
+       "p_second": 0.9407646742057081
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.08462774504552759,
+       "p_second": 0.830379746835443
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.031922870915907876,
+       "p_second": 0.3859060402684564
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.020782003213711837,
+      "p_second_if_separated": 0.23195876288659795,
+      "p_second_if_not": 0.9559129198118368
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.33152173913043476,
+      "union_separated_after_first_birth": 0.2554347826086957,
+      "continuing_union_first_birth_under_35": 0.41304347826086957
+     },
+     "one_offspring_with_later_union": 0.06159420289855073,
+     "mean_age_first_birth": 24.593893947509372
+    }
+   }
+  },
+  "h2_at_bound": {
+   "curve": {
+    "fertility_by_parity.h1": 1.6363242533633522,
+    "fertility_by_parity.h2": 0.05,
+    "fertility_by_parity.h3": 0.22415865468143534
+   },
+   "shift": 1.0262837862533625,
+   "seeds": {
+    "1": {
+     "women": 11449,
+     "shares": [
+      0.13809066293999475,
+      0.04253646606690541,
+      0.6300113547034676,
+      0.09275919294261507,
+      0.09660232334701721
+     ],
+     "never_in_union": 0.10455061577430343,
+     "childless_if_in_union": 0.03745610612563402,
+     "childless_from_union_without_birth": 0.033540047165691325,
+     "mothers": 9868,
+     "p_second": 0.9506485610052695,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.30786380218889337,
+       "p_second": 0.9855167873601053
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.5050668828536684,
+       "p_second": 0.9678972712680578
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.13619781110660723,
+       "p_second": 0.9285714285714286
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.03962302391568707,
+       "p_second": 0.7391304347826086
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.0112484799351439,
+       "p_second": 0.23423423423423423
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.019355492501013375,
+      "p_second_if_separated": 0.19895287958115182,
+      "p_second_if_not": 0.9654851710240777
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.17453798767967146,
+      "union_separated_after_first_birth": 0.2915811088295688,
+      "continuing_union_first_birth_under_35": 0.5338809034907598
+     },
+     "one_offspring_with_later_union": 0.07186858316221766,
+     "mean_age_first_birth": 23.302492906364005
+    },
+    "2": {
+     "women": 11492,
+     "shares": [
+      0.14131569787678386,
+      0.04324747650539506,
+      0.631569787678385,
+      0.09241211277410373,
+      0.0914549251653324
+     ],
+     "never_in_union": 0.10694396101635921,
+     "childless_if_in_union": 0.03848777160674267,
+     "childless_from_union_without_birth": 0.03437173686042464,
+     "mothers": 9868,
+     "p_second": 0.9496351844345359,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.30087150385083095,
+       "p_second": 0.9861906365779723
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.5028374543980543,
+       "p_second": 0.9744054816606207
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.14359546007296312,
+       "p_second": 0.9117854622441779
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.04002837454398055,
+       "p_second": 0.7291139240506329
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.012667207134171058,
+       "p_second": 0.224
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.020166193757600325,
+      "p_second_if_separated": 0.2964824120603015,
+      "p_second_if_not": 0.9630778777536456
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.19517102615694165,
+      "union_separated_after_first_birth": 0.2716297786720322,
+      "continuing_union_first_birth_under_35": 0.5331991951710262
+     },
+     "one_offspring_with_later_union": 0.06841046277665996,
+     "mean_age_first_birth": 23.394304823672478
+    },
+    "3": {
+     "women": 11569,
+     "shares": [
+      0.13968363730659522,
+      0.04382401244705679,
+      0.6367879678451033,
+      0.08825309015472384,
+      0.09145129224652088
+     ],
+     "never_in_union": 0.1035525974587259,
+     "childless_if_in_union": 0.04030469578632726,
+     "childless_from_union_without_birth": 0.036131039847869306,
+     "mothers": 9953,
+     "p_second": 0.9490605847483171,
+     "by_age_at_first_birth": [
+      {
+       "band": "0-21",
+       "share_of_mothers": 0.2958906862252587,
+       "p_second": 0.9830220713073005
+      },
+      {
+       "band": "22-25",
+       "share_of_mothers": 0.5137144579523761,
+       "p_second": 0.9689027967924897
+      },
+      {
+       "band": "26-29",
+       "share_of_mothers": 0.14025921832613283,
+       "p_second": 0.9169054441260746
+      },
+      {
+       "band": "30-34",
+       "share_of_mothers": 0.0379784989450417,
+       "p_second": 0.7619047619047619
+      },
+      {
+       "band": "35+",
+       "share_of_mothers": 0.012157138551190596,
+       "p_second": 0.2396694214876033
+      }
+     ],
+     "by_separation": {
+      "share_separated_before_second": 0.020596804983422083,
+      "p_second_if_separated": 0.24390243902439024,
+      "p_second_if_not": 0.9638900287238408
+     },
+     "one_offspring_routes": {
+      "first_birth_35plus": 0.1814595660749507,
+      "union_separated_after_first_birth": 0.2978303747534517,
+      "continuing_union_first_birth_under_35": 0.5207100591715976
+     },
+     "one_offspring_with_later_union": 0.06903353057199212,
+     "mean_age_first_birth": 23.377675072842358
+    }
+   }
+  }
+ }
+}

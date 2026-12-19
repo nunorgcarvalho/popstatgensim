@@ -262,8 +262,11 @@ def stage_curve_1955_report(R, C, a):
         what = ("ever-mating shift alone, curve at the baseline" if label == "rule_only" else
                 f"own free table (h3 decay {K.get('free_decay', 0.8)} per further offspring, held) and ever-mating shift"
                 if f["shape"] == "parity" else "curve and ever-mating shift")
+        oos = [float(np.sum(residuals(C, v, rule_only=(label == "rule_only")) ** 2))
+               for v in res.get("verify", {}).get(label, {}).values()]
         L += [f"## Fit `{label}` ({what})", "",
-              f"Cost {f['cost']:.3f} (status {f['status']}, {f['nfev']} runs).", "",
+              f"Cost {f['cost']:.3f} on the fit seed (status {f['status']}, {f['nfev']} runs)"
+              + (f"; at the read seeds {_ms(oos, 1)}." if oos else ".") , "",
               "| number | value | SE (fitted scale) | seed SD (fitted scale) | baseline |", "|---|---|---|---|---|"]
         ss = f.get("seed_spread_x", {}).get("sd_one_seed", [None] * len(f["names"]))
         vals = ([f["curve"][n] for n in f["names"][:-1]] if f["curve"] else []) + [f["shift"]]
@@ -272,6 +275,9 @@ def stage_curve_1955_report(R, C, a):
             L.append(f"| {n} | {vals[i]:.4f} | {f['se_x'][i]:.4f} | {'' if ss[i] is None else f'{ss[i]:.4f}'} | "
                      f"{'' if b == '' else f'{b:.4f}'} |")
         L.append("")
+        if label == "rule_only" and ss[0] is not None and ss[0] > f["se_x"][0]:
+            L += ["A known weakness at this scale: the rule barely depends on the shift here, so the shift's "
+                  "seed spread exceeds its standard error; the shift is poorly pinned by the rule alone.", ""]
     for g, title in ((t - 1, "born about 1926"), (t, "born about 1955")):
         L += [f"## Generation {g} ({title})", "", "| quantity | " + " | ".join(res["verify"]) + " | ONS |",
               "|---" * (len(res["verify"]) + 2) + "|"]
