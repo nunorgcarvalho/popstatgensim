@@ -191,7 +191,8 @@ def stage_spacing_factor(R, C, a):
     # 1. the fits
     only = F.get("only")
     for fit in F["fits"]:
-        if only and fit["name"] not in only:
+        if (only and fit["name"] not in only) or F.get("skip_fits"):
+            # skip_fits: readings, Jacobian and surface only (fits running elsewhere are left alone)
             continue
         ck = R.out_path(C, f"spacing_factor_{fit['name']}.json")
         if os.path.exists(ck) and MF.MatingFitRecord.read(ck).status == "done":
@@ -212,6 +213,10 @@ def stage_spacing_factor(R, C, a):
     main = fit_entry(C)["name"]
     # 2. after, at the verify seeds (the readings of the population, all kept)
     for f in F["fits"]:
+        ck = R.out_path(C, f"spacing_factor_{f['name']}.json")
+        if not (os.path.exists(ck) and MF.MatingFitRecord.read(ck).status == "done"):
+            R.say(f"spacing_factor verify {f['name']}: no finished record, skipped")
+            continue
         verify(f["name"], fit_values(R, C, f["name"]))
     if not F.get("local_steps"):
         return
