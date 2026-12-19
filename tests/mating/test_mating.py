@@ -143,19 +143,21 @@ def test_chain_correlation_matches_both_targets():
 
 
 @pytest.mark.slow
-def test_round_attenuation_is_a_mild_pool_size_effect():
-    """Round k > 1 matches in a smaller pool, so its realized r attenuates by a few percent."""
+def test_later_rounds_realize_r_in_small_and_large_pools():
+    """Round 2's realized r over round 1's, averaged over 40 replicates (SE about 0.011 at
+    q2 = 0.3 and 0.007 at q2 = 1): within 4 SE of 1 for a small and a full second pool. The
+    pool-size attenuation of D-0014 (0.958 at q2 = 0.3, measured in the alpha) is not seen here
+    (measured 1.003 +- 0.011 under both `Mating` revisions); the earlier version of this test,
+    on 15 replicates, asserted it with a margin far inside the noise."""
     def mean_ratio(q2):
         ratios = []
-        for s in range(15):
+        for s in range(40):
             res, y = mate(N=4000, r=0.5, q=(1.0, q2), seed=500 + s)
             out = mate_chain_correlation(res.union_mother, res.union_father, res.union_round, y)
             ratios.append(out["round_rho_y"][1] / out["round_rho_y"][0])
         return float(np.mean(ratios))
-    small, large = mean_ratio(0.3), mean_ratio(1.0)
-    assert small < large
-    assert 0.90 < small < 1.0
-    assert large == pytest.approx(1.0, abs=0.02)
+    assert mean_ratio(0.3) == pytest.approx(1.0, abs=0.045)
+    assert mean_ratio(1.0) == pytest.approx(1.0, abs=0.03)
 
 
 def test_multi_trait_index():
@@ -376,25 +378,48 @@ def test_no_male_anywhere_is_an_error():
         Mating().pair(_ctx_with_demes(sex, np.zeros(10, int), [10]))
 
 
+@pytest.mark.parametrize("revision", [1, 2])
 @pytest.mark.parametrize("deme_size", [6, 20])
-def test_partner_rounds_are_unbiased_in_small_demes(deme_size):
-    """Stochastic rounding keeps every round at q_k of the pairs in expectation, deme by deme."""
+def test_partner_rounds_are_unbiased_in_small_demes(deme_size, revision):
+    """Stochastic rounding keeps every round at q_k of the pairs in expectation, deme by deme
+    (revision 1); under revision 2 round k proposes q_k / q_{k-1} of round k-1's kept unions
+    in expectation, which is q_k of the pairs while no earlier round drops."""
     D = 2000
     ind, _, values = founders(D * deme_size, 3, deme=np.repeat(np.arange(D), deme_size))
     s = Structure(sizes=(deme_size,) * D)
     q = Partners.preset("uk_1970").q
-    res = Mating(partners=Partners(q=q), offspring=Offspring.preset("uk_1970")).pair(
-        context(ind, values, structure=s))
-    proposed = np.zeros(len(q))
+    res = Mating(partners=Partners(q=q), offspring=Offspring.preset("uk_1970"),
+                 revision=revision).pair(context(ind, values, structure=s))
+    proposed, kept = np.zeros(len(q)), np.zeros(len(q))
     for d in res.diagnostics["demes"]:
         for r in d["rounds"]:
             proposed[r["round"]] += r["n_proposed"]
+            kept[r["round"]] += r["n_pairs"]
     ratio = proposed / proposed[0]
     # round 1 offers 2000 * deme_size / 2 pairs; the rarest round expects ~0.0095 of them
     assert ratio[1] == pytest.approx(q[1], rel=0.15)
     assert ratio[2] == pytest.approx(q[2], rel=0.35)
-    assert ratio[3] > 0
+    if revision == 1:
+        assert ratio[3] > 0
+    else:
+        assert proposed[2] == pytest.approx(q[2] / q[1] * kept[1], rel=0.35)
     assert np.array_equal(np.bincount(res.deme, minlength=D), s.sizes)
+
+
+def test_nested_rounds_need_two_continuing_unions_in_a_deme():
+    """Revision 2's limit in small demes: a round-k union joins two people at their (k+1)-th
+    mate, so where a deme has a single union left after round k - 1 the next round can only
+    re-propose that couple, and nobody there reaches k + 2 mates. Demes of 6 adults (3 pairs)
+    have at most one round-1 union under uk_1970 and so no round-2 union."""
+    D, deme_size = 3000, 6
+    ind, _, values = founders(D * deme_size, 3, deme=np.repeat(np.arange(D), deme_size))
+    s = Structure(sizes=(deme_size,) * D)
+    res = Mating(partners=Partners.preset("uk_1970")).pair(context(ind, values, structure=s))
+    by_round = {k: 0 for k in range(4)}
+    for d in res.diagnostics["demes"]:
+        for r in d["rounds"]:
+            by_round[r["round"]] += r["n_pairs"]
+    assert by_round[1] > 0 and by_round[2] == 0
 
 
 # --- relative avoidance --------------------------------------------------------------------------

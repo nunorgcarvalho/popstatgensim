@@ -9,9 +9,14 @@ round-``k`` participants of each sex are drawn from the people whose round ``k -
 kept (formed and not rejected by the constraints), so that someone with ``k + 1`` mates has had
 ``k`` mates first and the number of mates ``K`` follows the survival curve ``q`` of
 `~.partners.Partners`: ``P(K >= k + 1) = q[k]`` among the people paired in round 0. The sex in
-excess (left out of round 0) has no mates and does not enter later rounds. A round whose draw
-exceeds the people eligible for it (only after rejections in the round before) takes all of
-them. Revision 1 (``nested=False``; the released ``uk_1900_1970`` versions) drew every round's
+excess (left out of round 0) has no mates and does not enter later rounds. Round ``k`` takes
+``q[k] / q[k - 1]`` of round ``k - 1``'s kept unions (stochastically rounded), which is
+``q[k] * min(n_females, n_males)`` in expectation in every deme, however small; a union rejected
+by the constraints ends its people's sequence of mates. The round's males are drawn among those
+who are not yet a mate of any of its females (`_males_avoiding_mates`), since the pool holds
+every female's previous mate. In a deme where a round has a single union left, the next round
+can only re-propose that couple, so a small deme realizes fewer people with many mates than
+``q`` (nobody else there has had as many). Revision 1 (``nested=False``; the released ``uk_1900_1970`` versions) drew every round's
 participants from all of the group's adults, so ``P(K >= 2)`` came out above ``q[1]`` and
 ``P(K >= 3)`` far below ``q[2]`` (audit batch 5 #4); it is kept only to reproduce them.
 
@@ -111,6 +116,27 @@ def _stochastic_round(x: float, rng: np.random.Generator) -> int:
     return lo + int(rng.random() < x - lo)
 
 
+def _males_avoiding_mates(pool_m, fp, n_take, state: GroupState, rng) -> np.ndarray:
+    """``n_take`` males of ``pool_m`` for a nested round whose females are ``fp``: drawn from the
+    males who are not yet a mate of any of them, topped up at random from those who are when
+    too few are left (then some proposals are repeats, rejected by the constraints).
+
+    In a nested round every female's previous mate is in the pool too, so drawing the males
+    blindly would re-propose a couple with probability about one over the pool's size, which in
+    a small pool (a few unions in a round of a small deme) drops most of the round. Each male
+    still enters with probability ``n_take / len(pool_m)`` when the pool holds the round's
+    unions only (one mate per female in it): with ``t`` of ``m`` couples' females drawn, a male
+    enters when his mate is not drawn, ``(1 - t/m) t / (m - t) = t / m``, or when the pool is too
+    small and he is drawn to top it up.
+    """
+    mates = state.mates[fp]
+    taken = np.isin(pool_m, mates[mates >= 0])
+    free, rest = pool_m[~taken], pool_m[taken]
+    if free.size >= n_take:
+        return rng.choice(free, n_take, replace=False)
+    return np.concatenate([free, rng.choice(rest, n_take - free.size, replace=False)])
+
+
 def _corr(a: np.ndarray, b: np.ndarray) -> float:
     if a.size < 2 or a.std() == 0 or b.std() == 0:
         return float("nan")
@@ -197,16 +223,20 @@ def pair_group(females: np.ndarray, males: np.ndarray, fval: np.ndarray, mval: n
             fp = females if females.size == n_pairs_1 else rng.choice(females, n_pairs_1, replace=False)
             mp = males if males.size == n_pairs_1 else rng.choice(males, n_pairs_1, replace=False)
         else:
-            n_take = _stochastic_round(qk * n_pairs_1, rng)
-            if nested:
-                n_take = min(n_take, pool_f.size)
+            if nested:      # each of round k-1's unions continues with probability q[k] / q[k-1]
+                n_take = _stochastic_round(qk / q[k - 1] * pool_f.size, rng)
+            else:
+                n_take = _stochastic_round(qk * n_pairs_1, rng)
             if n_take < 1:
                 stats.append(RoundStats(k, 0, 0, 0, 0, float("nan")))
                 if nested:
                     pool_f = pool_m = np.zeros(0, np.int64)
                 continue
             fp = rng.choice(pool_f, n_take, replace=False)
-            mp = rng.choice(pool_m, n_take, replace=False)
+            if nested:
+                mp = _males_avoiding_mates(pool_m, fp, n_take, state, rng)
+            else:
+                mp = rng.choice(pool_m, n_take, replace=False)
         of, om = match_one_round(fp, mp, fval, mval, r, rng)
         of = np.ascontiguousarray(of, np.int64)
         om = np.ascontiguousarray(om, np.int64)
