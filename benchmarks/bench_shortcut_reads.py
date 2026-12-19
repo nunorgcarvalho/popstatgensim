@@ -41,8 +41,7 @@ def build(n_cohort: int, seed: int, n_sites: int):
     sim = profiles.simulation("simulation:ukb_like@7")
     sf = {"regions": 6, "isolates": True, "source": "shortcut",
           "history": {"migration": 0.03, "t_merge": 200.0}}
-    sim.population_profile = sim.population_profile.modify(founders="independent",
-                                                           structured_founders=sf)
+    sim = sim.modify(population={"founders": "independent", "structured_founders": sf})
     seeds = sim._seeds(int(seed), None, None)
     sc = sim.cohort(int(n_cohort), population_seed=seeds["population"],
                     sampling_seed=seeds["sampling"],
