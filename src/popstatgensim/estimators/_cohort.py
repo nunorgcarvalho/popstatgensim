@@ -204,12 +204,14 @@ def _split(trait: str) -> tuple[str, str | None]:
 
 def pedigree_base(cohort, depth: int) -> int | None:
     """Base generation for ``depth`` generations of ancestry above the cohort's earliest
-    generation (None when that reaches the founders)."""
+    generation ``g0`` (None when that reaches the founders). The ancestors traced are those of
+    generations ``g0 - 1`` (the parents, ``depth = 1``) to ``g0 - depth``, who are the founders
+    of the pedigree kinship: the base generation is ``g0 - depth``."""
     depth = int(depth)
     if depth < 1:
         raise ValueError(f"depth must be >= 1 generation, got {depth}")
-    base = min(cohort.generations) - depth - 1
-    return None if base < 0 else base
+    base = min(cohort.generations) - depth
+    return None if base <= 0 else base
 
 
 def rdr_matrices(cohort, imputed=None, min_theta_perp: float | None = RDR_MIN_THETA_PERP,

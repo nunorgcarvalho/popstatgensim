@@ -112,13 +112,16 @@ def test_pedigree_depth_bounds_the_ancestry_traced():
     pop = psg.Population(genome=psg.GenomeMap.uniform(200), founders=psg.founders.Independent(n=60),
                          traits=None, seed=2).run(6)
     c = pop.cohort()
-    assert pedigree_base(c, 3) == 2 and pedigree_base(c, 6) is None and pedigree_base(c, 5) == 0
+    # audit batch 5, #27: depth d traces d generations (generation 6 cohort: depth 1 stops at
+    # the parents in generation 5, so they are the base)
+    assert pedigree_base(c, 1) == 5 and pedigree_base(c, 3) == 3 and pedigree_base(c, 5) == 1
+    assert pedigree_base(c, 6) is None and pedigree_base(c, 7) is None
     with pytest.raises(ValueError, match="depth"):
         pedigree_base(c, 0)
     pop.add_trait("y", psg.Additive(var=0.5, n_causal=50), psg.Noise(var=0.5))
     _, _, (shallow,), _, _, _, _ = cohort_inputs(c, "y", "pedigree")
     _, _, (deep,), _, _, _, _ = cohort_inputs(c, "y", "pedigree", depth=6)
-    np.testing.assert_allclose(shallow.K, 2 * c.pedigree_kinship(base_generation=2).toarray())
+    np.testing.assert_allclose(shallow.K, 2 * c.pedigree_kinship(base_generation=3).toarray())
     np.testing.assert_allclose(deep.K, 2 * c.pedigree_kinship().toarray())
     assert np.count_nonzero(shallow.K) < np.count_nonzero(deep.K)    # deeper ties set to zero
     fs = c.pairs("full_siblings")
