@@ -204,12 +204,14 @@ def _split(trait: str) -> tuple[str, str | None]:
 
 def pedigree_base(cohort, depth: int) -> int | None:
     """Base generation for ``depth`` generations of ancestry above the cohort's earliest
-    generation (None when that reaches the founders)."""
+    generation ``g0`` (None when that reaches the founders). The ancestors traced are those of
+    generations ``g0 - 1`` (the parents, ``depth = 1``) to ``g0 - depth``, who are the founders
+    of the pedigree kinship: the base generation is ``g0 - depth``."""
     depth = int(depth)
     if depth < 1:
         raise ValueError(f"depth must be >= 1 generation, got {depth}")
-    base = min(cohort.generations) - depth - 1
-    return None if base < 0 else base
+    base = min(cohort.generations) - depth
+    return None if base <= 0 else base
 
 
 def rdr_matrices(cohort, imputed=None, min_theta_perp: float | None = RDR_MIN_THETA_PERP,
@@ -543,7 +545,7 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     ``freq`` (``"current"`` or ``"reference"``) is the allele frequency of the partition truth."""
     from ..traits.components.environmental import Noise
     from ..traits.components.genetic import Additive, ParentalGenetic
-    from ..traits.components.relational import Transmission
+    from ..traits.components.relational import Causal, Transmission
 
     t, c = _split(trait)
     if c is not None:
@@ -570,7 +572,10 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     out[estimate_name("var", "o")], out[estimate_name("h2", "o")] = var_A, var_A / var_y
     out["v_direct"], out["h2_direct"] = var_A, var_A / var_y
     pg = [x for x in tr.components if isinstance(x, ParentalGenetic)]
-    if any(isinstance(x, Transmission) for x in tr.components) or any(x.parent != "both" for x in pg):
+    if any(isinstance(x, (Transmission, Causal)) for x in tr.components) or \
+            any(x.parent != "both" for x in pg):
+        # a Causal component can bring parental effects in through another trait: their
+        # variance is not this trait's components' (audit batch 5, #28)
         return out
     P = [f"{t}.{x.name}" for x in pg]
     var_p = float(sum(T.covariance(a, b) for a in P for b in P))
@@ -661,9 +666,32 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
 # -- LDSC and PRS-CS on cohorts: the records are built here ---------------------------------------
 
 def _gwas(cohort, trait: str, design: str, covariates, pcs: int, n_threads: int | None = None):
+    """The GWAS a summary-statistic method (LDSC, PRS-CS) reads: a plain `SumStats` whose ``n``
+    is the sample size those methods assume. For ``"sib_difference"`` that is the population-
+    equivalent N_eff of each site, ``Var(y) / (se^2 2 f (1 - f))`` (the unrelated sample whose
+    GWAS has the same standard error; Tan et al.'s unit), not the number of people used, which
+    overstates it about threefold for sibling pairs (audit batch 5, #3). ``"trio"`` returns
+    direct and parental statistics and is refused."""
+    from dataclasses import replace
+
+    if design == "trio":
+        raise ValueError("LDSC and PRS-CS on a cohort take design='population' or "
+                         "'sib_difference'; a trio GWAS has direct and parental effects (run "
+                         "cohort.gwas(..., design='trio') and pass its .direct with its N_eff)")
     t, c = _split(trait)
-    return cohort.gwas(t, component=c, design=design, covariates=covariates, pcs=pcs,
-                       n_threads=n_threads)
+    ss = cohort.gwas(t, component=c, design=design, covariates=covariates, pcs=pcs,
+                     n_threads=n_threads)
+    if design == "sib_difference":
+        y = cohort.phenotype(t, c)
+        var_y = float(np.nanvar(y, ddof=1))
+        het = 2.0 * ss.freq * (1.0 - ss.freq)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            n = var_y / (ss.se * ss.se * het)
+        ok = np.isfinite(n) & (n > 0)
+        if not ok.any():
+            raise ValueError("sib_difference GWAS: no site has a finite standard error")
+        ss = replace(ss, n=np.where(ok, n, np.median(n[ok])))
+    return ss
 
 
 def _h2_truth(cohort, trait: str) -> dict | None:

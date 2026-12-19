@@ -191,7 +191,7 @@ def test_spec_records_skip_and_rebuilds_the_population():
 def test_profile_builds_pedigree_only():
     from popstatgensim import profiles
 
-    sim = profiles.simulation("ukb_like")
+    sim = profiles.simulation("ukb_like@5")  # @5: Copying-panel founders keep this test fast; @7 builds coalescent founders
     n = 3000
     full = sim.population_profile.build(n, 5)
     ped = sim.population_profile.build(n, 5, skip="pedigree_only")

@@ -519,10 +519,12 @@ def test_offspring_distribution_ever_mated():
     # once married and not separated: women 0 and 2
     v, _ = _dist(ped, "offspring_distribution(; top=3, mated=once_intact, se=none)")
     assert (v["0"], v["2"], v["mean"]) == pytest.approx((0.5, 0.5, 1.0))
-    assert v["ever_share"] == pytest.approx(0.5)
+    # audit batch 5, #34: ever_share is the share with any spell, before the other filters
+    assert v["ever_share"] == pytest.approx(0.75)
     # first spell by calendar year, and by age
     v, _ = _dist(ped, "offspring_distribution(; top=3, first_union=[20, 25], se=none)")
     assert (v["0"], v["2"], v["mean"]) == pytest.approx((0.5, 0.5, 1.0))
+    assert v["ever_share"] == pytest.approx(0.75)
     v, _ = _dist(ped, "offspring_distribution(; top=3, first_union_age=[25, 40], se=none)")
     assert (v["1"], v["mean"]) == pytest.approx((1.0, 1.0)) and v["first_union_year"] == 30
     v, n = _dist(ped, "offspring_distribution(; top=3, first_union=[100, 110], se=none)")

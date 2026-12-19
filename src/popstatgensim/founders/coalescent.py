@@ -633,12 +633,26 @@ class Coalescent(FounderSpec, kind="coalescent"):
                     orig_rate = float(dem[name].growth_rate)
                     target_size = float(self.handoff_size)
                     if abs(target_size - orig_size) / max(orig_size, 1.0) > 1e-6:
-                        dem.add_population_parameters_change(
-                            time=1.0,
-                            initial_size=orig_size * float(np.exp(-orig_rate)),
-                            growth_rate=orig_rate,
-                            population=name,
-                        )
+                        # the hand-off generation takes the target size; from generation 1 the
+                        # curve resumes. An epoch boundary of the history at or before 1 already
+                        # resumes it there, so no event is added after it (one added at 1.0 would
+                        # override that boundary's growth rate; audit batch 5, #6)
+                        early = [e for e in dem.events
+                                 if isinstance(e, msprime.demography.PopulationParametersChange)
+                                 and e.population == name and e.time <= 1.0]
+                        if early:
+                            first = min(early, key=lambda e: e.time)
+                            if first.initial_size is None:
+                                first.initial_size = orig_size * float(np.exp(-orig_rate * first.time))
+                            if first.growth_rate is None:
+                                first.growth_rate = orig_rate
+                        else:
+                            dem.add_population_parameters_change(
+                                time=1.0,
+                                initial_size=orig_size * float(np.exp(-orig_rate)),
+                                growth_rate=orig_rate,
+                                population=name,
+                            )
                         dem[name].initial_size = target_size
                         dem[name].growth_rate = 0.0
                         dem.sort_events()

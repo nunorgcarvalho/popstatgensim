@@ -75,9 +75,9 @@ def _from_moments(stat: str, n, m, C):
         if stat == "var":
             return C[..., 0, :1]
         if stat == "sd":
-            return np.sqrt(C[..., 0, :1])
+            return np.sqrt(np.maximum(C[..., 0, :1], 0.0))      # roundoff below 0
         if stat == "rms":
-            return np.sqrt(C[..., 0, :1] + m[..., :1] ** 2)
+            return np.sqrt(np.maximum(C[..., 0, :1] + m[..., :1] ** 2, 0.0))
         if stat == "cov":
             return C[..., 0, 1:2]
         if stat == "corr":
@@ -233,6 +233,11 @@ def _jackknife_from_sums(stat: str, n_g, s_g, S_g, shift) -> tuple[np.ndarray, i
     """Delete-one-group jackknife SE from per-group sums of the columns' deviations from
     ``shift``: counts ``n_g`` (G,), sums ``s_g`` (G, k) and cross-product sums ``S_g``
     (G, k, k). Returns ``(se, G)``."""
+    # an empty group (a `where` filter or shared group codes can empty one) is no replicate:
+    # deleting it would repeat the full-sample value (audit batch 5, #15)
+    nonempty = np.asarray(n_g) > 0
+    if not nonempty.all():
+        n_g, s_g, S_g = np.asarray(n_g)[nonempty], s_g[nonempty], S_g[nonempty]
     G, k = s_g.shape
     q = k if stat == "slope" else 1
     if G < 2:

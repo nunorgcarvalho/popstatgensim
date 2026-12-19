@@ -367,6 +367,11 @@ class Cohort:
         X = np.column_stack(cols).astype(np.float64)
         if X.shape[0] != self.n:
             raise ValueError(f"covariates must have {self.n} rows")
+        bad = ~np.isfinite(X).all(axis=0)
+        if bad.any():
+            # never drop such a column silently: the fit would run unadjusted (audit #26)
+            raise ValueError(f"{int(bad.sum())} covariate column(s) have missing or infinite "
+                             "values; complete or drop them before the fit")
         X = X[:, X.std(axis=0) > 0]
         return X if X.shape[1] else None
 

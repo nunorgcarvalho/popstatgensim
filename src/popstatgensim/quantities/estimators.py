@@ -470,7 +470,7 @@ def _grm_fit_inputs(ctx, used: _Used, trait, grms, covariates, pcs, truth, pc_se
         imputed = used.store.imputation(used.refs[0], ctx.ids)
         theta = rdr_theta_perp(coh, imputed)
         if pcs:
-            P = rdr_pcs(coh, int(pcs), pc_set, None if pc_set == "proband" else imputed,
+            P = rdr_pcs(coh, int(pcs), pc_set, imputed,  # its sites, whatever the pc_set (#30)
                         cohort=ctx.pop.cohort(idx=ctx.ids), pc_fit=pc_fit, info=pc_info)
     elif pc_fit is not None:
         raise ValueError("pc_fit= is used with the RDR fit on one rdr record with pcs")

@@ -1123,19 +1123,38 @@ def _keyed_gamma(st, fs, shape, scale):
         if v <= 0.0:
             continue
         v = v * v * v
-        u = _philox_double(st)
+        u = 1.0 - _philox_double(st)    # one uniform on (0, 1] for both tests
         x2 = x * x
         if u < 1.0 - 0.0331 * x2 * x2:
             return d * v * scale * boost
-        if np.log(1.0 - u) < 0.5 * x2 + d * (1.0 - v + np.log(v)):
+        if np.log(u) < 0.5 * x2 + d * (1.0 - v + np.log(v)):
             return d * v * scale * boost
+
+
+#: Largest mean `_keyed_poisson` inverts with one uniform; a larger mean is split into pieces
+#: of at most this size (``exp(-lam)`` underflows near 745).
+_POISSON_PIECE = 500.0
 
 
 @njit(cache=True)
 def _keyed_poisson(st, lam):
-    """A Poisson(``lam``) variate by inversion of one uniform (0 without a draw for lam <= 0)."""
+    """A Poisson(``lam``) variate by inversion of one uniform (0 without a draw for lam <= 0).
+
+    A mean above `_POISSON_PIECE` is the sum of independent Poisson pieces of at most that mean,
+    one uniform each (a sum of Poissons is Poisson), so ``exp(-lam)`` never underflows. The
+    inversion stops once the cumulative probability no longer grows in floating point, so a
+    uniform next to 1 cannot run on to the underflow of the pmf."""
     if lam <= 0.0:
         return 0
+    total = 0
+    while lam > _POISSON_PIECE:
+        total += _keyed_poisson_one(st, _POISSON_PIECE)
+        lam -= _POISSON_PIECE
+    return total + _keyed_poisson_one(st, lam)
+
+
+@njit(cache=True, inline="always")
+def _keyed_poisson_one(st, lam):
     u = _philox_double(st)
     k = 0
     p = np.exp(-lam)
@@ -1145,8 +1164,36 @@ def _keyed_poisson(st, lam):
         p *= lam / k
         if p == 0.0:
             break
-        f += p
+        g = f + p
+        if g == f and k > lam:
+            break
+        f = g
     return k
+
+
+@njit(cache=True)
+def keyed_gamma_draws(k0, k1, child, parent, shape, scale, n):
+    """``n`` gamma(``shape``, ``scale``) variates of `_keyed_gamma` from one keyed generator (a
+    reference for tests)."""
+    st = np.zeros(11, dtype=np.uint64)
+    _philox_init(st, np.uint64(k0), np.uint64(k1), child, parent)
+    fs = np.zeros(2, dtype=np.float64)
+    out = np.empty(n, dtype=np.float64)
+    for i in range(n):
+        out[i] = _keyed_gamma(st, fs, shape, scale)
+    return out
+
+
+@njit(cache=True)
+def keyed_poisson_draws(k0, k1, child, parent, lam, n):
+    """``n`` Poisson(``lam``) variates of `_keyed_poisson` from one keyed generator (a reference
+    for tests)."""
+    st = np.zeros(11, dtype=np.uint64)
+    _philox_init(st, np.uint64(k0), np.uint64(k1), child, parent)
+    out = np.empty(n, dtype=np.int64)
+    for i in range(n):
+        out[i] = _keyed_poisson(st, lam)
+    return out
 
 
 @njit(cache=True)

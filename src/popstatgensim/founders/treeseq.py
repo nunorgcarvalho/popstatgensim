@@ -159,12 +159,26 @@ def tile_width(n_haplotypes: int) -> int:
     return w
 
 
+def check_binary_states(ts) -> None:
+    """Refuse a tree sequence whose sites do not all have ancestral state ``"0"``: the counts
+    (`site_counts`) are of derived alleles and the decoded allele is state ``"1"``, which agree
+    only then (msprime's binary model; audit batch 5, #18)."""
+    t = ts.tables.sites
+    off = np.asarray(t.ancestral_state_offset)
+    st = np.asarray(t.ancestral_state)
+    if ts.num_sites and not (np.all(np.diff(off) == 1) and np.all(st == ord("0"))):
+        raise ValueError("the tree sequence has sites whose ancestral state is not '0'; founders "
+                         "read binary sites with ancestral state '0' and derived state '1' "
+                         "(msprime's BinaryMutationModel)")
+
+
 def site_counts(ts, samples: np.ndarray) -> np.ndarray:
     """Number of ``samples`` (node ids) carrying a derived allele at every site of ``ts``: (S,)
     int64, counted from the genealogy without decoding genotypes. With a binary mutation model
     the derived allele is ``"1"`` (a mutation back to ``"0"`` restores the ancestral state)."""
     if ts.num_sites == 0:
         return np.zeros(0, dtype=np.int64)
+    check_binary_states(ts)
     samples = np.asarray(samples, dtype=np.int32)
     # tskit's sample_count_stat builds this weight matrix with a Python membership test per
     # sample (quadratic in the samples: 13 s of chr22's 15 s at 200,000 haplotypes, 88 s at

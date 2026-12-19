@@ -163,3 +163,22 @@ def test_polygenic_score_subset_and_intersect():
     assert pgs.score(D).tolist() == pytest.approx([0.4, -0.2])
     with pytest.raises(ValueError, match="increasing"):
         PolygenicScore([3, 1], [0.0, 0.0])
+
+
+def test_score_on_a_site_subset_view_uses_global_sites():
+    """Audit batch 5, #2: a GenotypeView's dosages take view positions; the score's global
+    sites are mapped into the view (they decoded the wrong sites on a site-subset view)."""
+    import popstatgensim as psg
+    from popstatgensim.cohort.genotypes import GenotypeView
+
+    pop = psg.Population(genome=psg.GenomeMap.uniform(60), founders=psg.founders.Independent(n=30),
+                         traits=None, seed=4).run(1)
+    store = pop.genome
+    ids = np.arange(pop.individuals.n)
+    full = GenotypeView(store, ids)
+    view = GenotypeView(store, ids, np.arange(10, 50))
+    pgs = PolygenicScore(np.array([10, 15, 20]), np.array([1.0, -2.0, 0.5]))
+    want = full.dosages(np.array([10, 15, 20])) @ pgs.weights
+    np.testing.assert_allclose(pgs.score(view), want)
+    with pytest.raises(ValueError, match="not in the genotype view"):
+        PolygenicScore(np.array([5, 15]), np.array([1.0, 1.0])).score(view)

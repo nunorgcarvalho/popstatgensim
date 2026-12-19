@@ -354,3 +354,12 @@ def test_polymorphic_only_is_shared_in_a_correlated_set():
     sets = arch.correlated_sets()
     assert sets[0].polymorphic_only is False
     assert Architecture.from_dict(arch.to_dict()) == arch
+
+
+def test_mixture_draws_have_unit_variance_for_unnormalized_weights():
+    """Audit batch 5, #31: the standardizing variance uses the normalized weights."""
+    from popstatgensim.traits.effects import standardized_draws
+
+    z = standardized_draws(np.random.default_rng(0), 200_000, ("mixture", [1.0, 3.0], [1.0, 2.0]),
+                           np.eye(1))
+    assert z.var() == pytest.approx(1.0, rel=0.02)

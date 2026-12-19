@@ -97,3 +97,30 @@ def test_realized_accuracy_matches_target_under_random_mating():
     # SE of one r2 here is about 0.02 (sample) plus the draw of the noise; the mean of 10 has
     # SE below 0.01
     assert np.mean(r2) == pytest.approx(0.15, abs=0.05)
+
+
+def test_site_subsets_use_the_genic_share_of_their_causal_sites(pop):
+    """Audit batch 5, #11: a score missing causal sites reports the h2 of the causal sites it
+    contains (it reported the whole trait's genic h2, overstating the expected accuracy)."""
+    t = pop.truth()
+    c_sites, c_b = t.effects_A["y"]
+    p0 = np.asarray(t.p0)
+    half = np.sort(c_sites)[: c_sites.size // 2]
+    w = simulate_pgs_weights(t, r2=0.05, sites=half, rng=0)
+    het = 2 * p0[c_sites] * (1 - p0[c_sites])
+    inside = np.isin(c_sites, half)
+    share = (het * c_b ** 2)[inside].sum() / (het * c_b ** 2).sum()
+    assert w.info["h2"] == pytest.approx(t.genic_var_A["y"] * share / t.var_y["y"])
+    # every causal site in the score: unchanged
+    full = simulate_pgs_weights(t, r2=0.05, rng=0)
+    assert full.info["h2"] == t.genic_var_A["y"] / t.var_y["y"]
+
+
+def test_linked_traits_are_refused():
+    arch = psg.Architecture()
+    arch.trait("d", psg.Additive(var=0.4, n_causal=50), psg.Noise(var=0.6),
+               link=psg.Threshold(prevalence=0.1))
+    pop = psg.Population(genome=psg.GenomeMap.unlinked_sites(300),
+                         founders=psg.founders.Independent(n=300), traits=arch, seed=2)
+    with pytest.raises(ValueError, match="liability"):
+        simulate_pgs_weights(pop.truth(), r2=0.01, rng=0)

@@ -255,3 +255,36 @@ def test_coalescence_paths_options_and_guard():
         ped.coalescence_paths(a, a, "x", "m")
     with pytest.raises(ValueError, match="base_generation"):
         ped.coalescence_paths(a, a, max_chains=50)
+
+
+def test_coalescence_paths_through_identical_twins_are_genetic():
+    """Audit batch 5, #5: the allele graph follows genetic parents (`mz_alias`), as the F and
+    path-count memos do. Founders 0 (F) and 1 (M); identical twins 2 and 3 (male); founder 4
+    (F); child 5 of (4, 3) and children 6, 7 of (4, 2)."""
+    from popstatgensim.population.pedigree import Pedigree
+
+    mo = [-1, -1, 0, 0, -1, 4, 4, 4]
+    fa = [-1, -1, 1, 1, -1, 3, 2, 2]
+    gen = [0, 0, 1, 1, 1, 2, 2, 2]
+    sex = [0, 1, 1, 1, 0, 0, 0, 0]
+    co = [-1, -1, 3, 2, -1, -1, -1, -1]
+    mz = [-1, -1, 1, 1, -1, -1, -1, -1]
+    p = Pedigree(mo, fa, gen, sex, co_twin=co, twin_mz=mz)
+    t = lambda a, b: p.coalescence_tally_pairs([a], [b], 0)[0]  # noqa: E731
+    # the self-pair of the second twin's child is that of the first twin's child
+    np.testing.assert_array_equal(t(5, 5), t(6, 6))
+    assert np.isfinite(t(5, 5)).all()
+    np.testing.assert_array_equal(t(5, 5)[0], [1.0, 1.0])
+    # children of the two identical twins are genetically full sibs
+    np.testing.assert_array_equal(t(5, 6), t(6, 7))
+    np.testing.assert_array_equal(t(5, 6)[3], [2.0, 0.5])
+    # the twins themselves are one genome
+    np.testing.assert_array_equal(t(2, 3), t(2, 2))
+    # sum of 2^-|C| / 4 is the (genetic) pedigree kinship
+    for a, b in ((5, 6), (5, 5), (2, 3), (5, 0)):
+        assert t(a, b)[:, 1].sum() / 4 == pytest.approx(p.kinship(a, b, base_generation=0))
+        listed = p.coalescence_paths(a, b, base_generation=0)
+        assert sum(2.0 ** -c.length for c in listed) / 4 == pytest.approx(
+            p.kinship(a, b, base_generation=0))
+    tally = p.coalescence_tally(5, 6, base_generation=0)
+    assert tally[("p", "p")] == (2, 0.5)

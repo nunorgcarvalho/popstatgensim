@@ -140,6 +140,14 @@ def test_design_matrix(pop):
                                   np.arange(c.n, dtype=float)[:, None])
     with pytest.raises(MissingDataError):
         c.design("nope")
+    # audit batch 5, #26: a column with missing or infinite values is refused, not dropped
+    bad = np.arange(c.n, dtype=float)[:, None]
+    bad[0, 0] = np.nan
+    with pytest.raises(ValueError, match="missing or infinite"):
+        c.design(bad)
+    bad[0, 0] = np.inf
+    with pytest.raises(ValueError, match="missing or infinite"):
+        c.design(bad)
 
 
 def test_gwas_designs_forward_with_family_information(pop):

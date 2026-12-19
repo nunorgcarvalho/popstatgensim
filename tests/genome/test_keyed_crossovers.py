@@ -458,3 +458,28 @@ def test_deferred_traits_preserve_keyed_and_match_eager_bit_for_bit(tmp_path):
         ap.run(3)
     assert ap.genome.keyed_full_draws == []
     assert ap.genome.tracked_sites is None
+
+
+def test_keyed_gamma_is_gamma_distributed():
+    """Audit batch 5, #7: Marsaglia and Tsang's log test uses the same uniform as the squeeze
+    (it used ``1 - u``, which inflated the variance: +4% at shape 1)."""
+    stats = pytest.importorskip("scipy.stats")
+    for shape, seed in ((1.0, 3), (4.0, 4), (0.5, 5)):
+        x = K.keyed_gamma_draws(KEY[0], KEY[1], seed, 1, shape, 2.0, 300_000)
+        assert stats.kstest(x, "gamma", args=(shape, 0, 2.0)).pvalue > 1e-3
+        assert x.var() == pytest.approx(shape * 4.0, rel=0.02)
+
+
+def test_keyed_poisson_large_means_and_extreme_uniforms():
+    """Audit batch 5, #23: no underflow of exp(-lam) at large means (it gave 1 for lam >= 745);
+    small means draw exactly as before (one uniform, inversion)."""
+    x = K.keyed_poisson_draws(KEY[0], KEY[1], 7, 1, 2000.0, 20_000)
+    assert x.mean() == pytest.approx(2000.0, rel=0.005)
+    assert x.var() == pytest.approx(2000.0, rel=0.05)
+    small = K.keyed_poisson_draws(KEY[0], KEY[1], 8, 1, 1.7, 50_000)
+    raw = K.philox_raw(KEY[0], KEY[1], 8, 1, 50_000)
+    u = (raw >> np.uint64(11)).astype(np.float64) * 2.0 ** -53
+    stats = pytest.importorskip("scipy.stats")
+    ref = stats.poisson.ppf(u, 1.7)
+    ref = np.where(stats.poisson.cdf(ref, 1.7) <= u, ref + 1, ref)   # smallest k with F(k) > u
+    assert np.mean(small == ref) > 0.9999

@@ -21,7 +21,9 @@ the phenotype would estimate per copy of allele ``"A"``.
 ``h2`` here is the *genic* heritability ``sum_j 2 p0_j (1 - p0_j) b_j^2 / Var(y)``: the formula
 assumes independent sites, and that is the heritability the true weights carry under that
 assumption. Under assortative mating or structure the realized accuracy differs from ``r2``
-(that difference is often what a simulation is for).
+(that difference is often what a simulation is for). When the score's sites miss some causal
+sites, the sum runs over the causal sites in the score (the score cannot capture the rest). A
+trait with a link (``Threshold``...) is refused: its effects are on the liability scale.
 """
 
 from __future__ import annotations
@@ -100,10 +102,19 @@ def simulate_pgs_weights(truth, trait: str | None = None, *, r2: float | None = 
     inside = (pos < site.size) & (site[np.minimum(pos, site.size - 1)] == c_sites)
     b[pos[inside]] = c_b[inside]
 
+    if f"{trait}.liability" in truth.labels:
+        # the effects are on the liability scale and Var(y) on the observed one (audit #11)
+        raise ValueError(f"trait {trait!r} has a link: its effects are on the liability scale, "
+                         "so a PGS accuracy on the observed scale is not defined here")
     var_y = float(truth.var_y[trait])
     if not var_y > 0:
         raise ValueError("Var(y) must be positive")
     genic_all = float(truth.genic_var_A[trait])
+    if not inside.all():
+        # the score sees only the causal sites it contains: their share of the genic variance
+        c_het = 2.0 * p0[c_sites] * (1.0 - p0[c_sites])
+        tot = float(np.sum(c_het * c_b * c_b))
+        genic_all *= float(np.sum((c_het * c_b * c_b)[inside])) / tot if tot > 0 else 0.0
     h2 = genic_all / var_y if h2 is None else float(h2)
     m = float(site.size) if m is None else float(m)
     if not (h2 > 0 and m > 0):

@@ -263,3 +263,33 @@ def test_needs_and_registration():
 
 def pop_pedigree():
     return _pop(n=20, sites=10, generations=2).pedigree
+
+
+def test_identical_twins_at_the_baseline_share_their_alleles():
+    """Audit batch 5, #16: with ``baseline > 0`` the haplotypes that stop at an identical twin of
+    the baseline generation take the code of the genome it carries (`mz_alias`), so an MZ pair
+    in the baseline generation has realized Theta = 1/2 (not 0), as with baseline 0, and their
+    children are related like full sibs' children."""
+    pop = psg.Population(genome=psg.GenomeMap.uniform(150, n_chrom=3, morgans=3.0),
+                         founders=psg.founders.Independent(n=120),
+                         mating=psg.Mating(twins=psg.mating.Twins(mz=0.4, dz=0.0)),
+                         seed=3).run(3)
+    ped, store = pop.pedigree, pop.genome
+    assert ped.mz_alias is not None
+    co, mz, gen = ped.co_twin, ped.twin_mz, np.asarray(ped.generation)
+    first = np.flatnonzero((co >= 0) & (mz == 1) & (np.arange(ped.n) < co) & (gen == 1))
+    assert first.size
+    a, b = first, co[first]
+    th0 = tr.theta_site_average(store, a, b, None, 0).mean(axis=1)
+    np.testing.assert_allclose(th0, 0.5)
+    th1 = tr.theta_site_average(store, a, b, None, 1, ped.mz_alias).mean(axis=1)
+    np.testing.assert_allclose(th1, 0.5)
+    # without the alias the baseline codes split the one genome in two
+    assert np.all(tr.theta_site_average(store, a, b, None, 1).mean(axis=1) == 0.0)
+    # the quantity API passes the alias itself: at the baseline, realized and pedigree kinship
+    # of full sibs (MZ pairs among them) agree exactly
+    m = Q.measure(pop, "mean(Theta - Theta_hat; pairs=full_siblings, base_generation=1)",
+                  pop.cohort(1))
+    assert m.value == pytest.approx(0.0, abs=1e-12)
+    o = tr.allele_origin(store, b, None, 1, ped.mz_alias)
+    np.testing.assert_array_equal(o, tr.allele_origin(store, a, None, 1, ped.mz_alias))

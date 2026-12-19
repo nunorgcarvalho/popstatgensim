@@ -335,3 +335,21 @@ def test_a_study_runs_rdr_on_imputed_parents_as_a_record():
     # it carries enough information about every proband for the rule to keep them
     assert rows["imp:var[o]"].n_units == rows["true:var[o]"].n_units == 300
     assert np.isfinite([rows[f"imp:var[{lab}]"].value for lab in ("o", "p", "op")]).all()
+
+
+@needs_falconer
+def test_rdr_record_proband_pcs_are_over_the_imputation_sites(sparse):
+    """Audit batch 5, #30: with pc_set="proband" the quantity path fits its PCA on the
+    imputation's sites, as the estimator path does (it dropped the imputation and used every
+    site)."""
+    pop = sparse.pop
+    half = list(range(0, pop.genome.n_sites, 2))
+    rec = _rdr_record(imputed={"method": "sibs", "sites": half})
+    rows = Q.evaluate(pop, sparse, [
+        {"id": "rdr", "quantity": "estimator.he",
+         "args": {"trait": "z", "grms": [rec], "pcs": 2, "pc_set": "proband"}}])
+    direct = he(sparse, "z", components="rdr", pcs=2, pc_set="proband",
+                imputed=sparse.impute_parental("sibs", sites=np.asarray(half)))
+    by_id = {r.id: r for r in rows}
+    for row in direct.table():
+        assert by_id[f"rdr:{row.name}"].value == pytest.approx(row.estimate, rel=1e-8)

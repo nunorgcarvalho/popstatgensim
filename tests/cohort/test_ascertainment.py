@@ -416,3 +416,18 @@ def test_indexed_uniforms_bit_identical_to_full_draw():
     idx = np.array([3000, 4500, 6000], dtype=np.int64)
     assert np.array_equal(_indexed_uniforms(r2, N, idx), r1.random(N)[idx])
     assert r2.integers(0, 100, dtype=np.int32) == r1.integers(0, 100, dtype=np.int32)
+
+
+@pytest.mark.parametrize("link", ["probit", "logit"])
+@pytest.mark.parametrize("rate", [0.2, 0.05, 0.01])
+def test_match_raking_converges_at_low_rates(pop1, link, rate):
+    """Audit batch 5, #1: under the probit link the unit raking step diverged at rates below
+    about 6% (rate 0.01 gave a mean propensity of 0.5 and no women); the damped step reaches
+    the rate and the match target."""
+    st = Stage(name="draw", at_risk=AtRisk(birth_year=(None, None)), link=link,
+               base=Base(rate=rate), terms=(Match(on="sex", table={"female": 0.6, "male": 0.4}),))
+    res = ascertain(pop1, Ascertainment(stages=(st,)), seed=1, keep_propensity=True)
+    p = res.propensity["draw"]
+    sex = np.asarray(pop1.individuals.sex)[res.universe[res.at_risk["draw"]]]
+    assert p.mean() == pytest.approx(rate, rel=1e-6)
+    assert p[sex == 0].sum() / p.sum() == pytest.approx(0.6, abs=1e-6)

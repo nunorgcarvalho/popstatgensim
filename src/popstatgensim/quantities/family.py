@@ -159,6 +159,8 @@ def offspring_distribution(ctx, args, *, sex="female", top=4, mated="all", first
         if sex in (None, "all", "both"):
             raise ValueError("a mate-pair condition needs sex female or male")
         n0 = ids.size
+        # ever_share is the documented share with at least one spell, before any filter
+        n_ever = int((O.union_summary(h, ids, sx)["spells"] > 0).sum())       # (audit #34)
         ids, u = O.select_mated(h, ids, sx, mated, fu, fa, calendar)
     k = (O.offspring_counts_until(ctx.pedigree, ids, calendar, float(until))
          if until is not None else O.offspring_counts(ctx.pedigree, ids))
@@ -166,7 +168,7 @@ def offspring_distribution(ctx, args, *, sex="female", top=4, mated="all", first
     out[f"{top}+"] = _mean(ctx, k >= top, ids, se)
     out["mean"] = _mean(ctx, k, ids, se)
     if cond:
-        out["ever_share"] = Estimate(float(ids.size / n0) if n0 else _NAN, None, "none", int(n0))
+        out["ever_share"] = Estimate(float(n_ever / n0) if n0 else _NAN, None, "none", int(n0))
         out["first_union_year"] = _mean(ctx, u["first"], ids, se)
         out["first_union_age"] = _mean(ctx, u["age"], ids, se)
     return out
