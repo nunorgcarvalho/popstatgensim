@@ -663,9 +663,32 @@ def on_cohort(fn, cohort, trait, components, *, covariates=None, truth=None, pcs
 # -- LDSC and PRS-CS on cohorts: the records are built here ---------------------------------------
 
 def _gwas(cohort, trait: str, design: str, covariates, pcs: int, n_threads: int | None = None):
+    """The GWAS a summary-statistic method (LDSC, PRS-CS) reads: a plain `SumStats` whose ``n``
+    is the sample size those methods assume. For ``"sib_difference"`` that is the population-
+    equivalent N_eff of each site, ``Var(y) / (se^2 2 f (1 - f))`` (the unrelated sample whose
+    GWAS has the same standard error; Tan et al.'s unit), not the number of people used, which
+    overstates it about threefold for sibling pairs (audit batch 5, #3). ``"trio"`` returns
+    direct and parental statistics and is refused."""
+    from dataclasses import replace
+
+    if design == "trio":
+        raise ValueError("LDSC and PRS-CS on a cohort take design='population' or "
+                         "'sib_difference'; a trio GWAS has direct and parental effects (run "
+                         "cohort.gwas(..., design='trio') and pass its .direct with its N_eff)")
     t, c = _split(trait)
-    return cohort.gwas(t, component=c, design=design, covariates=covariates, pcs=pcs,
-                       n_threads=n_threads)
+    ss = cohort.gwas(t, component=c, design=design, covariates=covariates, pcs=pcs,
+                     n_threads=n_threads)
+    if design == "sib_difference":
+        y = cohort.phenotype(t, c)
+        var_y = float(np.nanvar(y, ddof=1))
+        het = 2.0 * ss.freq * (1.0 - ss.freq)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            n = var_y / (ss.se * ss.se * het)
+        ok = np.isfinite(n) & (n > 0)
+        if not ok.any():
+            raise ValueError("sib_difference GWAS: no site has a finite standard error")
+        ss = replace(ss, n=np.where(ok, n, np.median(n[ok])))
+    return ss
 
 
 def _h2_truth(cohort, trait: str) -> dict | None:

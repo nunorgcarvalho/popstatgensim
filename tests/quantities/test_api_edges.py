@@ -292,3 +292,24 @@ def test_ldsc_rg_and_prscs_on_a_cohort(ld_pop):
     np.testing.assert_allclose(pgs.beta if hasattr(pgs, "beta") else pgs.result.params["phi"][0],
                                hand_pgs.beta if hasattr(hand_pgs, "beta") else hand_pgs.result.params["phi"][0])
     assert pgs.result.params == hand_pgs.result.params
+
+
+def test_sib_difference_sumstats_carry_their_effective_n(ld_pop):
+    """Audit batch 5, #3: a sib-difference GWAS for LDSC or PRS-CS carries the population-
+    equivalent N_eff of each site, not the number of people used (about 3 times too large for
+    sibling pairs, so LDSC's h2 came out about a third of the truth); a trio GWAS is refused."""
+    from popstatgensim import estimators as est
+    from popstatgensim.estimators._cohort import _gwas
+
+    c = ld_pop.cohort(generations=[-1])
+    raw = c.gwas("y", design="sib_difference")
+    ss = _gwas(c, "y", "sib_difference", None, 0)
+    var_y = np.nanvar(c.phenotype("y"), ddof=1)
+    want = var_y / (raw.se ** 2 * 2 * raw.freq * (1 - raw.freq))
+    ok = np.isfinite(want)
+    np.testing.assert_allclose(ss.n[ok], want[ok])
+    assert np.median(ss.n) < 0.7 * float(np.median(raw.n))
+    # the population design keeps its N
+    np.testing.assert_array_equal(_gwas(c, "y", "population", None, 0).n, c.gwas("y").n)
+    with pytest.raises(ValueError, match="trio"):
+        est.ldsc_h2(c, "y", design="trio", intercept=1.0)
