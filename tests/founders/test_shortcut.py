@@ -189,6 +189,23 @@ def test_default_path_is_unchanged():
         np.testing.assert_array_equal(getattr(a, k), getattr(b, k))
 
 
+def test_point_walks_agree_with_composition_at_every_breakpoint():
+    """`ancestors_at` (one compiled walk per point) gives the composed mosaic's ids at every
+    level, including at the breakpoints themselves (ties and block edges)."""
+    lab = _labels()
+    n, tot = lab.n_haps, MAP.total_ticks
+    for upto in (1, 4, lab.J):
+        o, s, e, L = lab.compose(np.arange(n), np.zeros(n, np.int64), np.full(n, tot, np.int64),
+                                 np.arange(n), upto=upto)
+        np.testing.assert_array_equal(lab.ancestors_at(o, s, upto), L)
+        np.testing.assert_array_equal(lab.ancestors_at(o, e - 1, upto), L)
+    # any shape; level 0 is the haplotype itself
+    h = np.arange(6).reshape(2, 3)
+    x = np.full((2, 3), tot // 2)
+    assert lab.ancestors_at(h, x).shape == (2, 3)
+    np.testing.assert_array_equal(lab.ancestors_at(h, x, 0), h)
+
+
 def _composed_take(h, sites, rows=None):
     """`take` with every chromosome composed over its span (the original read)."""
     import popstatgensim.founders.shortcut as S
@@ -246,3 +263,16 @@ def test_store_reads_equal_the_composed_founder_reads(mutation_rate):
             # flips are the only differences, and genotypes follow the haplotypes
             assert (H != ref).mean() < 0.05
         np.testing.assert_array_equal(store.genotypes(idx, sites), H.sum(1))
+
+
+def test_no_composed_piece_crosses_a_chromosome_start():
+    """Regression: touching pieces with the same pointer on either side of a chromosome start
+    were merged, and the merged piece walked the next levels with the first chromosome's chunk
+    process. Every piece now ends at or before a chromosome end, at every level and chunking."""
+    lab = _labels()
+    n, tot = lab.n_haps, MAP.total_ticks
+    b = lab.chrom_ticks[1:-1]
+    for chunk in (1 << 18, 5):
+        o, s, e, L = lab.compose(np.arange(n), np.zeros(n, np.int64), np.full(n, tot, np.int64),
+                                 np.arange(n), chunk=chunk, n_threads=2)
+        assert not np.any((s[:, None] < b) & (e[:, None] > b))

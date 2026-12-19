@@ -132,7 +132,9 @@ def compose_level(seed, lvl, qh, qs, qe, qid, qreg, qchrom, bounds, lam, width, 
     """Pieces of the level-(lvl+1) mosaic over the query intervals ``[qs, qe)`` of haplotypes
     ``qid`` (owner ``qh``, region ``qreg``, chromosome ``qchrom``), in query order; touching
     pieces of one owner with the same pointer are merged. Returns the count, or -1 when the
-    output arrays are too small."""
+    output arrays are too small. Pieces are never merged across a chromosome start: each
+    chromosome has its own chunk processes, so a merged piece would walk the next levels with
+    the wrong chromosome's."""
     pos = np.empty(MAX_EVENTS, np.int64)
     u1 = np.empty(MAX_EVENTS)
     u2 = np.empty(MAX_EVENTS)
@@ -158,7 +160,8 @@ def compose_level(seed, lvl, qh, qs, qe, qid, qreg, qchrom, bounds, lam, width, 
                     continue
                 q = _draw_ptr(u1[ev], u2[ev], qreg[t], lvl, alpha, pooled, cum, P, off)
                 if q != ptr:
-                    if n > 0 and oh[n - 1] == qh[t] and oid[n - 1] == ptr and oe[n - 1] == cur:
+                    if (n > 0 and oh[n - 1] == qh[t] and oid[n - 1] == ptr and oe[n - 1] == cur
+                            and cur != c0):
                         oe[n - 1] = p
                     else:
                         if n >= cap:
@@ -170,7 +173,8 @@ def compose_level(seed, lvl, qh, qs, qe, qid, qreg, qchrom, bounds, lam, width, 
                         n += 1
                     ptr = q
                     cur = p
-        if n > 0 and oh[n - 1] == qh[t] and oid[n - 1] == ptr and oe[n - 1] == cur:
+        if (n > 0 and oh[n - 1] == qh[t] and oid[n - 1] == ptr and oe[n - 1] == cur
+                and cur != c0):
             oe[n - 1] = e
         else:
             if n >= cap:
@@ -236,12 +240,24 @@ def label_alleles(seed, labels, sites, thr, out):
 
 
 @nb.njit(cache=True)
-def merge_runs(owner, start, end, lab, keep):
-    """Mark pieces that start a new run (owner or label changes, or a gap)."""
+def merge_runs(owner, start, end, lab, bounds, keep):
+    """Mark pieces that start a new run (owner or label changes, a gap, or a chromosome start
+    in ``bounds``, sorted)."""
     n = owner.shape[0]
+    j = 0
     for t in range(n):
         keep[t] = (t == 0 or owner[t] != owner[t - 1] or lab[t] != lab[t - 1]
                    or start[t] != end[t - 1])
+        if not keep[t]:
+            lo, hi = 0, bounds.shape[0]
+            while lo < hi:
+                mid = (lo + hi) >> 1
+                if bounds[mid] < start[t]:
+                    lo = mid + 1
+                else:
+                    hi = mid
+            if lo < bounds.shape[0] and bounds[lo] == start[t]:
+                keep[t] = True
 
 
 # ---------------------------------------------------------------------------------------------

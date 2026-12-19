@@ -295,9 +295,9 @@ class NestedLabels:
                 chunk: int = 1 << 18, n_threads: int | None = None):
         """Labels over query intervals: each ``[start, end)`` (ticks) of founder haplotype
         ``hap`` (owner ``owner``) becomes the pieces of its level-``upto`` ancestors (default
-        ``J``: the labels). Queries are cut at chromosome bounds. Returns ``(owner, start, end,
-        label)`` int64 arrays in query order, touching pieces of one owner with the same label
-        merged (queries of one owner must be given in order of position). Chunks of ``chunk``
+        ``J``: the labels). Queries are cut at chromosome bounds, and no piece crosses one.
+        Returns ``(owner, start, end, label)`` int64 arrays in query order, touching pieces of
+        one owner with the same label merged within a chromosome (queries of one owner must be given in order of position). Chunks of ``chunk``
         queries run on ``n_threads`` threads (default: numba's thread count); the result does
         not depend on either."""
         import numba
@@ -323,7 +323,7 @@ class NestedLabels:
         o, s, e, i = (np.concatenate(x) for x in zip(*parts))
         if len(parts) > 1:
             keep = np.empty(o.size, dtype=np.bool_)
-            k.merge_runs(o, s, e, i, keep)
+            k.merge_runs(o, s, e, i, self.chrom_ticks, keep)
             if not keep.all():
                 first = np.flatnonzero(keep)
                 last = np.r_[first[1:] - 1, o.size - 1]
