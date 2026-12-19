@@ -107,7 +107,7 @@ def test_birth_interval_tables_shape():
 
 def test_birth_interval_targets_follow_the_transcriptions():
     """Each entry of uk_birth_intervals_1941_1971 is the stated average of the transcribed rows:
-    Table 3 medians over 1951-1966 (months to years), Table 5 bins over 1951, 1956, 1961, 1966."""
+    Table 3 medians and Table 4 interquartile ranges over 1951-1966 (months to years), Table 5 bins over 1951, 1956, 1961, 1966."""
     import numpy as np
 
     T = {e.id: e for e in MF.target_set("uk_birth_intervals_1941_1971")}
@@ -118,6 +118,12 @@ def test_birth_interval_targets_follow_the_transcriptions():
         rows = [r[i] for r in t3["rows"] if str(r[0]).isdigit() and 1951 <= int(r[0]) <= 1966]
         assert len(rows) == 16
         assert T[f"{name}_median"].value == pytest.approx(np.mean(rows) / 12, abs=1e-4)
+    t4 = yaml.safe_load((SOURCES / "nibhrolchain1987_table4_interquartile_ranges.yaml").read_text())
+    for name in ("B12", "B23"):
+        i = t4["columns"].index(name)
+        rows = [r[i] for r in t4["rows"] if str(r[0]).isdigit() and 1951 <= int(r[0]) <= 1966]
+        assert len(rows) == 16
+        assert T[f"{name}_iqr"].value == pytest.approx(np.mean(rows) / 12, abs=1e-4)
     years = [t5["columns"].index(y) for y in ("1951", "1956", "1961", "1966")]
     for name, birth in (("B12", "birth_2"), ("B23", "birth_3")):
         rows = t5["rows"][birth]

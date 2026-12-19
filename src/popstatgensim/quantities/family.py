@@ -219,7 +219,7 @@ def multi_mate_parents(ctx, args, *, sex="female", se="jackknife"):
 
 @quantity("birth_interval", needs=("pedigree", "birth_year"), index="moment")
 def birth_interval(ctx, args, *, sex="female", order=1, cap=None, quantile=None, below=None,
-                   whole_years=False, se="jackknife"):
+                   iqr=False, whole_years=False, se="jackknife"):
     """Interval in years between the ``order``-th and the next birth of the cohort's members of
     ``sex`` with at least ``order + 1`` offspring (``order=1``: first to second birth), one value
     per such parent: components ``mean`` and ``sd`` (population SD).
@@ -233,7 +233,10 @@ def birth_interval(ctx, args, *, sex="female", order=1, cap=None, quantile=None,
     where the median of whole-year intervals jumps between integers). ``below``: adds the component
     ``share_below``, the share of the intervals shorter than ``below`` years (with ``whole_years``,
     of the smoothed intervals: `population.outcomes.interval_share_below`; a published share under
-    24 months is ``below=2``), with the binomial SE ``sqrt(p (1 - p) / n)``."""
+    24 months is ``below=2``), with the binomial SE ``sqrt(p (1 - p) / n)``. ``iqr``: adds the
+    component ``iqr``, the upper minus the lower quartile (same smoothing), with the asymptotic SE
+    of a difference of two sample quantiles,
+    ``sqrt((3/16) / f1**2 + (3/16) / f3**2 - (2/16) / (f1 f3)) / sqrt(n)``."""
     ids = _sex_ids(ctx, sex)
     year = _birth_years(ctx, "birth_interval")
     gap, par = O.birth_intervals(ctx.pedigree, ids, year, int(order))
@@ -252,6 +255,14 @@ def birth_interval(ctx, args, *, sex="female", order=1, cap=None, quantile=None,
         p_ = O.interval_share_below(gap, float(below), whole_years=bool(whole_years))
         s_ = float(np.sqrt(p_ * (1 - p_) / gap.size)) if gap.size else None
         out["share_below"] = Estimate(p_, s_, "analytic" if s_ is not None else "none", int(gap.size))
+    if iqr:
+        q1, f1 = O.interval_quantile(gap, 0.25, whole_years=bool(whole_years))
+        q3, f3 = O.interval_quantile(gap, 0.75, whole_years=bool(whole_years))
+        s_ = None
+        if gap.size and f1 > 0 and f3 > 0:
+            var = (3 / 16) / f1**2 + (3 / 16) / f3**2 - (2 / 16) / (f1 * f3)
+            s_ = float(np.sqrt(max(var, 0.0) / gap.size))
+        out["iqr"] = Estimate(float(q3 - q1), s_, "analytic" if s_ is not None else "none", int(gap.size))
     return out
 
 

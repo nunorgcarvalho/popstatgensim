@@ -455,6 +455,32 @@ def test_interval_share_below_whole_years():
     assert 0 <= got["share_below"] <= 1
 
 
+
+def test_birth_interval_iqr():
+    # the component is the upper minus the lower quartile of the same (smoothed) intervals
+    ped = _with_years(_random_pedigree(5))
+    fem = np.flatnonzero((ped.generation == 1) & (ped.sex == 0))
+    for wy in ("true", "false"):
+        m = Q.measure(ped, f"birth_interval(; cap=10, iqr=true, whole_years={wy})", fem)
+        got = dict(zip(m.index["labels"], m.value))
+        q = {}
+        for p_ in (0.25, 0.75):
+            mq = Q.measure(ped, f"birth_interval(; cap=10, quantile={p_}, whole_years={wy})", fem)
+            q[p_] = dict(zip(mq.index["labels"], mq.value))["quantile"]
+        q1, q3 = q[0.25], q[0.75]
+        assert got["iqr"] == pytest.approx(q3 - q1)
+        assert dict(zip(m.index["labels"], m.se))["iqr"] > 0
+    # the asymptotic SE against the spread over replicates (exponential intervals: IQR ln 3)
+    rng = np.random.default_rng(3)
+    reps = []
+    for _ in range(400):
+        x = rng.exponential(1.0, 2000)
+        reps.append(O.interval_quantile(x, 0.75)[0] - O.interval_quantile(x, 0.25)[0])
+    f1, f3 = 0.75, 0.25  # exponential density at its quartiles
+    se = math.sqrt(((3 / 16) / f1**2 + (3 / 16) / f3**2 - (2 / 16) / (f1 * f3)) / 2000)
+    assert np.mean(reps) == pytest.approx(math.log(3), abs=0.01)
+    assert np.std(reps) == pytest.approx(se, rel=0.15)
+
 # -- offspring distribution among women who ever mated (the 1946 Family Census check) -----------
 
 def _census_pedigree():
