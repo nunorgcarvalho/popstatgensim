@@ -1326,7 +1326,8 @@ def _kinship_liability(pop, root: int, base_generation, inbreeding: bool) -> np.
     pedigree: founders (unknown parents, or at or before ``base_generation``) draw a standard
     normal; a child takes the mean of its parents plus a Mendelian deviation of variance
     ``(1 - (F_mother + F_father)/2) / 2`` (one known parent: half its value, plus variance
-    ``3/4 - F_parent/4``). Each person's deviation is keyed by (root, person)."""
+    ``3/4 - F_parent/4``). Each person's deviation is keyed by (root, person). A second identical
+    twin takes its co-twin's value (`Pedigree.mz_alias`), so their covariance is ``1 + F``."""
     ind = pop.individuals
     N = ind.n
     mo, fa = np.asarray(ind.mother), np.asarray(ind.father)
@@ -1335,6 +1336,7 @@ def _kinship_liability(pop, root: int, base_generation, inbreeding: bool) -> np.
     founder = (mo < 0) & (fa < 0)
     if base_generation is not None:
         founder |= gen <= base_generation
+    alias = pop.pedigree.mz_alias        # None without identical twins
     F = np.zeros(N)
     if inbreeding:
         par = np.unique(np.concatenate([mo[~founder], fa[~founder]]))
@@ -1354,6 +1356,10 @@ def _kinship_liability(pop, root: int, base_generation, inbreeding: bool) -> np.
         p = np.where(m[one] >= 0, m[one], f[one])
         out[one] = 0.5 * a[p] + np.sqrt(0.75 - 0.25 * F[p]) * zz[one]
         a[sl] = out
+        if alias is not None:
+            # identical twins have one genome: a second twin takes its co-twin's value (#12)
+            tw = sl[alias[sl] != sl]
+            a[tw] = a[alias[tw]]
     return a
 
 

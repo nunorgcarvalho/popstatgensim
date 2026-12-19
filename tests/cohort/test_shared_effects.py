@@ -595,3 +595,19 @@ def test_record_and_card_list_crossed_effects(demes_pop):
     rec = r.to_record(demes_pop)
     assert rec.info["stages"][0]["terms"] == [f"shared:{CROSS}"]
     assert rec.info["digest"] == d.digest()
+
+
+def test_kinship_liability_gives_identical_twins_one_value():
+    """Audit batch 5, #12: a second identical twin takes its co-twin's kinship liability
+    (independent Mendelian deviations gave MZ pairs a correlation of 1/2), and the twins'
+    children are related like full sibs' children through it."""
+    from popstatgensim.cohort.ascertainment import _kinship_liability
+
+    pop = psg.Population(genome=psg.GenomeMap.uniform(50), founders=psg.founders.Independent(n=300),
+                         mating=psg.Mating(twins=psg.mating.Twins(mz=0.4, dz=0.0)),
+                         traits=None, seed=6).run(3)
+    ped = pop.pedigree
+    assert ped.mz_alias is not None
+    second = np.flatnonzero(ped.mz_alias != np.arange(ped.n))
+    a = _kinship_liability(pop, 11, None, True)
+    np.testing.assert_array_equal(a[second], a[ped.mz_alias[second]])
