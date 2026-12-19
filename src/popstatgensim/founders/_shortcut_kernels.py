@@ -242,3 +242,158 @@ def merge_runs(owner, start, end, lab, keep):
     for t in range(n):
         keep[t] = (t == 0 or owner[t] != owner[t - 1] or lab[t] != lab[t - 1]
                    or start[t] != end[t - 1])
+
+
+# ---------------------------------------------------------------------------------------------
+# Point queries: labels and alleles at (haplotype, position) pairs
+# ---------------------------------------------------------------------------------------------
+
+#: Points per parallel task of the point kernels (scratch arrays are allocated once per task).
+POINT_TASK = 512
+
+
+@nb.njit(inline="always", cache=True)
+def _region_at(lvl, ident, region0, pooled, off):
+    """Region of haplotype ``ident`` of level ``lvl`` (0: founder haplotypes; 0 when pooled):
+    `NestedLabels.region_of`."""
+    if lvl == 0:
+        return region0[ident]
+    if pooled[lvl - 1]:
+        return np.int64(0)
+    row = off[lvl - 1]
+    lo, hi = 0, row.shape[0]
+    while lo < hi:                                 # searchsorted(row, ident, side="right") - 1
+        mid = (lo + hi) >> 1
+        if row[mid] <= ident:
+            lo = mid + 1
+        else:
+            hi = mid
+    return np.int64(lo - 1)
+
+
+@nb.njit(inline="always", cache=True)
+def _ptr_at_point(seed, lvl, ident, region, chrom, c0, c1, x, lam, width, tpm, alpha, pooled, cum,
+                  P, off):
+    """`_ptr_at` without the sorted event arrays: the same pointer. The hash prefix of
+    ``(seed, lvl, ident, chrom)`` is computed once, and each block keeps only its last event at
+    or before ``x`` (the latest drawn among equal positions, as `_block_events`'s stable sort
+    orders them)."""
+    W = width[lvl]
+    mu = lam[lvl] * W / tpm
+    emu = np.exp(-mu)
+    z = _mix(np.uint64(seed))
+    z = _mix(z ^ np.uint64(lvl))
+    z = _mix(z ^ np.uint64(ident))
+    z = _mix(z ^ np.uint64(chrom))
+    b = (x - c0) // W
+    while b >= 0:
+        u, st = _unif(_mix(z ^ np.uint64(b + 1)))
+        p = emu
+        cm = p
+        k = 0
+        while u > cm and k < MAX_EVENTS:
+            k += 1
+            p *= mu / k
+            cm += p
+        base = c0 + b * W
+        best = np.int64(-1)
+        ba = 0.0
+        bb = 0.0
+        for e in range(k):
+            v, st = _unif(st)
+            xx = np.int64(v * W)
+            a, st = _unif(st)
+            bq, st = _unif(st)
+            q = base + xx
+            if q <= x and q < c1 and xx >= best:
+                best = xx
+                ba = a
+                bb = bq
+        if best >= 0:
+            return _draw_ptr(ba, bb, region, lvl, alpha, pooled, cum, P, off)
+        b -= 1
+    a, st = _unif(_mix(z ^ np.uint64(0)))
+    bq, st = _unif(st)
+    return _draw_ptr(a, bq, region, lvl, alpha, pooled, cum, P, off)
+
+
+@nb.njit(inline="always", cache=True)
+def _label_at(seed, ident, x, upto, region0, bounds, lam, width, tpm, alpha, pooled, cum, P, off,
+              pos, u1, u2):
+    """The level-``upto`` ancestor of founder haplotype ``ident`` at tick ``x``: the label where
+    ``upto`` is ``J`` (the same as composing its mosaic, `compose_level`, at ``x``)."""
+    lo, hi = 0, bounds.shape[0]
+    while lo < hi:                                 # chromosome: searchsorted(bounds, x, "right") - 1
+        mid = (lo + hi) >> 1
+        if bounds[mid] <= x:
+            lo = mid + 1
+        else:
+            hi = mid
+    c = lo - 1
+    c0, c1 = bounds[c], bounds[c + 1]
+    for lvl in range(upto):
+        reg = _region_at(lvl, ident, region0, pooled, off)
+        ident = _ptr_at_point(seed, lvl, ident, reg, c, c0, c1, x, lam, width, tpm, alpha,
+                              pooled, cum, P, off)
+    return ident
+
+
+@nb.njit(cache=True, nogil=True, parallel=True)
+def labels_at_points(seed, hap, x, upto, region0, bounds, lam, width, tpm, alpha, pooled, cum, P,
+                     off, out):
+    """``out[t]``: the level-``upto`` ancestor of founder haplotype ``hap[t]`` at tick ``x[t]``."""
+    n = hap.shape[0]
+    for task in nb.prange((n + POINT_TASK - 1) // POINT_TASK):
+        pos = np.empty(MAX_EVENTS, np.int64)
+        u1 = np.empty(MAX_EVENTS)
+        u2 = np.empty(MAX_EVENTS)
+        for t in range(task * POINT_TASK, min(n, (task + 1) * POINT_TASK)):
+            out[t] = _label_at(seed, np.int64(hap[t]), np.int64(x[t]), upto, region0, bounds,
+                               lam, width, tpm, alpha, pooled, cum, P, off, pos, u1, u2)
+
+
+@nb.njit(cache=True, nogil=True, parallel=True)
+def alleles_at_points(seed, aseed, hap, site, ticks, thr, upto, region0, bounds, lam, width, tpm,
+                      alpha, pooled, cum, P, off, out):
+    """``out[t]``: the allele of founder haplotype ``hap[t]`` at site ``site[t]`` (tick
+    ``ticks[site]``): that of its label there, as `label_alleles` draws it."""
+    n = hap.shape[0]
+    for task in nb.prange((n + POINT_TASK - 1) // POINT_TASK):
+        pos = np.empty(MAX_EVENTS, np.int64)
+        u1 = np.empty(MAX_EVENTS)
+        u2 = np.empty(MAX_EVENTS)
+        for t in range(task * POINT_TASK, min(n, (task + 1) * POINT_TASK)):
+            k = site[t]
+            lab = _label_at(seed, np.int64(hap[t]), np.int64(ticks[k]), upto, region0, bounds,
+                            lam, width, tpm, alpha, pooled, cum, P, off, pos, u1, u2)
+            zs = _mix(np.uint64(aseed) ^ _mix(np.uint64(k)))
+            z = _mix(zs ^ np.uint64(lab))
+            out[t] = 1 if (z >> _S11) < thr[k] else 0
+
+
+@nb.njit(cache=True, nogil=True, parallel=True)
+def alleles_at_origin(seed, aseed, org, cols, ticks, thr, upto, region0, bounds, lam, width, tpm,
+                      alpha, pooled, cum, P, off, out):
+    """``out[i, k, j]``: the allele of founder haplotype ``org[i, k, j]`` at site ``cols[j]``
+    (`alleles_at_points` on a decoded origin array; a negative origin gives 0)."""
+    N, w = org.shape[0], org.shape[2]
+    zs = np.empty(w, np.uint64)
+    for j in range(w):
+        zs[j] = _mix(np.uint64(aseed) ^ _mix(np.uint64(cols[j])))
+    for q in nb.prange(2 * N):
+        i, k = q >> 1, q & 1
+        pos = np.empty(MAX_EVENTS, np.int64)
+        u1 = np.empty(MAX_EVENTS)
+        u2 = np.empty(MAX_EVENTS)
+        src = org[i, k]
+        dst = out[i, k]
+        for j in range(w):
+            f = src[j]
+            if f < 0:
+                dst[j] = 0
+                continue
+            c = cols[j]
+            lab = _label_at(seed, np.int64(f), np.int64(ticks[c]), upto, region0, bounds, lam,
+                            width, tpm, alpha, pooled, cum, P, off, pos, u1, u2)
+            z = _mix(zs[j] ^ np.uint64(lab))
+            dst[j] = 1 if (z >> _S11) < thr[c] else 0

@@ -187,3 +187,62 @@ def test_default_path_is_unchanged():
     a, b = p.genome.mosaics(idx), p.genome.ibd_mosaics(idx)
     for k in ("offsets", "left", "founder"):
         np.testing.assert_array_equal(getattr(a, k), getattr(b, k))
+
+
+def _composed_take(h, sites, rows=None):
+    """`take` with every chromosome composed over its span (the original read)."""
+    import popstatgensim.founders.shortcut as S
+
+    old = S.POINT_SITES_PER_MORGAN
+    S.POINT_SITES_PER_MORGAN = 0.0
+    try:
+        return h.take(sites, rows)
+    finally:
+        S.POINT_SITES_PER_MORGAN = old
+
+
+def test_point_reads_equal_composed_reads():
+    f = SPEC.generate(MAP, np.random.default_rng(3))
+    h = f.haplotypes
+    rng = np.random.default_rng(0)
+    rows = rng.integers(0, h.n_haplotypes, 50)
+    for sites in (np.arange(MAP.n_sites), np.sort(rng.choice(MAP.n_sites, 23, replace=False))):
+        B = _composed_take(h, sites, rows)
+        np.testing.assert_array_equal(h.take(sites, rows), B)
+        np.testing.assert_array_equal(h.alleles_at(rows[:, None], sites[None, :]), B)
+        org = np.stack([rows[:25], rows[25:]], 1)[:, :, None].repeat(sites.size, 2)
+        org = org.astype(np.int32)
+        org[3, 1, :5] = -1
+        for dedup in (True, False):
+            A = h.alleles_at_origin(org, sites, dedup=dedup)
+            np.testing.assert_array_equal(A[:, 0], B[:25])
+            np.testing.assert_array_equal(A[4:, 1], B[29:])
+            assert not A[3, 1, :5].any()
+    with pytest.raises(IndexError):
+        h.alleles_at([h.n_haplotypes], [0])
+
+
+@pytest.mark.parametrize("mutation_rate", [None, 0.002])
+def test_store_reads_equal_the_composed_founder_reads(mutation_rate):
+    """Genotype and haplotype reads of a cohort (one founder point per haplotype and site) give
+    the alleles of the composed founder rows at the decoded origins, flips included."""
+    pop = psg.Population(founders=SPEC, genome=MAP, seed=7, storage="mosaic",
+                         mutation_rate=mutation_rate)
+    pop.run(3)
+    store = pop.genome
+    idx = pop.cohort(generations=[-1, -2]).idx[::2]
+    rng = np.random.default_rng(2)
+    full = np.arange(MAP.n_sites)
+    B = _composed_take(store.founders, full)
+    for sites in (None, slice(17, 301), np.sort(rng.choice(MAP.n_sites, 37, replace=False))):
+        cols = full[sites] if sites is not None else full
+        org = store.origin(idx, sites)
+        ref = B[org, cols[None, None, :]]
+        H = store.haplotypes(idx, sites)
+        if mutation_rate is None:
+            np.testing.assert_array_equal(H, ref)
+        else:
+            assert (H != ref).any()
+            # flips are the only differences, and genotypes follow the haplotypes
+            assert (H != ref).mean() < 0.05
+        np.testing.assert_array_equal(store.genotypes(idx, sites), H.sum(1))

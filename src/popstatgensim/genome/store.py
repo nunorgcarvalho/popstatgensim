@@ -819,6 +819,8 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
                 _k.decode_origin(mos.offsets, mos.left, mos.founder, rows, sel, sv.ticks,
                                  tix, tsh, out)
         return out
+    if hasattr(fh, "alleles_at_origin"):
+        return _decode_points(fh, parts, n, sv, what)
     dosage = what == "genotypes"
     out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
     if m == 0 or n == 0:
@@ -883,6 +885,43 @@ def _decode_parts(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites, what: 
         finally:
             if need is not None:
                 row_of[need] = -1
+    return out
+
+
+#: Haplotype-site points per block of `_decode_points` (its origin array is 4 bytes a point).
+POINT_BLOCK = 1 << 24
+
+
+def _decode_points(fh: FounderHaplotypes, parts: list, n: int, sv: _Sites,
+                   what: str) -> np.ndarray:
+    """`_decode_parts` for founders whose alleles are drawn per point (``fh.alleles_at_origin``,
+    the shortcut founders): each block decodes the founder haplotype copied at every
+    (haplotype, site) and reads only those founder alleles, rather than every founder row a
+    block touches at every site of the block. Flips are applied as in `_decode_parts`."""
+    m = sv.m
+    dosage = what == "genotypes"
+    out = np.empty((n, m) if dosage else (n, 2, m), dtype=np.uint8)
+    if m == 0 or n == 0:
+        return out
+    flips = any(mos.has_flips for mos, _, _ in parts)
+    width = max(1, min(DECODE_BLOCK, POINT_BLOCK // (2 * n)))
+    for c0, c1 in sv.blocks(width):
+        ticks = sv.ticks[c0:c1]
+        tix, tsh = _tick_index(ticks)
+        cols = (np.arange(sv.start + c0, sv.start + c1, dtype=np.int64) if sv.is_range
+                else np.ascontiguousarray(sv.idx[c0:c1]))
+        org = np.full((n, 2, c1 - c0), -1, dtype=np.int32)
+        for mos, rows, sel in parts:
+            _k.decode_origin(mos.offsets, mos.left, mos.founder, rows, sel, ticks, tix, tsh, org)
+        hap = fh.alleles_at_origin(org, cols)
+        if flips:
+            for mos, rows, sel in parts:
+                if mos.has_flips:
+                    _k.apply_flips(mos.flip_offsets, mos.flip_sites, rows, sel, cols, hap, 0)
+        if dosage:
+            np.add(hap[:, 0], hap[:, 1], out=out[:, c0:c1])
+        else:
+            out[:, :, c0:c1] = hap
     return out
 
 
@@ -1692,7 +1731,8 @@ class MosaicStore(GenomeStore):
                 _k.pack_dosages_bed(x, out, out_row0)
                 return
         prep = self._resolve(prep)
-        if not self._site and len(prep) == 1 and not prep[0][0].has_flips:
+        if (not self._site and len(prep) == 1 and not prep[0][0].has_flips
+                and not hasattr(self.founders, "alleles_at_origin")):
             mos, rows, sel = prep[0]
             if isinstance(prep, _Prep):
                 if prep._bed_inv is None:
