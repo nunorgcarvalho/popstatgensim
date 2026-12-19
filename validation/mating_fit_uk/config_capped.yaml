@@ -437,6 +437,14 @@ spacing_factor:
        interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr, B12_under_24m, B23_under_24m],
        inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.rise, fertility_by_parity.fall,
                 fertility_by_age.midpoint, fertility_by_age.scale]}
+    # the rise-and-fall curve again from a second start (rise and fall matching the free fit's h1, h2),
+    # to check that its fit above is not a local minimum
+    - {name: rise_fall_b, start_from: age,
+       shapes: {fertility_by_parity: {shape: parity_rise_fall, rise: 3.3, fall: 2.15}},
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.rise, fertility_by_parity.fall,
+                fertility_by_age.midpoint, fertility_by_age.scale]}
   # the fits of the local Jacobian (the surface is drawn around the first; spacing_factor_profile.json
   # is the first's export)
   analyze: [age, drop, rise_fall]
