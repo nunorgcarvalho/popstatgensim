@@ -3166,6 +3166,17 @@ def _last_step_stage(name):
 STAGES.update({n: _last_step_stage(n) for n in ("last_step", "last_step_report")})
 
 
+def _curve_1955_stage(name):
+    def run(C, a):
+        import curve_1955 as CV
+
+        return getattr(CV, f"stage_{name}")(sys.modules[__name__], C, a)
+    return run
+
+
+STAGES.update({n: _curve_1955_stage(n) for n in ("curve_1955", "curve_1955_report")})
+
+
 def stage_capped(C, a):
     """Every stage of the capped re-mating fit (config_capped.yaml), in order."""
     for s in ("sensitivity", "fit3", "verify3", "childless", "rounds_fs", "spacing", "spacing_fit", "export2",

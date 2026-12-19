@@ -468,6 +468,26 @@ last_step:
   # rule (solved fertility level at the mean of the adults' generations 0-1, before the tail)
   recalibrate: {ref_generations: 2, seed: 1, iterations: 4}
 
+# The 1955 generation's own family-size curve (stage curve_1955, then curve_1955_report;
+# validation/mating_fit_uk/curve_1955.py; 2026-12-18, user option A): the profile `fit` (an exported
+# spacing_factor_profile_<drop | rise_fall>.json, set with --set curve_1955.fit=<path>) with the new
+# last step, adults' generation 7 given its own two curve parameters and its ever-mating shift
+# (the delivered fit's rule), fitted on one seed to ONS childlessness and the completed
+# distribution, then read at the verify seeds.
+curve_1955:
+  fit: null
+  generation: 7                  # born about 1955
+  last_step: 1.013               # k_ONS / 2 (last_step stage, D-0231)
+  scale: 0.0272
+  fit_seed: 1
+  verify_seeds: [1, 2, 3]
+  ref_generations: 2             # the rule's reference: the mean solved fertility level of adults' generations 0-1
+  share_tolerance: 0.01
+  rule_tolerance: 0.01
+  start_shift: 0.2
+  diff_step: 0.1
+  max_nfev: 40
+
 # Check against the 1946 Family Census (stage famcensus, then famcensus_report; nothing fitted).
 # Population level only: whole generations of the UK run, never a recruited cohort. The stage
 # takes any fit record or arm: --fit <profile name | path to a profile .json | rounds> --arm A.
