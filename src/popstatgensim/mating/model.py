@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -57,6 +58,21 @@ class Mating(Spec):
     twins : Twins, optional
         Twin births among the children of a union (`mating.Twins`; stream ``("twins", g)``).
         None (default): no twins, and nothing is drawn for them.
+    revision : {1, 2}
+        Revision of the rounds model (name provisional). 2 (default): the matching rounds are
+        nested, so the number of mates follows ``partners.q``
+        (:mod:`popstatgensim.mating.pairing`), and the assortment index is standardized within
+        each sex, so the mates' correlation is ``assortment.r`` whatever the sexes' means and
+        spreads (`Assortment.index_values`). 1: the behavior of the released ``uk_1900_1970``
+        versions 1-7 and ``assortative@1``, kept only to reproduce them, with two known
+        deviations (audit batch 5): every round after the first drew its participants from all
+        adults, so ``P(K >= 3)`` came out at about a quarter of ``q[2]`` and nobody had four
+        mates (#4); and the index was standardized over both sexes pooled, which attenuates the
+        mates' correlation when the sexes differ in mean or spread, e.g. a realized 0.897 for
+        ``r = 0.9`` on age with a 3-year gap (#19). A stored record without ``revision`` (a
+        population spec completed, or a population saved, before the field existed) decodes to
+        1, the behavior it was made with (`from_dict`, D-0250); a study sheet that does not
+        write it gets 2 (`study.complete`).
 
     Notes
     -----
@@ -93,6 +109,15 @@ class Mating(Spec):
     forbid_cycles: bool = True
     repair_window: int = 32
     twins: Twins | None = None
+    revision: int = 2
+
+    @classmethod
+    def from_dict(cls, data, *, _loc=None):
+        """As `Spec.from_dict`, except that a dict without ``revision`` is a record made before
+        the field existed and decodes to revision 1 (D-0250); ``Mating()`` itself defaults to 2."""
+        if isinstance(data, Mapping) and "revision" not in data:
+            data = {**data, "revision": 1}
+        return super().from_dict(data, _loc=_loc)
 
     def _dump(self, loc: str) -> dict:
         out = super()._dump(loc)
@@ -105,6 +130,8 @@ class Mating(Spec):
             raise ValueError(f"avoid_relatives must be a degree >= 1, got {self.avoid_relatives}")
         if self.repair_window < 0:
             raise ValueError("repair_window must be >= 0")
+        if isinstance(self.revision, bool) or self.revision not in (1, 2):
+            raise ValueError(f"revision must be 1 or 2, got {self.revision!r}")
 
     # ------------------------------------------------------------------------------------------
 
@@ -143,7 +170,7 @@ class Mating(Spec):
         """Pair the adults of ``ctx`` and allocate offspring; see the class docstring."""
         assort = self.assortment if self.assortment is not None else Assortment()
         r = float(assort.r)
-        fidx, midx = assort.index_values(ctx)
+        fidx, midx = assort.index_values(ctx, by_sex=self.revision >= 2)
         fert = None
         if self.offspring.fertility is not None:
             src, coef = self.offspring.fertility
@@ -291,7 +318,8 @@ class Mating(Spec):
         relatives = None if rel_maker is None else rel_maker(members)
         pairs = pair_group(females, males, fidx[members], midx[members], r, q, rng,
                            state=state, forbid_cycles=self.forbid_cycles,
-                           window=self.repair_window, relatives=relatives)
+                           window=self.repair_window, relatives=relatives,
+                           nested=self.revision >= 2)
         mo_pos, fa_pos = members[pairs.female], members[pairs.male]
         U = mo_pos.size
         if quota is None:   # births="unions": pair only; `_allocate_jointly` allocates
@@ -434,9 +462,10 @@ def _pool_rounds(results, n_rounds) -> list[dict]:
     return out
 
 
-def as_mating(x, what: str = "mating"):
+def as_mating(x, what: str = "mating", *, record: bool = False):
     """A mating model from a `Mating`, a `YearlyMating` or a dict for either (a dict with
-    ``kind: yearly`` is a `YearlyMating`); None stays None."""
+    ``kind: yearly`` is a `YearlyMating`); None stays None. A rounds dict without ``revision`` is
+    new input, revision 2, unless ``record`` (a stored spec, read as `Mating.from_dict`: 1)."""
     from collections.abc import Mapping
 
     from .yearly.model import YearlyMating
@@ -446,6 +475,8 @@ def as_mating(x, what: str = "mating"):
     if isinstance(x, Mapping):
         if x.get("kind") == YearlyMating.kind:
             return YearlyMating.from_dict(x)
+        if not record and "revision" not in x:
+            x = {**x, "revision": 2}
         return Mating.from_dict(x)
     raise TypeError(f"{what} must be a Mating or a YearlyMating (or a dict for one), got "
                     f"{type(x).__name__}")

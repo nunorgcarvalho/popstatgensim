@@ -28,6 +28,9 @@ What `complete` decides, beyond writing defaults:
 * **Profiles.** ``population.profile``, ``cohorts.<name>.ascertain.profile`` and ``simulation``
   are expanded into the population spec and the cohort's design, with each reference pinned and a
   ``provenance`` block beside it (`profiles.study`); a completed spec needs no registry.
+* **The mating revision.** A rounds ``mating`` (of the population or of a phase) that does not
+  write ``revision`` gets 2, the corrected rounds model; in a spec that was completed before the
+  field existed it decodes to 1, the behavior that spec was made with (`mating.Mating`, D-0250).
 * **The tool block** ``tool: {name, behavior}`` with the behavior version of each node kind
   (`BEHAVIOR`); a sheet that already carries a different block is refused.
 
@@ -251,6 +254,24 @@ def _random(trait: dict) -> bool:
     return added_trait_is_random({"trait": trait, "draw_key": None})
 
 
+def _sheet_mating_revision(pop: Mapping) -> dict:
+    """A sheet's rounds mating that does not write ``revision`` is new: revision 2. Decoded alone,
+    a mating dict without it is a record made before the field existed, revision 1 (D-0250)."""
+    def fill(m):
+        if isinstance(m, Mapping) and m.get("kind") is None and "revision" not in m:
+            return {**m, "revision": 2}
+        return m
+
+    pop = dict(pop)
+    if pop.get("mating") is not None:
+        pop["mating"] = fill(pop["mating"])
+    if isinstance(pop.get("schedule"), (list, tuple)):
+        pop["schedule"] = [{**ph, "mating": fill(ph["mating"])}
+                           if isinstance(ph, Mapping) and ph.get("mating") is not None else ph
+                           for ph in pop["schedule"]]
+    return pop
+
+
 def complete(sheet: Mapping | StudySpec, *, completed: bool | None = None) -> dict:
     """The complete spec of a study sheet: plain JSON, every default written, every seed
     resolved (``{project, replicate, value}``), idempotent. Raises `SpecError` (with the location) for anything invalid.
@@ -276,6 +297,8 @@ def complete(sheet: Mapping | StudySpec, *, completed: bool | None = None) -> di
                             f"popstatgensim with behavior {BEHAVIOR}; complete it again from "
                             "the sheet it came from")
     was_completed = tool is not None if completed is None else completed
+    if not was_completed and isinstance(d["population"], Mapping):
+        d["population"] = _sheet_mating_revision(d["population"])
     d["population"] = complete_population(d["population"])
     d["measurements"] = [_canonical_measurement(m) for m in d.get("measurements") or ()]
     d["tool"] = {"name": "popstatgensim", "behavior": dict(BEHAVIOR)}

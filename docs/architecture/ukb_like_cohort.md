@@ -1166,6 +1166,50 @@ crossover for Haldane: 9.6 s per 1.6 million meioses against 3.2 s on one core (
 2.3 s on four; job 62574853). A cohort of 20,000 (10 generations of about 735,000, 2,000 sites,
 two cores) took 141 s against 84 s to build, and the same 12 GB.
 
+## Known deviations of the rounds model (versions 1-7)
+
+Audit batch 5 found three defects in the rounds mating model that every released version
+simulates; the code now corrects them as `Mating` revision 2 (names provisional), and the
+family's `mating_revision` parameter keeps the released versions at revision 1 so that their
+digests and populations do not change (checked bit for bit on pedigree-only builds of every
+released population profile, and in studies with a given seed). A study whose seed is derived
+(`seed: {project, replicate}`) gets a new seed once, because the completed spec now records the
+revision and the seed is derived from its digest (accepted, D-0250). A spec completed, or a
+population saved, before the field existed has no `revision`; it decodes to revision 1, the
+behavior it was made with, while a new sheet or `Mating()` in code gets 2 (D-0250). By D-0242 no corrected rounds version is made: versions 1-7 stay
+as released, with the deviations below, `mpf_scale` is not refitted, and version 8 moves to the
+yearly mating model, which does not use rounds. Revision 2 is the default of `Mating` itself and
+is available to user-built profiles through `mating_revision: 2`.
+
+- **Matching rounds are not nested (#4).** Revision 1 draws every round's participants from all
+  adults, so the number of mates $K$ does not follow the partner curve $q$: under `uk_1970`,
+  $P(K \ge 2) = 0.198$ (intended 0.163), $P(K \ge 3) = 0.007$ (0.032) and nobody has four
+  mates (0.0095). Revision 2 draws round $k$ from the people whose round $k - 1$ union was kept.
+- **The age index is standardized over both sexes pooled (#19).** With a 3-year sex gap against
+  a within-sex SD of about 9 years this attenuates the partners' age correlation slightly
+  (about 0.897 for `age_assortment` 0.9). Revision 2 standardizes within each sex.
+- **The offspring pmf splits children over three or more mates non-uniformly (#20).** Each
+  probability of the `ukb_parents` and `uk_1970` tables moves by at most $2 \times 10^{-4}$.
+
+Effect of revision 2, measured on pedigree-only builds of the released versions with
+`mating_revision` 1 and 2 (the last mating step; information only, nothing is refitted):
+
+| version, per generation | revision | $P(K \ge 2)$ | $P(K \ge 3)$ | $P(K \ge 4)$ | $E[K(K-1)]$ | half sibs per person | mates' birth-year correlation |
+|---|---|---|---|---|---|---|---|
+| 1 (`uk_1970`), 20,000, 4 seeds | 1 | 0.198 | 0.0070 | 0.0001 | 0.424 | 1.17 | 0.896 |
+| | 2 | 0.163 | 0.0323 | 0.0095 | 0.512 | 1.42 | 0.899 |
+| 2 (`mpf_scale` 0.25), 20,000, 4 seeds | 1 | 0.051 | 0.0004 | 0 | 0.103 | 0.36 | 0.895 |
+| | 2 | 0.041 | 0.0081 | 0.0023 | 0.128 | 0.47 | 0.900 |
+| 5 (map, `mpf_scale` 0.1), 800,000 | 1 | 0.0202 | 0.00007 | 0 | 0.041 | 0.159 | 0.890 |
+| | 2 | 0.0163 | 0.0032 | 0.0008 | 0.050 | 0.194 | 0.893 |
+
+The birth-year correlations of versions 1 and 2 average three of the four seeds. The intended values are $q$ itself and $E[K(K-1)] = 2\sum_k k\,q_k$ (0.512, 0.128 and 0.051).
+Revision 2 changes the number of half siblings by about +20% to +30% at the same `mpf_scale`;
+full siblings do not change. On the map, nesting needs at least two continuing unions per cell
+and round, so in small cells the later rounds thin out: version 5 at 20,000 per generation
+(median cell about 140 adults) realizes $E[K(K-1)] = 0.042$ under revision 2 (0.039 under
+revision 1) and no change in half siblings beyond noise, against 0.050 at its fitted 800,000.
+
 ## Structured founders (opt-in, any version with a map)
 
 Founders can come from a few regions of the map instead of one deme (D-0198 to D-0204; the

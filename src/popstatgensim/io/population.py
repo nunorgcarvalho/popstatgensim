@@ -785,7 +785,7 @@ def read_population(path, *, verify: bool = True, lazy_founders: bool | None = N
         "seed": ps["seed"], "storage": ps["storage"], "storage_options": so,
         "keep_genotypes": ps["keep_genotypes"],
         "mutation_rate": ps.get("mutation_rate"),       # absent: saved before mutation existed
-        "mating": as_mating(ps["mating"]),
+        "mating": as_mating(ps["mating"], record=True),
         "mate_history": mate_history,
         "structure": None if ps["structure"] is None else Structure.from_dict(ps["structure"]),
         "schedule": ps["schedule"], "added_traits": ps["added_traits"],

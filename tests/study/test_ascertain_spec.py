@@ -27,9 +27,10 @@ stages:
 # polymorphic_only component field was added (every genetic component spec now carries it), and again
 # for the annotation fields (annotation, class_variance, class_alpha), and again when the tool
 # block's BEHAVIOR moved records and estimate to 2, and again when the completed spec began
-# to record the crossover mode (storage_options.crossover_draw, D-0158)
-PINNED_NONE = "2779fffef6d3b05ab13668761f4196ebf4e4f43ab308aa844bb1c8cbfbbbe9cd"
-PINNED_PROB = "5c73e3ec2cabdc78704b4a343187d70596747821b25a4f96b2987a6dd4d3671c"
+# to record the crossover mode (storage_options.crossover_draw, D-0158), and again when Mating
+# gained its revision field (audit batch 5 #4, #19)
+PINNED_NONE = "a98223008ac542329ff883324c4d7991f3ee1694088a5bc25131f75ca22f7b2e"
+PINNED_PROB = "ce3f3b1e0d4254d785cd581b708569133ceaddd6647446c838781e41ab34b0f3"
 
 
 def sheet(ascertain=None, **cohort):

@@ -57,6 +57,17 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         offspring pmf is derived for the resulting partner curve. None: the preset's own scale.
     age_assortment : float
         Correlation of partners' ages (`mating.Assortment` on ``"age"``).
+    mating_revision : {1, 2}
+        The `mating.Mating` revision (name provisional): 2 nests the matching rounds, so the
+        number of mates follows the partner curve, and standardizes the age index within each
+        sex; the ``"ukb_parents"`` and ``"uk_1970"`` offspring pmfs are then those derived with
+        a uniform split of children over three or more mates (`mating.presets`). 1 is what the
+        released versions 1-7 simulate, with the audit's known deviations (batch 5 #4, #19, #20;
+        see `mating.Mating`). The default is 1 because a family's unwritten defaults are part of
+        its frozen behavior (the released versions do not write this parameter, and their
+        digests must not change). No released version uses 2: by D-0242 versions 1-7 stay as
+        released with the deviation documented, and version 8 moves to the yearly model; 2 is
+        for user-built profiles that keep the rounds model.
     birth_years : dict
         `population.BirthYearModel` keywords (drawn during the run; ``method: forward``).
     generations : int
@@ -155,6 +166,7 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
     offspring: Literal["uk_1970", "ukb_parents"]
     mpf_scale: float | None = None
     age_assortment: float = 0.9
+    mating_revision: int = 1
     birth_years: dict[str, Any]
     generations: int = 10
     twins: dict[str, float] | None = None
@@ -191,6 +203,8 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         if self.interference_nu is not None and not (np.isfinite(self.interference_nu)
                                                      and self.interference_nu > 0):
             raise ValueError(f"interference_nu must be positive, got {self.interference_nu}")
+        if isinstance(self.mating_revision, bool) or self.mating_revision not in (1, 2):
+            raise ValueError(f"mating_revision must be 1 or 2, got {self.mating_revision!r}")
         if self.mpf_scale is not None:
             if self.partners != "ukb_parents":
                 raise ValueError("mpf_scale applies to partners 'ukb_parents' only")
@@ -453,8 +467,9 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         """The `Mating` (partner and offspring numbers, age matching, twins)."""
         from ...mating import Assortment, Mating, Offspring, Partners, Twins
         from ...mating.presets import (UKB_PARENTS_MPF_SCALE, derive_ukb_parents_offspring_pmf,
-                                       ukb_parents_q)
+                                       offspring_preset, ukb_parents_q)
 
+        rev = int(self.mating_revision)
         assortment = Assortment(r=self.age_assortment, on="age")
         twins = None if not self.twins else Twins(**self.twins)
         if self.partners == "ukb_parents" and self.mpf_scale is not None \
@@ -464,11 +479,12 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
                                  "offspring must be 'ukb_parents' too")
             q = ukb_parents_q(self.mpf_scale)
             return Mating(partners=Partners(q=q),
-                          offspring=Offspring.pmf(derive_ukb_parents_offspring_pmf(q)),
-                          assortment=assortment, twins=twins)
+                          offspring=Offspring.pmf(derive_ukb_parents_offspring_pmf(
+                              q, revision=rev)),
+                          assortment=assortment, twins=twins, revision=rev)
         return Mating(partners=Partners.preset(self.partners),
-                      offspring=Offspring.preset(self.offspring), assortment=assortment,
-                      twins=twins)
+                      offspring=Offspring.pmf(offspring_preset(self.offspring, rev)),
+                      assortment=assortment, twins=twins, revision=rev)
 
     def birth_year_model(self):
         """The `BirthYearModel` (drawn during the run)."""

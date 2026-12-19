@@ -28,7 +28,10 @@ woman's mate pairs by Monte Carlo (400,000 women, ``numpy.random.default_rng(0)`
 number of pairs ``K`` is drawn from the pmf of ``q`` above and her number of children ``C`` from
 the parity distribution; with ``K = 1`` the pair gets ``C``; with ``C >= K`` every pair gets one
 child (the MPF definition) and the remaining ``C - K`` are split by a uniform composition; with
-``C < K`` the children go to distinct pairs chosen at random and the rest are childless. The
+``C < K`` the children go to distinct pairs chosen at random and the rest are childless.
+(``Mating`` revision 1, the released ``uk_1900_1970`` versions, used ``*_REV1`` tables whose
+split for ``K >= 3`` drew sorted independent cut points, which is not uniform; audit batch 5
+#20. The numbers below are revision 1's; revision 2 moves each probability by at most 2e-4.) The
 resulting per-pair pmf (mean 1.599) is exponentially tilted to mean ``2 / kappa = 1.6600``
 (the simulator's constant population size forces 2 offspring per individual against the
 cohort's 1.91, a 4.7% gap). Result: ``f_0 = 0.2089``, dispersion ``D = 1.0505`` (slightly
@@ -72,15 +75,16 @@ from __future__ import annotations
 
 import numpy as np
 
-__all__ = ["PARTNER_PRESETS", "OFFSPRING_PRESETS", "derive_uk_1970_offspring_pmf",
+__all__ = ["PARTNER_PRESETS", "OFFSPRING_PRESETS", "OFFSPRING_PRESETS_REV1", "offspring_preset",
+           "derive_uk_1970_offspring_pmf",
            "ONS_FAMILY_SIZE", "UKB_BIRTH_YEAR_DECILES", "parity_pmf", "ukb_parents_parity",
            "allocate_parity", "ukb_parents_q", "derive_ukb_parents_offspring_pmf",
            "UKB_PARENTS_MPF_SCALE"]
 
 UK_1970_Q = (1.0, 0.1630, 0.0323, 0.0095)
 
-# derive_uk_1970_offspring_pmf() with its defaults; equal to the alpha notebook's table
-UK_1970_OFFSPRING_PMF = (
+# derive_uk_1970_offspring_pmf(revision=1); equal to the alpha notebook's table
+UK_1970_OFFSPRING_PMF_REV1 = (
     2.0888323659382088e-01, 2.7880787296484383e-01, 2.9038970038567907e-01,
     1.4014927939705973e-01, 4.9760382076862675e-02, 1.9376973014742834e-02,
     7.5810767369020116e-03, 3.0683037144042307e-03, 1.2136815350921267e-03,
@@ -93,9 +97,9 @@ UK_1970_OFFSPRING_PMF = (
 UKB_PARENTS_MPF_SCALE = 0.25
 UKB_PARENTS_Q = (1.0, 0.04075, 0.008075, 0.002375)
 
-# derive_ukb_parents_offspring_pmf(UKB_PARENTS_Q) with its defaults (mean 2 / kappa = 1.9026,
+# derive_ukb_parents_offspring_pmf(UKB_PARENTS_Q, revision=1) (mean 2 / kappa = 1.9026,
 # f_0 = 0.205, D = 1.199)
-UKB_PARENTS_OFFSPRING_PMF = (
+UKB_PARENTS_OFFSPRING_PMF_REV1 = (
     0.2054111182852481, 0.23421854743242088, 0.27306331590528915,
     0.15528500057668918, 0.06733457719311838, 0.032731694068807535,
     0.016132302011226306, 0.007855743744832217, 0.003965954450866863,
@@ -104,8 +108,31 @@ UKB_PARENTS_OFFSPRING_PMF = (
     4.204427574523246e-05,
 )
 
+# derive_uk_1970_offspring_pmf() with its defaults (revision 2)
+UK_1970_OFFSPRING_PMF = (
+    2.0888099107406302e-01, 2.7889750026872140e-01, 2.9020917379220490e-01,
+    1.4015055379690000e-01, 4.9860069587411140e-02, 1.9427867545654773e-02,
+    7.5411303020562481e-03, 3.0605450720179628e-03, 1.2000336965902610e-03,
+    4.4365199187099981e-04, 2.3024641121224368e-04, 6.5601360495153786e-05,
+    3.2635100801959521e-05,
+)
+
+# derive_ukb_parents_offspring_pmf(UKB_PARENTS_Q) with its defaults (revision 2)
+UKB_PARENTS_OFFSPRING_PMF = (
+    0.20541505907617016, 0.23410930672679447, 0.27322215179128384,
+    0.15522206895477886, 0.06735717760928914, 0.03272446596529123,
+    0.016151636977456946, 0.007849617099373134, 0.0039418965250127514,
+    0.00201522968274849, 0.0010005008981952424, 0.0005057641231787832,
+    0.00024686311653545137, 0.00012119031966781706, 7.503222101024528e-05,
+    4.203891321346544e-05,
+)
+
 PARTNER_PRESETS = {"uk_1970": UK_1970_Q, "ukb_parents": UKB_PARENTS_Q}
 OFFSPRING_PRESETS = {"uk_1970": UK_1970_OFFSPRING_PMF, "ukb_parents": UKB_PARENTS_OFFSPRING_PMF}
+#: The tables of `Mating` revision 1 (the released ``uk_1900_1970`` versions), derived with the
+#: non-uniform split of children over three or more pairs (audit batch 5 #20).
+OFFSPRING_PRESETS_REV1 = {"uk_1970": UK_1970_OFFSPRING_PMF_REV1,
+                          "ukb_parents": UKB_PARENTS_OFFSPRING_PMF_REV1}
 
 
 def _lookup(table: dict, name: str, what: str):
@@ -114,11 +141,15 @@ def _lookup(table: dict, name: str, what: str):
     return table[name]
 
 
-def derive_uk_1970_offspring_pmf(n_women: int = 400_000, seed: int = 0) -> np.ndarray:
+def derive_uk_1970_offspring_pmf(n_women: int = 400_000, seed: int = 0,
+                                 revision: int = 2) -> np.ndarray:
     """Re-run the derivation of the ``"uk_1970"`` offspring pmf (see the module docstring).
 
     With the defaults this returns the stored table (to floating-point accuracy); it takes a
-    few seconds.
+    few seconds. ``revision`` is the `Mating` revision whose table it derives: 2 splits the
+    children beyond one per pair by a uniform composition; 1 by sorted independent cut points,
+    which is not uniform for three or more pairs (audit batch 5 #20), and returns
+    ``UK_1970_OFFSPRING_PMF_REV1``.
 
     Returns
     -------
@@ -150,8 +181,12 @@ def derive_uk_1970_offspring_pmf(n_women: int = 400_000, seed: int = 0) -> np.nd
             per_pair.append(c)
         elif c >= k:
             extra = c - k
-            cuts = np.sort(rng.integers(0, extra + 1, size=k - 1)) if extra else np.zeros(k - 1, int)
-            per_pair.extend((np.diff(np.concatenate(([0], cuts, [extra]))) + 1).tolist())
+            if revision == 1:
+                cuts = np.sort(rng.integers(0, extra + 1, size=k - 1)) if extra \
+                    else np.zeros(k - 1, int)
+                per_pair.extend((np.diff(np.concatenate(([0], cuts, [extra]))) + 1).tolist())
+            else:
+                per_pair.extend((_composition(extra, k, rng) + 1).tolist())
         else:
             v = np.zeros(k, dtype=int)
             for i in (rng.choice(k, size=c, replace=False) if c else []):
@@ -245,14 +280,20 @@ def ukb_parents_parity(kmax: int = 15) -> np.ndarray:
     return f / f.sum()
 
 
-def allocate_parity(f_woman, q, n_women: int = 400_000, seed: int = 0) -> np.ndarray:
+def allocate_parity(f_woman, q, n_women: int = 400_000, seed: int = 0,
+                    revision: int = 2) -> np.ndarray:
     """Offspring-per-mate-pair pmf from women's completed family size ``f_woman`` and the
     partner survival curve ``q``, by the Monte Carlo of the ``"uk_1970"`` derivation (module
     notes): a woman's number of pairs ``K`` from ``q``, her children ``C`` from ``f_woman``; with
     ``K = 1`` the pair gets ``C``; with ``C >= K`` every pair gets one and the other ``C - K`` are
     split by a uniform composition; with ``C < K`` the children go to distinct pairs. Not
     tilted. Vectorized; for the ``"uk_1970"`` table itself use
-    `derive_uk_1970_offspring_pmf`, which keeps the original draw order."""
+    `derive_uk_1970_offspring_pmf`, which keeps the original draw order.
+
+    ``revision`` is the `Mating` revision the pmf is for: 1 (the released ``uk_1900_1970``
+    versions) split the ``C - K`` by sorted independent cut points, which is not a uniform
+    composition for ``K >= 3`` (a part pattern with two equal cut points is half as likely as
+    one with distinct cuts; audit batch 5 #20)."""
     f_woman = np.asarray(f_woman, dtype=float)
     f_woman = f_woman / f_woman.sum()
     q = np.asarray(q, dtype=float)
@@ -270,11 +311,15 @@ def allocate_parity(f_woman, q, n_women: int = 400_000, seed: int = 0) -> np.nda
         many = c >= k
         if many.any():
             extra = c[many] - k
-            # uniform composition of `extra` into k parts: sorted uniform cut points
-            cuts = np.sort(rng.integers(0, extra[:, None] + 1, size=(extra.size, k - 1)), axis=1)
-            edges = np.concatenate([np.zeros((extra.size, 1), np.int64), cuts, extra[:, None]],
-                                   axis=1)
-            per[many] = np.diff(edges, axis=1) + 1
+            if revision == 1:
+                # sorted independent cut points (not uniform for k >= 3)
+                cuts = np.sort(rng.integers(0, extra[:, None] + 1, size=(extra.size, k - 1)),
+                               axis=1)
+                edges = np.concatenate([np.zeros((extra.size, 1), np.int64), cuts,
+                                        extra[:, None]], axis=1)
+                per[many] = np.diff(edges, axis=1) + 1
+            else:
+                per[many] = _compositions(extra, k, rng) + 1
         few = ~many
         if few.any():
             # c < k children to distinct pairs: the first c of a random permutation
@@ -295,13 +340,47 @@ def ukb_parents_q(mpf_scale: float) -> tuple[float, ...]:
     return (1.0,) + tuple(float(round(mpf_scale * x, 6)) for x in UK_1970_Q[1:])
 
 
-def derive_ukb_parents_offspring_pmf(q, n_women: int = 400_000, seed: int = 0) -> np.ndarray:
+def derive_ukb_parents_offspring_pmf(q, n_women: int = 400_000, seed: int = 0,
+                                     revision: int = 2) -> np.ndarray:
     """Offspring-per-pair pmf for the ``"ukb_parents"`` presets: `ukb_parents_parity` allocated
-    across mate pairs under ``q`` (`allocate_parity`), tilted to mean ``2 / sum(q)`` (the
-    simulator's constant population size; the mothers' cohorts averaged 2.2 children per woman,
-    so the tilt lowers the mean by a few percent and keeps the shape)."""
+    across mate pairs under ``q`` (`allocate_parity`, of the `Mating` ``revision``), tilted to
+    mean ``2 / sum(q)`` (the simulator's constant population size; the mothers' cohorts
+    averaged 2.2 children per woman, so the tilt lowers the mean by a few percent and keeps the
+    shape)."""
     from .offspring import tilt_pmf
 
     q = tuple(q)
-    f = allocate_parity(ukb_parents_parity(), q, n_women=n_women, seed=seed)
+    f = allocate_parity(ukb_parents_parity(), q, n_women=n_women, seed=seed, revision=revision)
     return tilt_pmf(f, 2.0 / float(np.sum(q)))
+
+
+def offspring_preset(name: str, revision: int = 2) -> tuple[float, ...]:
+    """The stored offspring pmf of preset ``name`` for a `Mating` ``revision`` (1: the released
+    ``uk_1900_1970`` versions' tables, derived with the non-uniform split of #20)."""
+    if revision not in (1, 2):
+        raise ValueError(f"revision must be 1 or 2, got {revision!r}")
+    return _lookup(OFFSPRING_PRESETS if revision == 2 else OFFSPRING_PRESETS_REV1, name,
+                   "Offspring")
+
+
+def _composition(extra: int, k: int, rng: np.random.Generator) -> np.ndarray:
+    """A uniform composition of ``extra`` into ``k`` non-negative parts (stars and bars: the
+    ``k - 1`` bars at distinct positions among ``extra + k - 1``)."""
+    if extra == 0:
+        return np.zeros(k, np.int64)
+    bars = np.sort(rng.choice(extra + k - 1, size=k - 1, replace=False))
+    return np.diff(np.concatenate(([-1], bars, [extra + k - 1]))) - 1
+
+
+def _compositions(extra: np.ndarray, k: int, rng: np.random.Generator) -> np.ndarray:
+    """(n, k): row ``i`` a uniform composition of ``extra[i]`` into ``k`` non-negative parts
+    (`_composition`, vectorized: the ``k - 1`` smallest of uniform keys over each row's
+    ``extra[i] + k - 1`` positions mark the bars)."""
+    extra = np.asarray(extra, np.int64)
+    n_pos = extra + k - 1
+    keys = rng.random((extra.size, int(n_pos.max())))
+    keys[np.arange(keys.shape[1])[None, :] >= n_pos[:, None]] = np.inf
+    bars = np.sort(np.argsort(keys, axis=1, kind="stable")[:, :k - 1], axis=1)
+    edges = np.concatenate([np.full((extra.size, 1), -1, np.int64), bars, n_pos[:, None]],
+                           axis=1)
+    return np.diff(edges, axis=1) - 1

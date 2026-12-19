@@ -177,11 +177,17 @@ class Assortative(_Generic, kind="assortative"):
     generations: int = 8
     trait: str = "y"
     r: float = 0.3
+    #: The `mating.Mating` revision (name provisional): 2 standardizes the trait index within
+    #: each sex; 1 (the default, what the released version 1 simulates; a family's unwritten
+    #: defaults are frozen with its behavior) over both sexes pooled (audit batch 5 #19).
+    mating_revision: int = 1
 
     def validate(self):
         super().validate()
         if not -1.0 < self.r < 1.0:
             raise ValueError(f"r must be in (-1, 1), got {self.r}")
+        if isinstance(self.mating_revision, bool) or self.mating_revision not in (1, 2):
+            raise ValueError(f"mating_revision must be 1 or 2, got {self.mating_revision!r}")
 
     def build(self, n_per_generation, slots, data):
         from ...mating import Assortment
@@ -195,4 +201,5 @@ class Assortative(_Generic, kind="assortative"):
         return self._spec(
             n_per_generation, slots,
             founder_spec(self.founders, int(n_per_generation), self.coalescent),
-            self._mating(assortment=Assortment(on=self.trait, r=self.r)))
+            self._mating(assortment=Assortment(on=self.trait, r=self.r),
+                         revision=int(self.mating_revision)))

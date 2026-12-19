@@ -139,8 +139,10 @@ def test_a_trend_below_the_band_or_lost_in_the_noise_is_not_a_violation():
 def test_mean_reverting_noise_does_not_bias_the_projection():
     # the scale is the window mean, not the first generation: sampling LD that halves each
     # generation would make a site that started high fall (a negative drift tied to its first value)
+    # within its own error (about 0.01 here, as large as the band): a fixed 0.01 held for one
+    # seed only, and the seeds follow the plan's digest
     t = trend(run("regression", window_world(walk_sd=0.0, ar_sd=0.3), replicates=6))
-    assert abs(t.lhs) < 0.01 and t.verdict.value != "violated"
+    assert abs(t.lhs) < 3 * t.se and t.verdict.value != "violated"
 
 
 def test_projection_coefficient_and_its_error():

@@ -195,15 +195,21 @@ def test_fertility_validation():
 
 
 def test_uk_offspring_preset_matches_the_notebook():
-    f = Offspring.preset("uk_1970").f
-    # the alpha notebook's printed table (fit_uk_mating.ipynb, "RECOMMENDED PARAMETERS")
-    assert np.allclose(f[:8], [0.2089, 0.2788, 0.2904, 0.1401, 0.0498, 0.0194, 0.0076, 0.0031],
+    # the alpha notebook's printed table (fit_uk_mating.ipynb, "RECOMMENDED PARAMETERS") is the
+    # revision-1 table; revision 2 splits children over 3+ pairs uniformly (audit batch 5 #20)
+    f1 = np.asarray(presets.offspring_preset("uk_1970", 1))
+    assert np.allclose(f1[:8], [0.2089, 0.2788, 0.2904, 0.1401, 0.0498, 0.0194, 0.0076, 0.0031],
                        atol=5e-5)
+    assert pmf_dispersion(f1) == pytest.approx(1.0505, abs=1e-4)
+    f = Offspring.preset("uk_1970").f
+    assert np.max(np.abs(f - f1)) < 2e-4
     assert pmf_mean(f) == pytest.approx(2 / Partners.preset("uk_1970").kappa, abs=1e-10)
-    assert pmf_dispersion(f) == pytest.approx(1.0505, abs=1e-4)
+    assert pmf_dispersion(f) == pytest.approx(1.0503, abs=1e-4)
 
 
 @pytest.mark.slow
 def test_uk_offspring_preset_is_reproduced_by_its_derivation():
     f = presets.derive_uk_1970_offspring_pmf()
     assert np.allclose(f, presets.UK_1970_OFFSPRING_PMF, rtol=0, atol=1e-12)
+    f1 = presets.derive_uk_1970_offspring_pmf(revision=1)
+    assert np.allclose(f1, presets.UK_1970_OFFSPRING_PMF_REV1, rtol=0, atol=1e-12)
