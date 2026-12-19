@@ -611,3 +611,19 @@ def test_ancestor_table_follows_identical_twins():
     got = tab.relatedness(np.array([0]), np.array([1]))
     np.testing.assert_allclose(got, [0.25])
     np.testing.assert_allclose(got, 2 * ped.kinship(np.array([5]), np.array([6])))
+
+
+def test_first_year_at_risk_uses_the_first_separation_entry():
+    """Audit batch 5, #21: separation runs before matching, so a pair is first at risk in the
+    year after it formed; that year takes separation[0] (it took separation[1], and entry 0 was
+    never used)."""
+    N = 3000
+    sex = (np.arange(N) % 2).astype(np.int8)
+    rng = np.random.default_rng(9)
+    birth = np.rint(rng.normal(0, 3, N))
+    model = _baseline(separation=(1.0, 0.0), fertility_level=0.1)
+    out = model.simulate(sex, birth, rng)
+    sep = out.pair_separated
+    assert sep.any()
+    # every separated pair separates in its first year at risk, and only then
+    np.testing.assert_array_equal((out.pair_ended - out.pair_formed)[sep], 1)
