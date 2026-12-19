@@ -462,6 +462,9 @@ class GenomeMap:
             The ratio on each chromosome's tail (its last site to its end). Default: that of the
             chromosome's last interval of positive length (1 if none).
         """
+        if self.unlinked:
+            # it would return a linked map of length 0 (audit batch 5, #32)
+            raise ValueError("an unlinked map cannot have sex-specific maps (no crossovers)")
         base = self.sex_averaged()
         r = np.asarray(ratio_fm, dtype=np.float64).reshape(-1)
         if r.shape[0] != self.n_sites:
