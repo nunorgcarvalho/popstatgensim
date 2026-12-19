@@ -1172,7 +1172,9 @@ Audit batch 5 found three defects in the rounds mating model that every released
 simulates; the code now corrects them as `Mating` revision 2 (names provisional), and the
 family's `mating_revision` parameter keeps the released versions at revision 1 so that their
 digests and populations do not change (checked bit for bit on pedigree-only builds of every
-released population profile). By D-0242 no corrected rounds version is made: versions 1-7 stay
+released population profile, and in studies with a given seed). A study whose seed is derived
+(`seed: {project, replicate}`) gets a new seed once, because the completed spec now records the
+revision and the seed is derived from its digest. By D-0242 no corrected rounds version is made: versions 1-7 stay
 as released, with the deviations below, `mpf_scale` is not refitted, and version 8 moves to the
 yearly mating model, which does not use rounds. Revision 2 is the default of `Mating` itself and
 is available to user-built profiles through `mating_revision: 2`.
