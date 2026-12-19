@@ -154,14 +154,14 @@ def stage_baseline(C, a):
 def baseline_values(C) -> dict:
     """Fitted baseline inputs (natural units). A record written before the birth-spacing input
     (2026-12-18) carries the former integer ``birth_gap``; it is read as the equivalent spacing
-    inputs (1: ``fertility_next_year`` 0, 0: 1; ``fertility_interval_decay`` 0)."""
+    inputs (1: ``fertility_year_after_birth`` 0, 0: 1; ``fertility_decay_after_birth`` 0)."""
     rec = MF.MatingFitRecord.read(src_path(C, "baseline.json"))
     v = dict(rec.fitted(0))
     if "birth_gap" in v:
         gap = int(v.pop("birth_gap"))
         if gap not in (0, 1):
             raise ValueError(f"baseline.json: birth_gap {gap} has no equivalent spacing inputs")
-        v.update(fertility_next_year=1.0 if gap == 0 else 0.0, fertility_interval_decay=0.0)
+        v.update(fertility_year_after_birth=1.0 if gap == 0 else 0.0, fertility_decay_after_birth=0.0)
     return v
 
 

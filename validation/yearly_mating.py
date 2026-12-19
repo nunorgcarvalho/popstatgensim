@@ -124,7 +124,7 @@ def check_baseline(rng, cand, N=8000):
     delta, m, nu = 0.03, 0.2, 0.25
     model = YearlyMating(age_window=(18, 45), propensity_first=(eta_from_rate(m),),
                          propensity_again=(eta_from_rate(m),), separation=(delta,),
-                         fertility_level=nu, fertility_next_year=1.0, size="free", candidates=cand)
+                         fertility_level=nu, fertility_year_after_birth=1.0, size="free", candidates=cand)
     sex = (np.arange(N) % 2).astype(np.int8)
     out = model.simulate(sex, np.zeros(N), rng)
     chi_sim = out.year_stats[:, 2] / (N / 2)

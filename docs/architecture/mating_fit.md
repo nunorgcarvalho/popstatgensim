@@ -291,9 +291,9 @@ gap is set mostly by what the default inputs hold fixed: the minimum spacing bet
 
 These checks ran with the former integer `birth_gap` (the minimum calendar years between a
 mother's births, default 1). Since 2026-12-18 it is replaced by the birth-spacing factor
-(`fertility_next_year`, `fertility_interval_decay`; `docs/architecture/yearly_mating.md`, "Birth
-spacing"); `birth_gap` 1 is `fertility_next_year` 0 and 0 is 1, both with
-`fertility_interval_decay` 0, with identical output. `validation/mating_fit.py spacing` now probes
+(`fertility_year_after_birth`, `fertility_decay_after_birth`; `docs/architecture/yearly_mating.md`, "Birth
+spacing"); `birth_gap` 1 is `fertility_year_after_birth` 0 and 0 is 1, both with
+`fertility_decay_after_birth` 0, with identical output. `validation/mating_fit.py spacing` now probes
 the two spacing inputs instead.
 
 **UK setup smoke test** (`smoke`, 20,000 x 4): the `uk_1900_1970` spec with the yearly model

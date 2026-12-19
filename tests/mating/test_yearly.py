@@ -166,7 +166,7 @@ def _baseline(**kw):
     m = 0.2
     base = dict(age_window=(18, 45), propensity_first=(eta_from_rate(m),),
                 propensity_again=(eta_from_rate(m),), separation=(0.03,), fertility_level=0.25,
-                fertility_next_year=1.0, size="free")
+                fertility_year_after_birth=1.0, size="free")
     base.update(kw)
     return YearlyMating(**base)
 
@@ -190,7 +190,7 @@ def test_spells_and_births_are_consistent():
     rng = np.random.default_rng(5)
     sex = (np.arange(N) % 2).astype(np.int8)
     birth = np.rint(rng.normal(0, 5, N))
-    model = _baseline(fertility_next_year=0.0, fertility_level=0.4, separation=(0.05,))
+    model = _baseline(fertility_year_after_birth=0.0, fertility_level=0.4, separation=(0.05,))
     out = model.simulate(sex, birth, rng)
     # nobody is in two spells at once
     for who in (out.pair_female, out.pair_male):
@@ -288,7 +288,7 @@ def test_spacing_reproduces_the_integer_birth_gap_exactly(seed):
     fn = np.array([1.0, 1.2, 0.35, 0.25, 0.2])
     n = birth.size
     for gap, a in ((1, 0.0), (0, 1.0)):
-        fs = YearlyMating(fertility_next_year=a, fertility_interval_decay=0.0).spacing_factor(27)
+        fs = YearlyMating(fertility_year_after_birth=a, fertility_decay_after_birth=0.0).spacing_factor(27)
         for nu in (0.3, 0.9):
             old = _reproduce_with_gap(e_pair, e_year, pf, pm, ps, birth, phi, nu, fa, 18, fd, fn, gap,
                                       n, seed)
@@ -304,13 +304,13 @@ def test_spacing_reproduces_the_integer_birth_gap_exactly(seed):
 
 
 def test_spacing_factor_table_and_validation():
-    f = YearlyMating(fertility_next_year=0.3, fertility_interval_decay=0.5).spacing_factor(10)
+    f = YearlyMating(fertility_year_after_birth=0.3, fertility_decay_after_birth=0.5).spacing_factor(10)
     assert f.size == 11 and f[0] == 0.0 and f[1] == 0.3 and f[2] == 1.0
     np.testing.assert_allclose(f[2:], np.exp(-0.5 * np.arange(9)))
     f0 = YearlyMating().spacing_factor(34)
     assert f0[1] == 0.0 and (f0[2:] == 1.0).all()
-    for bad in ({"fertility_next_year": -0.1}, {"fertility_next_year": 1.5},
-                {"fertility_interval_decay": -0.2}, {"fertility_interval_decay": float("inf")}):
+    for bad in ({"fertility_year_after_birth": -0.1}, {"fertility_year_after_birth": 1.5},
+                {"fertility_decay_after_birth": -0.2}, {"fertility_decay_after_birth": float("inf")}):
         with pytest.raises(ValueError):
             YearlyMating(**bad)
 
@@ -330,10 +330,10 @@ def test_spacing_moves_births_as_the_factor_says():
         first = {int(m): int(y) for m, y in zip(out.mother[o][::-1], out.birth_year[o][::-1])}
         return np.diff(out.birth_year[o])[same], first
 
-    d0, first0 = run(fertility_next_year=0.0)
-    d1, _ = run(fertility_next_year=1.0)
-    da, _ = run(fertility_next_year=0.5)
-    db, firstb = run(fertility_next_year=0.0, fertility_interval_decay=0.4)
+    d0, first0 = run(fertility_year_after_birth=0.0)
+    d1, _ = run(fertility_year_after_birth=1.0)
+    da, _ = run(fertility_year_after_birth=0.5)
+    db, firstb = run(fertility_year_after_birth=0.0, fertility_decay_after_birth=0.4)
     assert (d0 >= 2).all() and (db >= 2).all()
     assert 0 < np.mean(da == 1) < np.mean(d1 == 1)
     assert np.mean(db >= 6) < 0.6 * np.mean(d0 >= 6)
@@ -345,7 +345,7 @@ def test_soft_size_regulation_targets_the_expected_size():
     sex = (np.arange(N) % 2).astype(np.int8)
     rng = np.random.default_rng(6)
     birth = np.rint(rng.normal(0, 5, N))
-    model = _baseline(size="target", fertility_level=0.9, fertility_next_year=0.0,
+    model = _baseline(size="target", fertility_level=0.9, fertility_year_after_birth=0.0,
                       fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
     out = model.simulate(sex, birth, rng, target=1500)
     d = out.diagnostics
@@ -360,7 +360,7 @@ def test_exact_size_draws_births_with_a_fixed_total():
     for seed in (6, 7):
         rng = np.random.default_rng(seed)
         birth = np.rint(rng.normal(0, 5, N))
-        model = _baseline(size="exact", fertility_level=0.9, fertility_next_year=0.0,
+        model = _baseline(size="exact", fertility_level=0.9, fertility_year_after_birth=0.0,
                           fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
         out = model.simulate(sex, birth, rng, target=1500)
         assert out.n_births == 1500
@@ -572,7 +572,7 @@ def test_size_solve_count_only_matches_collecting_draws(monkeypatch):
     N = 2000
     sex = (np.arange(N) % 2).astype(np.int8)
     birth = np.rint(np.random.default_rng(8).normal(0, 5, N))
-    model = _baseline(size="target", fertility_level=0.9, fertility_next_year=0.0,
+    model = _baseline(size="target", fertility_level=0.9, fertility_year_after_birth=0.0,
                       fertility_by_parity=(1.0, 1.0, 0.5, 0.2))
     a = model.simulate(sex, birth, np.random.default_rng(9), target=1500)
     orig = K._reproduce

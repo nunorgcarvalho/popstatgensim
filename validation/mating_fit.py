@@ -254,9 +254,9 @@ SPACING_STATS = [
 #: Fixed numbers of the default parametrization also probed by ``spacing`` (step, transform).
 SPACING_FIXED = {"fertility_by_age.midpoint": (1.0, "identity"), "fertility_by_age.scale": (0.1, "log"),
                  "fertility_by_pair_age.scale": (0.2, "log"), "fertility_by_parity.decay": (0.1, "logit"),
-                 "fertility_next_year": (0.5, "identity"), "fertility_interval_decay": (0.1, "identity")}
+                 "fertility_year_after_birth": (0.5, "identity"), "fertility_decay_after_birth": (0.1, "identity")}
 #: Bounds of the spacing inputs probed above (a one-sided step stays inside them).
-SPACING_BOUNDS = {"fertility_next_year": (0.0, 1.0), "fertility_interval_decay": (0.0, math.inf)}
+SPACING_BOUNDS = {"fertility_year_after_birth": (0.0, 1.0), "fertility_decay_after_birth": (0.0, math.inf)}
 
 
 def _spacing_task(args):

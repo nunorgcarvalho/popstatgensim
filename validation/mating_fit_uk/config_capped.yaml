@@ -303,7 +303,7 @@ cohort_targets_related_fs_gap:
 # Sensitivity of the cohort's full-sibling spacing to the spacing inputs, changed in every
 # generation (they are baseline inputs), at the delivered fit's way (b) share: the minimum gap
 # after a birth (the former birth_gap 1, births at least two calendar years apart, is
-# fertility_next_year 0; birth_gap 0, one year, is fertility_next_year 1), the parity
+# fertility_year_after_birth 0; birth_gap 0, one year, is fertility_year_after_birth 1), the parity
 # factors, and the pair-duration profile of fertility (fertility_by_pair_age: 1 + boost
 # exp(-years since the pair formed / scale), which front-loads a union's births).
 # Seeds among verify3's, so each point pairs with the delivered fit's runs at those seeds (the
@@ -315,7 +315,7 @@ spacing:
   draws: 4
   reanchor: {scale: 0.03, seed: 1}
   points:
-    - {name: birth_gap_0, set: {fertility_next_year: 1.0}}
+    - {name: birth_gap_0, set: {fertility_year_after_birth: 1.0}}
     - {name: pair_boost_3, set: {fertility_by_pair_age.boost: 3.0}}
 
 # Side fit of the spacing inputs, every generation, at the delivered fit's way (b) share, to the
@@ -334,7 +334,7 @@ spacing_fit:
   draws: 4
   verify_seeds: [601, 602, 603]
   reanchor: {scale: 0.03, seed: 1}
-  base_point: {set: {fertility_next_year: 1.0}}
+  base_point: {set: {fertility_year_after_birth: 1.0}}
   parameters:
     - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-0.4, 0.6]}
     - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [0.0, 1.6]}
@@ -346,7 +346,7 @@ rounds_fs:
 # Population level (no cohort draw; continues under the 2026-12-16 hold on ascertainment-based
 # fitting): the baseline's two spacing inputs fitted at constant size to the published median
 # birth intervals (Ni Bhrolchain 1987, Table 3, 1951-1966 rows; intervals capped at 10 years),
-# for the former birth_gap 0 and 1 (fertility_next_year 1 and 0, fixed per run).
+# for the former birth_gap 0 and 1 (fertility_year_after_birth 1 and 0, fixed per run).
 spacing_baseline:
   n: 20000
   generations_run: 8
@@ -357,15 +357,15 @@ spacing_baseline:
     B12_median_cap10: {value: 2.583, tolerance: 0.25}
     B23_median_cap10: {value: 2.833, tolerance: 0.25}
   base_points:
-    - {name: birth_gap_0, set: {fertility_next_year: 1.0}}
+    - {name: birth_gap_0, set: {fertility_year_after_birth: 1.0}}
     - {name: birth_gap_1}
   parameters:
     - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-1.0, 0.8]}
     - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [-2.0, 1.6]}
 
 # Birth spacing by years since the mother's last birth (D-0226, D-0227; validation/mating_fit_uk/
-# spacing_factor.py): f(1) = a (fertility_next_year), f(tau) = exp(-b (tau - 2)) for tau >= 2
-# (fertility_interval_decay), fitted at constant size to the Ni Bhrolchain (1987) B12 and B23
+# spacing_factor.py): f(1) = a (fertility_year_after_birth), f(tau) = exp(-b (tau - 2)) for tau >= 2
+# (fertility_decay_after_birth), fitted at constant size to the Ni Bhrolchain (1987) B12 and B23
 # medians and shares under 24 months (uk_birth_intervals_1941_1971), with the parity factors
 # refitted alongside so the completed family-size shares keep their uk_1900_1940 targets; the
 # young-pair boost held. Population level only. Run with its own output directory:
@@ -382,19 +382,19 @@ spacing_factor:
   family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring]
   interval_targets: uk_birth_intervals_1941_1971
   inputs:
-    - {name: fertility_next_year, transform: identity, bounds: [0.0, 1.0], start: 0.3, step: 0.15}
-    - {name: fertility_interval_decay, transform: identity, bounds: [0.0, 1.5], start: 0.1, step: 0.1}
+    - {name: fertility_year_after_birth, transform: identity, bounds: [0.0, 1.0], start: 0.3, step: 0.15}
+    - {name: fertility_decay_after_birth, transform: identity, bounds: [0.0, 1.5], start: 0.1, step: 0.1}
     - {name: fertility_by_parity.h1, transform: log, bounds: [0.2, 4.0]}
     - {name: fertility_by_parity.h2, transform: log, bounds: [0.05, 2.0]}
     - {name: fertility_by_parity.h3, transform: log, bounds: [0.05, 2.0]}
   fits:
-    - {name: main, inputs: [fertility_next_year, fertility_interval_decay, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
-    - {name: a0, fixed: {fertility_next_year: 0.0}, inputs: [fertility_interval_decay, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
+    - {name: main, inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
+    - {name: a0, fixed: {fertility_year_after_birth: 0.0}, inputs: [fertility_decay_after_birth, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
   profile: uk_yearly_capped_provisional
   # identifiability at the main fit: forward steps (a, b in their units; parity factors and the
   # young-pair boost on the log scale, the boost a central step) and the (a, b) grid of the fit
   # surface, parity factors at the main fit (profiled out to first order in the report)
-  local_steps: {fertility_next_year: 0.1, fertility_interval_decay: 0.05, fertility_by_parity.h1: 0.1,
+  local_steps: {fertility_year_after_birth: 0.1, fertility_decay_after_birth: 0.05, fertility_by_parity.h1: 0.1,
                 fertility_by_parity.h2: 0.1, fertility_by_parity.h3: 0.1, fertility_by_pair_age.boost: 0.3}
   surface:
     a: [0.0, 0.1, 0.2, 0.3, 0.45, 0.6]

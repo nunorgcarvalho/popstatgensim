@@ -1,6 +1,6 @@
 # Birth spacing by years since the mother's last birth: population-level fit (PROVISIONAL)
 
-$f(1) = a$ (`fertility_next_year`), $f(\tau) = e^{-b(\tau - 2)}$ for $\tau \ge 2$ (`fertility_interval_decay`); $\tau$ = whole calendar years since the mother's last birth. Constant size, 20000 per generation, 8 generations, generic founders, the UK baseline's other inputs; fit seeds [11, 12], readings at seeds [101, 102, 103].
+$f(1) = a$ (`fertility_year_after_birth`), $f(\tau) = e^{-b(\tau - 2)}$ for $\tau \ge 2$ (`fertility_decay_after_birth`); $\tau$ = whole calendar years since the mother's last birth. Constant size, 20000 per generation, 8 generations, generic founders, the UK baseline's other inputs; fit seeds [11, 12], readings at seeds [101, 102, 103].
 
 ## Fits
 
@@ -8,8 +8,8 @@ $f(1) = a$ (`fertility_next_year`), $f(\tau) = e^{-b(\tau - 2)}$ for $\tau \ge 2
 
 | input | value | start |
 |---|---|---|
-| fertility_next_year | 0.2345 | 0.3000 |
-| fertility_interval_decay | 0.0999 | 0.1000 |
+| fertility_year_after_birth | 0.2345 | 0.3000 |
+| fertility_decay_after_birth | 0.0999 | 0.1000 |
 | fertility_by_parity.h1 | 0.9194 | 0.7185 |
 | fertility_by_parity.h2 | 0.4242 | 0.3607 |
 | fertility_by_parity.h3 | 0.3414 | 0.3647 |
@@ -36,11 +36,11 @@ $f(1) = a$ (`fertility_next_year`), $f(\tau) = e^{-b(\tau - 2)}$ for $\tau \ge 2
 | B12_under_60m | 0.8603 | 0.05 | 0.8436 | 0.8420 (0.0009) | -0.37 | check |
 | B23_under_60m | 0.7563 | 0.05 | 0.7685 | 0.7726 (0.0052) | 0.33 | check |
 
-### a0 (fixed: {'fertility_next_year': 0.0}; status done; cost 21.741621038320723 to 2.7832224992189003; 62 simulations)
+### a0 (fixed: {'fertility_year_after_birth': 0.0}; status done; cost 21.741621038320723 to 2.7832224992189003; 62 simulations)
 
 | input | value | start |
 |---|---|---|
-| fertility_interval_decay | 0.2252 | 0.1000 |
+| fertility_decay_after_birth | 0.2252 | 0.1000 |
 | fertility_by_parity.h1 | 1.2995 | 0.7185 |
 | fertility_by_parity.h2 | 0.5526 | 0.3607 |
 | fertility_by_parity.h3 | 0.4476 | 0.3647 |
@@ -71,13 +71,13 @@ $f(1) = a$ (`fertility_next_year`), $f(\tau) = e^{-b(\tau - 2)}$ for $\tau \ge 2
 
 | input | SE (input units; parity: log) | shift per +1 log young-pair boost | seed SD, one seed | seed SD of the fit |
 |---|---|---|---|---|
-| fertility_next_year | 0.1845 | +0.0113 | 0.0033 | 0.0023 |
-| fertility_interval_decay | 0.0743 | -0.0335 | 0.0032 | 0.0023 |
+| fertility_year_after_birth | 0.1845 | +0.0113 | 0.0033 | 0.0023 |
+| fertility_decay_after_birth | 0.0743 | -0.0335 | 0.0032 | 0.0023 |
 | fertility_by_parity.h1 | 0.1509 | -0.0322 | 0.0043 | 0.0030 |
 | fertility_by_parity.h2 | 0.2017 | +0.0310 | 0.0291 | 0.0206 |
 | fertility_by_parity.h3 | 0.2133 | +0.0781 | 0.0242 | 0.0171 |
 
-Correlations of the estimates: fertility_next_year / fertility_interval_decay -0.90; fertility_next_year / fertility_by_parity.h1 -0.79; fertility_next_year / fertility_by_parity.h2 -0.62; fertility_next_year / fertility_by_parity.h3 -0.19; fertility_interval_decay / fertility_by_parity.h1 +0.76; fertility_interval_decay / fertility_by_parity.h2 +0.66; fertility_interval_decay / fertility_by_parity.h3 +0.32; fertility_by_parity.h1 / fertility_by_parity.h2 +0.74; fertility_by_parity.h1 / fertility_by_parity.h3 +0.32; fertility_by_parity.h2 / fertility_by_parity.h3 +0.55
+Correlations of the estimates: fertility_year_after_birth / fertility_decay_after_birth -0.90; fertility_year_after_birth / fertility_by_parity.h1 -0.79; fertility_year_after_birth / fertility_by_parity.h2 -0.62; fertility_year_after_birth / fertility_by_parity.h3 -0.19; fertility_decay_after_birth / fertility_by_parity.h1 +0.76; fertility_decay_after_birth / fertility_by_parity.h2 +0.66; fertility_decay_after_birth / fertility_by_parity.h3 +0.32; fertility_by_parity.h1 / fertility_by_parity.h2 +0.74; fertility_by_parity.h1 / fertility_by_parity.h3 +0.32; fertility_by_parity.h2 / fertility_by_parity.h3 +0.55
 
 Singular values of the Jacobian: 35.9, 14.5, 9.71, 5.22, 3.23
 

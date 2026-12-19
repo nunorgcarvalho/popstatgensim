@@ -3,7 +3,7 @@
  "name": "uk_yearly_capped_provisional",
  "status": "provisional",
  "date": "2026-12-16",
- "note": "PROVISIONAL UK fit of the yearly model with re-mating capped at the baseline (user decisions of 2026-12-16: separation about 10% by year 10, founders' birth-year SD 6, targets ukb_family_counts@2 with related; the degree-2 birth-year gap bins are a known mismatch, reported, not fitted). Arm A (delivered): the tail's sizes met by the ever-mating share deviation and the fertility level, the released ascertainment. by_targets also holds the recruitment sensitivity (family_sd fitted) and the span row (not adopted). Rerun after the dispersal refit with validation/mating_fit_uk/run.py capped --config validation/mating_fit_uk/config_capped.yaml. The first provisional fit (uk_yearly_provisional) is kept beside it. PRE-HOLD: every cohort-level quantity here (the fit itself, the out-of-seed cohort rates, the variants chosen on cohort counts, the per-generation yields) was computed before the 2026-12-16 hold on approximating UK Biobank through its ascertainment, with the ascertainment as in ukb_like@5/@6 (ascertainment:ukb_like@5); it may change when the recruitment model is revisited. Population-level readings (family sizes, childlessness, birth intervals, generation birth years) do not depend on the cohort draw. Variants: childless_constrained (generations 6 and 7) and childless_constrained_gen6; spacing_side_fit (birth_gap 0) and spacing_side_fit_gap1 (birth_gap 1). Birth spacing (2026-12-18, D-0226): the integer birth_gap input was replaced by fertility_next_year and fertility_interval_decay; birth_gap 1 is written as fertility_next_year 0, fertility_interval_decay 0 and birth_gap 0 as fertility_next_year 1, fertility_interval_decay 0 (the same model, output identical for a given seed). The one birth_gap 2 point of the stored sensitivity config has no equivalent and is kept as it was run.",
+ "note": "PROVISIONAL UK fit of the yearly model with re-mating capped at the baseline (user decisions of 2026-12-16: separation about 10% by year 10, founders' birth-year SD 6, targets ukb_family_counts@2 with related; the degree-2 birth-year gap bins are a known mismatch, reported, not fitted). Arm A (delivered): the tail's sizes met by the ever-mating share deviation and the fertility level, the released ascertainment. by_targets also holds the recruitment sensitivity (family_sd fitted) and the span row (not adopted). Rerun after the dispersal refit with validation/mating_fit_uk/run.py capped --config validation/mating_fit_uk/config_capped.yaml. The first provisional fit (uk_yearly_provisional) is kept beside it. PRE-HOLD: every cohort-level quantity here (the fit itself, the out-of-seed cohort rates, the variants chosen on cohort counts, the per-generation yields) was computed before the 2026-12-16 hold on approximating UK Biobank through its ascertainment, with the ascertainment as in ukb_like@5/@6 (ascertainment:ukb_like@5); it may change when the recruitment model is revisited. Population-level readings (family sizes, childlessness, birth intervals, generation birth years) do not depend on the cohort draw. Variants: childless_constrained (generations 6 and 7) and childless_constrained_gen6; spacing_side_fit (birth_gap 0) and spacing_side_fit_gap1 (birth_gap 1). Birth spacing (2026-12-18, D-0226): the integer birth_gap input was replaced by fertility_year_after_birth and fertility_decay_after_birth; birth_gap 1 is written as fertility_year_after_birth 0, fertility_decay_after_birth 0 and birth_gap 0 as fertility_year_after_birth 1, fertility_decay_after_birth 0 (the same model, output identical for a given seed). The one birth_gap 2 point of the stored sensitivity config has no equivalent and is kept as it was run.",
  "default_arm": "A",
  "parametrization": {
   "age_window": [
@@ -55,8 +55,8 @@
    "decay": 0.8,
    "length": 12
   },
-  "fertility_next_year": 0.0,
-  "fertility_interval_decay": 0.0,
+  "fertility_year_after_birth": 0.0,
+  "fertility_decay_after_birth": 0.0,
   "fecundity_sd": 0.4,
   "affinity": {
    "shape": "age_location_kernel",
@@ -843,8 +843,8 @@
      {
       "name": "birth_gap_0",
       "set": {
-       "fertility_next_year": 1.0,
-       "fertility_interval_decay": 0.0
+       "fertility_year_after_birth": 1.0,
+       "fertility_decay_after_birth": 0.0
       }
      },
      {
@@ -875,8 +875,8 @@
     },
     "base_point": {
      "set": {
-      "fertility_next_year": 1.0,
-      "fertility_interval_decay": 0.0
+      "fertility_year_after_birth": 1.0,
+      "fertility_decay_after_birth": 0.0
      }
     },
     "parameters": [
@@ -943,8 +943,8 @@
      {
       "name": "birth_gap_0",
       "set": {
-       "fertility_next_year": 1.0,
-       "fertility_interval_decay": 0.0
+       "fertility_year_after_birth": 1.0,
+       "fertility_decay_after_birth": 0.0
       }
      },
      {
@@ -1018,8 +1018,8 @@
     "fertility_by_pair_age.length": 40,
     "fertility_by_parity.decay": 0.8,
     "fertility_by_parity.length": 12,
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "affinity.width": 2.5,
     "affinity.male_offset": "@male_age_shift",
     "affinity.location_width": 7.0,
@@ -3494,8 +3494,8 @@
     "fertility_by_pair_age.length": 40,
     "fertility_by_parity.decay": 0.8,
     "fertility_by_parity.length": 12,
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "affinity.width": 2.5,
     "affinity.male_offset": "@male_age_shift",
     "affinity.location_width": 7.0,
@@ -5968,8 +5968,8 @@
     "fertility_by_pair_age.length": 40,
     "fertility_by_parity.decay": 0.8,
     "fertility_by_parity.length": 12,
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "affinity.width": 2.5,
     "affinity.male_offset": "@male_age_shift",
     "affinity.location_width": 7.0,
@@ -8444,8 +8444,8 @@
     "fertility_by_pair_age.length": 40,
     "fertility_by_parity.decay": 0.8,
     "fertility_by_parity.length": 12,
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "affinity.width": 2.5,
     "affinity.male_offset": "@male_age_shift",
     "affinity.location_width": 7.0,
@@ -10994,8 +10994,8 @@
     "fertility_by_pair_age.length": 40,
     "fertility_by_parity.decay": 0.8,
     "fertility_by_parity.length": 12,
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "affinity.width": 2.5,
     "affinity.male_offset": "@male_age_shift",
     "affinity.location_width": 7.0,
@@ -13518,8 +13518,8 @@
     "fertility_by_pair_age.length": 40,
     "fertility_by_parity.decay": 0.8,
     "fertility_by_parity.length": 12,
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "affinity.width": 2.5,
     "affinity.male_offset": "@male_age_shift",
     "affinity.location_width": 7.0,
@@ -16022,8 +16022,8 @@
     "pair_boost_log_shift": 0.0,
     "base_point": {
      "set": {
-      "fertility_next_year": 1.0,
-      "fertility_interval_decay": 0.0
+      "fertility_year_after_birth": 1.0,
+      "fertility_decay_after_birth": 0.0
      }
     },
     "share_propensity": 1.0
@@ -16048,8 +16048,8 @@
     "fertility_by_pair_age.length": 40,
     "fertility_by_parity.decay": 0.8,
     "fertility_by_parity.length": 12,
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "affinity.width": 2.5,
     "affinity.male_offset": "@male_age_shift",
     "affinity.location_width": 7.0,
@@ -16069,8 +16069,8 @@
    },
    "overrides": {
     "2": {
-     "fertility_next_year": 1.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 1.0,
+     "fertility_decay_after_birth": 0.0,
      "propensity_first": [
       -10.361632917473,
       -5.431883237056,
@@ -16124,8 +16124,8 @@
      ]
     },
     "3": {
-     "fertility_next_year": 1.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 1.0,
+     "fertility_decay_after_birth": 0.0,
      "propensity_first": [
       -10.361632917473,
       -4.564229685073,
@@ -16179,8 +16179,8 @@
      ]
     },
     "4": {
-     "fertility_next_year": 1.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 1.0,
+     "fertility_decay_after_birth": 0.0,
      "propensity_first": [
       -10.361632917473,
       -4.564229685073,
@@ -16234,8 +16234,8 @@
      ]
     },
     "5": {
-     "fertility_next_year": 1.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 1.0,
+     "fertility_decay_after_birth": 0.0,
      "propensity_first": [
       -10.361632917473,
       -5.349395286168,
@@ -16289,8 +16289,8 @@
      ]
     },
     "6": {
-     "fertility_next_year": 1.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 1.0,
+     "fertility_decay_after_birth": 0.0,
      "propensity_first": [
       -10.361632917473,
       -4.708280078893,
@@ -16344,8 +16344,8 @@
      ]
     },
     "7": {
-     "fertility_next_year": 1.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 1.0,
+     "fertility_decay_after_birth": 0.0,
      "propensity_first": [
       -10.361632917473,
       -5.181028906566,
@@ -16399,8 +16399,8 @@
      ]
     },
     "0": {
-     "fertility_next_year": 1.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 1.0,
+     "fertility_decay_after_birth": 0.0,
      "fertility_by_parity": [
       1.0,
       0.673677393834,
@@ -16417,8 +16417,8 @@
      ]
     },
     "1": {
-     "fertility_next_year": 1.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 1.0,
+     "fertility_decay_after_birth": 0.0,
      "fertility_by_parity": [
       1.0,
       0.673677393834,
@@ -18299,8 +18299,8 @@
     "fertility_by_pair_age.length": 40,
     "fertility_by_parity.decay": 0.8,
     "fertility_by_parity.length": 12,
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "affinity.width": 2.5,
     "affinity.male_offset": "@male_age_shift",
     "affinity.location_width": 7.0,
@@ -21495,8 +21495,8 @@
      "decay": 0.8,
      "length": 12
     },
-    "fertility_next_year": 0.0,
-    "fertility_interval_decay": 0.0,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "fecundity_sd": 0.4,
     "affinity": {
      "shape": "age_location_kernel",
@@ -21907,8 +21907,8 @@
      "fertility_by_pair_age.length": 40,
      "fertility_by_parity.decay": 0.8,
      "fertility_by_parity.length": 12,
-     "fertility_next_year": 0.0,
-     "fertility_interval_decay": 0.0,
+     "fertility_year_after_birth": 0.0,
+     "fertility_decay_after_birth": 0.0,
      "affinity.width": 2.5,
      "affinity.male_offset": "@male_age_shift",
      "affinity.location_width": 0.0,

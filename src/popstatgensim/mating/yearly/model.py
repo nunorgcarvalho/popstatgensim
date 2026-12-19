@@ -10,7 +10,7 @@ A generation lives through the years in which any of its members is fertile. Eac
 3. **reproduction** -- each mate pair has an offspring with probability (eq:birth-prob)
    ``nu * phi_i * phi_j * f_age(mother's age) * f_pair(pair age) * f_parity(earlier offspring of
    both) * f_spacing(tau)``, ``tau`` the whole calendar years since the mother's last birth
-   (``f_spacing(1) = fertility_next_year``, ``f_spacing(tau) = exp(-fertility_interval_decay
+   (``f_spacing(1) = fertility_year_after_birth``, ``f_spacing(tau) = exp(-fertility_decay_after_birth
    (tau - 2))`` for ``tau >= 2``; one before her first birth).
 
 Nothing in steps 1 and 2 depends on reproduction (propensities read age and mating history
@@ -160,11 +160,11 @@ class YearlyMating(Spec, kind="yearly"):
         value used under ``size="free"``.
     fertility_by_age, fertility_by_pair_age, fertility_by_parity : tuple of float
         ``f_b`` by the mother's age, by the age of the pair, by earlier offspring of both mates.
-    fertility_next_year, fertility_interval_decay : float
+    fertility_year_after_birth, fertility_decay_after_birth : float
         Birth spacing (D-0226): a factor ``f(tau)`` of the yearly birth chance by ``tau``, the
         whole calendar years since the mother's last birth (``tau = 1``: the calendar year right
-        after it). ``f(1) = fertility_next_year`` (``a`` in [0, 1]); ``f(tau) =
-        exp(-fertility_interval_decay (tau - 2))`` for ``tau >= 2`` (``b >= 0``), so ``f(2) = 1``.
+        after it). ``f(1) = fertility_year_after_birth`` (``a`` in [0, 1]); ``f(tau) =
+        exp(-fertility_decay_after_birth (tau - 2))`` for ``tau >= 2`` (``b >= 0``), so ``f(2) = 1``.
         Before her first birth the factor is one. The default ``a = 0, b = 0`` is a hard minimum
         of two calendar years between a mother's births; ``a = 1, b = 0`` is no spacing rule.
     fecundity_sd : float
@@ -229,8 +229,8 @@ class YearlyMating(Spec, kind="yearly"):
     fertility_by_age: tuple[float, ...] = (1.0,)
     fertility_by_pair_age: tuple[float, ...] = (1.0,)
     fertility_by_parity: tuple[float, ...] = (1.0,)
-    fertility_next_year: float = 0.0
-    fertility_interval_decay: float = 0.0
+    fertility_year_after_birth: float = 0.0
+    fertility_decay_after_birth: float = 0.0
     fecundity_sd: float = 0.0
     affinity: Affinity | None = None
     relatedness_penalty: float = 0.0
@@ -263,10 +263,10 @@ class YearlyMating(Spec, kind="yearly"):
                 raise ValueError(f"{name} must be >= 0")
         if self.fertility_level <= 0:
             raise ValueError("fertility_level must be > 0")
-        if not 0.0 <= self.fertility_next_year <= 1.0:
-            raise ValueError("fertility_next_year must be in [0, 1]")
-        if not (self.fertility_interval_decay >= 0.0 and math.isfinite(self.fertility_interval_decay)):
-            raise ValueError("fertility_interval_decay must be a finite number >= 0")
+        if not 0.0 <= self.fertility_year_after_birth <= 1.0:
+            raise ValueError("fertility_year_after_birth must be in [0, 1]")
+        if not (self.fertility_decay_after_birth >= 0.0 and math.isfinite(self.fertility_decay_after_birth)):
+            raise ValueError("fertility_decay_after_birth must be a finite number >= 0")
         if self.propensity_sd < 0 or self.fecundity_sd < 0:
             raise ValueError("propensity_sd and fecundity_sd must be >= 0")
         if self.relatedness_penalty < 0:
@@ -300,13 +300,13 @@ class YearlyMating(Spec, kind="yearly"):
     def spacing_factor(self, years: int) -> np.ndarray:
         """The birth-spacing factor ``f(tau)`` for ``tau = 0 .. years`` whole calendar years since
         the mother's last birth: ``f(0) = 0`` (one birth per calendar year; a second birth the
-        same year never arises), ``f(1) = fertility_next_year``, ``f(tau) =
-        exp(-fertility_interval_decay (tau - 2))`` for ``tau >= 2``. ``years`` is the length of
+        same year never arises), ``f(1) = fertility_year_after_birth``, ``f(tau) =
+        exp(-fertility_decay_after_birth (tau - 2))`` for ``tau >= 2``. ``years`` is the length of
         the fertile window, the largest ``tau`` possible."""
         tau = np.arange(max(int(years), 2) + 1, dtype=np.float64)
-        f = np.exp(-float(self.fertility_interval_decay) * (tau - 2.0))
+        f = np.exp(-float(self.fertility_decay_after_birth) * (tau - 2.0))
         f[0] = 0.0
-        f[1] = float(self.fertility_next_year)
+        f[1] = float(self.fertility_year_after_birth)
         f[2] = 1.0
         return f
 

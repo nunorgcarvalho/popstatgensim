@@ -72,8 +72,8 @@ the calendar year after that. Two inputs set it:
 
 | input | symbol | range | meaning |
 |---|---|---|---|
-| `fertility_next_year` | `a` | 0 to 1 | `f(1) = a`, the factor in the calendar year right after a birth |
-| `fertility_interval_decay` | `b` | 0 or more | `f(tau) = exp(-b (tau - 2))` for `tau >= 2`, so `f(2) = 1` |
+| `fertility_year_after_birth` | `a` | 0 to 1 | `f(1) = a`, the factor in the calendar year right after a birth |
+| `fertility_decay_after_birth` | `b` | 0 or more | `f(tau) = exp(-b (tau - 2))` for `tau >= 2`, so `f(2) = 1` |
 
 Before her first birth the factor is one. Two births of one mother in the same calendar year do
 not arise (she is in at most one mate pair per year; twins are drawn separately). The defaults

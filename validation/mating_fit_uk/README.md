@@ -385,10 +385,10 @@ deg3 1143, related 3018) is reproduced within seed noise. Yield: 0.0323 (full si
 ## Birth spacing by years since the last birth (2026-12-18; `spacing_factor`, PROVISIONAL)
 
 D-0226 (read as D-0227). The yearly birth chance carries a factor $f(\tau)$ of $\tau$, the whole
-calendar years since the mother's last birth: $f(1) = a$ (`fertility_next_year`, in $[0, 1]$),
-$f(\tau) = e^{-b(\tau - 2)}$ for $\tau \ge 2$ (`fertility_interval_decay`, $b \ge 0$), $f(2) = 1$.
+calendar years since the mother's last birth: $f(1) = a$ (`fertility_year_after_birth`, in $[0, 1]$),
+$f(\tau) = e^{-b(\tau - 2)}$ for $\tau \ge 2$ (`fertility_decay_after_birth`, $b \ge 0$), $f(2) = 1$.
 It replaces the integer `birth_gap`: $a = 0, b = 0$ is the old `birth_gap` 1 and $a = 1, b = 0$ the
-old `birth_gap` 0, bit for bit (`tests/mating/test_yearly.py`). The input names are proposals.
+old `birth_gap` 0, bit for bit (`tests/mating/test_yearly.py`). Input names settled by the user on 2026-12-18.
 
 ```
 OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py spacing_factor \

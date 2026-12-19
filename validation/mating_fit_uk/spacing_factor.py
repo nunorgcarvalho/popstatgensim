@@ -2,8 +2,8 @@
 
 PROVISIONAL. The yearly model's birth chance carries a factor ``f(tau)`` of ``tau``, the whole
 calendar years since the mother's last birth (``tau = 1``: the calendar year right after it):
-``f(1) = a`` (``fertility_next_year``), ``f(tau) = exp(-b (tau - 2))`` for ``tau >= 2``
-(``fertility_interval_decay``). Here ``a`` and ``b`` are fitted at constant size (generic founders,
+``f(1) = a`` (``fertility_year_after_birth``), ``f(tau) = exp(-b (tau - 2))`` for ``tau >= 2``
+(``fertility_decay_after_birth``). Here ``a`` and ``b`` are fitted at constant size (generic founders,
 the UK baseline's other inputs, exact birth years as the baseline) to the Ni Bhrolchain (1987)
 B12 and B23 medians and shares under 24 months (``uk_birth_intervals_1941_1971``), with the
 offspring-number factor (``fertility_by_parity.h1-h3``) refitted alongside so the completed
@@ -39,7 +39,7 @@ import numpy as np
 
 from popstatgensim.profiles import mating_fit as MF
 
-SPACING = ("fertility_next_year", "fertility_interval_decay")
+SPACING = ("fertility_year_after_birth", "fertility_decay_after_birth")
 PARITY = ("fertility_by_parity.h1", "fertility_by_parity.h2", "fertility_by_parity.h3")
 BOOST = "fertility_by_pair_age.boost"
 
@@ -193,7 +193,7 @@ def stage_spacing_factor(R, C, a):
             todo.append((f"{k}+", {k: float(x0[k]) * np.exp(h)}))
         else:
             v = float(x0[k]) + h
-            if k == "fertility_next_year" and v > 1:
+            if k == "fertility_year_after_birth" and v > 1:
                 v = float(x0[k]) - h
             todo.append((f"{k}+", {k: v}))
     for lab, ch in todo:
@@ -214,7 +214,7 @@ def stage_spacing_factor(R, C, a):
             lab = f"{float(av):g},{float(bv):g}"
             if lab in sur["grid"]:
                 continue
-            ch = {"fertility_next_year": float(av), "fertility_interval_decay": float(bv)}
+            ch = {"fertility_year_after_birth": float(av), "fertility_decay_after_birth": float(bv)}
             R.say(f"spacing_factor surface {lab}")
             ev = evaluate(R, C, par, {**x0, **ch}, F["seeds"])
             r, ids = residuals(C, T, ev["stats"])
@@ -338,8 +338,8 @@ def stage_spacing_factor_report(R, C, a):
     F = C["spacing_factor"]
     T = targets(C)
     L = ["# Birth spacing by years since the mother's last birth: population-level fit (PROVISIONAL)", "",
-         "$f(1) = a$ (`fertility_next_year`), $f(\\tau) = e^{-b(\\tau - 2)}$ for $\\tau \\ge 2$ "
-         "(`fertility_interval_decay`); $\\tau$ = whole calendar years since the mother's last birth. "
+         "$f(1) = a$ (`fertility_year_after_birth`), $f(\\tau) = e^{-b(\\tau - 2)}$ for $\\tau \\ge 2$ "
+         "(`fertility_decay_after_birth`); $\\tau$ = whole calendar years since the mother's last birth. "
          f"Constant size, {F['n']} per generation, {F['generations']} generations, generic founders, the UK "
          f"baseline's other inputs; fit seeds {F['seeds']}, readings at seeds {F['verify_seeds']}.", "",
          "## Fits", ""]
