@@ -136,7 +136,7 @@ def _run(R, C, curve, shift, seed):
     return rd
 
 
-def fit(R, C, label: str, res: dict, *, curve_free: bool) -> dict:
+def fit(R, C, label: str, res: dict, *, curve_free: bool, start: dict | None = None) -> dict:
     """Least squares on the fit seed: the two curve parameters and the shift (``curve_free``), or
     the shift alone to the rule."""
     from scipy.optimize import least_squares
@@ -163,7 +163,10 @@ def fit(R, C, label: str, res: dict, *, curve_free: bool) -> dict:
         R.write(C, "curve_1955.json", res)
         return r
 
-    x0 = ([_to_x(base[n], t) for n, t in zip(names, trs)] if curve_free else []) + [float(K["start_shift"])]
+    st = dict(start or {})
+    c0 = {**base, **(st.get("curve") or {})}
+    x0 = ([_to_x(c0[n], t) for n, t in zip(names, trs)] if curve_free else []) \
+        + [float(st.get("shift", K["start_shift"]))]
     ls = least_squares(fun, np.array(x0), method="trf", diff_step=float(K["diff_step"]),
                        max_nfev=int(K["max_nfev"]), x_scale=1.0)
     curve, shift = unpack(ls.x)
@@ -183,14 +186,18 @@ def stage_curve_1955(R, C, a):
     if res.get("fit") != K["fit"] or res.get("last_step") != K["last_step"]:
         res = {"fit": K["fit"], "last_step": K["last_step"], "generation": K["generation"]}
     res.setdefault("fits", {})
-    for label, free in (("rule_only", False), ("curve", True)):
+    todo = [("rule_only", False, None), ("curve", True, None)]
+    # further starts of the curve fit (``extra_starts``: label, curve, shift), e.g. to check that
+    # the first is not a local minimum
+    todo += [(e["label"], True, e) for e in (K.get("extra_starts") or [])]
+    for label, free, start in todo:
         if label not in res["fits"]:
             R.say(f"curve_1955 fit {label}")
-            res["fits"][label] = fit(R, C, label, res, curve_free=free)
+            res["fits"][label] = fit(R, C, label, res, curve_free=free, start=start)
             R.write(C, "curve_1955.json", res)
     # readings at the verify seeds, and the linearized seed spread of the fitted numbers
     res.setdefault("verify", {})
-    for label in ("rule_only", "curve"):
+    for label in res["fits"]:
         f = res["fits"][label]
         ver = res["verify"].setdefault(label, {})
         for s in K["verify_seeds"]:
@@ -229,7 +236,7 @@ def stage_curve_1955_report(R, C, a):
          "(childlessness: `ONS_CHILDLESS` weighted by birth year; shares: `ONS_COMPLETED_DISTRIBUTION`, nearest "
          "printed year).", ""]
     for label, f in res["fits"].items():
-        L += [f"## Fit `{label}` ({'curve and ever-mating shift' if label == 'curve' else 'ever-mating shift alone, curve at the baseline'})", "",
+        L += [f"## Fit `{label}` ({'ever-mating shift alone, curve at the baseline' if label == 'rule_only' else 'curve and ever-mating shift'})", "",
               f"Cost {f['cost']:.3f} (status {f['status']}, {f['nfev']} runs).", "",
               "| number | value | SE (fitted scale) | seed SD (fitted scale) | baseline |", "|---|---|---|---|---|"]
         ss = f.get("seed_spread_x", {}).get("sd_one_seed", [None] * len(f["names"]))
@@ -257,10 +264,10 @@ def stage_curve_1955_report(R, C, a):
             L.append(f"| {lab} | " + " | ".join(cells) + f" | {ons} |")
         L.append("")
     if all(str(s) in res["verify"].get(k, {}) for k in res["verify"] for s in K["verify_seeds"]):
-        same = all(json.dumps(res["verify"]["curve"][str(s)][str(t - 1)], sort_keys=True)
+        same = all(json.dumps(res["verify"][k][str(s)][str(t - 1)], sort_keys=True)
                    == json.dumps(res["verify"]["rule_only"][str(s)][str(t - 1)], sort_keys=True)
-                   for s in K["verify_seeds"])
-        L += [f"Generation {t - 1} identical between the two fits at every seed: {same}.", ""]
+                   for k in res["verify"] for s in K["verify_seeds"])
+        L += [f"Generation {t - 1} identical between the fits at every seed: {same}.", ""]
     txt = "\n".join(L) + "\n"
     with open(R.out_path(C, "curve_1955_report.md"), "w") as fh:
         fh.write(txt)
