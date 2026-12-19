@@ -46,15 +46,34 @@ BOOST = "fertility_by_pair_age.boost"
 
 # -- the problem -----------------------------------------------------------------------------------
 
-def targets(C) -> MF.FitTargetSet:
-    """The family-size entries of ``family_targets`` named in ``family_fit`` (fitted; the other value
-    entries as checks) and every entry of ``interval_targets`` (their own fit or check)."""
+def fit_entry(C, name: str | None = None) -> dict:
+    """The config entry of fit ``name`` (default: the analyzed fit, ``analyze``, else the first)."""
     F = C["spacing_factor"]
-    fit_ids = set(F["family_fit"])
-    fam = [e if e.id in fit_ids else dataclasses.replace(e, use="check")
+    name = name or F.get("analyze") or F["fits"][0]["name"]
+    return next(f for f in F["fits"] if f["name"] == name)
+
+
+def targets(C, fit: dict | None = None) -> MF.FitTargetSet:
+    """The value entries of ``family_targets`` named in the fit's ``family_fit`` (default the
+    section's ``family_fit``) fitted, the others checks; and every entry of ``interval_targets``:
+    with the fit's ``interval_fit`` those named are fitted and the others checks, without it each
+    entry keeps its own use. ``fit`` defaults to the analyzed fit (`fit_entry`)."""
+    F = C["spacing_factor"]
+    fit = fit if fit is not None else fit_entry(C)
+    fit_ids = set(fit.get("family_fit", F["family_fit"]))
+    fam = [dataclasses.replace(e, use="fit" if e.id in fit_ids else "check")
            for e in MF.target_set(F["family_targets"]) if e.kind == "value"]
-    return MF.FitTargetSet(fam + list(MF.target_set(F["interval_targets"])), name="uk_spacing",
+    iv = list(MF.target_set(F["interval_targets"]))
+    if fit.get("interval_fit") is not None:
+        keep = set(fit["interval_fit"])
+        iv = [dataclasses.replace(e, use="fit" if e.id in keep else "check") for e in iv]
+    return MF.FitTargetSet(fam + iv, name="uk_spacing",
                            description="uk_1900_1940 family sizes and Ni Bhrolchain (1987) B12/B23 intervals")
+
+
+def log_inputs(C) -> set:
+    """Inputs fitted on the log scale (steps and standard errors per unit of log)."""
+    return {i["name"] for i in C["spacing_factor"]["inputs"] if i.get("transform") == "log"}
 
 
 def parametrization(R, C, fixed: dict | None = None) -> MF.Parametrization:
@@ -74,19 +93,25 @@ def problem(R, C, fit: dict) -> MF.MatingFitProblem:
     F = C["spacing_factor"]
     names = set(fit["inputs"])
     inputs = tuple(dict(i) for i in F["inputs"] if i["name"] in names)
+    fixed = dict(fit.get("fixed") or {})
+    if fit.get("start_from"):
+        # start at another fit's values (the config's own start values are then dropped)
+        fixed = {**fit_values(R, C, fit["start_from"]), **fixed}
+        inputs = tuple({k: v for k, v in i.items() if k != "start"} for i in inputs)
     return MF.MatingFitProblem(
-        parametrization=parametrization(R, C, fit.get("fixed")), inputs=inputs,
-        populations=[MF.FitPopulation("UK", setup(C), targets(C))], mode="baseline",
+        parametrization=parametrization(R, C, fixed), inputs=inputs,
+        populations=[MF.FitPopulation("UK", setup(C), targets(C, fit))], mode="baseline",
         name=f"{C['name']}:spacing_factor:{fit['name']}",
         settings=MF.FitSettings(seeds=tuple(F["seeds"]), max_nfev=int(F["max_nfev"]), workers=1,
                                 final_seeds=tuple(F["verify_seeds"]), final_n=int(F["n"])))
 
 
 def fit_values(R, C, name: str) -> dict:
-    """Every input value of a finished fit (the fitted ones and its ``fixed``)."""
+    """Every input value of a finished fit (its start fit's, its ``fixed`` and the fitted ones)."""
     rec = MF.MatingFitRecord.read(R.out_path(C, f"spacing_factor_{name}.json"))
-    fit = next(f for f in C["spacing_factor"]["fits"] if f["name"] == name)
-    return {**(fit.get("fixed") or {}), **rec.fitted(0)}
+    fit = fit_entry(C, name)
+    base = fit_values(R, C, fit["start_from"]) if fit.get("start_from") else {}
+    return {**base, **(fit.get("fixed") or {}), **rec.fitted(0)}
 
 
 # -- readings --------------------------------------------------------------------------------------
@@ -127,6 +152,12 @@ def summary(evs: dict) -> dict:
         v = [r["mean_over_generations"][k] for r in rows if r["mean_over_generations"].get(k) is not None]
         if v:
             out[k] = (float(np.mean(v)), float(np.std(v, ddof=1)) if len(v) > 1 else None)
+    for b in ("B12", "B23", "B34"):
+        q1, q3 = f"{b}_q25_cap10", f"{b}_q75_cap10"
+        v = [r["mean_over_generations"][q3] - r["mean_over_generations"][q1] for r in rows
+             if r["mean_over_generations"].get(q1) is not None and r["mean_over_generations"].get(q3) is not None]
+        if v:
+            out[f"{b}_iqr_cap10"] = (float(np.mean(v)), float(np.std(v, ddof=1)) if len(v) > 1 else None)
     for grp in ("fs", "av"):
         for k in (rows[0]["gaps"].get(grp) or {}):
             v = [r["gaps"][grp][k] for r in rows if grp in r["gaps"]]
@@ -158,7 +189,10 @@ def stage_spacing_factor(R, C, a):
     # 0. the baseline before anything is fitted (the reference of the before/after table)
     verify("baseline", {})
     # 1. the fits
+    only = F.get("only")
     for fit in F["fits"]:
+        if only and fit["name"] not in only:
+            continue
         ck = R.out_path(C, f"spacing_factor_{fit['name']}.json")
         if os.path.exists(ck) and MF.MatingFitRecord.read(ck).status == "done":
             R.say(f"spacing_factor fit {fit['name']}: done ({ck})")
@@ -170,14 +204,19 @@ def stage_spacing_factor(R, C, a):
         for r in rec.table():
             R.say(f"  {r['id']:16s} target {r.get('target', float('nan')):8.4f} fitted "
                   f"{r.get('fitted', float('nan')):8.4f} out-of-seed {r.get('out_of_seed', float('nan')):8.4f}")
-    main = F["fits"][0]["name"]
+    if only:
+        # a fit-only run (`--set 'spacing_factor.only=[...]'`, e.g. fits in parallel jobs); the
+        # readings, the Jacobian and the surface follow in a run without it
+        R.say(f"spacing_factor: fits {only} done")
+        return
+    main = fit_entry(C)["name"]
     # 2. after, at the verify seeds (the readings of the population, all kept)
     for f in F["fits"]:
         verify(f["name"], fit_values(R, C, f["name"]))
     if not F.get("local_steps"):
         return
-    # 3. the local Jacobian at the main fit: forward steps of the fitted inputs, a central step of
-    #    the young-pair boost (log scale), at the fit seeds
+    # 3. the local Jacobian at the analyzed fit (`analyze`, default the first): forward steps of
+    #    the fitted inputs, a central step of the young-pair boost (log scale), at the fit seeds
     lpath = R.out_path(C, "spacing_factor_local.json")
     loc = json.load(open(lpath)) if os.path.exists(lpath) else {}
     x0 = fit_values(R, C, main)
@@ -189,7 +228,7 @@ def stage_spacing_factor(R, C, a):
     for k, (tr, h) in steps.items():
         if k == BOOST:
             todo += [(f"{k}-", {k: float(par.get(k)) * np.exp(-h)}), (f"{k}+", {k: float(par.get(k)) * np.exp(h)})]
-        elif k in PARITY:
+        elif k in log_inputs(C):
             todo.append((f"{k}+", {k: float(x0[k]) * np.exp(h)}))
         else:
             v = float(x0[k]) + h
@@ -204,7 +243,7 @@ def stage_spacing_factor(R, C, a):
         R.write(C, "spacing_factor_local.json", loc)
     if not F.get("surface"):
         return
-    # 4. the fit surface over (a, b), parity factors at the main fit's values
+    # 4. the fit surface over (a, b), the other inputs at the analyzed fit's values
     spath = R.out_path(C, "spacing_factor_surface.json")
     sur = json.load(open(spath)) if os.path.exists(spath) else {}
     if sur.get("values") != x0:
@@ -242,7 +281,7 @@ def local_analysis(R, C) -> dict:
             continue
         lab = f"{k}+"
         d = P[lab]["change"][k] - loc["values"][k]
-        if k in PARITY:
+        if k in log_inputs(C):
             d = np.log(P[lab]["change"][k] / loc["values"][k])
         cols.append((residuals(C, T, P[lab]["stats"])[0] - r0) / d)
         names.append(k)
@@ -259,7 +298,7 @@ def local_analysis(R, C) -> dict:
            "boost_residual_effect": dict(zip(ids, db.tolist())),
            "singular_values": np.linalg.svd(J, compute_uv=False).tolist()}
     ver = json.load(open(R.out_path(C, "spacing_factor_verify.json")))
-    main = F["fits"][0]["name"]
+    main = fit_entry(C)["name"]
     if main in ver:
         rs = [residuals(C, T, v["stats"])[0] for v in ver[main]["seeds"].values()]
         rbar = np.mean(rs, axis=0)
@@ -274,12 +313,13 @@ def local_analysis(R, C) -> dict:
 
 
 def profile_surface(R, C, la: dict) -> dict:
-    """The surface's cost with the parity factors profiled out to first order: at each grid point
-    the residuals ``r`` (parity at the main fit) minus their projection on the parity columns of
-    the local Jacobian, ``min_d |r + J_h d|^2``; and the cost with parity held."""
+    """The surface's cost with the other fitted inputs (all but a and b) profiled out to first
+    order: at each grid point the residuals ``r`` (the others at the analyzed fit) minus their
+    projection on those inputs' columns of the local Jacobian, ``min_d |r + J_h d|^2``; and the
+    cost with them held."""
     sur = json.load(open(R.out_path(C, "spacing_factor_surface.json")))
     J = np.array(la["J"])
-    hcols = [i for i, n in enumerate(la["inputs"]) if n in PARITY]
+    hcols = [i for i, n in enumerate(la["inputs"]) if n not in SPACING]
     Jh = J[:, hcols]
     out = []
     for lab, g in sur["grid"].items():
@@ -287,7 +327,8 @@ def profile_surface(R, C, la: dict) -> dict:
         d, *_ = np.linalg.lstsq(Jh, -r, rcond=None)
         rp = r + Jh @ d
         out.append({"a": g["a"], "b": g["b"], "cost_held": g["cost"], "cost_profiled": float(rp @ rp),
-                    "parity_log_shift": d.tolist(), "stats": g["stats"]})
+                    "others_shift": dict(zip([la["inputs"][i] for i in hcols], d.tolist())),
+                    "stats": g["stats"]})
     return {"points": out}
 
 
@@ -295,7 +336,7 @@ def stage_spacing_factor_export(R, C, a):
     """The delivered profile's arm A with each spacing fit's a, b and parity factors: provisional
     profile files in ``out`` (not registered), for the Family Census check and item 5:
     ``spacing_factor_profile_<fit>.json`` for every fit, and ``spacing_factor_profile.json`` for
-    the first (main) fit."""
+    the analyzed fit (`fit_entry`)."""
     F = C["spacing_factor"]
     base = F.get("profile", C["name"])
     for i, fit in enumerate(F["fits"]):
@@ -304,20 +345,20 @@ def stage_spacing_factor_export(R, C, a):
         if not os.path.exists(rec):
             R.say(f"spacing_factor_export: no record for fit '{name}', skipped")
             continue
-        vals = fit_values(R, C, name)
+        keys = {i["name"] for i in F["inputs"]} | set(fit.get("fixed") or {})
+        vals = {k: float(v) for k, v in fit_values(R, C, name).items() if k in keys}
         d = copy.deepcopy(MF.fitted_profile(base))
         d["name"] = f"{d['name']}_spacing_{name}"
         d["note"] = (f"PROVISIONAL, NOT REGISTERED: {base} arm A with the birth-spacing fit "
                      f"'{name}' (D-0226/D-0227; validation/mating_fit_uk/spacing_factor.py) substituted: "
-                     + ", ".join(f"{k} {v:.4g}" for k, v in vals.items() if k in SPACING + PARITY)
+                     + ", ".join(f"{k} {v:.4g}" for k, v in vals.items())
                      + ". Per-generation overrides unchanged. For population-level checks only.")
         d["arms"] = {"A": copy.deepcopy(d["arms"]["A"])}
-        for k in SPACING + PARITY:
-            if k in vals:
-                d["arms"]["A"]["values"][k] = float(vals[k])
+        for k, v in vals.items():
+            d["arms"]["A"]["values"][k] = float(v)
         for key in ("by_targets", "variants", "fit_surface", "fit_minima"):
             d.pop(key, None)
-        names = [f"spacing_factor_profile_{name}.json"] + (["spacing_factor_profile.json"] if i == 0 else [])
+        names = [f"spacing_factor_profile_{name}.json"] + (["spacing_factor_profile.json"] if name == fit_entry(C)["name"] else [])
         for fn in names:
             path = R.out_path(C, fn)
             with open(path, "w") as f:
@@ -362,8 +403,8 @@ def stage_spacing_factor_report(R, C, a):
     if os.path.exists(R.out_path(C, "spacing_factor_local.json")):
         la = local_analysis(R, C)
         R.write(C, "spacing_factor_local_analysis.json", la)
-        L += ["## Identifiability at the main fit (local Jacobian, residuals in tolerance units)", "",
-              "| input | SE (input units; parity: log) | shift per +1 log young-pair boost | seed SD, one seed | seed SD of the fit |",
+        L += [f"## Identifiability at the fit '{fit_entry(C)['name']}' (local Jacobian, residuals in tolerance units)", "",
+              "| input | SE (input units; log-scale inputs: log) | shift per +1 log young-pair boost | seed SD, one seed | seed SD of the fit |",
               "|---|---|---|---|---|"]
         ss = la.get("seed_spread", {})
         for n in la["inputs"]:
@@ -379,20 +420,21 @@ def stage_spacing_factor_report(R, C, a):
             av = sorted({p["a"] for p in ps["points"]})
             bv = sorted({p["b"] for p in ps["points"]})
             cell = {(p["a"], p["b"]): p for p in ps["points"]}
-            for key, title in (("cost_profiled", "cost, parity factors profiled out (first order)"),
-                               ("cost_held", "cost, parity factors held at the main fit")):
+            for key, title in (("cost_profiled", "cost, the other inputs profiled out (first order)"),
+                               ("cost_held", f"cost, the other inputs held at the fit '{fit_entry(C)['name']}'")):
                 L += [f"### Fit surface: {title}", "", "| a \\ b | " + " | ".join(f"{b:g}" for b in bv) + " |",
                       "|---" * (len(bv) + 1) + "|"]
                 for a_ in av:
                     L.append(f"| {a_:g} | " + " | ".join(_f(cell[(a_, b)][key], 1) if (a_, b) in cell else ""
                                                        for b in bv) + " |")
                 L.append("")
-            L += ["### Interval statistics on the grid (parity held): B12 / B23 median (months); B12 / B23 under 24 months", "",
+            L += ["### Interval statistics on the grid (other inputs held): B12 / B23 median (months); B12 / B23 under 24 months", "",
                   "| a \\ b | " + " | ".join(f"{b:g}" for b in bv) + " |", "|---" * (len(bv) + 1) + "|"]
             for a_ in av:
                 L.append(f"| {a_:g} | " + " | ".join(
                     (lambda s: f"{12 * s['B12_median']:.1f} / {12 * s['B23_median']:.1f}; "
-                               f"{s['B12_under_24m']:.3f} / {s['B23_under_24m']:.3f}")(cell[(a_, b)]["stats"])
+                               f"{s['B12_under_24m']:.3f} / {s['B23_under_24m']:.3f}"
+                               + (f"; IQR {12 * s['B12_iqr']:.1f} / {12 * s['B23_iqr']:.1f}" if "B12_iqr" in s else ""))(cell[(a_, b)]["stats"])
                     if (a_, b) in cell else "" for b in bv) + " |")
             L.append("")
     if os.path.exists(R.out_path(C, "spacing_factor_verify.json")):
@@ -401,6 +443,7 @@ def stage_spacing_factor_report(R, C, a):
               f"{C['spacing_baseline']['generations']}; seed SD in brackets)", ""]
         cols = list(ver)
         rows = [("B12 median (months)", "B12_median_cap10", 12), ("B12 lower / upper quartile (months)", ("B12_q25_cap10", "B12_q75_cap10"), 12),
+                ("B12 / B23 interquartile range (months)", ("B12_iqr_cap10", "B23_iqr_cap10"), 12),
                 ("B12 under 12 / 24 / 60 months", ("B12_under1_cap10", "B12_under2_cap10", "B12_under5_cap10"), 1),
                 ("B23 median (months)", "B23_median_cap10", 12), ("B23 lower / upper quartile (months)", ("B23_q25_cap10", "B23_q75_cap10"), 12),
                 ("B23 under 12 / 24 / 60 months", ("B23_under1_cap10", "B23_under2_cap10", "B23_under5_cap10"), 1),
@@ -419,7 +462,8 @@ def stage_spacing_factor_report(R, C, a):
                "B12 under 12 / 24 / 60 months": "0.032 / 0.331 / 0.860", "B23 under 12 / 24 / 60 months": "0.034 / 0.291 / 0.756",
                "childless": "0.192", "1 / 2 / 3 / 4 / 5+": "0.207 / 0.291 / 0.167 / 0.143 (4+)",
                "mother's age at a birth: mean / SD": "27.75 / 5.25",
-               "B12 lower / upper quartile (months)": "IQR 25.8", "B23 lower / upper quartile (months)": "IQR 35.2"}
+               "B12 lower / upper quartile (months)": "IQR 25.8", "B23 lower / upper quartile (months)": "IQR 35.2",
+               "B12 / B23 interquartile range (months)": "25.8 / 35.2"}
         for lab, keys, sc in rows:
             keys = (keys,) if isinstance(keys, str) else keys
             cells = []
@@ -429,7 +473,8 @@ def stage_spacing_factor_report(R, C, a):
                 cells.append(" / ".join(_f(((sm[k][0] * sc), None if sm[k][1] is None else sm[k][1] * sc), d)
                                         if k in sm else "-" for k in keys))
             L.append(f"| {lab} | {pub.get(lab, '')} | " + " | ".join(cells) + " |")
-        L.append("")
+        L += ["", "The shares under 12 months are unreliable under the whole-year reading: it puts half of every "
+              "one-calendar-year interval under 12 months, where real intervals are at least about nine months long.", ""]
     txt = "\n".join(L) + "\n"
     with open(R.out_path(C, "spacing_factor_report.md"), "w") as f:
         f.write(txt)
