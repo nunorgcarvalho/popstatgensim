@@ -1174,7 +1174,9 @@ family's `mating_revision` parameter keeps the released versions at revision 1 s
 digests and populations do not change (checked bit for bit on pedigree-only builds of every
 released population profile, and in studies with a given seed). A study whose seed is derived
 (`seed: {project, replicate}`) gets a new seed once, because the completed spec now records the
-revision and the seed is derived from its digest. By D-0242 no corrected rounds version is made: versions 1-7 stay
+revision and the seed is derived from its digest (accepted, D-0250). A spec completed, or a
+population saved, before the field existed has no `revision`; it decodes to revision 1, the
+behavior it was made with, while a new sheet or `Mating()` in code gets 2 (D-0250). By D-0242 no corrected rounds version is made: versions 1-7 stay
 as released, with the deviations below, `mpf_scale` is not refitted, and version 8 moves to the
 yearly mating model, which does not use rounds. Revision 2 is the default of `Mating` itself and
 is available to user-built profiles through `mating_revision: 2`.

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import math
+from collections.abc import Mapping
 
 import numpy as np
 
@@ -68,7 +69,10 @@ class Mating(Spec):
         adults, so ``P(K >= 3)`` came out at about a quarter of ``q[2]`` and nobody had four
         mates (#4); and the index was standardized over both sexes pooled, which attenuates the
         mates' correlation when the sexes differ in mean or spread, e.g. a realized 0.897 for
-        ``r = 0.9`` on age with a 3-year gap (#19).
+        ``r = 0.9`` on age with a 3-year gap (#19). A stored record without ``revision`` (a
+        population spec completed, or a population saved, before the field existed) decodes to
+        1, the behavior it was made with (`from_dict`, D-0250); a study sheet that does not
+        write it gets 2 (`study.complete`).
 
     Notes
     -----
@@ -106,6 +110,14 @@ class Mating(Spec):
     repair_window: int = 32
     twins: Twins | None = None
     revision: int = 2
+
+    @classmethod
+    def from_dict(cls, data, *, _loc=None):
+        """As `Spec.from_dict`, except that a dict without ``revision`` is a record made before
+        the field existed and decodes to revision 1 (D-0250); ``Mating()`` itself defaults to 2."""
+        if isinstance(data, Mapping) and "revision" not in data:
+            data = {**data, "revision": 1}
+        return super().from_dict(data, _loc=_loc)
 
     def _dump(self, loc: str) -> dict:
         out = super()._dump(loc)
@@ -450,9 +462,10 @@ def _pool_rounds(results, n_rounds) -> list[dict]:
     return out
 
 
-def as_mating(x, what: str = "mating"):
+def as_mating(x, what: str = "mating", *, record: bool = False):
     """A mating model from a `Mating`, a `YearlyMating` or a dict for either (a dict with
-    ``kind: yearly`` is a `YearlyMating`); None stays None."""
+    ``kind: yearly`` is a `YearlyMating`); None stays None. A rounds dict without ``revision`` is
+    new input, revision 2, unless ``record`` (a stored spec, read as `Mating.from_dict`: 1)."""
     from collections.abc import Mapping
 
     from .yearly.model import YearlyMating
@@ -462,6 +475,8 @@ def as_mating(x, what: str = "mating"):
     if isinstance(x, Mapping):
         if x.get("kind") == YearlyMating.kind:
             return YearlyMating.from_dict(x)
+        if not record and "revision" not in x:
+            x = {**x, "revision": 2}
         return Mating.from_dict(x)
     raise TypeError(f"{what} must be a Mating or a YearlyMating (or a dict for one), got "
                     f"{type(x).__name__}")

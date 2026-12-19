@@ -108,7 +108,7 @@ def redraw_founders(old, key: int | None = None, *, draw: int | None = None):
     new = Population(
         genome=old._genome_slot if supplies else old.map, founders=old.founder_spec,
         traits=Architecture.from_dict(init["traits"]),
-        mating=as_mating(init["mating"]),
+        mating=as_mating(init["mating"], record=True),
         structure=None if init["structure"] is None else Structure.from_dict(init["structure"]),
         seed=old.seed, storage=old.storage, storage_options=old.storage_options or None,
         deme_map=init["deme_map"], keep_genotypes=old.keep_genotypes,

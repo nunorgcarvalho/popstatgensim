@@ -218,3 +218,63 @@ def test_stored_tables_are_their_derivations():
                                P.UKB_PARENTS_OFFSPRING_PMF_REV1, rtol=0, atol=1e-12)
     np.testing.assert_allclose(P.derive_ukb_parents_offspring_pmf(P.UKB_PARENTS_Q),
                                P.UKB_PARENTS_OFFSPRING_PMF, rtol=0, atol=1e-12)
+
+
+# -- decoding records made before the field existed (D-0250) --------------------------------------
+
+def _strip_revision(pop: dict) -> dict:
+    """A completed population spec as it was stored before ``Mating.revision`` existed."""
+    pop = dict(pop)
+    pop["mating"] = {k: v for k, v in pop["mating"].items() if k != "revision"}
+    pop["schedule"] = [{**ph, "mating": {k: v for k, v in ph["mating"].items() if k != "revision"}}
+                       if ph.get("mating") is not None else ph for ph in pop["schedule"]]
+    return pop
+
+
+def _pedigree(spec):
+    from popstatgensim.study import run_study
+
+    ped = run_study(spec, measure=False).population.pedigree
+    return np.concatenate([np.asarray(ped.mother), np.asarray(ped.father), np.asarray(ped.sex)])
+
+
+def test_a_mating_record_without_revision_is_revision_1():
+    assert Mating().revision == 2
+    assert Mating.from_dict({}).revision == 1
+    assert Mating.from_dict(Mating().to_dict()).revision == 2
+    assert Mating.from_dict(Mating(revision=1).to_dict()).revision == 1
+    from popstatgensim.mating.model import as_mating
+
+    assert as_mating({}).revision == 2                       # a dict given in code is new input
+    assert as_mating({}, record=True).revision == 1          # a stored population's spec
+
+
+def test_a_sheet_without_revision_completes_to_2():
+    from popstatgensim.study import complete
+
+    sheet = {"population": {"genome": {"kind": "unlinked_sites", "n_sites": 20},
+                            "founders": {"kind": "independent", "n": 60},
+                            "mating": {"partners": {"q": [1.0, 0.2]}},
+                            "schedule": [{"generations": 1},
+                                         {"generations": 1, "mating": {"partners": {"q": [1.0]}}}]}}
+    pop = complete(sheet)["population"]
+    assert pop["mating"]["revision"] == 2 and pop["schedule"][1]["mating"]["revision"] == 2
+
+
+def test_a_stored_released_expansion_without_revision_runs_revision_1():
+    """A study of a released profile completed before the field existed (its spec has no
+    ``revision``) still decodes to revision 1 and simulates the released population."""
+    from popstatgensim.study import StudySpec, complete
+
+    sheet = {"population": {"profile": {"ref": "uk_1900_1970@1", "n_per_generation": 600},
+                            "seed": 7}}
+    done = complete(sheet)
+    assert done["population"]["mating"]["revision"] == 1
+    stored = {**done, "population": _strip_revision(done["population"])}
+    assert "revision" not in stored["population"]["mating"]
+    assert StudySpec.from_dict(stored).population.mating.revision == 1
+    released = _pedigree(done)
+    np.testing.assert_array_equal(_pedigree(stored), released)
+    corrected = {**done, "population": {**done["population"],
+                                        "mating": {**done["population"]["mating"], "revision": 2}}}
+    assert not np.array_equal(_pedigree(corrected), released)    # the check can tell them apart
