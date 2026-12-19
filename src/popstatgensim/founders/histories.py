@@ -392,11 +392,14 @@ def adaptive_dtwf_window(demography, samples: dict[str, int], *,
                          threshold: float = ADAPTIVE_DTWF_THRESHOLD,
                          min_window: float = 10.0, max_window: float = 200.0) -> float:
     """Smallest generation ``t`` in ``[min_window, max_window]`` at which the expected DTWF
-    surviving-lineage density ``k_t / (2 N_t) < threshold`` across every sampled deme.
+    surviving-lineage density ``k_t / (2 N_t) < threshold`` across every deme holding lineages.
 
     Tracks the exact discrete-time Wright-Fisher expected lineage count
     ``k_{t+1} = 2 N_t (1 - (1 - 1 / (2 N_t))^{k_t})`` along ``demography``'s population-size
-    trajectory.
+    trajectory, starting from the sampled demes. When a deme starts (forward in time) inside the
+    window, its lineages move to its ancestors at that time (`_lineage_moves`: splits, admixtures,
+    mass migrations), so multi-deme histories whose demes split inside the window are handled.
+    Continuous migration is not tracked.
     """
     import numpy as np
 
@@ -407,19 +410,67 @@ def adaptive_dtwf_window(demography, samples: dict[str, int], *,
     dbg = demography.debug()
     steps = np.arange(0, t_max + 1, dtype=np.float64)
     traj = dbg.population_size_trajectory(steps)
-    demes = [(demography[name].id, 2.0 * float(n)) for name, n in samples.items()]
-    k = {pid: k0 for pid, k0 in demes}
+    k: dict[int, float] = {}
+    for name, n in samples.items():
+        pid = demography[name].id
+        k[pid] = k.get(pid, 0.0) + 2.0 * float(n)
+    moves = sorted(_lineage_moves(demography), key=lambda mv: mv[0])
+    j = 0
     for t in range(t_max + 1):
+        # a deme that starts (forward in time) at or before t hands its lineages to its
+        # ancestors (splits, admixtures, mass migrations), in time order
+        while j < len(moves) and moves[j][0] <= t:
+            _, src, dests = moves[j]
+            j += 1
+            moved = k.get(src, 0.0)
+            if moved <= 0.0:
+                continue
+            frac = sum(f for _, f in dests)
+            k[src] = moved * (1.0 - frac)
+            for dest, f in dests:
+                k[dest] = k.get(dest, 0.0) + moved * f
         max_ratio = 0.0
-        for pid, _ in demes:
-            two_n = max(2.0 * float(traj[t, pid]), 1.0)
-            max_ratio = max(max_ratio, k[pid] / two_n)
+        for pid, kp in k.items():
+            if kp <= 0.0:
+                continue
+            two_n = 2.0 * float(traj[t, pid])
+            if two_n <= 0.0:
+                raise ValueError(f"adaptive dtwf_window: deme {demography.populations[pid].name!r} "
+                                 f"holds lineages at generation {t} but has no size there")
+            max_ratio = max(max_ratio, kp / max(two_n, 1.0))
         if t >= t_min and max_ratio < threshold:
             return float(t)
-        for pid, _ in demes:
+        for pid, kp in k.items():
+            if kp <= 0.0:
+                continue
             two_n = max(2.0 * float(traj[t, pid]), 1.0)
-            k[pid] = two_n * (-math.expm1(k[pid] * math.log1p(-1.0 / two_n)))
+            k[pid] = two_n * (-math.expm1(kp * math.log1p(-1.0 / two_n))) if two_n > 1.0 \
+                else min(kp, 1.0)
     return float(max_window)
+
+
+def _lineage_moves(demography) -> list[tuple[float, int, list[tuple[int, float]]]]:
+    """``(time, source id, [(dest id, fraction), ...])`` for every event of ``demography`` that
+    moves lineages between demes in one step backward in time: a population split (all of a
+    derived deme's lineages to the ancestor), an admixture (to the ancestors in proportion) and
+    a mass migration (``proportion`` of the source's lineages to the destination)."""
+    import msprime
+
+    def pid(x):
+        return demography[x].id
+
+    out = []
+    for ev in demography.events:
+        if isinstance(ev, msprime.demography.PopulationSplit):
+            for d in ev.derived:
+                out.append((float(ev.time), pid(d), [(pid(ev.ancestral), 1.0)]))
+        elif isinstance(ev, msprime.demography.Admixture):
+            out.append((float(ev.time), pid(ev.derived),
+                        [(pid(a), float(p)) for a, p in zip(ev.ancestral, ev.proportions)]))
+        elif isinstance(ev, msprime.demography.MassMigration):
+            out.append((float(ev.time), pid(ev.source),
+                        [(pid(ev.dest), float(ev.proportion))]))
+    return out
 
 
 def dtwf_window(demography, demes_sampled, *, mode: str = "auto",

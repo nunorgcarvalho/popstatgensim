@@ -282,3 +282,13 @@ def test_pedigree_only_population_uses_the_layout_without_msprime(_cache):
     assert not _cache.exists() or not any(_cache.iterdir())     # nothing simulated
     pop.run(1)
     assert pop.individuals.n > 60
+
+
+def test_adaptive_dtwf_window_with_regions_merging_inside_it():
+    """Audit batch 5, #17: the regions merge at t_merge inside the adaptive window; their
+    lineages pass to the merged deme there instead of crashing on its zero size (the merge at
+    3 generations is before the 10-generation minimum, so the recursion must cross it)."""
+    co = {**UNIFORM, "recent_model": ("dtwf", "adaptive")}
+    src = MsprimeFounders(history=_hist(t_merge=3.0), n_founders=40, runin=30.0, coalescent=co)
+    d = src.draw(Sites(select="sequence"), np.random.default_rng(3))
+    assert d.has_genomes and d.founders.n_sites > 0
