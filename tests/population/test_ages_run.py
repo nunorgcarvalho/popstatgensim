@@ -231,9 +231,11 @@ def test_run_draw_matches_the_reference_bit_for_bit(model, monkeypatch):
     import popstatgensim.population.ages as ages
     from helpers.ages_reference import run_generation_reference
 
-    fast = _run(n=800, generations=3, seed=11, birth_years=model)
+    # seed 13: every case redraws at least once (the no-min-age case seldom does; seed 11 stopped
+    # redrawing there when Mating revision 2 began standardizing the age index within each sex)
+    fast = _run(n=800, generations=3, seed=13, birth_years=model)
     monkeypatch.setattr(ages, "_run_generation", run_generation_reference)
-    ref = _run(n=800, generations=3, seed=11, birth_years=model)
+    ref = _run(n=800, generations=3, seed=13, birth_years=model)
     np.testing.assert_array_equal(np.asarray(fast.individuals.attrs["birth_year"]),
                                   np.asarray(ref.individuals.attrs["birth_year"]))
     assert [e["birth_years"] for e in fast.log[1:]] == [e["birth_years"] for e in ref.log[1:]]
