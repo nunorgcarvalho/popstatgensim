@@ -203,7 +203,7 @@ def untransmitted(store, ids, sites=None) -> np.ndarray:
 
 # -- IBD with a baseline -----------------------------------------------------------------------
 
-def allele_origin(store, ids, sites=None, baseline: int = 0) -> np.ndarray:
+def allele_origin(store, ids, sites=None, baseline: int = 0, alias=None) -> np.ndarray:
     """``(n, 2, m)`` int64 code of the baseline allele each haplotype copies.
 
     For ``baseline = 0`` it is the founder haplotype (`GenomeStore.origin`; a dense store built
@@ -211,6 +211,11 @@ def allele_origin(store, ids, sites=None, baseline: int = 0) -> np.ndarray:
     baseline it is ``2 * j + h``: haplotype ``h`` of the individual ``j`` of generation
     ``baseline`` that is copied (found by following the transmission records back); a haplotype
     of an individual in generation ``<= baseline`` is its own, ``2 * i + h``.
+
+    ``alias`` (optional, `population.Pedigree.mz_alias`) maps each individual to the one whose
+    genome it carries: a haplotype that stops at a second identical twin of a generation
+    ``<= baseline`` gets its co-twin's code, so the two twins' alleles are IBD, as their one
+    genome is. Without it, identical twins at or before the baseline count as unrelated.
     """
     ids = _ids(store, ids)
     idx = _site_index(store, sites)
@@ -236,10 +241,13 @@ def allele_origin(store, ids, sites=None, baseline: int = 0) -> np.ndarray:
             mo, fa = store.parents(cur)
             ind[sel] = np.where(h == 0, mo, fa)
             hap[sel] = strand
+    if alias is not None:
+        ind = np.asarray(alias, dtype=np.int64)[ind]
     return 2 * ind + hap
 
 
-def _pair_counts(store, a: np.ndarray, b: np.ndarray, idx: np.ndarray, baseline: int) -> np.ndarray:
+def _pair_counts(store, a: np.ndarray, b: np.ndarray, idx: np.ndarray, baseline: int,
+                 alias=None) -> np.ndarray:
     """``(k, 4)`` number of sites at which the (m,m), (m,p), (p,m), (p,p) allele pairs of
     ``(a[e], b[e])`` are IBD."""
     k = a.size
@@ -249,7 +257,7 @@ def _pair_counts(store, a: np.ndarray, b: np.ndarray, idx: np.ndarray, baseline:
     uid, inv = np.unique(np.concatenate([a, b]), return_inverse=True)
     ia, ib = inv[:k], inv[k:]
     for block in _blocks(idx, 2 * k + 2 * uid.size):
-        o = allele_origin(store, uid, block, baseline)
+        o = allele_origin(store, uid, block, baseline, alias)
         oa, ob = o[ia], o[ib]
         for u in range(2):
             for v in range(2):
@@ -257,28 +265,29 @@ def _pair_counts(store, a: np.ndarray, b: np.ndarray, idx: np.ndarray, baseline:
     return out
 
 
-def theta_uv(store, a, b, sites=None, baseline: int = 0) -> np.ndarray:
+def theta_uv(store, a, b, sites=None, baseline: int = 0, alias=None) -> np.ndarray:
     """``(k, 2, 2, m)`` bool ``Theta^{(uv)}_{ijk}`` for the pairs ``(a[e], b[e])`` (global
     indices; may be equal): whether the ``u``-side allele of ``a`` and the ``v``-side allele of
-    ``b`` are IBD at each site (``[:, 0, 1]`` is maternal of ``a`` with paternal of ``b``)."""
+    ``b`` are IBD at each site (``[:, 0, 1]`` is maternal of ``a`` with paternal of ``b``).
+    ``alias``: identical twins (`allele_origin`)."""
     a, b = _ids(store, a), _ids(store, b)
     if a.shape != b.shape:
         raise ValueError("a and b must have the same length")
     idx = _site_index(store, sites)
     uid, inv = np.unique(np.concatenate([a, b]), return_inverse=True)
-    o = allele_origin(store, uid, idx, baseline)
+    o = allele_origin(store, uid, idx, baseline, alias)
     oa, ob = o[inv[:a.size]], o[inv[a.size:]]
     return oa[:, :, None, :] == ob[:, None, :, :]
 
 
-def theta_site_average(store, a, b, sites=None, baseline: int = 0) -> np.ndarray:
+def theta_site_average(store, a, b, sites=None, baseline: int = 0, alias=None) -> np.ndarray:
     """``(k, 4)`` site-averaged ``Theta^{(uv)}_{ij}`` (columns mm, mp, pm, pp); the kinship
-    ``Theta_ij`` is the row mean."""
+    ``Theta_ij`` is the row mean. ``alias``: identical twins (`allele_origin`)."""
     a, b = _ids(store, a), _ids(store, b)
     idx = _site_index(store, sites)
     if idx.size == 0:
         raise ValueError("no sites")
-    return _pair_counts(store, a, b, idx, int(baseline or 0)) / idx.size
+    return _pair_counts(store, a, b, idx, int(baseline or 0), alias) / idx.size
 
 
 def f_site(store, ids, sites=None, baseline: int = 0) -> np.ndarray:
@@ -328,6 +337,13 @@ def _need_genomes(ctx, ids, what: str) -> None:
     ctx.pop.require_genotypes(ids, what)
 
 
+def mz_alias(ctx, base: int):
+    """The pedigree's `mz_alias` when it matters (a baseline after the founders), else None."""
+    if int(base or 0) <= 0:
+        return None
+    return getattr(ctx.pedigree, "mz_alias", None)
+
+
 @variable("f", needs=("origin",))
 def _var_f(ctx, trait, ids, options):
     """Realized inbreeding coefficient ``f_i`` (psgw ``f_i``): the fraction of sites at which the
@@ -342,7 +358,8 @@ def _var_f(ctx, trait, ids, options):
 
 def _theta_columns(ctx, a, b, base: int) -> np.ndarray:
     key = ("theta_uv", base, a.tobytes(), b.tobytes())
-    return ctx.cached(key, lambda: theta_site_average(_store(ctx), a, b, None, base))
+    return ctx.cached(key, lambda: theta_site_average(_store(ctx), a, b, None, base,
+                                                      mz_alias(ctx, base)))
 
 
 def _pair_theta(col):
@@ -491,14 +508,14 @@ def x_untr_mean(ctx, args, *, n_sites=None, seed_key=0):
             "x_trans_m": _mean_se(tr[:, 0]), "x_trans_p": _mean_se(tr[:, 1])}
 
 
-def ibd_member_rows(store, ids, sites=None, baseline: int = 0) -> np.ndarray:
+def ibd_member_rows(store, ids, sites=None, baseline: int = 0, alias=None) -> np.ndarray:
     """``(n,)`` ``r_i``: the mean over sites and over the ``4 (n - 1)`` (allele of ``i``, allele of
     another member) pairs of ``Theta^{(uv)}_{ijk}`` (IBD since ``baseline``), for every member of
     ``ids`` against all the others. Its mean is the all-pairs IBD probability ``P``.
 
     At each site the ``2n`` alleles are sorted by baseline-allele label; an allele is IBD with
     every other allele of its label, less the member's own other allele when that one carries the
-    label too (``f_ik``)."""
+    label too (``f_ik``). ``alias``: identical twins (`allele_origin`)."""
     ids = _ids(store, ids)
     n = ids.size
     idx = _site_index(store, sites)
@@ -509,7 +526,7 @@ def ibd_member_rows(store, ids, sites=None, baseline: int = 0) -> np.ndarray:
     tot = np.zeros(n)
     rows = np.arange(2 * n)[:, None]
     for block in _blocks(idx, 12 * n):
-        o = allele_origin(store, ids, block, baseline)                 # (n, 2, m)
+        o = allele_origin(store, ids, block, baseline, alias)          # (n, 2, m)
         lab = o.reshape(2 * n, -1)
         order = np.argsort(lab, axis=0, kind="stable")
         srt = np.take_along_axis(lab, order, axis=0)
@@ -552,7 +569,7 @@ def effective_size(ctx, args, *, n_pairs=None, n_sites=1000, baseline=None, seed
     _need_genomes(ctx, ids, "N_e")
     idx = _sample_sites(ctx, n_sites, seed_key)
     if n_pairs is None:
-        r = ibd_member_rows(store, ids, idx, base)
+        r = ibd_member_rows(store, ids, idx, base, mz_alias(ctx, base))
         P = float(r.mean())
         se_P = float(2.0 * r.std(ddof=1) / np.sqrt(r.size))
         n_units = int(ids.size)
@@ -561,7 +578,8 @@ def effective_size(ctx, args, *, n_pairs=None, n_sites=1000, baseline=None, seed
         a = rng.integers(0, ids.size, size=int(n_pairs))
         b = rng.integers(0, ids.size - 1, size=int(n_pairs))
         b = np.where(b >= a, b + 1, b)                               # distinct individuals
-        th = theta_site_average(store, ids[a], ids[b], idx, base).mean(axis=1)
+        th = theta_site_average(store, ids[a], ids[b], idx, base,
+                                mz_alias(ctx, base)).mean(axis=1)
         P = float(th.mean())
         se_P = float(th.std(ddof=1) / np.sqrt(th.size)) if th.size > 1 else float("nan")
         n_units = int(th.size)
