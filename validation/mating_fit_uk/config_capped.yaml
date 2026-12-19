@@ -172,7 +172,8 @@ sensitivity:
     - {name: parity_flat, set: {fertility_by_parity.h2: 0.7, fertility_by_parity.h3: 0.7, fertility_by_parity.decay: 0.95}}
     - {name: ever_mating_-1, shift: {propensity_first.peak: -1.0}}
     - {name: midpoint_41, set: {fertility_by_age.midpoint: 41.0}}
-    - {name: birth_gap_2, set: {birth_gap: 2}}
+    # birth_gap_2 (a hard minimum of three calendar years between births) was run here with the
+    # former integer input, which the spacing factor replaced (2026-12-18); it has no equivalent.
     - {name: combined, set: {fecundity_sd: 1.0, fertility_by_parity.h2: 0.7, fertility_by_parity.h3: 0.7, fertility_by_parity.decay: 0.95, fertility_by_age.midpoint: 41.0}}
     # diagnostic, not a lever of the fit: exact birth years for the births of the adults of 5
     # and 6 (the cohort's aunts' and uncles' generation and the cohort's own), so a sibling's
@@ -301,7 +302,8 @@ cohort_targets_related_fs_gap:
 
 # Sensitivity of the cohort's full-sibling spacing to the spacing inputs, changed in every
 # generation (they are baseline inputs), at the delivered fit's way (b) share: the minimum gap
-# after a birth (birth_gap: 1 = births at least two calendar years apart, 0 = one), the parity
+# after a birth (the former birth_gap 1, births at least two calendar years apart, is
+# fertility_year_after_birth 0; birth_gap 0, one year, is fertility_year_after_birth 1), the parity
 # factors, and the pair-duration profile of fertility (fertility_by_pair_age: 1 + boost
 # exp(-years since the pair formed / scale), which front-loads a union's births).
 # Seeds among verify3's, so each point pairs with the delivered fit's runs at those seeds (the
@@ -313,7 +315,7 @@ spacing:
   draws: 4
   reanchor: {scale: 0.03, seed: 1}
   points:
-    - {name: birth_gap_0, set: {birth_gap: 0}}
+    - {name: birth_gap_0, set: {fertility_year_after_birth: 1.0}}
     - {name: pair_boost_3, set: {fertility_by_pair_age.boost: 3.0}}
 
 # Side fit of the spacing inputs, every generation, at the delivered fit's way (b) share, to the
@@ -321,7 +323,7 @@ spacing:
 # (cohort_targets_related_fs_gap). A variant beside the delivered fit, not a replacement.
 # Parameters (log-scale shifts): the parity factors (all three together; they also set the
 # progression to the next birth) and the pair-duration boost (front-loads a union's births, the
-# existing input that shortens intervals at a given family size). base_point: birth_gap (integer)
+# existing input that shortens intervals at a given family size). base_point: the former birth_gap 0
 # from the spacing sensitivity. Two seeds per design point; three fresh seeds for verification,
 # paired with the delivered fit's.
 spacing_fit:
@@ -332,7 +334,7 @@ spacing_fit:
   draws: 4
   verify_seeds: [601, 602, 603]
   reanchor: {scale: 0.03, seed: 1}
-  base_point: {set: {birth_gap: 0}}
+  base_point: {set: {fertility_year_after_birth: 1.0}}
   parameters:
     - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-0.4, 0.6]}
     - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [0.0, 1.6]}
@@ -344,7 +346,7 @@ rounds_fs:
 # Population level (no cohort draw; continues under the 2026-12-16 hold on ascertainment-based
 # fitting): the baseline's two spacing inputs fitted at constant size to the published median
 # birth intervals (Ni Bhrolchain 1987, Table 3, 1951-1966 rows; intervals capped at 10 years),
-# for birth_gap 0 and 1 (an integer input, fixed per run).
+# for the former birth_gap 0 and 1 (fertility_year_after_birth 1 and 0, fixed per run).
 spacing_baseline:
   n: 20000
   generations_run: 8
@@ -355,11 +357,147 @@ spacing_baseline:
     B12_median_cap10: {value: 2.583, tolerance: 0.25}
     B23_median_cap10: {value: 2.833, tolerance: 0.25}
   base_points:
-    - {name: birth_gap_0, set: {birth_gap: 0}}
+    - {name: birth_gap_0, set: {fertility_year_after_birth: 1.0}}
     - {name: birth_gap_1}
   parameters:
     - {name: parity_log_shift, shift: {fertility_by_parity.h1: 1.0, fertility_by_parity.h2: 1.0, fertility_by_parity.h3: 1.0}, bounds: [-1.0, 0.8]}
     - {name: pair_boost_log_shift, shift: {fertility_by_pair_age.boost: 1.0}, bounds: [-2.0, 1.6]}
+
+# Birth spacing by years since the mother's last birth (D-0226, D-0227; validation/mating_fit_uk/
+# spacing_factor.py): f(1) = a (fertility_year_after_birth), f(tau) = exp(-b (tau - 2)) for tau >= 2
+# (fertility_decay_after_birth), fitted at constant size to the Ni Bhrolchain (1987) B12 and B23
+# medians and shares under 24 months (uk_birth_intervals_1941_1971), with the parity factors
+# refitted alongside so the completed family-size shares keep their uk_1900_1940 targets; the
+# young-pair boost held. Population level only. Run with its own output directory:
+#   OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py spacing_factor \
+#       --config validation/mating_fit_uk/config_capped.yaml --set out=/n/scratch/users/n/nur479/mating_fit_uk/v4_spacing
+# then spacing_factor_export, famcensus --fit <out>/spacing_factor_profile.json, spacing_factor_report.
+spacing_factor:
+  n: 20000
+  generations: 8
+  seeds: [11, 12]
+  verify_seeds: [101, 102, 103]
+  max_nfev: 30
+  family_targets: uk_1900_1940
+  family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring]
+  interval_targets: uk_birth_intervals_1941_1971
+  inputs:
+    - {name: fertility_year_after_birth, transform: identity, bounds: [0.0, 1.0], start: 0.3, step: 0.15}
+    - {name: fertility_decay_after_birth, transform: identity, bounds: [0.0, 1.5], start: 0.1, step: 0.1}
+    - {name: fertility_by_parity.h1, transform: log, bounds: [0.2, 4.0]}
+    - {name: fertility_by_parity.h2, transform: log, bounds: [0.05, 2.0]}
+    - {name: fertility_by_parity.h3, transform: log, bounds: [0.05, 2.0]}
+    - {name: fertility_by_age.midpoint, transform: log, bounds: [30.0, 48.0]}
+    - {name: fertility_by_age.scale, transform: log, bounds: [0.5, 10.0]}
+    - {name: fertility_by_parity.floor, transform: log, bounds: [0.01, 3.0]}
+    - {name: fertility_by_parity.sharpness, transform: log, bounds: [0.05, 20.0]}
+    - {name: fertility_by_parity.rise, transform: identity, bounds: [-3.0, 8.0], step: 0.1}
+    - {name: fertility_by_parity.fall, transform: log, bounds: [0.01, 8.0]}
+  # Fits (each fit's targets: the family-size entries in its family_fit, default the section's;
+  # the interval entries in its interval_fit, default each entry's own use; the rest are checks).
+  # main and a0: the first spacing fit (medians and shares under 24 months; 2026-12-18). age: the
+  # user's follow-up (2026-12-18): the interquartile ranges added as targets, and the mothers' age
+  # schedule (fertility_by_age midpoint and scale) refitted for mother's age mean and SD. The two
+  # age_no_* fits drop one interval pair each, to show the trade-off between them.
+  fits:
+    - {name: main, family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring],
+       interval_fit: [B12_median, B23_median, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
+    - {name: a0, fixed: {fertility_year_after_birth: 0.0},
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring],
+       interval_fit: [B12_median, B23_median, B12_under_24m, B23_under_24m],
+       inputs: [fertility_decay_after_birth, fertility_by_parity.h1, fertility_by_parity.h2, fertility_by_parity.h3]}
+    - {name: age, start_from: main,
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.h1, fertility_by_parity.h2,
+                fertility_by_parity.h3, fertility_by_age.midpoint, fertility_by_age.scale]}
+    - {name: age_no_u24, start_from: main,
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.h1, fertility_by_parity.h2,
+                fertility_by_parity.h3, fertility_by_age.midpoint, fertility_by_age.scale]}
+    - {name: age_no_iqr, start_from: main,
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.h1, fertility_by_parity.h2,
+                fertility_by_parity.h3, fertility_by_age.midpoint, fertility_by_age.scale]}
+    # task of 2026-12-18 (user, option A): the free factors h1-h3 replaced by a two-parameter curve
+    # over the number of earlier offspring (`shapes`), fitted with the spacing and the age schedule
+    # to the age fit's targets; compared with the age fit (free factors)
+    - {name: drop, start_from: age,
+       shapes: {fertility_by_parity: {shape: parity_drop, floor: 0.35, sharpness: 3.0}},
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.floor, fertility_by_parity.sharpness,
+                fertility_by_age.midpoint, fertility_by_age.scale]}
+    - {name: rise_fall, start_from: age,
+       shapes: {fertility_by_parity: {shape: parity_rise_fall, rise: 2.5, fall: 1.7}},
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.rise, fertility_by_parity.fall,
+                fertility_by_age.midpoint, fertility_by_age.scale]}
+    # the rise-and-fall curve again from a second start (rise and fall matching the free fit's h1, h2),
+    # to check that its fit above is not a local minimum
+    - {name: rise_fall_b, start_from: age,
+       shapes: {fertility_by_parity: {shape: parity_rise_fall, rise: 3.3, fall: 2.15}},
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.rise, fertility_by_parity.fall,
+                fertility_by_age.midpoint, fertility_by_age.scale]}
+  # the fits of the local Jacobian (the surface is drawn around the first; spacing_factor_profile.json
+  # is the first's export)
+  analyze: [age, drop, rise_fall]
+  profile: uk_yearly_capped_provisional
+  # identifiability at the analyzed fit: forward steps (a, b in their units; the log-scale inputs
+  # and the young-pair boost on the log scale, the boost a central step) and the (a, b) grid of the
+  # fit surface, the other inputs at the analyzed fit (profiled out to first order in the report)
+  local_steps: {fertility_year_after_birth: 0.1, fertility_decay_after_birth: 0.05, fertility_by_parity.h1: 0.1,
+                fertility_by_parity.h2: 0.1, fertility_by_parity.h3: 0.1, fertility_by_age.midpoint: 0.03,
+                fertility_by_age.scale: 0.1, fertility_by_parity.floor: 0.1, fertility_by_parity.sharpness: 0.1,
+                fertility_by_parity.rise: 0.1, fertility_by_parity.fall: 0.1, fertility_by_pair_age.boost: 0.3}
+  surface:
+    a: [0.0, 0.1, 0.2, 0.3, 0.45, 0.6]
+    b: [0.0, 0.05, 0.1, 0.15, 0.2, 0.3]
+
+# The size tail's last step from completed family size (D-0230, D-0231; validation/mating_fit_uk/
+# last_step.py): a check at reduced scale, whole generations, no recruited cohort. Each model under
+# the current tail and with uk.last_step = k_ONS / 2 (k_ONS read on the 1955 generation, `generation`).
+# The second model is the spacing fit's provisional profile (--set 'last_step.models=[...]' with its path).
+last_step:
+  scale: 0.0272                  # about 20,000 in the latest generation
+  seeds: [1, 2, 3]
+  generation: 7                  # born about 1955
+  report_generations: [6, 7]     # born about 1926 and 1955
+  models:
+    - {name: delivered, fit: uk_yearly_capped_provisional}
+    - {name: spacing_fit, fit: null}
+  # (iii) the new step with generation 7's ever-mating override recalibrated by the delivered fit's
+  # rule (solved fertility level at the mean of the adults' generations 0-1, before the tail)
+  recalibrate: {ref_generations: 2, seed: 1, iterations: 4}
+
+# The 1955 generation's own family-size curve (stage curve_1955, then curve_1955_report;
+# validation/mating_fit_uk/curve_1955.py; 2026-12-18, user option A): the profile `fit` (an exported
+# spacing_factor_profile_<drop | rise_fall>.json, set with --set curve_1955.fit=<path>) with the new
+# last step, adults' generation 7 given its own two curve parameters and its ever-mating shift
+# (the delivered fit's rule), fitted on one seed to ONS childlessness and the completed
+# distribution, then read at the verify seeds.
+curve_1955:
+  fit: null
+  generation: 7                  # born about 1955
+  last_step: 1.013               # k_ONS / 2 (last_step stage, D-0231)
+  scale: 0.0272
+  fit_seed: 1
+  verify_seeds: [1, 2, 3]
+  ref_generations: 2             # the rule's reference: the mean solved fertility level of adults' generations 0-1
+  share_tolerance: 0.01
+  rule_tolerance: 0.01
+  start_shift: 0.2
+  diff_step: 0.1
+  max_nfev: 40
+  # a free-table start (extra_starts entry with free_table: true) fits h1-h3; h3 times free_decay
+  # per further offspring, held at the constant-size free fit's value
+  free_decay: 0.8
 
 # Check against the 1946 Family Census (stage famcensus, then famcensus_report; nothing fitted).
 # Population level only: whole generations of the UK run, never a recruited cohort. The stage

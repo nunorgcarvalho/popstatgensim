@@ -1,0 +1,5498 @@
+{
+ "schema": "psgs.mating_fit/1",
+ "status": "done",
+ "date": "2026-12-18T20:09:50",
+ "problem": {
+  "name": "uk_yearly_capped_provisional:spacing_factor:age_no_u24",
+  "mode": "baseline",
+  "parametrization": {
+   "age_window": [
+    16,
+    50
+   ],
+   "propensity_first": {
+    "shape": "rate_lognormal",
+    "peak": 0.5007495316284268,
+    "mode": 26.240458804565666,
+    "width": 0.45
+   },
+   "propensity_again": {
+    "shape": "rate_plateau",
+    "level": 0.013655647028491556,
+    "start": 18.0,
+    "decline": 40.0,
+    "decline_scale": 4.0,
+    "floor": 1e-06
+   },
+   "propensity_sd": 0.6,
+   "male_age_shift": 2.688659231285116,
+   "separation": {
+    "shape": "hump",
+    "peak": 0.01,
+    "long_run": 0.0034,
+    "at": 4.0,
+    "length": 40
+   },
+   "fertility_level": 0.3,
+   "fertility_by_age": {
+    "shape": "logistic_decline",
+    "midpoint": 35.82599328882978,
+    "scale": 2.5,
+    "early": 0.3,
+    "early_below": 17.0
+   },
+   "fertility_by_pair_age": {
+    "shape": "early_boost",
+    "boost": 0.8,
+    "scale": 2.0,
+    "length": 40
+   },
+   "fertility_by_parity": {
+    "shape": "parity",
+    "h1": 0.9193567107804904,
+    "h2": 0.42421845975710193,
+    "h3": 0.34141885383821,
+    "decay": 0.8,
+    "length": 12
+   },
+   "fertility_year_after_birth": 0.23445887821243308,
+   "fertility_decay_after_birth": 0.09988837215974772,
+   "fecundity_sd": 0.5279675029409434,
+   "affinity": {
+    "shape": "age_location_kernel",
+    "width": 2.5,
+    "male_offset": "@male_age_shift",
+    "location_width": 0.0
+   },
+   "founder_birth_year": {
+    "shape": "mean_sd",
+    "mean": 0.0,
+    "sd": 6.0
+   },
+   "twins": {
+    "shape": "twin_rates",
+    "mz": 0.0063,
+    "dz": 0.0127
+   },
+   "birth_years": "exact"
+  },
+  "inputs": [
+   {
+    "name": "fertility_year_after_birth",
+    "transform": "identity",
+    "bounds": [
+     0.0,
+     1.0
+    ],
+    "step": 0.15
+   },
+   {
+    "name": "fertility_decay_after_birth",
+    "transform": "identity",
+    "bounds": [
+     0.0,
+     1.5
+    ],
+    "step": 0.1
+   },
+   {
+    "name": "fertility_by_parity.h1",
+    "transform": "log",
+    "bounds": [
+     0.2,
+     4.0
+    ]
+   },
+   {
+    "name": "fertility_by_parity.h2",
+    "transform": "log",
+    "bounds": [
+     0.05,
+     2.0
+    ]
+   },
+   {
+    "name": "fertility_by_parity.h3",
+    "transform": "log",
+    "bounds": [
+     0.05,
+     2.0
+    ]
+   },
+   {
+    "name": "fertility_by_age.midpoint",
+    "transform": "log",
+    "bounds": [
+     30.0,
+     48.0
+    ]
+   },
+   {
+    "name": "fertility_by_age.scale",
+    "transform": "log",
+    "bounds": [
+     0.5,
+     10.0
+    ]
+   }
+  ],
+  "populations": [
+   {
+    "name": "UK",
+    "setup": {
+     "n": 20000,
+     "generations": 8
+    },
+    "targets": {
+     "schema": "psgs.mating_targets/1",
+     "name": "uk_spacing",
+     "description": "uk_1900_1940 family sizes and Ni Bhrolchain (1987) B12/B23 intervals",
+     "source": "",
+     "entries": [
+      {
+       "id": "childless",
+       "quantity": "offspring_distribution(; sex=female)",
+       "value": 0.1919,
+       "tolerance": 0.02,
+       "component": "0",
+       "source": "ONS 2018 Figs 1, 3 (cohorts 1920-1945, participants' mothers' weights), tilted to mean 2"
+      },
+      {
+       "id": "one_offspring",
+       "quantity": "offspring_distribution(; sex=female)",
+       "value": 0.2071,
+       "tolerance": 0.02,
+       "component": "1",
+       "source": "ONS 2018 Figs 1, 3 (as childless)"
+      },
+      {
+       "id": "two_offspring",
+       "quantity": "offspring_distribution(; sex=female)",
+       "value": 0.2912,
+       "tolerance": 0.02,
+       "component": "2",
+       "source": "ONS 2018 Figs 1, 3 (as childless)"
+      },
+      {
+       "id": "three_offspring",
+       "quantity": "offspring_distribution(; sex=female)",
+       "value": 0.1669,
+       "tolerance": 0.02,
+       "component": "3",
+       "source": "ONS 2018 Figs 1, 3 (as childless)"
+      },
+      {
+       "id": "four_plus_offspring",
+       "quantity": "offspring_distribution(; sex=female)",
+       "value": 0.1429,
+       "tolerance": 0.02,
+       "component": "4+",
+       "source": "ONS 2018 Figs 1, 3 (as childless)"
+      },
+      {
+       "id": "mother_age_mean",
+       "quantity": "parent_age(; sex=female, which=all)",
+       "value": 27.75,
+       "tolerance": 0.4,
+       "component": "mean",
+       "source": "ONS 2018 Fig 5, cohorts 1925 and 1935 averaged (mating.presets.UKB_MOTHER_AGE)"
+      },
+      {
+       "id": "mother_age_sd",
+       "quantity": "parent_age(; sex=female, which=all)",
+       "value": 5.25,
+       "tolerance": 0.4,
+       "component": "sd",
+       "source": "ONS 2018 Fig 5, cohorts 1925 and 1935 averaged (mating.presets.UKB_MOTHER_AGE)"
+      },
+      {
+       "id": "mate_age_gap",
+       "quantity": "mate_age_gap(; weight=pair)",
+       "value": 2.8,
+       "tolerance": 0.4,
+       "component": "mean",
+       "use": "check",
+       "source": "ONS Marriages in England and Wales 2017, Fig 4 (mean ages at marriage 1950-1970)"
+      },
+      {
+       "id": "multi_mate_mothers",
+       "quantity": "multi_mate_parents(; sex=female)",
+       "value": 0.016,
+       "tolerance": 0.03,
+       "component": "share",
+       "use": "check",
+       "source": "population:uk_1900_1970@5 (mpf_scale 0.1, fitted to KING deg2): 1.6% of parents; not a demographic source"
+      },
+      {
+       "id": "full_siblings_per_child",
+       "quantity": "sibship()",
+       "value": 2.23,
+       "tolerance": 0.15,
+       "component": "fs_per",
+       "use": "check",
+       "source": "UK Biobank Data-Fields 1873 + 1883: 2.23 full siblings reported per participant (born 1937-1970; deceased and twins included)"
+      },
+      {
+       "id": "separated_by_15",
+       "quantity": "parental_separation(; within=15)",
+       "value": 0.1,
+       "tolerance": 0.04,
+       "component": "share",
+       "use": "check",
+       "source": "bound, not a matched statistic: ONS Divorces in England and Wales 2021: 10% of 1965 marriages divorced by the 10th anniversary, 23% of 1963 marriages by the 25th (the earliest cohorts published)"
+      },
+      {
+       "id": "B12_median",
+       "quantity": "birth_interval(; sex=female, order=1, cap=10, quantile=0.5, whole_years=true)",
+       "value": 2.5198,
+       "tolerance": 0.25,
+       "component": "quantile",
+       "source": "Ni Bhrolchain 1987 Table 3, B12 median, mean of the rows 1951-1966 (30.24 months)"
+      },
+      {
+       "id": "B23_median",
+       "quantity": "birth_interval(; sex=female, order=2, cap=10, quantile=0.5, whole_years=true)",
+       "value": 2.7974,
+       "tolerance": 0.25,
+       "component": "quantile",
+       "source": "Ni Bhrolchain 1987 Table 3, B23 median, mean of the rows 1951-1966 (33.57 months)"
+      },
+      {
+       "id": "B12_iqr",
+       "quantity": "birth_interval(; sex=female, order=1, cap=10, iqr=true, whole_years=true)",
+       "value": 2.1479,
+       "tolerance": 0.25,
+       "component": "iqr",
+       "source": "Ni Bhrolchain 1987 Table 4, B12 interquartile range, mean of the rows 1951-1966 (25.78 months)"
+      },
+      {
+       "id": "B23_iqr",
+       "quantity": "birth_interval(; sex=female, order=2, cap=10, iqr=true, whole_years=true)",
+       "value": 2.9302,
+       "tolerance": 0.25,
+       "component": "iqr",
+       "source": "Ni Bhrolchain 1987 Table 4, B23 interquartile range, mean of the rows 1951-1966 (35.16 months)"
+      },
+      {
+       "id": "B12_under_24m",
+       "quantity": "birth_interval(; sex=female, order=1, cap=10, below=2, whole_years=true)",
+       "value": 0.3312,
+       "tolerance": 0.03,
+       "component": "share_below",
+       "use": "check",
+       "source": "Ni Bhrolchain 1987 Table 5, birth 2, bins 0-11 and 12-23 months, mean of 1951, 1956, 1961, 1966"
+      },
+      {
+       "id": "B23_under_24m",
+       "quantity": "birth_interval(; sex=female, order=2, cap=10, below=2, whole_years=true)",
+       "value": 0.2905,
+       "tolerance": 0.03,
+       "component": "share_below",
+       "use": "check",
+       "source": "Ni Bhrolchain 1987 Table 5, birth 3, bins 0-11 and 12-23 months, mean of 1951, 1956, 1961, 1966"
+      },
+      {
+       "id": "B12_under_12m",
+       "quantity": "birth_interval(; sex=female, order=1, cap=10, below=1, whole_years=true)",
+       "value": 0.0315,
+       "tolerance": 0.02,
+       "component": "share_below",
+       "use": "check",
+       "source": "Ni Bhrolchain 1987 Table 5, birth 2, bin 0-11 months, mean of 1951, 1956, 1961, 1966"
+      },
+      {
+       "id": "B23_under_12m",
+       "quantity": "birth_interval(; sex=female, order=2, cap=10, below=1, whole_years=true)",
+       "value": 0.0337,
+       "tolerance": 0.02,
+       "component": "share_below",
+       "use": "check",
+       "source": "Ni Bhrolchain 1987 Table 5, birth 3, bin 0-11 months, mean of 1951, 1956, 1961, 1966"
+      },
+      {
+       "id": "B12_under_60m",
+       "quantity": "birth_interval(; sex=female, order=1, cap=10, below=5, whole_years=true)",
+       "value": 0.8603,
+       "tolerance": 0.05,
+       "component": "share_below",
+       "use": "check",
+       "source": "Ni Bhrolchain 1987 Table 5, birth 2, one minus the 60+ (60-119 months) bin, mean of 1951, 1956, 1961, 1966"
+      },
+      {
+       "id": "B23_under_60m",
+       "quantity": "birth_interval(; sex=female, order=2, cap=10, below=5, whole_years=true)",
+       "value": 0.7563,
+       "tolerance": 0.05,
+       "component": "share_below",
+       "use": "check",
+       "source": "Ni Bhrolchain 1987 Table 5, birth 3, one minus the 60+ (60-119 months) bin, mean of 1951, 1956, 1961, 1966"
+      }
+     ]
+    }
+   }
+  ],
+  "settings": {
+   "seeds": [
+    11,
+    12
+   ],
+   "window": 3,
+   "max_nfev": 30,
+   "ftol": 0.001,
+   "xtol": 0.001,
+   "step_scale": 1.0,
+   "workers": 1,
+   "penalty": 1.0,
+   "final_seeds": [
+    101,
+    102,
+    103
+   ],
+   "final_n": 20000,
+   "final_generations": null,
+   "final": true
+  }
+ },
+ "parameters": [
+  {
+   "name": "fertility_year_after_birth",
+   "kind": "shared",
+   "x": 0.23190191028830534,
+   "start_x": 0.23445887821243308,
+   "value": 0.23190191028830534,
+   "start": 0.23445887821243308
+  },
+  {
+   "name": "fertility_decay_after_birth",
+   "kind": "shared",
+   "x": 0.13726316205443373,
+   "start_x": 0.09988837215974772,
+   "value": 0.13726316205443373,
+   "start": 0.09988837215974772
+  },
+  {
+   "name": "fertility_by_parity.h1",
+   "kind": "shared",
+   "x": 0.15542838689713168,
+   "start_x": -0.08408108092506365,
+   "value": 1.1681582776328652,
+   "start": 0.9193567107804904
+  },
+  {
+   "name": "fertility_by_parity.h2",
+   "kind": "shared",
+   "x": -0.7044714551441903,
+   "start_x": -0.8575067211621153,
+   "value": 0.49436980183044016,
+   "start": 0.42421845975710193
+  },
+  {
+   "name": "fertility_by_parity.h3",
+   "kind": "shared",
+   "x": -0.9792284543227122,
+   "start_x": -1.0746452450786599,
+   "value": 0.37560078024419946,
+   "start": 0.34141885383821
+  },
+  {
+   "name": "fertility_by_age.midpoint",
+   "kind": "shared",
+   "x": 3.6726340184817374,
+   "start_x": 3.578673699466085,
+   "value": 39.35543239132595,
+   "start": 35.82599328882978
+  },
+  {
+   "name": "fertility_by_age.scale",
+   "kind": "shared",
+   "x": 0.7825770318667669,
+   "start_x": 0.9162907318741551,
+   "value": 2.187101238949628,
+   "start": 2.5
+  }
+ ],
+ "inputs": [
+  {
+   "population": "UK",
+   "fitted": {
+    "fertility_by_age.midpoint": 39.35543239132595,
+    "fertility_by_age.scale": 2.187101238949628,
+    "fertility_by_parity.h1": 1.1681582776328652,
+    "fertility_by_parity.h2": 0.49436980183044016,
+    "fertility_by_parity.h3": 0.37560078024419946,
+    "fertility_year_after_birth": 0.23190191028830534,
+    "fertility_decay_after_birth": 0.13726316205443373
+   },
+   "fixed": {
+    "propensity_first.peak": 0.5007495316284268,
+    "propensity_first.mode": 26.240458804565666,
+    "propensity_first.width": 0.45,
+    "propensity_again.level": 0.013655647028491556,
+    "propensity_again.start": 18.0,
+    "propensity_again.decline": 40.0,
+    "propensity_again.decline_scale": 4.0,
+    "propensity_again.floor": 1e-06,
+    "propensity_sd": 0.6,
+    "male_age_shift": 2.688659231285116,
+    "separation.peak": 0.01,
+    "separation.long_run": 0.0034,
+    "separation.at": 4.0,
+    "separation.length": 40,
+    "fertility_level": 0.3,
+    "fertility_by_age.early": 0.3,
+    "fertility_by_age.early_below": 17.0,
+    "fertility_by_pair_age.boost": 0.8,
+    "fertility_by_pair_age.scale": 2.0,
+    "fertility_by_pair_age.length": 40,
+    "fertility_by_parity.decay": 0.8,
+    "fertility_by_parity.length": 12,
+    "fecundity_sd": 0.5279675029409434,
+    "affinity.width": 2.5,
+    "affinity.male_offset": "@male_age_shift",
+    "affinity.location_width": 0.0,
+    "founder_birth_year.mean": 0.0,
+    "founder_birth_year.sd": 6.0,
+    "twins.mz": 0.0063,
+    "twins.dz": 0.0127
+   },
+   "deviations": []
+  }
+ ],
+ "targets": [
+  {
+   "population": "UK",
+   "id": "childless",
+   "quantity": "offspring_distribution(; sex=female)",
+   "component": "0",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.1919,
+   "tolerance": 0.02,
+   "source": "ONS 2018 Figs 1, 3 (cohorts 1920-1945, participants' mothers' weights), tilted to mean 2",
+   "fitted": 0.18438031339920902,
+   "fitted_z": -0.3759843300395485,
+   "out_of_seed": 0.1828951624361881,
+   "out_of_seed_sd": 0.0010342245714284617,
+   "out_of_seed_se": 0.0013333989428723578,
+   "out_of_seed_z": -0.4502418781905937,
+   "by_generation": {
+    "5": 0.18320240371947447,
+    "6": 0.1854683094871162,
+    "7": 0.18001477410197367
+   }
+  },
+  {
+   "population": "UK",
+   "id": "one_offspring",
+   "quantity": "offspring_distribution(; sex=female)",
+   "component": "1",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.2071,
+   "tolerance": 0.02,
+   "source": "ONS 2018 Figs 1, 3 (as childless)",
+   "fitted": 0.20912630805921922,
+   "fitted_z": 0.10131540296096087,
+   "out_of_seed": 0.2078341554961254,
+   "out_of_seed_sd": 0.002969263957216803,
+   "out_of_seed_se": 0.0013550716468049182,
+   "out_of_seed_z": 0.036707774806270244,
+   "by_generation": {
+    "5": 0.20446368198678153,
+    "6": 0.20803810403666642,
+    "7": 0.2110006804649284
+   }
+  },
+  {
+   "population": "UK",
+   "id": "two_offspring",
+   "quantity": "offspring_distribution(; sex=female)",
+   "component": "2",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.2912,
+   "tolerance": 0.02,
+   "source": "ONS 2018 Figs 1, 3 (as childless)",
+   "fitted": 0.2855918676038892,
+   "fitted_z": -0.28040661980553994,
+   "out_of_seed": 0.28679891454182355,
+   "out_of_seed_sd": 0.002593290226734821,
+   "out_of_seed_se": 0.0015190647060813636,
+   "out_of_seed_z": -0.2200542729088234,
+   "by_generation": {
+    "5": 0.28693841253667424,
+    "6": 0.28523824255443037,
+    "7": 0.2882200885343662
+   }
+  },
+  {
+   "population": "UK",
+   "id": "three_offspring",
+   "quantity": "offspring_distribution(; sex=female)",
+   "component": "3",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.1669,
+   "tolerance": 0.02,
+   "source": "ONS 2018 Figs 1, 3 (as childless)",
+   "fitted": 0.169369781866213,
+   "fitted_z": 0.12348909331064972,
+   "out_of_seed": 0.17174696680853951,
+   "out_of_seed_sd": 0.0018994943838166176,
+   "out_of_seed_se": 0.0012641124290115539,
+   "out_of_seed_z": 0.24234834042697606,
+   "by_generation": {
+    "5": 0.17300590325333942,
+    "6": 0.17034275768836463,
+    "7": 0.17189223948391452
+   }
+  },
+  {
+   "population": "UK",
+   "id": "four_plus_offspring",
+   "quantity": "offspring_distribution(; sex=female)",
+   "component": "4+",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.1429,
+   "tolerance": 0.02,
+   "source": "ONS 2018 Figs 1, 3 (as childless)",
+   "fitted": 0.15153172907146958,
+   "fitted_z": 0.43158645357347925,
+   "out_of_seed": 0.1507248007173233,
+   "out_of_seed_sd": 0.0011664180306185687,
+   "out_of_seed_se": 0.0011980557455556077,
+   "out_of_seed_z": 0.39124003586616524,
+   "by_generation": {
+    "5": 0.15238959850373038,
+    "6": 0.15091258623342238,
+    "7": 0.14887221741481718
+   }
+  },
+  {
+   "population": "UK",
+   "id": "mother_age_mean",
+   "quantity": "parent_age(; sex=female, which=all)",
+   "component": "mean",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 27.75,
+   "tolerance": 0.4,
+   "source": "ONS 2018 Fig 5, cohorts 1925 and 1935 averaged (mating.presets.UKB_MOTHER_AGE)",
+   "fitted": 27.658122428902047,
+   "fitted_z": -0.22969392774488284,
+   "out_of_seed": 27.64191194747788,
+   "out_of_seed_sd": 0.01726141931359879,
+   "out_of_seed_se": 0.014119155063970167,
+   "out_of_seed_z": -0.270220131305301,
+   "by_generation": {
+    "5": 27.657051592495417,
+    "6": 27.637541589392033,
+    "7": 27.631142660546193
+   }
+  },
+  {
+   "population": "UK",
+   "id": "mother_age_sd",
+   "quantity": "parent_age(; sex=female, which=all)",
+   "component": "sd",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 5.25,
+   "tolerance": 0.4,
+   "source": "ONS 2018 Fig 5, cohorts 1925 and 1935 averaged (mating.presets.UKB_MOTHER_AGE)",
+   "fitted": 5.318142752559881,
+   "fitted_z": 0.1703568813997025,
+   "out_of_seed": 5.310828439369252,
+   "out_of_seed_sd": 0.011003414187188037,
+   "out_of_seed_se": null,
+   "out_of_seed_z": 0.15207109842312994,
+   "by_generation": {
+    "5": 5.315754820937726,
+    "6": 5.308744228559477,
+    "7": 5.307986268610549
+   }
+  },
+  {
+   "population": "UK",
+   "id": "mate_age_gap",
+   "quantity": "mate_age_gap(; weight=pair)",
+   "component": "mean",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 2.8,
+   "tolerance": 0.4,
+   "source": "ONS Marriages in England and Wales 2017, Fig 4 (mean ages at marriage 1950-1970)",
+   "fitted": 2.638714174845228,
+   "fitted_z": -0.4032145628869299,
+   "out_of_seed": 2.639846345547728,
+   "out_of_seed_sd": 0.02152895013599702,
+   "out_of_seed_se": 0.007964824784294477,
+   "out_of_seed_z": -0.40038413613067925,
+   "by_generation": {
+    "5": 2.610731214013184,
+    "6": 2.643892521197833,
+    "7": 2.6649153014321674
+   }
+  },
+  {
+   "population": "UK",
+   "id": "multi_mate_mothers",
+   "quantity": "multi_mate_parents(; sex=female)",
+   "component": "share",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.016,
+   "tolerance": 0.03,
+   "source": "population:uk_1900_1970@5 (mpf_scale 0.1, fitted to KING deg2): 1.6% of parents; not a demographic source",
+   "fitted": 0.011487420166316115,
+   "fitted_z": -0.15041932778946285,
+   "out_of_seed": 0.01178603574904105,
+   "out_of_seed_sd": 0.0006234477267719378,
+   "out_of_seed_se": 0.00039904832131060507,
+   "out_of_seed_z": -0.14046547503196502,
+   "by_generation": {
+    "5": 0.012695868254084973,
+    "6": 0.01198291045649221,
+    "7": 0.010679328536545967
+   }
+  },
+  {
+   "population": "UK",
+   "id": "full_siblings_per_child",
+   "quantity": "sibship()",
+   "component": "fs_per",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    6,
+    7,
+    8
+   ],
+   "target": 2.23,
+   "tolerance": 0.15,
+   "source": "UK Biobank Data-Fields 1873 + 1883: 2.23 full siblings reported per participant (born 1937-1970; deceased and twins included)",
+   "fitted": 2.1415679348800634,
+   "fitted_z": -0.5895471007995775,
+   "out_of_seed": 2.138736449688435,
+   "out_of_seed_sd": 0.011437278234274113,
+   "out_of_seed_se": 0.0,
+   "out_of_seed_z": -0.6084236687437657,
+   "by_generation": {
+    "6": 2.144736619346602,
+    "7": 2.1494264861148875,
+    "8": 2.122046243603816
+   }
+  },
+  {
+   "population": "UK",
+   "id": "separated_by_15",
+   "quantity": "parental_separation(; within=15)",
+   "component": "share",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    6,
+    7,
+    8
+   ],
+   "target": 0.1,
+   "tolerance": 0.04,
+   "source": "bound, not a matched statistic: ONS Divorces in England and Wales 2021: 10% of 1965 marriages divorced by the 10th anniversary, 23% of 1963 marriages by the 25th (the earliest cohorts published)",
+   "fitted": 0.10625556461789028,
+   "fitted_z": 0.15638911544725678,
+   "out_of_seed": 0.10695373654541308,
+   "out_of_seed_sd": 0.0020232262475187624,
+   "out_of_seed_se": 0.0011382353019782033,
+   "out_of_seed_z": 0.17384341363532693,
+   "by_generation": {
+    "6": 0.10842346283583314,
+    "7": 0.107994462571246,
+    "8": 0.10444328422916017
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B12_median",
+   "quantity": "birth_interval(; sex=female, order=1, cap=10, quantile=0.5, whole_years=true)",
+   "component": "quantile",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 2.5198,
+   "tolerance": 0.25,
+   "source": "Ni Bhrolchain 1987 Table 3, B12 median, mean of the rows 1951-1966 (30.24 months)",
+   "fitted": 2.381759611593436,
+   "fitted_z": -0.5521615536262559,
+   "out_of_seed": 2.3826256353350845,
+   "out_of_seed_sd": 0.008797912371405068,
+   "out_of_seed_se": 0.007062563051082423,
+   "out_of_seed_z": -0.548697458659662,
+   "by_generation": {
+    "5": 2.3877744196706874,
+    "6": 2.3720986160263506,
+    "7": 2.3880038703082156
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B23_median",
+   "quantity": "birth_interval(; sex=female, order=2, cap=10, quantile=0.5, whole_years=true)",
+   "component": "quantile",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 2.7974,
+   "tolerance": 0.25,
+   "source": "Ni Bhrolchain 1987 Table 3, B23 median, mean of the rows 1951-1966 (33.57 months)",
+   "fitted": 2.964081395792282,
+   "fitted_z": 0.6667255831691268,
+   "out_of_seed": 2.969760027385395,
+   "out_of_seed_sd": 0.03369477196309972,
+   "out_of_seed_se": 0.016474063246305383,
+   "out_of_seed_z": 0.6894401095415787,
+   "by_generation": {
+    "5": 2.96835426847457,
+    "6": 2.974916994971696,
+    "7": 2.9660088187099185
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B12_iqr",
+   "quantity": "birth_interval(; sex=female, order=1, cap=10, iqr=true, whole_years=true)",
+   "component": "iqr",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 2.1479,
+   "tolerance": 0.25,
+   "source": "Ni Bhrolchain 1987 Table 4, B12 interquartile range, mean of the rows 1951-1966 (25.78 months)",
+   "fitted": 2.1422303311944315,
+   "fitted_z": -0.022678675222273625,
+   "out_of_seed": 2.1448597913446985,
+   "out_of_seed_sd": 0.013467545363511003,
+   "out_of_seed_se": 0.017316456703870813,
+   "out_of_seed_z": -0.012160834621205652,
+   "by_generation": {
+    "5": 2.1384299283884203,
+    "6": 2.1349975060388107,
+    "7": 2.161151939606865
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B23_iqr",
+   "quantity": "birth_interval(; sex=female, order=2, cap=10, iqr=true, whole_years=true)",
+   "component": "iqr",
+   "kind": "value",
+   "use": "fit",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 2.9302,
+   "tolerance": 0.25,
+   "source": "Ni Bhrolchain 1987 Table 4, B23 interquartile range, mean of the rows 1951-1966 (35.16 months)",
+   "fitted": 2.9383647727365103,
+   "fitted_z": 0.03265909094604069,
+   "out_of_seed": 2.958242330495594,
+   "out_of_seed_sd": 0.04830264882786161,
+   "out_of_seed_se": 0.02679644895040043,
+   "out_of_seed_z": 0.11216932198237473,
+   "by_generation": {
+    "5": 2.9743742199681678,
+    "6": 2.9488952691409924,
+    "7": 2.9514575023776204
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B12_under_24m",
+   "quantity": "birth_interval(; sex=female, order=1, cap=10, below=2, whole_years=true)",
+   "component": "share_below",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.3312,
+   "tolerance": 0.03,
+   "source": "Ni Bhrolchain 1987 Table 5, birth 2, bins 0-11 and 12-23 months, mean of 1951, 1956, 1961, 1966",
+   "fitted": 0.3628522113673701,
+   "fitted_z": 1.0550737122456708,
+   "out_of_seed": 0.36355289671557517,
+   "out_of_seed_sd": 0.002968899022275987,
+   "out_of_seed_se": 0.0020972191726140728,
+   "out_of_seed_z": 1.0784298905191725,
+   "by_generation": {
+    "5": 0.3615852415644352,
+    "6": 0.3684740106493938,
+    "7": 0.36059943793289656
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B23_under_24m",
+   "quantity": "birth_interval(; sex=female, order=2, cap=10, below=2, whole_years=true)",
+   "component": "share_below",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.2905,
+   "tolerance": 0.03,
+   "source": "Ni Bhrolchain 1987 Table 5, birth 3, bins 0-11 and 12-23 months, mean of 1951, 1956, 1961, 1966",
+   "fitted": 0.26693919037137287,
+   "fitted_z": -0.785360320954237,
+   "out_of_seed": 0.2665006142686562,
+   "out_of_seed_sd": 0.003762551903145022,
+   "out_of_seed_se": 0.002671609046198649,
+   "out_of_seed_z": -0.7999795243781268,
+   "by_generation": {
+    "5": 0.2655340597824303,
+    "6": 0.2650961982581162,
+    "7": 0.2688715847654221
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B12_under_12m",
+   "quantity": "birth_interval(; sex=female, order=1, cap=10, below=1, whole_years=true)",
+   "component": "share_below",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.0315,
+   "tolerance": 0.02,
+   "source": "Ni Bhrolchain 1987 Table 5, birth 2, bin 0-11 months, mean of 1951, 1956, 1961, 1966",
+   "fitted": 0.09251275464330472,
+   "fitted_z": 3.0506377321652356,
+   "out_of_seed": 0.09387002295294167,
+   "out_of_seed_sd": 0.0018098552781288543,
+   "out_of_seed_se": 0.0012714298237595048,
+   "out_of_seed_z": 3.118501147647083,
+   "by_generation": {
+    "5": 0.09172614724165588,
+    "6": 0.09901136439412155,
+    "7": 0.09087255722304759
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B23_under_12m",
+   "quantity": "birth_interval(; sex=female, order=2, cap=10, below=1, whole_years=true)",
+   "component": "share_below",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.0337,
+   "tolerance": 0.02,
+   "source": "Ni Bhrolchain 1987 Table 5, birth 3, bin 0-11 months, mean of 1951, 1956, 1961, 1966",
+   "fitted": 0.07511193200364519,
+   "fitted_z": 2.070596600182259,
+   "out_of_seed": 0.07711802301737254,
+   "out_of_seed_sd": 0.0009795636156105178,
+   "out_of_seed_se": 0.0016121449266754712,
+   "out_of_seed_z": 2.170901150868627,
+   "by_generation": {
+    "5": 0.07549019759713647,
+    "6": 0.07645415886325745,
+    "7": 0.0794097125917237
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B12_under_60m",
+   "quantity": "birth_interval(; sex=female, order=1, cap=10, below=5, whole_years=true)",
+   "component": "share_below",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.8603,
+   "tolerance": 0.05,
+   "source": "Ni Bhrolchain 1987 Table 5, birth 2, one minus the 60+ (60-119 months) bin, mean of 1951, 1956, 1961, 1966",
+   "fitted": 0.8426777451693372,
+   "fitted_z": -0.3524450966132542,
+   "out_of_seed": 0.8438189478697157,
+   "out_of_seed_sd": 0.0019669392303292093,
+   "out_of_seed_se": 0.0015828545802200201,
+   "out_of_seed_z": -0.3296210426056856,
+   "by_generation": {
+    "5": 0.8461305268071971,
+    "6": 0.8455799117767429,
+    "7": 0.8397464050252071
+   }
+  },
+  {
+   "population": "UK",
+   "id": "B23_under_60m",
+   "quantity": "birth_interval(; sex=female, order=2, cap=10, below=5, whole_years=true)",
+   "component": "share_below",
+   "kind": "value",
+   "use": "check",
+   "cohort": null,
+   "generations": [
+    5,
+    6,
+    7
+   ],
+   "target": 0.7563,
+   "tolerance": 0.05,
+   "source": "Ni Bhrolchain 1987 Table 5, birth 3, one minus the 60+ (60-119 months) bin, mean of 1951, 1956, 1961, 1966",
+   "fitted": 0.7605346457662128,
+   "fitted_z": 0.08469291532425594,
+   "out_of_seed": 0.7588996135110864,
+   "out_of_seed_sd": 0.003693118668501032,
+   "out_of_seed_se": 0.002584666907563217,
+   "out_of_seed_z": 0.05199227022172792,
+   "by_generation": {
+    "5": 0.7569477389080285,
+    "6": 0.759444372235778,
+    "7": 0.7603067293894528
+   }
+  }
+ ],
+ "final": [
+  {
+   "population": "UK",
+   "n": 20000,
+   "generations": 8,
+   "target_sizes": null,
+   "seeds": [
+    101,
+    102,
+    103
+   ],
+   "targets": {
+    "childless": {
+     "mean": 0.1828951624361881,
+     "sd_seeds": 0.0010342245714284617,
+     "se": 0.0013333989428723578,
+     "by_seed": [
+      0.18393151893912463,
+      0.18289088530678743,
+      0.1818630830626523
+     ],
+     "by_generation": {
+      "5": 0.18320240371947447,
+      "6": 0.1854683094871162,
+      "7": 0.18001477410197367
+     }
+    },
+    "one_offspring": {
+     "mean": 0.2078341554961254,
+     "sd_seeds": 0.002969263957216803,
+     "se": 0.0013550716468049182,
+     "by_seed": [
+      0.20515513590509046,
+      0.2073206491096399,
+      0.2110266814736459
+     ],
+     "by_generation": {
+      "5": 0.20446368198678153,
+      "6": 0.20803810403666642,
+      "7": 0.2110006804649284
+     }
+    },
+    "two_offspring": {
+     "mean": 0.28679891454182355,
+     "sd_seeds": 0.002593290226734821,
+     "se": 0.0015190647060813636,
+     "by_seed": [
+      0.2877178234179101,
+      0.2888076292750823,
+      0.28387129093247837
+     ],
+     "by_generation": {
+      "5": 0.28693841253667424,
+      "6": 0.28523824255443037,
+      "7": 0.2882200885343662
+     }
+    },
+    "three_offspring": {
+     "mean": 0.17174696680853951,
+     "sd_seeds": 0.0018994943838166176,
+     "se": 0.0012641124290115539,
+     "by_seed": [
+      0.17144101334659959,
+      0.17001902002338873,
+      0.17378086705563026
+     ],
+     "by_generation": {
+      "5": 0.17300590325333942,
+      "6": 0.17034275768836463,
+      "7": 0.17189223948391452
+     }
+    },
+    "four_plus_offspring": {
+     "mean": 0.1507248007173233,
+     "sd_seeds": 0.0011664180306185687,
+     "se": 0.0011980557455556077,
+     "by_seed": [
+      0.15175450839127524,
+      0.15096181628510155,
+      0.14945807747559312
+     ],
+     "by_generation": {
+      "5": 0.15238959850373038,
+      "6": 0.15091258623342238,
+      "7": 0.14887221741481718
+     }
+    },
+    "mother_age_mean": {
+     "mean": 27.64191194747788,
+     "sd_seeds": 0.01726141931359879,
+     "se": 0.014119155063970167,
+     "by_seed": [
+      27.623338657079355,
+      27.644935106463464,
+      27.65746207889082
+     ],
+     "by_generation": {
+      "5": 27.657051592495417,
+      "6": 27.637541589392033,
+      "7": 27.631142660546193
+     }
+    },
+    "mother_age_sd": {
+     "mean": 5.310828439369252,
+     "sd_seeds": 0.011003414187188037,
+     "se": null,
+     "by_seed": [
+      5.321702663513038,
+      5.311082422159318,
+      5.299700232435398
+     ],
+     "by_generation": {
+      "5": 5.315754820937726,
+      "6": 5.308744228559477,
+      "7": 5.307986268610549
+     }
+    },
+    "mate_age_gap": {
+     "mean": 2.639846345547728,
+     "sd_seeds": 0.02152895013599702,
+     "se": 0.007964824784294477,
+     "by_seed": [
+      2.617079606768628,
+      2.642583768026649,
+      2.659875661847907
+     ],
+     "by_generation": {
+      "5": 2.610731214013184,
+      "6": 2.643892521197833,
+      "7": 2.6649153014321674
+     }
+    },
+    "multi_mate_mothers": {
+     "mean": 0.01178603574904105,
+     "sd_seeds": 0.0006234477267719378,
+     "se": 0.00039904832131060507,
+     "by_seed": [
+      0.012505382924872882,
+      0.011402035252481159,
+      0.011450689069769109
+     ],
+     "by_generation": {
+      "5": 0.012695868254084973,
+      "6": 0.01198291045649221,
+      "7": 0.010679328536545967
+     }
+    },
+    "full_siblings_per_child": {
+     "mean": 2.138736449688435,
+     "sd_seeds": 0.011437278234274113,
+     "se": 0.0,
+     "by_seed": [
+      2.151885867700642,
+      2.1310982850587235,
+      2.1332251963059394
+     ],
+     "by_generation": {
+      "6": 2.144736619346602,
+      "7": 2.1494264861148875,
+      "8": 2.122046243603816
+     }
+    },
+    "separated_by_15": {
+     "mean": 0.10695373654541308,
+     "sd_seeds": 0.0020232262475187624,
+     "se": 0.0011382353019782033,
+     "by_seed": [
+      0.10924049216455134,
+      0.10539622590400906,
+      0.1062244915676789
+     ],
+     "by_generation": {
+      "6": 0.10842346283583314,
+      "7": 0.107994462571246,
+      "8": 0.10444328422916017
+     }
+    },
+    "B12_median": {
+     "mean": 2.3826256353350845,
+     "sd_seeds": 0.008797912371405068,
+     "se": 0.007062563051082423,
+     "by_seed": [
+      2.3733984003851996,
+      2.3909198592111025,
+      2.383558646408952
+     ],
+     "by_generation": {
+      "5": 2.3877744196706874,
+      "6": 2.3720986160263506,
+      "7": 2.3880038703082156
+     }
+    },
+    "B23_median": {
+     "mean": 2.969760027385395,
+     "sd_seeds": 0.03369477196309972,
+     "se": 0.016474063246305383,
+     "by_seed": [
+      2.9520089574814192,
+      2.9486520285964537,
+      3.0086190960783115
+     ],
+     "by_generation": {
+      "5": 2.96835426847457,
+      "6": 2.974916994971696,
+      "7": 2.9660088187099185
+     }
+    },
+    "B12_iqr": {
+     "mean": 2.1448597913446985,
+     "sd_seeds": 0.013467545363511003,
+     "se": 0.017316456703870813,
+     "by_seed": [
+      2.131401403591313,
+      2.158336475675469,
+      2.144841494767313
+     ],
+     "by_generation": {
+      "5": 2.1384299283884203,
+      "6": 2.1349975060388107,
+      "7": 2.161151939606865
+     }
+    },
+    "B23_iqr": {
+     "mean": 2.958242330495594,
+     "sd_seeds": 0.04830264882786161,
+     "se": 0.02679644895040043,
+     "by_seed": [
+      2.9125760956563727,
+      3.00880795826848,
+      2.9533429375619282
+     ],
+     "by_generation": {
+      "5": 2.9743742199681678,
+      "6": 2.9488952691409924,
+      "7": 2.9514575023776204
+     }
+    },
+    "B12_under_24m": {
+     "mean": 0.36355289671557517,
+     "sd_seeds": 0.002968899022275987,
+     "se": 0.0020972191726140728,
+     "by_seed": [
+      0.366231861513344,
+      0.3603609235302878,
+      0.3640659051030937
+     ],
+     "by_generation": {
+      "5": 0.3615852415644352,
+      "6": 0.3684740106493938,
+      "7": 0.36059943793289656
+     }
+    },
+    "B23_under_24m": {
+     "mean": 0.2665006142686562,
+     "sd_seeds": 0.003762551903145022,
+     "se": 0.002671609046198649,
+     "by_seed": [
+      0.26589225674805766,
+      0.27053027590627604,
+      0.26307931015163494
+     ],
+     "by_generation": {
+      "5": 0.2655340597824303,
+      "6": 0.2650961982581162,
+      "7": 0.2688715847654221
+     }
+    },
+    "B12_under_12m": {
+     "mean": 0.09387002295294167,
+     "sd_seeds": 0.0018098552781288543,
+     "se": 0.0012714298237595048,
+     "by_seed": [
+      0.094785421272086,
+      0.09178532945848335,
+      0.09503931812825568
+     ],
+     "by_generation": {
+      "5": 0.09172614724165588,
+      "6": 0.09901136439412155,
+      "7": 0.09087255722304759
+     }
+    },
+    "B23_under_12m": {
+     "mean": 0.07711802301737254,
+     "sd_seeds": 0.0009795636156105178,
+     "se": 0.0016121449266754712,
+     "by_seed": [
+      0.07602849574503208,
+      0.07792592657667818,
+      0.07739964673040738
+     ],
+     "by_generation": {
+      "5": 0.07549019759713647,
+      "6": 0.07645415886325745,
+      "7": 0.0794097125917237
+     }
+    },
+    "B12_under_60m": {
+     "mean": 0.8438189478697157,
+     "sd_seeds": 0.0019669392303292093,
+     "se": 0.0015828545802200201,
+     "by_seed": [
+      0.844477905573629,
+      0.8416071350956963,
+      0.8453718029398217
+     ],
+     "by_generation": {
+      "5": 0.8461305268071971,
+      "6": 0.8455799117767429,
+      "7": 0.8397464050252071
+     }
+    },
+    "B23_under_60m": {
+     "mean": 0.7588996135110864,
+     "sd_seeds": 0.003693118668501032,
+     "se": 0.002584666907563217,
+     "by_seed": [
+      0.7628003374849369,
+      0.7554568072674126,
+      0.7584416957809097
+     ],
+     "by_generation": {
+      "5": 0.7569477389080285,
+      "6": 0.759444372235778,
+      "7": 0.7603067293894528
+     }
+    }
+   },
+   "tables": {
+    "offspring_distribution(; sex=female)": {
+     "quantity": "offspring_distribution(; sex=female)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "0",
+       0.2026666666666667,
+       0.002753785273643039,
+       0.0023209281972962183
+      ],
+      [
+       0,
+       "1",
+       0.1995,
+       0.00504777178564959,
+       0.002307156011400462
+      ],
+      [
+       0,
+       "2",
+       0.2688,
+       0.005050742519669755,
+       0.002559587061260873
+      ],
+      [
+       0,
+       "3",
+       0.1701,
+       0.0019157244060668073,
+       0.0021692993121301984
+      ],
+      [
+       0,
+       "4+",
+       0.15893333333333334,
+       0.0016289055630494143,
+       0.0021109523629464885
+      ],
+      [
+       0,
+       "mean",
+       1.9955333333333334,
+       0.008378742944698451,
+       0.00912520815095737
+      ],
+      [
+       1,
+       "0",
+       0.19817375817963237,
+       0.004020823262899474,
+       0.0023948698406285563
+      ],
+      [
+       1,
+       "1",
+       0.198453755784294,
+       0.005625595531832403,
+       0.0023104186606976783
+      ],
+      [
+       1,
+       "2",
+       0.2739261598497116,
+       0.0005104489363402146,
+       0.0025965308444499445
+      ],
+      [
+       1,
+       "3",
+       0.1712998995156675,
+       0.003156994854140073,
+       0.0021925817347240232
+      ],
+      [
+       1,
+       "4+",
+       0.15814642667069453,
+       0.002769313553516055,
+       0.002126840769314619
+      ],
+      [
+       1,
+       "mean",
+       1.9983173776870693,
+       0.008051564708226329,
+       0.00920289027270718
+      ],
+      [
+       2,
+       "0",
+       0.19721442110402543,
+       0.008163874306048658,
+       0.0024007642711388237
+      ],
+      [
+       2,
+       "1",
+       0.19763025232408435,
+       0.006359146648572668,
+       0.0023119970956232707
+      ],
+      [
+       2,
+       "2",
+       0.28108868856748254,
+       0.0043598228027568455,
+       0.002606187472865035
+      ],
+      [
+       2,
+       "3",
+       0.16788964511785054,
+       0.003711988411144753,
+       0.0021555328482086543
+      ],
+      [
+       2,
+       "4+",
+       0.15617699288655715,
+       0.002662313575539134,
+       0.0020970379132685523
+      ],
+      [
+       2,
+       "mean",
+       1.9980282778388123,
+       0.008578904610726122,
+       0.009213821578056893
+      ],
+      [
+       3,
+       "0",
+       0.19041116327263552,
+       0.0009600151461415344,
+       0.0023558518770008642
+      ],
+      [
+       3,
+       "1",
+       0.2063062829603051,
+       0.0017500052897918726,
+       0.002358460614557361
+      ],
+      [
+       3,
+       "2",
+       0.2801923604524692,
+       0.005153259772653675,
+       0.0026132706098339355
+      ],
+      [
+       3,
+       "3",
+       0.16899762326172166,
+       0.0005325834270630579,
+       0.0021653110329033607
+      ],
+      [
+       3,
+       "4+",
+       0.1540925700528685,
+       0.003912512466261022,
+       0.0020937904222152566
+      ],
+      [
+       3,
+       "mean",
+       1.9979973107238582,
+       0.013916052320826945,
+       0.009118965314791503
+      ],
+      [
+       4,
+       "0",
+       0.18823758458780104,
+       0.0039036754632229744,
+       0.002350105128419826
+      ],
+      [
+       4,
+       "1",
+       0.20675739739232657,
+       0.011823160010835483,
+       0.0023535127835015036
+      ],
+      [
+       4,
+       "2",
+       0.28085412359464046,
+       0.005101895216871483,
+       0.0026142859994763437
+      ],
+      [
+       4,
+       "3",
+       0.17173153437497565,
+       0.004289911458264121,
+       0.0021953669886893164
+      ],
+      [
+       4,
+       "4+",
+       0.15241936005025633,
+       0.0050130078078711865,
+       0.002077570696635809
+      ],
+      [
+       4,
+       "mean",
+       1.9946851946829198,
+       0.009899323576758053,
+       0.009043470142021455
+      ],
+      [
+       5,
+       "0",
+       0.18320240371947447,
+       0.005756189671056442,
+       0.002307116045598822
+      ],
+      [
+       5,
+       "1",
+       0.20446368198678153,
+       0.0019314203725053897,
+       0.0023424229537305527
+      ],
+      [
+       5,
+       "2",
+       0.28693841253667424,
+       0.005516496285985746,
+       0.002644975486421615
+      ],
+      [
+       5,
+       "3",
+       0.17300590325333942,
+       0.004734248257547576,
+       0.0022007468330432064
+      ],
+      [
+       5,
+       "4+",
+       0.15238959850373038,
+       0.003230549404306585,
+       0.0020939736700440305
+      ],
+      [
+       5,
+       "mean",
+       2.009187653894637,
+       0.013404794759629473,
+       0.008980130557309963
+      ],
+      [
+       6,
+       "0",
+       0.1854683094871162,
+       0.005441852175305854,
+       0.0023271785149587745
+      ],
+      [
+       6,
+       "1",
+       0.20803810403666642,
+       0.006434655175957575,
+       0.002353066336214733
+      ],
+      [
+       6,
+       "2",
+       0.28523824255443037,
+       0.007940221303495951,
+       0.0026213083558246637
+      ],
+      [
+       6,
+       "3",
+       0.17034275768836463,
+       0.002432726112198215,
+       0.002177380023532972
+      ],
+      [
+       6,
+       "4+",
+       0.15091258623342238,
+       0.0028298389154090982,
+       0.0020649092132429296
+      ],
+      [
+       6,
+       "mean",
+       1.9973090243580147,
+       0.003372161394765855,
+       0.00898168909781019
+      ],
+      [
+       7,
+       "0",
+       0.18001477410197367,
+       0.0037337749105077604,
+       0.002293743005344382
+      ],
+      [
+       7,
+       "1",
+       0.2110006804649284,
+       0.005805259760602723,
+       0.0023454714287385065
+      ],
+      [
+       7,
+       "2",
+       0.2882200885343662,
+       0.00023981603540712185,
+       0.002626880264449675
+      ],
+      [
+       7,
+       "3",
+       0.17189223948391452,
+       0.0020679022859381893,
+       0.0021898712424876523
+      ],
+      [
+       7,
+       "4+",
+       0.14887221741481718,
+       0.0024652350823066898,
+       0.0020660624411795083
+      ],
+      [
+       7,
+       "mean",
+       1.996117772748234,
+       0.014541392374632254,
+       0.008873271628236062
+      ],
+      [
+       8,
+       "0",
+       1.0,
+       0.0,
+       0.0
+      ],
+      [
+       8,
+       "1",
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       8,
+       "2",
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       8,
+       "3",
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       8,
+       "4+",
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       8,
+       "mean",
+       0.0,
+       0.0,
+       0.0
+      ]
+     ]
+    },
+    "parent_age(; sex=female, which=all)": {
+     "quantity": "parent_age(; sex=female, which=all)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       27.78905122417562,
+       0.05063000841577827,
+       0.024597854053695033
+      ],
+      [
+       0,
+       "sd",
+       5.329451728479795,
+       0.025541849174797404,
+       null
+      ],
+      [
+       1,
+       "mean",
+       27.74303145173604,
+       0.05502810556511215,
+       0.02460863860253397
+      ],
+      [
+       1,
+       "sd",
+       5.337423224019324,
+       0.029208613587272145,
+       null
+      ],
+      [
+       2,
+       "mean",
+       27.69280259278811,
+       0.002302917033117903,
+       0.024432252326841167
+      ],
+      [
+       2,
+       "sd",
+       5.32101433287475,
+       0.026380477343970744,
+       null
+      ],
+      [
+       3,
+       "mean",
+       27.66379901999194,
+       0.04124082255926957,
+       0.02457977791311487
+      ],
+      [
+       3,
+       "sd",
+       5.326273215076993,
+       0.020640509670678882,
+       null
+      ],
+      [
+       4,
+       "mean",
+       27.684675293974994,
+       0.061740538613816745,
+       0.024820680259440713
+      ],
+      [
+       4,
+       "sd",
+       5.337240233417005,
+       0.05568080815493612,
+       null
+      ],
+      [
+       5,
+       "mean",
+       27.657051592495417,
+       0.01256386420428793,
+       0.024451273547895468
+      ],
+      [
+       5,
+       "sd",
+       5.315754820937726,
+       0.02218062219066111,
+       null
+      ],
+      [
+       6,
+       "mean",
+       27.637541589392033,
+       0.032721439551923526,
+       0.024374451237762287
+      ],
+      [
+       6,
+       "sd",
+       5.308744228559477,
+       0.014622110575425857,
+       null
+      ],
+      [
+       7,
+       "mean",
+       27.631142660546193,
+       0.037618882092204806,
+       0.02453916239710765
+      ],
+      [
+       7,
+       "sd",
+       5.307986268610549,
+       0.02034991068258924,
+       null
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "mate_age_gap(; weight=pair)": {
+     "quantity": "mate_age_gap(; weight=pair)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       2.259558220980113,
+       0.017991559222108537,
+       0.013967143963356698
+      ],
+      [
+       0,
+       "sd",
+       2.177916267553326,
+       0.013319231828219463,
+       null
+      ],
+      [
+       1,
+       "mean",
+       2.464880185327405,
+       0.024540081844080748,
+       0.014053043689229086
+      ],
+      [
+       1,
+       "sd",
+       2.191894764054021,
+       0.0062589151333356,
+       null
+      ],
+      [
+       2,
+       "mean",
+       2.476466769075295,
+       0.043971784998305966,
+       0.013861035163411481
+      ],
+      [
+       2,
+       "sd",
+       2.164318963385378,
+       0.0018776452814602716,
+       null
+      ],
+      [
+       3,
+       "mean",
+       2.5772355662192914,
+       0.018567385362729914,
+       0.013918144594771946
+      ],
+      [
+       3,
+       "sd",
+       2.1794416610620555,
+       0.013035184951861437,
+       null
+      ],
+      [
+       4,
+       "mean",
+       2.5952272471052367,
+       0.0343398642779869,
+       0.013864925172373243
+      ],
+      [
+       4,
+       "sd",
+       2.1701742622301445,
+       0.012666916540103898,
+       null
+      ],
+      [
+       5,
+       "mean",
+       2.610731214013184,
+       0.03261418829893938,
+       0.013738204060006165
+      ],
+      [
+       5,
+       "sd",
+       2.1567577577558406,
+       0.018914550403009912,
+       null
+      ],
+      [
+       6,
+       "mean",
+       2.643892521197833,
+       0.013295694846202147,
+       0.013883417709059959
+      ],
+      [
+       6,
+       "sd",
+       2.177064371862315,
+       0.01675373298364671,
+       null
+      ],
+      [
+       7,
+       "mean",
+       2.6649153014321674,
+       0.02437693774491968,
+       0.013763627424137927
+      ],
+      [
+       7,
+       "sd",
+       2.164658131783145,
+       0.015062272656155609,
+       null
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "multi_mate_parents(; sex=female)": {
+     "quantity": "multi_mate_parents(; sex=female)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "share",
+       0.016845534674450064,
+       0.0013345220368214412,
+       0.0008316625161064394
+      ],
+      [
+       0,
+       "mean_mates",
+       1.0170969496729407,
+       0.0011689326602787656,
+       0.0008504499757969871
+      ],
+      [
+       1,
+       "share",
+       0.014467875087750144,
+       0.0009402865835629402,
+       0.0007718430049091506
+      ],
+      [
+       1,
+       "mean_mates",
+       1.0146764353683555,
+       0.001007887043152806,
+       0.0007881532292364205
+      ],
+      [
+       2,
+       "share",
+       0.014460380376063543,
+       0.0002622057584949748,
+       0.0007735870063162721
+      ],
+      [
+       2,
+       "mean_mates",
+       1.0145846876286109,
+       0.00015046642030606142,
+       0.0007855668769725001
+      ],
+      [
+       3,
+       "share",
+       0.012999825841007324,
+       0.0010811294161097106,
+       0.000730571307394071
+      ],
+      [
+       3,
+       "mean_mates",
+       1.0130413834190317,
+       0.0011029189352138888,
+       0.0007339178840332672
+      ],
+      [
+       4,
+       "share",
+       0.012568484115613357,
+       0.0004624154015142264,
+       0.0007122239574784454
+      ],
+      [
+       4,
+       "mean_mates",
+       1.012609509756639,
+       0.0004493637601472677,
+       0.0007157433678011047
+      ],
+      [
+       5,
+       "share",
+       0.012695868254084973,
+       0.001087124115720134,
+       0.0007166731963609335
+      ],
+      [
+       5,
+       "mean_mates",
+       1.0127789109380245,
+       0.0012309582479218355,
+       0.0007233413940330542
+      ],
+      [
+       6,
+       "share",
+       0.01198291045649221,
+       0.0009732306192384517,
+       0.0006984864189634107
+      ],
+      [
+       6,
+       "mean_mates",
+       1.012064132028942,
+       0.0008988755051018812,
+       0.0007055880660787482
+      ],
+      [
+       7,
+       "share",
+       0.010679328536545967,
+       0.0015241776985892139,
+       0.0006551912705295194
+      ],
+      [
+       7,
+       "mean_mates",
+       1.0108010274534256,
+       0.0015708056875692973,
+       0.0006683519017842731
+      ],
+      [
+       8,
+       "share",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "mean_mates",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "sibship()": {
+     "quantity": "sibship()",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "n",
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       0,
+       "N_FS",
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       0,
+       "N_MHS",
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       0,
+       "N_PHS",
+       0.0,
+       0.0,
+       0.0
+      ],
+      [
+       0,
+       "fs_per",
+       null,
+       null,
+       null
+      ],
+      [
+       0,
+       "mhs_per",
+       null,
+       null,
+       null
+      ],
+      [
+       0,
+       "phs_per",
+       null,
+       null,
+       null
+      ],
+      [
+       0,
+       "half_share",
+       null,
+       null,
+       null
+      ],
+      [
+       0,
+       "mu_N",
+       null,
+       null,
+       null
+      ],
+      [
+       0,
+       "V_N",
+       null,
+       null,
+       null
+      ],
+      [
+       0,
+       "Q_m",
+       null,
+       null,
+       null
+      ],
+      [
+       0,
+       "Q_p",
+       null,
+       null,
+       null
+      ],
+      [
+       0,
+       "N_e",
+       null,
+       null,
+       null
+      ],
+      [
+       1,
+       "n",
+       19955.333333333332,
+       83.78742944698406,
+       0.0
+      ],
+      [
+       1,
+       "N_FS",
+       22045.333333333332,
+       244.73318805044266,
+       0.0
+      ],
+      [
+       1,
+       "N_MHS",
+       377.6666666666667,
+       33.231511150312336,
+       0.0
+      ],
+      [
+       1,
+       "N_PHS",
+       420.0,
+       23.430749027719962,
+       0.0
+      ],
+      [
+       1,
+       "fs_per",
+       2.2094486872772587,
+       0.019766645324316608,
+       0.0
+      ],
+      [
+       1,
+       "mhs_per",
+       0.03784239410121266,
+       0.0031651404349953708,
+       0.0
+      ],
+      [
+       1,
+       "phs_per",
+       0.042091728482920955,
+       0.0022811036664498645,
+       0.0
+      ],
+      [
+       1,
+       "half_share",
+       0.03491642054920328,
+       0.002042102270223855,
+       0.0
+      ],
+      [
+       1,
+       "mu_N",
+       2.460711494969285,
+       0.013876862093375299,
+       0.0
+      ],
+      [
+       1,
+       "V_N",
+       1.8424686508454666,
+       0.02777354527672576,
+       0.0
+      ],
+      [
+       1,
+       "Q_m",
+       0.0001126216283971628,
+       9.147010780233619e-07,
+       0.0
+      ],
+      [
+       1,
+       "Q_p",
+       0.00011283491044695655,
+       8.293210847931319e-07,
+       0.0
+      ],
+      [
+       1,
+       "N_e",
+       17742.481366317486,
+       136.59972188248074,
+       0.0
+      ],
+      [
+       2,
+       "n",
+       19927.666666666668,
+       50.36202272877186,
+       0.0
+      ],
+      [
+       2,
+       "N_FS",
+       21754.666666666668,
+       163.57363275703494,
+       0.0
+      ],
+      [
+       2,
+       "N_MHS",
+       316.0,
+       19.697715603592208,
+       0.0
+      ],
+      [
+       2,
+       "N_PHS",
+       352.3333333333333,
+       55.716544520755534,
+       0.0
+      ],
+      [
+       2,
+       "fs_per",
+       2.1833472367052074,
+       0.011611162402928778,
+       0.0
+      ],
+      [
+       2,
+       "mhs_per",
+       0.031715295799635314,
+       0.0019873624433035565,
+       0.0
+      ],
+      [
+       2,
+       "phs_per",
+       0.03536492349206402,
+       0.005623022247041874,
+       0.0
+      ],
+      [
+       2,
+       "half_share",
+       0.02979800882698171,
+       0.0032351177327972084,
+       0.0
+      ],
+      [
+       2,
+       "mu_N",
+       2.4561933376726133,
+       0.013698239099159893,
+       0.0
+      ],
+      [
+       2,
+       "V_N",
+       1.7860107809050636,
+       0.005699273092145817,
+       0.0
+      ],
+      [
+       2,
+       "Q_m",
+       0.00011116041980555712,
+       4.699221170640564e-07,
+       0.0
+      ],
+      [
+       2,
+       "Q_p",
+       0.00011134372977861403,
+       6.029527957274252e-07,
+       0.0
+      ],
+      [
+       2,
+       "N_e",
+       17977.46708416041,
+       85.95966532310048,
+       0.0
+      ],
+      [
+       3,
+       "n",
+       19910.333333333332,
+       85.88558280254802,
+       0.0
+      ],
+      [
+       3,
+       "N_FS",
+       21815.333333333332,
+       497.6849739878966,
+       0.0
+      ],
+      [
+       3,
+       "N_MHS",
+       325.0,
+       17.08800749063506,
+       0.0
+      ],
+      [
+       3,
+       "N_PHS",
+       362.6666666666667,
+       39.01709027251178,
+       0.0
+      ],
+      [
+       3,
+       "fs_per",
+       2.191284302670432,
+       0.043774536043918885,
+       0.0
+      ],
+      [
+       3,
+       "mhs_per",
+       0.032651683560844386,
+       0.0018585205045983416,
+       0.0
+      ],
+      [
+       3,
+       "phs_per",
+       0.03643422471152813,
+       0.003965217730666375,
+       0.0
+      ],
+      [
+       3,
+       "half_share",
+       0.03059530948061794,
+       0.0027522378965251413,
+       0.0
+      ],
+      [
+       3,
+       "mu_N",
+       2.4532574764722943,
+       0.026680161049705893,
+       0.0
+      ],
+      [
+       3,
+       "V_N",
+       1.8108635466456449,
+       0.06286308122371914,
+       0.0
+      ],
+      [
+       3,
+       "Q_m",
+       0.00011170114942260976,
+       1.9068844308165014e-06,
+       0.0
+      ],
+      [
+       3,
+       "Q_p",
+       0.00011189108433192324,
+       1.7526973805662703e-06,
+       0.0
+      ],
+      [
+       3,
+       "N_e",
+       17892.895021457618,
+       292.079685951995,
+       0.0
+      ],
+      [
+       4,
+       "n",
+       19869.666666666668,
+       49.50084174368486,
+       0.0
+      ],
+      [
+       4,
+       "N_FS",
+       21615.666666666668,
+       354.4747287654415,
+       0.0
+      ],
+      [
+       4,
+       "N_MHS",
+       276.6666666666667,
+       22.81081614790083,
+       0.0
+      ],
+      [
+       4,
+       "N_PHS",
+       314.6666666666667,
+       69.61561127601577,
+       0.0
+      ],
+      [
+       4,
+       "fs_per",
+       2.175695147615937,
+       0.03028247575386134,
+       0.0
+      ],
+      [
+       4,
+       "mhs_per",
+       0.02784492878704109,
+       0.002232924739050054,
+       0.0
+      ],
+      [
+       4,
+       "phs_per",
+       0.03167629549832874,
+       0.007023207428550428,
+       0.0
+      ],
+      [
+       4,
+       "half_share",
+       0.026626091766119686,
+       0.0024412182315834813,
+       0.0
+      ],
+      [
+       4,
+       "mu_N",
+       2.4361379340420752,
+       0.014751382262581174,
+       0.0
+      ],
+      [
+       4,
+       "V_N",
+       1.8018159941350504,
+       0.048725254588925106,
+       0.0
+      ],
+      [
+       4,
+       "Q_m",
+       0.00011090305573641312,
+       1.3421345971913673e-06,
+       0.0
+      ],
+      [
+       4,
+       "Q_p",
+       0.00011109621440783565,
+       1.2364053573959945e-06,
+       0.0
+      ],
+      [
+       4,
+       "N_e",
+       18019.659701324825,
+       207.2395413883201,
+       0.0
+      ],
+      [
+       5,
+       "n",
+       19812.666666666668,
+       143.27014110879256,
+       0.0
+      ],
+      [
+       5,
+       "N_FS",
+       21298.666666666668,
+       214.53282577110042,
+       0.0
+      ],
+      [
+       5,
+       "N_MHS",
+       251.0,
+       12.767145334803704,
+       0.0
+      ],
+      [
+       5,
+       "N_PHS",
+       295.6666666666667,
+       25.482019804821856,
+       0.0
+      ],
+      [
+       5,
+       "fs_per",
+       2.1499823406368677,
+       0.009075286987346692,
+       0.0
+      ],
+      [
+       5,
+       "mhs_per",
+       0.025344436428598988,
+       0.0014754108825389836,
+       0.0
+      ],
+      [
+       5,
+       "phs_per",
+       0.02984406924971966,
+       0.002524226094548317,
+       0.0
+      ],
+      [
+       5,
+       "half_share",
+       0.02502437460871897,
+       0.0011137900907762328,
+       0.0
+      ],
+      [
+       5,
+       "mu_N",
+       2.42668721142855,
+       0.020765352784129536,
+       0.0
+      ],
+      [
+       5,
+       "V_N",
+       1.7548862489692176,
+       0.046987498861215594,
+       0.0
+      ],
+      [
+       5,
+       "Q_m",
+       0.0001098033322893731,
+       7.396953157990623e-07,
+       0.0
+      ],
+      [
+       5,
+       "Q_p",
+       0.00011002998956759773,
+       7.416074439216494e-07,
+       0.0
+      ],
+      [
+       5,
+       "N_e",
+       18196.15017486955,
+       122.36662852759963,
+       0.0
+      ],
+      [
+       6,
+       "n",
+       19899.666666666668,
+       284.6003045208022,
+       0.0
+      ],
+      [
+       6,
+       "N_FS",
+       21341.333333333332,
+       583.9557631647566,
+       0.0
+      ],
+      [
+       6,
+       "N_MHS",
+       270.3333333333333,
+       33.724372986511305,
+       0.0
+      ],
+      [
+       6,
+       "N_PHS",
+       288.3333333333333,
+       30.615900008546756,
+       0.0
+      ],
+      [
+       6,
+       "fs_per",
+       2.144736619346602,
+       0.03910022077109388,
+       0.0
+      ],
+      [
+       6,
+       "mhs_per",
+       0.027167169766752677,
+       0.003339109759281842,
+       0.0
+      ],
+      [
+       6,
+       "phs_per",
+       0.028956641941477065,
+       0.0027408565541044753,
+       0.0
+      ],
+      [
+       6,
+       "half_share",
+       0.02547458981812876,
+       0.001952103211620197,
+       0.0
+      ],
+      [
+       6,
+       "mu_N",
+       2.4288498433288974,
+       0.01839192983060647,
+       0.0
+      ],
+      [
+       6,
+       "V_N",
+       1.7390255138894932,
+       0.06454377763215846,
+       0.0
+      ],
+      [
+       6,
+       "Q_m",
+       0.00010915494306666146,
+       2.065439800316555e-06,
+       0.0
+      ],
+      [
+       6,
+       "Q_p",
+       0.0001092439048426055,
+       1.9448056185773176e-06,
+       0.0
+      ],
+      [
+       6,
+       "N_e",
+       18319.21597155818,
+       335.07675225097245,
+       0.0
+      ],
+      [
+       7,
+       "n",
+       19867.666666666668,
+       243.9269016187705,
+       0.0
+      ],
+      [
+       7,
+       "N_FS",
+       21351.666666666668,
+       291.3165517668595,
+       0.0
+      ],
+      [
+       7,
+       "N_MHS",
+       275.0,
+       32.90896534380867,
+       0.0
+      ],
+      [
+       7,
+       "N_PHS",
+       311.0,
+       33.15116890850155,
+       0.0
+      ],
+      [
+       7,
+       "fs_per",
+       2.1494264861148875,
+       0.020047260215130733,
+       0.0
+      ],
+      [
+       7,
+       "mhs_per",
+       0.02771072057006112,
+       0.0036167954120937375,
+       0.0
+      ],
+      [
+       7,
+       "phs_per",
+       0.03128315070103151,
+       0.002970812070772372,
+       0.0
+      ],
+      [
+       7,
+       "half_share",
+       0.026718478645331157,
+       0.0010438106932354097,
+       0.0
+      ],
+      [
+       7,
+       "mu_N",
+       2.42292642988035,
+       0.013990256928318956,
+       0.0
+      ],
+      [
+       7,
+       "V_N",
+       1.7602792593550716,
+       0.03198838739315792,
+       0.0
+      ],
+      [
+       7,
+       "Q_m",
+       0.00010960184736734235,
+       1.9876334339679307e-06,
+       0.0
+      ],
+      [
+       7,
+       "Q_p",
+       0.000109779086066799,
+       1.7367622916048778e-06,
+       0.0
+      ],
+      [
+       7,
+       "N_e",
+       18236.588347686527,
+       306.42315254247876,
+       0.0
+      ],
+      [
+       8,
+       "n",
+       19822.666666666668,
+       186.71457718489293,
+       0.0
+      ],
+      [
+       8,
+       "N_FS",
+       21032.666666666668,
+       317.13141334994447,
+       0.0
+      ],
+      [
+       8,
+       "N_MHS",
+       211.0,
+       39.03844259188627,
+       0.0
+      ],
+      [
+       8,
+       "N_PHS",
+       241.33333333333334,
+       16.50252505931542,
+       0.0
+      ],
+      [
+       8,
+       "fs_per",
+       2.122046243603816,
+       0.019692262565787752,
+       0.0
+      ],
+      [
+       8,
+       "mhs_per",
+       0.021265944033509943,
+       0.0037518777336554457,
+       0.0
+      ],
+      [
+       8,
+       "phs_per",
+       0.02435968516473397,
+       0.0018652473038587496,
+       0.0
+      ],
+      [
+       8,
+       "half_share",
+       0.021047079553382485,
+       0.0008448105020242029,
+       0.0
+      ],
+      [
+       8,
+       "mu_N",
+       2.4083360062724086,
+       0.016722190143675354,
+       0.0
+      ],
+      [
+       8,
+       "V_N",
+       1.7188869172784342,
+       0.019166706465650392,
+       0.0
+      ],
+      [
+       8,
+       "Q_m",
+       0.00010813322075302822,
+       1.1368320001394251e-06,
+       0.0
+      ],
+      [
+       8,
+       "Q_p",
+       0.00010829099253346958,
+       1.2222079670797855e-06,
+       0.0
+      ],
+      [
+       8,
+       "N_e",
+       18483.670031187852,
+       200.82311171779156,
+       0.0
+      ]
+     ]
+    },
+    "parental_separation(; within=15)": {
+     "quantity": "parental_separation(; within=15)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "share",
+       null,
+       null,
+       null
+      ],
+      [
+       1,
+       "share",
+       0.1073777629401229,
+       0.004360953186472116,
+       0.001967248316122699
+      ],
+      [
+       2,
+       "share",
+       0.10726684546419696,
+       0.0030099321892452227,
+       0.0019808361006669172
+      ],
+      [
+       3,
+       "share",
+       0.10713464579030306,
+       0.0015338078699215034,
+       0.001963073673525312
+      ],
+      [
+       4,
+       "share",
+       0.10916366202303922,
+       0.0014047969310937236,
+       0.0019879948403958257
+      ],
+      [
+       5,
+       "share",
+       0.10634319034515471,
+       0.0006376706309069694,
+       0.0019688445578233105
+      ],
+      [
+       6,
+       "share",
+       0.10842346283583314,
+       0.0029478508464684822,
+       0.0019869287559577523
+      ],
+      [
+       7,
+       "share",
+       0.107994462571246,
+       0.005368718374843099,
+       0.001990639253738052
+      ],
+      [
+       8,
+       "share",
+       0.10444328422916017,
+       0.005370783999449537,
+       0.0019355859208885278
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=1, cap=10, quantile=0.5, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=1, cap=10, quantile=0.5, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       2.9623347464064014,
+       0.01595308521517754,
+       0.015370110474663601
+      ],
+      [
+       0,
+       "sd",
+       2.024685831162827,
+       0.025327707606294863,
+       null
+      ],
+      [
+       0,
+       "quantile",
+       2.3458714088039914,
+       0.013189927154984843,
+       0.011791051795126115
+      ],
+      [
+       1,
+       "mean",
+       2.9838329924991096,
+       0.02365458515179441,
+       0.01531027678648014
+      ],
+      [
+       1,
+       "sd",
+       2.0256964351261595,
+       0.008972434355695615,
+       null
+      ],
+      [
+       1,
+       "quantile",
+       2.3688365852067093,
+       0.01882526017922121,
+       0.011980219176796503
+      ],
+      [
+       2,
+       "mean",
+       2.9909409726010465,
+       0.04217045659327581,
+       0.015118747031824297
+      ],
+      [
+       2,
+       "sd",
+       2.015914080173047,
+       0.034734972620924294,
+       null
+      ],
+      [
+       2,
+       "quantile",
+       2.3758378922766834,
+       0.032344871372882555,
+       0.012002057751827352
+      ],
+      [
+       3,
+       "mean",
+       2.9837241736895925,
+       0.03434674498961424,
+       0.015355633123910712
+      ],
+      [
+       3,
+       "sd",
+       2.0290102976137567,
+       0.027448987376545154,
+       null
+      ],
+      [
+       3,
+       "quantile",
+       2.353879195463098,
+       0.018062418763798462,
+       0.011891948965094936
+      ],
+      [
+       4,
+       "mean",
+       3.024432536214937,
+       0.021639266278441222,
+       0.015514283582674373
+      ],
+      [
+       4,
+       "sd",
+       2.052276499771656,
+       0.009810417062188825,
+       null
+      ],
+      [
+       4,
+       "quantile",
+       2.385631036690721,
+       0.008413928860139704,
+       0.012333791408081074
+      ],
+      [
+       5,
+       "mean",
+       3.0141836391145787,
+       0.02954479514208123,
+       0.01533070137454847
+      ],
+      [
+       5,
+       "sd",
+       2.0305763650078883,
+       0.02037499366058478,
+       null
+      ],
+      [
+       5,
+       "quantile",
+       2.3877744196706874,
+       0.014287648984866173,
+       0.012229237067189898
+      ],
+      [
+       6,
+       "mean",
+       2.992922894087729,
+       0.0022599892482705114,
+       0.015368734689118741
+      ],
+      [
+       6,
+       "sd",
+       2.0428935875113354,
+       0.017031447060862924,
+       null
+      ],
+      [
+       6,
+       "quantile",
+       2.3720986160263506,
+       0.01102334031987689,
+       0.012257379698818073
+      ],
+      [
+       7,
+       "mean",
+       3.042542254911357,
+       0.03162968186103493,
+       0.015674660783469768
+      ],
+      [
+       7,
+       "sd",
+       2.072919606902817,
+       0.00868813103824396,
+       null
+      ],
+      [
+       7,
+       "quantile",
+       2.3880038703082156,
+       0.025265385799725523,
+       0.012206715749707713
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "quantile",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=2, cap=10, quantile=0.5, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=2, cap=10, quantile=0.5, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       3.5879295463447853,
+       0.010486247087459022,
+       0.023581082302647504
+      ],
+      [
+       0,
+       "sd",
+       2.2891254069496596,
+       0.018936815027298718,
+       null
+      ],
+      [
+       0,
+       "quantile",
+       2.962846688678187,
+       0.023482190665967507,
+       0.028634575831778197
+      ],
+      [
+       1,
+       "mean",
+       3.594447482397911,
+       0.07083027454074305,
+       0.02380512434386305
+      ],
+      [
+       1,
+       "sd",
+       2.308122908985489,
+       0.014557758019687202,
+       null
+      ],
+      [
+       1,
+       "quantile",
+       2.9717669053239617,
+       0.07189915380981358,
+       0.028419647435599493
+      ],
+      [
+       2,
+       "mean",
+       3.6031671488698063,
+       0.05019657343676798,
+       0.023911023350727346
+      ],
+      [
+       2,
+       "sd",
+       2.2993256512804088,
+       0.032384843435463974,
+       null
+      ],
+      [
+       2,
+       "quantile",
+       2.974433387835006,
+       0.07794342846633727,
+       0.028556919918599336
+      ],
+      [
+       3,
+       "mean",
+       3.6070051793881004,
+       0.012333963093745475,
+       0.024221910789181275
+      ],
+      [
+       3,
+       "sd",
+       2.304048009745337,
+       0.06157992643412227,
+       null
+      ],
+      [
+       3,
+       "quantile",
+       2.9765688669121566,
+       0.03298871363843712,
+       0.02947358516299831
+      ],
+      [
+       4,
+       "mean",
+       3.601833854198338,
+       0.07681406065401171,
+       0.02423036388004012
+      ],
+      [
+       4,
+       "sd",
+       2.306037645166785,
+       0.0034234335307758083,
+       null
+      ],
+      [
+       4,
+       "quantile",
+       2.9878729002274778,
+       0.0865239928765979,
+       0.028182915369080203
+      ],
+      [
+       5,
+       "mean",
+       3.6061803928177802,
+       0.04995677596333464,
+       0.023977731081095573
+      ],
+      [
+       5,
+       "sd",
+       2.2976368301878742,
+       0.02599933881675875,
+       null
+      ],
+      [
+       5,
+       "quantile",
+       2.96835426847457,
+       0.07607783933468953,
+       0.028270747380692088
+      ],
+      [
+       6,
+       "mean",
+       3.600966916333368,
+       0.05030870316540238,
+       0.02406191573748687
+      ],
+      [
+       6,
+       "sd",
+       2.2967523398971124,
+       0.02230556685509522,
+       null
+      ],
+      [
+       6,
+       "quantile",
+       2.974916994971696,
+       0.05482735940014926,
+       0.028499731288604575
+      ],
+      [
+       7,
+       "mean",
+       3.5971704686860684,
+       0.06042140007415518,
+       0.02425912749627601
+      ],
+      [
+       7,
+       "sd",
+       2.3144769014678,
+       0.03533462194865865,
+       null
+      ],
+      [
+       7,
+       "quantile",
+       2.9660088187099185,
+       0.07040718979137849,
+       0.028778944363786346
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "quantile",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=1, cap=10, iqr=true, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=1, cap=10, iqr=true, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       2.9623347464064014,
+       0.01595308521517754,
+       0.015370110474663601
+      ],
+      [
+       0,
+       "sd",
+       2.024685831162827,
+       0.025327707606294863,
+       null
+      ],
+      [
+       0,
+       "iqr",
+       2.0645973787923677,
+       0.014600796107021818,
+       0.029389183186912193
+      ],
+      [
+       1,
+       "mean",
+       2.9838329924991096,
+       0.02365458515179441,
+       0.01531027678648014
+      ],
+      [
+       1,
+       "sd",
+       2.0256964351261595,
+       0.008972434355695615,
+       null
+      ],
+      [
+       1,
+       "iqr",
+       2.06628960671206,
+       0.04753904268366309,
+       0.027774603684386168
+      ],
+      [
+       2,
+       "mean",
+       2.9909409726010465,
+       0.04217045659327581,
+       0.015118747031824297
+      ],
+      [
+       2,
+       "sd",
+       2.015914080173047,
+       0.034734972620924294,
+       null
+      ],
+      [
+       2,
+       "iqr",
+       2.0681623405785805,
+       0.06316935541842714,
+       0.027876191684918568
+      ],
+      [
+       3,
+       "mean",
+       2.9837241736895925,
+       0.03434674498961424,
+       0.015355633123910712
+      ],
+      [
+       3,
+       "sd",
+       2.0290102976137567,
+       0.027448987376545154,
+       null
+      ],
+      [
+       3,
+       "iqr",
+       2.109568539403288,
+       0.1093491286581423,
+       0.029427995813637323
+      ],
+      [
+       4,
+       "mean",
+       3.024432536214937,
+       0.021639266278441222,
+       0.015514283582674373
+      ],
+      [
+       4,
+       "sd",
+       2.052276499771656,
+       0.009810417062188825,
+       null
+      ],
+      [
+       4,
+       "iqr",
+       2.1509643967816703,
+       0.06016109889569852,
+       0.029885289585534103
+      ],
+      [
+       5,
+       "mean",
+       3.0141836391145787,
+       0.02954479514208123,
+       0.01533070137454847
+      ],
+      [
+       5,
+       "sd",
+       2.0305763650078883,
+       0.02037499366058478,
+       null
+      ],
+      [
+       5,
+       "iqr",
+       2.1384299283884203,
+       0.04553276387112932,
+       0.02891617960165044
+      ],
+      [
+       6,
+       "mean",
+       2.992922894087729,
+       0.0022599892482705114,
+       0.015368734689118741
+      ],
+      [
+       6,
+       "sd",
+       2.0428935875113354,
+       0.017031447060862924,
+       null
+      ],
+      [
+       6,
+       "iqr",
+       2.1349975060388107,
+       0.01878082865320454,
+       0.029587639361365676
+      ],
+      [
+       7,
+       "mean",
+       3.042542254911357,
+       0.03162968186103493,
+       0.015674660783469768
+      ],
+      [
+       7,
+       "sd",
+       2.072919606902817,
+       0.00868813103824396,
+       null
+      ],
+      [
+       7,
+       "iqr",
+       2.161151939606865,
+       0.06088562231600907,
+       0.03139655540388994
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "iqr",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=2, cap=10, iqr=true, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=2, cap=10, iqr=true, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       3.5879295463447853,
+       0.010486247087459022,
+       0.023581082302647504
+      ],
+      [
+       0,
+       "sd",
+       2.2891254069496596,
+       0.018936815027298718,
+       null
+      ],
+      [
+       0,
+       "iqr",
+       2.937437197369827,
+       0.05005962550653335,
+       0.045952093972197926
+      ],
+      [
+       1,
+       "mean",
+       3.594447482397911,
+       0.07083027454074305,
+       0.02380512434386305
+      ],
+      [
+       1,
+       "sd",
+       2.308122908985489,
+       0.014557758019687202,
+       null
+      ],
+      [
+       1,
+       "iqr",
+       2.9642815526794872,
+       0.11448476239726983,
+       0.045614047925418316
+      ],
+      [
+       2,
+       "mean",
+       3.6031671488698063,
+       0.05019657343676798,
+       0.023911023350727346
+      ],
+      [
+       2,
+       "sd",
+       2.2993256512804088,
+       0.032384843435463974,
+       null
+      ],
+      [
+       2,
+       "iqr",
+       2.9303886121876315,
+       0.11043304574963948,
+       0.04636853968865917
+      ],
+      [
+       3,
+       "mean",
+       3.6070051793881004,
+       0.012333963093745475,
+       0.024221910789181275
+      ],
+      [
+       3,
+       "sd",
+       2.304048009745337,
+       0.06157992643412227,
+       null
+      ],
+      [
+       3,
+       "iqr",
+       2.9729543355726684,
+       0.054068967557620314,
+       0.04454228213368479
+      ],
+      [
+       4,
+       "mean",
+       3.601833854198338,
+       0.07681406065401171,
+       0.02423036388004012
+      ],
+      [
+       4,
+       "sd",
+       2.306037645166785,
+       0.0034234335307758083,
+       null
+      ],
+      [
+       4,
+       "iqr",
+       2.920101504759202,
+       0.10741748230274836,
+       0.04633649122336615
+      ],
+      [
+       5,
+       "mean",
+       3.6061803928177802,
+       0.04995677596333464,
+       0.023977731081095573
+      ],
+      [
+       5,
+       "sd",
+       2.2976368301878742,
+       0.02599933881675875,
+       null
+      ],
+      [
+       5,
+       "iqr",
+       2.9743742199681678,
+       0.048946335900242756,
+       0.047988574906692595
+      ],
+      [
+       6,
+       "mean",
+       3.600966916333368,
+       0.05030870316540238,
+       0.02406191573748687
+      ],
+      [
+       6,
+       "sd",
+       2.2967523398971124,
+       0.02230556685509522,
+       null
+      ],
+      [
+       6,
+       "iqr",
+       2.9488952691409924,
+       0.10116371581281458,
+       0.045338041762064504
+      ],
+      [
+       7,
+       "mean",
+       3.5971704686860684,
+       0.06042140007415518,
+       0.02425912749627601
+      ],
+      [
+       7,
+       "sd",
+       2.3144769014678,
+       0.03533462194865865,
+       null
+      ],
+      [
+       7,
+       "iqr",
+       2.9514575023776204,
+       0.09015909144156797,
+       0.04582808927923519
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "iqr",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=1, cap=10, below=2, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=1, cap=10, below=2, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       2.9623347464064014,
+       0.01595308521517754,
+       0.015370110474663601
+      ],
+      [
+       0,
+       "sd",
+       2.024685831162827,
+       0.025327707606294863,
+       null
+      ],
+      [
+       0,
+       "share_below",
+       0.37338765924936085,
+       0.003449930761320994,
+       0.003671435530112893
+      ],
+      [
+       1,
+       "mean",
+       2.9838329924991096,
+       0.02365458515179441,
+       0.01531027678648014
+      ],
+      [
+       1,
+       "sd",
+       2.0256964351261595,
+       0.008972434355695615,
+       null
+      ],
+      [
+       1,
+       "share_below",
+       0.36644378201045175,
+       0.004542290344616717,
+       0.003647940902932622
+      ],
+      [
+       2,
+       "mean",
+       2.9909409726010465,
+       0.04217045659327581,
+       0.015118747031824297
+      ],
+      [
+       2,
+       "sd",
+       2.015914080173047,
+       0.034734972620924294,
+       null
+      ],
+      [
+       2,
+       "share_below",
+       0.3638708582319716,
+       0.008155427168049815,
+       0.0036403809074222566
+      ],
+      [
+       3,
+       "mean",
+       2.9837241736895925,
+       0.03434674498961424,
+       0.015355633123910712
+      ],
+      [
+       3,
+       "sd",
+       2.0290102976137567,
+       0.027448987376545154,
+       null
+      ],
+      [
+       3,
+       "share_below",
+       0.3709887524546565,
+       0.003414130242566956,
+       0.003657729412909525
+      ],
+      [
+       4,
+       "mean",
+       3.024432536214937,
+       0.021639266278441222,
+       0.015514283582674373
+      ],
+      [
+       4,
+       "sd",
+       2.052276499771656,
+       0.009810417062188825,
+       null
+      ],
+      [
+       4,
+       "share_below",
+       0.3630856711049357,
+       0.002158577738042165,
+       0.0036435143734031526
+      ],
+      [
+       5,
+       "mean",
+       3.0141836391145787,
+       0.02954479514208123,
+       0.01533070137454847
+      ],
+      [
+       5,
+       "sd",
+       2.0305763650078883,
+       0.02037499366058478,
+       null
+      ],
+      [
+       5,
+       "share_below",
+       0.3615852415644352,
+       0.004067698911045889,
+       0.0036213131432008537
+      ],
+      [
+       6,
+       "mean",
+       2.992922894087729,
+       0.0022599892482705114,
+       0.015368734689118741
+      ],
+      [
+       6,
+       "sd",
+       2.0428935875113354,
+       0.017031447060862924,
+       null
+      ],
+      [
+       6,
+       "share_below",
+       0.3684740106493938,
+       0.0028873199588968163,
+       0.0036456906794339536
+      ],
+      [
+       7,
+       "mean",
+       3.042542254911357,
+       0.03162968186103493,
+       0.015674660783469768
+      ],
+      [
+       7,
+       "sd",
+       2.072919606902817,
+       0.00868813103824396,
+       null
+      ],
+      [
+       7,
+       "share_below",
+       0.36059943793289656,
+       0.007774570642209988,
+       0.003630415876094316
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "share_below",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=2, cap=10, below=2, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=2, cap=10, below=2, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       3.5879295463447853,
+       0.010486247087459022,
+       0.023581082302647504
+      ],
+      [
+       0,
+       "sd",
+       2.2891254069496596,
+       0.018936815027298718,
+       null
+      ],
+      [
+       0,
+       "share_below",
+       0.2675269287366871,
+       0.002634443097248039,
+       0.004559214223120805
+      ],
+      [
+       1,
+       "mean",
+       3.594447482397911,
+       0.07083027454074305,
+       0.02380512434386305
+      ],
+      [
+       1,
+       "sd",
+       2.308122908985489,
+       0.014557758019687202,
+       null
+      ],
+      [
+       1,
+       "share_below",
+       0.269409268111113,
+       0.008125295797327852,
+       0.004577449533931223
+      ],
+      [
+       2,
+       "mean",
+       3.6031671488698063,
+       0.05019657343676798,
+       0.023911023350727346
+      ],
+      [
+       2,
+       "sd",
+       2.2993256512804088,
+       0.032384843435463974,
+       null
+      ],
+      [
+       2,
+       "share_below",
+       0.26549661147415454,
+       0.00879604713793962,
+       0.0045954324395556904
+      ],
+      [
+       3,
+       "mean",
+       3.6070051793881004,
+       0.012333963093745475,
+       0.024221910789181275
+      ],
+      [
+       3,
+       "sd",
+       2.304048009745337,
+       0.06157992643412227,
+       null
+      ],
+      [
+       3,
+       "share_below",
+       0.26759462278681395,
+       0.007427895069755802,
+       0.0046255143324160156
+      ],
+      [
+       4,
+       "mean",
+       3.601833854198338,
+       0.07681406065401171,
+       0.02423036388004012
+      ],
+      [
+       4,
+       "sd",
+       2.306037645166785,
+       0.0034234335307758083,
+       null
+      ],
+      [
+       4,
+       "share_below",
+       0.2651185734669041,
+       0.01047709433511103,
+       0.004605198767141459
+      ],
+      [
+       5,
+       "mean",
+       3.6061803928177802,
+       0.04995677596333464,
+       0.023977731081095573
+      ],
+      [
+       5,
+       "sd",
+       2.2976368301878742,
+       0.02599933881675875,
+       null
+      ],
+      [
+       5,
+       "share_below",
+       0.2655340597824303,
+       0.009248892292568197,
+       0.004612069224038036
+      ],
+      [
+       6,
+       "mean",
+       3.600966916333368,
+       0.05030870316540238,
+       0.02406191573748687
+      ],
+      [
+       6,
+       "sd",
+       2.2967523398971124,
+       0.02230556685509522,
+       null
+      ],
+      [
+       6,
+       "share_below",
+       0.2650961982581162,
+       0.005526630973519311,
+       0.00461847211552812
+      ],
+      [
+       7,
+       "mean",
+       3.5971704686860684,
+       0.06042140007415518,
+       0.02425912749627601
+      ],
+      [
+       7,
+       "sd",
+       2.3144769014678,
+       0.03533462194865865,
+       null
+      ],
+      [
+       7,
+       "share_below",
+       0.2688715847654221,
+       0.007846553950928977,
+       0.004650895672334419
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "share_below",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=1, cap=10, below=1, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=1, cap=10, below=1, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       2.9623347464064014,
+       0.01595308521517754,
+       0.015370110474663601
+      ],
+      [
+       0,
+       "sd",
+       2.024685831162827,
+       0.025327707606294863,
+       null
+      ],
+      [
+       0,
+       "share_below",
+       0.09775907525875116,
+       0.0029388732368382325,
+       0.002254013035629027
+      ],
+      [
+       1,
+       "mean",
+       2.9838329924991096,
+       0.02365458515179441,
+       0.01531027678648014
+      ],
+      [
+       1,
+       "sd",
+       2.0256964351261595,
+       0.008972434355695615,
+       null
+      ],
+      [
+       1,
+       "share_below",
+       0.09427035507714489,
+       0.001950507652948101,
+       0.002212270564209344
+      ],
+      [
+       2,
+       "mean",
+       2.9909409726010465,
+       0.04217045659327581,
+       0.015118747031824297
+      ],
+      [
+       2,
+       "sd",
+       2.015914080173047,
+       0.034734972620924294,
+       null
+      ],
+      [
+       2,
+       "share_below",
+       0.09153378861180539,
+       0.004439083827906828,
+       0.0021816316084713504
+      ],
+      [
+       3,
+       "mean",
+       2.9837241736895925,
+       0.03434674498961424,
+       0.015355633123910712
+      ],
+      [
+       3,
+       "sd",
+       2.0290102976137567,
+       0.027448987376545154,
+       null
+      ],
+      [
+       3,
+       "share_below",
+       0.09508834568763218,
+       0.0008672791629449357,
+       0.002221123196116214
+      ],
+      [
+       4,
+       "mean",
+       3.024432536214937,
+       0.021639266278441222,
+       0.015514283582674373
+      ],
+      [
+       4,
+       "sd",
+       2.052276499771656,
+       0.009810417062188825,
+       null
+      ],
+      [
+       4,
+       "share_below",
+       0.09309464730802348,
+       0.0009086165350162997,
+       0.0022014751429444367
+      ],
+      [
+       5,
+       "mean",
+       3.0141836391145787,
+       0.02954479514208123,
+       0.01533070137454847
+      ],
+      [
+       5,
+       "sd",
+       2.0305763650078883,
+       0.02037499366058478,
+       null
+      ],
+      [
+       5,
+       "share_below",
+       0.09172614724165588,
+       0.0024168649113161704,
+       0.002175346066460218
+      ],
+      [
+       6,
+       "mean",
+       2.992922894087729,
+       0.0022599892482705114,
+       0.015368734689118741
+      ],
+      [
+       6,
+       "sd",
+       2.0428935875113354,
+       0.017031447060862924,
+       null
+      ],
+      [
+       6,
+       "share_below",
+       0.09901136439412155,
+       0.0001875943250266654,
+       0.0022573020049362087
+      ],
+      [
+       7,
+       "mean",
+       3.042542254911357,
+       0.03162968186103493,
+       0.015674660783469768
+      ],
+      [
+       7,
+       "sd",
+       2.072919606902817,
+       0.00868813103824396,
+       null
+      ],
+      [
+       7,
+       "share_below",
+       0.09087255722304759,
+       0.004667145303788137,
+       0.0021726150082148096
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "share_below",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=2, cap=10, below=1, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=2, cap=10, below=1, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       3.5879295463447853,
+       0.010486247087459022,
+       0.023581082302647504
+      ],
+      [
+       0,
+       "sd",
+       2.2891254069496596,
+       0.018936815027298718,
+       null
+      ],
+      [
+       0,
+       "share_below",
+       0.07676352619992433,
+       0.004062443924171945,
+       0.002741275540738364
+      ],
+      [
+       1,
+       "mean",
+       3.594447482397911,
+       0.07083027454074305,
+       0.02380512434386305
+      ],
+      [
+       1,
+       "sd",
+       2.308122908985489,
+       0.014557758019687202,
+       null
+      ],
+      [
+       1,
+       "share_below",
+       0.07982995927873403,
+       0.0075292994011441116,
+       0.0027941990304003812
+      ],
+      [
+       2,
+       "mean",
+       3.6031671488698063,
+       0.05019657343676798,
+       0.023911023350727346
+      ],
+      [
+       2,
+       "sd",
+       2.2993256512804088,
+       0.032384843435463974,
+       null
+      ],
+      [
+       2,
+       "share_below",
+       0.07537858724749878,
+       0.002349243725107921,
+       0.00274746661023733
+      ],
+      [
+       3,
+       "mean",
+       3.6070051793881004,
+       0.012333963093745475,
+       0.024221910789181275
+      ],
+      [
+       3,
+       "sd",
+       2.304048009745337,
+       0.06157992643412227,
+       null
+      ],
+      [
+       3,
+       "share_below",
+       0.07662436998899687,
+       0.00543325402740055,
+       0.002778339405285553
+      ],
+      [
+       4,
+       "mean",
+       3.601833854198338,
+       0.07681406065401171,
+       0.02423036388004012
+      ],
+      [
+       4,
+       "sd",
+       2.306037645166785,
+       0.0034234335307758083,
+       null
+      ],
+      [
+       4,
+       "share_below",
+       0.07775308902897689,
+       0.008635997223216152,
+       0.0027908078677969083
+      ],
+      [
+       5,
+       "mean",
+       3.6061803928177802,
+       0.04995677596333464,
+       0.023977731081095573
+      ],
+      [
+       5,
+       "sd",
+       2.2976368301878742,
+       0.02599933881675875,
+       null
+      ],
+      [
+       5,
+       "share_below",
+       0.07549019759713647,
+       0.0016968324287461815,
+       0.0027593389917323274
+      ],
+      [
+       6,
+       "mean",
+       3.600966916333368,
+       0.05030870316540238,
+       0.02406191573748687
+      ],
+      [
+       6,
+       "sd",
+       2.2967523398971124,
+       0.02230556685509522,
+       null
+      ],
+      [
+       6,
+       "share_below",
+       0.07645415886325745,
+       0.00249223172687023,
+       0.0027801739205821803
+      ],
+      [
+       7,
+       "mean",
+       3.5971704686860684,
+       0.06042140007415518,
+       0.02425912749627601
+      ],
+      [
+       7,
+       "sd",
+       2.3144769014678,
+       0.03533462194865865,
+       null
+      ],
+      [
+       7,
+       "share_below",
+       0.0794097125917237,
+       0.001591769698007944,
+       0.0028365120254455365
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "share_below",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=1, cap=10, below=5, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=1, cap=10, below=5, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       2.9623347464064014,
+       0.01595308521517754,
+       0.015370110474663601
+      ],
+      [
+       0,
+       "sd",
+       2.024685831162827,
+       0.025327707606294863,
+       null
+      ],
+      [
+       0,
+       "share_below",
+       0.8503432868658335,
+       0.0027237896701506367,
+       0.002707693796921506
+      ],
+      [
+       1,
+       "mean",
+       2.9838329924991096,
+       0.02365458515179441,
+       0.01531027678648014
+      ],
+      [
+       1,
+       "sd",
+       2.0256964351261595,
+       0.008972434355695615,
+       null
+      ],
+      [
+       1,
+       "share_below",
+       0.8509262497263222,
+       0.005399443841024559,
+       0.0026961929477645283
+      ],
+      [
+       2,
+       "mean",
+       2.9909409726010465,
+       0.04217045659327581,
+       0.015118747031824297
+      ],
+      [
+       2,
+       "sd",
+       2.015914080173047,
+       0.034734972620924294,
+       null
+      ],
+      [
+       2,
+       "share_below",
+       0.8513029031299869,
+       0.005105647610419078,
+       0.0026919516507122186
+      ],
+      [
+       3,
+       "mean",
+       2.9837241736895925,
+       0.03434674498961424,
+       0.015355633123910712
+      ],
+      [
+       3,
+       "sd",
+       2.0290102976137567,
+       0.027448987376545154,
+       null
+      ],
+      [
+       3,
+       "share_below",
+       0.8472747708580458,
+       0.00672269851219543,
+       0.0027231585435328783
+      ],
+      [
+       4,
+       "mean",
+       3.024432536214937,
+       0.021639266278441222,
+       0.015514283582674373
+      ],
+      [
+       4,
+       "sd",
+       2.052276499771656,
+       0.009810417062188825,
+       null
+      ],
+      [
+       4,
+       "share_below",
+       0.8431693694250252,
+       0.005289896536323762,
+       0.002755002224918207
+      ],
+      [
+       5,
+       "mean",
+       3.0141836391145787,
+       0.02954479514208123,
+       0.01533070137454847
+      ],
+      [
+       5,
+       "sd",
+       2.0305763650078883,
+       0.02037499366058478,
+       null
+      ],
+      [
+       5,
+       "share_below",
+       0.8461305268071971,
+       0.004278362964357443,
+       0.0027195586760105197
+      ],
+      [
+       6,
+       "mean",
+       2.992922894087729,
+       0.0022599892482705114,
+       0.015368734689118741
+      ],
+      [
+       6,
+       "sd",
+       2.0428935875113354,
+       0.017031447060862924,
+       null
+      ],
+      [
+       6,
+       "share_below",
+       0.8455799117767429,
+       0.0019852916025589963,
+       0.0027309381504922073
+      ],
+      [
+       7,
+       "mean",
+       3.042542254911357,
+       0.03162968186103493,
+       0.015674660783469768
+      ],
+      [
+       7,
+       "sd",
+       2.072919606902817,
+       0.00868813103824396,
+       null
+      ],
+      [
+       7,
+       "share_below",
+       0.8397464050252071,
+       0.005223171308089397,
+       0.0027735928235293585
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "share_below",
+       null,
+       null,
+       null
+      ]
+     ]
+    },
+    "birth_interval(; sex=female, order=2, cap=10, below=5, whole_years=true)": {
+     "quantity": "birth_interval(; sex=female, order=2, cap=10, below=5, whole_years=true)",
+     "cohort": null,
+     "columns": [
+      "generation",
+      "component",
+      "mean",
+      "sd_seeds",
+      "se"
+     ],
+     "rows": [
+      [
+       0,
+       "mean",
+       3.5879295463447853,
+       0.010486247087459022,
+       0.023581082302647504
+      ],
+      [
+       0,
+       "sd",
+       2.2891254069496596,
+       0.018936815027298718,
+       null
+      ],
+      [
+       0,
+       "share_below",
+       0.7608884027888015,
+       0.0038706300656114975,
+       0.0043930429771324815
+      ],
+      [
+       1,
+       "mean",
+       3.594447482397911,
+       0.07083027454074305,
+       0.02380512434386305
+      ],
+      [
+       1,
+       "sd",
+       2.308122908985489,
+       0.014557758019687202,
+       null
+      ],
+      [
+       1,
+       "share_below",
+       0.7591004003794897,
+       0.012509939502831973,
+       0.004411440856413546
+      ],
+      [
+       2,
+       "mean",
+       3.6031671488698063,
+       0.05019657343676798,
+       0.023911023350727346
+      ],
+      [
+       2,
+       "sd",
+       2.2993256512804088,
+       0.032384843435463974,
+       null
+      ],
+      [
+       2,
+       "share_below",
+       0.7606508672711194,
+       0.012242533289030808,
+       0.004439863387919227
+      ],
+      [
+       3,
+       "mean",
+       3.6070051793881004,
+       0.012333963093745475,
+       0.024221910789181275
+      ],
+      [
+       3,
+       "sd",
+       2.304048009745337,
+       0.06157992643412227,
+       null
+      ],
+      [
+       3,
+       "share_below",
+       0.7584109667141204,
+       0.003908929547463593,
+       0.004472682232813156
+      ],
+      [
+       4,
+       "mean",
+       3.601833854198338,
+       0.07681406065401171,
+       0.02423036388004012
+      ],
+      [
+       4,
+       "sd",
+       2.306037645166785,
+       0.0034234335307758083,
+       null
+      ],
+      [
+       4,
+       "share_below",
+       0.7617757784316367,
+       0.01305969204631777,
+       0.004444196254805173
+      ],
+      [
+       5,
+       "mean",
+       3.6061803928177802,
+       0.04995677596333464,
+       0.023977731081095573
+      ],
+      [
+       5,
+       "sd",
+       2.2976368301878742,
+       0.02599933881675875,
+       null
+      ],
+      [
+       5,
+       "share_below",
+       0.7569477389080285,
+       0.004012515582199334,
+       0.004479696964710208
+      ],
+      [
+       6,
+       "mean",
+       3.600966916333368,
+       0.05030870316540238,
+       0.02406191573748687
+      ],
+      [
+       6,
+       "sd",
+       2.2967523398971124,
+       0.02230556685509522,
+       null
+      ],
+      [
+       6,
+       "share_below",
+       0.759444372235778,
+       0.010961827558025487,
+       0.004471776009944484
+      ],
+      [
+       7,
+       "mean",
+       3.5971704686860684,
+       0.06042140007415518,
+       0.02425912749627601
+      ],
+      [
+       7,
+       "sd",
+       2.3144769014678,
+       0.03533462194865865,
+       null
+      ],
+      [
+       7,
+       "share_below",
+       0.7603067293894528,
+       0.009027900874386607,
+       0.004477878909208495
+      ],
+      [
+       8,
+       "mean",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "sd",
+       null,
+       null,
+       null
+      ],
+      [
+       8,
+       "share_below",
+       null,
+       null,
+       null
+      ]
+     ]
+    }
+   },
+   "seconds_simulate": 16.840492292307317,
+   "seconds_measure": 0.8018430683296174
+  }
+ ],
+ "sensitivity": [
+  {
+   "parameter": "fertility_year_after_birth",
+   "x": 0.23190191028830534,
+   "column_norm": 6.240829099527921,
+   "se_x": 0.18633865539548433,
+   "identified": true,
+   "moves": [
+    {
+     "target": "B12_iqr",
+     "d_stat_dx": 0.8446209898533279
+    },
+    {
+     "target": "B23_median",
+     "d_stat_dx": -0.8040453898794198
+    },
+    {
+     "target": "B12_median",
+     "d_stat_dx": -0.7176917478418184
+    }
+   ],
+   "value": 0.23190191028830534,
+   "interval": [
+    0.0,
+    0.5971256748634546
+   ]
+  },
+  {
+   "parameter": "fertility_decay_after_birth",
+   "x": 0.13726316205443373,
+   "column_norm": 39.23721768217262,
+   "se_x": 0.05739648974933763,
+   "identified": true,
+   "moves": [
+    {
+     "target": "B23_iqr",
+     "d_stat_dx": -5.1638484478420565
+    },
+    {
+     "target": "B12_iqr",
+     "d_stat_dx": -4.762621132870321
+    },
+    {
+     "target": "mother_age_mean",
+     "d_stat_dx": -6.542025684422725
+    }
+   ],
+   "value": 0.13726316205443373,
+   "interval": [
+    0.024766042145731984,
+    0.2497602819631355
+   ]
+  },
+  {
+   "parameter": "fertility_by_parity.h1",
+   "x": 0.15542838689713168,
+   "column_norm": 10.696392114987713,
+   "se_x": 0.19621302475760805,
+   "identified": true,
+   "moves": [
+    {
+     "target": "one_offspring",
+     "d_stat_dx": -0.15468241985232778
+    },
+    {
+     "target": "two_offspring",
+     "d_stat_dx": 0.10605100916648014
+    },
+    {
+     "target": "B12_iqr",
+     "d_stat_dx": -0.9354199054554879
+    }
+   ],
+   "value": 1.1681582776328652,
+   "interval": [
+    0.7952099257578832,
+    1.7160170131197012
+   ]
+  },
+  {
+   "parameter": "fertility_by_parity.h2",
+   "x": -0.7044714551441903,
+   "column_norm": 10.516667400012537,
+   "se_x": 0.16115035958253954,
+   "identified": true,
+   "moves": [
+    {
+     "target": "two_offspring",
+     "d_stat_dx": -0.16409401177227664
+    },
+    {
+     "target": "B23_iqr",
+     "d_stat_dx": -0.8619797561547493
+    },
+    {
+     "target": "B12_iqr",
+     "d_stat_dx": 0.6893574611262698
+    }
+   ],
+   "value": 0.49436980183044016,
+   "interval": [
+    0.36047734773210044,
+    0.6779940612065948
+   ]
+  },
+  {
+   "parameter": "fertility_by_parity.h3",
+   "x": -0.9792284543227122,
+   "column_norm": 6.612361964048981,
+   "se_x": 0.19427483054843891,
+   "identified": true,
+   "moves": [
+    {
+     "target": "three_offspring",
+     "d_stat_dx": -0.092329737812702
+    },
+    {
+     "target": "one_offspring",
+     "d_stat_dx": 0.05625533899452994
+    },
+    {
+     "target": "four_plus_offspring",
+     "d_stat_dx": 0.04401744829000157
+    }
+   ],
+   "value": 0.37560078024419946,
+   "interval": [
+    0.25665894897128244,
+    0.5496630711124607
+   ]
+  },
+  {
+   "parameter": "fertility_by_age.midpoint",
+   "x": 3.6726340184817374,
+   "column_norm": 35.14684642137836,
+   "se_x": 0.07335101342764218,
+   "identified": true,
+   "moves": [
+    {
+     "target": "mother_age_mean",
+     "d_stat_dx": 8.540937549523791
+    },
+    {
+     "target": "mother_age_sd",
+     "d_stat_dx": 6.010944737121725
+    },
+    {
+     "target": "B23_iqr",
+     "d_stat_dx": 3.6277300404102726
+    }
+   ],
+   "value": 39.35543239132595,
+   "interval": [
+    34.08529406445269,
+    45.440419430721946
+   ]
+  },
+  {
+   "parameter": "fertility_by_age.scale",
+   "x": 0.7825770318667669,
+   "column_norm": 2.859690956068966,
+   "se_x": 0.383940439292974,
+   "identified": true,
+   "moves": [
+    {
+     "target": "B12_iqr",
+     "d_stat_dx": -0.3393258043820957
+    },
+    {
+     "target": "B23_iqr",
+     "d_stat_dx": 0.3335219784366661
+    },
+    {
+     "target": "two_offspring",
+     "d_stat_dx": -0.024806965662449998
+    }
+   ],
+   "value": 2.187101238949628,
+   "interval": [
+    1.0305099438620147,
+    4.641791045206542
+   ]
+  }
+ ],
+ "cost": {
+  "best": 1.2645404133875537,
+  "initial": 6.934875749944812,
+  "evaluations": 37,
+  "simulations": 74,
+  "optimizer": {
+   "status": 3,
+   "message": "`xtol` termination condition is satisfied.",
+   "nfev": 9,
+   "njev": 4
+  }
+ },
+ "history": [
+  {
+   "cost": 6.934875749944812,
+   "what": "f"
+  },
+  {
+   "cost": 8.488539643512501,
+   "what": "J0"
+  },
+  {
+   "cost": 28.114778380755613,
+   "what": "J1"
+  },
+  {
+   "cost": 8.019576453986659,
+   "what": "J2"
+  },
+  {
+   "cost": 8.540575053540554,
+   "what": "J3"
+  },
+  {
+   "cost": 6.549729632780408,
+   "what": "J4"
+  },
+  {
+   "cost": 167.6221955078633,
+   "what": "J5"
+  },
+  {
+   "cost": 6.5217671153289825,
+   "what": "J6"
+  },
+  {
+   "cost": 2.845802104205965,
+   "what": "f"
+  },
+  {
+   "cost": 3.362528173399557,
+   "what": "J0"
+  },
+  {
+   "cost": 17.02450093453674,
+   "what": "J1"
+  },
+  {
+   "cost": 2.9555678563183445,
+   "what": "J2"
+  },
+  {
+   "cost": 2.9652547431648495,
+   "what": "J3"
+  },
+  {
+   "cost": 3.0559403031190273,
+   "what": "J4"
+  },
+  {
+   "cost": 151.1819598148432,
+   "what": "J5"
+  },
+  {
+   "cost": 2.6963538855446427,
+   "what": "J6"
+  },
+  {
+   "cost": 1.3163381572627626,
+   "what": "f"
+  },
+  {
+   "cost": 1.9569229853237486,
+   "what": "J0"
+  },
+  {
+   "cost": 18.698252865558246,
+   "what": "J1"
+  },
+  {
+   "cost": 2.2319136708255756,
+   "what": "J2"
+  },
+  {
+   "cost": 2.0803060079577254,
+   "what": "J3"
+  },
+  {
+   "cost": 1.8263108916045532,
+   "what": "J4"
+  },
+  {
+   "cost": 156.28352800181904,
+   "what": "J5"
+  },
+  {
+   "cost": 1.5801526167383557,
+   "what": "J6"
+  },
+  {
+   "cost": 2.3436553610063457,
+   "what": "f"
+  },
+  {
+   "cost": 1.4139290712788966,
+   "what": "f"
+  },
+  {
+   "cost": 1.2645404133875537,
+   "what": "f"
+  },
+  {
+   "cost": 2.0305295158963617,
+   "what": "J0"
+  },
+  {
+   "cost": 16.631386767057567,
+   "what": "J1"
+  },
+  {
+   "cost": 2.085344073885995,
+   "what": "J2"
+  },
+  {
+   "cost": 2.453309952914804,
+   "what": "J3"
+  },
+  {
+   "cost": 1.6528885514471263,
+   "what": "J4"
+  },
+  {
+   "cost": 157.78182574562862,
+   "what": "J5"
+  },
+  {
+   "cost": 1.5765407763910475,
+   "what": "J6"
+  },
+  {
+   "cost": 1.4522444116507265,
+   "what": "f"
+  },
+  {
+   "cost": 1.4708902405491466,
+   "what": "f"
+  },
+  {
+   "cost": 1.4494656036639193,
+   "what": "f"
+  }
+ ],
+ "runs": [
+  {
+   "started": "2026-12-18T19:47:10",
+   "node": {
+    "host": "compute-b-16-195.o2.rc.hms.harvard.edu",
+    "cpu": "Intel(R) Xeon(R) Platinum 8468",
+    "slurm_job": "63381260",
+    "cores": 1,
+    "blas": [
+     {
+      "library": "openblas",
+      "architecture": "Haswell"
+     },
+     {
+      "library": "openblas",
+      "architecture": "Haswell"
+     }
+    ],
+    "openblas_coretype": "Haswell"
+   },
+   "workers": 1,
+   "simulations": 74,
+   "wall_seconds": 1359.2289319750853,
+   "seconds_per_simulation": 17.26328605798866,
+   "seconds_measure_per_simulation": 0.36814371518935457
+  }
+ ],
+ "code": {
+  "commit": "bc03bc3519dea62fb583360396e58bafd47f2a11",
+  "dirty": false
+ }
+}

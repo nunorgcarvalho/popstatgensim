@@ -381,3 +381,292 @@ pedigree classes; SD over seed means):
 The delivered fit's earlier out-of-seed reading (4 seeds at scale 0.1: PO 145, FS 404, deg2 268,
 deg3 1143, related 3018) is reproduced within seed noise. Yield: 0.0323 (full size, yearly),
 0.0312 (rounds).
+
+## Birth spacing by years since the last birth (2026-12-18; `spacing_factor`, PROVISIONAL)
+
+D-0226 (read as D-0227). The yearly birth chance carries a factor $f(\tau)$ of $\tau$, the whole
+calendar years since the mother's last birth: $f(1) = a$ (`fertility_year_after_birth`, in $[0, 1]$),
+$f(\tau) = e^{-b(\tau - 2)}$ for $\tau \ge 2$ (`fertility_decay_after_birth`, $b \ge 0$), $f(2) = 1$.
+It replaces the integer `birth_gap`: $a = 0, b = 0$ is the old `birth_gap` 1 and $a = 1, b = 0$ the
+old `birth_gap` 0, bit for bit (`tests/mating/test_yearly.py`). Input names settled by the user on 2026-12-18.
+
+```
+OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py spacing_factor \
+    --config validation/mating_fit_uk/config_capped.yaml --set out=<dir>
+# then spacing_factor_report and spacing_factor_export (same arguments)
+```
+
+`spacing_factor` (code in `spacing_factor.py`, settings in the config's `spacing_factor:`) fits
+$a$, $b$ and the parity factors $h_1, h_2, h_3$ at constant size (20,000 per generation, 8
+generations, generic founders, seeds 11 and 12) with the UK baseline's other inputs held, including
+the young-pair boost. Targets: the five completed family-size shares of `uk_1900_1940` and the B12
+and B23 medians and shares under 24 months of `uk_birth_intervals_1941_1971` (Ni Bhrolchain 1987,
+Tables 3 and 5, 1951-1966; capped at ten years, whole-year convention). A second fit, `a0`, holds
+$a = 0$. Then it reads each fit at seeds 101-103, takes the local Jacobian at the main fit
+(standard errors, correlations, a linearized seed spread and the shift per unit of the log
+young-pair boost) and evaluates a grid in $(a, b)$ with the parity factors held, profiled to first
+order. `spacing_factor_report` writes `spacing_factor_report.md` (copied here; aggregates only).
+`spacing_factor_export` writes provisional, unregistered profiles of arm A of
+`uk_yearly_capped_provisional` with each fit's values substituted (`spacing_factor_profile_<fit>.json`).
+Compute: about 20 minutes per fit and 27 minutes for readings and grid, one core, under 0.8 GB
+(Slurm, because the shared local allocation gave one process about 20% of a core).
+
+Results (means over adults' generations 4-6, seeds 101-103):
+
+| | published | baseline ($a = b = 0$) | main fit | fit with $a = 0$ |
+|---|---|---|---|---|
+| $a$, $b$ | | 0, 0 | 0.234, 0.100 | 0 (held), 0.225 |
+| $h_1$, $h_2$, $h_3$ | | 0.719, 0.361, 0.365 | 0.919, 0.424, 0.341 | 1.300, 0.553, 0.448 |
+| B12 / B23 median (months) | 30.2 / 33.6 | 36.5 / 43.4 | 28.8 / 35.1 | 27.4 / 32.2 |
+| B12 / B23 interquartile range (months) | 25.8 / 35.2 | 34.6 / 40.9 | 25.9 / 34.0 | 15.3 / 25.5 |
+| B12 under 12 / 24 / 60 months | 0.032 / 0.331 / 0.860 | 0.027 / 0.214 / 0.752 | 0.095 / 0.362 / 0.842 | 0.026 / 0.342 / 0.905 |
+| B23 under 12 / 24 / 60 months | 0.034 / 0.291 / 0.756 | 0.037 / 0.170 / 0.678 | 0.079 / 0.273 / 0.772 | 0.036 / 0.256 / 0.834 |
+| childless | 0.192 | 0.186 | 0.185 | 0.185 |
+| mean offspring (variance) | | 2.01 (2.26) | 2.00 (2.29) | 2.00 (2.31) |
+| mother's age at a birth, mean / SD | 27.75 / 5.25 | 27.63 / 5.27 | 26.88 / 4.81 | 26.61 / 4.51 |
+| full-sibling gap mean (years) | | 6.55 | 5.44 | 5.02 |
+| aunt/uncle gap mean / SD (years) | | 29.09 / 9.51 | 28.22 / 8.27 | 27.98 / 7.58 |
+
+Identifiability: $a$ and $b$ lie on a ridge (correlation $-0.90$; standard errors 0.18 and 0.07,
+against a seed spread of the fit of 0.002 each). The grid's valley runs from about $(0.45, 0)$
+through $(0.2, 0.1)$ to $(0, 0.2)$; the main fit is its lowest point (cost 2.2, against 2.8 for the
+fit with $a = 0$ and 37 at $a = b = 0$). Along the valley the targets barely separate the two; the
+checks do, in opposite directions. The share under 12 months favors $a$ near 0, but under the
+whole-year convention half of all $\tau = 1$ intervals fall under 12 months, which real intervals
+(at least about nine months) do not. The interquartile range (Table 4) favors the main fit. A unit
+change of the log young-pair boost moves $a$ by $+0.011$ and $b$ by $-0.034$.
+
+The Family Census check with the fitted spacing is `famcensus_report_spacing.md` (delivered arm A
+and both fits, 3 seeds at scale 0.0272). Each generation's family sizes are unchanged (ever-mated
+women of generation 6: mean 2.40, 2.39, 2.40; childless 8.3%, 7.8%, 7.4%). Shorter spacing shortens
+the generation, so with the delivered anchor the generations land about 4-6 years earlier
+(generation 6's mean year of first mate pair 1949.5, 1945.3, 1944.3), and the marriage-year
+windows move with them. The anchor would have to be refitted before the spacing is adopted.
+
+## The size tail's last step from ONS completed family size (2026-12-18; `last_step`, PROVISIONAL)
+
+D-0230 (read as D-0231). The last step of the UK size tail, $N_{\text{last}} / N_{\text{previous}}$,
+is set to $k_{\text{ONS}} / 2$, with $k_{\text{ONS}}$ the ONS completed family size of the women of
+the 1955 generation. Source: ONS, "Childbearing for women born in different years, England and
+Wales: 2018" (`cohortfertility2018final.xlsx`, the release behind `ONS_CHILDLESS`; Table 1, column
+"Final", 1920-1973, stored as `ONS_COMPLETED_FAMILY_SIZE` in `run.py`, with Table 3's distribution
+at 45 as `ONS_COMPLETED_DISTRIBUTION`). $k_{\text{ONS}}$ averages the series over the generation's
+women's birth years with the childlessness reading's weights, in the delivered fit's run with the
+current tail. The config entry `uk.last_step` sets the step; no profile or history changes.
+
+```
+OPENBLAS_CORETYPE=Haswell PYTHONPATH=src python validation/mating_fit_uk/run.py last_step \
+    --config validation/mating_fit_uk/config_capped.yaml --set out=<dir> \
+    --set 'last_step.models=[{name: delivered, fit: uk_yearly_capped_provisional}, {name: spacing_main, fit: <dir>/spacing_factor_profile_main.json}]'
+# then last_step_report (same arguments)
+```
+
+Each model runs the reduced UK population (scale 0.0272, seeds 1-3, whole generations, no
+recruited cohort) under (i) the current tail, (ii) the new step and (iii) the new step with
+generation 7's ever-mating override (way (b)) recalibrated by the delivered fit's rule (the solved
+fertility level at the mean of the adults' generations 0-1). The report is `last_step_report.md`
+(copied here).
+
+$k_{\text{ONS}} = 2.026$ (by seed 2.020, 2.030, 2.026; 99.6% of the generation's women are born in
+1920-1973), so the new step is $1.013$, against $0.868$ now. Generation 7 (born about 1955),
+women born in ONS years:
+
+| | current tail | new step | new step, override recalibrated | ONS |
+|---|---|---|---|---|
+| delivered: childless | 0.288 | 0.263 | 0.209 | 0.158 |
+| delivered: mean (variance) | 1.73 (2.38) | 2.02 (2.92) | 2.02 (2.48) | 2.03 |
+| delivered: 0 / 1 / 2 / 3 / 4+ | 0.29 / 0.18 / 0.25 / 0.15 / 0.13 | 0.26 / 0.14 / 0.24 / 0.16 / 0.20 | 0.21 / 0.18 / 0.28 / 0.17 / 0.17 | 0.16 / 0.13 / 0.41 / 0.20 / 0.11 |
+| main spacing fit: childless | 0.283 | 0.258 | 0.203 | 0.137 |
+| $a = 0$ fit: childless | 0.280 | 0.253 | 0.201 | 0.132 |
+
+Generation 6 (born about 1926) is identical under the three tails for each model. The new step
+corrects the mean but not childlessness: it stays 0.05 above ONS even with the override
+recalibrated (offset $-0.92$ to $+0.24$), and the two-child share stays far below ONS. The ONS
+column for the spacing fits differs because their generation 7 is born about 5 years earlier
+(anchor, above).
+
+## Spacing refit with the interquartile ranges and the mothers' age schedule (2026-12-18, PROVISIONAL)
+
+The user's decision after the first spacing fit: keep both $a$ and $b$, and add the B12 and B23
+interquartile ranges (Ni Bhrolchain 1987 Table 4, mean of the rows 1951-1966: 25.8 and 35.2
+months; `birth_interval(iqr=true)`) as fit targets. The mothers' age schedule (the midpoint and
+scale of fertility's decline with age, `fertility_by_age.midpoint` and `.scale`) is refitted
+alongside so that the mother's age at a birth returns to its targets (27.75 / 5.25). Fit `age` of
+`spacing_factor` (config `spacing_factor.fits`): $a$, $b$, $h_1$-$h_3$, midpoint and scale; 13
+targets (the five family-size shares, the two age moments, the medians, interquartile ranges and
+shares under 24 months). Two more fits drop one interval pair each (`age_no_u24`, `age_no_iqr`)
+to show any trade-off between them. Fits run in parallel with `--set 'spacing_factor.only=[...]'`;
+`--set spacing_factor.skip_fits=true` then reads them, takes the local Jacobian at each fit of
+`analyze` and the $(a, b)$ surface around the first. Output in
+`/n/scratch/users/n/nur479/mating_fit_uk/v5_spacing_age/`; the report is
+`spacing_factor_report.md` here, the fit records and local analyses are in `records/`.
+
+| | $a$ | $b$ | $h_1$ / $h_2$ / $h_3$ | midpoint / scale (years) | cost |
+|---|---|---|---|---|---|
+| first fit (`main`) | 0.234 | 0.100 | 0.919 / 0.424 / 0.341 | 35.8 / 2.5 (held) | 2.17 (9 targets) |
+| `age` | 0.233 (SE 0.094) | 0.140 (SE 0.032) | 1.126 / 0.494 / 0.375 | 39.4 / 1.92 | 2.71 (13 targets) |
+
+The numbers in this section are pre-merge (before integration 7eee7bb); for the merged rerun,
+see the next subsection. Every fitted target of `age` is within its tolerance out of seed:
+mother's age 27.63 / 5.29,
+medians 28.7 / 35.5 months (published 30.2 / 33.6), interquartile ranges 25.9 / 35.0 (25.8 /
+35.2), shares under 24 months 0.362 / 0.271 (0.331 / 0.291), family-size shares within 0.01.
+With the interquartile ranges, $a$ and $b$ separate: their correlation is $+0.06$ (it was
+$-0.90$ with the medians and shares alone), and the profiled surface has a single valley floor
+near $(0.2, 0.15)$; $a = 0$ costs at least 9.0 there. Seed spread of the fit (linearized):
+0.011 for $a$, 0.001 for $b$. One unit of the log young-pair boost moves $a$ by $-0.034$ and
+$b$ by $-0.025$.
+
+No trade-off between the interquartile ranges and the shares under 24 months: without the shares
+as targets they stay where they were (0.364 / 0.267); without the interquartile ranges those get
+worse (28.7 / 38.0 months) and the shares do not improve (0.372 / 0.271). What remains is between
+the two birth orders: B12 has slightly too many short intervals and B23 slightly too few, since one
+spacing factor serves both and only the parity factors separate them. The shares under 12 months
+(0.094 / 0.079, published 0.032 / 0.034) are unreliable under the whole-year reading, which puts
+half of every one-calendar-year interval under 12 months.
+
+Side effects against the baseline ($a = b = 0$): full-sibling gap mean 6.55 to 5.78 years,
+aunt/uncle gap SD 9.5 to 8.9, mother's age at first birth 24.4 to 25.1 and at last birth 31.0 to
+30.3, births at 35+ 0.118 to 0.125, family-size variance 2.26 to 2.39.
+
+### Rerun after merging integration 7eee7bb (2026-12-19)
+
+The merge of integration 7eee7bb into `mating-spacing` changed the yearly model's output, through
+two fixes:
+- A pair's first year at risk of separation now takes the first entry of the separation schedule (audit #21).
+- The relatedness term of the parents' kin is $1 - (1 + F)/4$ (audit #13).
+
+Rounds output did not change: same digest of the pedigree and birth years at the same seed.
+
+`age` and `drop` were refitted on the merged code. Each restarted from its pre-merge values
+(`--set spacing_factor.start_dir=<earlier output>`). Output is in
+`/n/scratch/users/n/nur479/mating_fit_uk/v6_merged/`.
+- `spacing_factor_report.md` and `records/spacing_factor_{age,drop}.json` (with their
+  `local_analysis`) are the merged run.
+- `main` was not refitted. The `main` column of the report is its pre-merge values read on the
+  merged code.
+- `a0`, `age_no_*` and both rise-and-fall fits are pre-merge only. They are comparisons, not
+  results.
+- The pre-merge records and reports are kept in `records/pre_merge_7eee7bb/`.
+
+Every change is well inside the standard errors:
+
+| fit | $a$ | $b$ | parity | midpoint / scale | cost |
+|---|---|---|---|---|---|
+| `age`, pre-merge | 0.233 | 0.140 | 1.126 / 0.494 / 0.375 | 39.37 / 1.92 | 2.71 |
+| `age`, merged | 0.218 (SE 0.081) | 0.139 (SE 0.056) | 1.156 / 0.498 / 0.382 | 39.39 / 1.84 | 2.28 |
+| `drop`, pre-merge | 0.243 | 0.116 | $c$ 0.318, $s$ 3.26 | 37.87 / 1.80 | 4.93 |
+| `drop`, merged | 0.240 (SE 0.099) | 0.111 (SE 0.042) | $c$ 0.326, $s$ 3.58 | 37.58 / 1.81 | 3.98 |
+
+What the merged run shows:
+- Out of seed, every fitted target of `age` is within $0.8$ tolerance.
+- Every fitted target of `drop` is within one tolerance, except the mother's mean age at a birth
+  (27.31, $z = -1.09$).
+- The profiled $(a, b)$ surface still has one valley, now at $(0.2, 0.15)$ with cost 1.7.
+  $a = 0$ costs at least 7.2.
+- The local correlation of $a$ and $b$ at `age` is $-0.58$ (it was $+0.06$ pre-merge). This
+  Jacobian is taken on two seeds, so the correlation is not precise.
+
+## Family size by a curve over the number of earlier offspring (2026-12-18/19, PROVISIONAL)
+
+The free parity factors $h_1$-$h_3$ can be replaced by a two-parameter curve over the number $k$
+of earlier offspring. Each curve is a `shape` of `fertility_by_parity` (`profiles.mating_fit.shapes`;
+the free table stays, and a profile's parametrization states which one it uses). The coefficient
+names are proposals.
+- **`parity_drop`** (`floor` $c$, `sharpness` $s$): $h_k = c + (1-c)/(1+e^{s(k-1.5)})$, divided by
+  $h_0$, so the table starts at 1. The solved fertility level absorbs the constant.
+- **`parity_rise_fall`** (`rise` $\alpha$, `fall` $\beta$): $h_k = (k+1)^{\alpha} e^{-\beta k}$.
+
+Each curve is fitted in `spacing_factor`, with $a$, $b$ and the age schedule, to the 13 targets
+of `age`.
+
+**At constant size** (`spacing_factor_report.md`, merged run), the drop curve reproduces the
+targets and the rise-and-fall curve does not:
+- **Drop** (fit `drop`): cost 3.98 (free factors 2.28). Its table is
+  $1 / 0.89 / 0.43 / 0.33$; it cannot put $h_1$ above $h_0$. Family-size variance is 2.52; the
+  full-sibling count per child is 2.23 (a check; target 2.23).
+- **Rise-and-fall** (fit `rise_fall`, pre-merge): cost 14.4, with $\alpha = 2.10$ and
+  $\beta = 1.38$.
+  - The share with two offspring is 0.236 (target 0.291, $z = -2.8$). The share with three is
+    0.215 (target 0.167, $z = +2.4$).
+  - One curve of this form cannot match $h_1$ and $h_2$ and still keep $h_3$ near 0.4:
+    matching them forces $h_3 \approx 0.15$.
+  - A second start (`rise_fall_b`: rise 3.3, fall 2.15) was stopped at cost 25.5.
+- Figure: `/n/groups/price/nuno/mating_fit_uk_figures/parity_curves_1955.png`
+  (`plot_parity_curves.py`).
+
+**The generation born about 1955** (`curve_1955.py`; stage `curve_1955`, then `curve_1955_report`;
+`curve_1955_report.md`; `records/curve_1955.json`):
+- The setup is the UK run with the merged drop profile (arm A), the new last step 1.013, at scale
+  0.0272.
+- Adults' generation 7 gets its own `floor` and `sharpness` and an ever-mating shift (the logit of
+  `propensity_first.peak`).
+- They are fitted to ONS childlessness and the shares with 1 / 2 / 3 / 4+ offspring (tolerance
+  0.01). The fit's rule is a penalty (tolerance 1%) that keeps the generation's solved fertility
+  level at the mean of adults' generations 0-1.
+- Starts: the baseline curve, and two near-step starts (`extra_starts`).
+- Generation 6 (born about 1926) is identical between all fits at every seed.
+
+| generation 7 | rule only | own curve, best start | ONS |
+|---|---|---|---|
+| floor / sharpness / shift | 0.327 / 3.58 / 0.31 | 0.295 / step (348) / 1.05 | |
+| mean | 2.03 | 2.04 | 2.05 |
+| childless | 0.202 | 0.174 | 0.149 |
+| 1 / 2 / 3 / 4+ | 0.198 / 0.271 / 0.167 / 0.162 | 0.178 / 0.348 / 0.159 / 0.141 | 0.131 / 0.415 / 0.198 / 0.109 |
+| cost | 0.001 (rule only) | 100.5 | |
+
+The drop curve cannot reproduce the 1955 distribution:
+- Its best fit is the step limit: $h_k = (1, 1, c, c, \dots)$, with sharpness at no bound.
+- Even there, the share with two offspring stays 0.07 short of 0.415.
+- One offspring and 4+ stay about 0.04 too high, and the rule is off by 3%.
+- The pre-merge run gave the same picture (best cost 80, share with two 0.358).
+
+**The same generation with its own free table** (2026-12-19). For comparison, generation 7 gets
+its own $h_1$, $h_2$, $h_3$, with $h_3$ times 0.8 for each further offspring (`free_decay`, held at
+the constant-size free fit's value), and the ever-mating shift. These are fitted to the same targets
+and rule (`extra_starts` with `free_table: true`). Two starts:
+- `free_step`, from the drop curve's step solution;
+- `free_high_h1`, from $h = (1.6, 0.3, 0.35)$ with shift 0.45.
+
+Costs are on the fit seed, with the mean over the read seeds in brackets. Shares are means over
+seeds 1-3.
+
+| generation 7 | drop curve, step | own free table (`free_step`) | ONS |
+|---|---|---|---|
+| fitted | $c$ 0.295, shift 1.05 | $h$ 1.64 / 0.286 / 0.224 (SE on log scale 0.07 / 0.08 / 0.09), shift 1.03 (SE 0.17) | |
+| cost | 100.5 (107.5) | 16.0 (32.4) | |
+| mean | 2.04 | 2.03 | 2.05 |
+| childless | 0.174 | 0.177 | 0.149 |
+| 1 / 2 / 3 / 4+ | 0.178 / 0.348 / 0.159 / 0.141 | 0.111 / 0.398 / 0.191 / 0.123 | 0.131 / 0.415 / 0.198 / 0.109 |
+
+`free_high_h1` stopped at a worse point: cost 65.5, shift 0.36, childless 0.200. Generation 6 is
+identical between all fits at every seed. The rule's seed noise is large: at seed 3 every fit is
+about 6% off, so the read-seed costs carry several units from the rule alone.
+
+The free table gets close, but it does not reach the two-offspring share (0.398 against 0.415).
+It overshoots the one-offspring share (0.111 against 0.131). The parity table can reach either
+share alone; the probes in `curve_1955_why.py` (records `curve_1955_why_*.json`) show it:
+- $h_1$ at its bound 4 gives one offspring 0.049 and two 0.453;
+- $h_2$ at its bound 0.05 gives two offspring 0.633.
+
+The probes hold the shift and let the rule go. What the fit cannot do is match the ONS
+childlessness together with the rule.
+- Childlessness has two parts: women never in a union (0.105 at the free fit) and women in a union
+  without a birth (0.080 of those in a union).
+- The second part is set by the first-birth chance. Under the rule, that chance is the generation's
+  fertility level (pinned to the earlier generations') times the age schedule and the fecundity
+  spread, and $h_0 = 1$.
+- This part stays between 0.078 and 0.087 in every fit that keeps the rule. It falls (0.039) only
+  in a probe where the level is free to rise.
+- So the ever-mating shift is the only lever on childlessness, and it trades against the rule and
+  the mean.
+
+Separation and the age schedule play a smaller part. Of the mothers who stop at one offspring at
+the free fit:
+- 62% are in a continuing union with a first birth before 35;
+- 21% saw that union end;
+- 17% had the first birth at 35 or later.
+
+Only 3.6% of mothers see the union of their first birth end before a second birth. These come from
+one start that reached cost 16, and the objective is noisy. A better joint optimum is not ruled
+out.

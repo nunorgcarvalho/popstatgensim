@@ -23,8 +23,9 @@ A generation lives through the years in which any of its members is fertile
    `affinity`. `pi_ij` is the pair's expected relatedness (twice the kinship), and
    `avoid_relatives` forbids pairs above a degree outright.
 3. **Reproduction.** Each pair has a child with probability
-   `nu * phi_i * phi_j * f_age(mother's age) * f_pair(pair age) * f_parity(earlier children of both)`
-   (eq:birth-prob). After a birth the mother has none for `birth_gap` years.
+   `nu * phi_i * phi_j * f_age(mother's age) * f_pair(pair age) * f_parity(earlier children of both) * f_spacing(tau)`
+   (eq:birth-prob), where `tau` is the number of whole calendar years since the mother's last
+   birth (see "Birth spacing" below).
 
 Tables (`fertility_by_age`, `separation`, ...) are indexed from their first entry. The last value
 continues, so a one-value table is a constant. `eta_from_rate(m)` converts a yearly mating
@@ -61,6 +62,33 @@ propensities alone then set how often people mate, whatever the affinity. Scalin
 whole generation, as the document first stated, lets mating rates drift upward over
 generations as the spread of birth years grows. The prototype showed this drift (offspring per
 person 1.01 to 1.10 over six generations), and the per-year scale removes it.
+
+## Birth spacing
+
+The factor `f_spacing(tau)` (user decision D-0226, reading D-0227, 2026-12-18) depends on `tau`,
+the whole calendar years since the mother's last birth with any mate. The model runs in whole
+years, so `tau = 1` means a birth in the calendar year right after her last birth, and `tau = 2`
+the calendar year after that. Two inputs set it:
+
+| input | symbol | range | meaning |
+|---|---|---|---|
+| `fertility_year_after_birth` | `a` | 0 to 1 | `f(1) = a`, the factor in the calendar year right after a birth |
+| `fertility_decay_after_birth` | `b` | 0 or more | `f(tau) = exp(-b (tau - 2))` for `tau >= 2`, so `f(2) = 1` |
+
+Before her first birth the factor is one. Two births of one mother in the same calendar year do
+not arise (she is in at most one mate pair per year; twins are drawn separately). The defaults
+`a = 0, b = 0` are the former hard minimum of two calendar years between births (`birth_gap 1`)
+and reproduce its output exactly for a given seed: a factor of zero skips the pair-year as the
+gap test did, after the same uniform is drawn. `a = 1, b = 0` is the former `birth_gap 0` (no
+spacing rule), also exactly. `YearlyMating.spacing_factor(years)` gives the table the reproduction
+kernel reads.
+
+The readings of birth intervals (`birth_interval(; whole_years=true)`,
+`population.outcomes.interval_quantile` and `interval_share_below`) take each birth as uniform
+within its calendar year. Under that reading an interval of `tau` calendar years is triangular on
+`tau - 1` to `tau + 1` years: `tau = 1` covers 0 to 24 months, centered on 12, and `tau = 2`
+covers 12 to 36 months. A published share of intervals under 24 months is then read as every
+one-year interval plus half of the two-year ones.
 
 ## Matching variables: `Affinity`
 

@@ -42,7 +42,7 @@ def model(age_width: float, loc_width: float, penalty: float, k: int,
                         propensity_sd=t["eta_sd"], male_age_shift=t["male_shift"],
                         separation=tuple(tb["sep"]), fertility_level=t["nu"],
                         fertility_by_age=tuple(tb["fa"]), fertility_by_pair_age=tuple(tb["fd"]),
-                        fertility_by_parity=tuple(tb["fn"]), birth_gap=1, fecundity_sd=t["phi_sd"],
+                        fertility_by_parity=tuple(tb["fn"]), fecundity_sd=t["phi_sd"],
                         affinity=aff, relatedness_penalty=penalty, size="target", scale="year",
                         candidates=Candidates(k=k), founder_birth_year=(1900.0, founder_sd),
                         birth_years=birth_years)

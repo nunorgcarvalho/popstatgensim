@@ -27,7 +27,12 @@ Shapes (`SHAPES`; register more with `shape`):
 ``early_boost``     ``1 + boost exp(-d / scale)``, ``d = 0 .. length - 1`` (fertility by pair
                     age: newly formed pairs more likely to have offspring)
 ``parity``          ``(1, h1, h2, h3, h3 decay, h3 decay^2, ...)``, ``length`` entries
-                    (fertility by earlier offspring of both mates)
+                    (fertility by earlier offspring of both mates; the free table)
+``parity_drop``     ``h_k = c + (1 - c) / (1 + exp(s (k - 1.5)))``, ``c = floor``, ``s =
+                    sharpness``, divided by ``h_0`` so the table starts at 1; ``k = 0 .. length - 1``
+                    (a fall around two offspring to the level ``floor`` of large families)
+``parity_rise_fall`` ``h_k = (k + 1)^rise exp(-fall k)``, ``k = 0 .. length - 1`` (``h_0 = 1``; a
+                    rise at the rate ``rise``, then a fall at the rate ``fall``)
 ``logistic_decline`` ``1 / (1 + exp((age - midpoint) / scale))``, ``early`` below age
                     ``early_below`` (fertility by the mother's age)
 ``age_kernel``      `Affinity.kernel` on ``"age"`` of width ``width``, males ``male_offset``
@@ -111,6 +116,31 @@ def _parity(c, age_window):
     return _tuple([1.0, c["h1"], c["h2"]] + [c["h3"] * c["decay"] ** i for i in range(n - 3)])
 
 
+@shape("parity_drop", floor=0.35, sharpness=3.0, length=12)
+def _parity_drop(c, age_window):
+    n = int(c["length"])
+    if n < 2:
+        raise ValueError("parity_drop: length must be >= 2")
+    if not (c["floor"] >= 0 and np.isfinite(c["floor"]) and np.isfinite(c["sharpness"])):
+        raise ValueError("parity_drop: floor must be a finite number >= 0 and sharpness finite")
+    k = np.arange(n, dtype=np.float64)
+    h = c["floor"] + (1.0 - c["floor"]) / (1.0 + np.exp(c["sharpness"] * (k - 1.5)))
+    if not h[0] > 0:
+        raise ValueError("parity_drop: the curve at no offspring must be > 0")
+    return _tuple(h / h[0])
+
+
+@shape("parity_rise_fall", rise=2.0, fall=1.3, length=12)
+def _parity_rise_fall(c, age_window):
+    n = int(c["length"])
+    if n < 2:
+        raise ValueError("parity_rise_fall: length must be >= 2")
+    if not (np.isfinite(c["rise"]) and np.isfinite(c["fall"])):
+        raise ValueError("parity_rise_fall: rise and fall must be finite")
+    k = np.arange(n, dtype=np.float64)
+    return _tuple(np.exp(c["rise"] * np.log(k + 1.0) - c["fall"] * k))
+
+
 @shape("logistic_decline", midpoint=40.0, scale=2.5, early=0.3, early_below=17.0)
 def _logistic_decline(c, age_window):
     a = _ages(age_window)
@@ -162,7 +192,8 @@ DEFAULT_PARAMETERS: dict[str, Any] = {
     "fertility_by_age": {"shape": "logistic_decline"},
     "fertility_by_pair_age": {"shape": "early_boost", "boost": 0.8},
     "fertility_by_parity": {"shape": "parity", "h1": 1.2, "h2": 0.35, "h3": 0.25},
-    "birth_gap": 1,
+    "fertility_year_after_birth": 0.0,
+    "fertility_decay_after_birth": 0.0,
     "fecundity_sd": 0.4,
     "affinity": {"shape": "age_kernel", "width": 2.5, "male_offset": "@male_age_shift"},
     "founder_birth_year": {"shape": "mean_sd", "mean": 0.0, "sd": 6.0},

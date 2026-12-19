@@ -37,7 +37,15 @@ one input moves both. The default (`DEFAULT_PARAMETERS`) is the prototype's curv
 with age matching by a Gaussian kernel of 2.5 years as in `validation/yearly_mating_scale.py`;
 unnamed fields keep `YearlyMating`'s defaults (soft size regulation, stationary birth years,
 founders' birth years with SD 6). Shapes: `rate_lognormal`, `rate_plateau`, `hump`,
-`early_boost`, `parity`, `logistic_decline`, `age_kernel`, `mean_sd`; `shape` registers more.
+`early_boost`, `parity`, `parity_drop`, `parity_rise_fall`, `logistic_decline`, `age_kernel`,
+`mean_sd`; `shape` registers more. The factor by earlier offspring (`fertility_by_parity`) takes
+the free table `parity` (`h1`, `h2`, `h3`, then `h3` times `decay` per further offspring) or one of
+two two-parameter curves over the number of earlier offspring $k$ (2026-12-18, coefficient names
+proposed): `parity_drop`, $h_k = c + (1 - c) / (1 + e^{s (k - 1.5)})$ with `floor` $c$ and
+`sharpness` $s$, divided by $h_0$ so the table starts at 1 (the model's convention; at constant
+size or under the soft size regulation the solved fertility level absorbs the constant); and
+`parity_rise_fall`, $h_k = (k + 1)^{\alpha} e^{-\beta k}$ with `rise` $\alpha$ and `fall` $\beta$
+($h_0 = 1$). A profile's parametrization states which one it uses.
 
 **Inputs** (`inputs.Input`): a name, a transform (`log`, `logit`, `identity`) on which the
 optimizer works, bounds and a start in the input's own units, and a finite-difference step on
@@ -288,6 +296,13 @@ boost's scale and the parity decay) reached 5.5 years at a cost of 19 against 6 
 birth 26.4, mate age gap 1.80, the separation and remating shares one to two tolerances off). The
 gap is set mostly by what the default inputs hold fixed: the minimum spacing between births
 (`birth_gap`) and the shape of fertility by age.
+
+These checks ran with the former integer `birth_gap` (the minimum calendar years between a
+mother's births, default 1). Since 2026-12-18 it is replaced by the birth-spacing factor
+(`fertility_year_after_birth`, `fertility_decay_after_birth`; `docs/architecture/yearly_mating.md`, "Birth
+spacing"); `birth_gap` 1 is `fertility_year_after_birth` 0 and 0 is 1, both with
+`fertility_decay_after_birth` 0, with identical output. `validation/mating_fit.py spacing` now probes
+the two spacing inputs instead.
 
 **UK setup smoke test** (`smoke`, 20,000 x 4): the `uk_1900_1970` spec with the yearly model
 swapped in, target sizes growing by 10% of the founders' size per generation (realized within 0.3% of them), and full

@@ -461,9 +461,14 @@ def _scale_pairs(Zf, BZm, qf, qm, a, b):
 
 
 @njit(cache=True)
-def _reproduce(e_pair, e_year, pf, pm, pstart, birth, phi, nu, fa, amin, fd, fn, gap, n_ind,
+def _reproduce(e_pair, e_year, pf, pm, pstart, birth, phi, nu, fa, amin, fd, fn, fs, n_ind,
                seed, collect=True):
     """Reproduction over the pair-years (sorted by year), eq:birth-prob.
+
+    ``fs`` is the factor by whole calendar years ``tau`` since the mother's last birth
+    (``fs[tau]``, the last entry continuing; ``tau = 1`` is the calendar year right after it); a
+    mother without an earlier birth has factor one. A factor of zero skips the pair-year (the
+    hard minimum spacing), exactly as a gap test would.
 
     Returns the pair and year of each birth (first ``nb`` entries), ``nb``, and the sum of the
     yearly birth probabilities along the drawn path (an unbiased estimate of the expected number
@@ -480,21 +485,24 @@ def _reproduce(e_pair, e_year, pf, pm, pstart, birth, phi, nu, fa, amin, fd, fn,
     out_y = np.empty(E if collect else 0, np.int64)
     nb = 0
     expected = 0.0
-    La, Ld, Ln = fa.shape[0], fd.shape[0], fn.shape[0]
+    La, Ld, Ln, Ls = fa.shape[0], fd.shape[0], fn.shape[0], fs.shape[0]
     for e in range(E):
         p = e_pair[e]
         y = e_year[e]
         f = pf[p]
         m = pm[p]
         u = np.random.random()
-        if y - last[f] <= gap:
-            continue
+        s = 1.0
+        if last[f] > -(1 << 39):
+            s = fs[min(y - last[f], Ls - 1)]
+            if s <= 0.0:
+                continue
         ai = y - birth[f] - amin
         if ai < 0 or ai >= La:
             continue
         di = min(y - pstart[p], Ld - 1)
         ni = min(kids[f] + kids[m] - pk[p], Ln - 1)
-        b = nu * phi[f] * phi[m] * fa[ai] * fd[di] * fn[ni]
+        b = nu * phi[f] * phi[m] * fa[ai] * fd[di] * fn[ni] * s
         if b > 1.0:
             b = 1.0
         expected += b

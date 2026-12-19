@@ -20,14 +20,14 @@ def run():
 
 
 def test_apply_lever_set_and_shift(run):
-    base = {"fecundity_sd": 0.5, "propensity_first.peak": 0.5, "birth_gap": 1}
+    base = {"fecundity_sd": 0.5, "propensity_first.peak": 0.5, "fertility_year_after_birth": 0.0}
     changes = {5: {"propensity_first.peak": 0.2}, 6: {"propensity_first.peak": 0.7}}
-    out = run.apply_lever(base, changes, {"set": {"birth_gap": 2},
+    out = run.apply_lever(base, changes, {"set": {"fertility_year_after_birth": 0.5},
                                           "shift": {"fecundity_sd": math.log(2.0),
                                                     "propensity_first.peak": -1.0}},
                           {4: 1.0, 5: 0.5})
     # set at both generations; shift weighted; the way's per-generation value is the start
-    assert out[4]["birth_gap"] == 2 and out[5]["birth_gap"] == 2
+    assert out[4]["fertility_year_after_birth"] == 0.5 and out[5]["fertility_year_after_birth"] == 0.5
     assert out[4]["fecundity_sd"] == pytest.approx(1.0)
     assert out[5]["fecundity_sd"] == pytest.approx(0.5 * math.sqrt(2.0))
     lg = lambda p: math.log(p / (1 - p))  # noqa: E731

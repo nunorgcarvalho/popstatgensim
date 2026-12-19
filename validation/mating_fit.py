@@ -41,6 +41,7 @@ os.environ.setdefault("OPENBLAS_CORETYPE", "Haswell")
 
 import argparse      # noqa: E402
 import json          # noqa: E402
+import math          # noqa: E402
 import time          # noqa: E402
 
 import numpy as np   # noqa: E402
@@ -253,7 +254,9 @@ SPACING_STATS = [
 #: Fixed numbers of the default parametrization also probed by ``spacing`` (step, transform).
 SPACING_FIXED = {"fertility_by_age.midpoint": (1.0, "identity"), "fertility_by_age.scale": (0.1, "log"),
                  "fertility_by_pair_age.scale": (0.2, "log"), "fertility_by_parity.decay": (0.1, "logit"),
-                 "birth_gap": (1.0, "identity")}
+                 "fertility_year_after_birth": (0.5, "identity"), "fertility_decay_after_birth": (0.1, "identity")}
+#: Bounds of the spacing inputs probed above (a one-sided step stays inside them).
+SPACING_BOUNDS = {"fertility_year_after_birth": (0.0, 1.0), "fertility_decay_after_birth": (0.0, math.inf)}
 
 
 def _spacing_task(args):
@@ -289,10 +292,9 @@ def spacing(a):
     for name, (inp, h) in probes.items():
         v0 = base.get(name, MF.Parametrization.default().get(name))
         for sign in (-1, 1):
-            if name == "birth_gap":
-                v = max(0, int(v0) + sign)
-            else:
-                v = inp.value(inp.x(v0) + sign * h)
+            v = inp.value(inp.x(v0) + sign * h)
+            if name in SPACING_BOUNDS:
+                v = min(max(v, SPACING_BOUNDS[name][0]), SPACING_BOUNDS[name][1])
             for s in a.final_seeds:
                 jobs.append(({**base, name: v}, S, T, s))
                 keys.append((name, sign, s))
@@ -336,10 +338,11 @@ def spacing(a):
 def smoke(a):
     """A UK-profile population with the default model, a size table and a cohort target."""
     P = MF.Parametrization.default()
-    S = MF.PopulationSetup(n=a.n, generations=a.generations, profile="uk_1900_1970",
+    # versions pinned to the registry defaults when this smoke check was written (2026-12-15)
+    S = MF.PopulationSetup(n=a.n, generations=a.generations, profile="uk_1900_1970@5",
                            target_sizes={str(g): int(a.n * (1 + 0.1 * g)) for g in range(1, a.generations + 1)},
                            spec_changes={"birth_years": None},
-                           cohorts={"biobank": {"ascertainment": "ukb_like", "seed_offset": 1}})
+                           cohorts={"biobank": {"ascertainment": "ukb_like@5", "seed_offset": 1}})
     # founders born so that the next-to-last generation is centered in the biobank's birth window
     # (1937-1970), with a spread wide enough to cover it
     model = P.build({"founder_birth_year.mean": 1953.0 - 29.0 * (a.generations - 1),

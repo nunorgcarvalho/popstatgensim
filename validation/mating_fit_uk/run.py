@@ -152,9 +152,17 @@ def stage_baseline(C, a):
 
 
 def baseline_values(C) -> dict:
-    """Fitted baseline inputs (natural units)."""
+    """Fitted baseline inputs (natural units). A record written before the birth-spacing input
+    (2026-12-18) carries the former integer ``birth_gap``; it is read as the equivalent spacing
+    inputs (1: ``fertility_year_after_birth`` 0, 0: 1; ``fertility_decay_after_birth`` 0)."""
     rec = MF.MatingFitRecord.read(src_path(C, "baseline.json"))
-    return dict(rec.fitted(0))
+    v = dict(rec.fitted(0))
+    if "birth_gap" in v:
+        gap = int(v.pop("birth_gap"))
+        if gap not in (0, 1):
+            raise ValueError(f"baseline.json: birth_gap {gap} has no equivalent spacing inputs")
+        v.update(fertility_year_after_birth=1.0 if gap == 0 else 0.0, fertility_decay_after_birth=0.0)
+    return v
 
 
 # -- the UK population ---------------------------------------------------------------------------
@@ -171,11 +179,16 @@ def uk_sizes(C, scale: float) -> tuple[int, dict[str, int], dict]:
                          handoff_ratio=float(U["ne_over_n"]), tail=int(U["tail"]),
                          tail_shape=U["tail_shape"])
     R, G = int(U["runin"]), int(U["generations"])
+    if U.get("last_step") is not None:
+        # the tail's last step set directly (D-0230, D-0231: N_last / N_previous = k_ONS / 2, the
+        # 1955 generation's completed family size over 2); every earlier size as before
+        tab = dict(tab)
+        tab[R] = max(1, int(round(tab[R - 1] * float(U["last_step"]))))
     gens = list(range(R - G, R + 1))
     sizes = {str(g - gens[0]): max(2, int(round(tab[g] * scale))) for g in gens if g > R - G}
     n0 = max(2, int(round(tab[R - G] * scale)))
     info = {"reference_n_per_generation": ny, "runin_generations": gens,
-            "first_tail_generation": G - int(U["tail"]) + 1}
+            "first_tail_generation": G - int(U["tail"]) + 1, "last_step": U.get("last_step")}
     return n0, sizes, info
 
 
@@ -352,6 +365,28 @@ ONS_CHILDLESS = dict(zip(range(1920, 1974), (np.array([
     21, 18, 18, 16, 17, 17, 16, 16, 15, 15, 13, 14, 14, 13, 11, 12, 12, 12, 11, 12, 11, 11, 11, 12,
     11, 10, 9, 12, 11, 13, 14, 14, 14, 15, 16, 16, 17, 17, 18, 19, 19, 20, 20, 20, 20, 20, 20, 19,
     18, 18, 17, 18, 18, 19]) / 100).tolist()))
+#: Completed family size (average live-born children per woman, births after the 45th birthday up
+#: to 2018 included) by year of birth, England and Wales, 1920-1973: ONS, "Childbearing for women
+#: born in different years, England and Wales: 2018" (published 4 December 2019; the release of
+#: ONS_CHILDLESS, whose values are one minus its Table 2 at age 45), reference tables
+#: cohortfertility2018final.xlsx, Table 1, column "Final" (copy in /n/groups/price/nuno/mating_sources/
+#: ons_childbearing_cohortfertility2018final.xlsx). Sets the UK size tail's last step (D-0230, D-0231).
+ONS_COMPLETED_FAMILY_SIZE = dict(zip(range(1920, 1974), [
+    2.00, 2.05, 2.05, 2.10, 2.11, 2.12, 2.18, 2.20, 2.24, 2.26, 2.35, 2.34,
+    2.34, 2.39, 2.42, 2.42, 2.40, 2.39, 2.39, 2.36, 2.36, 2.34, 2.29, 2.24,
+    2.21, 2.19, 2.19, 2.08, 2.11, 2.08, 2.07, 2.04, 2.05, 2.05, 2.02, 2.02,
+    2.02, 2.01, 1.99, 1.98, 1.98, 1.96, 1.94, 1.93, 1.92, 1.91, 1.91, 1.91,
+    1.92, 1.91, 1.91, 1.90, 1.89, 1.89,
+]))
+#: The completed distribution, percent of women with 0 / 1 / 2 / 3 / 4+ live-born children: the
+#: same workbook, Table 3, block "45" (completion of childbearing), printed every fifth year of birth
+#: and for 1973 (rows may not add to 100: rounding).
+ONS_COMPLETED_DISTRIBUTION = {
+    1920: (21, 21, 27, 16, 15), 1925: (17, 22, 28, 17, 16), 1930: (13, 18, 30, 19, 20),
+    1935: (12, 15, 32, 21, 20), 1940: (11, 13, 36, 22, 18), 1945: (10, 14, 43, 21, 12),
+    1950: (14, 13, 44, 20, 10), 1955: (16, 13, 41, 19, 11), 1960: (19, 12, 38, 20, 11),
+    1965: (20, 13, 38, 19, 10), 1970: (17, 18, 37, 17, 10), 1973: (19, 18, 37, 16, 10),
+}
 #: Published birth intervals: Ni Bhrolchain (1987), Population Studies 41(1):103-125, Tables 3-5
 #: (ever-married women, England and Wales, period life tables from the 1971 Census maternity
 #: histories; intervals among women with the next birth within 10 years).
@@ -501,7 +536,7 @@ def family_reading(pop) -> dict:
                                 "ons_coverage": cov})
         out[str(g)]["birth_year_sd"] = float(by[w].std())
     # birth intervals of each generation's mothers by order (uncapped mean; capped median)
-    from popstatgensim.population.outcomes import interval_quantile
+    from popstatgensim.population.outcomes import interval_quantile, interval_share_below
     mo_, _, ym_, _ = ordered_births(pop)
     if mo_.size:
         st_ = np.r_[0, np.flatnonzero(mo_[1:] != mo_[:-1]) + 1]
@@ -518,6 +553,14 @@ def family_reading(pop) -> dict:
                 out[str(int(g))][f"{name}_mean"] = float(v.mean())
                 out[str(int(g))][f"{name}_median_cap10"] = (interval_quantile(vc, 0.5, whole_years=True)[0]
                                                            if vc.size else None)
+                # quartiles and shares under 1, 2 and 5 years (12, 24, 60 months) of the same
+                # capped, whole-year-smoothed intervals (Ni Bhrolchain 1987 Tables 4 and 5)
+                if vc.size:
+                    for q_, lab in ((0.25, "q25"), (0.75, "q75")):
+                        out[str(int(g))][f"{name}_{lab}_cap10"] = interval_quantile(vc, q_, whole_years=True)[0]
+                    for t_ in (1, 2, 5):
+                        out[str(int(g))][f"{name}_under{t_}_cap10"] = interval_share_below(vc, t_, whole_years=True)
+                    out[str(int(g))][f"{name}_n_cap10"] = int(vc.size)
     return out
 
 
@@ -2401,7 +2444,7 @@ def stage_spacing_baseline(C, a):
     """Population level (no cohort draw): the baseline's two spacing inputs
     (``spacing_baseline.parameters``: shifts of the parity factors and of the pair-duration
     boost) fitted at constant size to the published median birth intervals (Ni Bhrolchain 1987,
-    capped at 10 years), for each ``spacing_baseline.base_points`` (birth_gap 0 and 1): central
+    capped at 10 years), for each ``spacing_baseline.base_points`` (the former birth_gap 0 and 1): central
     composite design at ``seeds``, quadratic surface, minimum, verified at ``verify_seeds`` with
     the unchanged baseline at the same seeds as the reference."""
     from scipy.optimize import minimize
@@ -3098,6 +3141,40 @@ def main():
     else:
         STAGES[a.stage](C, a)
     say(f"{a.stage} done in {time.time() - t0:.0f} s, peak {peak_gb():.2f} GB")
+
+
+def _spacing_factor_stage(name):
+    def run(C, a):
+        import spacing_factor as SF
+
+        return getattr(SF, f"stage_{name}")(sys.modules[__name__], C, a)
+    return run
+
+
+STAGES.update({n: _spacing_factor_stage(n) for n in ("spacing_factor", "spacing_factor_export",
+                                                      "spacing_factor_report")})
+
+
+def _last_step_stage(name):
+    def run(C, a):
+        import last_step as LS
+
+        return getattr(LS, f"stage_{name}")(sys.modules[__name__], C, a)
+    return run
+
+
+STAGES.update({n: _last_step_stage(n) for n in ("last_step", "last_step_report")})
+
+
+def _curve_1955_stage(name):
+    def run(C, a):
+        import curve_1955 as CV
+
+        return getattr(CV, f"stage_{name}")(sys.modules[__name__], C, a)
+    return run
+
+
+STAGES.update({n: _curve_1955_stage(n) for n in ("curve_1955", "curve_1955_report")})
 
 
 def stage_capped(C, a):

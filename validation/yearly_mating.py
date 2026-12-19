@@ -124,7 +124,7 @@ def check_baseline(rng, cand, N=8000):
     delta, m, nu = 0.03, 0.2, 0.25
     model = YearlyMating(age_window=(18, 45), propensity_first=(eta_from_rate(m),),
                          propensity_again=(eta_from_rate(m),), separation=(delta,),
-                         fertility_level=nu, birth_gap=0, size="free", candidates=cand)
+                         fertility_level=nu, fertility_year_after_birth=1.0, size="free", candidates=cand)
     sex = (np.arange(N) % 2).astype(np.int8)
     out = model.simulate(sex, np.zeros(N), rng)
     chi_sim = out.year_stats[:, 2] / (N / 2)
@@ -188,7 +188,7 @@ def psgs_demog_model(birth, sex, t=DEFAULT, cand=None, **kw):
                         propensity_sd=t["eta_sd"], male_age_shift=t["male_shift"],
                         separation=tuple(tb["sep"]), fertility_level=t["nu"],
                         fertility_by_age=tuple(tb["fa"]), fertility_by_pair_age=tuple(tb["fd"]),
-                        fertility_by_parity=tuple(tb["fn"]), birth_gap=1, fecundity_sd=t["phi_sd"],
+                        fertility_by_parity=tuple(tb["fn"]), fecundity_sd=t["phi_sd"],
                         affinity=aff, size="free", scale="year",
                         candidates=cand if cand is not None else Candidates(), **kw)
 
