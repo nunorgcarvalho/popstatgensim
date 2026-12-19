@@ -14,9 +14,13 @@ excess (left out of round 0) has no mates and does not enter later rounds. Round
 ``q[k] * min(n_females, n_males)`` in expectation in every deme, however small; a union rejected
 by the constraints ends its people's sequence of mates. The round's males are drawn among those
 who are not yet a mate of any of its females (`_males_avoiding_mates`), since the pool holds
-every female's previous mate. In a deme where a round has a single union left, the next round
-can only re-propose that couple, so a small deme realizes fewer people with many mates than
-``q`` (nobody else there has had as many). Revision 1 (``nested=False``; the released ``uk_1900_1970`` versions) drew every round's
+every female's previous mate.
+
+A round-``k`` union joins two people who are both at their ``(k + 1)``-th mate. So where a deme
+has a single union left after round ``k - 1``, round ``k`` can only re-propose that couple, and a
+small deme with rare multi-partnering realizes fewer people with three or more mates than ``q``.
+
+Revision 1 (``nested=False``; the released ``uk_1900_1970`` versions) drew every round's
 participants from all of the group's adults, so ``P(K >= 2)`` came out above ``q[1]`` and
 ``P(K >= 3)`` far below ``q[2]`` (audit batch 5 #4); it is kept only to reproduce them.
 
