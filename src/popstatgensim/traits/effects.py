@@ -100,8 +100,9 @@ def standardized_draws(rng: np.random.Generator, m: int, dist, corr: np.ndarray)
         w = rng.exponential(1.0, m)                   # Laplace = N(0, 1) scaled by sqrt(Exp(1))
     else:                                             # ("mixture", weights, variances)
         weights, variances = np.asarray(dist[1]), np.asarray(dist[2])
-        cls = rng.choice(weights.size, size=m, p=weights / weights.sum())
-        w = variances[cls] / float(weights @ variances)
+        p = weights / weights.sum()
+        cls = rng.choice(weights.size, size=m, p=p)
+        w = variances[cls] / float(p @ variances)    # unit variance for any weights (#31)
     lam, vec = np.linalg.eigh(corr)
     root = vec * np.sqrt(np.clip(lam, 0.0, None))     # corr = root @ root.T
     z = rng.standard_normal((m, k)) @ root.T
