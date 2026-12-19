@@ -2,7 +2,7 @@ profile:
   kind: simulation
   name: ukb_like
   version: 7
-  status: draft
+  status: released
   description: "A UK Biobank-like cohort, version 7: population:uk_1900_1970@7 (version 6 with the refitted dispersal history) recruited by ascertainment:ukb_like@5"
 population: population:uk_1900_1970@7
 ascertainment: ascertainment:ukb_like@5
@@ -30,3 +30,4 @@ targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
 provenance:
   doc: "validation/deep_time/dispersal/ (results/f4c_R30.json)"
   from: "simulation:ukb_like@6 on population:uk_1900_1970@7 (D-0176, D-0178); version 6's per-generation yields; no fit record yet"
+digest: 55d9ed09fd6625b0e3be66498a0d76b327e66361087b2cf6039511ce640b6fdf

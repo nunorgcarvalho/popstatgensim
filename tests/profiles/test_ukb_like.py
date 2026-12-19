@@ -36,7 +36,7 @@ def test_versions_are_released_with_their_parts():
         assert sim.check().ok
     assert [profiles.simulation(f"ukb_like@{v}").cohort_yield for v in (1, 2, 3, 4, 5)] == \
         [0.040, 0.0365, 0.0272, 0.0272, 0.0272]
-    assert profiles.simulation("ukb_like").ref.version == 5
+    assert profiles.simulation("ukb_like").ref.version == 7
     # a released version is frozen: an override makes a modified profile, recorded as such
     mod = profiles.population("uk_1900_1970@3", mpf_scale=0.25)
     assert mod.label.endswith("+mods") and mod.overrides == {"mpf_scale": 0.25}
@@ -234,7 +234,7 @@ def test_version_5_is_version_4_with_crossover_interference():
     """D-0145: gamma-model crossover interference (nu = 4); the genealogy, recruitment and fit
     are version 4's."""
     sim5, sim4 = profiles.simulation("ukb_like@5"), profiles.simulation("ukb_like@4")
-    assert sim5.status == "released" and profiles.simulation("ukb_like").ref.version == 5
+    assert sim5.status == "released" and profiles.simulation("ukb_like").ref.version == 7
     P5, P4 = sim5.population_profile, sim4.population_profile
     assert P5.family.interference_nu == 4.0 and P4.family.interference_nu is None
     assert P5.family.replace(interference_nu=None) == P4.family

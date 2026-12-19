@@ -113,11 +113,14 @@ def test_the_simulation_key_writes_the_population_and_the_cohort():
     c = complete({"simulation": {"ref": "ukb_like", "n_cohort": 2000},
                   "population": {"seed": 3}})
     sim = c["simulation"]
-    assert sim["ref"] == "simulation:ukb_like@5" and sim["cohort"] == "ukb_like"
+    assert sim["ref"] == "simulation:ukb_like@7" and sim["cohort"] == "ukb_like"
     assert sim["provenance"]["n_per_generation"] == c["population"]["profile"]["n_per_generation"]
-    assert c["population"]["profile"]["ref"] == "population:uk_1900_1970@5"
+    assert c["population"]["profile"]["ref"] == "population:uk_1900_1970@7"
     a = c["cohorts"]["ukb_like"]["ascertain"]
-    assert a["profile"] == "ascertainment:ukb_like@5" and a["provenance"]["mode"] == "fitted"
+    # the ascertainment fit is version 5's: on the default's population (@7) it is transported
+    assert a["profile"] == "ascertainment:ukb_like@5" and a["provenance"]["mode"] == "transport"
+    f5 = complete({"simulation": {"ref": "ukb_like@5", "n_cohort": 2000}, "population": {"seed": 3}})
+    assert f5["cohorts"]["ukb_like"]["ascertain"]["provenance"]["mode"] == "fitted"
     assert c["population"]["seed"]["value"] == 3
     assert complete(c) == c
     m = complete({"simulation": {"ref": "ukb_like@3", "n_cohort": 2000,

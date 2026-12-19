@@ -2,7 +2,7 @@ profile:
   kind: population
   name: uk_1900_1970
   version: 7
-  status: draft
+  status: released
   description: "Britain-like families as version 6, with a dispersal history (D-0176, D-0178): before the last 3 generations, long moves are rarer (adults 1.87% per generation against 8% today), fitted to the real within-place excess of 6-10 cM hap-IBD by assessment center and birth square"
 family: uk_1900_1970
 behavior: 1
@@ -49,3 +49,4 @@ targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
 provenance:
   doc: "validation/deep_time/dispersal/ (the dispersal refit, fit_f4.py and results/f4c_R30.json; D-0176, D-0178)"
   from: "population:uk_1900_1970@6 with dispersal_history (task-20261216-060000); everything else unchanged"
+digest: 48726718e4827d25e5bb2689d948612f2a78ab58af15e867689985d45add35d1

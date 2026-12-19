@@ -375,8 +375,9 @@ the mode used. Where every genome is needed as it is made (traits evaluated each
 which can feed back into mating) the keyed records are drawn in full, with a `KeyedFullDraw`
 warning, and nothing is saved over stream.
 
-Versions 1 to 5 are released; the registry's defaults are version 5 (since 2026-12-11; version 4
-before). **Version 5** (`population:uk_1900_1970@5`, `ascertainment:ukb_like@5`,
+Versions 1 to 7 are released; the registry's defaults are version 7 (since 2026-12-18, D-0214; version 5 from 2026-12-11, version 4
+before). Versions 6 and 7 were released unchanged (digests as drafted); 6 adds the fitted size
+curve, 7 the dispersal history. **Version 5** (`population:uk_1900_1970@5`, `ascertainment:ukb_like@5`,
 `simulation:ukb_like@5`) is version 4 with crossover interference in meiosis (D-0145): the
 population family's field `interference_nu` (default None, Haldane's meiosis) is 4, and the
 family sets it on the genome slot's map (`GenomeMap.with_interference`; a genome slot that sets

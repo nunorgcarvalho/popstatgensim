@@ -2,7 +2,7 @@ profile:
   kind: simulation
   name: ukb_like
   version: 6
-  status: draft
+  status: released
   description: "A UK Biobank-like cohort, version 6: population:uk_1900_1970@6 (the fitted population-size curve uk_fitted@2, run-in 30 generations, England and Wales births tail) recruited by ascertainment:ukb_like@5"
 population: population:uk_1900_1970@6
 ascertainment: ascertainment:ukb_like@5
@@ -29,3 +29,4 @@ targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
 provenance:
   doc: validation/deep_time/stage2.md
   from: "simulation:ukb_like@5 on population:uk_1900_1970@6 (D-0175); no fit record yet (the family counts under the curve's tail are task 032502's)"
+digest: 401346e7d8545563456e15ae35fca57a212a784bc25e02ee3d941744734d3989

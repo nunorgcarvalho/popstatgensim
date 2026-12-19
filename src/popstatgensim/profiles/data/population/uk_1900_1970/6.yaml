@@ -2,7 +2,7 @@ profile:
   kind: population
   name: uk_1900_1970
   version: 6
-  status: draft
+  status: released
   description: "Britain-like families as version 5, on the fitted population-size curve: coalescent founders from uk_fitted@2 at the hand-off 30 generations before today, the run-in's sizes from the same curve, the last 6 generations shaped by England and Wales births (D-0169, D-0174, D-0175)"
 family: uk_1900_1970
 behavior: 1
@@ -41,3 +41,4 @@ targets: [targets:ukb_family_counts@1, targets:ukb_geo@1, targets:ukb_facts@1]
 provenance:
   doc: validation/deep_time/stage2.md (stage 2 of the deep-time design; uk_fitted@2)
   from: "population:uk_1900_1970@5 with the size curve, 30 generations and coalescent founders; mating, geography and ages unchanged and not refit (stage 2's stage D: close-relative counts under the curve's tail; refit is task 032502's)"
+digest: e4239c9702752dabe454ab23ea9bd80b40e7cafa5c754f3ac61d3c2bf2f2472a
