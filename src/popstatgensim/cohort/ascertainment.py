@@ -1646,7 +1646,12 @@ class _StageEval:
             self._rake(q)
             self.beta = None
         else:
-            log.warning("stage %r: match terms did not converge in 200 raking steps", st.name)
+            gap = self._match_gap(q)
+            if gap > 1e-3:
+                raise ValueError(f"stage {st.name!r}: match terms did not converge in 200 raking "
+                                 f"steps (a bin's share is {gap:.3g} off its target)")
+            log.warning("stage %r: match terms did not converge in 200 raking steps (largest "
+                        "share gap %.3g)", st.name, gap)
         uniform = not st.terms and not st.shared and (st.base is None or st.base.table is None)
         return p, (None if uniform else w)
 
@@ -1781,8 +1786,39 @@ class _StageEval:
                 return False
         return True
 
-    def _rake(self, p) -> None:
+    def _match_gap(self, p) -> float:
+        """Largest absolute gap between a bin's share of ``p`` and its target."""
         tot = p.sum()
+        gap = 0.0
+        if tot <= 0:
+            return gap
+        for k, target, ok, _ in self.bins:
+            t = np.where(ok, target, 0.0)
+            t = t / t.sum()
+            s = np.bincount(k[k >= 0], weights=p[k >= 0], minlength=t.size)[:t.size] / tot
+            gap = max(gap, float(np.max(np.abs(s - t))))
+        return gap
+
+    def _gain(self, p):
+        """Per person ``d p / d log F`` (F a match factor) where it can exceed ``p`` (probit), else
+        None: the raking step of a bin is damped by its mean gain over ``p``
+        (`_rake`). Under log and logit links the gain is at most ``p``, so the step is the plain
+        ratio."""
+        link = self.stage.link
+        if link == "probit":
+            lin = np.asarray(self.lin, dtype=np.float64)
+            with np.errstate(invalid="ignore", over="ignore"):
+                g = np.exp(-0.5 * lin * lin) / np.sqrt(2.0 * np.pi)
+            return np.nan_to_num(g, nan=0.0)
+        return None
+
+    def _rake(self, p) -> None:
+        """One raking step: each bin's factor times ``(t / s)^(1 / max(1, gain))``, with ``gain``
+        the bin's ``sum(d p / d log F) / sum(p)``. Under the probit link the plain ratio
+        (``gain`` taken as 1) diverges at rates below about 6% (the inverse Mills ratio exceeds
+        2); the damping keeps every step a Newton step at most (audit batch 5, #1)."""
+        tot = p.sum()
+        gain = self._gain(p)
         for b in self.bins:
             k, target, ok, dens = b
             t = np.where(ok, target, 0.0)
@@ -1790,7 +1826,16 @@ class _StageEval:
             s = np.bincount(k[k >= 0], weights=p[k >= 0], minlength=t.size)[:t.size] / tot
             adj = np.ones_like(dens)
             pos = s > 0
-            adj[pos] = t[pos] / s[pos]
+            if gain is None:
+                adj[pos] = t[pos] / s[pos]
+            else:
+                mass = np.bincount(k[k >= 0], weights=p[k >= 0], minlength=t.size)[:t.size]
+                dg = np.bincount(k[k >= 0], weights=gain[k >= 0], minlength=t.size)[:t.size]
+                damp = np.ones_like(mass)
+                ok_m = pos & (mass > 0)
+                damp[ok_m] = np.maximum(1.0, dg[ok_m] / mass[ok_m])
+                with np.errstate(divide="ignore"):
+                    adj[pos] = np.exp(np.log(t[pos] / s[pos]) / damp[pos])
             b[3] = dens * adj
 
 
