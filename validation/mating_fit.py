@@ -338,10 +338,11 @@ def spacing(a):
 def smoke(a):
     """A UK-profile population with the default model, a size table and a cohort target."""
     P = MF.Parametrization.default()
-    S = MF.PopulationSetup(n=a.n, generations=a.generations, profile="uk_1900_1970",
+    # versions pinned to the registry defaults when this smoke check was written (2026-12-15)
+    S = MF.PopulationSetup(n=a.n, generations=a.generations, profile="uk_1900_1970@5",
                            target_sizes={str(g): int(a.n * (1 + 0.1 * g)) for g in range(1, a.generations + 1)},
                            spec_changes={"birth_years": None},
-                           cohorts={"biobank": {"ascertainment": "ukb_like", "seed_offset": 1}})
+                           cohorts={"biobank": {"ascertainment": "ukb_like@5", "seed_offset": 1}})
     # founders born so that the next-to-last generation is centered in the biobank's birth window
     # (1937-1970), with a spread wide enough to cover it
     model = P.build({"founder_birth_year.mean": 1953.0 - 29.0 * (a.generations - 1),

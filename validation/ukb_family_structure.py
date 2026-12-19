@@ -1,7 +1,7 @@
 """Simulate UK Biobank-like cohorts and tabulate their family structure beside UK Biobank's.
 
 Each replicate draws a cohort from ``simulation:ukb_like@<version>`` (`popstatgensim.profiles`;
-default the registry's default version, 3; one seed per replicate gives the population and
+default version 3, pinned: the version this docstring and its stored results name; one seed per replicate gives the population and
 sampling seeds), with the geography statistics of `calibration.geography_stats` against
 ``targets:ukb_geo@1`` for version 3, and tabulates it with
 `cohort.family_structure.family_structure` (KING classes from exact IBD). The table gives UK
@@ -69,8 +69,9 @@ def main():
     ap.add_argument("--seed", type=int, default=1, help="seed of the first replicate")
     ap.add_argument("--sites", type=int, default=2000, help="sites on the human-like map")
     ap.add_argument("--no-distant", action="store_true", help="skip the closest-relative check")
-    ap.add_argument("--version", type=int, default=None,
-                    help="version of simulation:ukb_like (default: the registry's default)")
+    ap.add_argument("--version", type=int, default=3,
+                    help="version of simulation:ukb_like (default 3, pinned: a bare name now resolves to "
+                         "the registry's default, which moves)")
     ap.add_argument("--out", default="validation_out")
     a = ap.parse_args()
 
@@ -81,7 +82,7 @@ def main():
     from popstatgensim.cohort.family_structure import (UKB_FAMILY_COUNTS, compare_table,
                                                        family_structure)
 
-    sim = profiles.simulation("ukb_like" if a.version is None else f"ukb_like@{a.version}")
+    sim = profiles.simulation(f"ukb_like@{a.version}")
     a.version = sim.ref.version
     FACTS = target_values("targets:ukb_facts@1")
     GEO = target_values("targets:ukb_geo@1")
