@@ -444,6 +444,8 @@ def stage_spacing_factor_report(R, C, a):
          f"baseline's other inputs; fit seeds {F['seeds']}, readings at seeds {F['verify_seeds']}.", "",
          "## Fits", ""]
     for fit in F["fits"]:
+        if not os.path.exists(R.out_path(C, f"spacing_factor_{fit['name']}.json")):
+            continue
         rec = MF.MatingFitRecord.read(R.out_path(C, f"spacing_factor_{fit['name']}.json"))
         doc = rec.to_dict()
         L.append(f"### {fit['name']} (fixed: {fit.get('fixed') or '-'}; status {rec.status}; cost "

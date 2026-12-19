@@ -484,3 +484,45 @@ corrects the mean but not childlessness: it stays 0.05 above ONS even with the o
 recalibrated (offset $-0.92$ to $+0.24$), and the two-child share stays far below ONS. The ONS
 column for the spacing fits differs because their generation 7 is born about 5 years earlier
 (anchor, above).
+
+## Spacing refit with the interquartile ranges and the mothers' age schedule (2026-12-18, PROVISIONAL)
+
+The user's decision after the first spacing fit: keep both $a$ and $b$, and add the B12 and B23
+interquartile ranges (Ni Bhrolchain 1987 Table 4, mean of the rows 1951-1966: 25.8 and 35.2
+months; `birth_interval(iqr=true)`) as fit targets. The mothers' age schedule (the midpoint and
+scale of fertility's decline with age, `fertility_by_age.midpoint` and `.scale`) is refitted
+alongside so that the mother's age at a birth returns to its targets (27.75 / 5.25). Fit `age` of
+`spacing_factor` (config `spacing_factor.fits`): $a$, $b$, $h_1$-$h_3$, midpoint and scale; 13
+targets (the five family-size shares, the two age moments, the medians, interquartile ranges and
+shares under 24 months). Two more fits drop one interval pair each (`age_no_u24`, `age_no_iqr`)
+to show any trade-off between them. Fits run in parallel with `--set 'spacing_factor.only=[...]'`;
+`--set spacing_factor.skip_fits=true` then reads them, takes the local Jacobian at each fit of
+`analyze` and the $(a, b)$ surface around the first. Output in
+`/n/scratch/users/n/nur479/mating_fit_uk/v5_spacing_age/`; the report is
+`spacing_factor_report.md` here, the fit records and local analyses are in `records/`.
+
+| | $a$ | $b$ | $h_1$ / $h_2$ / $h_3$ | midpoint / scale (years) | cost |
+|---|---|---|---|---|---|
+| first fit (`main`) | 0.234 | 0.100 | 0.919 / 0.424 / 0.341 | 35.8 / 2.5 (held) | 2.17 (9 targets) |
+| `age` | 0.233 (SE 0.094) | 0.140 (SE 0.032) | 1.126 / 0.494 / 0.375 | 39.4 / 1.92 | 2.71 (13 targets) |
+
+Every fitted target of `age` is within its tolerance out of seed: mother's age 27.63 / 5.29,
+medians 28.7 / 35.5 months (published 30.2 / 33.6), interquartile ranges 25.9 / 35.0 (25.8 /
+35.2), shares under 24 months 0.362 / 0.271 (0.331 / 0.291), family-size shares within 0.01.
+With the interquartile ranges, $a$ and $b$ separate: their correlation is $+0.06$ (it was
+$-0.90$ with the medians and shares alone), and the profiled surface has a single valley floor
+near $(0.2, 0.15)$; $a = 0$ costs at least 9.0 there. Seed spread of the fit (linearized):
+0.011 for $a$, 0.001 for $b$. One unit of the log young-pair boost moves $a$ by $-0.034$ and
+$b$ by $-0.025$.
+
+No trade-off between the interquartile ranges and the shares under 24 months: without the shares
+as targets they stay where they were (0.364 / 0.267); without the interquartile ranges those get
+worse (28.7 / 38.0 months) and the shares do not improve (0.372 / 0.271). What remains is between
+the two birth orders: B12 has slightly too many short intervals and B23 slightly too few, since one
+spacing factor serves both and only the parity factors separate them. The shares under 12 months
+(0.094 / 0.079, published 0.032 / 0.034) are unreliable under the whole-year reading, which puts
+half of every one-calendar-year interval under 12 months.
+
+Side effects against the baseline ($a = b = 0$): full-sibling gap mean 6.55 to 5.78 years,
+aunt/uncle gap SD 9.5 to 8.9, mother's age at first birth 24.4 to 25.1 and at last birth 31.0 to
+30.3, births at 35+ 0.118 to 0.125, family-size variance 2.26 to 2.39.
