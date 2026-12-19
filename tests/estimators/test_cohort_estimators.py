@@ -130,3 +130,22 @@ def test_pedigree_depth_bounds_the_ancestry_traced():
     assert r.diagnostics["pedigree_depth"] == 2 and "pedigree_depth" not in he(c, "y").diagnostics
     with pytest.raises(TypeError, match="depth"):
         he(c.phenotype("y"), c.grm(), depth=2)
+
+
+def test_rdr_truth_leaves_out_parental_terms_reached_through_causal():
+    """Audit batch 5, #28: a trait whose parental effects come in through a Causal component
+    (another trait's ParentalGenetic) has no p and op truth (it reported 0 for both)."""
+    from popstatgensim.estimators._cohort import cohort_truth
+
+    arch = psg.Architecture()
+    arch.trait("u", psg.Additive(var=0.3, n_causal=50), psg.ParentalGenetic(var=0.3, n_causal=50),
+               psg.Noise(var=0.4))
+    arch.trait("z", psg.Additive(var=0.3, n_causal=50), psg.Causal(source="u", coef=1.0),
+               psg.Noise(var=0.4))
+    pop = psg.Population(genome=psg.GenomeMap.uniform(300), founders=psg.founders.Independent(n=200),
+                         traits=arch, seed=3).run(2)
+    c = pop.cohort(generations=[-1])
+    t = cohort_truth(c, "z", ("rdr",), ["o", "p", "op"])
+    assert "var[o]" in t and "var[p]" not in t and "var[op]" not in t
+    u = cohort_truth(c, "u", ("rdr",), ["o", "p", "op"])
+    assert u["var[p]"] > 0

@@ -545,7 +545,7 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     ``freq`` (``"current"`` or ``"reference"``) is the allele frequency of the partition truth."""
     from ..traits.components.environmental import Noise
     from ..traits.components.genetic import Additive, ParentalGenetic
-    from ..traits.components.relational import Transmission
+    from ..traits.components.relational import Causal, Transmission
 
     t, c = _split(trait)
     if c is not None:
@@ -572,7 +572,10 @@ def cohort_truth(cohort, trait: str, comps: Sequence[str], labels: Sequence[str]
     out[estimate_name("var", "o")], out[estimate_name("h2", "o")] = var_A, var_A / var_y
     out["v_direct"], out["h2_direct"] = var_A, var_A / var_y
     pg = [x for x in tr.components if isinstance(x, ParentalGenetic)]
-    if any(isinstance(x, Transmission) for x in tr.components) or any(x.parent != "both" for x in pg):
+    if any(isinstance(x, (Transmission, Causal)) for x in tr.components) or \
+            any(x.parent != "both" for x in pg):
+        # a Causal component can bring parental effects in through another trait: their
+        # variance is not this trait's components' (audit batch 5, #28)
         return out
     P = [f"{t}.{x.name}" for x in pg]
     var_p = float(sum(T.covariance(a, b) for a in P for b in P))
