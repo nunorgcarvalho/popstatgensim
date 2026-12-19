@@ -114,7 +114,13 @@ def problem(R, C, fit: dict) -> MF.MatingFitProblem:
     names = set(fit["inputs"])
     inputs = tuple(dict(i) for i in F["inputs"] if i["name"] in names)
     fixed = dict(fit.get("fixed") or {})
-    if fit.get("start_from"):
+    earlier = F.get("start_dir") and os.path.join(F["start_dir"], f"spacing_factor_{fit['name']}.json")
+    if earlier and os.path.exists(earlier):
+        # a rerun (e.g. after a model change): start at the same fit's values in an earlier run's
+        # output directory (``start_dir``); the config's own start values are then dropped
+        fixed = {**fit_values(R, {**C, "out": F["start_dir"]}, fit["name"]), **fixed}
+        inputs = tuple({k: v for k, v in i.items() if k != "start"} for i in inputs)
+    elif fit.get("start_from"):
         # start at another fit's values (the config's own start values are then dropped)
         fixed = {**fit_values(R, C, fit["start_from"]), **fixed}
         inputs = tuple({k: v for k, v in i.items() if k != "start"} for i in inputs)
