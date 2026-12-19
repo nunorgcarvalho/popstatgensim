@@ -122,7 +122,7 @@ def ancestor_table(pedigree, individuals, depth: int = 3) -> AncestorTable:
         a = anc[one]
         known = np.where(mo[a] >= 0, mo[a], fa[a])
         Fk = pedigree.inbreeding(known, base_generation=base_arg)
-        D[one] = 1.0 - (2.0 + Fk) / 4.0
+        D[one] = 1.0 - (1.0 + Fk) / 4.0       # 3/4 - F_k/4 (audit #13)
     Ds = D[np.searchsorted(anc, s_u)]
     counts = np.bincount(r_u, minlength=n)
     L = max(int(counts.max()), 1)
