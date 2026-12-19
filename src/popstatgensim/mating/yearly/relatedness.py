@@ -71,8 +71,10 @@ def ancestor_table(pedigree, individuals, depth: int = 3) -> AncestorTable:
     depth = int(depth)
     if n == 0 or depth <= 0:
         return AncestorTable.unrelated(n)
-    mo = np.asarray(pedigree.mother, dtype=np.int64)
-    fa = np.asarray(pedigree.father, dtype=np.int64)
+    # genetic parents: a child of the second of two identical twins descends from the first
+    # (`Pedigree.mz_alias`), as in the kinship computations (audit batch 5, #14)
+    mo = np.asarray(getattr(pedigree, "_kmother", pedigree.mother), dtype=np.int64)
+    fa = np.asarray(getattr(pedigree, "_kfather", pedigree.father), dtype=np.int64)
     gen = np.asarray(pedigree.generation, dtype=np.int64)
     g0 = int(gen[ind].min())
     base = g0 - depth

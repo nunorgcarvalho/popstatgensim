@@ -113,7 +113,9 @@ class Mating(Spec):
             return None
         ped = ctx.pedigree
         thr = kinship_threshold(self.avoid_relatives) * (1 - 1e-9)
-        depth = math.ceil(self.avoid_relatives / 2)
+        # degree d is reached through ancestors ceil((d + 1) / 2) generations up (double first
+        # cousins, degree 2, share grandparents; audit batch 5, #14)
+        depth = math.ceil((self.avoid_relatives + 1) / 2)
         gen = np.asarray(ped.generation)[ctx.individuals]
         gmin = int(gen.min()) if ctx.n else 0
         base = gmin - depth
@@ -376,7 +378,9 @@ def _ancestors_at_depth(ped, individuals: np.ndarray, d: int) -> np.ndarray | No
     ancestors are shared, down to the founders).
     """
     A = np.asarray(individuals, np.int64)[:, None]
-    mo, fa = np.asarray(ped.mother), np.asarray(ped.father)
+    # genetic parents (`Pedigree.mz_alias`): children of identical twins share a parent
+    mo = np.asarray(getattr(ped, "_kmother", ped.mother))
+    fa = np.asarray(getattr(ped, "_kfather", ped.father))
     for _ in range(d):
         A = np.concatenate([mo[A], fa[A]], axis=1)
         if (A < 0).any():

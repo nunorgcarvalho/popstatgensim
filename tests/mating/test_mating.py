@@ -422,7 +422,7 @@ def test_avoid_relatives_is_enforced(degree):
     assert (kin_free >= thr).any()  # the test is not vacuous
     # avoided: no union at or above the threshold, relative to the base the model uses
     ped = Pedigree.from_individuals(ind, unions)
-    depth = int(np.ceil(degree / 2))
+    depth = int(np.ceil((degree + 1) / 2))
     for g, r in enumerate(res[1:], start=1):
         base = g - depth if g - depth >= 0 else None
         kin = ped.kinship(r.union_mother, r.union_father, base_generation=base)
@@ -575,3 +575,36 @@ def test_generation_numbering_founders_are_generation_zero():
     assert ind.generation[:n].tolist() == [0] * n
     assert ind.generation_sizes.tolist()[:2] == [n, n]
     assert ind.n_generations == 3 and ind.generation[-1] == 2
+
+
+def test_avoid_relatives_sees_double_first_cousins_and_children_of_identical_twins():
+    """Audit batch 5, #14: degree 2 is reached through grandparents (double first cousins,
+    kinship 1/8, share no parent), and the screen follows genetic parents, so the children of
+    two identical twins (genetic half sibs) are relatives too."""
+    from popstatgensim.mating.model import _ancestors_at_depth
+
+    ind, unions, values = founders(4, 0)
+    s0 = np.asarray(ind.sex)
+    mothers, fathers = np.flatnonzero(s0 == 0), np.flatnonzero(s0 == 1)
+    unions.append(mother=mothers, father=fathers, generation=1, n_offspring=[2, 2])
+    ind.append(sex=[0, 1, 0, 1], mother=np.repeat(mothers, 2), father=np.repeat(fathers, 2),
+               union=[0, 0, 1, 1], deme=0)                       # 4 F, 5 M | 6 F, 7 M
+    unions.append(mother=[4, 6], father=[7, 5], generation=2, n_offspring=[2, 2])
+    ind.append(sex=[0, 1, 0, 1], mother=[4, 4, 6, 6], father=[7, 7, 5, 5], union=[2, 2, 3, 3],
+               deme=0)                                           # 8 F, 9 M | 10 F, 11 M
+    values.set_generation("y", None, 1, np.arange(4.0))
+    values.set_generation("y", None, 2, np.arange(4.0))
+    ctx = MatingContext(individuals=np.arange(8, 12), sex=ind.sex[8:], mating_deme=[0] * 4,
+                        sizes=[4], generation=3, streams=Streams(0), values=values, table=ind,
+                        unions=unions)
+    ped = Pedigree.from_individuals(ind, unions)
+    assert ped.kinship(8, 11) == pytest.approx(1 / 8)            # double first cousins
+    rel = Mating(avoid_relatives=2)._relatives_fn(ctx)(np.arange(4))
+    assert rel(np.array([0, 2]), np.array([3, 1])).all()
+    # identical twins 2 and 3; 5 is a child of (4, 2) and 6 of (7, 3): genetic half sibs
+    tw = Pedigree([-1, -1, 0, 0, -1, 4, 7, -1], [-1, -1, 1, 1, -1, 2, 3, -1],
+                   [0, 0, 1, 1, 1, 2, 2, 1],
+                   [0, 1, 1, 1, 0, 0, 1, 0], co_twin=[-1, -1, 3, 2, -1, -1, -1, -1],
+                   twin_mz=[-1, -1, 1, 1, -1, -1, -1, -1])
+    anc = _ancestors_at_depth(tw, np.array([5, 6]), 1)
+    assert set(anc[0]) & set(anc[1]) == {2}
