@@ -59,6 +59,10 @@ __all__ = ["FINE_18", "Shortcut", "NestedLabels", "ShortcutHaplotypes", "calibra
 #: 40 at the top (``EDGE_SETS['fine_18']``).
 FINE_18 = (0.0, 5.0, 10.0, 15.0, 20.0, 27.0, 35.0, 45.0, 55.0, 67.0, 80.0, 97.0, 115.0, 137.0,
            160.0, 190.0, 220.0, 260.0, 300.0)
+#: `ShortcutHaplotypes.labels_at` reads a chromosome's sites by point walks below this many
+#: sites per Morgan, and composes each row's labels over their span above it (measured
+#: break-even: about 470 sites per Morgan on one thread).
+POINT_SITES_PER_MORGAN = 500.0
 #: Largest panel size per region (a region with no within-region target at a level).
 P_MAX = 1 << 28
 
@@ -291,9 +295,9 @@ class NestedLabels:
                 chunk: int = 1 << 18, n_threads: int | None = None):
         """Labels over query intervals: each ``[start, end)`` (ticks) of founder haplotype
         ``hap`` (owner ``owner``) becomes the pieces of its level-``upto`` ancestors (default
-        ``J``: the labels). Queries are cut at chromosome bounds. Returns ``(owner, start, end,
-        label)`` int64 arrays in query order, touching pieces of one owner with the same label
-        merged (queries of one owner must be given in order of position). Chunks of ``chunk``
+        ``J``: the labels). Queries are cut at chromosome bounds, and no piece crosses one.
+        Returns ``(owner, start, end, label)`` int64 arrays in query order, touching pieces of
+        one owner with the same label merged within a chromosome (queries of one owner must be given in order of position). Chunks of ``chunk``
         queries run on ``n_threads`` threads (default: numba's thread count); the result does
         not depend on either."""
         import numba
@@ -319,7 +323,7 @@ class NestedLabels:
         o, s, e, i = (np.concatenate(x) for x in zip(*parts))
         if len(parts) > 1:
             keep = np.empty(o.size, dtype=np.bool_)
-            k.merge_runs(o, s, e, i, keep)
+            k.merge_runs(o, s, e, i, self.chrom_ticks, keep)
             if not keep.all():
                 first = np.flatnonzero(keep)
                 last = np.r_[first[1:] - 1, o.size - 1]
@@ -328,19 +332,21 @@ class NestedLabels:
 
     def ancestors_at(self, hap, ticks, level: int | None = None) -> np.ndarray:
         """The level-``level`` ancestor (default: the label) of founder haplotypes ``hap`` at
-        positions ``ticks`` (paired arrays)."""
-        k = _kern()
+        positions ``ticks`` (paired arrays; any shape). One compiled walk per point, on
+        numba's threads: the same as `compose` at that point."""
         level = self.J if level is None else int(level)
-        ids = np.asarray(hap, dtype=np.int64).copy()
-        x = np.asarray(ticks, dtype=np.int64)
-        chrom = (np.searchsorted(self.chrom_ticks, x, side="right") - 1).astype(np.int64)
-        for lvl in range(level):
-            reg = self.region_of(lvl, ids)
-            out = np.empty_like(ids)
-            k.ptr_at_points(np.uint64(self._seed), lvl, ids, reg, chrom, x, self.chrom_ticks,
-                            *self._args(), out)
-            ids = out
-        return ids
+        if not 0 <= level <= self.J:
+            raise ValueError(f"level must be in [0, {self.J}]")
+        h, x = np.broadcast_arrays(np.asarray(hap, dtype=np.int64),
+                                   np.asarray(ticks, dtype=np.int64))
+        shape = h.shape
+        h = np.ascontiguousarray(h.reshape(-1))
+        x = np.ascontiguousarray(x.reshape(-1))
+        out = np.empty(h.size, dtype=np.int64)
+        if h.size:
+            _kern().labels_at_points(np.uint64(self._seed), h, x, level, self.region,
+                                     self.chrom_ticks, *self._args(), out)
+        return out.reshape(shape)
 
     def summary(self) -> dict[str, Any]:
         return {"J": self.J, "n_labels": self.n_labels, "levels": [
@@ -429,15 +435,77 @@ class ShortcutHaplotypes(FounderHaplotypes):
         chrom = np.searchsorted(self._chrom_sites, ss, side="right") - 1
         k = _kern()
         R = rows.size
+        L = self.ibd_labels
         for c in np.unique(chrom):
             sel = np.flatnonzero(chrom == c)
             t0, t1 = int(tk[sel[0]]), int(tk[sel[-1]]) + 1
+            # sparse sites: walk the levels at each (row, site) point (about 1.5 us each, on
+            # numba's threads) rather than compose each row's labels over the whole span
+            # (about 0.7 ms per row and Morgan, one thread); both give the same labels
+            if sel.size < POINT_SITES_PER_MORGAN * (t1 - t0) / L.ticks_per_morgan:
+                out[:, order[sel]] = L.ancestors_at(rows[:, None], tk[sel][None, :])
+                continue
             o, s, e, lab = self.ibd_labels.compose(np.arange(R, dtype=np.int64),
                                                    np.full(R, t0, np.int64),
                                                    np.full(R, t1, np.int64), rows)
             k.labels_at_sites(o, s, e, lab, np.arange(R, dtype=np.int64),
                               np.ascontiguousarray(tk[sel]), np.ascontiguousarray(order[sel]),
                               out)
+        return out
+
+    def alleles_at(self, rows, sites) -> np.ndarray:
+        """Alleles (uint8) of founder haplotypes ``rows`` at sites ``sites``: paired arrays of
+        any (broadcast) shape, one point each. Each point walks the label levels at its own
+        position only, so this is the cheap read when each row is needed at few sites (a
+        cohort's decode needs one founder row per haplotype and site); `take` gives the same
+        alleles."""
+        r, k = np.broadcast_arrays(np.asarray(rows, dtype=np.int64),
+                                   np.asarray(sites, dtype=np.int64))
+        shape = r.shape
+        r = np.ascontiguousarray(r.reshape(-1))
+        k = np.ascontiguousarray(k.reshape(-1))
+        out = np.empty(r.size, dtype=np.uint8)
+        if r.size:
+            if r.min() < 0 or r.max() >= self._n_haps:
+                raise IndexError(f"rows out of range [0, {self._n_haps})")
+            if k.min() < 0 or k.max() >= self._n_sites:
+                raise IndexError(f"sites out of range [0, {self._n_sites})")
+            L = self.ibd_labels
+            _kern().alleles_at_points(np.uint64(L._seed), np.uint64(self._seed), r, k,
+                                      self._ticks, self._thr, L.J, L.region, L.chrom_ticks,
+                                      *L._args(), out)
+        return out.reshape(shape)
+
+    def alleles_at_origin(self, origin: np.ndarray, cols: np.ndarray, *,
+                          dedup: bool = True) -> np.ndarray:
+        """(N, 2, w) uint8 alleles from a decoded origin array: ``origin[i, k, j]`` (int32) is
+        the founder haplotype copied at site ``cols[j]`` (negative: none, gives 0). The genome
+        store decodes cohorts of these founders this way (one point per haplotype and site)."""
+        org = np.ascontiguousarray(origin, dtype=np.int32)
+        cols = np.ascontiguousarray(cols, dtype=np.int64)
+        if org.ndim != 3 or org.shape[1] != 2 or org.shape[2] != cols.size:
+            raise ValueError("origin must be (N, 2, len(cols))")
+        out = np.empty(org.shape, dtype=np.uint8)
+        if org.size:
+            if int(org.max()) >= self._n_haps:
+                raise IndexError(f"origin out of range [0, {self._n_haps})")
+            if cols.size and (cols.min() < 0 or cols.max() >= self._n_sites):
+                raise IndexError(f"sites out of range [0, {self._n_sites})")
+            if dedup:
+                # relatives read together copy the same founder haplotype at the same sites:
+                # draw each distinct (founder haplotype, site) once
+                w = np.int64(cols.size)
+                key = org.astype(np.int64) * w + np.arange(cols.size, dtype=np.int64)
+                key[org < 0] = -1
+                uk, inv = np.unique(key.reshape(-1), return_inverse=True)
+                v = np.zeros(uk.size, dtype=np.uint8)
+                ok = uk >= 0
+                v[ok] = self.alleles_at(uk[ok] // w, cols[uk[ok] % w])
+                return v[inv].reshape(org.shape)
+            L = self.ibd_labels
+            _kern().alleles_at_origin(np.uint64(L._seed), np.uint64(self._seed), org, cols,
+                                      self._ticks, self._thr, L.J, L.region, L.chrom_ticks,
+                                      *L._args(), out)
         return out
 
     def take(self, sites, rows=None) -> np.ndarray:

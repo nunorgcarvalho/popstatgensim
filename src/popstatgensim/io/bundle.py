@@ -176,7 +176,7 @@ def ibd_pairs(cohort, *, min_kinship: float = 0.0, label_min_kinship: float = 2.
     if realized:
         from ..genome.ibd import ibd_sharing_all
 
-        mos = pop.genome.mosaics(idx)
+        mos = pop.genome.ibd_mosaics(idx)
         r, s, kin, ibd1, ibd2, cm = ibd_sharing_all(pop.genome.map, mos, min_kinship=min_kinship)
     else:
         phi = ped_phi.tocoo()

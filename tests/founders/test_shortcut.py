@@ -187,3 +187,136 @@ def test_default_path_is_unchanged():
     a, b = p.genome.mosaics(idx), p.genome.ibd_mosaics(idx)
     for k in ("offsets", "left", "founder"):
         np.testing.assert_array_equal(getattr(a, k), getattr(b, k))
+
+
+def test_point_walks_agree_with_composition_at_every_breakpoint():
+    """`ancestors_at` (one compiled walk per point) gives the composed mosaic's ids at every
+    level, including at the breakpoints themselves (ties and block edges)."""
+    lab = _labels()
+    n, tot = lab.n_haps, MAP.total_ticks
+    for upto in (1, 4, lab.J):
+        o, s, e, L = lab.compose(np.arange(n), np.zeros(n, np.int64), np.full(n, tot, np.int64),
+                                 np.arange(n), upto=upto)
+        np.testing.assert_array_equal(lab.ancestors_at(o, s, upto), L)
+        np.testing.assert_array_equal(lab.ancestors_at(o, e - 1, upto), L)
+    # any shape; level 0 is the haplotype itself
+    h = np.arange(6).reshape(2, 3)
+    x = np.full((2, 3), tot // 2)
+    assert lab.ancestors_at(h, x).shape == (2, 3)
+    np.testing.assert_array_equal(lab.ancestors_at(h, x, 0), h)
+
+
+def _composed_take(h, sites, rows=None):
+    """`take` with every chromosome composed over its span (the original read)."""
+    import popstatgensim.founders.shortcut as S
+
+    old = S.POINT_SITES_PER_MORGAN
+    S.POINT_SITES_PER_MORGAN = 0.0
+    try:
+        return h.take(sites, rows)
+    finally:
+        S.POINT_SITES_PER_MORGAN = old
+
+
+def test_point_reads_equal_composed_reads():
+    f = SPEC.generate(MAP, np.random.default_rng(3))
+    h = f.haplotypes
+    rng = np.random.default_rng(0)
+    rows = rng.integers(0, h.n_haplotypes, 50)
+    for sites in (np.arange(MAP.n_sites), np.sort(rng.choice(MAP.n_sites, 23, replace=False))):
+        B = _composed_take(h, sites, rows)
+        np.testing.assert_array_equal(h.take(sites, rows), B)
+        np.testing.assert_array_equal(h.alleles_at(rows[:, None], sites[None, :]), B)
+        org = np.stack([rows[:25], rows[25:]], 1)[:, :, None].repeat(sites.size, 2)
+        org = org.astype(np.int32)
+        org[3, 1, :5] = -1
+        for dedup in (True, False):
+            A = h.alleles_at_origin(org, sites, dedup=dedup)
+            np.testing.assert_array_equal(A[:, 0], B[:25])
+            np.testing.assert_array_equal(A[4:, 1], B[29:])
+            assert not A[3, 1, :5].any()
+    with pytest.raises(IndexError):
+        h.alleles_at([h.n_haplotypes], [0])
+
+
+@pytest.mark.parametrize("mutation_rate", [None, 0.002])
+def test_store_reads_equal_the_composed_founder_reads(mutation_rate):
+    """Genotype and haplotype reads of a cohort (one founder point per haplotype and site) give
+    the alleles of the composed founder rows at the decoded origins, flips included."""
+    pop = psg.Population(founders=SPEC, genome=MAP, seed=7, storage="mosaic",
+                         mutation_rate=mutation_rate)
+    pop.run(3)
+    store = pop.genome
+    idx = pop.cohort(generations=[-1, -2]).idx[::2]
+    rng = np.random.default_rng(2)
+    full = np.arange(MAP.n_sites)
+    B = _composed_take(store.founders, full)
+    for sites in (None, slice(17, 301), np.sort(rng.choice(MAP.n_sites, 37, replace=False))):
+        cols = full[sites] if sites is not None else full
+        org = store.origin(idx, sites)
+        ref = B[org, cols[None, None, :]]
+        H = store.haplotypes(idx, sites)
+        if mutation_rate is None:
+            np.testing.assert_array_equal(H, ref)
+        else:
+            assert (H != ref).any()
+            # flips are the only differences, and genotypes follow the haplotypes
+            assert (H != ref).mean() < 0.05
+        np.testing.assert_array_equal(store.genotypes(idx, sites), H.sum(1))
+
+
+def test_no_composed_piece_crosses_a_chromosome_start():
+    """Regression: touching pieces with the same pointer on either side of a chromosome start
+    were merged, and the merged piece walked the next levels with the first chromosome's chunk
+    process. Every piece now ends at or before a chromosome end, at every level and chunking."""
+    lab = _labels()
+    n, tot = lab.n_haps, MAP.total_ticks
+    b = lab.chrom_ticks[1:-1]
+    for chunk in (1 << 18, 5):
+        o, s, e, L = lab.compose(np.arange(n), np.zeros(n, np.int64), np.full(n, tot, np.int64),
+                                 np.arange(n), chunk=chunk, n_threads=2)
+        assert not np.any((s[:, None] < b) & (e[:, None] > b))
+
+
+def test_true_ibd_and_bundle_pairs_use_the_composed_mosaics(pops):
+    """famimpute's true IBD and the bundle's ``ibd_pairs`` see background IBD:
+    states are those of the labels of the founder haplotypes copied."""
+    from popstatgensim.cohort.famimpute import _pair_states, fam_impute_input
+    from popstatgensim.io.bundle import ibd_pairs
+
+    pop = pops
+    store = pop.genome
+    coh = pop.cohort(generations=[-1])
+    fi = fam_impute_input(coh, window=1)
+    rng = np.random.default_rng(1)
+    pr = np.unique(np.sort(rng.integers(0, coh.n, (60, 2)), 1), axis=0)
+    pr = pr[pr[:, 0] != pr[:, 1]]
+    tick = fi.true_ibd(pr)
+    # reference: states of the labels at the sites
+    sites = np.asarray(fi.sites)
+    tk = np.asarray(store.map.ticks[sites], dtype=np.int64)
+    lab = store.founders.ibd_labels
+    Li = lab.ancestors_at(store.origin(coh.idx[pr[:, 0]], sites), tk)
+    Lj = lab.ancestors_at(store.origin(coh.idx[pr[:, 1]], sites), tk)
+    ref = _pair_states(Li, Lj)
+    plain = _pair_states(store.origin(coh.idx[pr[:, 0]], sites),
+                         store.origin(coh.idx[pr[:, 1]], sites))
+    assert ref.sum() > plain.sum()
+    # expand the tick path's runs back to sites
+    got = np.zeros_like(ref)
+    chrom, bp = np.asarray(fi.chrom), np.asarray(fi.pos)
+    row = {(a, b): k for k, (a, b) in enumerate(pr.tolist())}
+    for a, b, c, s, e, st in zip(tick.row1, tick.row2, tick.chrom, tick.start_bp, tick.end_bp,
+                                 tick.state):
+        m = (chrom == c) & (bp >= s) & (bp <= e)
+        got[row[(int(a), int(b))], m] = st
+    np.testing.assert_array_equal(got, ref)
+    # the bundle's realized kinship is the composed one
+    cols = ibd_pairs(coh)
+    K1 = store.ibd_kinship(coh.idx, dense=True)
+    from popstatgensim.io.bundle import individual_ids
+    ids = individual_ids(coh.idx)
+    pos = {x: k for k, x in enumerate(ids.tolist())}
+    i = np.array([pos[x] for x in cols["ID1"].tolist()])
+    j = np.array([pos[x] for x in cols["ID2"].tolist()])
+    np.testing.assert_allclose(cols["kinship"], K1[i, j], atol=1e-12)
