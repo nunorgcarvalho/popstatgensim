@@ -35,6 +35,31 @@ def test_default_parametrization_is_the_prototype_curves():
         MF.Parametrization({"separation": {"shape": "nope"}})
 
 
+
+def test_parity_curves():
+    """The two-parameter curves over the number of earlier offspring: the drop curve (normalized
+    to start at 1) and the rise-and-fall curve, as their formulas say."""
+    P = MF.Parametrization.default()
+    k = np.arange(12.0)
+    d = P.with_values({}).parameters
+    m = MF.Parametrization({**d, "fertility_by_parity": {"shape": "parity_drop", "floor": 0.3,
+                                                          "sharpness": 2.5}}).build()
+    h = 0.3 + 0.7 / (1 + np.exp(2.5 * (k - 1.5)))
+    assert m.fertility_by_parity == pytest.approx(tuple(h / h[0]))
+    assert m.fertility_by_parity[0] == 1.0 and len(m.fertility_by_parity) == 12
+    # it falls to the floor (relative to the start) for large families
+    assert m.fertility_by_parity[-1] == pytest.approx(0.3 / h[0], rel=1e-6)
+    m = MF.Parametrization({**d, "fertility_by_parity": {"shape": "parity_rise_fall", "rise": 1.5,
+                                                          "fall": 0.9}}).build()
+    assert m.fertility_by_parity == pytest.approx(tuple((k + 1) ** 1.5 * np.exp(-0.9 * k)))
+    assert m.fertility_by_parity[0] == 1.0
+    # the inputs are named like any shape's coefficients
+    P2 = MF.Parametrization({**d, "fertility_by_parity": {"shape": "parity_rise_fall"}})
+    assert P2.get("fertility_by_parity.rise") == 2.0 and P2.has("fertility_by_parity.fall")
+    assert not P2.has("fertility_by_parity.h1")
+    with pytest.raises(ValueError):
+        MF.Parametrization({**d, "fertility_by_parity": {"shape": "parity_drop", "floor": -0.1}}).build()
+
 def test_inputs_transforms_and_defaults():
     i = MF.Input("p", "logit", (0.01, 0.6))
     assert i.value(i.x(0.2)) == pytest.approx(0.2)

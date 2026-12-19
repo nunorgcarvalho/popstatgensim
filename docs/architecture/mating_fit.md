@@ -37,7 +37,15 @@ one input moves both. The default (`DEFAULT_PARAMETERS`) is the prototype's curv
 with age matching by a Gaussian kernel of 2.5 years as in `validation/yearly_mating_scale.py`;
 unnamed fields keep `YearlyMating`'s defaults (soft size regulation, stationary birth years,
 founders' birth years with SD 6). Shapes: `rate_lognormal`, `rate_plateau`, `hump`,
-`early_boost`, `parity`, `logistic_decline`, `age_kernel`, `mean_sd`; `shape` registers more.
+`early_boost`, `parity`, `parity_drop`, `parity_rise_fall`, `logistic_decline`, `age_kernel`,
+`mean_sd`; `shape` registers more. The factor by earlier offspring (`fertility_by_parity`) takes
+the free table `parity` (`h1`, `h2`, `h3`, then `h3` times `decay` per further offspring) or one of
+two two-parameter curves over the number of earlier offspring $k$ (2026-12-18, coefficient names
+proposed): `parity_drop`, $h_k = c + (1 - c) / (1 + e^{s (k - 1.5)})$ with `floor` $c$ and
+`sharpness` $s$, divided by $h_0$ so the table starts at 1 (the model's convention; at constant
+size or under the soft size regulation the solved fertility level absorbs the constant); and
+`parity_rise_fall`, $h_k = (k + 1)^{\alpha} e^{-\beta k}$ with `rise` $\alpha$ and `fall` $\beta$
+($h_0 = 1$). A profile's parametrization states which one it uses.
 
 **Inputs** (`inputs.Input`): a name, a transform (`log`, `logit`, `identity`) on which the
 optimizer works, bounds and a start in the input's own units, and a finite-difference step on
