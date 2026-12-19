@@ -14,10 +14,12 @@ def fst(p1, p2, method: str = "hudson", n1: int | None = None, n2: int | None = 
     ``num`` and ``denom`` the per-variant numerator and denominator below, the result
     is ``mean(num) / mean(denom)`` over variants with ``denom > 0``.
 
-    * ``"hudson"`` (default): ``num = (p1 - p2)^2 - p1 (1 - p1) / (n1 - 1) - p2 (1 - p2) / (n2 - 1)``,
+    * ``"hudson"`` (default): ``num = (p1 - p2)^2 - p1 (1 - p1) / (2 n1 - 1) - p2 (1 - p2) / (2 n2 - 1)``,
       ``denom = p1 + p2 - 2 p1 p2`` (Hudson's estimator as recommended by Bhatia et al. 2013).
-      The two subtracted terms correct for finite sample sizes; they are left out when ``n1``
-      and ``n2`` are not given, which is right for population (not sample) frequencies.
+      The two subtracted terms correct for finite samples of ``2 n`` haplotypes from ``n``
+      diploid individuals; they are left out when ``n1`` and ``n2`` are not given, which is
+      right for population (not sample) frequencies, e.g. when every individual of a
+      generation is used.
     * ``"wright"``: ``num = (p1 - p2)^2 / 4``, ``denom = pbar (1 - pbar)`` with
       ``pbar = (p1 + p2) / 2``: the variance of the two frequencies around their mean over the
       total heterozygosity term, Wright's definition for two equally weighted populations. No
@@ -31,7 +33,9 @@ def fst(p1, p2, method: str = "hudson", n1: int | None = None, n2: int | None = 
     method : {"wright", "hudson"}
         Estimator (case-insensitive).
     n1, n2 : int, optional
-        Sample sizes (individuals), each > 1. Used only by ``"hudson"``; give both or neither.
+        Sample sizes in diploid individuals (``2 n`` haplotypes), each >= 1. Used only by
+        ``"hudson"``; give both or neither. Leave them out when the frequencies are those of
+        the whole population (no sampling).
 
     Returns
     -------
@@ -70,9 +74,9 @@ def fst(p1, p2, method: str = "hudson", n1: int | None = None, n2: int | None = 
             raise ValueError("Give both `n1` and `n2`, or neither.")
         num = (p1 - p2) ** 2
         if n1 is not None:
-            if n1 <= 1 or n2 <= 1:
-                raise ValueError("`n1` and `n2` must both be greater than 1 for the Hudson estimator.")
-            num = num - p1 * (1 - p1) / (n1 - 1) - p2 * (1 - p2) / (n2 - 1)
+            if n1 < 1 or n2 < 1:
+                raise ValueError("`n1` and `n2` must both be at least 1 for the Hudson estimator.")
+            num = num - p1 * (1 - p1) / (2 * n1 - 1) - p2 * (1 - p2) / (2 * n2 - 1)
         denom = p1 + p2 - 2 * p1 * p2
     else:
         raise ValueError("`method` must be either 'wright' or 'hudson'.")
