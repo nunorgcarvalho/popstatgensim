@@ -389,6 +389,10 @@ spacing_factor:
     - {name: fertility_by_parity.h3, transform: log, bounds: [0.05, 2.0]}
     - {name: fertility_by_age.midpoint, transform: log, bounds: [30.0, 48.0]}
     - {name: fertility_by_age.scale, transform: log, bounds: [0.5, 10.0]}
+    - {name: fertility_by_parity.floor, transform: log, bounds: [0.01, 3.0]}
+    - {name: fertility_by_parity.sharpness, transform: log, bounds: [0.05, 20.0]}
+    - {name: fertility_by_parity.rise, transform: identity, bounds: [-3.0, 8.0], step: 0.1}
+    - {name: fertility_by_parity.fall, transform: log, bounds: [0.01, 8.0]}
   # Fits (each fit's targets: the family-size entries in its family_fit, default the section's;
   # the interval entries in its interval_fit, default each entry's own use; the rest are checks).
   # main and a0: the first spacing fit (medians and shares under 24 months; 2026-12-18). age: the
@@ -418,14 +422,32 @@ spacing_factor:
        interval_fit: [B12_median, B23_median, B12_under_24m, B23_under_24m],
        inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.h1, fertility_by_parity.h2,
                 fertility_by_parity.h3, fertility_by_age.midpoint, fertility_by_age.scale]}
-  analyze: age                   # the fit of the local Jacobian, the surface and the exported spacing_factor_profile.json
+    # task of 2026-12-18 (user, option A): the free factors h1-h3 replaced by a two-parameter curve
+    # over the number of earlier offspring (`shapes`), fitted with the spacing and the age schedule
+    # to the age fit's targets; compared with the age fit (free factors)
+    - {name: drop, start_from: age,
+       shapes: {fertility_by_parity: {shape: parity_drop, floor: 0.35, sharpness: 3.0}},
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.floor, fertility_by_parity.sharpness,
+                fertility_by_age.midpoint, fertility_by_age.scale]}
+    - {name: rise_fall, start_from: age,
+       shapes: {fertility_by_parity: {shape: parity_rise_fall, rise: 2.5, fall: 1.7}},
+       family_fit: [childless, one_offspring, two_offspring, three_offspring, four_plus_offspring, mother_age_mean, mother_age_sd],
+       interval_fit: [B12_median, B23_median, B12_iqr, B23_iqr, B12_under_24m, B23_under_24m],
+       inputs: [fertility_year_after_birth, fertility_decay_after_birth, fertility_by_parity.rise, fertility_by_parity.fall,
+                fertility_by_age.midpoint, fertility_by_age.scale]}
+  # the fits of the local Jacobian (the surface is drawn around the first; spacing_factor_profile.json
+  # is the first's export)
+  analyze: [age, drop, rise_fall]
   profile: uk_yearly_capped_provisional
   # identifiability at the analyzed fit: forward steps (a, b in their units; the log-scale inputs
   # and the young-pair boost on the log scale, the boost a central step) and the (a, b) grid of the
   # fit surface, the other inputs at the analyzed fit (profiled out to first order in the report)
   local_steps: {fertility_year_after_birth: 0.1, fertility_decay_after_birth: 0.05, fertility_by_parity.h1: 0.1,
                 fertility_by_parity.h2: 0.1, fertility_by_parity.h3: 0.1, fertility_by_age.midpoint: 0.03,
-                fertility_by_age.scale: 0.1, fertility_by_pair_age.boost: 0.3}
+                fertility_by_age.scale: 0.1, fertility_by_parity.floor: 0.1, fertility_by_parity.sharpness: 0.1,
+                fertility_by_parity.rise: 0.1, fertility_by_parity.fall: 0.1, fertility_by_pair_age.boost: 0.3}
   surface:
     a: [0.0, 0.1, 0.2, 0.3, 0.45, 0.6]
     b: [0.0, 0.05, 0.1, 0.15, 0.2, 0.3]

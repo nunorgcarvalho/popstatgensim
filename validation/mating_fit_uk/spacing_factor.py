@@ -47,9 +47,11 @@ BOOST = "fertility_by_pair_age.boost"
 # -- the problem -----------------------------------------------------------------------------------
 
 def fit_entry(C, name: str | None = None) -> dict:
-    """The config entry of fit ``name`` (default: the analyzed fit, ``analyze``, else the first)."""
+    """The config entry of fit ``name`` (default: the first analyzed fit, `analyzed`)."""
     F = C["spacing_factor"]
-    name = name or F.get("analyze") or F["fits"][0]["name"]
+    if name is None:
+        A = F.get("analyze") or F["fits"][0]["name"]
+        name = A if isinstance(A, str) else A[0]
     return next(f for f in F["fits"] if f["name"] == name)
 
 
@@ -76,12 +78,30 @@ def log_inputs(C) -> set:
     return {i["name"] for i in C["spacing_factor"]["inputs"] if i.get("transform") == "log"}
 
 
-def parametrization(R, C, fixed: dict | None = None) -> MF.Parametrization:
+def parametrization(R, C, fixed: dict | None = None, shapes: dict | None = None) -> MF.Parametrization:
     """The baseline's model: the config's parametrization, the baseline's fixed settings and its
-    fitted values, then ``fixed``."""
+    fitted values; then ``shapes`` (field -> a shape, e.g. a parity curve in place of the free
+    table) and ``fixed`` (inputs the parametrization lacks, such as the free table's factors
+    under a curve, are left out)."""
     par = R.parametrization(C).with_values(C["baseline"].get("fixed") or {})
     par = par.with_values(R.baseline_values(C))
-    return par.with_values(fixed) if fixed else par
+    if shapes:
+        par = MF.Parametrization({**par.to_dict(), **{k: dict(v) for k, v in shapes.items()}})
+    if fixed:
+        par = par.with_values({k: v for k, v in fixed.items() if par.has(k)})
+    return par
+
+
+def fit_par(R, C, name: str | None = None) -> MF.Parametrization:
+    """The parametrization of fit ``name`` (its ``shapes``), without its values."""
+    return parametrization(R, C, shapes=fit_entry(C, name).get("shapes"))
+
+
+def analyzed(C) -> list[str]:
+    """The fits of the local Jacobian (``analyze``: a name or a list; default the first fit). The
+    surface is drawn around the first of them."""
+    A = C["spacing_factor"].get("analyze") or C["spacing_factor"]["fits"][0]["name"]
+    return [A] if isinstance(A, str) else list(A)
 
 
 def setup(C) -> MF.PopulationSetup:
@@ -99,7 +119,7 @@ def problem(R, C, fit: dict) -> MF.MatingFitProblem:
         fixed = {**fit_values(R, C, fit["start_from"]), **fixed}
         inputs = tuple({k: v for k, v in i.items() if k != "start"} for i in inputs)
     return MF.MatingFitProblem(
-        parametrization=parametrization(R, C, fixed), inputs=inputs,
+        parametrization=parametrization(R, C, fixed, fit.get("shapes")), inputs=inputs,
         populations=[MF.FitPopulation("UK", setup(C), targets(C, fit))], mode="baseline",
         name=f"{C['name']}:spacing_factor:{fit['name']}",
         settings=MF.FitSettings(seeds=tuple(F["seeds"]), max_nfev=int(F["max_nfev"]), workers=1,
@@ -111,7 +131,8 @@ def fit_values(R, C, name: str) -> dict:
     rec = MF.MatingFitRecord.read(R.out_path(C, f"spacing_factor_{name}.json"))
     fit = fit_entry(C, name)
     base = fit_values(R, C, fit["start_from"]) if fit.get("start_from") else {}
-    return {**base, **(fit.get("fixed") or {}), **rec.fitted(0)}
+    par = fit_par(R, C, name)
+    return {k: v for k, v in {**base, **(fit.get("fixed") or {}), **rec.fitted(0)}.items() if par.has(k)}
 
 
 # -- readings --------------------------------------------------------------------------------------
@@ -165,6 +186,42 @@ def summary(evs: dict) -> dict:
     return out
 
 
+def local_file(C, name: str) -> str:
+    return f"spacing_factor_local_{name}.json"
+
+
+def local_points(R, C, name: str) -> None:
+    """The local Jacobian's simulations at fit ``name`` (`local_file`)."""
+    F = C["spacing_factor"]
+    lpath = R.out_path(C, local_file(C, name))
+    loc = json.load(open(lpath)) if os.path.exists(lpath) else {}
+    x0 = fit_values(R, C, name)
+    par = fit_par(R, C, name)
+    if loc.get("values") != x0:
+        loc = {"values": x0, "points": {}}
+    fitted = set(fit_entry(C, name)["inputs"])
+    todo = [("center", {})]
+    for k, h in F["local_steps"].items():
+        h = float(h)
+        if k == BOOST:
+            todo += [(f"{k}-", {k: float(par.get(k)) * np.exp(-h)}), (f"{k}+", {k: float(par.get(k)) * np.exp(h)})]
+        elif k not in fitted:
+            continue
+        elif k in log_inputs(C):
+            todo.append((f"{k}+", {k: float(x0[k]) * np.exp(h)}))
+        else:
+            v = float(x0[k]) + h
+            if k == "fertility_year_after_birth" and v > 1:
+                v = float(x0[k]) - h
+            todo.append((f"{k}+", {k: v}))
+    for lab, ch in todo:
+        if lab in loc["points"]:
+            continue
+        R.say(f"spacing_factor local {name} {lab} {ch}")
+        loc["points"][lab] = {"change": ch, **evaluate(R, C, par, {**x0, **ch}, F["seeds"])}
+        R.write(C, local_file(C, name), loc)
+
+
 # -- stages ----------------------------------------------------------------------------------------
 
 def stage_spacing_factor(R, C, a):
@@ -172,12 +229,12 @@ def stage_spacing_factor(R, C, a):
     T = targets(C)
     vpath = R.out_path(C, "spacing_factor_verify.json")
 
-    def verify(name, vals):
+    def verify(name, vals, par):
         ver = json.load(open(vpath)) if os.path.exists(vpath) else {}
         if name in ver and ver[name]["values"] == vals:
             return
         R.say(f"spacing_factor verify {name}")
-        ev = evaluate(R, C, parametrization(R, C), vals, F["verify_seeds"], readings=True)
+        ev = evaluate(R, C, par, vals, F["verify_seeds"], readings=True)
         ev["summary"] = summary(ev)
         ver[name] = ev
         R.write(C, "spacing_factor_verify.json", ver)
@@ -187,7 +244,7 @@ def stage_spacing_factor(R, C, a):
               f"childless {sm['childless'][0]:.3f}, variance {sm['var'][0]:.2f}, FS gap {sm['fs_mean'][0]:.2f}")
 
     # 0. the baseline before anything is fitted (the reference of the before/after table)
-    verify("baseline", {})
+    verify("baseline", {}, parametrization(R, C))
     # 1. the fits
     only = F.get("only")
     for fit in F["fits"]:
@@ -210,42 +267,28 @@ def stage_spacing_factor(R, C, a):
         # readings, the Jacobian and the surface follow in a run without it
         R.say(f"spacing_factor: fits {only} done")
         return
-    main = fit_entry(C)["name"]
     # 2. after, at the verify seeds (the readings of the population, all kept)
     for f in F["fits"]:
         ck = R.out_path(C, f"spacing_factor_{f['name']}.json")
         if not (os.path.exists(ck) and MF.MatingFitRecord.read(ck).status == "done"):
             R.say(f"spacing_factor verify {f['name']}: no finished record, skipped")
             continue
-        verify(f["name"], fit_values(R, C, f["name"]))
+        verify(f["name"], fit_values(R, C, f["name"]), fit_par(R, C, f["name"]))
     if not F.get("local_steps"):
         return
-    # 3. the local Jacobian at the analyzed fit (`analyze`, default the first): forward steps of
-    #    the fitted inputs, a central step of the young-pair boost (log scale), at the fit seeds
-    lpath = R.out_path(C, "spacing_factor_local.json")
-    loc = json.load(open(lpath)) if os.path.exists(lpath) else {}
-    x0 = fit_values(R, C, main)
-    par = parametrization(R, C)
-    if loc.get("values") != x0:
-        loc = {"values": x0, "points": {}}
-    steps = {k: ("identity", float(v)) for k, v in F["local_steps"].items()}
-    todo = [("center", {})]
-    for k, (tr, h) in steps.items():
-        if k == BOOST:
-            todo += [(f"{k}-", {k: float(par.get(k)) * np.exp(-h)}), (f"{k}+", {k: float(par.get(k)) * np.exp(h)})]
-        elif k in log_inputs(C):
-            todo.append((f"{k}+", {k: float(x0[k]) * np.exp(h)}))
-        else:
-            v = float(x0[k]) + h
-            if k == "fertility_year_after_birth" and v > 1:
-                v = float(x0[k]) - h
-            todo.append((f"{k}+", {k: v}))
-    for lab, ch in todo:
-        if lab in loc["points"]:
+    # 3. the local Jacobian at each analyzed fit (`analyzed`): forward steps of its fitted inputs,
+    #    a central step of the young-pair boost (log scale), at the fit seeds
+    for name in analyzed(C):
+        ck = R.out_path(C, f"spacing_factor_{name}.json")
+        if not (os.path.exists(ck) and MF.MatingFitRecord.read(ck).status == "done"):
+            R.say(f"spacing_factor local {name}: no finished record, skipped")
             continue
-        R.say(f"spacing_factor local {lab} {ch}")
-        loc["points"][lab] = {"change": ch, **evaluate(R, C, par, {**x0, **ch}, F["seeds"])}
-        R.write(C, "spacing_factor_local.json", loc)
+        local_points(R, C, name)
+    main = analyzed(C)[0]
+    if not os.path.exists(R.out_path(C, f"spacing_factor_{main}.json")):
+        return
+    x0 = fit_values(R, C, main)
+    par = fit_par(R, C, main)
     if not F.get("surface"):
         return
     # 4. the fit surface over (a, b), the other inputs at the analyzed fit's values
@@ -268,23 +311,23 @@ def stage_spacing_factor(R, C, a):
     R.say("spacing_factor: done")
 
 
-def local_analysis(R, C) -> dict:
-    """From ``spacing_factor_local.json``: the Jacobian of the fitted residuals in the fitted inputs
+def local_analysis(R, C, name: str) -> dict:
+    """From fit ``name``'s `local_file`: the Jacobian of the fitted residuals in the fitted inputs
     (per unit of the input; parity factors per unit of log), the implied standard errors and
     correlations (residuals in tolerance units, as the harness's sensitivity table), the shift of
     the fitted inputs per unit change of the log young-pair boost (Gauss-Newton), and a
     linearized seed spread of the fitted inputs (each verify seed's residuals at the fit, mapped
     through the same least-squares step)."""
     F = C["spacing_factor"]
-    T = targets(C)
-    loc = json.load(open(R.out_path(C, "spacing_factor_local.json")))
+    T = targets(C, fit_entry(C, name))
+    loc = json.load(open(R.out_path(C, local_file(C, name))))
     P = loc["points"]
     r0, ids = residuals(C, T, P["center"]["stats"])
     names, cols = [], []
     for k, h in F["local_steps"].items():
-        if k == BOOST:
-            continue
         lab = f"{k}+"
+        if k == BOOST or lab not in P:
+            continue
         d = P[lab]["change"][k] - loc["values"][k]
         if k in log_inputs(C):
             d = np.log(P[lab]["change"][k] / loc["values"][k])
@@ -303,7 +346,7 @@ def local_analysis(R, C) -> dict:
            "boost_residual_effect": dict(zip(ids, db.tolist())),
            "singular_values": np.linalg.svd(J, compute_uv=False).tolist()}
     ver = json.load(open(R.out_path(C, "spacing_factor_verify.json")))
-    main = fit_entry(C)["name"]
+    main = name
     if main in ver:
         rs = [residuals(C, T, v["stats"])[0] for v in ver[main]["seeds"].values()]
         rbar = np.mean(rs, axis=0)
@@ -359,6 +402,17 @@ def stage_spacing_factor_export(R, C, a):
                      + ", ".join(f"{k} {v:.4g}" for k, v in vals.items())
                      + ". Per-generation overrides unchanged. For population-level checks only.")
         d["arms"] = {"A": copy.deepcopy(d["arms"]["A"])}
+        for field, spec in (fit.get("shapes") or {}).items():
+            # a curve in place of the field's shape: the profile states it, and the arm's values
+            # of the replaced shape's coefficients go
+            full = MF.Parametrization({field: dict(spec)}).to_dict()[field]
+            d["parametrization"][field] = full
+            vv = d["arms"]["A"]["values"]
+            for k in [k for k in vv if k.startswith(f"{field}.")]:
+                del vv[k]
+            for c, x in full.items():
+                if c != "shape":
+                    vv[f"{field}.{c}"] = x
         for k, v in vals.items():
             d["arms"]["A"]["values"][k] = float(v)
         for key in ("by_targets", "variants", "fit_surface", "fit_minima"):
@@ -405,10 +459,37 @@ def stage_spacing_factor_report(R, C, a):
                      f"{_f(r.get('out_of_seed'), 4)} ({_f(r.get('out_of_seed_sd'), 4)}) | "
                      f"{_f(r.get('out_of_seed_z'), 2)} | {r['use']} |")
         L.append("")
-    if os.path.exists(R.out_path(C, "spacing_factor_local.json")):
-        la = local_analysis(R, C)
-        R.write(C, "spacing_factor_local_analysis.json", la)
-        L += [f"## Identifiability at the fit '{fit_entry(C)['name']}' (local Jacobian, residuals in tolerance units)", "",
+    recs = {f["name"]: MF.MatingFitRecord.read(R.out_path(C, f"spacing_factor_{f['name']}.json")).to_dict()
+            for f in F["fits"] if os.path.exists(R.out_path(C, f"spacing_factor_{f['name']}.json"))}
+    if len(recs) > 1:
+        names = list(recs)
+        L += ["## Fits side by side: each target, out of seed (z in tolerance units; * = fitted in that fit)", "",
+              "| target | value | " + " | ".join(names) + " |", "|---" * (len(names) + 2) + "|"]
+        ids = []
+        for d in recs.values():
+            ids += [r["id"] for r in d["targets"] if r["id"] not in ids]
+        for i in ids:
+            cells, tv = [], None
+            for nm in names:
+                r = next((x for x in recs[nm]["targets"] if x["id"] == i), None)
+                if r is None:
+                    cells.append("-")
+                    continue
+                tv = r["target"]
+                cells.append(f"{_f(r.get('out_of_seed'), 4)} ({_f(r.get('out_of_seed_z'), 2)}){'*' if r['use'] == 'fit' else ''}")
+            L.append(f"| {i} | {tv:.4f} | " + " | ".join(cells) + " |")
+        L += ["| cost (fitted targets) | | " + " | ".join(f"{recs[nm]['cost']['best']:.2f}" for nm in names) + " |", "",
+              "The shares under 12 months are unreliable under the whole-year reading (half of every "
+              "one-calendar-year interval falls under 12 months; real intervals are at least about nine "
+              "months long).", ""]
+    las = {}
+    for nm in analyzed(C):
+        if not os.path.exists(R.out_path(C, local_file(C, nm))):
+            continue
+        la = local_analysis(R, C, nm)
+        las[nm] = la
+        R.write(C, f"spacing_factor_local_analysis_{nm}.json", la)
+        L += [f"## Identifiability at the fit '{nm}' (local Jacobian, residuals in tolerance units)", "",
               "| input | SE (input units; log-scale inputs: log) | shift per +1 log young-pair boost | seed SD, one seed | seed SD of the fit |",
               "|---|---|---|---|---|"]
         ss = la.get("seed_spread", {})
@@ -419,6 +500,8 @@ def stage_spacing_factor_report(R, C, a):
             f"{la['inputs'][i]} / {la['inputs'][j]} {la['corr'][i][j]:+.2f}"
             for i in range(len(la["inputs"])) for j in range(i + 1, len(la["inputs"]))),
               "", "Singular values of the Jacobian: " + ", ".join(f"{v:.3g}" for v in la["singular_values"]), ""]
+    la = las.get(analyzed(C)[0])
+    if la is not None:
         if os.path.exists(R.out_path(C, "spacing_factor_surface.json")):
             ps = profile_surface(R, C, la)
             R.write(C, "spacing_factor_surface_profiled.json", ps)
