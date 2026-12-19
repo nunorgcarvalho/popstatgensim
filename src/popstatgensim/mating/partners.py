@@ -67,8 +67,10 @@ class Partners(Spec):
     Notes
     -----
     In round ``k >= 1`` a random, sex-balanced subset of ``q[k] * min(n_females, n_males)`` of
-    each sex re-enters the matching (drawn without replacement from everyone in the mating deme).
-    The product is **stochastically rounded** (floor, plus one with probability equal to the
+    each sex re-enters the matching, drawn without replacement from the people whose round
+    ``k - 1`` union was kept, so the number of mates follows ``q`` among the people paired in
+    round 0 (`Mating` revision 2; revision 1 drew from everyone in the mating deme, which does
+    not, see `Mating`). The product is **stochastically rounded** (floor, plus one with probability equal to the
     fractional part), so that a round's expected size is exactly ``q[k]`` times the deme's pair
     count in every deme. The alpha rounded to the nearest integer, which is harmless in one large
     population but biased in small demes: with ``q[2] = 0.03`` every deme of 20 adults would round

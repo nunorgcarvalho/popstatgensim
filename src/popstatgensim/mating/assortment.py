@@ -76,7 +76,9 @@ class Assortment(Spec):
         the female's ``female_on`` index and the male's ``male_on`` index.
     standardize : {"population", "deme"}
         Where the index is standardized: over all adults of the generation (default) or within
-        each mating deme. Identical without structure.
+        each mating deme. Identical without structure. Under the current rounds model
+        (`Mating` revision 2) it is standardized within each sex as well (see
+        `index_values`).
 
     Notes
     -----
@@ -124,24 +126,36 @@ class Assortment(Spec):
         src = self.male_on if self.male_on is not None else self.on
         return None if src is None else _weights(src)
 
-    def index_values(self, ctx) -> tuple[np.ndarray, np.ndarray]:
+    def index_values(self, ctx, by_sex: bool = True) -> tuple[np.ndarray, np.ndarray]:
         """Female-side and male-side index of every adult of the context.
 
         Parameters
         ----------
         ctx : MatingContext
+        by_sex : bool
+            Standardize within each sex (default). Mates are always one female and one male,
+            so only the females' female-side index and the males' male-side index are ranked;
+            standardizing each within its own sex gives both exact variance 1, and the rank
+            copula then realizes ``r`` as the correlation of the mates' values. Standardized
+            over both sexes pooled (False, `Mating` revision 1), a sex difference in mean or
+            spread leaves a sex's index with variance below 1 against noise of variance
+            ``1 - r**2``, which attenuates the realized correlation (``r = 0.9`` on age with a
+            3-year gap against a within-sex SD of about 9 years realizes about 0.897).
 
         Returns
         -------
         (n,) float64, (n,) float64
             The ``female_on`` index and the ``male_on`` index of every adult (both sexes), each
             standardized over all adults, or within each mating deme when
-            ``standardize="deme"``. A side without a source is all zeros. With ``r == 0`` the
-            index does not affect pairing but is still computed when named, so the diagnostics
-            report the realized correlation on it.
+            ``standardize="deme"``, and within each sex when ``by_sex``. A side without a source
+            is all zeros. With ``r == 0`` the index does not affect pairing but is still computed
+            when named, so the diagnostics report the realized correlation on it.
         """
         n = ctx.n
         groups = ctx.mating_deme if self.standardize == "deme" else None
+        if by_sex:
+            sex = np.asarray(ctx.sex, dtype=np.int64)
+            groups = sex if groups is None else np.asarray(groups, np.int64) * 2 + sex
         out = []
         for src in (self.female_source, self.male_source):
             if src is None:
@@ -151,7 +165,8 @@ class Assortment(Spec):
             for key, w in src.items():
                 total += w * standardize(ctx.values_of(key), groups)
             idx = standardize(total, groups)
-            if groups is None and not idx.any() and n > 1:
-                raise ValueError(f"the assortment index {src} has zero variance among the adults")
+            if self.standardize == "population" and not idx.any() and n > 1:
+                raise ValueError(f"the assortment index {src} has zero variance among the adults"
+                                 + (" of each sex" if by_sex else ""))
             out.append(idx)
         return out[0], out[1]
