@@ -65,7 +65,9 @@ class UK1900To1970(PopulationFamily, kind="uk_1900_1970"):
         released versions 1-7 simulate, with the audit's known deviations (batch 5 #4, #19, #20;
         see `mating.Mating`). The default is 1 because a family's unwritten defaults are part of
         its frozen behavior (the released versions do not write this parameter, and their
-        digests must not change); a new version writes ``mating_revision: 2``.
+        digests must not change). No released version uses 2: by D-0242 versions 1-7 stay as
+        released with the deviation documented, and version 8 moves to the yearly model; 2 is
+        for user-built profiles that keep the rounds model.
     birth_years : dict
         `population.BirthYearModel` keywords (drawn during the run; ``method: forward``).
     generations : int

@@ -1172,9 +1172,10 @@ Audit batch 5 found three defects in the rounds mating model that every released
 simulates; the code now corrects them as `Mating` revision 2 (names provisional), and the
 family's `mating_revision` parameter keeps the released versions at revision 1 so that their
 digests and populations do not change (checked bit for bit on pedigree-only builds of every
-released population profile). A new version writes `mating_revision: 2`. `mpf_scale` is not
-refitted and no version is added here: both are later decisions (the second-degree counts it is
-fitted to are under the ascertainment hold).
+released population profile). By D-0242 no corrected rounds version is made: versions 1-7 stay
+as released, with the deviations below, `mpf_scale` is not refitted, and version 8 moves to the
+yearly mating model, which does not use rounds. Revision 2 is the default of `Mating` itself and
+is available to user-built profiles through `mating_revision: 2`.
 
 - **Matching rounds are not nested (#4).** Revision 1 draws every round's participants from all
   adults, so the number of mates $K$ does not follow the partner curve $q$: under `uk_1970`,
