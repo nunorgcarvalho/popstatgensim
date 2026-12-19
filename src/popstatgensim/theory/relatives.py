@@ -147,6 +147,29 @@ class PathSignature:
         return (self.sum_N_lin + mu, self.sum_N_lin, mu, self.n_mating_chains,
                 self.systematic_name())
 
+    def mating_chain_ends(self) -> tuple[tuple[bool, bool], ...]:
+        """Per mating chain, whether the path enters it at a mate pair (an out-edge of the
+        chain) at its first and at its last end, in path order from A to B.
+
+        Read off the chain digraph: the first chain's first end is a pair exactly when proband
+        A is a sink (A descends from that pair along its lineal chain); every lineal chain
+        between two mating chains descends from a pair of exactly one of them (it is the
+        out-edge of one and the in-edge of the other); and each chain's ends hold ``N_o``
+        pairs. The last chain's last end must then be a pair exactly when B is a sink.
+        """
+        out, first = [], self.proband_A_case == "sink"
+        for _, n_o in self.mating_chains:
+            last = n_o - int(first)
+            if last not in (0, 1):
+                raise ValueError(f"signature {self.systematic_name()}: N_o of its mating chains "
+                                 "does not fit its proband positions")
+            out.append((first, bool(last)))
+            first = not last
+        if out and out[-1][1] != (self.proband_B_case == "sink"):
+            raise ValueError(f"signature {self.systematic_name()}: N_o of its mating chains does "
+                             "not fit its proband positions")
+        return tuple(out)
+
     def swapped(self) -> "PathSignature":
         """The same path read from B to A."""
         return PathSignature(
@@ -206,8 +229,11 @@ def implied_covariance(N_mu: int, rho_y: Any, rho_g: Any,
     rho_y, rho_g : float or sympy expression
         Phenotypic and genetic correlation between mates.
     rho_y_chain : sequence, optional
-        Per-mating ``rho_y`` values; the ``rho_y^(N_mu - 1)`` factor becomes the product of
-        the first ``N_mu - 1`` of them (matching round k > 1 can realize a different rho_y).
+        The ``rho_y`` of each of the ``N_mu`` matings between the two individuals, in order
+        (matching rounds can realize different ``rho_y``). The correlation is then
+        ``h^2 prod(rho_y_chain)`` with ``h^2 = rho_g / rho_y``: eq:chain-y with one factor
+        ``mu_j = rho_{y,j} / V_Y`` per mating crossed, read at the genetic level at both ends
+        (eq:chain-g), which is ``rho_g rho_y^(N_mu - 1)`` when every mating has ``rho_y``.
     """
     N_mu = int(N_mu)
     if N_mu < 0:
@@ -217,34 +243,77 @@ def implied_covariance(N_mu: int, rho_y: Any, rho_g: Any,
     if rho_y_chain is None:
         return rho_g * rho_y ** (N_mu - 1)
     vals = list(rho_y_chain)
-    if len(vals) < N_mu - 1:
+    if len(vals) != N_mu:
         raise ValueError(
-            f"rho_y_chain needs at least {N_mu - 1} entries for N_mu={N_mu}, got {len(vals)}."
+            f"rho_y_chain needs one rho_y per mating crossed ({N_mu}), got {len(vals)}."
         )
-    prod: Any = 1.0
-    for v in vals[: N_mu - 1]:
+    if _is_zero(rho_y):
+        raise ValueError("per-mating rho_y needs h^2 = rho_g / rho_y, which rho_y = 0 leaves "
+                         "undefined.")
+    prod: Any = rho_g / rho_y
+    for v in vals:
         prod = prod * v
-    return rho_g * prod
+    return prod
 
 
 def chain_weight(N_mu: int, N_o: int, rho_y: Any, rho_g: Any,
-                 rho_y_chain: Sequence[Any] | None = None) -> Any:
+                 rho_y_chain: Sequence[Any] | None = None,
+                 pair_ends: tuple[bool, bool] | None = None) -> Any:
     """``w_j`` of eq:chain-weight: ``2^-N_o sum_n C(N_o, n) c(|N_mu - n|)``.
 
     The binomial form is the single source of truth; it gives the three named cases
     ``(1, 2) -> (1 + rho_g)/2`` (full sibs), ``(2, 2) -> (1 + 2 rho_g + rho_g rho_y)/4``
     (half sibs) and ``(3, 2) -> rho_g ((1 + rho_y)/2)^2`` (step sibs) with no side condition.
+
+    Parameters
+    ----------
+    rho_y_chain : sequence, optional
+        The ``rho_y`` of each of the chain's ``N_mu`` matings, in the order of the path. The
+        weight is then the average of ``c`` over the chain's entry points as eq:chain-weight
+        defines it: write the chain as individuals ``X_0 .. X_{N_mu}``; an end reached along an
+        in-edge is entered at its end individual, one reached along an out-edge at the mate
+        pair ``(X_0, X_1)`` or ``(X_{N_mu - 1}, X_{N_mu})``; ``c(X_a, X_b)`` is 1 for ``a = b``
+        and ``h^2 prod_{j=a}^{b-1} rho_{y,j}`` otherwise (`implied_covariance`). Each term uses
+        the matings between its own two entry points, so the two ends of a chain enter
+        symmetrically. With every ``rho_{y,j} = rho_y`` it is the binomial form.
+    pair_ends : (bool, bool), optional
+        Whether the path enters the chain at a mate pair (an out-edge) at its first and at its
+        last end; needed with ``rho_y_chain`` when ``N_o = 1``
+        (`PathSignature.mating_chain_ends`). ``N_o = 0`` and ``2`` imply it.
     """
     if not 0 <= N_o <= 2:
         raise ValueError(f"N_o must be in {{0, 1, 2}}, got {N_o}.")
     if N_mu < 0:
         raise ValueError(f"N_mu must be non-negative, got {N_mu}.")
+    if rho_y_chain is not None:
+        return _chain_weight_per_mating(N_mu, N_o, rho_y, rho_g, list(rho_y_chain), pair_ends)
     total: Any = 0.0
     for n in range(N_o + 1):
-        total = total + comb(N_o, n) * implied_covariance(
-            abs(N_mu - n), rho_y, rho_g, rho_y_chain=rho_y_chain
-        )
+        total = total + comb(N_o, n) * implied_covariance(abs(N_mu - n), rho_y, rho_g)
     return total / (2 ** N_o)
+
+
+def _chain_weight_per_mating(N_mu, N_o, rho_y, rho_g, vals, pair_ends):
+    if len(vals) != N_mu:
+        raise ValueError(
+            f"rho_y_chain needs one rho_y per mating of the chain ({N_mu}), got {len(vals)}."
+        )
+    if pair_ends is None:
+        if N_o == 1:
+            raise ValueError("a chain with one out-edge (N_o = 1) and per-mating rho_y needs "
+                             "pair_ends: which end the path enters at a mate pair")
+        pair_ends = (N_o == 2, N_o == 2)
+    pair_ends = (bool(pair_ends[0]), bool(pair_ends[1]))
+    if sum(pair_ends) != N_o:
+        raise ValueError(f"pair_ends {pair_ends} does not match N_o = {N_o}.")
+    first = (0, 1) if pair_ends[0] else (0,)
+    last = (N_mu - 1, N_mu) if pair_ends[1] else (N_mu,)
+    total: Any = 0.0
+    for a in first:
+        for b in last:
+            lo, hi = min(a, b), max(a, b)
+            total = total + implied_covariance(hi - lo, rho_y, rho_g, rho_y_chain=vals[lo:hi])
+    return total / (len(first) * len(last))
 
 
 def proband_correction(case: str, rho_y: Any, rho_g: Any) -> Any:
@@ -319,6 +388,7 @@ def predicted_cov(signature: PathSignature, V_A: Any, rho_y: Any, rho_g: Any,
                          f"got {rho_y_by_round!r}.")
     mapping = None if explicit_pooled else rho_y_by_round
     rounds = signature.mating_round_ids
+    ends = signature.mating_chain_ends() if mapping is not None and rounds is not None else None
 
     for idx, (n_mu, n_o) in enumerate(signature.mating_chains):
         entry = rounds[idx] if rounds is not None and idx < len(rounds) else None
@@ -333,7 +403,8 @@ def predicted_cov(signature: PathSignature, V_A: Any, rho_y: Any, rho_g: Any,
                 )
             if mapping is not None:
                 rho_y_chain = [_round_rho_y(mapping, r, rho_y) for r in entry]
-        value = value * chain_weight(n_mu, n_o, rho_y, rho_g, rho_y_chain=rho_y_chain)
+        value = value * chain_weight(n_mu, n_o, rho_y, rho_g, rho_y_chain=rho_y_chain,
+                                     pair_ends=None if rho_y_chain is None else ends[idx])
 
     if phenotypic:
         value = value * proband_correction(signature.proband_A_case, rho_y, rho_g)

@@ -62,13 +62,17 @@ def test_chain_weight_is_at_most_one():
 
 
 def test_chain_weight_honors_per_mating_rho_y():
+    """One rho_y per mating crossed: c = h^2 prod(rho_y), h^2 = rho_g / rho_y (audit #9)."""
+    h2 = RHO_G / RHO_Y
     assert chain_weight(3, 0, RHO_Y, RHO_G) == pytest.approx(RHO_G * RHO_Y ** 2)
-    assert chain_weight(3, 0, RHO_Y, RHO_G, rho_y_chain=(0.3, 0.5)) == pytest.approx(
-        RHO_G * 0.3 * 0.5)
-    assert chain_weight(3, 0, RHO_Y, RHO_G, rho_y_chain=(RHO_Y, RHO_Y)) == pytest.approx(
+    assert chain_weight(3, 0, RHO_Y, RHO_G, rho_y_chain=(0.3, 0.5, 0.7)) == pytest.approx(
+        h2 * 0.3 * 0.5 * 0.7)
+    assert chain_weight(3, 0, RHO_Y, RHO_G, rho_y_chain=(RHO_Y,) * 3) == pytest.approx(
         RHO_G * RHO_Y ** 2)
     with pytest.raises(ValueError, match="rho_y_chain"):
-        implied_covariance(3, RHO_Y, RHO_G, rho_y_chain=(0.3,))
+        implied_covariance(3, RHO_Y, RHO_G, rho_y_chain=(0.3, 0.5))
+    with pytest.raises(ValueError, match="rho_y = 0"):
+        implied_covariance(2, 0.0, 0.0, rho_y_chain=(0.3, 0.5))
 
 
 # eq:proband-correction -----------------------------------------------------------------
@@ -277,6 +281,115 @@ def test_single_round_chains_pool_without_complaint():
 
 
 def test_mapping_gives_the_per_round_product():
+    """Half sibs whose shared parent mated in rounds 0 and 1: each term crosses its own matings."""
     sig = PathSignature(2, 2, ((2, 2),), mating_round_ids=((0, 1),))
     got = predicted_cov(sig, V_A, RHO_Y, RHO_G, rho_y_by_round={0: 0.3, 1: 0.9})
-    assert got == pytest.approx(V_A * chain_weight(2, 2, RHO_Y, RHO_G, rho_y_chain=[0.3]))
+    h2 = RHO_G / RHO_Y
+    assert got == pytest.approx(V_A * (1 + h2 * 0.3 + h2 * 0.9 + h2 * 0.3 * 0.9) / 4)
+    assert got == pytest.approx(predicted_cov(sig.swapped(), V_A, RHO_Y, RHO_G,
+                                              rho_y_by_round={0: 0.3, 1: 0.9}))
+
+
+# per-mating rho_y: endpoint-indexed products (audit batch 5 #9) -------------------------
+
+def _explicit_chain_cov(rho, h2, pair_ends):
+    """Cov of the genetic values entering a mating chain at its two ends, over V_A, from an
+    explicit covariance matrix: phenotypes y_0 .. y_N along the chain form a Markov chain with
+    Corr(y_j, y_{j+1}) = rho[j] (eq:chain-y, one factor per mating), and g_j = h2 y_j + noise
+    (Var g = 1, Var y = 1 / h2, so Cov(g_j, y_j) = Var g, eq:chain-g). An end entered at a mate
+    pair contributes the average of the pair's two genetic values (an offspring's transmitted
+    half from each parent)."""
+    import numpy as np
+    n = len(rho) + 1
+    corr_y = np.eye(n)
+    for a in range(n):
+        for b in range(a + 1, n):
+            corr_y[a, b] = corr_y[b, a] = np.prod(rho[a:b])
+    var_y = 1.0 / h2
+    cov_y = corr_y * var_y
+    # Cov(g_a, g_b) = h2^2 Cov(y_a, y_b) for a != b; Var(g) = 1
+    cov_g = h2 * h2 * cov_y
+    np.fill_diagonal(cov_g, 1.0)
+    first = [0, 1] if pair_ends[0] else [0]
+    last = [n - 2, n - 1] if pair_ends[1] else [n - 1]
+    wa = np.zeros(n)
+    wa[first] = 1.0 / len(first)
+    wb = np.zeros(n)
+    wb[last] = 1.0 / len(last)
+    return float(wa @ cov_g @ wb)
+
+
+@pytest.mark.parametrize("n_mu", [1, 2, 3, 4])
+@pytest.mark.parametrize("pair_ends", [(False, False), (True, False), (False, True),
+                                       (True, True)])
+def test_per_mating_chain_weight_matches_the_explicit_covariance(n_mu, pair_ends):
+    import numpy as np
+    if n_mu == 1 and sum(pair_ends) == 1:
+        pytest.skip("(N_mu, N_o) = (1, 1) is inadmissible")
+    rng = np.random.default_rng(n_mu * 10 + 2 * pair_ends[0] + pair_ends[1])
+    rho = rng.uniform(0.0, 0.9, n_mu)
+    h2 = 0.45
+    rho_y = 0.5
+    w = chain_weight(n_mu, sum(pair_ends), rho_y, h2 * rho_y, rho_y_chain=list(rho),
+                     pair_ends=pair_ends)
+    assert w == pytest.approx(_explicit_chain_cov(rho, h2, pair_ends), abs=1e-12)
+
+
+def test_per_mating_weight_reduces_to_the_binomial_form():
+    """With every mating at rho_y it is eq:chain-weight, for either orientation (symbolic)."""
+    sp = pytest.importorskip("sympy")
+    ry, rg = sp.symbols("rho_y rho_g", positive=True)
+    for n_mu in range(1, 6):
+        for ends in ((False, False), (True, False), (False, True), (True, True)):
+            if n_mu == 1 and sum(ends) == 1:
+                continue
+            got = chain_weight(n_mu, sum(ends), ry, rg, rho_y_chain=[ry] * n_mu, pair_ends=ends)
+            assert sp.simplify(got - chain_weight(n_mu, sum(ends), ry, rg)) == 0
+
+
+def test_the_audit_cases():
+    """Half sibs are symmetric in their two rounds; step sibs through a random mating are 0."""
+    h2, ry = 0.5, 0.5
+    rg = h2 * ry
+    a = chain_weight(2, 2, ry, rg, rho_y_chain=[0.3, 0.6])
+    b = chain_weight(2, 2, ry, rg, rho_y_chain=[0.6, 0.3])
+    assert a == pytest.approx(b) == pytest.approx((1 + h2 * (0.3 + 0.6 + 0.18)) / 4)
+    assert chain_weight(3, 2, ry, rg, rho_y_chain=[0.4, 0.0, 0.7]) == 0.0
+
+
+def test_chain_weight_with_one_out_edge_needs_its_orientation():
+    with pytest.raises(ValueError, match="pair_ends"):
+        chain_weight(2, 1, RHO_Y, RHO_G, rho_y_chain=[0.3, 0.6])
+    with pytest.raises(ValueError, match="does not match"):
+        chain_weight(2, 2, RHO_Y, RHO_G, rho_y_chain=[0.3, 0.6], pair_ends=(True, False))
+    h2 = RHO_G / RHO_Y
+    first = chain_weight(2, 1, RHO_Y, RHO_G, rho_y_chain=[0.3, 0.6], pair_ends=(True, False))
+    last = chain_weight(2, 1, RHO_Y, RHO_G, rho_y_chain=[0.3, 0.6], pair_ends=(False, True))
+    assert first == pytest.approx(h2 * (0.3 * 0.6 + 0.6) / 2)
+    assert last == pytest.approx(h2 * (0.3 * 0.6 + 0.3) / 2)
+
+
+def test_mating_chain_ends_follow_the_chain_digraph():
+    assert PathSignature(2, 2, ((1, 2),)).mating_chain_ends() == ((True, True),)
+    assert PathSignature(2, 0, ((1, 0),), "source", "source").mating_chain_ends() == \
+        ((False, False),)
+    sig = PathSignature(1, 1, ((2, 1),), "terminal_mating", "sink")
+    assert sig.mating_chain_ends() == ((False, True),)
+    assert sig.swapped().mating_chain_ends() == ((True, False),)
+    # two chains: A sink, a lineal chain descending from the second chain's first pair
+    # two chains: the lineal chain between them descends from the first chain's last pair
+    two = PathSignature(4, 3, ((1, 2), (2, 1)), "sink", "sink")
+    assert two.mating_chain_ends() == ((True, True), (False, True))
+    assert two.swapped().mating_chain_ends() == ((True, False), (True, True))
+    with pytest.raises(ValueError, match="proband positions"):
+        PathSignature(2, 2, ((2, 2),), "source", "sink").mating_chain_ends()
+
+
+def test_predicted_cov_orients_one_out_edge_chains_from_the_probands():
+    sig = PathSignature(1, 1, ((2, 1),), "terminal_mating", "sink", mating_round_ids=((0, 1),))
+    m = {0: 0.3, 1: 0.6}
+    got = predicted_cov(sig, V_A, RHO_Y, RHO_G, phenotypic=False, rho_y_by_round=m)
+    h2 = RHO_G / RHO_Y
+    assert got == pytest.approx(V_A * (h2 * (0.3 * 0.6 + 0.3) / 2))
+    assert predicted_cov(sig.swapped(), V_A, RHO_Y, RHO_G, phenotypic=False,
+                         rho_y_by_round=m) == pytest.approx(got)
