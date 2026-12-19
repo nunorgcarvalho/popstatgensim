@@ -888,7 +888,10 @@ mating = psg.Mating(
 The algorithm is the alpha's, kept exactly (its decisions D-0005 and D-0006): mate values are a
 standardized index of the chosen traits; pairs form in rounds; in each round females are ranked by
 their index and males by `r × index + noise` with noise variance `1 − r²` (fresh noise per round),
-and paired by rank; `Partners.q[k]` is the fraction re-entering round k+1; constraints (no repeat
+and paired by rank; `Partners.q[k]` is the fraction re-entering round k+1, drawn from the people
+whose previous union was kept so that the number of mates follows `q` (`Mating` revision 2; the
+released `uk_1900_1970` versions keep revision 1, which drew every round from all adults and
+standardized the index over both sexes pooled; audit batch 5 #4, #19); constraints (no repeat
 pair, no cycle in the mate graph when `forbid_cycles`, no relatives closer than `avoid_relatives`)
 are repaired by swapping within a window of neighbors, else the pair is dropped and reported.
 Offspring counts are drawn per pair from the offspring model and repaired to the exact deme size;
