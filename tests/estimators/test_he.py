@@ -19,8 +19,25 @@ from popstatgensim.estimators import he  # noqa: E402
 RTOL, ATOL = 1e-5, 1e-7
 
 
-def _reference(y, Ks, C, diagonal, block):
-    """Dense O(n^2) per-pair reference of he(): estimates and delete-a-block jackknife SEs."""
+def _sym_power(S, power, floor=0.0):
+    """Symmetric matrix power of a PSD matrix through its eigendecomposition."""
+    w, U = np.linalg.eigh((S + S.T) / 2)
+    return (U * np.maximum(w, floor) ** power) @ U.T
+
+
+def _reference(y, Ks, C, diagonal, block, corrected=True):
+    r"""Dense O(n^2) per-pair reference of he(): estimates and delete-a-block jackknife SEs.
+
+    corrected=False: the plain delete-one-block jackknife of the individuals (a pair with its
+    members in two blocks leaves with either block, so its term is counted twice in the
+    covariance of the delete-one values).  corrected=True (the default of he): the second
+    count is removed.  With $v_{bb'}$ the moment residual of the pairs across blocks b and b',
+    $v_a = \sum_{i \in b, j \in b'} 2 A_{a,ij} (r_i r_j - \sum_k \theta_k K_{k,ij})$ (the
+    identity equation has no cross pairs), the covariance of the variance components is
+    $R - \frac{B-1}{B} M^{-1} (\sum_{b<b'} v_{bb'} v_{bb'}^\top) M^{-\top}$ with R the plain
+    one.  The delete-one values are moved (about their mean) by the symmetric map A with
+    $A R A = C$ (the least-moving one, $R^{-1/2} (R^{1/2} C R^{1/2})^{1/2} R^{-1/2}$) so that
+    the shares and h2 are jackknifed from those values.  Returns (estimates, SEs)."""
     n = len(y)
     C1 = np.ones((n, 1)) if C is None else np.column_stack([np.ones(n), C])
     Q, _ = np.linalg.qr(C1)
@@ -30,19 +47,46 @@ def _reference(y, Ks, C, diagonal, block):
     models = list(Ks) + [np.eye(n)]
     Wq = [np.outer(r, r) * A for A in tests]
     WM = [[(P @ A @ P) * B for B in models] for A in tests]
+    nk = len(Ks)
 
-    def solve(keep):
+    def mats(keep):
         sel = np.ix_(keep, keep)
         q = np.array([W[sel].sum() for W in Wq])
         M = np.array([[W[sel].sum() for W in row] for row in WM])
-        th = np.linalg.solve(M, q)
+        return M, q
+
+    def derived(th):
         return np.concatenate([th, th[:-1] / th.sum(), [th[:-1].sum() / th.sum()]])
 
-    est = solve(np.ones(n, bool))
+    M, q = mats(np.ones(n, bool))
+    th = np.linalg.solve(M, q)
+    est = derived(th)
     B = block.max() + 1
-    jk = np.array([solve(block != b) for b in range(B)])
-    se = np.sqrt((B - 1) / B * ((jk - jk.mean(0)) ** 2).sum(0))
-    return est, se
+    loo = np.array([np.linalg.solve(*mats(block != b)) for b in range(B)])
+    p = nk + 1
+    mu = loo.mean(0)
+    Rcov = (B - 1) / B * (loo - mu).T @ (loo - mu)
+    if not corrected:
+        jk = np.array([derived(t) for t in loo])
+        return est, np.sqrt((B - 1) / B * ((jk - jk.mean(0)) ** 2).sum(0))
+    # cross-block pair residuals
+    E = np.outer(r, r) - sum(t * K for t, K in zip(th[:nk], Ks))
+    v = np.zeros((B, B, p))
+    for b in range(B):
+        for c in range(B):
+            if b != c:
+                ib, ic = np.flatnonzero(block == b), np.flatnonzero(block == c)
+                for a in range(nk):
+                    v[b, c, a] = 2 * (tests[a][np.ix_(ib, ic)] * E[np.ix_(ib, ic)]).sum()
+    S = sum(np.outer(v[b, c], v[b, c]) for b in range(B) for c in range(b + 1, B))
+    Minv = np.linalg.inv(M)
+    Ccov = Rcov - (B - 1) / B * Minv @ S @ Minv.T
+    Ccov = _sym_power(Ccov, 1, floor=1e-7 * np.trace(Rcov))
+    Rh, Rih = _sym_power(Rcov, 0.5), _sym_power(Rcov, -0.5)
+    Amap = Rih @ _sym_power(Rh @ Ccov @ Rh, 0.5) @ Rih
+    mapped = mu + (loo - mu) @ Amap
+    jk = np.array([derived(t) for t in mapped])
+    return est, np.sqrt((B - 1) / B * ((jk - jk.mean(0)) ** 2).sum(0))
 
 
 @pytest.fixture(scope="module")
@@ -65,6 +109,13 @@ def test_matches_dense_reference(small, diagonal, with_cov):
     r = he(y, [Ka, Kb], covariates=C, diagonal=diagonal, se="jackknife", n_blocks=9, chunk_rows=17)
     block = np.arange(len(y)) * 9 // len(y)
     est, se = _reference(y, [Ka.K, Kb.K], C, diagonal, block)
+    _, se_plain = _reference(y, [Ka.K, Kb.K], C, diagonal, block, corrected=False)
+    # the plain delete-one-block jackknife is kept on the result and matches the old reference
+    raw = r.raw.jackknife_raw
+    B = raw.shape[0]
+    assert np.allclose(np.sqrt((B - 1) / B * ((raw - raw.mean(0)) ** 2).sum(0))[:3], se_plain[:3],
+                       rtol=RTOL, atol=ATOL)
+    assert np.all(se[:3] < se_plain[:3])                  # the correction lowers the SEs
     names = ["var[a]", "var[b]", "var_e", "h2[a]", "h2[b]", "h2"]
     assert list(r.params) == names
     assert np.allclose([r.params[k][0] for k in names], est, rtol=RTOL, atol=ATOL)
