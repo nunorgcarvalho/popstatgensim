@@ -276,3 +276,47 @@ def test_no_composed_piece_crosses_a_chromosome_start():
         o, s, e, L = lab.compose(np.arange(n), np.zeros(n, np.int64), np.full(n, tot, np.int64),
                                  np.arange(n), chunk=chunk, n_threads=2)
         assert not np.any((s[:, None] < b) & (e[:, None] > b))
+
+
+def test_true_ibd_and_bundle_pairs_use_the_composed_mosaics(pops):
+    """famimpute's true IBD and the bundle's ``ibd_pairs`` see background IBD:
+    states are those of the labels of the founder haplotypes copied."""
+    from popstatgensim.cohort.famimpute import _pair_states, fam_impute_input
+    from popstatgensim.io.bundle import ibd_pairs
+
+    pop = pops
+    store = pop.genome
+    coh = pop.cohort(generations=[-1])
+    fi = fam_impute_input(coh, window=1)
+    rng = np.random.default_rng(1)
+    pr = np.unique(np.sort(rng.integers(0, coh.n, (60, 2)), 1), axis=0)
+    pr = pr[pr[:, 0] != pr[:, 1]]
+    tick = fi.true_ibd(pr)
+    # reference: states of the labels at the sites
+    sites = np.asarray(fi.sites)
+    tk = np.asarray(store.map.ticks[sites], dtype=np.int64)
+    lab = store.founders.ibd_labels
+    Li = lab.ancestors_at(store.origin(coh.idx[pr[:, 0]], sites), tk)
+    Lj = lab.ancestors_at(store.origin(coh.idx[pr[:, 1]], sites), tk)
+    ref = _pair_states(Li, Lj)
+    plain = _pair_states(store.origin(coh.idx[pr[:, 0]], sites),
+                         store.origin(coh.idx[pr[:, 1]], sites))
+    assert ref.sum() > plain.sum()
+    # expand the tick path's runs back to sites
+    got = np.zeros_like(ref)
+    chrom, bp = np.asarray(fi.chrom), np.asarray(fi.pos)
+    row = {(a, b): k for k, (a, b) in enumerate(pr.tolist())}
+    for a, b, c, s, e, st in zip(tick.row1, tick.row2, tick.chrom, tick.start_bp, tick.end_bp,
+                                 tick.state):
+        m = (chrom == c) & (bp >= s) & (bp <= e)
+        got[row[(int(a), int(b))], m] = st
+    np.testing.assert_array_equal(got, ref)
+    # the bundle's realized kinship is the composed one
+    cols = ibd_pairs(coh)
+    K1 = store.ibd_kinship(coh.idx, dense=True)
+    from popstatgensim.io.bundle import individual_ids
+    ids = individual_ids(coh.idx)
+    pos = {x: k for k, x in enumerate(ids.tolist())}
+    i = np.array([pos[x] for x in cols["ID1"].tolist()])
+    j = np.array([pos[x] for x in cols["ID2"].tolist()])
+    np.testing.assert_allclose(cols["kinship"], K1[i, j], atol=1e-12)

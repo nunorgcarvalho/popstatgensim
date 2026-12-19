@@ -103,7 +103,19 @@ Each label carries an allele at every site, drawn independently at the site's mo
 `p_k` (a uniform hashed from the allele seed, the site and the label). A founder's allele is its
 label's. `p0` is `p_k`, the root frequency of `base` (D-0213); the realized pooled frequency is
 `Founders.realized_freq`, a diagnostic. `ShortcutHaplotypes` draws alleles on read (`take`,
-`block`): it composes each row's labels over the span of the sites asked for.
+`block`): for a chromosome with more than `POINT_SITES_PER_MORGAN` (500) sites per Morgan it
+composes each row's labels over the span of the sites asked for (about 0.7 ms per row and
+Morgan, one thread); below that it walks the 18 levels at each (row, site) point
+(`NestedLabels.ancestors_at`, about 1.5 us a point, on numba's threads). Both give the same
+labels.
+
+**Cohort reads.** The genome store does not read founder rows for shortcut founders: it decodes
+the founder haplotype copied at each (haplotype, site) of the people read (`decode_origin`) and
+draws only those alleles (`ShortcutHaplotypes.alleles_at_origin`: one point walk per distinct
+(founder haplotype, site), deduplicated over relatives read together, then the label's allele).
+Flips from mutations are applied after, as for other founders. Before this, each site window
+composed the labels of every founder row it touched over the whole window: about 1.6 s per
+person for 2,000 random sites at UK Biobank-like scale.
 
 ## Exact IBD: composition at query time
 
@@ -115,8 +127,10 @@ composed mosaic the "founder" id is the label, so cohort haplotypes `h, h'` are 
 when `lambda_{phi_h(x)}(x) = lambda_{phi_h'(x)}(x)`: pedigree IBD (the same founder haplotype)
 plus the background the founders carry. `cohort.relatedness.ibd_segments_among`,
 `ibd_band_kinship` and the store's `ibd_segments`, `ibd_sharing`, `ibd_kinship` read
-`ibd_mosaics`; without labels they get the very same mosaic as before (bit-identical). Not
-composed: `cohort.famimpute` (pedigree transmission) and `io.bundle`'s mosaic export.
+`ibd_mosaics`; without labels they get the very same mosaic as before (bit-identical). So do
+`cohort.famimpute`'s true IBD (`FamImputeInput.true_ibd`; its origin-based path maps the founder
+haplotypes copied to their labels) and `io.bundle`'s `ibd_pairs`. No label piece crosses a
+chromosome start: each chromosome has its own chunk processes.
 
 IBD here means IBD since `R + tau_max` generations before today (the depth cut).
 

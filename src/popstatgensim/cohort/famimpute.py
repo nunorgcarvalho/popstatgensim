@@ -475,6 +475,10 @@ class FamImputeInput:
                  max_pairs_per_chunk: int | None = None) -> TrueIBD:
         """True IBD state segments of pairs of members, from ``store.origin``.
 
+        IBD is exact IBD as `GenomeStore.ibd_mosaics` defines it: with shortcut founders
+        (``founders.ibd_labels``) two haplotypes are IBD where the labels of the founder
+        haplotypes they copy agree (pedigree IBD plus the founders' background IBD).
+
         Parameters
         ----------
         pairs : (k, 2) int array, optional
@@ -506,11 +510,17 @@ class FamImputeInput:
             return self._true_ibd_mosaic(store, pr, chrom, bp, include_ibd0)
         step = (max(1, int(8e6 // max(m, 1))) if max_pairs_per_chunk is None
                 else int(max_pairs_per_chunk))
+        # shortcut founders: the founder haplotypes copied are replaced by their labels there
+        labels = getattr(store.founders, "ibd_labels", None)
+        ticks = np.asarray(store.map.ticks[self.sites], dtype=np.int64)
         parts = []
         for a in range(0, pr.shape[0], step):
             sub = pr[a:a + step]
             oi = store.origin(c.idx[sub[:, 0]], self.sites)
             oj = store.origin(c.idx[sub[:, 1]], self.sites)
+            if labels is not None:
+                oi = labels.ancestors_at(oi, ticks)
+                oj = labels.ancestors_at(oj, ticks)
             p, ch, s, e, st = _runs(_pair_states(oi, oj), chrom, bp)
             parts.append((p + a, ch, s, e, st))
         p, ch, s, e, st = (np.concatenate(x) for x in zip(*parts))
@@ -534,7 +544,7 @@ class FamImputeInput:
                                   [m]]).astype(np.int64)
         uids, inv = np.unique(c.idx[pr], return_inverse=True)
         pair_u = inv.reshape(-1, 2)
-        mos = store.mosaics(uids)
+        mos = store.ibd_mosaics(uids)
         rows = np.empty((pr.shape[0], 4), dtype=np.int64)
         rows[:, 0] = 2 * pair_u[:, 0]
         rows[:, 1] = 2 * pair_u[:, 0] + 1
