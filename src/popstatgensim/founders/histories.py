@@ -313,13 +313,18 @@ def _size_at(ep, t: float) -> float:
 
 def shift_graph(graph, runin: float):
     """A demes graph (`demes.Graph` or its dict) seen from the hand-off, ``runin`` generations
-    before its time 0: every time less ``runin``; what lies wholly below the hand-off (demes,
+    before its time 0 (a graph in other time units is first converted to generations): every
+    time less ``runin``; what lies wholly below the hand-off (demes,
     epochs, migrations and pulses that end at or before it) is dropped, and an epoch or migration
     spanning it is cut there (an epoch's size at the cut from its size function). Returns a
     resolved `demes.Graph`."""
     import demes
 
     g = graph if isinstance(graph, demes.Graph) else demes.Builder.fromdict(dict(graph)).resolve()
+    if g.time_units != "generations":
+        # ``runin`` is in generations: shift a graph in other units (years) in generations
+        # (audit batch 5, #22)
+        g = g.in_generations()
     R = float(runin)
     if R == 0:
         return g
