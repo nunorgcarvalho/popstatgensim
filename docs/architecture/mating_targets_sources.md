@@ -10,11 +10,13 @@ sets built on them:
   `uk_birth_intervals_1941_1971.yaml`: target sets in the `psgs.mating_targets/1` schema. Both
   load through `mating_fit.target_set`. The Family Census set has no fit entries (it is read by
   the `famcensus` check). The interval set has entries since the birth-spacing fit (2026-12-18,
-  D-0226/D-0227): the B12 and B23 medians (Table 3) and shares under 24 months (Table 5) are fit
-  targets, and the shares under 12 and 60 months (Table 5) are checks. All are capped at ten years
-  and read with the whole-year convention (`birth_interval(...; cap=10, whole_years=true)`, with
-  `quantile=0.5` or `below=<years>`). Table 4 prints only the interquartile range, so no quartile
-  is a target. The file's header gives the table, rows and arithmetic of each entry.
+  D-0226/D-0227): the B12 and B23 medians (Table 3), interquartile ranges (Table 4; added by the
+  user's decision of the follow-up fit) and shares under 24 months (Table 5) are fit targets, and
+  the shares under 12 and 60 months (Table 5) are checks. All are capped at ten years and read
+  with the whole-year convention (`birth_interval(...; cap=10, whole_years=true)`, with
+  `quantile=0.5`, `iqr=true` or `below=<years>`). The share under 12 months is unreliable under
+  that convention (half of every one-calendar-year interval falls under 12 months). The file's
+  header gives the table, rows and arithmetic of each entry.
 - `tests/profiles/test_mating_targets_sources.py`: loads both sets and every transcription, and
   checks the printed distributions against their printed totals, means and per cent childless.
 
@@ -197,7 +199,7 @@ one would need the following:
 
 | Statistic | Needs |
 |---|---|
-| Median and quartile intervals (NB Tables 3, 4) | done: `birth_interval` `quantile=`, `cap=`, `whole_years=` (B12, B23 medians are fit targets) |
+| Median intervals and interquartile ranges (NB Tables 3, 4) | done: `birth_interval` `quantile=`, `iqr=`, `cap=`, `whole_years=` (B12, B23 medians and interquartile ranges are fit targets) |
 | Share of intervals under a length (NB Table 5) | done: `birth_interval` `below=` (component `share_below`) |
 | Marriage to first birth (NB Bm1, a0) | `birth_interval` order 0, measured from first mate-pair formation |
 | Intervals in months, binned distributions (NB Tables 3-5) | sub-year time resolution, or a stated rounding rule (birth years are integers) |
